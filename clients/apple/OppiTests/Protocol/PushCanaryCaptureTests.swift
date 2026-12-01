@@ -21,8 +21,10 @@ struct PushCanaryCaptureTests {
 
     struct CryptoKitVectors: Decodable {
         struct Key: Decodable { let privateKey: String; let keyId: String }
+        struct XWing: Decodable { let recipient: Key; let other: Key }
         let recipient: Key
         let other: Key
+        let xwing: XWing
     }
 
     private let capture: Capture
@@ -43,28 +45,40 @@ struct PushCanaryCaptureTests {
         try #require(JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
     }
 
-    private func material(privateKey: String) throws -> PushKeyMaterial {
+    private func material(privateKey: String, kem: PushEnvelope.KEM) throws -> PushKeyMaterial {
         PushKeyMaterial(
             privateKey: try #require(Data(base64URLEncoded: privateKey)),
+            kem: kem,
             serverPublicKey: try #require(Data(base64URLEncoded: capture.serverPublicKey)),
             serverId: capture.serverFingerprint
         )
     }
 
-    /// Opens payloads in order against one replay ledger file, like the extension does.
+    /// Opens payloads in order against one replay ledger file, like the extension does. The
+    /// phone holds an X25519 and an X-Wing key, as the canary registers them, so a capture of
+    /// either suite opens. `otherDevice` keeps both key IDs but holds another device's private
+    /// keys.
     private func opener(
-        privateKey: String,
+        otherDevice: Bool,
         ledger: URL
     ) throws -> (([AnyHashable: Any]) -> PushAlertPresentation) {
-        let material = try material(privateKey: privateKey)
-        let keyId = try #require(Data(base64URLEncoded: keys.recipient.keyId))
+        var materials: [Data: PushKeyMaterial] = [:]
+        for (kem, recipient, other) in [
+            (PushEnvelope.KEM.x25519, keys.recipient, keys.other),
+            (.xwing, keys.xwing.recipient, keys.xwing.other),
+        ] {
+            materials[try #require(Data(base64URLEncoded: recipient.keyId))] = try material(
+                privateKey: (otherDevice ? other : recipient).privateKey,
+                kem: kem
+            )
+        }
         let now = Date(timeIntervalSince1970: capture.now / 1000)
         return { userInfo in
             PushNotificationOpening.presentation(
                 for: PushNotificationOpening.open(
                     userInfo: userInfo,
                     now: now,
-                    key: { $0 == keyId ? material : nil },
+                    key: { [materials] in materials[$0] },
                     acceptMessage: { messageId, keyId in
                         PushSharedStore.acceptMessage(
                             messageId,
@@ -81,7 +95,7 @@ struct PushCanaryCaptureTests {
     }
 
     private func withOpener(
-        privateKey: String? = nil,
+        otherDevice: Bool = false,
         _ body: (([AnyHashable: Any]) -> PushAlertPresentation) throws -> Void
     ) throws {
         let directory = FileManager.default.temporaryDirectory
@@ -89,7 +103,7 @@ struct PushCanaryCaptureTests {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
         try body(try opener(
-            privateKey: privateKey ?? keys.recipient.privateKey,
+            otherDevice: otherDevice,
             ledger: directory.appendingPathComponent("replay.json")
         ))
     }
@@ -154,7 +168,7 @@ struct PushCanaryCaptureTests {
     @Test func anotherKeyCannotOpenIt() throws {
         // The right key ID with another device's private key: HPKE refuses.
         let info = try userInfo(try #require(capture.apnsPayloads.first))
-        try withOpener(privateKey: keys.other.privateKey) { open in #expect(open(info) == .fallback) }
+        try withOpener(otherDevice: true) { open in #expect(open(info) == .fallback) }
     }
 
     @Test func anOversizedEnvelopeShowsTheFallback() throws {

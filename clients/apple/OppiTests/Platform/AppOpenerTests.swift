@@ -58,7 +58,7 @@ struct AppOpenerTests {
         let pushKey = Curve25519.KeyAgreement.PrivateKey().rawRepresentation
         let keyId = Data(repeating: 7, count: PushEnvelope.keyIdLength)
         let keys = { (id: Data) -> PushKeyMaterial? in
-            id == keyId ? PushKeyMaterial(privateKey: pushKey, serverPublicKey: Data(), serverId: "server-a") : nil
+            id == keyId ? PushKeyMaterial(privateKey: pushKey, kem: .x25519, serverPublicKey: Data(), serverId: "server-a") : nil
         }
         let forged = [
             "serverId": "server-a",

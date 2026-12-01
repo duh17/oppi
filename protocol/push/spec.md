@@ -24,7 +24,7 @@ sequenceDiagram
   App->>Relay: POST /v1/challenge
   App->>Relay: POST /v1/registrations (APNs token, App Attest or unsupported)
   App->>Relay: POST /v1/registrations/{id}/permissions
-  App->>Srv: PUT /me/push-registration (X25519 push public key + send token, signed by device key)
+  App->>Srv: PUT /me/push-registration (X25519 and X-Wing push public keys + send token, signed by device key)
   Srv-->>App: server Ed25519 public key
   Srv->>Relay: POST /v1/push (Bearer send token, sealed envelope)
   Relay->>APNs: fixed alert template + envelope
@@ -37,17 +37,23 @@ sequenceDiagram
 | Key | Owner | Algorithm | Purpose |
 | --- | --- | --- | --- |
 | Server identity key | Oppi server (`identity_ed25519`) | Ed25519 | Signs every envelope. The app pins its fingerprint `sha256:<base64url(SHA-256(raw public key))>` at pairing. |
-| Device key | App (Secure Enclave when available) | ECDSA P-256 | Existing pairing key. Signs the push registration so a TLS-terminating proxy cannot swap the push key or send token. |
-| Push key | App, one per paired server | X25519 | HPKE recipient key. The 32-byte raw private key lives in the keychain shared with the extension, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Never leaves the phone. |
+| Device key | App (Secure Enclave when available) | ECDSA P-256 | Existing pairing key. Signs the push registration so a TLS-terminating proxy cannot swap the push keys or send token. |
+| Push key | App, one per paired server | X25519 | HPKE recipient key for `0x01` and `0x02` (2.1). The 32-byte raw private key lives in the keychain shared with the extension, `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`. Never leaves the phone. |
+| Post-quantum push key | App, one per paired server | X-Wing (ML-KEM-768 with X25519) | HPKE recipient key for `0x03`. Stored like the X25519 key; its private key is the 32-byte seed (`XWingMLKEM768X25519.PrivateKey.seedRepresentation`). Never leaves the phone. |
 | App Attest key | App (Secure Enclave) | ECDSA P-256 | Proves a genuine Oppi build to the relay at registration; signs relay management requests. |
 
-`keyId` (`kid`) is the first 16 bytes of `SHA-256(raw 32-byte push public key)`; text form is base64url
-without padding (22 characters).
+`keyId` (`kid`) is the first 16 bytes of `SHA-256` of the raw push public key (32 bytes for
+X25519, 1,216 for X-Wing); text form is base64url without padding (22 characters).
 
-The app rotates a push key after 30 days at its next registration and keeps the previous
-private key until the following rotation, so pushes sealed to it while the new
-registration propagates still open. The server stores only the latest public key per
-device.
+The app registers both push keys with every server. They are separate keys: CryptoKit does
+not expose the X25519 half of an X-Wing key, and a server that cannot seal X-Wing (§5) needs
+a 32-byte X25519 key. Neither is in the Secure Enclave, which has no X-Wing key, and the
+extension must open pushes while the phone is locked.
+
+The app rotates each push key after 30 days at its next registration, each kind on its own,
+and keeps the previous private key of that kind until the following rotation, so pushes
+sealed to it while the new registration propagates still open. The server stores only the
+latest public key of each kind per device.
 
 ## 2. Envelope v1
 
@@ -75,8 +81,8 @@ content; it tells only the suite, which byte 0 already shows. Both AEADs append 
 tag, so `0x01` and `0x02` share one layout; the signature covers `version`, so nothing on the
 way can swap the suite.
 
-`0x03` is defined so that relays carry it (3.2) before anything uses it: no server seals it
-and no app opens it yet.
+The server seals `0x03` for a phone that registered an X-Wing key and `0x02` for any other
+(§5).
 
 ### 2.1 Encryption
 
@@ -88,10 +94,10 @@ HPKE (RFC 9180) base mode, single shot, with the ciphersuite `version` names:
 - AEAD: ChaCha20-Poly1305 `0x0003` for `version` `0x01`, AES-256-GCM `0x0002` for `0x02`
   and `0x03`.
 
-The server seals AES-256-GCM only: Bun's `node:crypto` has `aes-256-gcm` and no
-ChaCha20-Poly1305, so the server's suite cannot be the other one. The app opens `0x01` and
-`0x02`, so an app and a server that drifted apart still read each other's pushes: envelopes
-sealed before the switch are `0x01`. CryptoKit spells `0x01`
+The server seals AES-256-GCM only, `0x02` or `0x03`: Bun's `node:crypto` has `aes-256-gcm`
+and no ChaCha20-Poly1305, so the server's AEAD cannot be the other one. The app opens all
+three, so an app and a server that drifted apart still read each other's pushes: envelopes
+sealed before the switch to AES-256-GCM are `0x01`. CryptoKit spells `0x01`
 `HPKE.Ciphersuite.Curve25519_SHA256_ChachaPoly`, and `0x02` has no named constant there:
 `HPKE.Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .AES_GCM_256)`. For
 both, the push public key is the raw 32-byte X25519 key
@@ -184,19 +190,23 @@ state, and replay protection uses the envelope's `enc` (§2.5 step 7).
 
 In order. Any failure shows the fixed fallback (§4) and nothing from the push.
 
-1. `e` in the APNs payload decodes to exactly 641 bytes with a `version` this app opens
-   (`0x01` or `0x02`).
-2. A push key with this `kid` exists on the phone. Its record names the paired server and
-   holds that server's Ed25519 public key, checked against the pinned fingerprint when
-   stored.
+1. `e` in the APNs payload decodes to bytes whose `version` this app opens (`0x01`, `0x02`,
+   or `0x03`; else `version`) and whose length is exactly that version's: 641 bytes, or 1,729
+   for `0x03` (else `size`).
+2. A push key with this `kid` exists on the phone, of the kind `version` names: X-Wing for
+   `0x03`, X25519 for the others. A key of the other kind counts as no key. Its record names
+   the paired server and holds that server's Ed25519 public key, checked against the pinned
+   fingerprint when stored.
 3. `sig` verifies with that server's public key.
 4. HPKE open succeeds with the ciphersuite `version` names.
 5. Padding and JSON are valid and `v` is `1`.
 6. Freshness: `ts` is no more than 3,900 s old (relay TTL 3,600 s plus 300 s clock skew) and
    no more than 300 s in the future.
-7. Replay: `enc` is the message ID. The sender draws a fresh ephemeral X25519 key for every
-   push, and the signature covers it, so a repeated `enc` is a replay. Per `kid`, the
-   extension keeps the `enc` of every push it accepted in the last 4,200 s (the 3,900 s
+7. Replay: the message ID is `enc` for `0x01` and `0x02`, and `SHA-256(enc)` for `0x03`,
+   whose `enc` is 1,120 bytes. The sender draws a fresh ephemeral X25519 key, and for X-Wing
+   a fresh ML-KEM encapsulation, for every push, and the signature covers it, so a repeated
+   `enc` is a replay. Per `kid`, the extension keeps the message ID of every push it accepted
+   in the last 4,200 s (the 3,900 s
    maximum age plus the 300 s by which `ts` may be ahead, so an accepted push is remembered for
    as long as it can pass step 6) and rejects a repeat. Older entries are pruned. Because
    nothing depends on server state, re-registering the same key, a restored server config, or
@@ -632,9 +642,12 @@ removes them from Notification Center when it becomes active: they open nothing.
   "relay": "<primary origin>",
   "issuedAt": 1760000000000,
   "signature": "<base64url 64-byte P-256 r||s>",
+  "pqKeyId": "<22 chars>",
+  "pqPublicKey": "<base64url 1,216 bytes>",
+  "pqSignature": "<base64url 64-byte P-256 r||s>",
   "liveActivity": true,
   "events": ["blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled"],
-  "suites": ["chacha20-poly1305", "aes-256-gcm"]
+  "suites": ["chacha20-poly1305", "aes-256-gcm", "xwing-aes-256-gcm"]
 }
 ```
 
@@ -652,6 +665,16 @@ removes them from Notification Center when it becomes active: they open nothing.
   retired that permission, so the app drops the token and registers a new one. The server
   remembers the last few hundred such tokens, as hashes, in memory only; after a restart the
   next send's `410` teaches it again.
+  `pqKeyId`, `pqPublicKey`, and `pqSignature` (optional, all three or none, `400` otherwise)
+  register the X-Wing push key (§1). The device key signs a second message for it, the UTF-8
+  lines `oppi-push-registration-pq-v1`, `deviceId`, server fingerprint, `pqKeyId`,
+  `base64url(SHA-256(pqPublicKey))`, `keyId`, `base64url(SHA-256(UTF-8 sendToken))`,
+  `relay`, `issuedAt`, joined by `\n`. Without it a TLS-terminating proxy could swap in its
+  own X-Wing key and read every `0x03` push. It is a message of its own rather than a line
+  in the first because a server that predates it rebuilds the first message exactly: that
+  server ignores the three fields and keeps sealing to `publicKey`. The server checks that
+  `pqPublicKey` is 1,216 bytes and `pqKeyId` matches it (`400`), and the signature (`401
+  bad_signature`), and stores the key beside the X25519 key; the response does not change.
   `liveActivity` (optional boolean, `400` otherwise) says the phone shows this server's
   Live Activity; it is outside the signature on purpose: a proxy that sets it only gets
   `409 no_activity` from the relay, which follows the phone's own list (3.6), and one that
@@ -663,15 +686,27 @@ removes them from Notification Center when it becomes active: they open nothing.
   not know, and a stored registration without `events` is dropped until the phone registers
   again. Like `liveActivity`, it is outside the signature: removing an event only withholds
   pushes, as dropping them would.
-  `suites` (optional array of strings, `400` otherwise) lists the envelope AEAD suites the
-  app can open (§2.1). The server seals with `aes-256-gcm` and sends no alert to a device that
-  did not list it: the registration, its key, and its send token stay, so the phone gets
-  alerts again at its next registration, which it makes on every connection. An app older
-  than this field names no suite and therefore gets no alerts until it updates; the server
-  cannot seal the suite that app could read. Names the server does not know are dropped (a
-  newer app may list one), and omitting `suites` means none. Like `events`, it is outside
-  the signature: leaving a suite out only withholds alerts. Live Activity pushes carry no
-  envelope, so they do not depend on it.
+  `suites` (optional array of strings, `400` otherwise) lists the envelope suites the app can
+  open (§2.1): `chacha20-poly1305` (`0x01`), `aes-256-gcm` (`0x02`), `xwing-aes-256-gcm`
+  (`0x03`). For each push the server seals the first of these that holds:
+  1. `0x03`, when the phone listed `xwing-aes-256-gcm` and registered an X-Wing key, the
+     server's runtime has ML-KEM-768 (Node 24.7 or later, or Bun's WebCrypto; a server
+     without it logs `push.xwing_unavailable` once), and no relay refused `0x03` in the last
+     6 hours;
+  2. `0x02`, when it listed `aes-256-gcm`.
+
+  A relay older than `0x03` refuses its envelope (`413 envelope_size` or `400 bad_envelope`,
+  3.2): the server logs `push.xwing_refused_by_relay`, sends the same push once more as
+  `0x02`, and seals `0x02` for 6 hours before trying `0x03` again. The app lists every suite
+  it opens, never `xwing-aes-256-gcm` alone, so each of these falls back. With neither suite
+  listed the server sends no alert: the registration, its keys, and its send token stay, so
+  the phone gets alerts again at its next registration, which it makes on every connection.
+  An app older than this field names no suite and therefore gets no alerts until it updates;
+  the server cannot seal the suite that app could read. Names the server does not know are
+  dropped (a newer app may list one), and omitting `suites` means none. Like `events`, it is
+  outside the signature: leaving a suite out only withholds alerts, or leaves them on X25519.
+  The `server.push` metric's `suite` tag names the suite each push was sealed with. Live
+  Activity pushes carry no envelope beyond their top line, which follows the same choice.
 - **`DELETE /me/push-registration`** forgets the calling device's registration and asks
   the relay to delete its permission.
 - Revoking a device or rotating the owner token removes its registration in the same
@@ -731,7 +766,8 @@ removes them from Notification Center when it becomes active: they open nothing.
   ends and the finished count starts over. `since` is when the longest wait began while
   anything needs you, else when the longest-running thread began; `top` is the Needs you
   alert of the session that has waited longest, sealed to each device that can open it
-  (it listed `blocked` and the server's suite), the same text the alert carries (2.4).
+  (it listed `blocked` and a suite the server seals, chosen as for an alert), the same text
+  the alert carries (2.4).
 - The server folds session changes into the card 5 s after the last one, and no later than
   10 s after the first, so a burst is one push. It pushes only when what a device's card
   shows would change. Two pushes to a device are at least 20 s apart (the relay takes 3 a
@@ -787,7 +823,7 @@ removes them from Notification Center when it becomes active: they open nothing.
 | --- | --- | --- |
 | Relay operator, Cloudflare | See APNs tokens, environments, IP addresses (of the phone on its own relay calls, of each server when it pushes), request paths and times, push timing, collapse IDs, and whether a registration is attested. Drop, delay, or duplicate pushes. Send pushes that show the fixed fallback text. | Read content; forge content (Ed25519); replay accepted pushes (`enc` ledger and freshness; one exception after a phone clock correction, §2.5 step 7); learn content length (fixed size); learn urgency or session grouping (set inside the ciphertext). |
 | Apple (APNs) | Same metadata as the relay, minus server addresses. | Same as the relay. |
-| Network attacker between app and server, including a TLS-terminating proxy | See the push public key and send token. | Substitute either: the device key signs both. |
+| Network attacker between app and server, including a TLS-terminating proxy | See the push public keys and send token. Strip the X-Wing key or its suite name from the registration, so the server seals `0x02` (Post-quantum, below). | Substitute any of them: the device key signs all three. |
 | Holder of a stolen send token | Push fallback-text alerts to one device until the token is revoked. | Read or forge content. |
 | Another paired server | Push to the phone with its own token. | Decrypt or forge pushes for other servers: keys are per server. |
 | The Oppi server | Everything; it is the source. | n/a (trusted) |
@@ -815,7 +851,8 @@ practice.
      it acts only on an alert that carries the extension's tag: `userInfo` `actionKeyId` (the
      push key's `kid`, base64url) and `actionTag` = base64url `HMAC-SHA256(key, UTF-8
      serverId + "\n" + approvalId)`, where `key` = HKDF-SHA256 (no salt, info
-     `oppi-push-action-v1`, 32 bytes) of the raw X25519 push private key that opened the push.
+     `oppi-push-action-v1`, 32 bytes) of the push private key that opened the push: the raw
+     X25519 key, or the 32-byte X-Wing seed.
      The app checks it with the push key it holds for that `kid` and server; without a valid
      tag, Deny does nothing. The relay and APNs never hold a push key, so they cannot tag an
      alert. Any new notification action that acts needs the same check.
@@ -834,7 +871,7 @@ practice.
 4. **Lock Screen exposure.** Someone holding the phone can read a decrypted alert on the Lock
    Screen. App Lock and scoped locks remove the session name and an agent's words (§2.6); iOS **Settings →
    Notifications → Show Previews → When Unlocked** hides alert text until the phone is unlocked.
-5. **Push key theft (out of scope).** The private push key is a keychain item with
+5. **Push key theft (out of scope).** Each private push key is a keychain item with
    `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`: it never moves to another device
    through a backup or iCloud Keychain, and only Oppi and its extension can read it. Taking it needs full device compromise, and
    an attacker with that can already open Oppi itself.
@@ -842,15 +879,40 @@ practice.
 **Metadata that leaks by design:** device APNs token and environment; IP addresses, of the
 phone on each of its own relay calls (registering, adding a server, syncing a card) and of the
 sending server on each push; the request path, which names the phone's opaque registration
-id; the time of each push and card sync; one fixed size; the collapse ID's
-per-device-and-session linkability; the attested flag; registration and permission counts.
+id; the time of each push and card sync; one fixed size per suite (which tells only the
+suite, as byte 0 does); the collapse ID's per-device-and-session linkability; the attested
+flag; registration and permission counts.
 
-**Post-quantum:** out of scope for v1. The KEM is classical X25519, so someone who records
-envelopes today could read them with a future quantum computer. A post-quantum or hybrid KEM
-can return later as a new envelope `version` (a new suite byte; the app already picks the
-ciphersuite from it). The Ed25519 signature is classical too;
-forging it would need a quantum computer at the time of the attack, so there is nothing to
-harvest.
+**Post-quantum.** The threat is "record now, decrypt later": someone who keeps envelopes
+today and has a quantum computer one day. What a push says is safe from that only in `0x03`.
+
+- **Post-quantum:** `0x03` envelopes, alerts and the Live Activity's top line alike. X-Wing
+  combines ML-KEM-768 (FIPS 203) with X25519, so an envelope stays closed while either one
+  holds: a break of ML-KEM alone costs nothing, and neither does a quantum computer alone.
+  The server seals `0x03` whenever the phone registered an X-Wing key and the server can
+  (§5).
+- **Not post-quantum, and never will be:** every envelope sent as `0x01` or `0x02` (X25519
+  alone). That covers pushes from before the update, to an app that registers no X-Wing key,
+  from a server older than `0x03` or on a runtime without ML-KEM, and those sealed during the
+  6 hours after a relay refused `0x03`. Whoever recorded one can read it once a quantum
+  computer exists; no key rotation changes that.
+- **Downgrade:** an active attacker on the paired channel (a TLS-terminating proxy) can strip
+  the three `pq` fields or `xwing-aes-256-gcm` from the registration. The relay's operator,
+  who sees every envelope, can refuse each `0x03` one (§5): the server falls back and tries
+  `0x03` again only every 6 hours, logging `push.xwing_refused_by_relay` each time. Either
+  way the server seals `0x02`, the classical protection, not less, and the phone cannot tell
+  an attack from an ordinary fallback; noticing it would need a statement from the server that
+  the phone checks. The proxy cannot swap the X-Wing key: `pqSignature` covers it.
+- **Signatures stay classical:** the server's Ed25519 envelope signature and the device's
+  P-256 registration signatures. Forging one needs a quantum computer at the time of the
+  attack, so recording them gains nothing. A post-quantum signature does not fit: ML-DSA-65's
+  3,309 bytes would put the APNs payload over Apple's 4,096-byte limit.
+- **Outside the envelope:** the metadata above, and the Live Activity's counts and timer
+  (below), are protected on the wire only by the TLS of each hop, whatever key exchange it
+  negotiates. The relay and Apple read them in the clear.
+- **Strength:** X-Wing fixes ML-KEM-768, NIST category 3; CryptoKit has no HPKE hybrid with a
+  larger ML-KEM. A stronger KEM, or a final X-Wing RFC whose bytes differ from the draft,
+  would be a new `version`, and the app would keep opening `0x03`.
 
 **Live Activity metadata, by design:** the relay sees each Live Activity push's counts,
 finished count, timer start, whether it is urgent, and timing (not stored), the phone's
@@ -870,12 +932,14 @@ another cloud, and the independent cryptographic review.
 (`cd server && npm run push:vectors:update`, which runs
 `protocol/push/scripts/generate-vectors.sh`, and `npm run push:canary -- --write-capture`):
 
-- `cryptokit-hpke.json`: HPKE ciphertexts sealed by CryptoKit to a test X25519 key, in the
-  suite the server seals with (AES-256-GCM); the server suite opens them, and its
-  `recipient`/`other` test keys are the ones the canary run seals to.
-- `server-envelopes.json`: envelopes sealed and signed by the server code; the Apple tests
-  verify and open them and check that each negative case fails for its named reason. Also the
-  registration-signature bytes both sides must build.
+- `cryptokit-hpke.json`: HPKE ciphertexts sealed by CryptoKit to a test X25519 key in
+  `0x02`'s suite, and in its `xwing` section to a test X-Wing key (from a fixed seed) in
+  `0x03`'s; the server suite opens both. Its `recipient` test keys of both kinds are the ones
+  the canary run registers.
+- `server-envelopes.json`: envelopes sealed and signed by the server code, `0x02` at the top
+  level and `0x03` under `xwing`; the Apple tests verify and open them with both recipients'
+  keys and check that each negative case of either section fails for its named reason. Also
+  the bytes of both registration signatures that both sides must build.
 - `canary-capture.json`: APNs payloads the Node relay produced in the canary run; the Apple
   tests decrypt them back to the canaries and check that tampered, replayed, wrong-key, and
   oversized copies show the fallback. The last payload was sealed after the server forgot the
@@ -890,13 +954,23 @@ The server's HPKE code (`server/src/push/hpke.ts`, Node's built-in `crypto` only
 checked against the CFRG's published vector for this suite in base mode, mode 0, kem 32, kdf
 1, aead 2 (`server/tests/fixtures/hpke-cfrg-x25519-aes256gcm.json`). RFC 9180 Appendix A
 carries no X25519/AES-256-GCM vector (A.1 is X25519/AES-128-GCM, A.6 is P-521/AES-256-GCM);
-the fixture's source is the file the RFC's own appendix values come from.
+the fixture's source is the file the RFC's own appendix values come from. Its X-Wing code is
+checked against the HPKE working group's vector for KEM `0x647a` with HKDF-SHA256
+(`server/tests/fixtures/hpke-wg-xwing-hkdf-sha256.json`): the public key from the seed, and
+the shared secret from `enc`. No published vector has X-Wing with AES-256-GCM, so the
+CryptoKit vectors close that gap, as they do for `0x02`. ML-KEM encapsulation takes no
+randomness from the caller, so the server's sealing is proven by CryptoKit opening it, not
+by a known answer. Regenerating needs macOS 26 or later (CryptoKit X-Wing) and Node 24.7 or
+later.
 
 ## 8. Canary proof
 
 `cd server && npm run push:canary` (needs `npm ci` in `relay/`) runs real server sealing
 through the real relay, both the Node adapter in capture mode and the Cloudflare adapter in
-the local Workers runtime, to a mock APNs. Session name, session ID, and workspace ID are
+the local Workers runtime, to a mock APNs. The phone registers as the app does, with both
+push keys and every suite, so every alert and the Live Activity's top line must arrive as
+`0x03` and open with the X-Wing key. Session name, session ID, and workspace ID are
 canary strings. The run fails if any canary appears, raw or base64, base64url,
 hex, UTF-16, or JSON-escaped, in the relay's input, logs, storage, or APNs output, or if any
-captured envelope does not open back to them. It does not contact real APNs or Cloudflare.
+captured envelope is not `0x03` or does not open back to them. It does not contact real APNs
+or Cloudflare.

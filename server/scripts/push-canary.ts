@@ -11,6 +11,10 @@
  * The same run drives the Live Activity (LiveActivityNotifier → PushSender) for a canary-named
  * session: its APNs requests must be the fixed counts-only template, with no canary either.
  *
+ * The phone registers as the app does: an X25519 and an X-Wing key, and every suite. So every
+ * envelope, alerts and the card's top line, must arrive post-quantum (suite 0x03, 2,306
+ * characters) through both relays, and open with the X-Wing key.
+ *
  *   cd server && npx tsx scripts/push-canary.ts [--target node|cloudflare|all] [--write-capture]
  *
  * `--write-capture` records the Node run's APNs payloads in
@@ -389,11 +393,10 @@ async function runCanary(
       publicKey: { kty: "EC", crv: "P-256", x: deviceJwk.x, y: deviceJwk.y },
     });
     if (!enrolled) fail("enrollment failed");
+    type TestKey = { privateKey: string; publicKey: string; keyId: string };
     const vectors = JSON.parse(
       readFileSync(path.join(vectorsDir, "cryptokit-hpke.json"), "utf8"),
-    ) as {
-      recipient: { privateKey: string; publicKey: string; keyId: string };
-    };
+    ) as { recipient: TestKey; xwing: { recipient: TestKey } };
     storage.mutateConfig(() => ({ push: { mode: "relay", relays: [proxy.url] } }));
     const register = async () => {
       const phone = await registerPhone(proxy.url);
@@ -403,7 +406,9 @@ async function runCanary(
         publicKey: vectors.recipient.publicKey,
         sendToken: phone.sendToken,
         events: ["blocked", "error", "notify", "pairing_approval", "device_enrolled"],
-        suites: ["aes-256-gcm"],
+        suites: ["chacha20-poly1305", "aes-256-gcm", "xwing-aes-256-gcm"],
+        pqKeyId: vectors.xwing.recipient.keyId,
+        pqPublicKey: vectors.xwing.recipient.publicKey,
       });
       return phone;
     };
@@ -636,9 +641,18 @@ async function runCanary(
       }
     }
 
-    // Not vacuous: each captured payload is the fixed template around an envelope that the
-    // phone's key opens back to the canaries.
+    // Not vacuous: each captured payload is the fixed template around an X-Wing envelope that
+    // the phone's X-Wing key opens back to the canaries.
     const serverPublicKey = createPublicKey(identity.publicKeyPem);
+    const xwingKeys = {
+      recipientPrivateKey: Buffer.from(vectors.xwing.recipient.privateKey, "base64url"),
+      serverPublicKey,
+    };
+    const requireXWing = (envelope: string, what: string) => {
+      if (envelope.length !== 2306 || Buffer.from(envelope, "base64url")[0] !== 0x03) {
+        fail(`${name}: ${what} was not sealed post-quantum (suite 0x03, 2,306 characters)`);
+      }
+    };
     const opened = [];
     for (const request of apns) {
       const payload = JSON.parse(request.payload) as { aps: unknown; e: string };
@@ -652,30 +666,22 @@ async function runCanary(
       ) {
         fail(`${name}: APNs payload is not the fixed template`);
       }
-      opened.push(
-        await openPushEnvelopeForTest(payload.e, {
-          recipientPrivateKey: Buffer.from(vectors.recipient.privateKey, "base64url"),
-          serverPublicKey: serverPublicKey,
-        }),
-      );
+      requireXWing(payload.e, "an alert");
+      opened.push(await openPushEnvelopeForTest(payload.e, xwingKeys));
     }
     const decrypted = JSON.stringify(opened);
     for (const [label, canary] of Object.entries(canaries)) {
       if (!decrypted.includes(canary)) fail(`${name}: ${label} canary did not survive encryption`);
     }
     // The card's top line opens to the waiting session's name and question, like an alert.
-    const cardTop = JSON.stringify(
-      await openPushEnvelopeForTest(liveTop as string, {
-        recipientPrivateKey: Buffer.from(vectors.recipient.privateKey, "base64url"),
-        serverPublicKey: serverPublicKey,
-      }),
-    );
+    requireXWing(liveTop as string, "the card's top line");
+    const cardTop = JSON.stringify(await openPushEnvelopeForTest(liveTop as string, xwingKeys));
     for (const canary of [canaries.sessionName, canaries.agentTitle, canaries.sessionId]) {
       if (!cardTop.includes(canary))
         fail(`${name}: the card's top line does not open to ${canary}`);
     }
     console.log(
-      `PASS ${name}: 3 pushes (1 after re-registering the same key) and a Live Activity that started with a sealed top line, turned off and on across two reconnects on one permission, and updated; canaries absent from relay input (${surfaces["relay input"].length} B), logs (${surfaces["relay logs"].length} B), storage (${surfaces["relay storage"].length} B), APNs output (${surfaces["APNs output"].length} B); all 3 envelopes open to them`,
+      `PASS ${name}: 3 pushes (1 after re-registering the same keys) and a Live Activity that started with a sealed top line, turned off and on across two reconnects on one permission, and updated; canaries absent from relay input (${surfaces["relay input"].length} B), logs (${surfaces["relay logs"].length} B), storage (${surfaces["relay storage"].length} B), APNs output (${surfaces["APNs output"].length} B); all 3 envelopes and the top line are X-Wing (0x03, APNs alert payload ${Math.max(...apns.map((request) => Buffer.byteLength(request.payload)))} B) and open to them`,
     );
     return {
       canaries,
@@ -701,7 +707,7 @@ if (writeCapture) {
   const fixture = {
     _meta: {
       description:
-        "APNs payloads captured from the node relay in scripts/push-canary.ts. Apple tests decrypt them with the cryptokit-hpke.json recipient key. Test keys only.",
+        "APNs payloads captured from the node relay in scripts/push-canary.ts, sealed to the cryptokit-hpke.json recipient keys. Test keys only.",
       generator: "server/scripts/push-canary.ts --write-capture",
     },
     now: nodeRun.now,

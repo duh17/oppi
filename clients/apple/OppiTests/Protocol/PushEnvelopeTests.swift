@@ -12,6 +12,12 @@ struct PushEnvelopeTests {
         struct Server: Decodable { let publicKey: String; let fingerprint: String }
         struct Valid: Decodable { let name: String; let envelope: String }
         struct Invalid: Decodable { let name: String; let envelope: String; let reason: String }
+        /// `0x03` envelopes, sealed to an X-Wing recipient whose `privateKey` is the seed.
+        struct XWing: Decodable {
+            let recipient: Recipient
+            let valid: [Valid]
+            let invalid: [Invalid]
+        }
         struct RegistrationSignature: Decodable {
             struct Input: Decodable {
                 let deviceId: String
@@ -21,6 +27,8 @@ struct PushEnvelopeTests {
                 let sendToken: String
                 let relay: String
                 let issuedAt: Int64
+                let pqKeyId: String?
+                let pqPublicKey: String?
             }
             let input: Input
             let message: String
@@ -31,17 +39,24 @@ struct PushEnvelopeTests {
         let server: Server
         let valid: [Valid]
         let invalid: [Invalid]
+        let xwing: XWing
         let registrationSignature: RegistrationSignature
+        let registrationPqSignature: RegistrationSignature
+
+        /// Every valid envelope: `0x02`, then `0x03`.
+        var allValid: [Valid] { valid + xwing.valid }
+        var allInvalid: [Invalid] { invalid + xwing.invalid }
     }
 
     static func vectors() throws -> ServerVectors {
         try JSONDecoder().decode(ServerVectors.self, from: ProtocolFixtures.data("push/vectors/server-envelopes.json"))
     }
 
-    /// Expected plaintext of a valid case, decoded from the vector's JSON.
+    /// Expected plaintext of a valid case of either suite, decoded from the vector's JSON.
     static func expectedPlaintext(_ name: String) throws -> PushPlaintext {
         let root = try #require(JSONSerialization.jsonObject(with: ProtocolFixtures.data("push/vectors/server-envelopes.json")) as? [String: Any])
-        let valid = try #require(root["valid"] as? [[String: Any]])
+        let xwing = try #require(root["xwing"] as? [String: Any])
+        let valid = try #require(root["valid"] as? [[String: Any]]) + (try #require(xwing["valid"] as? [[String: Any]]))
         let entry = try #require(valid.first { $0["name"] as? String == name })
         let json = try JSONSerialization.data(withJSONObject: try #require(entry["plaintext"]))
         return try JSONDecoder().decode(PushPlaintext.self, from: json)
@@ -49,28 +64,45 @@ struct PushEnvelopeTests {
 
     static let serverId = "sha256:vector-server"
 
+    /// A phone holding both recipients' keys for the vector server, as the extension holds an
+    /// X25519 and an X-Wing key per server.
     static func keyLookup(_ vectors: ServerVectors) throws -> (Data) -> PushKeyMaterial? {
-        let material = PushKeyMaterial(
-            privateKey: try #require(Data(base64URLEncoded: vectors.recipient.privateKey)),
-            serverPublicKey: try #require(Data(base64URLEncoded: vectors.server.publicKey)),
-            serverId: serverId
-        )
-        let keyId = try #require(Data(base64URLEncoded: vectors.recipient.keyId))
-        return { $0 == keyId ? material : nil }
+        let serverPublicKey = try #require(Data(base64URLEncoded: vectors.server.publicKey))
+        var keys: [Data: PushKeyMaterial] = [:]
+        for (recipient, kem) in [(vectors.recipient, PushEnvelope.KEM.x25519), (vectors.xwing.recipient, .xwing)] {
+            keys[try #require(Data(base64URLEncoded: recipient.keyId))] = PushKeyMaterial(
+                privateKey: try #require(Data(base64URLEncoded: recipient.privateKey)),
+                kem: kem,
+                serverPublicKey: serverPublicKey,
+                serverId: serverId
+            )
+        }
+        return { [keys] in keys[$0] }
     }
 
     static func now(_ vectors: ServerVectors) -> Date {
         Date(timeIntervalSince1970: vectors.now / 1000)
     }
 
+    static func suite(of envelope: String) throws -> PushEnvelope.Suite? {
+        let bytes = try #require(Data(base64URLEncoded: envelope))
+        return PushEnvelope.Suite(rawValue: try #require(bytes.first))
+    }
+
     @Test func opensEveryEnvelopeTheServerSealed() throws {
         let vectors = try Self.vectors()
         let key = try Self.keyLookup(vectors)
         #expect(!vectors.valid.isEmpty)
+        #expect(!vectors.xwing.valid.isEmpty)
+        // The server seals AES-256-GCM over X25519, or over X-Wing for a phone that registered an
+        // X-Wing key; byte 0 says which, and the signature covers it.
         for vector in vectors.valid {
-            let bytes = try #require(Data(base64URLEncoded: vector.envelope))
-            // The server seals AES-256-GCM now; byte 0 says so, and the signature covers it.
-            #expect(bytes[bytes.startIndex] == PushEnvelope.Suite.aes256Gcm.rawValue, "\(vector.name)")
+            #expect(try Self.suite(of: vector.envelope) == .aes256Gcm, "\(vector.name)")
+        }
+        for vector in vectors.xwing.valid {
+            #expect(try Self.suite(of: vector.envelope) == .xwingAes256Gcm, "\(vector.name)")
+        }
+        for vector in vectors.allValid {
             let opened = try PushEnvelopeOpener.open(base64url: vector.envelope, now: Self.now(vectors), key: key)
             #expect(opened.plaintext == (try Self.expectedPlaintext(vector.name)), "\(vector.name)")
             #expect(opened.serverId == Self.serverId)
@@ -78,8 +110,9 @@ struct PushEnvelopeTests {
     }
 
     /// App and server versions drift: envelopes sealed before the server moved to AES-256-GCM
-    /// are still ChaCha20-Poly1305, and byte 0 picks the suite rather than the app assuming one.
-    @Test func opensBothSuitesTheEnvelopeCanName() throws {
+    /// are still ChaCha20-Poly1305, an older server seals AES-256-GCM over X25519, a newer one
+    /// X-Wing; byte 0 picks the suite rather than the app assuming one.
+    @Test func opensEverySuiteTheEnvelopeCanName() throws {
         struct Capture: Decodable {
             let now: Double
             let serverPublicKey: String
@@ -111,6 +144,7 @@ struct PushEnvelopeTests {
             privateKey: try #require(
                 Data(base64URLEncoded: try Self.vectors().recipient.privateKey)
             ),
+            kem: .x25519,
             serverPublicKey: try #require(Data(base64URLEncoded: capture.serverPublicKey)),
             serverId: Self.serverId
         )
@@ -127,15 +161,22 @@ struct PushEnvelopeTests {
             key: try Self.keyLookup(vectors)
         )
         #expect(openedAES.plaintext.v == 1)
-        // The wire names the server knows (server/src/push/suites.ts).
-        #expect(Set(PushEnvelope.suites) == ["chacha20-poly1305", "aes-256-gcm"])
+        let xwing = try #require(vectors.xwing.valid.first).envelope
+        #expect(try Self.suite(of: xwing) == .xwingAes256Gcm)
+        let openedXWing = try PushEnvelopeOpener.open(base64url: xwing, now: Self.now(vectors), key: try Self.keyLookup(vectors))
+        #expect(openedXWing.plaintext.v == 1)
+        // The wire names the server knows (server/src/push/suites.ts). The X25519 suites stay
+        // listed: a server that cannot seal X-Wing falls back to AES-256-GCM only for a phone
+        // that named it.
+        #expect(Set(PushEnvelope.suites) == ["chacha20-poly1305", "aes-256-gcm", "xwing-aes-256-gcm"])
     }
 
     @Test func rejectsEveryInvalidEnvelopeForItsReason() throws {
         let vectors = try Self.vectors()
         let key = try Self.keyLookup(vectors)
         #expect(!vectors.invalid.isEmpty)
-        for vector in vectors.invalid {
+        #expect(!vectors.xwing.invalid.isEmpty)
+        for vector in vectors.allInvalid {
             do {
                 _ = try PushEnvelopeOpener.open(base64url: vector.envelope, now: Self.now(vectors), key: key)
                 Issue.record("\(vector.name) opened")
@@ -150,7 +191,7 @@ struct PushEnvelopeTests {
     @Test func theCardLineOpensAGenuineEnvelopeOfAnyAgeAndNothingElse() throws {
         let vectors = try Self.vectors()
         let key = try Self.keyLookup(vectors)
-        for vector in vectors.invalid {
+        for vector in vectors.allInvalid {
             do {
                 let opened = try PushEnvelopeOpener.openSigned(base64url: vector.envelope, key: key)
                 #expect(vector.reason == "stale", "\(vector.name) opened")
@@ -169,6 +210,33 @@ struct PushEnvelopeTests {
         let derived = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateKey).publicKey
         #expect(derived.rawRepresentation == publicKey)
         #expect(PushEnvelope.keyId(forPublicKey: publicKey).base64URLEncodedString == vectors.recipient.keyId)
+    }
+
+    /// The phone registers the public key of the seed it stores; the server seals to that key
+    /// and names it by its `kid`.
+    @Test func derivesTheXWingPublicKeyAndKeyIdFromTheSeed() throws {
+        let recipient = try Self.vectors().xwing.recipient
+        let seed = try #require(Data(base64URLEncoded: recipient.privateKey))
+        let publicKey = try PushEnvelope.KEM.xwing.publicKey(forPrivateKey: seed)
+        #expect(publicKey.base64URLEncodedString == recipient.publicKey)
+        #expect(publicKey.count == 1216)
+        #expect(PushEnvelope.keyId(forPublicKey: publicKey).base64URLEncodedString == recipient.keyId)
+    }
+
+    @Test func signsTheSameXWingRegistrationBytesTheServerVerifies() throws {
+        let vector = try Self.vectors().registrationPqSignature
+        let pqPublicKey = try #require(vector.input.pqPublicKey)
+        let message = PushRegistrationSignature.pqMessage(
+            deviceId: vector.input.deviceId,
+            serverFingerprint: vector.input.serverFingerprint,
+            pqKeyId: try #require(vector.input.pqKeyId),
+            pqPublicKey: try #require(Data(base64URLEncoded: pqPublicKey)),
+            keyId: vector.input.keyId,
+            sendToken: vector.input.sendToken,
+            relay: vector.input.relay,
+            issuedAt: vector.input.issuedAt
+        )
+        #expect(message.base64URLEncodedString == vector.message)
     }
 
     @Test func signsTheSameRegistrationBytesTheServerVerifies() throws {
@@ -213,9 +281,24 @@ struct PushEnvelopeTests {
     @Test func distinctPushesOpenInAnyOrder() throws {
         let vectors = try Self.vectors()
         let open = try Self.ledgerOpener(vectors)
-        for vector in vectors.valid.reversed() {
+        for vector in vectors.allValid.reversed() {
             #expect(Self.rejection(open(vector.envelope, Self.now(vectors))) == nil, "\(vector.name)")
         }
+    }
+
+    /// An X-Wing push's message id is SHA-256 of its 1,120-byte `enc` (spec §2.5 step 7), so
+    /// the ledger keeps 32 bytes per push for either suite.
+    @Test func anXWingReplayIsRejectedByItsHashedEnc() throws {
+        let vectors = try Self.vectors()
+        let envelope = try #require(vectors.xwing.valid.first).envelope
+        let bytes = try #require(Data(base64URLEncoded: envelope))
+        let enc = bytes[(bytes.startIndex + PushEnvelope.headerLength)..<(bytes.startIndex + PushEnvelope.headerLength + 1120)]
+        let opened = try PushEnvelopeOpener.open(base64url: envelope, now: Self.now(vectors), key: try Self.keyLookup(vectors))
+        #expect(opened.messageId == Data(SHA256.hash(data: enc)))
+
+        let open = try Self.ledgerOpener(vectors)
+        #expect(Self.rejection(open(envelope, Self.now(vectors))) == nil)
+        #expect(Self.rejection(open(envelope, Self.now(vectors))) == .replay)
     }
 
     @Test func aReplayIsRejectedForAsLongAsTheEnvelopeIsFresh() throws {
@@ -244,6 +327,50 @@ struct PushEnvelopeTests {
         let replayAtLastFreshSecond = ledger.accept(messageId: messageId, keyId: keyId, now: lastFresh)
         #expect(first)
         #expect(!replayAtLastFreshSecond)
+    }
+
+    // MARK: - Push key records
+
+    /// A keychain record as builds before X-Wing write and read it.
+    private struct RecordBeforeXWing: Codable {
+        let privateKey: Data
+        let serverId: String
+        let serverPublicKey: Data
+        let createdAt: Date
+    }
+
+    /// Keys saved before the update keep opening pushes: a record without a kind is X25519.
+    @Test func aKeyRecordFromBeforeXWingStaysAnX25519Key() throws {
+        let vectors = try Self.vectors()
+        let saved = try JSONEncoder().encode(RecordBeforeXWing(
+            privateKey: try #require(Data(base64URLEncoded: vectors.recipient.privateKey)),
+            serverId: Self.serverId,
+            serverPublicKey: try #require(Data(base64URLEncoded: vectors.server.publicKey)),
+            createdAt: Date(timeIntervalSince1970: 1_760_000_000)
+        ))
+
+        let record = try JSONDecoder().decode(PushSharedStore.KeyRecord.self, from: saved)
+        #expect(record.kem == .x25519)
+        #expect(try record.keyId.base64URLEncodedString == vectors.recipient.keyId)
+    }
+
+    /// An X-Wing record keeps its kind across the keychain, and a build from before X-Wing skips
+    /// it rather than taking the seed for an X25519 key it would register and rotate.
+    @Test func anXWingKeyRecordIsOneOnlyAnXWingAwareBuildReads() throws {
+        let vectors = try Self.vectors()
+        let record = PushSharedStore.KeyRecord(
+            privateKey: try #require(Data(base64URLEncoded: vectors.xwing.recipient.privateKey)),
+            kem: .xwing,
+            serverId: Self.serverId,
+            serverPublicKey: try #require(Data(base64URLEncoded: vectors.server.publicKey)),
+            createdAt: Date(timeIntervalSince1970: 1_760_000_000)
+        )
+        let saved = try JSONEncoder().encode(record)
+
+        let read = try JSONDecoder().decode(PushSharedStore.KeyRecord.self, from: saved)
+        #expect(read == record)
+        #expect(try read.keyId.base64URLEncodedString == vectors.xwing.recipient.keyId)
+        #expect(throws: DecodingError.self) { try JSONDecoder().decode(RecordBeforeXWing.self, from: saved) }
     }
 
     // MARK: - Replay ledger file
@@ -434,7 +561,7 @@ struct PushEnvelopeTests {
         redaction: PushRedactionSnapshot
     ) throws -> PushAlertPresentation {
         let vectors = try Self.vectors()
-        let envelope = try #require(vectors.valid.first { $0.name == name }).envelope
+        let envelope = try #require(vectors.allValid.first { $0.name == name }).envelope
         return PushNotificationOpening.presentation(
             for: PushNotificationOpening.open(
                 userInfo: ["aps": ["alert": ["title": "Oppi"]], "e": envelope],
@@ -526,10 +653,12 @@ struct PushEnvelopeTests {
 
     /// The extension tags the pairing alert it opened, so its Deny acts on that approval, with
     /// App Lock on as well.
-    @Test func aPairingAlertTheExtensionOpenedCanBeDenied() throws {
-        let approvalId = try #require(try Self.expectedPlaintext("pairing-approval").approvalId)
+    /// The tag comes from the push key that opened the alert, X25519 key or X-Wing seed alike.
+    @Test(arguments: ["pairing-approval", "xwing-pairing-approval"])
+    func aPairingAlertTheExtensionOpenedCanBeDenied(name: String) throws {
+        let approvalId = try #require(try Self.expectedPlaintext(name).approvalId)
         for appLock in [false, true] {
-            let alert = try present("pairing-approval", redaction: PushRedactionSnapshot(appLockEnabled: appLock, lockedScopes: []))
+            let alert = try present(name, redaction: PushRedactionSnapshot(appLockEnabled: appLock, lockedScopes: []))
             let request = AttentionNotificationService.openRequest(
                 categoryIdentifier: alert.categoryIdentifier,
                 actionIdentifier: AttentionNotificationService.pairingDenyActionId,

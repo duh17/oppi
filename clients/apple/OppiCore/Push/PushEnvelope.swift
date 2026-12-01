@@ -1,18 +1,74 @@
 import CryptoKit
 import Foundation
 
-/// Push envelope v1 (protocol/push/spec.md §2): HPKE ciphertext (DHKEM(X25519), HKDF-SHA256,
-/// and the AEAD suite byte 0 names) signed by the paired
-/// server's Ed25519 identity key. Opened only on this device, by the Notification Service
-/// Extension; the relay and APNs carry it without the key.
+/// Push envelope v1 (protocol/push/spec.md §2): HPKE ciphertext (HKDF-SHA256, with the KEM
+/// and AEAD byte 0 names) signed by the paired server's Ed25519 identity key. Opened only on
+/// this device, by the Notification Service Extension; the relay and APNs carry it without
+/// the key.
 enum PushEnvelope {
-    /// Byte 0: the envelope's version, which also names the HPKE AEAD suite (spec §2.1). Both
-    /// suites append a 16-byte tag, so an envelope is 641 bytes either way, and the signature
-    /// covers this byte. A server and an app that drifted apart still read each other's pushes.
+    /// The key-encapsulation mechanism of a push key. The phone holds a key of each kind per
+    /// server (spec §1): CryptoKit does not expose the X25519 half of an X-Wing key, and a
+    /// server that cannot seal X-Wing still needs a 32-byte X25519 key.
+    enum KEM: CaseIterable, Sendable {
+        case x25519
+        /// X-Wing: ML-KEM-768 with X25519, the post-quantum hybrid. Its private key is the
+        /// 32-byte seed, so it fits the same keychain record and action tag as an X25519 key.
+        case xwing
+
+        /// A new 32-byte private key: a raw X25519 key, or an X-Wing seed.
+        func newPrivateKey() throws -> Data {
+            switch self {
+            case .x25519: Curve25519.KeyAgreement.PrivateKey().rawRepresentation
+            case .xwing: try XWingMLKEM768X25519.PrivateKey.generate().seedRepresentation
+            }
+        }
+
+        /// The raw public key a server seals to: 32 bytes, or 1,216 for X-Wing (the ML-KEM-768
+        /// encapsulation key, then the X25519 key).
+        func publicKey(forPrivateKey privateKey: Data) throws -> Data {
+            switch self {
+            case .x25519:
+                try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateKey).publicKey.rawRepresentation
+            case .xwing:
+                try XWingMLKEM768X25519.PrivateKey(seedRepresentation: privateKey, publicKey: nil)
+                    .publicKey.rawRepresentation
+            }
+        }
+
+        fileprivate func recipient(
+            privateKey: Data,
+            ciphersuite: HPKE.Ciphersuite,
+            encapsulatedKey: Data
+        ) throws -> HPKE.Recipient {
+            switch self {
+            case .x25519:
+                try HPKE.Recipient(
+                    privateKey: Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateKey),
+                    ciphersuite: ciphersuite,
+                    info: hpkeInfo,
+                    encapsulatedKey: encapsulatedKey
+                )
+            case .xwing:
+                try HPKE.Recipient(
+                    privateKey: XWingMLKEM768X25519.PrivateKey(seedRepresentation: privateKey, publicKey: nil),
+                    ciphersuite: ciphersuite,
+                    info: hpkeInfo,
+                    encapsulatedKey: encapsulatedKey
+                )
+            }
+        }
+    }
+
+    /// Byte 0: the envelope's version, which names the HPKE suite (spec §2.1) and with it the
+    /// envelope's length. The signature covers this byte. A server and an app that drifted
+    /// apart still read each other's pushes.
     enum Suite: UInt8, CaseIterable, Sendable {
         /// Every envelope sealed before the server moved to AES-256-GCM.
         case chacha20Poly1305 = 0x01
         case aes256Gcm = 0x02
+        /// X-Wing and AES-256-GCM: an envelope recorded today stays closed to a future quantum
+        /// computer while either ML-KEM-768 or X25519 holds.
+        case xwingAes256Gcm = 0x03
 
         var ciphersuite: HPKE.Ciphersuite {
             switch self {
@@ -26,6 +82,8 @@ enum PushEnvelope {
                     kdf: .HKDF_SHA256,
                     aead: .AES_GCM_256
                 )
+            case .xwingAes256Gcm:
+                return .XWingMLKEM768X25519_SHA256_AES_GCM_256
             }
         }
 
@@ -34,21 +92,39 @@ enum PushEnvelope {
             switch self {
             case .chacha20Poly1305: "chacha20-poly1305"
             case .aes256Gcm: "aes-256-gcm"
+            case .xwingAes256Gcm: "xwing-aes-256-gcm"
             }
         }
+
+        /// The kind of push key this suite seals to.
+        var kem: KEM {
+            self == .xwingAes256Gcm ? .xwing : .x25519
+        }
+
+        /// `enc`: an ephemeral X25519 public key, or the X-Wing ciphertext (ML-KEM-768's 1,088
+        /// bytes, then the ephemeral X25519 key).
+        var encapsulatedKeyLength: Int {
+            switch kem {
+            case .x25519: 32
+            case .xwing: 1120
+            }
+        }
+
+        var signedLength: Int { headerLength + encapsulatedKeyLength + ciphertextLength }
+        /// 641 bytes, or 1,729 for X-Wing. Every envelope of a suite has its suite's length.
+        var length: Int { signedLength + signatureLength }
     }
 
-    /// The suites this app opens, as the registration lists them.
+    /// The suites this app opens, as the registration lists them. X-Wing never goes alone: a
+    /// server that cannot seal it right now (an older server, a runtime without ML-KEM, a relay
+    /// that refuses its size) seals AES-256-GCM instead, but only for a phone that listed it.
     static var suites: [String] { Suite.allCases.map(\.name) }
 
     static let keyIdLength = 16
-    static let encapsulatedKeyLength = 32
     static let paddedPlaintextLength = 512
     static let ciphertextLength = paddedPlaintextLength + 16
     static let signatureLength = 64
     static let headerLength = 1 + keyIdLength
-    static let signedLength = headerLength + encapsulatedKeyLength + ciphertextLength
-    static let length = signedLength + signatureLength
 
     static let hpkeInfo = Data("oppi-push-envelope-v1".utf8)
     static let signatureLabel = Data("oppi-push-envelope-v1-sig".utf8) + Data([0])
@@ -57,7 +133,7 @@ enum PushEnvelope {
     static let maxAge: TimeInterval = 3600 + 300
     static let maxClockSkew: TimeInterval = 300
 
-    /// `kid`: the first 16 bytes of SHA-256 of the raw X25519 public key.
+    /// `kid`: the first 16 bytes of SHA-256 of the raw public key, of either kind.
     static func keyId(forPublicKey publicKey: Data) -> Data {
         Data(SHA256.hash(data: publicKey).prefix(keyIdLength))
     }
@@ -211,8 +287,10 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
 
 /// What the extension needs to open envelopes for one paired server's push key.
 struct PushKeyMaterial: Sendable {
-    /// 32-byte raw X25519 private key (`Curve25519.KeyAgreement.PrivateKey.rawRepresentation`).
+    /// 32 bytes: the raw X25519 private key (`Curve25519.KeyAgreement.PrivateKey.rawRepresentation`),
+    /// or the X-Wing seed (`XWingMLKEM768X25519.PrivateKey.seedRepresentation`).
     let privateKey: Data
+    let kem: PushEnvelope.KEM
     /// Raw Ed25519 identity public key of the server this key belongs to.
     let serverPublicKey: Data
     /// `PairedServer.id` (the server identity fingerprint).
@@ -221,8 +299,9 @@ struct PushKeyMaterial: Sendable {
 
 struct OpenedPushEnvelope: Sendable {
     let keyId: Data
-    /// The HPKE `enc`: a fresh ephemeral X25519 public key per push, covered by the signature,
-    /// so it identifies the push for replay checks (spec §2.5 step 7).
+    /// Identifies the push for replay checks (spec §2.5 step 7): the HPKE `enc`, which is fresh
+    /// per push and covered by the signature. For X-Wing it is SHA-256 of the 1,120-byte
+    /// `enc`, so a replay ledger entry stays small.
     let messageId: Data
     let serverId: String
     let plaintext: PushPlaintext
@@ -242,7 +321,7 @@ struct PushActionTag: Sendable {
     let keyId: Data
     private let key: SymmetricKey
 
-    /// `privateKey`: the raw X25519 push key `keyId` names.
+    /// `privateKey`: the push key `keyId` names, as `PushKeyMaterial.privateKey` holds it.
     init(keyId: Data, privateKey: Data) {
         self.keyId = keyId
         key = HKDF<SHA256>.deriveKey(
@@ -305,23 +384,23 @@ enum PushEnvelopeOpener {
         base64url envelope: String,
         key: (Data) -> PushKeyMaterial?
     ) throws(PushEnvelopeRejection) -> OpenedPushEnvelope {
-        guard let bytes = Data(base64URLEncoded: envelope), bytes.count == PushEnvelope.length else {
-            throw .size
-        }
-        let base = bytes.startIndex
-        guard let suite = PushEnvelope.Suite(rawValue: bytes[base]) else { throw .version }
+        guard let bytes = Data(base64URLEncoded: envelope), let version = bytes.first else { throw .size }
+        guard let suite = PushEnvelope.Suite(rawValue: version) else { throw .version }
+        guard bytes.count == suite.length else { throw .size }
 
+        let base = bytes.startIndex
         let header = bytes[base..<(base + PushEnvelope.headerLength)]
         let keyId = Data(bytes[(base + 1)..<(base + PushEnvelope.headerLength)])
         let encStart = base + PushEnvelope.headerLength
-        let ctStart = encStart + PushEnvelope.encapsulatedKeyLength
-        let sigStart = base + PushEnvelope.signedLength
+        let ctStart = encStart + suite.encapsulatedKeyLength
+        let sigStart = base + suite.signedLength
         let encapsulatedKey = Data(bytes[encStart..<ctStart])
         let ciphertext = Data(bytes[ctStart..<sigStart])
         let signed = Data(bytes[base..<sigStart])
         let signature = Data(bytes[sigStart...])
 
-        guard let material = key(keyId) else { throw .unknownKey }
+        // A key of the other kind is no key for this envelope.
+        guard let material = key(keyId), material.kem == suite.kem else { throw .unknownKey }
         guard let serverKey = try? Curve25519.Signing.PublicKey(rawRepresentation: material.serverPublicKey),
               serverKey.isValidSignature(signature, for: PushEnvelope.signatureLabel + signed) else {
             throw .signature
@@ -329,11 +408,9 @@ enum PushEnvelopeOpener {
 
         let padded: Data
         do {
-            let privateKey = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: material.privateKey)
-            var recipient = try HPKE.Recipient(
-                privateKey: privateKey,
+            var recipient = try suite.kem.recipient(
+                privateKey: material.privateKey,
                 ciphersuite: suite.ciphersuite,
-                info: PushEnvelope.hpkeInfo,
                 encapsulatedKey: encapsulatedKey
             )
             padded = try recipient.open(ciphertext, authenticating: Data(header))
@@ -342,9 +419,13 @@ enum PushEnvelopeOpener {
         }
 
         let plaintext = try decodePadded(padded)
+        let messageId = switch suite.kem {
+        case .x25519: encapsulatedKey
+        case .xwing: Data(SHA256.hash(data: encapsulatedKey))
+        }
         return OpenedPushEnvelope(
             keyId: keyId,
-            messageId: encapsulatedKey,
+            messageId: messageId,
             serverId: material.serverId,
             plaintext: plaintext,
             actionTag: PushActionTag(keyId: keyId, privateKey: material.privateKey)
@@ -366,7 +447,7 @@ enum PushEnvelopeOpener {
     }
 }
 
-/// Replay state (spec §2.5 step 7): per push key, the message id (HPKE `enc`) of every push
+/// Replay state (spec §2.5 step 7): per push key, the message id (`OpenedPushEnvelope`) of every push
 /// accepted within the freshness window, with when it was accepted. The server keeps no
 /// replay state, so re-registering the same key, a restored server config, or a server
 /// restart cannot collide with ids this phone has already seen, and APNs reordering is

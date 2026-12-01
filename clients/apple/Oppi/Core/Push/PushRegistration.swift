@@ -1,4 +1,3 @@
-import CryptoKit
 import OSLog
 import UIKit
 
@@ -13,10 +12,10 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Push
 /// 2. registers the token with the relay, with App Attest when the device supports it;
 /// 3. mints a send permission for this server at the relay, or reuses the one this phone
 ///    already gave the server (`PushSendTokenStore`);
-/// 4. sends the server this device's X25519 push public key for that server and the send
-///    token, signed by the device's pairing key;
+/// 4. sends the server this device's two push public keys for that server, X25519 and X-Wing,
+///    and the send token, signed by the device's pairing key;
 /// 5. checks the server's Ed25519 key against the fingerprint pinned at pairing and stores
-///    it with the private key for the Notification Service Extension.
+///    it with the private keys for the Notification Service Extension.
 ///
 /// The server also learns whether this phone shows its Live Activity (`LiveActivitySettings`),
 /// so it knows whether to drive the card while Oppi is closed. Whether it can is the phone's
@@ -337,7 +336,7 @@ final class PushRegistration {
         return try await task.value
     }
 
-    /// Give the server this phone's push key for it, `sendToken`, and whether this phone shows
+    /// Give the server this phone's push keys for it, `sendToken`, and whether this phone shows
     /// its Live Activity; then tell the relay, which learns the permission that may drive the
     /// card.
     private func sendToServer(
@@ -348,27 +347,39 @@ final class PushRegistration {
         sendToken: String
     ) async throws {
         let liveActivity = LiveActivitySettings.isEnabled(serverId: serverId)
-        let key = try currentOrNewKey(serverId: serverId)
-        let publicKey = key.privateKey.publicKey.rawRepresentation
-        let keyId = PushEnvelope.keyId(forPublicKey: publicKey).base64URLEncodedString
+        let key = try currentOrNewKey(.x25519, serverId: serverId)
+        let pqKey = try currentOrNewKey(.xwing, serverId: serverId)
         let issuedAt = Int64(Date().timeIntervalSince1970 * 1000)
         let message = PushRegistrationSignature.message(
             deviceId: deviceId,
             serverFingerprint: serverId,
-            keyId: keyId,
-            publicKey: publicKey,
+            keyId: key.keyId,
+            publicKey: key.publicKey,
             sendToken: sendToken,
             relay: relay.absoluteString,
             issuedAt: issuedAt
         )
-        let signature = try DeviceKeyProvider.shared.loadOrCreate().sign(message)
+        let pqMessage = PushRegistrationSignature.pqMessage(
+            deviceId: deviceId,
+            serverFingerprint: serverId,
+            pqKeyId: pqKey.keyId,
+            pqPublicKey: pqKey.publicKey,
+            keyId: key.keyId,
+            sendToken: sendToken,
+            relay: relay.absoluteString,
+            issuedAt: issuedAt
+        )
+        let deviceKey = try DeviceKeyProvider.shared.loadOrCreate()
         let response = try await api.putPushRegistration(PushRegistrationRequest(
-            keyId: keyId,
-            publicKey: publicKey.base64URLEncodedString,
+            keyId: key.keyId,
+            publicKey: key.publicKey.base64URLEncodedString,
             sendToken: sendToken,
             relay: relay.absoluteString,
             issuedAt: issuedAt,
-            signature: signature.base64URLEncodedString,
+            signature: try deviceKey.sign(message).base64URLEncodedString,
+            pqKeyId: pqKey.keyId,
+            pqPublicKey: pqKey.publicKey.base64URLEncodedString,
+            pqSignature: try deviceKey.sign(pqMessage).base64URLEncodedString,
             liveActivity: liveActivity,
             events: PushPlaintext.Event.allCases.map(\.rawValue),
             suites: PushEnvelope.suites
@@ -384,18 +395,23 @@ final class PushRegistration {
         // Pin: only the server whose identity this phone paired with may sign its pushes.
         guard let serverPublicKey = Data(base64URLEncoded: response.serverPublicKey),
               serverPublicKey.sha256Fingerprint == serverId,
-              response.keyId == keyId else {
+              response.keyId == key.keyId else {
             // The server releases the permission as it forgets the registration.
             try? await api.deletePushRegistration()
             PushSendTokenStore.delete(serverId: serverId)
             throw PushRegistrationError.serverKeyMismatch
         }
-        try PushSharedStore.saveKey(PushSharedStore.KeyRecord(
-            privateKey: key.privateKey.rawRepresentation,
-            serverId: serverId,
-            serverPublicKey: serverPublicKey,
-            createdAt: key.createdAt
-        ))
+        // The X-Wing key too, even from a server that ignored it: one that seals nothing to it
+        // costs a keychain item.
+        for pending in [key, pqKey] {
+            try PushSharedStore.saveKey(PushSharedStore.KeyRecord(
+                privateKey: pending.privateKey,
+                kem: pending.kem,
+                serverId: serverId,
+                serverPublicKey: serverPublicKey,
+                createdAt: pending.createdAt
+            ))
+        }
         pruneKeys(serverId: serverId, keeping: 2)
         // The relay learns this permission for the card, or that a new registration has one.
         LiveActivityRelaySync.shared.publish()
@@ -476,25 +492,39 @@ final class PushRegistration {
     // MARK: - Keys
 
     private struct PendingKey {
-        let privateKey: Curve25519.KeyAgreement.PrivateKey
+        let kem: PushEnvelope.KEM
+        let privateKey: Data
+        let publicKey: Data
         let createdAt: Date
+
+        var keyId: String { PushEnvelope.keyId(forPublicKey: publicKey).base64URLEncodedString }
     }
 
-    /// The newest key for this server unless it is due for rotation.
-    private func currentOrNewKey(serverId: String) throws -> PendingKey {
-        if let newest = PushSharedStore.allKeys().first(where: { $0.serverId == serverId }),
+    /// The newest key of `kem` for this server unless it is due for rotation. Each kind rotates
+    /// on its own.
+    private func currentOrNewKey(_ kem: PushEnvelope.KEM, serverId: String) throws -> PendingKey {
+        if let newest = PushSharedStore.allKeys().first(where: { $0.serverId == serverId && $0.kem == kem }),
            Date().timeIntervalSince(newest.createdAt) < Self.keyRotationInterval,
-           let privateKey = try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: newest.privateKey) {
-            return PendingKey(privateKey: privateKey, createdAt: newest.createdAt)
+           let publicKey = try? newest.publicKey {
+            return PendingKey(kem: kem, privateKey: newest.privateKey, publicKey: publicKey, createdAt: newest.createdAt)
         }
-        return PendingKey(privateKey: Curve25519.KeyAgreement.PrivateKey(), createdAt: Date())
+        let privateKey = try kem.newPrivateKey()
+        return PendingKey(
+            kem: kem,
+            privateKey: privateKey,
+            publicKey: try kem.publicKey(forPrivateKey: privateKey),
+            createdAt: Date()
+        )
     }
 
-    /// Keep the newest keys for a server: the previous one still opens pushes sealed before
-    /// the server learned the new key.
+    /// Keep the newest keys of each kind for a server: the previous one still opens pushes
+    /// sealed before the server learned the new key.
     private func pruneKeys(serverId: String, keeping count: Int) {
-        for record in PushSharedStore.allKeys().filter({ $0.serverId == serverId }).dropFirst(count) {
-            if let keyId = try? record.keyId { PushSharedStore.deleteKey(keyId: keyId) }
+        let keys = PushSharedStore.allKeys().filter { $0.serverId == serverId }
+        for kem in PushEnvelope.KEM.allCases {
+            for record in keys.filter({ $0.kem == kem }).dropFirst(count) {
+                if let keyId = try? record.keyId { PushSharedStore.deleteKey(keyId: keyId) }
+            }
         }
     }
 
@@ -610,15 +640,21 @@ struct PushRegistrationRequest: Encodable, Equatable, Sendable {
     let relay: String
     let issuedAt: Int64
     let signature: String
+    /// The X-Wing push key, for post-quantum envelopes (suite `0x03`), and the device key's
+    /// signature over it (`PushRegistrationSignature.pqMessage`). A server that predates them
+    /// ignores all three and keeps sealing to `publicKey`.
+    let pqKeyId: String
+    let pqPublicKey: String
+    let pqSignature: String
     /// This server may drive the Live Activity while Oppi is closed. Outside the signature:
     /// the relay holds the real tokens and refuses without them.
     let liveActivity: Bool
     /// The plaintext events this app can open; the server sends no other. Outside the signature:
     /// leaving one out only withholds alerts.
     let events: [String]
-    /// The envelope AEAD suites this app can open; the server seals with one of them and sends no
+    /// The envelope suites this app can open; the server seals with one of them and sends no
     /// alert to a device that did not name it. Outside the signature: leaving one out only
-    /// withholds alerts.
+    /// withholds alerts, or leaves them on X25519.
     let suites: [String]
 }
 

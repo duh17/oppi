@@ -2651,6 +2651,9 @@ struct APIClientTests {
             #expect(request.url?.path.hasSuffix("/me/push-registration") == true)
             let json = try? JSONSerialization.jsonObject(with: self.requestBodyData(request)) as? [String: Any]
             #expect(json?["keyId"] as? String == "kid")
+            #expect(json?["pqKeyId"] as? String == "pqkid")
+            #expect(json?["pqPublicKey"] as? String == "pqpk")
+            #expect(json?["pqSignature"] as? String == "pqsig")
             #expect(json?["sendToken"] as? String == "osp1.r.p.s")
             #expect(json?["issuedAt"] as? Int64 == 1_760_000_000_000)
             #expect(json?["liveActivity"] as? Bool == true)
@@ -2666,6 +2669,9 @@ struct APIClientTests {
             relay: "https://push.example.test",
             issuedAt: 1_760_000_000_000,
             signature: "sig",
+            pqKeyId: "pqkid",
+            pqPublicKey: "pqpk",
+            pqSignature: "pqsig",
             liveActivity: true,
             events: ["blocked", "notify"],
             suites: ["aes-256-gcm"]

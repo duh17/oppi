@@ -53,9 +53,9 @@ A managed session runs on classic (`sdk-backend.ts`), Pi's own runtime and the d
 
 Push is relay-only and end-to-end encrypted ([protocol/push/spec.md](../protocol/push/spec.md)); the server holds no APNs key. `server/src/push/` owns sealing and delivery:
 
-- `envelope.ts` is the only way to make a `SealedPushEnvelope`; `hpke.ts` implements RFC 9180 from `node:crypto` only (no third-party crypto package).
-- `relay-client.ts` prunes a registration only on a primary `410`. `push-sender.ts` keeps no per-push state and never writes config; the phone deduplicates on the envelope's HPKE `enc`.
-- `registration.ts`: the device's enrolled P-256 key signs the push key and send token. `relay-origin.ts`: relays are HTTPS (HTTP only on loopback), with no path or credentials.
+- `envelope.ts` is the only way to make a `SealedPushEnvelope`; `hpke.ts` implements RFC 9180, and X-Wing, from `node:crypto` and WebCrypto only (no third-party crypto package).
+- `relay-client.ts` prunes a registration only on a primary `410`. `push-sender.ts` keeps no per-push state and never writes config; the phone deduplicates on the envelope's HPKE `enc` (its SHA-256 for X-Wing).
+- `registration.ts`: the device's enrolled P-256 key signs the push keys and send token, the X-Wing key in a second signature. `relay-origin.ts`: relays are HTTPS (HTTP only on loopback), with no path or credentials.
 - `SessionPushNotifier` (`server/src/session-push-notifier.ts`) is the one owner of session alerts (pairing alerts stay in `device-pairing.ts`) and of who is offered the agent `notify` tool, whose contract (`plugins/notify/contract.ts`) both engines share. `PushSender` sends a device only the events its registration lists.
 - `live-activity-notifier.ts` owns the Live Activity; `LiveActivityBoard.swift` mirrors its card.
 - `PushRegistration` records live on `ServerConfig.pushRegistrations`; revoking a device or rotating the owner token removes them in the same write.

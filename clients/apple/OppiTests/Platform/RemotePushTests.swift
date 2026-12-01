@@ -222,6 +222,7 @@ struct PushSendPermissionTests {
         private var _sentTokens: [String] = []
         private var _sentEvents: [[String]] = []
         private var _sentSuites: [[String]] = []
+        private var _sentBodies: [Data] = []
         private var _sentLiveActivity: [Bool] = []
         private var _deletedPermissions: [String] = []
         private var _deletedRegistrations: [String] = []
@@ -229,7 +230,9 @@ struct PushSendPermissionTests {
         private var _goneSendTokens: Set<String> = []
         private var _everySendTokenGone = false
         private var _failures: [Call: (status: Int, error: String)] = [:]
-        let serverPublicKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
+        /// Signs what the server at localhost seals.
+        let serverSigningKey = Curve25519.Signing.PrivateKey()
+        var serverPublicKey: Data { serverSigningKey.publicKey.rawRepresentation }
         /// The server at `http://other-server`.
         let otherServerPublicKey = Curve25519.Signing.PrivateKey().publicKey.rawRepresentation
 
@@ -239,6 +242,8 @@ struct PushSendPermissionTests {
         var sentTokens: [String] { lock.withLock { _sentTokens } }
         var sentEvents: [[String]] { lock.withLock { _sentEvents } }
         var sentSuites: [[String]] { lock.withLock { _sentSuites } }
+        /// Each `PUT /me/push-registration` body.
+        var sentBodies: [Data] { lock.withLock { _sentBodies } }
         /// Each registration's `liveActivity`: whether the server should drive this phone's card.
         var sentLiveActivity: [Bool] { lock.withLock { _sentLiveActivity } }
         var deletedPermissions: [String] { lock.withLock { _deletedPermissions } }
@@ -298,7 +303,8 @@ struct PushSendPermissionTests {
                 lock.withLock { _deletedRegistrations.append(String(parts[2])) }
                 status = 204
             } else if request.httpMethod == "PUT", path.hasSuffix("/me/push-registration") {
-                let json = try JSONSerialization.jsonObject(with: Self.body(of: request)) as? [String: Any]
+                let sent = Self.body(of: request)
+                let json = try JSONSerialization.jsonObject(with: sent) as? [String: Any]
                 let token = json?["sendToken"] as? String ?? ""
                 let events = json?["events"] as? [String] ?? []
                 let suites = json?["suites"] as? [String] ?? []
@@ -306,6 +312,7 @@ struct PushSendPermissionTests {
                     _sentTokens.append(token)
                     _sentEvents.append(events)
                     _sentSuites.append(suites)
+                    _sentBodies.append(sent)
                     _sentLiveActivity.append(json?["liveActivity"] as? Bool ?? false)
                     return _everySendTokenGone || _goneSendTokens.contains(token)
                 }
@@ -513,7 +520,120 @@ struct PushSendPermissionTests {
             try storeRelayRegistration("r_A")
             try await connect()
 
-            #expect(backend.sentSuites == [["chacha20-poly1305", "aes-256-gcm"]])
+            #expect(backend.sentSuites == [["chacha20-poly1305", "aes-256-gcm", "xwing-aes-256-gcm"]])
+        }
+    }
+
+    /// The signed fields of a `PUT /me/push-registration` body.
+    private struct SentRegistration: Decodable {
+        let keyId: String
+        let publicKey: String
+        let sendToken: String
+        let relay: String
+        let issuedAt: Int64
+        let signature: String
+        let pqKeyId: String
+        let pqPublicKey: String
+        let pqSignature: String
+    }
+
+    private func lastRegistration() throws -> SentRegistration {
+        try JSONDecoder().decode(SentRegistration.self, from: try #require(backend.sentBodies.last))
+    }
+
+    /// True when the device key signed `message` (raw P-256 `r || s`), as the server checks it.
+    private static func deviceSigned(_ signature: String, _ message: Data) throws -> Bool {
+        let device = try DeviceKeyProvider.shared.loadOrCreate().publicKey
+        let point = Data([0x04])
+            + (try #require(Data(base64URLEncoded: device.x)))
+            + (try #require(Data(base64URLEncoded: device.y)))
+        return try P256.Signing.PublicKey(x963Representation: point).isValidSignature(
+            P256.Signing.ECDSASignature(rawRepresentation: try #require(Data(base64URLEncoded: signature))),
+            for: message
+        )
+    }
+
+    /// A `0x03` envelope as the server seals it (spec section 2): X-Wing to `publicKey`, signed
+    /// by the server at localhost.
+    private func sealXWing(_ plaintext: String, to publicKey: Data) throws -> String {
+        let json = Data(plaintext.utf8)
+        let header = Data([PushEnvelope.Suite.xwingAes256Gcm.rawValue]) + PushEnvelope.keyId(forPublicKey: publicKey)
+        var padded = Data([UInt8(json.count >> 8), UInt8(json.count & 0xFF)]) + json
+        padded.append(Data(count: PushEnvelope.paddedPlaintextLength - padded.count))
+        var sender = try HPKE.Sender(
+            recipientKey: XWingMLKEM768X25519.PublicKey(rawRepresentation: publicKey),
+            ciphersuite: PushEnvelope.Suite.xwingAes256Gcm.ciphersuite,
+            info: PushEnvelope.hpkeInfo
+        )
+        let signed = header + sender.encapsulatedKey + (try sender.seal(padded, authenticating: header))
+        let signature = try backend.serverSigningKey.signature(for: PushEnvelope.signatureLabel + signed)
+        return (signed + signature).base64URLEncodedString
+    }
+
+    /// The device key signs the X-Wing key (spec section 5), or a server answers `401` to the
+    /// whole registration. The extension then opens a post-quantum push sealed to that key with
+    /// the key this phone kept for it.
+    @Test func registrationSignsTheXWingKeyThatOpensTheServersPushes() async throws {
+        try await withBackend {
+            try storeRelayRegistration("r_A")
+            try await connect()
+
+            let sent = try lastRegistration()
+            let publicKey = try #require(Data(base64URLEncoded: sent.publicKey))
+            let pqPublicKey = try #require(Data(base64URLEncoded: sent.pqPublicKey))
+            #expect(pqPublicKey.count == 1216)
+            #expect(PushEnvelope.keyId(forPublicKey: pqPublicKey).base64URLEncodedString == sent.pqKeyId)
+            #expect(try Self.deviceSigned(sent.signature, PushRegistrationSignature.message(
+                deviceId: "d_phone", serverFingerprint: serverId, keyId: sent.keyId, publicKey: publicKey,
+                sendToken: sent.sendToken, relay: sent.relay, issuedAt: sent.issuedAt
+            )))
+            #expect(try Self.deviceSigned(sent.pqSignature, PushRegistrationSignature.pqMessage(
+                deviceId: "d_phone", serverFingerprint: serverId, pqKeyId: sent.pqKeyId, pqPublicKey: pqPublicKey,
+                keyId: sent.keyId, sendToken: sent.sendToken, relay: sent.relay, issuedAt: sent.issuedAt
+            )))
+
+            let ts = Int64(Date().timeIntervalSince1970 * 1000)
+            let envelope = try sealXWing(
+                #"{"v":1,"ts":\#(ts),"event":"notify","sessionId":"s1","title":"Sealed post-quantum","body":"b"}"#,
+                to: pqPublicKey
+            )
+            let opened = PushNotificationOpening.open(
+                userInfo: ["e": envelope],
+                now: Date(),
+                key: { PushSharedStore.loadKey(keyId: $0)?.material },
+                acceptMessage: { _, _ in true }
+            )
+            #expect(try opened.get().plaintext.title == "Sealed post-quantum")
+            #expect(try opened.get().serverId == serverId)
+        }
+    }
+
+    /// Each kind of push key rotates on its own and keeps its previous key, which still opens
+    /// what the server sealed before it heard the new one.
+    @Test func eachKindOfPushKeyRotatesOnItsOwn() async throws {
+        try await withBackend {
+            try storeRelayRegistration("r_A")
+            try await connect()
+            let first = try lastRegistration()
+            // The X-Wing key is due; the X25519 key is not.
+            let firstPqKeyId = try #require(Data(base64URLEncoded: first.pqKeyId))
+            let xwing = try #require(PushSharedStore.loadKey(keyId: firstPqKeyId))
+            try PushSharedStore.saveKey(PushSharedStore.KeyRecord(
+                privateKey: xwing.privateKey,
+                kem: .xwing,
+                serverId: xwing.serverId,
+                serverPublicKey: xwing.serverPublicKey,
+                createdAt: Date().addingTimeInterval(-PushRegistration.keyRotationInterval - 60)
+            ))
+            try await connect()
+            let second = try lastRegistration()
+
+            #expect(second.keyId == first.keyId)
+            #expect(second.pqKeyId != first.pqKeyId)
+            let kept = PushSharedStore.allKeys().filter { $0.serverId == serverId }
+            #expect(kept.filter { $0.kem == .x25519 }.compactMap { try? $0.keyId.base64URLEncodedString } == [first.keyId])
+            #expect(Set(kept.filter { $0.kem == .xwing }.compactMap { try? $0.keyId.base64URLEncodedString })
+                == [first.pqKeyId, second.pqKeyId])
         }
     }
 

@@ -579,6 +579,9 @@ extension APIClientEndpoint {
                     relay: "https://relay.invalid",
                     issuedAt: 0,
                     signature: "sig",
+                    pqKeyId: "pqk1",
+                    pqPublicKey: "pqpk",
+                    pqSignature: "pqsig",
                     liveActivity: false,
                     events: ["needs_you"],
                     suites: ["aes-256-gcm"]

@@ -20,23 +20,64 @@ enum PushSharedStore {
 
     // MARK: - Push keys
 
+    /// One push key, X25519 or X-Wing. Both kinds share the keychain service, access class, and
+    /// group, and each is stored under its own `kid`.
     struct KeyRecord: Codable, Equatable, Sendable {
-        /// 32-byte raw X25519 private key.
+        /// 32 bytes: the raw X25519 private key, or the X-Wing seed.
         let privateKey: Data
+        let kem: PushEnvelope.KEM
         let serverId: String
         /// Raw Ed25519 identity key of that server, checked against its pinned fingerprint.
         let serverPublicKey: Data
         let createdAt: Date
 
+        init(privateKey: Data, kem: PushEnvelope.KEM, serverId: String, serverPublicKey: Data, createdAt: Date) {
+            self.privateKey = privateKey
+            self.kem = kem
+            self.serverId = serverId
+            self.serverPublicKey = serverPublicKey
+            self.createdAt = createdAt
+        }
+
+        var publicKey: Data {
+            get throws { try kem.publicKey(forPrivateKey: privateKey) }
+        }
+
         var keyId: Data {
-            get throws {
-                let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateKey)
-                return PushEnvelope.keyId(forPublicKey: key.publicKey.rawRepresentation)
-            }
+            get throws { PushEnvelope.keyId(forPublicKey: try publicKey) }
         }
 
         var material: PushKeyMaterial {
-            PushKeyMaterial(privateKey: privateKey, serverPublicKey: serverPublicKey, serverId: serverId)
+            PushKeyMaterial(privateKey: privateKey, kem: kem, serverPublicKey: serverPublicKey, serverId: serverId)
+        }
+
+        // An X-Wing seed is stored as `xwingSeed`, never `privateKey`: a build from before
+        // X-Wing decodes `privateKey` alone, so it skips these records instead of taking a seed
+        // for an X25519 key. A record with `privateKey` is X25519, as every older one is.
+        private enum CodingKeys: String, CodingKey {
+            case privateKey, xwingSeed, serverId, serverPublicKey, createdAt
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            if let seed = try c.decodeIfPresent(Data.self, forKey: .xwingSeed) {
+                privateKey = seed
+                kem = .xwing
+            } else {
+                privateKey = try c.decode(Data.self, forKey: .privateKey)
+                kem = .x25519
+            }
+            serverId = try c.decode(String.self, forKey: .serverId)
+            serverPublicKey = try c.decode(Data.self, forKey: .serverPublicKey)
+            createdAt = try c.decode(Date.self, forKey: .createdAt)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(privateKey, forKey: kem == .xwing ? .xwingSeed : .privateKey)
+            try c.encode(serverId, forKey: .serverId)
+            try c.encode(serverPublicKey, forKey: .serverPublicKey)
+            try c.encode(createdAt, forKey: .createdAt)
         }
     }
 
