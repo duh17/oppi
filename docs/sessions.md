@@ -76,7 +76,7 @@ A chat's top bar and its **…** menu open four panels, as a sheet on iPhone and
 
 - **Git** (workspaces that are Git repositories): the branch, the changed files, and the commit graph. Tap a file for its diff or a commit for its detail. A session in its own worktree opens on **This worktree**. A session in the main checkout opens on **This session**, the files its edit and write calls touched (shell changes are not included), with **All changes** for the whole checkout.
 - **Files**: the session's checkout, with search by name or path. A changed file carries a colored dot and line counts. Touch and hold a file for **Share…**, **Open**, **Copy Path**, and **Pin**.
-- **Outline**: the chat's messages, and **Tree** for the branches of a durable session.
+- **Outline**: the chat's messages, and **Tree** for the session's [branches](#durable-sessions).
 - **Context**: the context window's usage, then the session's prompt. **Whole prompt** opens the prompt exactly as the model got it; the sections below list its parts with what adds them. Tools the model loads on demand, an MCP server's tools among them, are not in it; the prompt lists each MCP server by name and description. Every size is in tokens, as the window counts them. **Base prompt** holds what Pi, you, your Agent, or the provider wrote. **Oppi additions** holds the [hints and guide](agents.md#what-an-agent-sees) you turned on. The AGENTS files, Skills, tools, MCP servers, and extensions the session loaded each list the prompt text they add, with its size. Tap a part to read it; its switch icon opens the screen that turns it on or off. The reload button reloads the session as `/reload` does. It asks first, because the next message then sends the whole conversation without the prompt cache.
 
 **Settings → Chat → Top Bar** chooses which of these, and **Terminal**, are buttons on the bar.
@@ -101,7 +101,7 @@ Pin anything you open often: sessions, folders, files, web pages, [live streams]
 
 New sessions run on **Classic**, Pi's own session runtime, unless the server has **Durable Sessions** on. Classic works as Pi's coding agent does, and gets fixes and keeps up with Pi.
 
-The **durable** engine is opt-in: turn on **Server Settings → Durable Sessions**. The server saves each turn as it happens and resumes interrupted work after a restart without your message being sent again. A durable session shows **∞** after its title. New session features come to durable sessions. Stay on Classic for what a durable session lacks:
+A **durable** session, marked **∞** after its title, has the server save each turn as it happens and resume interrupted work after a restart without your message being sent again. New session features come to durable sessions. Stay on Classic for what a durable session lacks:
 
 - **Pi extensions.** A durable session runs [plugins](extensions/plugins.md), not Pi extensions: an extension without a plugin adds no tools, hooks, or commands there, and Pi prompt templates are not offered. **Extensions** marks each row **Plugin**, **Pi extension**, or both.
 - **Incognito** sessions and sessions imported from terminal Pi, which are always Classic.
@@ -114,7 +114,7 @@ Where the engine is chosen:
 - **Per Agent:** an Agent can [require the durable engine](agents.md#launch-constraints).
 - **From the CLI:** `oppi session create --workspace <id> --prompt <text> --engine durable` (or `classic`), and `--engine` on `oppi schedule create`. Naming `durable` needs Durable Sessions on.
 
-In a durable session, **Outline → Tree** shows the branches: pick an earlier message of an idle session and choose **Switch branch** to continue from there. The branch you left stays in the tree. To branch into a separate session, fork from a message.
+Both engines branch. **Outline → Tree** shows the branches: pick an earlier message of an idle session to continue from there. The branch you left stays in the tree; a Classic session can also summarize it for the new branch. To branch into a separate session, fork from a message.
 
 ### Subagents
 

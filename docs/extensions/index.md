@@ -18,7 +18,7 @@ To turn extensions on and off as a user, see [Settings](../settings.md#extension
 | Durable session | [Plugins](plugins.md), not Pi extensions |
 | Oppi Mirror | Whatever the terminal's own Pi loads |
 
-New sessions are [durable](../sessions.md#durable-sessions) unless the session or the server chooses Classic, so an extension reaches them only with a plugin beside it. Classic gets fixes only.
+While the server's **Durable Sessions** setting is on (it is off by default), new sessions are [durable](../sessions.md#durable-sessions) unless started on Classic, so an extension reaches them only with a plugin beside it. Classic gets fixes only.
 
 Oppi never runs `pi install` and installs no extension by itself. A project's `.pi/extensions` load only when the project is [trusted](../mcp.md#project-trust).
 

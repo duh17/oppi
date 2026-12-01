@@ -440,7 +440,7 @@ enum SettingsCatalog {
         default: true,
         copy: SettingCopy(
             title: String(localized: "Durable Sessions"),
-            footer: String(localized: "New sessions on this server start on the durable engine, which saves each turn on the server and resumes interrupted work after a restart. Quick Session's pill switches one session to Classic. Durable sessions run plugins, not Pi extensions, and cannot be Incognito. Off, every new session is Classic; sessions that are already durable keep working.")
+            footer: String(localized: "New sessions on this server start durable, so interrupted work resumes after a restart. Turning this off leaves durable sessions working.")
         )
     )
 
@@ -453,7 +453,7 @@ enum SettingsCatalog {
         default: AppPreferenceStore.DurableSessions.startDurableDefault,
         copy: SettingCopy(
             title: String(localized: "Start Sessions as Durable"),
-            footer: String(localized: "Quick Session on this device starts sessions Durable on servers that have Durable Sessions on. Off, it starts them Classic. The pill in Quick Session still changes one session.")
+            footer: String(localized: "Off, Quick Session starts Classic sessions. Its pill still switches one session.")
         )
     )
 
