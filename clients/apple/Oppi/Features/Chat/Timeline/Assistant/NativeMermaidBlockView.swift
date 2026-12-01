@@ -12,11 +12,11 @@ import UIKit
 /// export support (image, PDF, source). No inline zoom.
 ///
 /// The diagram is laid out for the bubble's width (renderers pick the
-/// arrangement that shows largest there) and shown whole at its full
-/// height, with its text at reading size: `MermaidInlinePresentation`
-/// shrinks it only a little to fit, and one still wider than the bubble
-/// scrolls sideways (vertical drags stay with the timeline). Full screen
-/// lays out for its own width and opens at the same reading size. No height is reserved until the view knows a
+/// arrangement that shows largest there) and shown whole, fitted to the
+/// bubble's width and at its full height (`MermaidInlinePresentation`), so
+/// it never scrolls sideways. Full screen shows the same layout (it gets
+/// this view's layout width), fitted to the screen's width, with no card.
+/// No height is reserved until the view knows a
 /// real width, so a row never changes height when it first settles. When the
 /// width changes after a raster is shown, that raster stays up until the
 /// width settles; then the diagram is laid out once at the final width.
@@ -67,31 +67,13 @@ final class NativeMermaidBlockView: UIView {
     /// Code block shown while the fence is open (streaming) or on parse failure.
     private let codeBlockView = NativeCodeBlockView()
 
-    /// The diagram's card: a solid rounded background the diagram scrolls
-    /// and fades inside.
+    /// The diagram's card: a solid rounded background the diagram sits in.
+    /// Tap opens fullscreen for zoom/export.
     private let diagramCardView: UIView = {
         let view = UIView()
         view.clipsToBounds = true
         view.isAccessibilityElement = false
         view.layer.cornerRadius = 8
-        view.translatesAutoresizingMaskIntoConstraints = false
-        return view
-    }()
-
-    /// A diagram wider than the bubble scrolls sideways in the card, fading
-    /// at the edge it continues past; vertical drags stay with the timeline.
-    /// Tap opens fullscreen for zoom/export.
-    private let diagramScrollView: HorizontalPanPassthroughScrollView = {
-        let view = HorizontalPanPassthroughScrollView()
-        view.fadesOverflowingEdges = true
-        view.showsHorizontalScrollIndicator = true
-        view.showsVerticalScrollIndicator = false
-        view.alwaysBounceHorizontal = false
-        view.alwaysBounceVertical = false
-        view.isDirectionalLockEnabled = true
-        view.contentInsetAdjustmentBehavior = .never
-        view.clipsToBounds = true
-        view.isAccessibilityElement = false
         view.translatesAutoresizingMaskIntoConstraints = false
         return view
     }()
@@ -201,13 +183,12 @@ final class NativeMermaidBlockView: UIView {
         addSubview(codeBlockView)
 
         diagramCardView.isHidden = true
-        diagramScrollView.addSubview(diagramImageView)
-        diagramCardView.addSubview(diagramScrollView)
+        diagramCardView.addSubview(diagramImageView)
         addSubview(diagramCardView)
 
         // Tap to open fullscreen — same pattern as NativeMarkdownImageView
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleTap))
-        diagramScrollView.addGestureRecognizer(tapGesture)
+        diagramCardView.addGestureRecognizer(tapGesture)
 
         let diagramHeight = heightAnchor.constraint(equalToConstant: 200)
         diagramHeight.isActive = false
@@ -226,27 +207,15 @@ final class NativeMermaidBlockView: UIView {
             diagramCardView.leadingAnchor.constraint(equalTo: leadingAnchor),
             diagramCardView.trailingAnchor.constraint(equalTo: trailingAnchor),
             diagramCardView.bottomAnchor.constraint(equalTo: bottomAnchor),
-            diagramScrollView.topAnchor.constraint(equalTo: diagramCardView.topAnchor),
-            diagramScrollView.leadingAnchor.constraint(equalTo: diagramCardView.leadingAnchor),
-            diagramScrollView.trailingAnchor.constraint(equalTo: diagramCardView.trailingAnchor),
-            diagramScrollView.bottomAnchor.constraint(equalTo: diagramCardView.bottomAnchor),
         ])
     }
 
     private func layoutDiagramContent() {
         guard let naturalSize = renderedDiagramNaturalSize, bounds.width > 0 else { return }
-        let presentation = MermaidInlinePresentation(naturalSize: naturalSize, availableWidth: bounds.width)
-        diagramImageView.frame = presentation.imageFrame
-        let contentSize = CGSize(width: presentation.contentWidth, height: presentation.height)
-        // A diagram that fits leaves every drag to the views around it.
-        diagramScrollView.isScrollEnabled = presentation.contentWidth > bounds.width + 0.5
-        if diagramScrollView.contentSize != contentSize {
-            diagramScrollView.contentSize = contentSize
-            // A new diagram, or a new width, starts at its leading edge.
-            diagramScrollView.contentOffset = .zero
-            // The edge fade follows the content size at the next layout.
-            diagramScrollView.setNeedsLayout()
-        }
+        diagramImageView.frame = MermaidInlinePresentation(
+            naturalSize: naturalSize,
+            availableWidth: bounds.width
+        ).imageFrame
     }
 
     override func layoutSubviews() {
@@ -764,7 +733,12 @@ final class NativeMermaidBlockView: UIView {
     private func openDiagramPreview() -> Bool {
         guard let code = currentCode, isShowingDiagram else { return false }
 
-        let content = FullScreenCodeContent.mermaid(content: code, filePath: nil)
+        // Full screen shows this exact layout, fitted to its own width.
+        let content = FullScreenCodeContent.mermaid(
+            content: code,
+            filePath: nil,
+            layoutWidth: displayedRasterRequest?.rasterWidth
+        )
         ToolTimelineRowPresentationHelpers.presentFullScreenContent(
             content,
             from: self,
@@ -791,7 +765,6 @@ extension NativeMermaidBlockView {
         diagramHeightConstraint?.isActive == true
     }
     var debugDiagramImageFrameForTesting: CGRect { diagramImageView.frame }
-    var debugDiagramContentSizeForTesting: CGSize { diagramScrollView.contentSize }
 }
 #endif
 
@@ -822,36 +795,24 @@ final class MermaidWidthSettle {
 
 /// How a natural-size diagram sits in an inline bubble.
 ///
-/// A diagram is read in place, so its text stays at reading size: it shows
-/// at its natural size, shrinking to fit the bubble's width only down to
-/// `minimumScale`, and at its full height, never cropped. One still wider
-/// than the bubble scrolls sideways from its leading edge. Full screen opens
-/// at the same `readingScale` and scrolls both ways; a pinch shows the whole.
+/// The whole diagram shows in place, as Mermaid and Pele show it: at its
+/// natural size when it fits, else shrunk to the bubble's width, and at its
+/// full height, never cropped and never scrolling sideways. Renderers fit
+/// for `RenderConfiguration.minimumReadingScale` first (tighter spacing, a
+/// turn to top-down), so only a diagram that cannot read in place at any
+/// arrangement shows smaller than that here. Full screen shows the same
+/// layout fitted the same way to its own width, and zooms in to read.
 struct MermaidInlinePresentation: Equatable {
-    /// Diagram labels are drawn at 12 pt (0.85 of the 14 pt names), so this
-    /// keeps them at about HIG's 11 pt minimum for iOS text.
-    static let minimumScale: CGFloat = 0.9
-
-    /// Natural size when the diagram fits, else shrunk to fit only down to
-    /// `minimumScale`.
-    static func readingScale(availableWidth: CGFloat, naturalWidth: CGFloat) -> CGFloat {
-        max(minimumScale, min(1, max(availableWidth, 1) / max(naturalWidth, 1)))
-    }
-
     let height: CGFloat
-    /// The diagram in the card's content: centred when it fits, else at the
-    /// leading edge of a content area as wide as it is.
+    /// The diagram in the card, centred across the bubble.
     let imageFrame: CGRect
-    /// The card's scrollable width: the bubble's, or the diagram's when wider.
-    let contentWidth: CGFloat
 
     init(naturalSize: CGSize, availableWidth: CGFloat) {
         let width = max(availableWidth, 1)
         let natural = CGSize(width: max(naturalSize.width, 1), height: max(naturalSize.height, 1))
-        let scale = Self.readingScale(availableWidth: width, naturalWidth: natural.width)
+        let scale = min(1, width / natural.width)
         let size = CGSize(width: natural.width * scale, height: natural.height * scale)
         height = max(1, size.height)
-        contentWidth = max(width, size.width)
-        imageFrame = CGRect(origin: CGPoint(x: max(0, (width - size.width) / 2), y: 0), size: size)
+        imageFrame = CGRect(origin: CGPoint(x: (width - size.width) / 2, y: 0), size: size)
     }
 }

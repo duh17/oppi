@@ -6,13 +6,17 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
 
     enum DocumentContent {
         case latex(String)
-        case mermaid(String)
+        /// `layoutWidth`: the width chat laid the diagram out for, or nil to
+        /// lay it out for this body's first width.
+        case mermaid(String, layoutWidth: CGFloat? = nil)
         case vegaLite(VegaLiteChartDocument)
     }
 
-    /// A single-canvas diagram laid out for this body's width.
+    /// A single-canvas diagram. A Mermaid diagram keeps one layout, chat's
+    /// when it came from chat, and rests fitted to the width; a chart lays
+    /// out for this body's width.
     private enum Diagram {
-        case mermaid(String)
+        case mermaid(String, layoutWidth: CGFloat?)
         case vegaLite(VegaLiteChartDocument)
     }
 
@@ -76,7 +80,7 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         var content = content
         // A Mermaid chart kind is a chart: it opens with a chart's touch
         // interaction. One with nothing to draw keeps Mermaid's placeholder.
-        if case .mermaid(let text) = content, MermaidParser.isChart(text),
+        if case .mermaid(let text, _) = content, MermaidParser.isChart(text),
            case .chart(let document) = VegaLiteChartLoader.mermaidChart(text) {
             content = .vegaLite(document)
         }
@@ -84,9 +88,10 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         case .mermaid, .vegaLite:
             // ZoomableGraphicalView has its own scroll + zoom — embed directly.
             // The diagram is laid out once this body has a width
-            // (`layoutMermaidForCurrentWidth`).
-            if case .mermaid(let text) = content {
-                diagramSource = (.mermaid(text), palette.renderTheme)
+            // (`layoutMermaidForCurrentWidth`). It rests fitted to the width,
+            // as chat shows it, with no card around it.
+            if case .mermaid(let text, let layoutWidth) = content {
+                diagramSource = (.mermaid(text, layoutWidth: layoutWidth), palette.renderTheme)
             } else if case .vegaLite(let document) = content {
                 diagramSource = (.vegaLite(document), palette.renderTheme)
                 countsChartDraw = true
@@ -101,14 +106,8 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
                 zoomable.topAnchor.constraint(equalTo: topAnchor),
                 zoomable.bottomAnchor.constraint(equalTo: bottomAnchor),
             ])
-            switch content {
-            case .mermaid:
-                // Opens at the size inline shows it; a pinch shows the whole.
-                zoomable.restingScale = MermaidInlinePresentation.readingScale(availableWidth:naturalWidth:)
-            case .vegaLite(let document):
+            if case .vegaLite(let document) = content {
                 installChartInteraction(document, in: zoomable)
-            case .latex:
-                break
             }
 
         case .latex(let text):
@@ -191,17 +190,41 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
         layoutMermaidForCurrentWidth()
     }
 
-    /// Full screen lays the diagram out for this body's own width (a full
-    /// window, a reader column, or a split-view pane) and again when that
-    /// width changes. No height cap: full screen scrolls and zooms instead.
+    /// A Mermaid diagram is laid out once: for the width chat laid it out
+    /// for, so full screen shows chat's exact layout (the same render cache
+    /// entry), else for this body's first width. A width change only refits
+    /// the rest. No height cap: full screen scrolls down and zooms instead.
     ///
+    /// A chart lays out for this body's own width and again when it changes.
     /// Until a layout has been on screen, every width lays out at once. After
     /// that, width changes (rotation, split view, Stage Manager) keep the
-    /// current diagram until the width settles, then lay out once; a width
+    /// current chart until the width settles, then lay out once; a width
     /// that maps to the same layout width changes nothing, so the reader's
     /// zoom stays.
     private func layoutMermaidForCurrentWidth(settled: Bool = false) {
         guard let source = diagramSource, let zoomable = mermaidPicker, bounds.width > 0 else { return }
+        if case .mermaid(let text, let layoutWidth) = source.diagram {
+            guard mermaidLayoutWidth == nil else { return }
+            let config = DocumentRenderPipeline.mermaidConfiguration(
+                theme: source.theme,
+                availableWidth: layoutWidth ?? bounds.width
+            )
+            mermaidLayoutWidth = config.maxWidth
+            #if DEBUG
+            debugMermaidLayoutCountForTesting += 1
+            #endif
+            let layout = DocumentRenderPipeline.layoutGraphical(
+                parser: MermaidParser(), renderer: MermaidRenderer(), text: text, config: config
+            )
+            zoomable.update(size: layout.size, draw: layout.draw)
+            zoomable.configureSemanticPick(map: layout.semanticMap) { [weak self] target in
+                self?.presentSemanticComment(for: target)
+            }
+            // Pick availability is known only now; let the host refresh its controls.
+            zoomable.onPickStateChange?(zoomable.isPickingObjects, zoomable.hasSelection)
+            return
+        }
+        guard case .vegaLite(let loaded) = source.diagram else { return }
         let config = DocumentRenderPipeline.mermaidConfiguration(theme: source.theme, availableWidth: bounds.width)
         guard config.maxWidth != mermaidLayoutWidth else {
             mermaidResizeSettle.cancel()
@@ -218,46 +241,27 @@ final class NativeFullScreenRenderedDocumentBody: UIView, UIScrollViewDelegate {
             guard let self, self.mermaidLayoutWidth == width else { return }
             self.mermaidLayoutHasBeenOnScreen = true
         }
-        #if DEBUG
-        debugMermaidLayoutCountForTesting += 1
-        #endif
-        let text: String
-        switch source.diagram {
-        case .mermaid(let mermaidText):
-            text = mermaidText
-        case .vegaLite(let loaded):
-            let document = loaded.hiding(chartHiddenSeries).highlighting(chartHighlight)
-            // A chart lays out off the main thread; charts take no Visual Markup.
-            // The canvas draws the still layers; the interaction draws the rest.
-            chartLayoutTask?.cancel()
-            let started = ContinuousClock.now
-            chartLayoutTask = Task { [weak self, weak zoomable] in
-                let layout = await Task.detached(priority: .userInitiated) { () -> ChartLayoutBox? in
-                    let layout = DocumentRenderPipeline.layoutGraphical(
-                        renderer: VegaLiteRenderer(part: .still), document: document.drawing,
-                        identity: VegaLiteRenderer.stillIdentity(document.identity), config: config
-                    )
-                    guard let chart = layout.result as? VegaLiteLayout else { return nil }
-                    return ChartLayoutBox(size: layout.size, draw: layout.draw, chart: chart)
-                }.value
-                guard !Task.isCancelled, let self, let layout, self.mermaidLayoutWidth == config.maxWidth else { return }
-                self.noteChartDrawn(loaded, drawMs: started.elapsedMs())
-                zoomable?.update(size: layout.size, draw: layout.draw)
-                self.chartInteraction?.configure(
-                    layout: layout.chart, contentRect: CGRect(origin: .zero, size: layout.size), palette: self.palette
+        let document = loaded.hiding(chartHiddenSeries).highlighting(chartHighlight)
+        // A chart lays out off the main thread; charts take no Visual Markup.
+        // The canvas draws the still layers; the interaction draws the rest.
+        chartLayoutTask?.cancel()
+        let started = ContinuousClock.now
+        chartLayoutTask = Task { [weak self, weak zoomable] in
+            let layout = await Task.detached(priority: .userInitiated) { () -> ChartLayoutBox? in
+                let layout = DocumentRenderPipeline.layoutGraphical(
+                    renderer: VegaLiteRenderer(part: .still), document: document.drawing,
+                    identity: VegaLiteRenderer.stillIdentity(document.identity), config: config
                 )
-            }
-            return
+                guard let chart = layout.result as? VegaLiteLayout else { return nil }
+                return ChartLayoutBox(size: layout.size, draw: layout.draw, chart: chart)
+            }.value
+            guard !Task.isCancelled, let self, let layout, self.mermaidLayoutWidth == config.maxWidth else { return }
+            self.noteChartDrawn(loaded, drawMs: started.elapsedMs())
+            zoomable?.update(size: layout.size, draw: layout.draw)
+            self.chartInteraction?.configure(
+                layout: layout.chart, contentRect: CGRect(origin: .zero, size: layout.size), palette: self.palette
+            )
         }
-        let layout = DocumentRenderPipeline.layoutGraphical(
-            parser: MermaidParser(), renderer: MermaidRenderer(), text: text, config: config
-        )
-        zoomable.update(size: layout.size, draw: layout.draw)
-        zoomable.configureSemanticPick(map: layout.semanticMap) { [weak self] target in
-            self?.presentSemanticComment(for: target)
-        }
-        // Pick availability is known only now; let the host refresh its controls.
-        zoomable.onPickStateChange?(zoomable.isPickingObjects, zoomable.hasSelection)
     }
 
     /// Counts the chart this body opened with (`app.chart_draw`) at its first layout. Full

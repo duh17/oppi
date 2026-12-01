@@ -124,8 +124,9 @@ enum MermaidClassRenderer {
     // MARK: - Public entry point
 
     /// Lays out at the natural size; only when that is wider than `maxWidth`
-    /// tries, least change first, tighter spacing, then turning a
-    /// left-to-right diagram top to bottom (below
+    /// tries, least change first, tighter spacing, then, only when that
+    /// still needs shrinking below reading size, turning a left-to-right
+    /// diagram top to bottom (below
     /// `MermaidFlowchartRenderer.directionBreakpoint`), then the turned
     /// diagram with tighter spacing. `RenderFitChoice` keeps whichever shows
     /// largest on screen.
@@ -153,7 +154,7 @@ enum MermaidClassRenderer {
             choice.consider(tight, size: tight.size)
         }
         if limit < MermaidFlowchartRenderer.directionBreakpoint, runsAcross,
-           choice.canImprove(minimumWidth: widestBox) {
+           choice.bestFallsBelowReadingScale, choice.canImprove(minimumWidth: widestBox) {
             let turned = ClassDiagram(direction: .TB, classes: diagram.classes, relations: diagram.relations)
             let candidate = arrange(turned, configuration: configuration, tight: false)
             choice.consider(candidate, size: candidate.size)

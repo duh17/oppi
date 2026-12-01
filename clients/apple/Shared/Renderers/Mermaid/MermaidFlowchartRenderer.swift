@@ -324,20 +324,28 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
     /// 1. Tighter node, rank, and subgraph spacing.
     /// 2. Tighter spacing plus narrower edge labels, and node text wrapped
     ///    down to its phone floor (`wrapFlowNodeLabel`).
-    /// 3. Below `directionBreakpoint`, turn a left-to-right root to run top to
-    ///    bottom, along with any left-to-right subgraph that is too wide alone
-    ///    (other subgraph directions stay as written), then the turned
-    ///    diagram with tighter spacing.
+    /// 3. Below `directionBreakpoint`, and only when the author's direction
+    ///    still needs shrinking below reading size
+    ///    (`bestFallsBelowReadingScale`),
+    ///    turn a left-to-right root to run top to bottom, along with any
+    ///    left-to-right subgraph that is too wide alone (other subgraph
+    ///    directions stay as written), then the turned diagram with tighter
+    ///    spacing, then with narrower labels too.
     ///
     /// `RenderFitChoice` keeps whichever needs the least scaling to fit the
-    /// width; ties go to the smaller change. So a tiny overflow that tight
-    /// spacing fixes never turns the diagram. Text always stays at `fontSize`.
+    /// width; ties go to the smaller change. So a left-to-right diagram that
+    /// reads in place, shrunk at most to `minimumReadingScale`, keeps its
+    /// direction, and one that would show smaller turns whenever turning
+    /// makes it narrower. The width is the chat bubble's (full screen reuses
+    /// that layout), so a phone turns and a wider iPad bubble may keep the
+    /// author's direction. Text always stays at `fontSize`.
     ///
     /// Each pass is a full layout on the caller's thread, so a variant is
     /// skipped when one already shows at full size or when a cheap lower
     /// bound on its width (`fitWidthFloor`, `spacingWidthFloor`) rules out
-    /// beating the best. Smaller changes whose bound allows a fit go first;
-    /// the rest are laid out after the turn, and only if they could still win.
+    /// beating the best. Smaller changes whose bound allows reading in place
+    /// go first, so the turn sees the best of them; the rest are laid out
+    /// after the turn, and only if they could still win.
     private func layoutFlowchart(
         _ flowchart: FlowchartDiagram,
         configuration: RenderConfiguration
@@ -381,11 +389,12 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
         let narrowLabels = narrow.rewrappedLabels(of: natural.layout)
         var narrowFloor = narrowLabels.map { narrow.fitWidthFloor(natural.layout, nodeWidths: $0.nodeWidths) }
 
-        // Smaller changes that could fit go first, so a fit there ends the
-        // search before any turn is laid out.
+        // Smaller changes that could read in place go first, so one that
+        // does keeps the author's direction.
+        let readableWidth = limit / RenderConfiguration.minimumReadingScale
         var tightWidth: CGFloat?
         var triedNarrow = false
-        if tightFloor <= limit, choice.canImprove(minimumWidth: tightFloor) {
+        if tightFloor <= readableWidth, choice.canImprove(minimumWidth: tightFloor) {
             tightWidth = consider(tight.layoutFlowchartPass(flowchart, configuration: configuration), changeRank: 1).width
         }
         // Tight spacing that came out wider than natural re-packed parts into
@@ -403,23 +412,32 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
             narrowFloor = max(floor, tightWidth - narrowLabels.totalShrink)
         }
         boundNarrowByTight()
-        if let narrowFloor, narrowFloor <= limit, narrowCanBeNarrower(),
+        if let narrowFloor, narrowFloor <= readableWidth, narrowCanBeNarrower(),
            choice.canImprove(minimumWidth: narrowFloor) {
             consider(narrow.layoutFlowchartPass(flowchart, configuration: configuration), changeRank: 2)
             triedNarrow = true
         }
 
-        if limit < Self.directionBreakpoint,
+        if limit < Self.directionBreakpoint, choice.bestFallsBelowReadingScale,
            choice.canImprove(minimumWidth: widestNode),
            let turned = turnedFlowchart(flowchart, naturalFrames: natural.layout.subgraphFrames, limit: limit) {
-            let turnedSize = consider(layoutFlowchartPass(turned, configuration: configuration), changeRank: 3)
-            // Tighter spacing narrows the turned diagram when it still
-            // overflows the width.
+            // Then tighter spacing, then narrower labels, each only while
+            // the turned diagram still overflows the width.
+            var turnedWidth = consider(layoutFlowchartPass(turned, configuration: configuration), changeRank: 3).width
             var tightTurned = self
             tightTurned.fit.tight = true
             tightTurned.fit.tightRanks = runsAcross(turned.direction)
-            if turnedSize.width > limit, choice.canImprove(minimumWidth: widestNode) {
-                consider(tightTurned.layoutFlowchartPass(turned, configuration: configuration), changeRank: 4)
+            if turnedWidth > limit, choice.canImprove(minimumWidth: widestNode) {
+                turnedWidth = consider(
+                    tightTurned.layoutFlowchartPass(turned, configuration: configuration),
+                    changeRank: 4
+                ).width
+            }
+            var narrowTurned = tightTurned
+            narrowTurned.fit.narrowLabels = true
+            if turnedWidth > limit, let narrowLabels,
+               choice.canImprove(minimumWidth: (narrowLabels.nodeWidths.values.max() ?? 0) + flowchartOuterPadding * 2) {
+                consider(narrowTurned.layoutFlowchartPass(turned, configuration: configuration), changeRank: 5)
             }
         }
 
@@ -3466,7 +3484,114 @@ struct MermaidFlowchartRenderer: GraphicalDocumentRenderer, Sendable {
                   ) else { continue }
             result[index] = labelLayout
         }
+        alignFanOutLabels(&result, layout: layout)
         return result
+    }
+
+    /// Labels on a fan-out (two or more labelled edges from one node into
+    /// one rank) share one line across the flow, as near halfway between the
+    /// node and the rank as stays clear, each where its own edge crosses
+    /// that line, so the branches read as a set instead of sitting at uneven
+    /// depths. A line is used only when every moved label clears every node
+    /// box, arrowhead and other label, and every other edge's line (a shared
+    /// fan-out bus runs right along the halfway line); with none, each label
+    /// keeps the place `edgeLabelLayout` gave it.
+    private func alignFanOutLabels(_ labels: inout [Int: EdgeLabelLayout], layout: FlowchartLayout) {
+        let paths = layout.graphResult.edgePaths
+        let nodes = layout.graphResult.nodePositions
+        var fanOuts: [String: [Int]] = [:]
+        for index in labels.keys.sorted() where paths[index].from != paths[index].to {
+            fanOuts[paths[index].from, default: []].append(index)
+        }
+        // Sources in a fixed order: an aligned set is an obstacle to the next.
+        for source in fanOuts.keys.sorted() {
+            guard let members = fanOuts[source], members.count >= 2,
+                  let from = nodes[source] else { continue }
+            let targets = members.compactMap { nodes[paths[$0].to] }
+            guard targets.count == members.count else { continue }
+            // The line runs across the flow: `along` reads a point's
+            // position in the flow, `entry` the side of a target it enters.
+            let along: (CGPoint) -> CGFloat
+            let entries: [CGFloat]
+            let exit: CGFloat
+            if targets.allSatisfy({ $0.minY >= from.maxY }) {
+                (along, entries, exit) = ({ $0.y }, targets.map(\.minY), from.maxY)
+            } else if targets.allSatisfy({ $0.maxY <= from.minY }) {
+                (along, entries, exit) = ({ $0.y }, targets.map(\.maxY), from.minY)
+            } else if targets.allSatisfy({ $0.minX >= from.maxX }) {
+                (along, entries, exit) = ({ $0.x }, targets.map(\.minX), from.maxX)
+            } else if targets.allSatisfy({ $0.maxX <= from.minX }) {
+                (along, entries, exit) = ({ $0.x }, targets.map(\.maxX), from.minX)
+            } else {
+                continue
+            }
+            guard let entry = entries.first,
+                  entries.allSatisfy({ abs($0 - entry) < 1 }) else { continue }
+            /// The fan-out's labels on the line `fraction` of the way from
+            /// the source to the rank, or nil when one would not be clear.
+            func aligned(at fraction: CGFloat) -> [Int: EdgeLabelLayout]? {
+                let line = exit + (entry - exit) * fraction
+                var moved: [Int: EdgeLabelLayout] = [:]
+                for index in members {
+                    guard let label = labels[index],
+                          let point = crossing(of: inkPolyline(paths[index]), at: line, along: along)
+                    else { return nil }
+                    moved[index] = EdgeLabelLayout(
+                        rect: CGRect(
+                            x: point.x - label.rect.width / 2,
+                            y: point.y - label.rect.height / 2,
+                            width: label.rect.width,
+                            height: label.rect.height
+                        ),
+                        textSize: label.textSize,
+                        font: label.font,
+                        fontSize: label.fontSize
+                    )
+                }
+                let others = labels.filter { moved[$0.key] == nil }.map(\.value.rect)
+                // Arrowhead envelopes, as drawn (`arrowheadTriangle`, size 0.6 em).
+                let arrowSize = layout.fontSize * 0.6
+                let arrowheads = paths.compactMap(\.points.last).map {
+                    CGRect(x: $0.x - arrowSize, y: $0.y - arrowSize, width: arrowSize * 2, height: arrowSize * 2)
+                }
+                let placed = moved.sorted { $0.key < $1.key }
+                let clear = placed.enumerated().allSatisfy { offset, item in
+                    let rect = item.value.rect
+                    let padded = rect.insetBy(dx: -2, dy: -2)
+                    return !nodes.values.contains { $0.intersects(padded) }
+                        && !others.contains { $0.intersects(rect) }
+                        && !arrowheads.contains { $0.intersects(padded) }
+                        && !placed[(offset + 1)...].contains { $0.value.rect.intersects(rect) }
+                        && !paths.indices.contains { other in
+                            other != item.key
+                                && pathIntersectsObstacles(inkPolyline(paths[other]), obstacles: [rect])
+                        }
+                }
+                return clear ? moved : nil
+            }
+            // Halfway first, then a little toward either end.
+            for fraction: CGFloat in [0.5, 0.6, 0.4, 0.7, 0.3] {
+                guard let moved = aligned(at: fraction) else { continue }
+                labels.merge(moved) { _, new in new }
+                break
+            }
+        }
+    }
+
+    /// Where `ink` first reaches `line` along the flow, `along` reading a
+    /// point's position in it. Nil when the edge never crosses it.
+    private func crossing(
+        of ink: [CGPoint],
+        at line: CGFloat,
+        along: (CGPoint) -> CGFloat
+    ) -> CGPoint? {
+        for (first, second) in zip(ink, ink.dropFirst()) {
+            let start = along(first), end = along(second)
+            guard min(start, end) <= line, line <= max(start, end) else { continue }
+            let t = end == start ? 0 : (line - start) / (end - start)
+            return CGPoint(x: first.x + (second.x - first.x) * t, y: first.y + (second.y - first.y) * t)
+        }
+        return nil
     }
 
     private func flowchartContentBounds(

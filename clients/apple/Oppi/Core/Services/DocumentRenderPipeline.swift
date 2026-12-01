@@ -86,8 +86,8 @@ enum DocumentRenderPipeline {
         maxBytes: 48 * 1_024 * 1_024
     )
 
-    /// Inline diagrams and charts. A diagram shows at about its natural size
-    /// and full height (`MermaidInlinePresentation`), so its bitmap may run
+    /// Inline diagrams and charts. A diagram rasterizes at its natural size
+    /// and shows at its full height (`MermaidInlinePresentation`), so its bitmap may run
     /// as long as the GPU texture limit (16,384 px) to keep 2 px a point up
     /// to 8,192 pt; the pixel-count and byte ceilings stay those of
     /// `naturalRasterBudget`, so one bitmap still costs at most 48 MB. A
@@ -114,16 +114,17 @@ enum DocumentRenderPipeline {
     /// wrapping, a turned direction, an outline or top-down arrangement)
     /// try them only when that does not fit `maxWidth`, and keep whichever
     /// shows largest on screen. What still overflows is the surface's to
-    /// show at reading size (`MermaidInlinePresentation.readingScale`): inline
-    /// it scrolls sideways, full screen scrolls both ways and zooms. Text
-    /// stays at `fontSize` either way.
+    /// show: inline shrinks it to the bubble's width
+    /// (`MermaidInlinePresentation`), and full screen shows inline's layout
+    /// fitted to its own width and zooms. Text is laid out at `fontSize`
+    /// either way.
     ///
     /// `availableWidth` is the surface's content width (bubble, reader column,
     /// full-screen container). It is clamped to `mermaidLayoutWidthRange` so a
     /// transient tiny or huge width cannot produce a degenerate layout. The
     /// layout and raster caches key on it, so callers that pass the same
     /// width (fence-close height reservation and the raster it reserves for,
-    /// inline and full screen) get the same geometry.
+    /// inline and the full screen it opens) get the same geometry.
     static func mermaidConfiguration(
         theme: RenderTheme,
         availableWidth: CGFloat

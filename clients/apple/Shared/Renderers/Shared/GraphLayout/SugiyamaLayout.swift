@@ -321,7 +321,8 @@ enum SugiyamaLayout {
     /// Cross axis: each node moves toward the median of its neighbors while
     /// its rank keeps order and spacing. Alternating sweeps keep chains
     /// straight and center parents over their children instead of centering
-    /// every rank on the widest one. Main axis: nodes center in their rank.
+    /// every rank on the widest one. Main axis: nodes line up on the side of
+    /// their rank that the flow enters.
     private static func assignCoordinates(
         layers: [[String]],
         nodeMap: [String: GraphLayoutNode],
@@ -438,7 +439,12 @@ enum SugiyamaLayout {
             for id in layer {
                 let nodeSize = size(id)
                 let crossStart = (center[id] ?? 0) - crossSize(id) / 2 - minCross
-                let mainStart = rankOffset + (thickness - mainSize(id)) / 2
+                // A rank lines its nodes up on the side the flow enters, so
+                // the links into one rank are equally long and a fan-out
+                // into boxes of different sizes stays symmetric.
+                let mainStart = reversed
+                    ? rankOffset + thickness - mainSize(id)
+                    : rankOffset
                 positions[id] = isHorizontal
                     ? CGRect(x: mainStart, y: crossStart, width: nodeSize.width, height: nodeSize.height)
                     : CGRect(x: crossStart, y: mainStart, width: nodeSize.width, height: nodeSize.height)

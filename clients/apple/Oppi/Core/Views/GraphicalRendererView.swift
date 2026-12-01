@@ -46,16 +46,6 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
     private let contentView = GraphicalRendererUIView()
     private var naturalSize: CGSize = .zero
     private var hasUserAdjustedZoom = false
-    /// The scale the drawing opens at and double tap returns to, for the
-    /// viewport's width and the drawing's natural width. Nil fits it to the
-    /// width. With a rule, the reader can pinch out until the whole drawing
-    /// is on screen.
-    var restingScale: ((_ viewportWidth: CGFloat, _ naturalWidth: CGFloat) -> CGFloat)? {
-        didSet {
-            needsInitialPlacement = true
-            setNeedsLayout()
-        }
-    }
     /// A new drawing starts at its leading top corner once it has a width.
     private var needsInitialPlacement = true
     private var semanticMap: SemanticAnnotationMap?
@@ -198,16 +188,15 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
     }
 
     private func toggleZoom(at pointInContent: CGPoint, animated: Bool? = nil) {
-        let restingScale = currentRestingScale()
-        let leavingRest = !isAway(from: restingScale, scale: scrollView.zoomScale)
+        let fitScale = currentFitScale()
+        let leavingRest = !isAway(from: fitScale, scale: scrollView.zoomScale)
         if leavingRest {
             hasUserAdjustedZoom = true
         }
         DoubleTapZoom.toggle(
             in: scrollView,
             tapInContent: pointInContent,
-            restingScale: restingScale,
-            overviewScale: scrollView.minimumZoomScale,
+            fitScale: fitScale,
             animated: animated
         )
         if !leavingRest {
@@ -215,11 +204,13 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
         }
     }
 
-    /// Rest on first layout and after rotation, but keep a user zoom.
+    /// Rest fitted to the width (never above natural size) on first layout
+    /// and after rotation, but keep a user zoom. Fit is also the smallest
+    /// zoom, so nothing ever scrolls sideways at rest.
     private func applyRestingScaleIfNeeded() {
         guard scrollView.bounds.width > 0 else { return }
-        let restingScale = currentRestingScale()
-        scrollView.minimumZoomScale = min(restingScale, currentOverviewScale())
+        let restingScale = currentFitScale()
+        scrollView.minimumZoomScale = restingScale
         if hasUserAdjustedZoom {
             if scrollView.zoomScale < scrollView.minimumZoomScale {
                 scrollView.zoomScale = scrollView.minimumZoomScale
@@ -231,8 +222,8 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
         }
     }
 
-    /// A diagram wider or taller than the screen opens at its leading top
-    /// corner, as it reads; a smaller one stays centred by `centerContent`.
+    /// A diagram taller than the screen opens at its top; a smaller one stays
+    /// centred by `centerContent`.
     private func placeAtLeadingTopIfNeeded() {
         guard needsInitialPlacement, scrollView.bounds.width > 0 else { return }
         needsInitialPlacement = false
@@ -251,26 +242,12 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
         )
     }
 
-    private func currentRestingScale() -> CGFloat {
-        guard let restingScale, scrollView.bounds.width > 0 else { return currentFitScale() }
-        return restingScale(scrollView.bounds.width, naturalSize.width)
-    }
-
-    /// The whole drawing on screen. Without a resting rule the drawing rests
-    /// fitted to the width, and that stays the smallest zoom.
-    private func currentOverviewScale() -> CGFloat {
-        let fitWidth = currentFitScale()
-        let visibleHeight = scrollView.bounds.inset(by: scrollView.safeAreaInsets).height
-        guard restingScale != nil, visibleHeight > 0, naturalSize.height > 0 else { return fitWidth }
-        return min(fitWidth, visibleHeight / naturalSize.height)
-    }
-
     func scrollViewWillBeginZooming(_ scrollView: UIScrollView, with view: UIView?) {
         hasUserAdjustedZoom = true
     }
 
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
-        hasUserAdjustedZoom = isAway(from: currentRestingScale(), scale: scale)
+        hasUserAdjustedZoom = isAway(from: currentFitScale(), scale: scale)
     }
 
     func scrollViewDidZoom(_ scrollView: UIScrollView) {
@@ -562,7 +539,6 @@ final class ZoomableGraphicalView: UIView, UIScrollViewDelegate {
     var debugNaturalSizeForTesting: CGSize { naturalSize }
     var debugZoomScaleForTesting: CGFloat { scrollView.zoomScale }
     var debugFitScaleForTesting: CGFloat { currentFitScale() }
-    var debugRestingScaleForTesting: CGFloat { currentRestingScale() }
     var debugScrollViewForTesting: UIScrollView { scrollView }
     var debugDoubleTapRecognizerCountForTesting: Int {
         (scrollView.gestureRecognizers ?? []).compactMap { $0 as? UITapGestureRecognizer }

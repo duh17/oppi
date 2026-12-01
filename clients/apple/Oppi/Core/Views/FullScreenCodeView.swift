@@ -43,7 +43,10 @@ indirect enum FullScreenCodeContent {
     /// An Org file reads through the Markdown body, so its links, images, media,
     /// and chart data resolve through `resourceAccess` like a Markdown file's.
     case orgMode(content: String, filePath: String?, resourceAccess: MarkdownResourceAccess = .empty)
-    case mermaid(content: String, filePath: String?)
+    /// `layoutWidth` is the width chat laid the diagram out for, so full
+    /// screen shows that same layout; nil (a file opened on its own) lays it
+    /// out once for full screen's width.
+    case mermaid(content: String, filePath: String?, layoutWidth: CGFloat? = nil)
     /// A Vega-Lite chart with its data already read, opened from its card.
     case vegaLite(VegaLiteChartDocument)
     case graphviz(content: String, filePath: String?)

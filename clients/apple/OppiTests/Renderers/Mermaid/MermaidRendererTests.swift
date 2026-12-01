@@ -1326,6 +1326,53 @@ struct MermaidRendererTests {
         }
     }
 
+    /// On a phone a left-to-right chart turns top down only when it would
+    /// otherwise show below reading size. One that reads in place, shrunk at
+    /// most to `minimumReadingScale`, keeps the author's direction even
+    /// though the turn would show it larger; one too wide for that turns even
+    /// when the turned chart still overflows the width.
+    @Test func phoneTurnsLeftToRightOnlyWhenItWouldShowBelowReadingSize() throws {
+        let bubble: CGFloat = 360
+        let turned = fitLayout(Self.labelsNearBoxes[0], maxWidth: bubble)
+        let diamond = try #require(turned.graphResult.nodePositions["B"])
+        for id in ["C", "D", "E"] {
+            let branch = try #require(turned.graphResult.nodePositions[id])
+            #expect(branch.minY >= diamond.maxY, "\(id)=\(branch) should sit below B=\(diamond)")
+        }
+
+        let chain = """
+            flowchart LR
+                A[Receive the signed webhook] --> B[Validate its signature] --> C[Enqueue the job]
+            """
+        let naturalWidth = renderer.boundingBox(fitLayout(chain, maxWidth: 2_000)).width
+        // Too narrow for tighter spacing to fit at full size, wide enough to
+        // read in place.
+        let limit = (naturalWidth * 0.92).rounded()
+        try #require(limit < MermaidFlowchartRenderer.directionBreakpoint)
+        let kept = fitLayout(chain, maxWidth: limit)
+        let positions = kept.graphResult.nodePositions
+        let a = try #require(positions["A"])
+        let b = try #require(positions["B"])
+        #expect(b.minX >= a.maxX, "A=\(a) B=\(b) should stay left to right at \(limit)pt")
+        #expect(renderer.boundingBox(kept).width * RenderConfiguration.minimumReadingScale <= limit)
+    }
+
+    /// A fan-out into boxes of different sizes stays symmetric, either way
+    /// it runs: the boxes line up on the side the branches enter, and the
+    /// branch labels share one line across the flow.
+    @Test(arguments: ["LR", "TD"])
+    func fanOutBranchesAndLabelsLineUp(direction: String) throws {
+        let source = Self.labelsNearBoxes[0].replacingOccurrences(of: "flowchart LR", with: "flowchart \(direction)")
+        let layout = fitLayout(source, maxWidth: 2_000)
+        let across = direction == "LR"
+        let boxes = try ["C", "D", "E"].map { try #require(layout.graphResult.nodePositions[$0]) }
+        let entries = boxes.map { across ? $0.minX : $0.minY }
+        #expect(entries.max()! - entries.min()! < 0.5, "branch boxes enter at \(entries)")
+        let labels = drawnLabelRects(layout).values.map { across ? $0.midX : $0.midY }
+        #expect(labels.count == 3)
+        #expect(labels.max()! - labels.min()! < 0.5, "branch labels sit at \(labels)")
+    }
+
     @Test func wideLeftToRightFlowchartKeepsDirectionOnWideSurface() throws {
         let layout = fitLayout(Self.wideLeftToRight, maxWidth: 900)
         let positions = layout.graphResult.nodePositions

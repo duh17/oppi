@@ -5375,16 +5375,16 @@ struct NativeMermaidBlockViewTests {
         #expect(view.accessibilityLabel?.localizedCaseInsensitiveContains("partial") != true)
     }
 
-    /// Diagram text stays at reading size: a diagram a little wider than the
-    /// bubble shrinks to fit it, one far wider stops shrinking at
-    /// `minimumScale` and scrolls sideways, and one that fits is left alone.
+    /// A diagram never scrolls sideways in chat: one that fits shows at its
+    /// natural size, centred, and a wider one, however wide, shrinks to the
+    /// bubble's width, below reading size if it must.
     @Test(arguments: [
-        (natural: CGSize(width: 300, height: 200), scale: 1.0, scrolls: false),
-        (natural: CGSize(width: 380, height: 200), scale: 358.0 / 380.0, scrolls: false),
-        (natural: CGSize(width: 900, height: 600), scale: MermaidInlinePresentation.minimumScale, scrolls: true),
-    ] as [(natural: CGSize, scale: CGFloat, scrolls: Bool)])
-    func wideDiagramShrinksOnlyToReadingSizeThenScrolls(
-        fixture: (natural: CGSize, scale: CGFloat, scrolls: Bool)
+        (natural: CGSize(width: 300, height: 200), scale: 1.0),
+        (natural: CGSize(width: 380, height: 200), scale: 358.0 / 380.0),
+        (natural: CGSize(width: 900, height: 600), scale: 358.0 / 900.0),
+    ] as [(natural: CGSize, scale: CGFloat)])
+    func wideDiagramShrinksToTheBubbleWidth(
+        fixture: (natural: CGSize, scale: CGFloat)
     ) {
         let availableWidth: CGFloat = 358
         let result = NativeMermaidBlockView.RasterResult(image: solidImage(color: .systemBlue), size: fixture.natural)
@@ -5404,14 +5404,11 @@ struct NativeMermaidBlockViewTests {
         container.layoutIfNeeded()
 
         let frame = view.debugDiagramImageFrameForTesting
-        let content = view.debugDiagramContentSizeForTesting
         #expect(abs(frame.width - fixture.natural.width * fixture.scale) <= 0.5, "shown at \(frame.width / fixture.natural.width)")
-        #expect(abs(frame.height - fixture.natural.height * fixture.scale) <= 0.5, "never shrunk for its height")
+        #expect(abs(frame.height - fixture.natural.height * fixture.scale) <= 0.5, "keeps its aspect")
         #expect(abs((view.debugDiagramHeightConstantForTesting ?? 0) - frame.height) <= 0.5, "the block is as tall as the diagram")
-        #expect((content.width > availableWidth + 0.5) == fixture.scrolls, "content \(content.width) in \(availableWidth)")
-        if !fixture.scrolls {
-            #expect(abs(frame.midX - availableWidth / 2) <= 0.5, "a diagram that fits is centred")
-        }
+        #expect(frame.minX >= -0.5 && frame.maxX <= availableWidth + 0.5, "\(frame) stays inside \(availableWidth)")
+        #expect(abs(frame.midX - availableWidth / 2) <= 0.5, "centred")
     }
 
     @Test func closedFenceReservesLayoutHeightBeforeRasterWithoutSecondJump() async throws {

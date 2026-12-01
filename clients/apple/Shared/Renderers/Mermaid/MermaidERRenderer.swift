@@ -115,8 +115,9 @@ enum MermaidERRenderer {
 
     /// Lays out at the natural size; only when that is wider than `maxWidth`
     /// tries, least change first, tighter spacing (top-down only: tight
-    /// spacing halves sibling gaps, which run across only there), then
-    /// turning a left-to-right diagram top to bottom (below
+    /// spacing halves sibling gaps, which run across only there), then,
+    /// only when that still needs shrinking below reading size, turning a
+    /// left-to-right diagram top to bottom (below
     /// `MermaidFlowchartRenderer.directionBreakpoint`), then the turned
     /// diagram with tighter spacing. `RenderFitChoice` keeps whichever shows
     /// largest on screen.
@@ -145,7 +146,7 @@ enum MermaidERRenderer {
             choice.consider(tight, size: tight.size)
         }
         if limit < MermaidFlowchartRenderer.directionBreakpoint, runsAcross,
-           choice.canImprove(minimumWidth: widestTable) {
+           choice.bestFallsBelowReadingScale, choice.canImprove(minimumWidth: widestTable) {
             let turned = ERDiagram(direction: .TB, entities: diagram.entities, relationships: diagram.relationships)
             let candidate = arrange(turned, configuration: configuration, tight: false)
             choice.consider(candidate, size: candidate.size)

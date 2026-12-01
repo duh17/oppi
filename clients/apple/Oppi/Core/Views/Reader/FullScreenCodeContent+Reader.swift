@@ -17,7 +17,7 @@ extension FullScreenCodeContent {
              .html(_, let filePath),
              .latex(_, let filePath),
              .orgMode(_, let filePath, _),
-             .mermaid(_, let filePath),
+             .mermaid(_, let filePath, _),
              .graphviz(_, let filePath):
             return filePath
         case .markdown(_, let filePath, _, _, _):
@@ -124,7 +124,7 @@ extension FullScreenCodeContent {
     private var formattableText: String? {
         switch self {
         case .markdown(let text, _, _, let rawText, _): rawText ?? text
-        case .orgMode(let text, _, _), .latex(let text, _), .mermaid(let text, _), .html(let text, _),
+        case .orgMode(let text, _, _), .latex(let text, _), .mermaid(let text, _, _), .html(let text, _),
              .code(let text, _, _, _):
             text
         case .document(let family): family.text
@@ -196,7 +196,7 @@ extension FullScreenCodeContent {
             return .code(content: text, language: "latex", filePath: filePath, startLine: 1)
         case .orgMode(let text, let filePath, _):
             return .code(content: text, language: "org", filePath: filePath, startLine: 1)
-        case .mermaid(let text, let filePath):
+        case .mermaid(let text, let filePath, _):
             return .code(content: text, language: "mermaid", filePath: filePath, startLine: 1)
         case .vegaLite(let document):
             return .code(content: document.source, language: "json", filePath: nil, startLine: 1)
@@ -244,7 +244,7 @@ extension FullScreenCodeContent {
     func copyText(showingSource: Bool, completeRaw: String?) -> String {
         switch self {
         case .code(let text, _, _, _), .plainText(let text, _), .html(let text, _),
-             .latex(let text, _), .orgMode(let text, _, _), .mermaid(let text, _), .graphviz(let text, _):
+             .latex(let text, _), .orgMode(let text, _, _), .mermaid(let text, _, _), .graphviz(let text, _):
             return text
         case .diff(let document):
             return document.copyText
@@ -275,7 +275,7 @@ extension FullScreenCodeContent {
     @MainActor
     func shareableContent(showingSource: Bool, completeRaw: String?) -> FileShareService.ShareableContent? {
         switch self {
-        case .mermaid(let text, let filePath): return .mermaid(text, fileName: filePath)
+        case .mermaid(let text, let filePath, _): return .mermaid(text, fileName: filePath)
         case .vegaLite(let document): return .vegaLite(document)
         case .latex(let text, let filePath): return .latex(text, fileName: filePath)
         case .markdown(let text, let filePath, let resourceAccess, let rawText, _):
@@ -339,7 +339,7 @@ extension FullScreenCodeContent {
              .html(let content, _),
              .latex(let content, _),
              .orgMode(let content, _, _),
-             .mermaid(let content, _),
+             .mermaid(let content, _, _),
              .graphviz(let content, _),
              .thinking(let content, _),
              .terminal(let content, _, _, _):
@@ -545,9 +545,9 @@ extension FullScreenCodeContent {
             )
             body.accessibilityIdentifier = "full-screen.org-mode.body"
             return body
-        case .mermaid(let text, let filePath):
+        case .mermaid(let text, let filePath, let layoutWidth):
             return NativeFullScreenRenderedDocumentBody(
-                content: .mermaid(text),
+                content: .mermaid(text, layoutWidth: layoutWidth),
                 themeID: themeID,
                 palette: palette,
                 readerPreferences: readerPreferences,

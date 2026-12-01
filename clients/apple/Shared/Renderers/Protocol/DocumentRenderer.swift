@@ -60,6 +60,13 @@ struct RenderConfiguration: Sendable {
         guard size.width > 0, size.height > 0 else { return 1 }
         return min(1, maxWidth / size.width)
     }
+
+    /// The smallest scale a diagram reads at. Diagram labels are drawn at
+    /// 12 pt (0.85 of the 14 pt names), so this keeps them at about HIG's
+    /// 11 pt minimum for iOS text. Renderers fit for it before they turn a
+    /// diagram; chat and full screen show one that still needs less at
+    /// their width anyway.
+    static let minimumReadingScale: CGFloat = 0.9
 }
 
 /// Picks among layouts of one diagram by the scale each needs to fit the
@@ -96,6 +103,13 @@ struct RenderFitChoice<Candidate> {
         guard needsFit, bestScale < 1 - Self.tolerance else { return false }
         let ceiling: CGFloat = minimumWidth > 0 ? min(1, configuration.maxWidth / minimumWidth) : 1
         return ceiling > bestScale + Self.tolerance
+    }
+
+    /// Whether the best so far needs more shrinking to fit the width than
+    /// `RenderConfiguration.minimumReadingScale`. Only then may a renderer
+    /// turn the author's direction: a diagram that reads in place keeps it.
+    var bestFallsBelowReadingScale: Bool {
+        bestScale < RenderConfiguration.minimumReadingScale - Self.tolerance
     }
 
     /// Keeps `candidate` when it shows larger than the best so far, or as

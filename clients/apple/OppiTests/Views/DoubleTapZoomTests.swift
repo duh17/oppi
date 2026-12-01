@@ -100,134 +100,62 @@ struct DoubleTapZoomTests {
         #expect(abs(hosted.diagram.debugZoomScaleForTesting - zoomed) < 0.02)
     }
 
-    /// A live resize (rotation, split view, Stage Manager) lays the full
-    /// screen diagram out once, at the width it settles at, and a resize that
-    /// keeps the same layout width leaves the reader's zoom alone.
-    @Test(.timeLimit(.minutes(1))) func fullScreenDiagramLaysOutOnceWhenAResizeSettles() async throws {
+    // MARK: - Mermaid full screen
+
+    private static let lattice = """
+        flowchart LR
+            A[Lattice result published] --> B{Your key exchange}
+            B -->|ML-KEM only| C[Weaker long-term protection, once large quantum computers exist]
+            B -->|X25519 + ML-KEM hybrid| D[Classical half still holds]
+            B -->|Classical only| E[Same as before: open to future quantum attack]
+        """
+
+    /// Full screen shows the layout chat laid out (same orientation and
+    /// wrapping), resting fitted to its own width so nothing scrolls
+    /// sideways: shrunk when wider than the screen, else at natural size and
+    /// centred. A phone bubble turned the lattice top-down and it is wider
+    /// than the phone; an iPad bubble kept it left to right and it fits.
+    @Test(arguments: [
+        (chatWidth: 360.0, screen: CGSize(width: 390, height: 700)),
+        (chatWidth: 660.0, screen: CGSize(width: 744, height: 1_000)),
+    ] as [(chatWidth: CGFloat, screen: CGSize)])
+    func fullScreenShowsChatsLayoutFittedToItsWidth(fixture: (chatWidth: CGFloat, screen: CGSize)) throws {
+        let chat = DocumentRenderPipeline.layoutGraphical(
+            parser: MermaidParser(),
+            renderer: MermaidRenderer(),
+            text: Self.lattice,
+            config: NativeMermaidBlockView.configuration(
+                theme: ThemeID.dark.palette.renderTheme,
+                availableWidth: fixture.chatWidth
+            )
+        )
         let body = NativeFullScreenRenderedDocumentBody(
-            content: .mermaid("""
-            flowchart LR
-                A[Receive webhook] --> B[Validate signature] --> C[Enqueue job]
-                C --> D[Worker picks up] --> E[Write to database] --> F[Notify subscribers]
-            """),
+            content: .mermaid(Self.lattice, layoutWidth: fixture.chatWidth),
             themeID: .dark,
             palette: ThemeID.dark.palette,
             reviewCommentSelectionRouter: nil,
             reviewCommentSourceContext: nil
         )
-        body.frame = CGRect(x: 0, y: 0, width: 1_000, height: 700)
+        body.frame = CGRect(origin: .zero, size: fixture.screen)
         body.layoutIfNeeded()
         let diagram = try #require(timelineFirstView(ofType: ZoomableGraphicalView.self, in: body))
-        #expect(body.debugMermaidLayoutCountForTesting == 1, "the first width lays out at once")
-        // The first layout reaches the screen before anyone resizes it.
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            DispatchQueue.main.async { continuation.resume() }
-        }
+        diagram.layoutIfNeeded()
+        let scrollView = diagram.debugScrollViewForTesting
 
-        diagram.debugToggleZoomForTesting(at: CGPoint(x: 200, y: 40))
-        let zoomed = diagram.debugZoomScaleForTesting
-        #expect(zoomed > diagram.debugFitScaleForTesting + 0.05)
-        // Past the widest layout width every step maps to the same layout.
-        for width in stride(from: 1_010, through: 1_200, by: 10) {
-            body.frame.size.width = CGFloat(width)
-            body.layoutIfNeeded()
+        #expect(diagram.debugNaturalSizeForTesting == chat.size, "chat's layout, not one for full screen's width")
+        let fitted = min(1, fixture.screen.width / chat.size.width)
+        #expect(abs(scrollView.zoomScale - fitted) < 0.005, "rests fitted to the width")
+        #expect(abs(scrollView.minimumZoomScale - fitted) < 0.005, "and no smaller")
+        #expect(scrollView.contentSize.width <= scrollView.bounds.width + 0.5, "nothing scrolls sideways")
+        if fitted == 1 {
+            #expect(abs(scrollView.contentInset.left - (fixture.screen.width - chat.size.width) / 2) < 0.5, "centred")
         }
-        // No layout may follow, so hold the count past three settle delays; the
-        // wait ends at the first layout that does.
-        #expect(await waitForMainActorConditionToStayTrue(for: MermaidWidthSettle.delay * 3) {
-            body.layoutIfNeeded()
-            return body.debugMermaidLayoutCountForTesting == 1
-        })
-        #expect(abs(diagram.debugZoomScaleForTesting - zoomed) < 0.02, "same layout, so the zoom stays")
-
-        for width in stride(from: 1_000, through: 380, by: -20) {
-            body.frame.size.width = CGFloat(width)
-            body.layoutIfNeeded()
-            #expect(body.debugMermaidLayoutCountForTesting == 1, "no layout while the width is changing")
-        }
-        _ = await waitForMainActorCondition(timeout: .seconds(10)) {
-            body.layoutIfNeeded()
-            return body.debugMermaidLayoutCountForTesting >= 2
-        }
-        #expect(await waitForMainActorConditionToStayTrue(for: MermaidWidthSettle.delay * 2) {
-            body.layoutIfNeeded()
-            return body.debugMermaidLayoutCountForTesting == 2
-        }, "one layout once the width settles")
-        #expect(diagram.debugNaturalSizeForTesting.width <= 380, "laid out for the settled width")
     }
 
-    // MARK: - Mermaid at reading size
-
-    /// Full screen opens a Mermaid diagram at the size inline shows it: whole
-    /// when it fits, else shrunk only down to 0.9 and scrolled from its
-    /// leading top corner. A pinch still shows the whole drawing.
-    @Test(arguments: [
-        // Fits: natural size, nothing to scroll.
-        (natural: CGSize(width: 300, height: 200), scale: 1.0, scrollsX: false, scrollsY: false),
-        // A little wider: shrinks to fit the width.
-        (natural: CGSize(width: 420, height: 200), scale: 390.0 / 420.0, scrollsX: false, scrollsY: false),
-        // Much wider: 0.9, scrolling sideways.
-        (natural: CGSize(width: 1_200, height: 400), scale: 0.9, scrollsX: true, scrollsY: false),
-        // Taller than the screen: natural size, scrolling down from the top.
-        (natural: CGSize(width: 300, height: 2_000), scale: 1.0, scrollsX: false, scrollsY: true),
-    ] as [(natural: CGSize, scale: CGFloat, scrollsX: Bool, scrollsY: Bool)])
-    func mermaidRestsAtReadingSizeFromTheLeadingTopCorner(
-        fixture: (natural: CGSize, scale: CGFloat, scrollsX: Bool, scrollsY: Bool)
-    ) {
-        let (natural, scale, scrollsX, scrollsY) = fixture
-        let hosted = makeDiagram(size: natural, readingSize: true)
-        let scrollView = hosted.diagram.debugScrollViewForTesting
-
-        #expect(abs(scrollView.zoomScale - scale) < 0.005)
-        #expect((scrollView.contentSize.width > scrollView.bounds.width + 0.5) == scrollsX)
-        #expect((scrollView.contentSize.height > scrollView.bounds.height + 0.5) == scrollsY)
-        #expect(abs(scrollView.contentOffset.x + scrollView.adjustedContentInset.left) < 0.5)
-        #expect(abs(scrollView.contentOffset.y + scrollView.adjustedContentInset.top) < 0.5)
-        let overview = min(1, 390 / natural.width, 700 / natural.height)
-        #expect(abs(scrollView.minimumZoomScale - overview) < 0.005, "a pinch shows the whole diagram")
-        #expect(scrollView.maximumZoomScale > scale)
-    }
-
-    @Test func mermaidDoubleTapTogglesReadingSizeAndTheWholeDiagram() {
-        let hosted = makeDiagram(size: CGSize(width: 1_200, height: 400), readingSize: true)
-        let scrollView = hosted.diagram.debugScrollViewForTesting
-        #expect(abs(scrollView.zoomScale - 0.9) < 0.005)
-
-        hosted.diagram.debugToggleZoomForTesting(at: CGPoint(x: 600, y: 200))
-        #expect(abs(scrollView.zoomScale - 390.0 / 1_200.0) < 0.005, "zooms out to the whole diagram")
-        hosted.diagram.setNeedsLayout()
-        hosted.diagram.layoutIfNeeded()
-        #expect(abs(scrollView.zoomScale - 390.0 / 1_200.0) < 0.005, "a layout keeps the reader's zoom")
-
-        hosted.diagram.debugToggleZoomForTesting(at: CGPoint(x: 600, y: 200))
-        #expect(abs(scrollView.zoomScale - 0.9) < 0.005, "back to reading size")
-    }
-
-    @Test func mermaidThatFitsTheScreenDoubleTapsIn() {
-        let hosted = makeDiagram(size: CGSize(width: 300, height: 200), readingSize: true)
-        let scrollView = hosted.diagram.debugScrollViewForTesting
-
-        hosted.diagram.debugToggleZoomForTesting(at: CGPoint(x: 150, y: 100))
-        #expect(scrollView.zoomScale > 1.5)
-        hosted.diagram.debugToggleZoomForTesting(at: CGPoint(x: 150, y: 100))
-        #expect(abs(scrollView.zoomScale - 1) < 0.005)
-    }
-
-    /// The full-screen body opens every Mermaid diagram by the inline rule.
-    @Test func fullScreenMermaidOpensAtTheInlineReadingScale() throws {
+    /// Rotation or a resized pane keeps the one layout and refits the rest.
+    @Test func fullScreenMermaidKeepsItsLayoutThroughAResize() throws {
         let body = NativeFullScreenRenderedDocumentBody(
-            content: .mermaid("""
-            sequenceDiagram
-                participant A as Agent
-                participant S as Oppi server
-                participant P as Your iPhone / iPad / Mac app
-                participant W as Watch companion
-                participant C as Cloud relay service
-                A->>S: oppi render note.md --width phone
-                S->>W: forward the request to every paired companion
-                W->>C: upload the rendered pages for safekeeping
-                C->>P: notify the app that the pages are ready
-            """),
+            content: .mermaid(Self.lattice, layoutWidth: 360),
             themeID: .dark,
             palette: ThemeID.dark.palette,
             reviewCommentSelectionRouter: nil,
@@ -236,12 +164,14 @@ struct DoubleTapZoomTests {
         body.frame = CGRect(x: 0, y: 0, width: 390, height: 700)
         body.layoutIfNeeded()
         let diagram = try #require(timelineFirstView(ofType: ZoomableGraphicalView.self, in: body))
-        diagram.layoutIfNeeded()
         let natural = diagram.debugNaturalSizeForTesting
-        try #require(natural.width > 390 / 0.9, "the fixture must be too wide to fit at 0.9")
 
-        #expect(abs(diagram.debugZoomScaleForTesting - 0.9) < 0.005)
-        #expect(diagram.debugZoomScaleForTesting > diagram.debugFitScaleForTesting + 0.05)
+        body.frame.size.width = 844
+        body.layoutIfNeeded()
+        diagram.layoutIfNeeded()
+        #expect(body.debugMermaidLayoutCountForTesting == 1)
+        #expect(diagram.debugNaturalSizeForTesting == natural)
+        #expect(abs(diagram.debugZoomScaleForTesting - min(1, 844 / natural.width)) < 0.005)
     }
 
     @Test func diagramUsesDoubleTapNotSingleTapForZoom() {
@@ -359,18 +289,12 @@ struct DoubleTapZoomTests {
         let scrollView: UIScrollView
     }
 
-    private func makeDiagram(
-        size: CGSize = CGSize(width: 1_200, height: 400),
-        readingSize: Bool = false
-    ) -> HostedDiagram {
+    private func makeDiagram(size: CGSize = CGSize(width: 1_200, height: 400)) -> HostedDiagram {
         let animationsWereEnabled = UIView.areAnimationsEnabled
         UIView.setAnimationsEnabled(false)
         defer { UIView.setAnimationsEnabled(animationsWereEnabled) }
 
         let diagram = ZoomableGraphicalView(size: size) { _, _ in }
-        if readingSize {
-            diagram.restingScale = MermaidInlinePresentation.readingScale(availableWidth:naturalWidth:)
-        }
         let host = UIView(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
         diagram.translatesAutoresizingMaskIntoConstraints = false
         host.addSubview(diagram)

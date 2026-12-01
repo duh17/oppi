@@ -45,6 +45,8 @@ enum DoubleTapZoom {
         !reduceMotion
     }
 
+    /// Zoomed in, back to `fitScale`; at fit, in by one step around the tap.
+    ///
     /// - Parameter tapInContent: Location in the zoomed content view.
     static func toggle(
         in scrollView: UIScrollView,
@@ -52,49 +54,13 @@ enum DoubleTapZoom {
         fitScale: CGFloat,
         animated: Bool? = nil
     ) {
-        toggle(
-            in: scrollView,
-            tapInContent: tapInContent,
-            restingScale: fitScale,
-            overviewScale: fitScale,
-            animated: animated
-        )
-    }
-
-    /// Double tap for content that rests at a scale above its overview (a
-    /// diagram at reading size, wider or taller than the screen): away from
-    /// the resting scale it returns there; at rest it zooms out to the
-    /// overview, or in by one step when the overview is the resting scale.
-    ///
-    /// - Parameter tapInContent: Location in the zoomed content view.
-    static func toggle(
-        in scrollView: UIScrollView,
-        tapInContent: CGPoint,
-        restingScale: CGFloat,
-        overviewScale: CGFloat,
-        animated: Bool? = nil
-    ) {
         let animate = animated ?? shouldAnimate()
-        let scale = scrollView.zoomScale
-        if isZoomedIn(scale: scale, fitScale: restingScale) {
-            scrollView.setZoomScale(restingScale, animated: animate)
+        if isZoomedIn(scale: scrollView.zoomScale, fitScale: fitScale) {
+            scrollView.setZoomScale(fitScale, animated: animate)
             return
         }
-        if scale < restingScale - scaleSlop {
-            // Back from the overview to reading size, around the tap.
-            scrollView.zoom(
-                to: zoomInRect(tapInContent: tapInContent, viewport: scrollView.bounds.size, targetScale: restingScale),
-                animated: animate
-            )
-            return
-        }
-        if overviewScale < restingScale - scaleSlop {
-            scrollView.setZoomScale(overviewScale, animated: animate)
-            return
-        }
-
         let targetScale = targetZoomInScale(
-            fitScale: restingScale,
+            fitScale: fitScale,
             maximumZoomScale: scrollView.maximumZoomScale
         )
         scrollView.zoom(
