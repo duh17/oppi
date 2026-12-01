@@ -2590,7 +2590,13 @@ export class SdkBackend implements AgentBackend {
     return diagnosedResult;
   }
 
-  /** Capture the current Pi session before stop waits for the runtime permit. */
+  /**
+   * Capture the current Pi session before stop waits for the runtime permit. The disposal is
+   * synchronous, so a tool that ignores Pi's abort never holds the stop: `session.dispose()`
+   * disconnects the session from its agent, and what the tool returns later reaches no listener
+   * and is never saved. Known limit: Pi tracks no extension tool's processes (its `exec` neither
+   * groups nor records them), so a process such a tool started lives until its extension ends it.
+   */
   captureEmergencyDisposalForStop(): (timeoutMs: number) => SdkBackendDisposeResult {
     const capturedSession = this.piSession;
     return (timeoutMs) => this.emergencyDisposeAfterStopTimeout(capturedSession, timeoutMs);

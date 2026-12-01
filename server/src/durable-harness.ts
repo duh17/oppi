@@ -68,6 +68,7 @@ import {
   type DurableStoreMeta,
 } from "./durable-store.js";
 import { cancelAllUI } from "./durable-ui.js";
+import { RunningToolCalls } from "./durable-running-calls.js";
 import type { PluginRuntime } from "./oppi-v1.js";
 import type { LoadedPlugin, PluginCatalog } from "./plugin-host.js";
 import type { DurableMcp } from "./durable-mcp.js";
@@ -173,6 +174,8 @@ export class SessionHost {
   private readonly pausedAborts = new Set<Promise<void>>();
   private readonly sandboxEnvs = new Map<ConversationId, ExecutionEnv>();
   private readonly mcps = new Map<string, DurableMcp>();
+  /** The tool calls this store's Harness runs; a Stop past its deadline ends stuck ones. */
+  private readonly calls = new RunningToolCalls();
   private releaseLock?: () => Promise<void>;
   /** The current lock acquisition; a compromise report for any other one is stale. */
   private lockToken?: object;
@@ -297,6 +300,29 @@ export class SessionHost {
     // conversation-owned background executions that ordinary Stop excludes.
     const env = this.sandboxEnvs.get(id);
     if (env instanceof GondolinExecutionEnv) await env.confirmCancelledCalls();
+  }
+
+  /**
+   * A Stop of conversations `ids` passed its deadline (`DurableBackend.captureEmergencyDisposalForStop`):
+   * end the tool calls still running there, or in a conversation their foreground tasks own (what
+   * `Conversation.abort` reaches), that ignored the abort. Returns how many it ended now.
+   */
+  abandonStoppedCalls(ids: readonly ConversationId[]): number {
+    const tasks = this.taskGraph?.tasks ?? {};
+    // Ordinary traversal crosses no background task: one under a background owner is not reached.
+    const foreground = (id: TaskId | undefined): boolean => {
+      const task = id === undefined ? undefined : tasks[String(id)];
+      return !task || (!task.background && foreground(task.owner));
+    };
+    const reached = new Set(ids);
+    let size: number;
+    do {
+      size = reached.size;
+      for (const task of Object.values(tasks))
+        if (reached.has(task.conversationId) && foreground(task.id))
+          for (const owned of task.conversations) reached.add(owned);
+    } while (reached.size !== size);
+    return this.calls.abandon(reached);
   }
 
   /**
@@ -631,7 +657,7 @@ export class SessionHost {
         storage,
         {
           models: shared.models,
-          registry: shared.registry,
+          registry: this.calls.registry(shared.registry),
           settings: shared.settings,
           // Without a handler pi-durable drops every failure that does not fail the calling
           // operation: a throwing hook, extension, or commit observer, a faulted or interrupted

@@ -166,6 +166,20 @@ import { MAIN_WORKTREE_ID } from "./worktrees.js";
 
 const log = createLogger({ base: { component: "durable-backend" } });
 
+/** How long a stop past its deadline still waits for its work to end, then for the detach. */
+const STOP_DEADLINE_SETTLE_MS = 1_000;
+
+/** Whether `work` fulfills within `ms`; it rethrows when `work` rejects first. */
+async function settlesWithin(work: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<false>((resolve) => (timer = setTimeout(resolve, ms, false)));
+  try {
+    return await Promise.race([work.then(() => true), late]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export class DurableNotSupportedError extends Error {
   readonly code = "server_durable_not_supported";
   constructor(readonly operation: string) {
@@ -1334,10 +1348,14 @@ export class DurableBackend implements AgentBackend {
     if (this.disposed) return { disposal: "graceful" };
     this.transactions.assertPermit(permit, "exclusive");
     await this.abortBranches();
+    await this.release();
+    return { disposal: "graceful" };
+  }
+  /** Detach the projection, then free its sandbox envs and its MCP servers. */
+  private async release(): Promise<void> {
     await this.detachForRestart();
     await this.unbindSandboxEnvs();
     await this.host.closeMcp(this.session.id);
-    return { disposal: "graceful" };
   }
   /**
    * Select `oppi.live-voice` while a call is attached, so the agent has `speak` and the call's
@@ -1389,14 +1407,26 @@ export class DurableBackend implements AgentBackend {
       await this.events.stop();
     })());
   }
+  /**
+   * The stop's deadline passed with its work still running: a tool, hook, or MCP call ignored the
+   * abort, and `Conversation.abort` waits for it. The calls that ignored it end now, with the
+   * commands they ran (`SessionHost.abandonStoppedCalls`); whatever still holds after that is no
+   * longer waited for, so the session stops whatever its plugins do. A rejected abort or detach
+   * still fails the stop: Durable refused the cancellation, so the projection stays.
+   */
   captureEmergencyDisposalForStop(): (timeoutMs: number) => Promise<SdkBackendDisposeResult> {
     return async (timeoutMs) => {
-      // Never report a successful stop until Durable has admitted cancellation.
-      // A rejected abort leaves the projection alive and propagates stop_failed.
-      await this.abortBranches();
-      await this.detachForRestart();
-      await this.unbindSandboxEnvs();
-      await this.host.closeMcp(this.session.id);
+      const aborting = this.abortBranches();
+      const abandonedCalls = this.host.abandonStoppedCalls(this.branches());
+      const workEnded = await settlesWithin(aborting, STOP_DEADLINE_SETTLE_MS);
+      const released = await settlesWithin(this.release(), STOP_DEADLINE_SETTLE_MS);
+      if (abandonedCalls > 0 || !workEnded || !released)
+        log.warn("durable_stop.deadline_abandoned", {
+          sessionId: this.session.id,
+          abandonedCalls,
+          workEnded,
+          released,
+        });
       this.transactions.poison(new Error("Server durable stop timed out"));
       return { disposal: "forced", cause: "lifecycle_timeout", operation: "stop", timeoutMs };
     };
