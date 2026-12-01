@@ -71,7 +71,7 @@ struct RenderPreviewDeviceReport: Codable, Equatable, Sendable {
     }
 
     enum Kind: String, Codable, Sendable {
-        /// A Vega-Lite fence, or a Mermaid chart kind drawn as a chart.
+        /// A Vega-Lite fence.
         case chart
         /// A csv or tsv fence or embed.
         case table
@@ -79,7 +79,8 @@ struct RenderPreviewDeviceReport: Codable, Equatable, Sendable {
         case map
         /// Rows drawn as stats (`::: {.stats}`).
         case stats
-        /// A Mermaid diagram that is not a chart kind.
+        /// A Mermaid block, its chart kinds (`pie`, `xychart`) included: the
+        /// report pairs charts with the checker's Vega-Lite ones by order.
         case diagram
         /// A LaTeX block.
         case math
@@ -88,11 +89,11 @@ struct RenderPreviewDeviceReport: Codable, Equatable, Sendable {
     }
 
     enum Outcome: String, Codable, Sendable {
-        /// A chart in the native subset.
+        /// A Vega-Lite chart in the native subset.
         case native
-        /// A chart the Vega engine drew.
+        /// A Vega-Lite chart the Vega engine drew.
         case engine
-        /// Every block other than a chart, drawn.
+        /// Every block other than a Vega-Lite chart, drawn.
         case drawn
         /// The block's card (or its stand-in) in place of what it would draw.
         case card

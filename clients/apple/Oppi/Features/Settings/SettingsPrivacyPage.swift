@@ -1,8 +1,8 @@
 import UIKit
 
 /// Settings > Privacy & Security: App Lock, Confirm New Servers, the AI services
-/// this device allowed (each can be withdrawn), Load Remote Images, Send Diagnostics, and the Privacy
-/// Policy link. All of it is saved on this device.
+/// this device allowed (each can be withdrawn), Load Remote Images, Draw Previews for Agents,
+/// Send Diagnostics, and the Privacy Policy link. All of it is saved on this device.
 ///
 /// App Lock and Confirm New Servers guard themselves: changing or turning off an
 /// active App Lock, and turning Confirm New Servers off while App Lock is on,
@@ -10,9 +10,11 @@ import UIKit
 /// cannot quietly weaken them. A cancelled prompt leaves the control where it was.
 @MainActor
 final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyViewController.Section, SettingsPrivacyViewController.Item> {
-    enum Section: Hashable, Sendable { case appLock, confirmNewServers, aiServices, remoteImages, diagnostics, privacyPolicy }
+    enum Section: Hashable, Sendable {
+        case appLock, confirmNewServers, aiServices, remoteImages, renderPreviews, diagnostics, privacyPolicy
+    }
     enum Item: Hashable, Sendable {
-        case appLock, confirmNewServers, remoteImages, diagnostics, privacyPolicy
+        case appLock, confirmNewServers, remoteImages, renderPreviews, diagnostics, privacyPolicy
         /// One allowed AI service on one server (`AISharingConsent`).
         case aiService(serverId: String, kind: AISharingConsent.Recipient.Kind, id: String)
         /// No AI service allowed yet.
@@ -78,6 +80,11 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 items: [.remoteImages]
             ),
             ListSection(
+                .renderPreviews,
+                footer: SettingsCatalog.renderPreviews.copy.footer,
+                items: [.renderPreviews]
+            ),
+            ListSection(
                 .diagnostics,
                 footer: AppPreferences.Telemetry.isEnabled
                     ? String(localized: "Diagnostics are sent only to your server.")
@@ -102,6 +109,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
             AnyHashable(AppPreferences.Telemetry.isEnabled)
         case .remoteImages:
             settingInputs(SettingsCatalog.remoteImages)
+        case .renderPreviews:
+            settingInputs(SettingsCatalog.renderPreviews)
         case .privacyPolicy, .aiServicesNone:
             AnyHashable(0)
         case .aiService(let serverId, _, _):
@@ -169,7 +178,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         case .privacyPolicy: collectionView.dequeueConfiguredReusableCell(using: linkRow, for: indexPath, item: item)
         case .aiService: collectionView.dequeueConfiguredReusableCell(using: aiServiceRow, for: indexPath, item: item)
         case .aiServicesNone: collectionView.dequeueConfiguredReusableCell(using: aiServicesNoneRow, for: indexPath, item: item)
-        case .confirmNewServers, .remoteImages, .diagnostics: super.dequeue(item, at: indexPath)
+        case .confirmNewServers, .remoteImages, .renderPreviews, .diagnostics: super.dequeue(item, at: indexPath)
         }
     }
 
@@ -197,6 +206,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
             ) { [weak self] in self?.changeConfirmNewServers(to: $0) }
         case .remoteImages:
             settingToggleRow(cell, SettingsCatalog.remoteImages)
+        case .renderPreviews:
+            settingToggleRow(cell, SettingsCatalog.renderPreviews)
         case .diagnostics:
             toggleRow(
                 cell,

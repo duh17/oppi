@@ -871,7 +871,12 @@ final class ServerConnection {
         connectedServerVersion = info.version
         let capabilities = info.appCapabilities
         let previousRelay = pushRelay
+        let offeredRenderPreview = offersRenderPreview
         serverCapabilities = capabilities
+        // A server upgraded under a running app: its stream is up, so declare the app now.
+        if !offeredRenderPreview, offersRenderPreview, let currentServerId {
+            RenderPreviewController.shared.streamConnected(serverId: currentServerId)
+        }
         voiceBackends = info.voiceBackends
         dictationStreamUnsupportedByEndpoint = false
         // Only a server that pushes, and that the user opted in for, gets this device's push

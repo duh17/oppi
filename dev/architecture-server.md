@@ -88,7 +88,7 @@ All local-route paths end in `cancelAssistantSpeech()` (bumps the speech generat
 Server protocol types live in `server/src/types/protocol.ts`; `server/src/types.ts` is a barrel that only re-exports type modules. When changing protocol messages:
 
 1. Update server protocol types.
-2. Update Apple models: `ClientMessage.swift`, `ServerMessage.swift`, `AppEventMessage.swift`, and stream wrappers.
+2. Update Apple models: `ClientMessage.swift`, `ServerMessage.swift`, `AppEventMessage.swift`, `RenderPreviewWire.swift` (render preview's device side), and stream wrappers.
 3. Update `protocol/*.json` when the wire shape changes. Ordinary tests compare canonical bytes and never write tracked fixtures; regenerate with `cd server && npm run protocol:fixtures:update`.
 4. Run server protocol tests, then Apple Codable tests.
 5. Keep a setting's `protocol/settings.json` row and its [registry](#settings-registry) entry in step.

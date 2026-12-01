@@ -33,7 +33,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Voice & Dictation** | **Dictation Engine** (**On-device** or **Server**), **Dictation Animation**, **Voice Replies**, the window's server's **Dictation Dictionary**, and, while that server dictates through a speech service, **Send Selected Phrases to Server Dictation** |
 | **Tailscale** | Oppi's in-app Tailscale connection, and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, and the **Bottom Bar** ([Terminal](terminal.md)) |
-| **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services** (the providers you allowed), **Load Remote Images**, and **Send Diagnostics** ([Privacy](privacy.md)) |
+| **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services** (the providers you allowed), **Load Remote Images**, **Draw Previews for Agents**, and **Send Diagnostics** ([Privacy](privacy.md)) |
 | **Experiments** | **Live Voice**, **Live Activity**, and **Calendar Events**, all off by default |
 | **Storage & About** | **Clear Local Cache**, the app version, and **Support & Contact** |
 

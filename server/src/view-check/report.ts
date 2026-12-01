@@ -13,7 +13,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 
 import type { LocalApiConnection } from "../cli/local-api-client.js";
-import type { RenderApproval, RenderDeviceBlock, RenderDeviceReport } from "../types.js";
+import type { RenderDeviceBlock, RenderDeviceReport } from "../types.js";
 import {
   checkViewWithLinks,
   diskProbe,
@@ -49,10 +49,9 @@ export type ReportBlock = { line: number; kind: BlockKind; drawn?: DrawnBlock } 
   "line"
 >;
 
-/** Whether a picture was drawn, is waiting on someone, or why there is none. */
+/** Whether a picture was drawn, or why there is none. */
 export type ReportPicture =
   | { state: "none"; reason: string; requestId?: string }
-  | { state: "waiting"; reason: string; requestId: string; until?: number }
   | { state: "drawn"; requestId: string; truncated: boolean };
 
 export type ReportRenderer = RenderDeviceReport["renderer"] & {
@@ -68,7 +67,6 @@ export interface RenderReport {
   file: string;
   picture: ReportPicture;
   renderer: ReportRenderer | null;
-  approval: RenderApproval | null;
   /** The drawn pages, in order, where the CLI wrote each. */
   pages: Array<{ n: number; width: number; height: number; path: string }>;
   blocks: ReportBlock[];
@@ -150,7 +148,6 @@ export async function checkDocument(document: DocumentToCheck): Promise<RenderRe
     file: document.file,
     picture: { state: "none", reason: document.pictureReason },
     renderer: null,
-    approval: null,
     pages: [],
     blocks: blocks.map(({ line, ...rest }) => ({ line, kind: blockKind(rest.fence), ...rest })),
     uncheckedBlocks: [],
@@ -193,7 +190,6 @@ export interface DrawnPicture {
   /** The device's name. */
   device: string;
   report: RenderDeviceReport;
-  approval: RenderApproval | null;
   /** Where the CLI wrote each page, by number. */
   paths: ReadonlyMap<number, string>;
 }
@@ -237,7 +233,6 @@ export function withDrawing(report: RenderReport, drawn: DrawnPicture): RenderRe
             ? "Mac"
             : null,
     },
-    approval: drawn.approval,
     pages: pages.map((page) => ({ ...page, path: drawn.paths.get(page.n) ?? "" })),
     blocks,
     uncheckedBlocks: unchecked,
@@ -281,7 +276,6 @@ export function reportExitCode(report: RenderReport): 0 | 1 {
 function pictureLine(report: RenderReport): string {
   const { picture, renderer, pages } = report;
   if (picture.state === "none") return `picture: none. ${picture.reason}`;
-  if (picture.state === "waiting") return `picture: ${picture.reason}`;
   if (!renderer) return `picture: ${pages.length} pages`;
   const count = `${pages.length} ${pages.length === 1 ? "page" : "pages"}`;
   return [
@@ -306,11 +300,6 @@ function drawnWords(drawn: DrawnBlock): string {
 export function reportLines(report: RenderReport): string[] {
   const lines = [pictureLine(report)];
   for (const page of report.pages) lines.push(`  ${page.path}`);
-  // Without a picture, the first line already says what became of the approval.
-  if (report.approval && report.picture.state === "drawn") {
-    const { state, device, scope } = report.approval;
-    lines.push(`approval: ${state} on "${device}"${scope ? ` (${scope})` : ""}`);
-  }
   const { blocks, controls, links, layouts, pathWarnings } = report;
   const count = (verdict: BlockResult["verdict"]): number =>
     blocks.filter((block) => block.verdict === verdict).length;

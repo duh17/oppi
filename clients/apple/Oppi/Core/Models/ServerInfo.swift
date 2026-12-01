@@ -192,6 +192,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `GET|POST …/sessions/{id}/internal-url[/stop]`: the internal URL
         /// schemes (`proc`) the app shows in its viewer and opens from links.
         var internalUrlViews: InternalURLViewsCapability? = nil
+        /// `render_provider` on the app-event stream and the `/render/requests` routes: the server
+        /// can ask this app to draw a preview (`RenderPreviewController`). Below v1 the app sends nothing.
+        var renderPreview: CapabilityVersion? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).

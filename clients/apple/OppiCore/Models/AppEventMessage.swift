@@ -43,7 +43,7 @@ enum AppEventMessage: Sendable, Equatable {
     /// The server chose this device to draw a render preview: read
     /// `GET /render/requests/{requestId}`. Sent to this socket alone, and only
     /// after it declared itself with `render_provider`.
-    case renderRequested(requestId: String, expiresAt: Int64, emittedAt: Int64)
+    case renderRequested(requestId: String, emittedAt: Int64)
     /// The server ended or moved the render request this device holds.
     case renderSettled(requestId: String, outcome: RenderPreviewSettledOutcome, emittedAt: Int64)
 
@@ -59,7 +59,7 @@ extension AppEventMessage: Decodable {
         case seq, currentSeq
         case approval, approvalId, outcome
         case revision
-        case requestId, expiresAt
+        case requestId
     }
 
     private static let focusedStreamOnlyTypes: Set<String> = [
@@ -226,7 +226,6 @@ extension AppEventMessage: Decodable {
         case "render_requested":
             self = .renderRequested(
                 requestId: try c.decode(String.self, forKey: .requestId),
-                expiresAt: try c.decode(Int64.self, forKey: .expiresAt),
                 emittedAt: try c.decode(Int64.self, forKey: .emittedAt)
             )
 

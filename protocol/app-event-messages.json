@@ -658,8 +658,7 @@
     "render_requested": {
       "type": "render_requested",
       "emittedAt": 1764400000000,
-      "requestId": "rr_8f2cK1x0aQ9b",
-      "expiresAt": 1764400120000
+      "requestId": "rr_8f2cK1x0aQ9b"
     },
     "render_settled": {
       "type": "render_settled",

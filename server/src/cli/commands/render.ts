@@ -38,7 +38,7 @@ import {
 } from "../output.js";
 
 const USAGE =
-  "Usage: oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad | mac>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--approval-wait <s>] [--resume <id>] [--json] [--no-image]";
+  "Usage: oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad | mac>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--json] [--no-image]";
 
 /** A flag that takes no value swallows the word after it (`--json note.md`): that word is the file. */
 const VALUELESS_FLAGS = ["json", "no-image"] as const;
@@ -50,31 +50,22 @@ const WIDTHS: Record<string, { window: number; prefer: RenderIdiom }> = {
   mac: { window: MAC_WINDOW, prefer: "mac" },
 };
 const WINDOW_POINTS = { min: 320, max: 2048 } as const;
-const FINAL_STATES = new Set<RenderRequestState>([
-  "done",
-  "failed",
-  "denied",
-  "expired",
-  "cancelled",
-  "no_renderer",
-]);
+const FINAL_STATES = new Set<RenderRequestState>(["done", "failed", "cancelled", "no_renderer"]);
 /** The server's long-poll cap. */
 const MAX_POLL_S = 25;
 
 interface PictureAsk {
-  create: Omit<RenderCreateRequest, "markdown" | "file" | "folder" | "root">;
+  create: Omit<RenderCreateRequest, "markdown" | "file" | "folder">;
   out?: string;
-  approvalWaitMs: number;
-  /** `--resume`: the request to collect, and its view when it was read for the document. */
-  resume?: { id: string; view?: RenderRequestView };
 }
 
 /**
  * `oppi render <file | ->`: how the app draws a Markdown document. The checker (`view-check/`)
  * runs first, here in the CLI's process, and prints a verdict per chart, table and map. Then the
- * server asks a connected Oppi app to draw it (`render-preview.ts`): the CLI long-polls, says on
- * stderr when it waits for approval, downloads the PNG pages to `--out` (else a 0700 folder per
- * request under the temp folder), and merges the device's outcome per block into the report.
+ * server asks a connected Oppi app to draw it (`render-preview.ts`), which draws without asking
+ * anyone: the CLI long-polls until the request ends (the server's clocks bound every state),
+ * downloads the PNG pages to `--out` (else a 0700 folder per request under the temp folder), and
+ * merges the device's outcome per block into the report.
  * The first line says what became of the picture, or why there is none; a server that cannot ask
  * or is not running still gives the report. `--json` prints the report
  * (`protocol/render-preview.json`, `report`). Exits 1 when a block draws as a card or is invalid
@@ -96,58 +87,30 @@ export async function cmdRender(
   const noImage = flags["no-image"] !== undefined;
   const root = flags.root;
   const file = files[0];
-  const resumeId = flags.resume;
-  if (files.length > 1 || root === "true" || resumeId === "true") return usageError(USAGE, json);
-  if (file === undefined && resumeId === undefined) return usageError(USAGE, json);
+  if (file === undefined || files.length > 1 || root === "true") return usageError(USAGE, json);
   const ask = pictureAsk(flags, callerSessionId);
   if (typeof ask === "string") return usageError(ask, json);
 
-  // `--resume <id>` alone checks the document the request was made with.
-  let document: { text: string; file: string; folder: string; root?: string };
-  if (file === undefined && resumeId !== undefined) {
-    let view: RenderRequestView;
-    try {
-      view = await localApiRequest<RenderRequestView>(connection, requestPath(resumeId));
-    } catch (error) {
-      return usageError(`Cannot resume ${resumeId}: ${errorMessage(error)}`, json);
-    }
-    ask.resume = { id: resumeId, view };
-    const { markdown, ...rest } = view.document;
-    document = { text: markdown, ...rest };
-  } else {
-    const path = file ?? "-";
-    let text: string;
-    try {
-      text = readFileSync(path === "-" ? 0 : path, "utf8");
-    } catch (error) {
-      return usageError(
-        `Cannot read ${path === "-" ? "stdin" : path}: ${errorMessage(error)}`,
-        json,
-      );
-    }
-    document = {
-      text,
-      file: path,
-      folder: path === "-" ? process.cwd() : dirname(resolve(path)),
-      ...(root !== undefined ? { root } : {}),
-    };
-    if (resumeId !== undefined) ask.resume = { id: resumeId };
+  let text: string;
+  try {
+    text = readFileSync(file === "-" ? 0 : file, "utf8");
+  } catch (error) {
+    return usageError(`Cannot read ${file === "-" ? "stdin" : file}: ${errorMessage(error)}`, json);
   }
+  const folder = file === "-" ? process.cwd() : dirname(resolve(file));
 
   // The checker always runs first: its report stands whatever becomes of the picture.
   const checked = await checkDocument({
-    ...document,
+    text,
+    file,
+    folder,
+    ...(root !== undefined ? { root } : {}),
     connection,
     pictureReason: noImage ? NOT_ASKED_REASON : NO_RENDERER_REASON,
   });
   const report = noImage
     ? checked
-    : await addPicture(connection, checked, ask, {
-        markdown: document.text,
-        file: document.file,
-        folder: document.folder,
-        ...(document.root !== undefined ? { root: document.root } : {}),
-      });
+    : await addPicture(connection, checked, ask, { markdown: text, file, folder });
   // Redacted like every line the CLI prints: a file or a server's answer may quote a credential.
   if (json) writeHumanLineRaw(JSON.stringify(redactCredentialValue(report), null, 2));
   else for (const line of reportLines(report)) writeHumanLine(line);
@@ -178,8 +141,6 @@ function pictureAsk(
   if (pages === undefined) return "--pages is 1 to 8";
   const timeout = integerFlag(flags.timeout, 10, 5, 30);
   if (timeout === undefined) return "--timeout is 5 to 30 seconds";
-  const approvalWait = integerFlag(flags["approval-wait"], 60, 0, 600);
-  if (approvalWait === undefined) return "--approval-wait is 0 to 600 seconds";
   const out = flags.out;
   if (out === "true") return "--out names a folder";
   return {
@@ -193,7 +154,6 @@ function pictureAsk(
       ...(callerSessionId ? { callerSessionId } : {}),
     },
     ...(out !== undefined ? { out } : {}),
-    approvalWaitMs: approvalWait * 1000,
   };
 }
 
@@ -208,68 +168,28 @@ function integerFlag(
   return Number.isInteger(number) && number >= min && number <= max ? number : undefined;
 }
 
-/**
- * Ask the server for a picture (or collect `--resume`'s) and wait for it: through approval for
- * up to `--approval-wait`, and through drawing, whose limit the server keeps.
- */
+/** Ask the server for a picture and wait until the request ends; the server bounds each state. */
 async function addPicture(
   connection: LocalApiConnection,
   report: RenderReport,
   ask: PictureAsk,
-  document: Pick<RenderCreateRequest, "markdown" | "file" | "folder" | "root">,
+  document: Pick<RenderCreateRequest, "markdown" | "file" | "folder">,
 ): Promise<RenderReport> {
   let view: RenderRequestView;
   try {
-    view =
-      ask.resume?.view ??
-      (ask.resume
-        ? await localApiRequest<RenderRequestView>(connection, requestPath(ask.resume.id))
-        : await localApiRequest<RenderRequestView>(connection, "/render/requests", {
-            method: "POST",
-            body: { ...document, ...ask.create } satisfies RenderCreateRequest,
-          }));
+    view = await localApiRequest<RenderRequestView>(connection, "/render/requests", {
+      method: "POST",
+      body: { ...document, ...ask.create } satisfies RenderCreateRequest,
+    });
   } catch (error) {
-    return { ...report, picture: { state: "none", reason: refusalReason(error, ask) } };
+    return { ...report, picture: { state: "none", reason: refusalReason(error) } };
   }
 
-  let announced = false;
-  let waitingSince: number | undefined;
   while (!FINAL_STATES.has(view.state)) {
-    const name = view.device?.name ?? "the device";
-    // Waiting on a person, or on a device busy with another request: bounded by --approval-wait.
-    const waiting = view.state === "awaiting_approval" || view.state === "queued";
-    if (view.state === "awaiting_approval" && !announced) {
-      writeStderrLine(
-        `waiting for approval on "${name}"${callerWords(view)}, up to ${ask.approvalWaitMs / 1000} s`,
-      );
-      announced = true;
-    }
-    if (waiting) waitingSince ??= Date.now();
-    else waitingSince = undefined;
-    const left =
-      waitingSince === undefined
-        ? MAX_POLL_S * 1000
-        : ask.approvalWaitMs - (Date.now() - waitingSince);
-    if (left <= 0) {
-      return {
-        ...report,
-        picture: {
-          state: "waiting",
-          requestId: view.id,
-          ...(view.expiresAt !== undefined ? { until: view.expiresAt } : {}),
-          reason:
-            view.state === "awaiting_approval"
-              ? `waiting for approval on "${name}" until ${clockTime(view.expiresAt)}. After approving: oppi render --resume ${view.id}`
-              : `waiting for "${name}", which is drawing another preview. Later: oppi render --resume ${view.id}`,
-        },
-        approval: view.approval,
-      };
-    }
-    const waitS = Math.min(MAX_POLL_S, Math.ceil(left / 1000));
     try {
       view = await localApiRequest<RenderRequestView>(
         connection,
-        `${requestPath(view.id)}?wait=${waitS}&after=${view.revision}`,
+        `${requestPath(view.id)}?wait=${MAX_POLL_S}&after=${view.revision}`,
       );
     } catch (error) {
       return {
@@ -291,7 +211,6 @@ async function addPicture(
         requestId: view.id,
         reason: view.reason ?? `The request ${view.state}.`,
       },
-      approval: view.approval,
     };
   }
   let paths: Map<number, string>;
@@ -305,14 +224,12 @@ async function addPicture(
         requestId: view.id,
         reason: `The pages could not be saved: ${errorMessage(error)}`,
       },
-      approval: view.approval,
     };
   }
   return withDrawing(report, {
     requestId: view.id,
     device: view.device?.name ?? "",
     report: view.report,
-    approval: view.approval,
     paths,
   });
 }
@@ -349,25 +266,10 @@ function readAll(response: IncomingMessage): Promise<Buffer> {
  * Why the server gave no request. A server that is not running, or that predates render preview
  * (no route: 404), gets the report's own reason; any other refusal is the server's sentence.
  */
-function refusalReason(error: unknown, ask: PictureAsk): string {
+function refusalReason(error: unknown): string {
   const status = (error as LocalApiError).status;
-  if (ask.resume) return errorMessage(error);
   if (status === undefined || status === 404) return NO_RENDERER_REASON;
   return errorMessage(error);
-}
-
-/** ` (Coach · kypu)`: who asked, as the server named them. */
-function callerWords(view: RenderRequestView): string {
-  const { caller } = view;
-  if (caller.kind !== "session") return "";
-  const words = [caller.agentName ?? caller.sessionName, caller.workspaceName].filter(Boolean);
-  return words.length > 0 ? ` (${words.join(" · ")})` : "";
-}
-
-function clockTime(at: number | undefined): string {
-  return at === undefined
-    ? "it lapses"
-    : new Date(at).toLocaleTimeString("en-GB", { hour12: false });
 }
 
 function requestPath(id: string): string {

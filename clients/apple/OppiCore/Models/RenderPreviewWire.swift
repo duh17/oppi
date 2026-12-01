@@ -4,8 +4,9 @@ import Foundation
 // (`protocol/render-preview.json`, v1). A paired device's app offers to draw
 // with `render_provider` on its app-event stream; the server sends the device
 // it chose `render_requested` (an `AppEventMessage`), the device reads the
-// request over HTTP, posts what it does, and uploads PNG pages. What it
-// posts with `done` is the export's `RenderPreviewDeviceReport`.
+// request over HTTP, posts what it does, and uploads PNG pages. Nobody is
+// asked on the device: it draws at once or refuses. What it posts with
+// `done` is the export's `RenderPreviewDeviceReport`.
 
 /// `render_provider`: whether this app can draw a preview now. Sent on the
 /// app-event stream after `app_events_connected` and again on every change;
@@ -14,7 +15,8 @@ import Foundation
 struct RenderProviderFrame: Codable, Equatable, Sendable {
     var type = "render_provider"
     var v = 1
-    /// The app's switch for drawing previews when an agent asks.
+    /// Settings > Privacy & Security > Draw Previews for Agents
+    /// (`SettingsCatalog.renderPreviews`).
     var available: Bool
     var phase: Phase
     /// App Lock is on.
@@ -34,8 +36,6 @@ struct RenderProviderFrame: Codable, Equatable, Sendable {
 struct RenderPreviewRequest: Decodable, Equatable, Sendable {
     var v: Int
     var id: String
-    /// When the approval prompt lapses, in ms since 1970.
-    var expiresAt: Int64
     var caller: Caller
     var subject: Subject
     var page: Page
@@ -104,37 +104,28 @@ enum RenderPreviewRefusal: String, Encodable, Sendable {
     case unsupportedSubject = "unsupported_subject"
 }
 
-/// What the chosen device posts: `POST /render/requests/{id}/state`. A
-/// prompt (`awaitingApproval`) and `drawing` come first; `done`, `denied`,
-/// `refused` and `failed` end the device's part.
+/// What the chosen device posts: `POST /render/requests/{id}/state`.
+/// `drawing` comes first; `done`, `refused` and `failed` end the device's part.
 enum RenderPreviewStatePost: Encodable, Sendable {
-    /// The prompt is up. What the document reads is the device's own to show.
-    case awaitingApproval
-    /// Drawing, after a grant or under a remembered one named by `scope`.
-    case drawing(scope: String?)
+    /// Drawing: the server's drawing clock starts.
+    case drawing
     /// Drawn, and every page the report names is uploaded.
     case done(report: RenderPreviewDeviceReport)
-    case denied
     case refused(RenderPreviewRefusal)
     case failed(message: String)
 
     private enum CodingKeys: String, CodingKey {
-        case state, scope, report, reason, message
+        case state, report, reason, message
     }
 
     func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
         switch self {
-        case .awaitingApproval:
-            try c.encode("awaiting_approval", forKey: .state)
-        case .drawing(let scope):
+        case .drawing:
             try c.encode("drawing", forKey: .state)
-            try c.encodeIfPresent(scope, forKey: .scope)
         case .done(let report):
             try c.encode("done", forKey: .state)
             try c.encode(report, forKey: .report)
-        case .denied:
-            try c.encode("denied", forKey: .state)
         case .refused(let reason):
             try c.encode("refused", forKey: .state)
             try c.encode(reason, forKey: .reason)
@@ -146,12 +137,11 @@ enum RenderPreviewStatePost: Encodable, Sendable {
 }
 
 /// Why the server ended or moved the request this device holds
-/// (`render_settled`): the device drops its prompt or drawing.
+/// (`render_settled`): the device drops its drawing.
 enum RenderPreviewSettledOutcome: String, Decodable, Sendable {
-    /// The owner cancelled it.
+    /// The owner cancelled it, or the device did not answer within 3 s and
+    /// the server moved on.
     case cancelled
-    /// Its time ran out: no answer within 3 s, or the prompt lapsed.
-    case expired
     /// The drawing took longer than its limit.
     case failed
 }

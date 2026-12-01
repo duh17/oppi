@@ -16,6 +16,7 @@ The Apple clients render and control server-owned and terminal-owned Pi sessions
 `ServerConnection` is the facade and cross-store workflow owner; each state machine inside it has its own owner:
 
 - `PairingApprovalList`: one server's pending pairing approvals, fencing stale list reads; `PairingApprovalController` presents them across connections.
+- `RenderPreviewController`: render preview's owner: offer, refusal, draw.
 - `SessionUsageMetricsReporter`: sends `AppSessionUsage` once per changed session snapshot; forgets a session with its stream.
 - `ExtensionDialogQueue`: each session's sheet-backed extension dialogs (the first is `activeExtensionDialog`); `extensionToast` stays on the connection.
 - `AppEventListRepair`: one app-event window's list-repair slot, epoch fence, and single follow-up budget; `ServerConnection+Refresh` runs what it decides.

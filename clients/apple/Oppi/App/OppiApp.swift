@@ -265,6 +265,7 @@ final class OppiApp {
         navigation.panes.connect(scene: sceneIdentifier)
         observeAppEvents()
         observeNavigation()
+        RenderPreviewController.shared.start(coordinator: coordinator)
         recordDiagnosticContext(lifecycleEvent: "root", lifecycleStep: "appear")
         Task {
             await startApp()
@@ -291,6 +292,12 @@ final class OppiApp {
         guard phase != scenePhase else { return }
         scenePhase = phase
         handleScenePhase(phase)
+        let renderPhase: RenderProviderFrame.Phase = switch phase {
+        case .active: .active
+        case .inactive: .inactive
+        case .background: .background
+        }
+        RenderPreviewController.shared.scenePhaseChanged(renderPhase)
     }
 
     // MARK: - App-wide events
@@ -748,6 +755,7 @@ final class OppiApp {
                 lifecycleSignposter.emitEvent("background.mode.graceful_close")
                 recordLifecycleStep(phase, "prepare_for_background_begin", flush: true)
                 backgroundKeepAlive.closeAfterGrace { [weak coordinator = coordinator] in
+                    RenderPreviewController.shared.backgroundWindowClosing()
                     coordinator?.prepareAllForBackground()
                 }
                 recordLifecycleStep(phase, "prepare_for_background_done", flush: true)

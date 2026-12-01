@@ -18,7 +18,7 @@ export type RenderSurface = "chat" | "page";
 export interface RenderProviderFrame {
   type: "render_provider";
   v: 1;
-  /** The app's "Draw previews when an agent asks" switch. */
+  /** The app's "Draw Previews for Agents" switch. */
   available: boolean;
   phase: RenderPhase;
   /** App Lock is on. */
@@ -30,8 +30,11 @@ export interface RenderProviderFrame {
   build: string;
 }
 
-/** Why the server ended a request the device holds (`render_settled`): it drops its prompt or drawing. */
-export type RenderSettledOutcome = "cancelled" | "expired" | "failed";
+/**
+ * Why the server ended a request the device holds (`render_settled`): it drops its drawing.
+ * `cancelled` also when the device was too slow to answer and the server moved on.
+ */
+export type RenderSettledOutcome = "cancelled" | "failed";
 
 /**
  * Who asked. `session` when the CLI ran in a session's tool call (`OPPI_CALLER_SESSION_ID`): the
@@ -75,8 +78,6 @@ export interface RenderPage {
 export interface RenderDeviceRequest {
   v: 1;
   id: string;
-  /** When the approval prompt, if any, lapses. */
-  expiresAt: number;
   caller: RenderCaller;
   subject: RenderDocumentSubject;
   page: RenderPage;
@@ -114,12 +115,9 @@ export interface RenderDeviceBlock {
 
 /** What the chosen device posts: `POST /render/requests/{id}/state`. */
 export type RenderStatePost =
-  /** A prompt is up; it lists what the document reads on the device's own sheet. */
-  | { state: "awaiting_approval" }
-  /** Drawing: after a grant, or at once under a remembered one, whose `scope` it names. */
-  | { state: "drawing"; scope?: string }
+  /** Drawing: the device took the request; the drawing clock starts. */
+  | { state: "drawing" }
   | { state: "done"; report: RenderDeviceReport }
-  | { state: "denied" }
   /**
    * A machine refusal, so the server asks the next device: `not_active`, `locked`,
    * `switched_off`, `busy` or `unsupported_subject`, or a newer one this server words as is.
@@ -128,37 +126,17 @@ export type RenderStatePost =
   | { state: "failed"; message: string };
 
 export type RenderRequestState =
-  | "queued"
-  | "sent"
-  | "awaiting_approval"
-  | "drawing"
-  | "done"
-  | "failed"
-  | "denied"
-  | "expired"
-  | "cancelled"
-  | "no_renderer";
-
-export interface RenderApproval {
-  /** `granted` after a prompt, `remembered` with none, `waiting` while the prompt is up. */
-  state: "granted" | "remembered" | "waiting" | "denied" | "expired";
-  /** The device's name. */
-  device: string;
-  /** The remembered grant's scope, as the device names it. */
-  scope?: string;
-}
+  "queued" | "sent" | "drawing" | "done" | "failed" | "cancelled" | "no_renderer";
 
 /** `POST /render/requests`: `oppi render` asks for a picture. */
 export interface RenderCreateRequest {
   markdown: string;
   /**
    * The CLI's argument as given (`-` for stdin), the absolute folder its relative paths read
-   * from (the file's, or the working folder for stdin), and `--root`: echoed in the view for
-   * `--resume`, and the file places the document in a workspace.
+   * from (the file's, or the working folder for stdin): they place the document in a workspace.
    */
   file: string;
   folder: string;
-  root?: string;
   /** Window width in points. */
   window: number;
   /** The idiom the width names first (`--width phone`); none for a width in points. */
@@ -181,11 +159,8 @@ export interface RenderRequestView {
   revision: number;
   state: RenderRequestState;
   createdAt: number;
-  /** While sent or awaiting approval: when the prompt lapses. */
-  expiresAt?: number;
   device?: { id: string; name: string; idiom: RenderIdiom };
   caller: RenderCaller;
-  approval: RenderApproval | null;
   /** Why it ended without a picture, in a sentence. */
   reason?: string;
   /** Every device that did not draw it, and why: filled when no device could. */
@@ -194,6 +169,4 @@ export interface RenderRequestView {
   pages: Array<{ n: number; bytes: number }>;
   /** After a final state: when its pages and report are deleted. */
   keptUntil?: number;
-  /** What the CLI sent, so `oppi render --resume <id>` checks the same document. */
-  document: { markdown: string; file: string; folder: string; root?: string };
 }

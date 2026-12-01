@@ -1117,7 +1117,6 @@ export const RENDER_PREVIEW_APP_EVENTS = {
     type: "render_requested",
     emittedAt: 1_764_400_000_000,
     requestId: "rr_8f2cK1x0aQ9b",
-    expiresAt: 1_764_400_120_000,
   },
   render_settled: {
     type: "render_settled",

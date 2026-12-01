@@ -32,7 +32,8 @@ enum MarkdownExportPreparation {
     struct Prepared {
         let kind: RenderPreviewDeviceReport.Kind
         /// What preparation loaded for the block; nil for one it does not load
-        /// (a diagram, formula, image, inline table or map).
+        /// (a Mermaid diagram drawn as a diagram, a formula, image, inline
+        /// table or map). A Mermaid chart kind is a `diagram` loaded as a chart.
         let loaded: Loaded?
     }
 
@@ -107,7 +108,7 @@ enum MarkdownExportPreparation {
                     code: code, source: source, colors: colors, width: block.width, palette: palette
                 )
                 prepared.append(Prepared(
-                    kind: .chart, loaded: .chart(outcome, outside: outsideReason(outcome, code: code))
+                    kind: kind(of: syntax), loaded: .chart(outcome, outside: outsideReason(outcome, code: code))
                 ))
             case .dataTable(let data):
                 var loaded: Loaded?
@@ -138,6 +139,16 @@ enum MarkdownExportPreparation {
             background: background
         ).run()
         return prepared
+    }
+
+    /// A chart fence's block: every Mermaid block is a `diagram`, its chart
+    /// kinds included, so the report pairs its charts with the checker's
+    /// Vega-Lite ones in document order.
+    private static func kind(of syntax: VegaLiteChartSyntax) -> RenderPreviewDeviceReport.Kind {
+        switch syntax {
+        case .vegaLite: .chart
+        case .mermaid: .diagram
+        }
     }
 
     /// The blocks of `segments` a report names, in the order they read, each

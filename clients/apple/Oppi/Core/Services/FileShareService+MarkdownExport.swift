@@ -23,23 +23,26 @@ import UIKit
 extension FileShareService {
     /// The page a Markdown export draws on.
     ///
-    /// The document is one strip: `padding` on every side of the laid-out
-    /// view. The strip is cut into pages `pageHeight` tall from its top, the
-    /// last one as tall as what is left, and drawing stops after `maxPages`.
+    /// The document is one strip: `horizontalPadding` either side of the
+    /// laid-out view and `verticalPadding` above and below it. The strip is cut
+    /// into pages `pageHeight` tall from its top, the last one as tall as what
+    /// is left, and drawing stops after `maxPages`.
     struct MarkdownExportPage: Equatable, Sendable {
         /// The width the document is laid out at.
         var contentWidth: CGFloat
         /// Pixels per point.
         var scale: CGFloat
-        /// Around the document, on every side of the strip.
-        var padding: CGFloat
+        /// Left and right of the document.
+        var horizontalPadding: CGFloat
+        /// Above the document's top and below its end.
+        var verticalPadding: CGFloat
         /// The tallest a page is, in points.
         var pageHeight: CGFloat
         /// The most pages drawn.
         var maxPages: Int
 
         /// A page's width in points.
-        var width: CGFloat { contentWidth + padding * 2 }
+        var width: CGFloat { contentWidth + horizontalPadding * 2 }
 
         /// Share → Image and PDF: one 800 pt image at 3×, its content capped
         /// at `maxImageHeight`.
@@ -47,7 +50,8 @@ extension FileShareService {
             Self(
                 contentWidth: markdownExportContentWidth,
                 scale: imageScale,
-                padding: exportPadding,
+                horizontalPadding: exportPadding,
+                verticalPadding: exportPadding,
                 pageHeight: maxImageHeight + exportPadding * 2,
                 maxPages: 1
             )
@@ -62,6 +66,10 @@ extension FileShareService {
         /// `pngs.count` when the drawing stopped at the page limit.
         let neededPages: Int
         let report: RenderPreviewDeviceReport
+        /// The main thread's share of the drawing after preparation: the
+        /// layout, each page drawn, and the report. Each page's PNG encodes off
+        /// it; preparation before awaits reads and draws charts off it.
+        let mainThreadMs: Int
     }
 
     /// The width of the Share page: the layout width less its padding.
@@ -130,15 +138,20 @@ extension FileShareService {
         let laidOut = await layOutMarkdownExport(
             document: document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, page: page
         )
+        // Layout ran in preparation's last turn; each page's drawing is on the
+        // main thread too, its PNG encoding is not.
+        var held = ContinuousClock.now - laidOut.preparedAt
         var pngs: [Data] = []
         for cut in laidOut.cuts {
             // Each page's bitmap is encoded and let go before the next is drawn.
-            pngs.append(autoreleasepool {
-                pageRenderer(cut, page: page).pngData { context in
-                    draw(laidOut.view, cut: cut, page: page, in: context)
-                }
-            })
+            let drawn = ContinuousClock.now
+            let image = pageRenderer(cut, page: page).image { context in
+                draw(laidOut.view, cut: cut, page: page, in: context)
+            }
+            held += ContinuousClock.now - drawn
+            pngs.append(await Task.detached(priority: .userInitiated) { image.pngData() ?? Data() }.value)
         }
+        let reportStarted = ContinuousClock.now
         let report = RenderPreviewDeviceReport(
             renderer: RenderPreviewDeviceReport.Renderer(
                 idiom: idiom,
@@ -160,7 +173,11 @@ extension FileShareService {
             },
             blocks: reportBlocks(in: laidOut.view, prepared: laidOut.prepared, page: page)
         )
-        return MarkdownExportPages(pngs: pngs, neededPages: laidOut.neededPages, report: report)
+        held += ContinuousClock.now - reportStarted
+        return MarkdownExportPages(
+            pngs: pngs, neededPages: laidOut.neededPages, report: report,
+            mainThreadMs: Int(held.components.seconds * 1_000 + held.components.attoseconds / 1_000_000_000_000_000)
+        )
     }
 
     /// The PDF an export shares for an Org document: the same page, drawn as an
@@ -245,6 +262,9 @@ extension FileShareService {
         /// The pages drawn: at most `maxPages`.
         let cuts: [PageCut]
         let neededPages: Int
+        /// When preparation's last await returned: the layout and the capture
+        /// that follow run in one main-thread turn.
+        let preparedAt: ContinuousClock.Instant
     }
 
     private static func layOutMarkdownExport(
@@ -261,6 +281,7 @@ extension FileShareService {
             scale: page.scale,
             background: currentBackgroundColor
         )
+        let preparedAt = ContinuousClock.now
         let view = makeMarkdownExportView(
             document, sourceFilePath: sourceFilePath, resourceAccess: resourceAccess, width: page.contentWidth
         )
@@ -276,15 +297,19 @@ extension FileShareService {
 
         let contentHeight = view.bounds.height
         guard contentHeight > 0, page.pageHeight > 0, page.maxPages > 0 else {
-            return LaidOutExport(host: host, view: view, prepared: prepared, cuts: [], neededPages: 0)
+            return LaidOutExport(
+                host: host, view: view, prepared: prepared, cuts: [], neededPages: 0, preparedAt: preparedAt
+            )
         }
-        let stripHeight = contentHeight + page.padding * 2
+        let stripHeight = contentHeight + page.verticalPadding * 2
         let neededPages = Int((stripHeight / page.pageHeight).rounded(.up))
         let cuts = (0 ..< min(neededPages, page.maxPages)).map { index in
             let top = CGFloat(index) * page.pageHeight
             return PageCut(top: top, height: min(page.pageHeight, stripHeight - top))
         }
-        return LaidOutExport(host: host, view: view, prepared: prepared, cuts: cuts, neededPages: neededPages)
+        return LaidOutExport(
+            host: host, view: view, prepared: prepared, cuts: cuts, neededPages: neededPages, preparedAt: preparedAt
+        )
     }
 
     private static func pageRenderer(_ cut: PageCut, page: MarkdownExportPage) -> UIGraphicsImageRenderer {
@@ -301,7 +326,7 @@ extension FileShareService {
     ) {
         currentBackgroundColor.setFill()
         context.fill(CGRect(origin: .zero, size: context.format.bounds.size))
-        context.cgContext.translateBy(x: page.padding, y: page.padding - cut.top)
+        context.cgContext.translateBy(x: page.horizontalPadding, y: page.verticalPadding - cut.top)
         view.layer.render(in: context.cgContext)
     }
 
@@ -320,14 +345,14 @@ extension FileShareService {
     ) -> [RenderPreviewDeviceReport.Block] {
         let views = blockViews(in: document)
         assert(
-            views.count == prepared.count && zip(views, prepared).allSatisfy { isView($0, of: $1.kind) },
+            views.count == prepared.count && zip(views, prepared).allSatisfy { isView($0, of: $1) },
             "Block views \(views.map { type(of: $0) }) are not the prepared blocks \(prepared.map(\.kind))"
         )
         var blocks: [RenderPreviewDeviceReport.Block] = []
         for (view, block) in zip(views, prepared) {
             let (outcome, reason, rows) = reportOutcome(of: view, block)
             let frame = view.convert(view.bounds, to: document)
-            let top = frame.minY + page.padding
+            let top = frame.minY + page.verticalPadding
             let pageIndex = Int((top / page.pageHeight).rounded(.down))
             blocks.append(RenderPreviewDeviceReport.Block(
                 kind: block.kind,
@@ -336,7 +361,7 @@ extension FileShareService {
                 rows: rows,
                 page: pageIndex + 1,
                 frame: [
-                    frame.minX + page.padding,
+                    frame.minX + page.horizontalPadding,
                     top - CGFloat(pageIndex) * page.pageHeight,
                     frame.width,
                     frame.height,
@@ -359,12 +384,13 @@ extension FileShareService {
         }
     }
 
-    private static func isView(_ view: UIView, of kind: RenderPreviewDeviceReport.Kind) -> Bool {
-        switch kind {
+    private static func isView(_ view: UIView, of block: MarkdownExportPreparation.Prepared) -> Bool {
+        switch block.kind {
         case .chart: view is NativeVegaLiteBlockView
         case .table, .stats: view is NativeDataTableBlockView
         case .map: view is NativeGeoJSONBlockView
-        case .diagram: view is NativeMermaidBlockView
+        // A Mermaid chart kind draws through the chart path.
+        case .diagram: drawsAsChart(block) ? view is NativeVegaLiteBlockView : view is NativeMermaidBlockView
         case .math: view is NativeLatexBlockView
         case .image: view is NativeMarkdownImageView
         }
@@ -383,6 +409,7 @@ extension FileShareService {
         let drawn = switch block.kind {
         // A chart block names itself so once its raster shows.
         case .chart: view.accessibilityIdentifier?.hasPrefix("vegaLite.chart.open") == true
+        case .diagram where drawsAsChart(block): view.accessibilityIdentifier?.hasPrefix("vegaLite.chart.open") == true
         case .map: first(UIImageView.self, in: view) { $0.accessibilityIdentifier == "geojson.still" && $0.image != nil } != nil
         case .image: first(UIImageView.self, in: view) { $0.image != nil } != nil
         case .table, .stats:
@@ -400,6 +427,9 @@ extension FileShareService {
             return (.card, shown ?? "Not drawn.", nil)
         }
         switch block.loaded {
+        // A Mermaid chart is a diagram: drawn, whichever path drew it.
+        case .chart(.chart, _) where block.kind == .diagram:
+            return (.drawn, nil, nil)
         case .chart(.chart(let chart), let outside):
             switch chart.drawing {
             // Its largest layer's rows, as `ChartDrawTelemetry` counts them: a
@@ -415,6 +445,12 @@ extension FileShareService {
         case .table(.failure), nil:
             return (.drawn, nil, nil)
         }
+    }
+
+    /// A Mermaid block whose kind draws through the chart path: preparation
+    /// loaded it as a chart.
+    private static func drawsAsChart(_ block: MarkdownExportPreparation.Prepared) -> Bool {
+        if case .chart = block.loaded { true } else { false }
     }
 
     /// The first visible `T` under `view` (itself included), depth first,
@@ -454,8 +490,8 @@ extension FileShareService {
         return percent == 100 ? size : "\(size) \(percent)%"
     }
 
-    /// `<version> (<build>)` of this app.
-    private static var currentBuild: String {
+    /// `<version> (<build>)` of this app: the report's, and the render provider frame's.
+    static var currentBuild: String {
         let client = TelemetryClientIdentity.current
         let version = client.appVersion ?? "unknown"
         return client.buildNumber.map { "\(version) (\($0))" } ?? version

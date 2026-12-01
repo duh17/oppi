@@ -9,8 +9,10 @@ import {
   mkdirSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -306,7 +308,7 @@ class FakeDevice {
     });
   }
 
-  /** Fetch, say it draws under a remembered grant, upload `pages`, and post `report`. */
+  /** Fetch, say it draws, upload `pages`, and post `report`. */
   async draw(id: string, report: RenderDeviceReport): Promise<void> {
     expect((await this.read(id)).status).toBe(200);
     expect((await this.post(id, { state: "drawing" })).status).toBe(200);
@@ -508,7 +510,7 @@ describe("render preview: which device", () => {
     const view = await create(harness);
     expect(view.state).toBe("no_renderer");
     expect(view.reason).toBe(
-      "No Oppi app is connected that can draw (Sam's iPhone: in the background; Old iPhone: App Lock is on; Sam's iPad: previews are switched off; Sam's Mac: its app does not draw previews; Kitchen iPad: not connected).",
+      "No Oppi app is connected that can draw (Sam's iPhone: in the background; Old iPhone: App Lock is on; Sam's iPad: turned off; Sam's Mac: its app does not draw previews; Kitchen iPad: not connected).",
     );
   });
 
@@ -568,7 +570,7 @@ describe("render preview: falling through", () => {
     await pad.barrier();
     expect(pad.renderEvents()).toEqual([
       `render_requested:${view.id}`,
-      `render_settled:${view.id}:expired`,
+      `render_settled:${view.id}:cancelled`,
     ]);
 
     // The Mac never fetches: no device is left.
@@ -580,56 +582,40 @@ describe("render preview: falling through", () => {
     });
   });
 
-  it("a denial, or a prompt that lapses 120 s after the event, ends the request: no other device is asked", async () => {
+  it("a device whose switch is off is passed over; when it is the only candidate, or named, the reason is that alone", async () => {
     const harness = await startHarness();
-    const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
+    const phone = await FakeDevice.connect(harness, "dev-phone", {
+      idiom: "phone",
+      available: false,
+    });
     const mac = await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
 
-    const denied = await create(harness);
-    await phone.requested();
-    await phone.read(denied.id);
-    await phone.post(denied.id, { state: "awaiting_approval" });
-    expect(await ownerView(harness, denied.id)).toMatchObject({
-      state: "awaiting_approval",
-      approval: { state: "waiting", device: "Sam's iPhone" },
-      expiresAt: harness.clock.time + 120_000,
-    });
-    await phone.post(denied.id, { state: "denied" });
-    expect(await ownerView(harness, denied.id)).toMatchObject({
-      state: "denied",
-      reason: 'Denied on "Sam\'s iPhone".',
-      approval: { state: "denied" },
-    });
+    const view = await create(harness);
+    expect(view.device?.id).toBe("dev-mac");
+    expect(await mac.requested()).toBe(view.id);
+    // The switch turned off after the request was sent: the app refuses, and nobody is left.
+    await mac.post(view.id, { state: "refused", reason: "switched_off" });
+    expect((await ownerView(harness, view.id)).reason).toBe(
+      "No Oppi app could draw it (Sam's iPhone: turned off; Old iPhone: not connected; Sam's iPad: not connected; Sam's Mac: turned off; Kitchen iPad: not connected).",
+    );
 
-    const lapsed = await create(harness);
-    expect(await phone.requested()).toBe(lapsed.id);
-    harness.clock.advance(1_000);
-    await phone.read(lapsed.id);
-    await phone.post(lapsed.id, { state: "awaiting_approval" });
-    harness.clock.advance(118_999);
-    expect((await ownerView(harness, lapsed.id)).state).toBe("awaiting_approval");
-    harness.clock.advance(1);
-    expect(await ownerView(harness, lapsed.id)).toMatchObject({
-      state: "expired",
-      reason: 'The approval on "Sam\'s iPhone" lapsed after 120 s.',
-      approval: { state: "expired" },
-    });
-    await Promise.all([phone.barrier(), mac.barrier()]);
-    expect(phone.renderEvents()).toEqual([
-      `render_requested:${denied.id}`,
-      `render_requested:${lapsed.id}`,
-      `render_settled:${lapsed.id}:expired`,
-    ]);
-    expect(mac.renderEvents()).toEqual([]);
+    expect((await create(harness, { device: "Sam's iPhone" })).reason).toBe(
+      'Turned off on "Sam\'s iPhone".',
+    );
+    mac.ws.close();
+    await vi.waitFor(async () =>
+      expect((await create(harness)).reason).toBe('Turned off on "Sam\'s iPhone".'),
+    );
+    await phone.barrier();
+    expect(phone.renderEvents()).toEqual([]);
   });
 
-  it("a socket that closes falls through before a prompt and ends the request after one", async () => {
+  it("a socket that closes falls through, drawing or not", async () => {
     const harness = await startHarness();
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
     const mac = await FakeDevice.connect(harness, "dev-mac", { idiom: "mac" });
     const before = await create(harness);
     await phone.requested();
-    // Drawing under a remembered grant: no prompt was shown.
     await phone.post(before.id, { state: "drawing" });
     expect((await phone.put(before.id, 1, PNG("the phone's"))).status).toBe(200);
     phone.ws.close();
@@ -639,18 +625,6 @@ describe("render preview: falling through", () => {
     const report = { ...TWO_PAGES, pages: [TWO_PAGES.pages[0]] };
     expect((await mac.post(before.id, { state: "done", report })).status).toBe(400);
     await cancel(harness, before.id);
-
-    const again = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
-    const after = await create(harness);
-    await again.requested();
-    await again.post(after.id, { state: "awaiting_approval" });
-    again.ws.close();
-    await vi.waitFor(async () =>
-      expect(await ownerView(harness, after.id)).toMatchObject({
-        state: "failed",
-        reason: `"Sam's iPhone" left before it finished.`,
-      }),
-    );
     await mac.barrier();
     expect(mac.renderEvents()).toEqual([
       `render_requested:${before.id}`,
@@ -666,7 +640,7 @@ describe("render preview: falling through", () => {
     const second = await create(harness);
     expect([first.state, second.state, second.device?.id]).toEqual(["sent", "queued", "dev-phone"]);
 
-    // No prompt yet: the first falls through to the pad, and the second queues behind it there.
+    // The first falls through to the pad, and the second queues behind it there.
     phone.ws.close();
     expect(await pad.requested()).toBe(first.id);
     expect(await ownerView(harness, second.id)).toMatchObject({
@@ -675,28 +649,6 @@ describe("render preview: falling through", () => {
     });
     await cancel(harness, first.id);
     expect(await pad.requested()).toBe(second.id);
-  });
-
-  it("a closing socket after a prompt leaves the request it freed on the next device", async () => {
-    const harness = await startHarness();
-    const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
-    const pad = await FakeDevice.connect(harness, "dev-pad", { idiom: "pad" });
-    const first = await create(harness);
-    await phone.requested();
-    await phone.post(first.id, { state: "awaiting_approval" });
-    const second = await create(harness);
-
-    // The first ends with the phone; the second, queued behind it, goes to the pad and stays.
-    phone.ws.close();
-    expect(await pad.requested()).toBe(second.id);
-    expect((await ownerView(harness, first.id)).state).toBe("failed");
-    expect(await ownerView(harness, second.id)).toMatchObject({
-      state: "sent",
-      device: { id: "dev-pad" },
-    });
-    expect((await pad.read(second.id)).status).toBe(200);
-    await pad.barrier();
-    expect(pad.renderEvents()).toEqual([`render_requested:${second.id}`]);
   });
 
   it("a page a passed-over device was still writing never lands", async () => {
@@ -717,7 +669,6 @@ describe("render preview: falling through", () => {
       prefer: "phone",
       pages: 4,
       drawMs: 10_000,
-      document: { markdown: "# A note\n", file: "-", folder: "/workspace" },
     });
     broker.post(id, "dev-phone", { state: "drawing" });
 
@@ -763,7 +714,6 @@ describe("render preview: who may do what", () => {
     expect(request).toEqual({
       v: 1,
       id: view.id,
-      expiresAt: harness.clock.time + 120_000,
       caller: { kind: "cli" },
       subject: {
         kind: "document",
@@ -851,23 +801,57 @@ describe("render preview: who may do what", () => {
       "A session in a sandbox workspace cannot ask an app to draw.",
     ]);
   });
+
+  it("places a note under a workspace mounted through a symlink in that workspace", async () => {
+    const harness = await startHarness();
+    const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
+    // The mount is spelled through a link; the CLI sends the note's canonical folder.
+    const real = realpathSync(makeTempDir("oppi-render-mount-"));
+    mkdirSync(join(real, "notes"));
+    const linked = join(makeTempDir("oppi-render-link-"), "workspace");
+    symlinkSync(real, linked);
+    harness.workspaces.push({
+      id: "ws-linked",
+      name: "linked",
+      hostMount: linked,
+      runtime: "host",
+    } as Workspace);
+
+    const read = async (folder: string): Promise<RenderDeviceRequest["subject"]> => {
+      const view = await create(harness, { folder });
+      await phone.requested();
+      const subject = ((await (await phone.read(view.id)).json()) as RenderDeviceRequest).subject;
+      await phone.post(view.id, { state: "refused", reason: "busy" });
+      return subject;
+    };
+    expect(await read(join(real, "notes"))).toMatchObject({
+      workspaceId: "ws-linked",
+      sourceFilePath: "notes/note.md",
+    });
+    // And the other way round: the folder through the link, the mount canonical.
+    harness.workspaces.splice(-1, 1, {
+      id: "ws-linked",
+      name: "linked",
+      hostMount: real,
+      runtime: "host",
+    } as Workspace);
+    expect(await read(join(linked, "notes"))).toMatchObject({
+      workspaceId: "ws-linked",
+      sourceFilePath: "notes/note.md",
+    });
+  });
 });
 
 describe("render preview: clocks", () => {
-  it("drawing has --timeout from the grant, not from the request", async () => {
+  it("drawing has --timeout from the device's drawing post, not from the request", async () => {
     const harness = await startHarness();
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
     const view = await create(harness, { timeoutMs: 5_000 });
     await phone.requested();
+    harness.clock.advance(2_000);
     await phone.read(view.id);
-    await phone.post(view.id, { state: "awaiting_approval" });
-    harness.clock.advance(100_000);
-    await phone.post(view.id, { state: "drawing", scope: "once" });
-    expect((await ownerView(harness, view.id)).approval).toEqual({
-      state: "granted",
-      device: "Sam's iPhone",
-      scope: "once",
-    });
+    harness.clock.advance(2_000);
+    await phone.post(view.id, { state: "drawing" });
     harness.clock.advance(4_999);
     expect((await ownerView(harness, view.id)).state).toBe("drawing");
     harness.clock.advance(1);
@@ -884,13 +868,14 @@ describe("render preview: clocks", () => {
   it("a long-poll answers at a change or when its wait runs out", async () => {
     const harness = await startHarness();
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
-    const view = await create(harness);
+    // Drawing for up to 30 s: a 25 s wait sees no change.
+    const view = await create(harness, { timeoutMs: 30_000 });
     await phone.requested();
 
     const changed = ownerView(harness, view.id, `?wait=25&after=${view.revision}`);
     await phone.read(view.id);
-    await phone.post(view.id, { state: "awaiting_approval" });
-    expect((await changed).state).toBe("awaiting_approval");
+    await phone.post(view.id, { state: "drawing" });
+    expect((await changed).state).toBe("drawing");
 
     const current = await ownerView(harness, view.id);
     let answered = false;
@@ -905,7 +890,7 @@ describe("render preview: clocks", () => {
     expect((await quiet).revision).toBe(current.revision);
   });
 
-  it("keeps pages 5 minutes after the end, owner-only on disk, then deletes them", async () => {
+  it("keeps pages a minute after the end, owner-only on disk, then deletes them", async () => {
     const harness = await startHarness();
     const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
     const view = await create(harness);
@@ -918,15 +903,14 @@ describe("render preview: clocks", () => {
     const done = await ownerView(harness, view.id);
     expect(done).toMatchObject({
       state: "done",
-      approval: { state: "remembered", device: "Sam's iPhone" },
       pages: [
         { n: 1, bytes: PNG("page 1").byteLength },
         { n: 2, bytes: PNG("page 2").byteLength },
       ],
-      keptUntil: harness.clock.time + 5 * 60_000,
+      keptUntil: harness.clock.time + 60_000,
     });
 
-    harness.clock.advance(5 * 60_000 - 1);
+    harness.clock.advance(60_000 - 1);
     expect(
       (await call(harness.base, OWNER, "GET", `/render/requests/${view.id}/pages/2`)).status,
     ).toBe(200);
@@ -935,7 +919,7 @@ describe("render preview: clocks", () => {
     const gone = await call(harness.base, OWNER, "GET", `/render/requests/${view.id}`);
     expect(gone.status).toBe(404);
     expect(((await gone.json()) as { error: string }).error).toBe(
-      `No render request ${view.id}; results are kept 5 minutes.`,
+      `No render request ${view.id}; results are kept 60 s.`,
     );
   });
 
@@ -1056,7 +1040,6 @@ describe("render preview: the whole loop", () => {
     const view = await create(harness);
     const id = await phone.requested();
     await phone.read(id);
-    await phone.post(id, { state: "awaiting_approval" });
     await phone.post(id, { state: "drawing" });
     await phone.put(id, 1, PNG("page 1"));
     await phone.put(id, 2, PNG("page 2"));
@@ -1066,7 +1049,6 @@ describe("render preview: the whole loop", () => {
     expect(done).toMatchObject({
       state: "done",
       device: { id: "dev-phone", name: "Sam's iPhone", idiom: "phone" },
-      approval: { state: "granted", device: "Sam's iPhone" },
       report: TWO_PAGES,
     });
     for (const n of [1, 2]) {
@@ -1146,7 +1128,6 @@ describe("oppi render with a device", () => {
       `  ${join(out, "page-1.png")}`,
       `  ${join(out, "page-2.png")}`,
     ]);
-    expect(lines[3]).toBe('approval: remembered on "Sam\'s iPhone"');
     expect(lines).toContain("  L3: ok · app: native, 1 row, page 1");
     expect(lines).toContain("  L7 (csv): ok · app: a card, page 1");
     expect(lines).toContain("    ≠ checker says drawn, the app drew a card");
@@ -1182,70 +1163,15 @@ describe("oppi render with a device", () => {
     ]);
     expect(statSync(folder).mode & 0o777).toBe(0o700);
   });
-
-  it("waits for approval on stderr, returns at once with --approval-wait 0, and --resume collects the picture", async () => {
-    const harness = await startHarness();
-    const phone = await FakeDevice.connect(harness, "dev-phone", { idiom: "phone" });
-    harness.workspaces.push({
-      id: "ws-kypu",
-      name: "kypu",
-      hostMount: "/workspace",
-      runtime: "host",
-    } as Workspace);
-    harness.sessions.set("s-live", {
-      id: "s-live",
-      name: "Training page",
-      status: "busy",
-      workspaceId: "ws-kypu",
-      launch: { agentId: "agent-coach" },
-    } as Session);
-    const notes = makeTempDir("oppi-render-note-");
-    writeFileSync(join(notes, "note.md"), NOTE);
-
-    const device = (async () => {
-      const id = await phone.requested();
-      await phone.read(id);
-      await phone.post(id, { state: "awaiting_approval" });
-      return id;
-    })();
-    const waiting = await render(
-      harness,
-      [join(notes, "note.md"), "--approval-wait", "0"],
-      "s-live",
-    );
-    const id = await device;
-    const until = new Date(harness.clock.time + 120_000).toLocaleTimeString("en-GB", {
-      hour12: false,
-    });
-    expect(waiting.stderr).toBe(
-      'waiting for approval on "Sam\'s iPhone" (Coach · kypu), up to 0 s\n',
-    );
-    expect(waiting.lines[0]).toBe(
-      `picture: waiting for approval on "Sam's iPhone" until ${until}. After approving: oppi render --resume ${id}`,
-    );
-    // The static report still stands, and no picture is not a failure.
-    expect(waiting.lines[1]).toContain("note.md: 1 vega-lite blocks and 1 linked");
-    expect(waiting.exitCode).toBe(0);
-
-    await phone.post(id, { state: "drawing" });
-    for (const n of [1, 2]) await phone.put(id, n, PNG(`page ${n}`));
-    await phone.post(id, { state: "done", report: NOTE_REPORT });
-    const out = join(notes, "resumed");
-    const resumed = await render(harness, ["--resume", id, "--out", out]);
-    expect(resumed.lines[0]).toMatch(/^picture: 2 pages · Sam's iPhone/);
-    expect(resumed.lines[3]).toBe('approval: granted on "Sam\'s iPhone"');
-    // Without a file, the document the request was made with is checked.
-    expect(resumed.lines[4]).toBe(
-      `${join(notes, "note.md")}: 1 vega-lite blocks and 1 linked · 2 ok · 0 draw via Vega · 0 card · 0 invalid`,
-    );
-    expect(existsSync(join(out, "page-2.png"))).toBe(true);
-  });
 });
 
 describe("oppi render without a picture", () => {
-  it("names each device and why when no app can draw", async () => {
+  it("names each device and why when no app can draw, and a switched-off device alone", async () => {
     const harness = await startHarness();
-    await FakeDevice.connect(harness, "dev-phone", { idiom: "phone", phase: "background" });
+    const phone = await FakeDevice.connect(harness, "dev-phone", {
+      idiom: "phone",
+      phase: "background",
+    });
     const notes = makeTempDir("oppi-render-note-");
     writeFileSync(join(notes, "note.md"), NOTE);
     const { lines, exitCode } = await render(harness, [join(notes, "note.md")]);
@@ -1253,6 +1179,10 @@ describe("oppi render without a picture", () => {
       "picture: none. No Oppi app is connected that can draw (Sam's iPhone: in the background; Old iPhone: not connected; Sam's iPad: not connected; Sam's Mac: not connected; Kitchen iPad: not connected).",
     );
     expect(exitCode).toBe(0);
+
+    await phone.declare({ idiom: "phone", available: false });
+    const off = await render(harness, [join(notes, "note.md")]);
+    expect(off.lines[0]).toBe('picture: none. Turned off on "Sam\'s iPhone".');
   });
 
   it("gives the static report with the old reason from a server without render preview, or none running", async () => {
@@ -1318,7 +1248,6 @@ describe("merging a drawing into the report", () => {
         requestId: "rr_merge",
         device: "Sam's Mac",
         report: { ...TWO_PAGES, renderer: { ...TWO_PAGES.renderer, ...renderer }, blocks },
-        approval: null,
         paths: new Map([
           [1, "/out/page-1.png"],
           [2, "/out/page-2.png"],

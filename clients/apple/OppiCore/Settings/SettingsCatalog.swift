@@ -272,6 +272,19 @@ enum SettingsCatalog {
         )
     )
 
+    /// Whether this device draws a render preview when an agent runs `oppi render`: one switch
+    /// for every server, read into each server's `render_provider` frame (`available`).
+    static let renderPreviews = SettingDeclaration<Bool>(
+        id: "settings.privacy.drawPreviewsForAgents",
+        key: AppPreferenceStore.RenderPreview.enabledKey,
+        storage: .device(perServer: false),
+        default: AppPreferenceStore.RenderPreview.enabledDefault,
+        copy: SettingCopy(
+            title: String(localized: "Draw Previews for Agents"),
+            footer: String(localized: "When an agent checks how a note looks, Oppi draws it off screen, with its live data, and sends the pictures to that server without asking. It never draws while App Lock is locked, and on iPhone and iPad only while Oppi is in front. Off, agents are told it is turned off on this device.")
+        )
+    )
+
     // MARK: - Terminal
 
     /// What a tap on the terminal does when it opens nothing and no program takes
@@ -481,5 +494,6 @@ enum SettingsCatalog {
         startSessionsAsDurable.descriptor,
         autoSave.descriptor,
         remoteImages.descriptor,
+        renderPreviews.descriptor,
     ]
 }

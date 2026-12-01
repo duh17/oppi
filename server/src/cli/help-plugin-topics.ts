@@ -74,7 +74,7 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     summary:
       "Check how the app draws a Markdown document: a verdict per chart, table and map, with the app's own reasons, and PNG pages when a connected Oppi app draws it.",
     usage:
-      "oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad | mac>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--approval-wait <s>] [--resume <id>] [--json] [--no-image]",
+      "oppi render <file | -> [--root <dir>] [--width phone|ipad|mac|<points>] [--surface chat|page] [--device <name | id | phone | ipad | mac>] [--pages <1-8>] [--out <dir>] [--timeout <5-30>] [--json] [--no-image]",
     flags: [
       {
         name: "--root",
@@ -94,7 +94,7 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
       {
         name: "--device",
         summary:
-          "ask this device only: its name or id, or phone, ipad or mac (default: an iPhone or iPad in the foreground, the width's idiom first, else the Mac app)",
+          "ask this device only: its name or id, or phone, ipad or mac (default: an iPhone or iPad with Oppi in the foreground, the width's idiom first, else the Mac app; a device whose Draw Previews for Agents is off is never asked)",
       },
       { name: "--pages", summary: "at most this many pages, 1 to 8 (default 4)" },
       {
@@ -103,24 +103,15 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
       },
       { name: "--timeout", summary: "seconds the app may take to draw, 5 to 30 (default 10)" },
       {
-        name: "--approval-wait",
-        summary:
-          "seconds to wait while the device asks its owner (default 60; 0 returns at once); the request stays open for --resume",
-      },
-      {
-        name: "--resume",
-        summary:
-          "collect a request that was waiting for approval; without a file, checks the document it was made with",
-      },
-      {
         name: "--json",
         summary:
-          "print the report as JSON: v, file, picture, renderer, approval, pages, blocks, uncheckedBlocks, controls, links, layouts, pathWarnings, warnings",
+          "print the report as JSON: v, file, picture, renderer, pages, blocks, uncheckedBlocks, controls, links, layouts, pathWarnings, warnings",
       },
       { name: "--no-image", summary: "do not ask for a picture; the report alone" },
     ],
     notes: [
-      "The first line says what became of the picture: its pages, the device and how it drew them, 'picture: waiting for approval…' with the --resume command, or 'picture: none.' and why. Without a picture the report is the check.",
+      "The first line says what became of the picture: its pages, the device and how it drew them, or 'picture: none.' and why, naming each device that was passed over. Without a picture the report is the check.",
+      "The app draws without asking anyone, off screen; nothing shows on the device.",
       "The device draws in its own theme and text size. An iPhone or iPad picture is exact for both; the Mac app's is labelled Mac text metrics unless --width mac.",
       "Where the app drew a block differently from the checker's verdict, the block says 'checker says <x>, the app drew <y>', and what the app drew counts.",
       "Verdicts: ok draws natively; draws via Vega is valid Vega-Lite outside the native subset, drawn by the app's Vega engine; card shows the app's card (data off the device, over a cap); invalid is broken for every renderer.",
@@ -131,7 +122,6 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
       { command: "oppi render notes/training.md" },
       { command: "oppi render - --root . < reply.md" },
       { command: "oppi render notes/training.md --width ipad --pages 2" },
-      { command: "oppi render --resume rr_8f2cK1x0aQ9b" },
       { command: "oppi render notes/training.md --json" },
     ],
     usageExitCode: 2,

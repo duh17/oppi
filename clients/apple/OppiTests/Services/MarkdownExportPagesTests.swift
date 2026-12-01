@@ -13,7 +13,7 @@ import UIKit
 struct MarkdownExportPagesTests {
     /// A phone's chat column: 361 pt of content in a 393 pt page, at 2×.
     private static let phonePage = FileShareService.MarkdownExportPage(
-        contentWidth: 361, scale: 2, padding: 16, pageHeight: 750, maxPages: 8
+        contentWidth: 361, scale: 2, horizontalPadding: 16, verticalPadding: 16, pageHeight: 750, maxPages: 8
     )
 
     nonisolated private static let runsCSV = """
@@ -157,6 +157,14 @@ struct MarkdownExportPagesTests {
               Warmup --> Intervals --> Cooldown
             ```
             """,
+            // A Mermaid chart kind draws through the chart path, and is still a diagram.
+            """
+            ```mermaid
+            pie title Sessions
+              "Easy" : 4
+              "Tempo" : 2
+            ```
+            """,
         ]
         // Text between the blocks, so the later ones fall on later pages.
         let document = "# Week report\n\n" + blocks.enumerated().map { index, block in
@@ -165,12 +173,13 @@ struct MarkdownExportPagesTests {
 
         let drawn = await Self.pages(document, page: Self.phonePage)
         let report = drawn.report
-        try #require(report.blocks.count == 6, "One report block per block: \(report.blocks)")
+        try #require(report.blocks.count == 7, "One report block per block: \(report.blocks)")
         let native = report.blocks[0], engine = report.blocks[1], card = report.blocks[2]
-        let table = report.blocks[3], math = report.blocks[4], diagram = report.blocks[5]
+        let table = report.blocks[3], math = report.blocks[4], diagram = report.blocks[5], pie = report.blocks[6]
 
-        #expect(report.blocks.map(\.kind) == [.chart, .chart, .chart, .table, .math, .diagram])
-        #expect(report.blocks.map(\.outcome) == [.native, .engine, .card, .drawn, .drawn, .drawn])
+        #expect(report.blocks.map(\.kind) == [.chart, .chart, .chart, .table, .math, .diagram, .diagram])
+        #expect(report.blocks.map(\.outcome) == [.native, .engine, .card, .drawn, .drawn, .drawn, .drawn])
+        #expect(pie.reason == nil && pie.rows == nil, "A Mermaid chart reports as a drawn diagram: \(pie)")
         #expect(native.rows == 3 && native.reason == nil)
         #expect(engine.reason?.contains("sample") == true, "The engine chart says why it is not native: \(engine)")
         #expect(engine.rows == 6)
@@ -224,11 +233,11 @@ struct MarkdownExportPagesTests {
         host.layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat()
         format.scale = page.scale
-        let size = CGSize(width: page.width, height: view.bounds.height + page.padding * 2)
+        let size = CGSize(width: page.width, height: view.bounds.height + page.verticalPadding * 2)
         return UIGraphicsImageRenderer(size: size, format: format).image { context in
             FileShareService.currentBackgroundColor.setFill()
             context.fill(CGRect(origin: .zero, size: size))
-            context.cgContext.translateBy(x: page.padding, y: page.padding)
+            context.cgContext.translateBy(x: page.horizontalPadding, y: page.verticalPadding)
             view.layer.render(in: context.cgContext)
         }.cgImage!
     }

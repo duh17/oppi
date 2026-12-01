@@ -49,7 +49,8 @@ extension SettingsStore {
 
     /// What a stored write triggers: the screen's idle timer follows Keep Awake
     /// After Activity the moment it changes, an open editor hears Auto-Save, the Live
-    /// Activity experiment reaches every connection's card and push registration, and no
+    /// Activity experiment reaches every connection's card and push registration, Draw
+    /// Previews for Agents reaches every server's render provider frame, and no
     /// other setting has an effect.
     static func liveAfterWrite(
         screenAwake: ScreenAwakeController,
@@ -78,6 +79,9 @@ extension SettingsStore {
             case SettingsCatalog.remoteImages.id:
                 // Images already on screen that wait for a tap load now.
                 NotificationCenter.default.post(name: AppPreferences.RemoteImages.didChangeNotification, object: nil)
+            case SettingsCatalog.renderPreviews.id:
+                // Every server hears at once whether this device still draws previews.
+                RenderPreviewController.shared.announce()
             case SettingsCatalog.experimentLiveActivity.id:
                 // Server Settings redraws from the store; the cards and servers follow here.
                 coordinator?.liveActivityExperimentChanged()

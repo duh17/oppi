@@ -19,6 +19,10 @@ extension ServerConnection {
             }
             // A stream that went live or was stopped while the stream was down sent no event.
             liveStreams.noteChanged(api: apiClient)
+            // A new socket has declared nothing yet: the server asks only an app that did.
+            if let currentServerId {
+                RenderPreviewController.shared.streamConnected(serverId: currentServerId)
+            }
 
         case .sessionCreated(_, let workspaceId, _, let summary),
              .sessionImported(_, let workspaceId, _, let summary),
@@ -109,10 +113,15 @@ extension ServerConnection {
         case .pairingApprovalSettled(_, let approvalId, _):
             pairingApprovals.remove(id: approvalId)
 
-        case .renderRequested, .renderSettled:
-            // No owner yet: this build never sends `render_provider`, so no
-            // server chooses it and these never arrive.
-            break
+        case .renderRequested(let requestId, _):
+            if let currentServerId {
+                RenderPreviewController.shared.requested(serverId: currentServerId, requestId: requestId)
+            }
+
+        case .renderSettled(let requestId, _, _):
+            if let currentServerId {
+                RenderPreviewController.shared.settled(serverId: currentServerId, requestId: requestId)
+            }
 
         case .ignored:
             break

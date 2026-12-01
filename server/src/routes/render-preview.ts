@@ -2,7 +2,7 @@ import type { IncomingMessage } from "node:http";
 import { basename, isAbsolute, join, relative, resolve } from "node:path";
 
 import { isRecord } from "../json-shape.js";
-import { expandHome, isPathWithinRoot } from "../path-utils.js";
+import { canonicalRealPath, expandHome, isPathWithinRoot } from "../path-utils.js";
 import {
   MAX_RENDER_MARKDOWN_BYTES,
   MAX_RENDER_PAGE_BYTES,
@@ -15,6 +15,7 @@ import {
 import { isDeviceAccessPrincipal } from "../request-principal.js";
 import type {
   RenderCaller,
+  RenderCreateRequest,
   RenderDocumentSubject,
   RenderIdiom,
   RenderSurface,
@@ -188,7 +189,7 @@ function readRawBody(req: IncomingMessage, maxBytes: number, tooLarge: string): 
 
 function createInput(ctx: RouteContext, body: unknown): RenderRequestInput {
   if (!isRecord(body)) throw new RenderPreviewRefusal(400, "The body is a JSON object.");
-  const { markdown, file, folder, root, window, prefer, surface, device, callerSessionId } = body;
+  const { markdown, file, folder, window, prefer, surface, device, callerSessionId } = body;
   const pages = body.pages ?? RENDER_PAGES.default;
   const drawMs = body.timeoutMs ?? RENDER_DRAW_MS.default;
   const refuse = (message: string): never => {
@@ -200,7 +201,6 @@ function createInput(ctx: RouteContext, body: unknown): RenderRequestInput {
   }
   if (typeof file !== "string" || file === "") refuse("file is the argument as given.");
   if (typeof folder !== "string" || !isAbsolute(folder)) refuse("folder is an absolute path.");
-  if (root !== undefined && typeof root !== "string") refuse("root is a path.");
   if (
     typeof window !== "number" ||
     !Number.isInteger(window) ||
@@ -229,17 +229,11 @@ function createInput(ctx: RouteContext, body: unknown): RenderRequestInput {
   if (callerSessionId !== undefined && typeof callerSessionId !== "string") {
     refuse("callerSessionId is a session id.");
   }
-  const document = {
-    markdown: markdown as string,
-    file: file as string,
-    folder: folder as string,
-    ...(typeof root === "string" ? { root } : {}),
-  };
   const { caller, workspace } = resolveCaller(ctx, callerSessionId as string | undefined);
   const subject: RenderDocumentSubject = {
     kind: "document",
-    markdown: document.markdown,
-    ...placeDocument(ctx, document, workspace),
+    markdown: markdown as string,
+    ...placeDocument(ctx, { file: file as string, folder: folder as string }, workspace),
     surface: surface as RenderSurface,
   };
   return {
@@ -250,7 +244,6 @@ function createInput(ctx: RouteContext, body: unknown): RenderRequestInput {
     ...(device !== undefined ? { device: (device as string).trim() } : {}),
     pages: pages as number,
     drawMs: drawMs as number,
-    document,
   };
 }
 
@@ -295,17 +288,23 @@ function resolveCaller(
  * Where the document's relative paths read from: the calling session's workspace, else the
  * workspace whose folder holds the file (the innermost). The file is named relative to that
  * folder when inside it, else by its host path; stdin has no file.
+ *
+ * Both sides are compared with their symlinks resolved: the CLI's folder is `resolve`d, not
+ * realpath'd, so it keeps whatever links the caller's path went through (or none, from a shell
+ * that already followed them), and a mount may be spelled through a link too (`/tmp` on macOS
+ * is `/private/tmp`). The same folder spelled two ways must still be held by its workspace.
  */
 function placeDocument(
   ctx: RouteContext,
-  document: RenderRequestInput["document"],
+  document: Pick<RenderCreateRequest, "file" | "folder">,
   sessionWorkspace: Workspace | undefined,
 ): Pick<RenderDocumentSubject, "workspaceId" | "sourceFilePath"> {
-  const path = document.file === "-" ? undefined : join(document.folder, basename(document.file));
-  const within = path ?? document.folder;
+  const folder = realFolder(document.folder);
+  const path = document.file === "-" ? undefined : join(folder, basename(document.file));
+  const within = path ?? folder;
   let held: { workspace: Workspace; root: string } | undefined;
   for (const workspace of sessionWorkspace ? [sessionWorkspace] : ctx.storage.listWorkspaces()) {
-    const root = resolve(expandHome(workspace.hostMount));
+    const root = realFolder(expandHome(workspace.hostMount));
     if (isPathWithinRoot(within, root) && (!held || root.length > held.root.length)) {
       held = { workspace, root };
     }
@@ -315,4 +314,10 @@ function placeDocument(
     ...(workspace ? { workspaceId: workspace.id } : {}),
     ...(path ? { sourceFilePath: held ? relative(held.root, path) : path } : {}),
   };
+}
+
+/** `folder` absolute with its symlinks resolved; as written when it does not exist here. */
+function realFolder(folder: string): string {
+  const absolute = resolve(folder);
+  return canonicalRealPath(absolute) ?? absolute;
 }

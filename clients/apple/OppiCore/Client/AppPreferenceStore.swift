@@ -209,6 +209,19 @@ enum AppPreferenceStore {
         }
     }
 
+    // MARK: - Render preview
+
+    /// Whether this device draws a render preview when an agent runs `oppi render`.
+    enum RenderPreview {
+        static let enabledKey = "\(AppIdentifiers.subsystem).renderPreview.enabled"
+        /// On: the app draws without asking. `SettingsCatalog.renderPreviews` uses this constant.
+        static let enabledDefault = true
+
+        static var isEnabled: Bool {
+            UserDefaults.standard.object(forKey: enabledKey) as? Bool ?? enabledDefault
+        }
+    }
+
     // MARK: - Editor
 
     /// The code editor's Auto-Save, for every document the editor writes. Key

@@ -76,6 +76,11 @@ final class AppEventStreamCoordinator {
         }
     }
 
+    /// Sends one client frame on the current client's live socket; false when there is none.
+    func send(_ text: String) async -> Bool {
+        await client?.send(text) ?? false
+    }
+
     func disconnect() {
         generation &+= 1
         consumptionTask?.cancel()

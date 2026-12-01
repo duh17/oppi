@@ -23,11 +23,6 @@
       "device": "Sam's iPhone",
       "exactFor": "iPhone and iPad"
     },
-    "approval": {
-      "state": "remembered",
-      "device": "Sam's iPhone",
-      "scope": "session"
-    },
     "pages": [
       {
         "n": 1,
@@ -238,8 +233,7 @@
     "render_requested": {
       "type": "render_requested",
       "emittedAt": 1764400000000,
-      "requestId": "rr_8f2cK1x0aQ9b",
-      "expiresAt": 1764400120000
+      "requestId": "rr_8f2cK1x0aQ9b"
     },
     "render_settled": {
       "type": "render_settled",
@@ -251,7 +245,6 @@
   "request": {
     "v": 1,
     "id": "rr_8f2cK1x0aQ9b",
-    "expiresAt": 1764400120000,
     "caller": {
       "kind": "session",
       "sessionId": "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
@@ -276,12 +269,8 @@
     }
   },
   "state": {
-    "awaiting_approval": {
-      "state": "awaiting_approval"
-    },
     "drawing": {
-      "state": "drawing",
-      "scope": "session"
+      "state": "drawing"
     },
     "done": {
       "state": "done",
@@ -348,9 +337,6 @@
           }
         ]
       }
-    },
-    "denied": {
-      "state": "denied"
     },
     "refused": {
       "state": "refused",

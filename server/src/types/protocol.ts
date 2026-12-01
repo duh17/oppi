@@ -612,8 +612,8 @@ export type AppEventMessage =
       outcome: PairingApprovalOutcome;
     })
   // Sent to the chosen device's socket alone, never broadcast: read `GET /render/requests/{id}`.
-  | (AppEventBase & { type: "render_requested"; requestId: string; expiresAt: number })
-  // The server ended or moved the device's request: drop its prompt or drawing.
+  | (AppEventBase & { type: "render_requested"; requestId: string })
+  // The server ended or moved the device's request: drop its drawing.
   | (AppEventBase & {
       type: "render_settled";
       requestId: string;

@@ -242,6 +242,13 @@ extension APIClientEndpoint {
             try? await $0.approvePairingApproval(id: "ap1", signature: "sig1")
         },
         APIClientEndpoint("denyPairingApproval") { try? await $0.denyPairingApproval(id: "ap1") },
+        APIClientEndpoint("renderPreviewRequest") { _ = try? await $0.renderPreviewRequest(id: "rr1") },
+        APIClientEndpoint("postRenderPreviewState") {
+            try? await $0.postRenderPreviewState(id: "rr1", .drawing)
+        },
+        APIClientEndpoint("putRenderPreviewPage") {
+            try? await $0.putRenderPreviewPage(id: "rr1", n: 1, png: Data([0x89, 0x50, 0x4E, 0x47]))
+        },
         APIClientEndpoint("issueTailscalePairingInvite") {
             _ = try? await $0.issueTailscalePairingInvite()
         },

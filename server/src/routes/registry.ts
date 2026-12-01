@@ -771,8 +771,7 @@ const rawApiRouteSpecs = [
     operationId: "postRenderState",
     surface: "core",
     auth: "owner",
-    description:
-      "The chosen device only: awaiting_approval, drawing, then done, denied, refused or failed.",
+    description: "The chosen device only: drawing, then done; or refused or failed.",
   },
   {
     method: "GET",

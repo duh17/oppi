@@ -357,6 +357,10 @@ const adaptiveWidthExceptions: { file: string; reason: string }[] = [
     file: "clients/apple/Oppi/Features/Chat/Session/HardwareKeybindingResponder.swift",
     reason: "Keybindings: hands the idiom to the adapter.",
   },
+  {
+    file: "clients/apple/Oppi/Core/Services/RenderPreviewController.swift",
+    reason: "Report: names the device that drew a render preview (iPhone or iPad); the width comes from the request.",
+  },
 ];
 const adaptiveWidthExempt = adaptiveWidthExceptions.map((entry) => entry.file);
 

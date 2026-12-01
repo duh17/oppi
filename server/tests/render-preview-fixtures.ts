@@ -149,10 +149,8 @@ export const PROVIDER_FRAME = {
 
 /** One body per state a device posts; each must read back through the server's parser. */
 const STATE_POSTS: Record<RenderStatePost["state"], RenderStatePost> = {
-  awaiting_approval: { state: "awaiting_approval" },
-  drawing: { state: "drawing", scope: "session" },
+  drawing: { state: "drawing" },
   done: { state: "done", report: DEVICE_REPORT },
-  denied: { state: "denied" },
   refused: { state: "refused", reason: "not_active" },
   failed: { state: "failed", message: "The chart's data did not load in time." },
 };
@@ -189,7 +187,6 @@ function deviceRequest(): Record<string, unknown> {
     prefer: "phone",
     pages: 4,
     drawMs: 10_000,
-    document: { markdown: "", file: "notes/training.md", folder: "/workspace/kypu/notes" },
   });
   return { ...broker.deviceRead(view.id, "dev-phone"), id: REQUEST_ID };
 }
@@ -208,7 +205,6 @@ export async function buildRenderPreviewFixture(): Promise<Record<string, unknow
     requestId: REQUEST_ID,
     device: "Sam's iPhone",
     report: DEVICE_REPORT,
-    approval: { state: "remembered", device: "Sam's iPhone", scope: "session" },
     paths: new Map(
       DEVICE_REPORT.pages.map((page) => [
         page.n,

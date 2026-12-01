@@ -230,6 +230,19 @@ final class AppEventStreamClient {
         }
     }
 
+    /// Sends one client frame on the live socket (`render_provider`). False while no socket is
+    /// up: the stream's next `app_events_connected` is the caller's cue to send it again.
+    func send(_ text: String) async -> Bool {
+        guard let webSocket, status == .connected else { return false }
+        do {
+            try await webSocket.send(.string(text))
+            return true
+        } catch {
+            logStreamWarning("Client frame send failed", error: error)
+            return false
+        }
+    }
+
     func disconnect() {
         reconnectTask?.cancel()
         reconnectTask = nil

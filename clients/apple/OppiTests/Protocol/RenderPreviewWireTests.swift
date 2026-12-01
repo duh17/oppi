@@ -50,7 +50,6 @@ struct RenderPreviewWireTests {
         )
         #expect(requested == .renderRequested(
             requestId: "rr_8f2cK1x0aQ9b",
-            expiresAt: 1_764_400_120_000,
             emittedAt: 1_764_400_000_000
         ))
         let settled = try JSONDecoder().decode(AppEventMessage.self, from: Self.section("events", "render_settled"))
@@ -66,7 +65,6 @@ struct RenderPreviewWireTests {
         #expect(request == RenderPreviewRequest(
             v: 1,
             id: "rr_8f2cK1x0aQ9b",
-            expiresAt: 1_764_400_120_000,
             caller: .init(
                 kind: .session,
                 sessionId: "9b1c5e2a-0d4f-4c7e-9a51-3f0e6b2d8c10",
@@ -101,10 +99,8 @@ struct RenderPreviewWireTests {
             from: Self.section("state", "done", "report")
         )
         let posts: [String: RenderPreviewStatePost] = [
-            "awaiting_approval": .awaitingApproval,
-            "drawing": .drawing(scope: "session"),
+            "drawing": .drawing,
             "done": .done(report: report),
-            "denied": .denied,
             "refused": .refused(.notActive),
             "failed": .failed(message: "The chart's data did not load in time."),
         ]

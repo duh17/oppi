@@ -10,15 +10,16 @@
  *   idiom the width asks for first, then the newest `active` frame; then the Mac app in any
  *   phase (it keeps its sockets while hidden). `--width mac` puts the Mac first.
  * - **One request.** `render_requested` goes to the chosen socket alone. The device fetches the
- *   request within 3 s and says what it does within 3 s more, or the next candidate is asked.
- *   A machine refusal falls through too. A denial, a lapsed prompt (120 s from the event), or a
- *   socket that closes after a prompt ends the request; a socket that closes before one falls
- *   through. Drawing has its own clock (`--timeout`, 10 s), started at the grant.
+ *   request within 3 s and says within 3 s more whether it draws, or the next candidate is
+ *   asked. A machine refusal (switched off, locked, not in front, busy) and a socket that closes
+ *   before the device is done fall through too. Nobody is asked on the device: it draws at once.
+ *   Drawing has its own clock (`--timeout`, 10 s), started when the device says it draws.
  * - **Limits.** One request in flight per device and two queued behind it; 8 live requests and
  *   30 creates a minute per server; 256 KB of Markdown, 8 pages, 4 MB a page, 16 MB a request.
  * - **Results.** Pages are written under `<data>/render-preview/<id>/` (folder 0700, files 0600)
- *   and kept 5 minutes after a final state, then deleted with the request; a start deletes what
- *   an earlier run left. Every request is logged with its caller, device and outcome.
+ *   and kept a minute after a final state, for the CLI that waited to download them, then
+ *   deleted with the request; a start deletes what an earlier run left. Every request is logged
+ *   with its caller, device and outcome.
  */
 
 import { renameSync, rmSync } from "node:fs";
@@ -33,7 +34,6 @@ import { createLogger } from "./logger.js";
 import type {
   AppEventMessage,
   DeviceRecord,
-  RenderApproval,
   RenderCaller,
   RenderDeviceReport,
   RenderDeviceRequest,
@@ -50,10 +50,8 @@ const log = createLogger({ base: { component: "render_preview" } });
 
 /** A device must fetch the request this soon after `render_requested`, and answer as soon after. */
 export const RENDER_FETCH_MS = 3_000;
-/** The prompt's life, from `render_requested`: the pairing approval's. */
-export const RENDER_APPROVAL_MS = 120_000;
-/** Pages and report are kept this long after a final state, for a late `--resume`. */
-export const RENDER_KEEP_MS = 5 * 60_000;
+/** Pages and report are kept this long after a final state: the waiting CLI downloads at once. */
+export const RENDER_KEEP_MS = 60_000;
 export const RENDER_DRAW_MS = { default: 10_000, min: 5_000, max: 30_000 } as const;
 export const RENDER_PAGES = { default: 4, max: 8 } as const;
 export const MAX_RENDER_MARKDOWN_BYTES = 256 * 1024;
@@ -68,16 +66,15 @@ const PAGE_HEIGHT = 750;
 const STORE_FOLDER = "render-preview";
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 
-const FINAL_STATES = new Set<RenderRequestState>([
-  "done",
-  "failed",
-  "denied",
-  "expired",
-  "cancelled",
-  "no_renderer",
-]);
+const FINAL_STATES = new Set<RenderRequestState>(["done", "failed", "cancelled", "no_renderer"]);
 /** States in which the request is the device's: it was told, and it may answer. */
-const HELD_STATES = new Set<RenderRequestState>(["sent", "awaiting_approval", "drawing"]);
+const HELD_STATES = new Set<RenderRequestState>(["sent", "drawing"]);
+/** The app's "Draw Previews for Agents" switch is off: the frame says so, or the app refuses. */
+const TURNED_OFF = "turned off";
+const NOT_CONNECTED = "not connected";
+const NO_PROVIDER = "its app does not draw previews";
+/** Devices that could never have drawn this request: they do not make a switch-off ambiguous. */
+const NOT_CANDIDATE = new Set([NOT_CONNECTED, NO_PROVIDER]);
 /** `--device phone|ipad|mac`. */
 const WANTED_IDIOMS: Record<string, RenderIdiom> = { phone: "phone", ipad: "pad", mac: "mac" };
 const IDIOM_WORDS: Record<RenderIdiom, string> = {
@@ -88,7 +85,7 @@ const IDIOM_WORDS: Record<RenderIdiom, string> = {
 const REFUSAL_WORDS: Record<string, string> = {
   not_active: "not in the foreground",
   locked: "App Lock is on",
-  switched_off: "previews are switched off",
+  switched_off: TURNED_OFF,
   busy: "busy drawing another preview",
   unsupported_subject: "cannot draw this kind of request",
 };
@@ -144,7 +141,6 @@ export interface RenderRequestInput {
   device?: string;
   pages: number;
   drawMs: number;
-  document: RenderRequestView["document"];
 }
 
 /** A refusal with its HTTP status; the route answers it as is. */
@@ -172,10 +168,7 @@ interface RequestRecord {
   socket?: ProviderSocket;
   device?: { id: string; name: string; idiom: RenderIdiom };
   queuedAt: number;
-  expiresAt?: number;
   fetched: boolean;
-  promptShown: boolean;
-  approval: RenderApproval | null;
   reason?: string;
   skipped: RenderRequestView["skipped"];
   report: RenderDeviceReport | null;
@@ -250,8 +243,6 @@ export class RenderPreviewBroker implements RenderProviderPort {
       tried: new Map(),
       queuedAt: now,
       fetched: false,
-      promptShown: false,
-      approval: null,
       skipped: [],
       report: null,
       pages: new Map(),
@@ -322,14 +313,13 @@ export class RenderPreviewBroker implements RenderProviderPort {
     }
     if (record.state === "sent" && !record.fetched) {
       record.fetched = true;
-      // Fetched: it has as long again to say whether it prompts, draws or refuses.
+      // Fetched: it has as long again to say whether it draws or refuses.
       this.arm(record, RENDER_FETCH_MS, () => this.silent(record));
     }
     const { input } = record;
     return {
       v: 1,
       id: record.id,
-      expiresAt: record.expiresAt ?? 0,
       caller: input.caller,
       subject: input.subject,
       page: {
@@ -346,36 +336,16 @@ export class RenderPreviewBroker implements RenderProviderPort {
     const record = this.chosen(id, deviceId);
     const name = record.device?.name ?? deviceId;
     const allowed: Record<RenderStatePost["state"], readonly RenderRequestState[]> = {
-      awaiting_approval: ["sent"],
-      drawing: ["sent", "awaiting_approval"],
+      drawing: ["sent"],
       done: ["drawing"],
-      denied: ["sent", "awaiting_approval"],
-      refused: ["sent", "awaiting_approval", "drawing"],
-      failed: ["sent", "awaiting_approval", "drawing"],
+      refused: ["sent", "drawing"],
+      failed: ["sent", "drawing"],
     };
     if (!allowed[post.state].includes(record.state)) {
       throw new RenderPreviewRefusal(409, `The request is ${record.state}.`);
     }
     switch (post.state) {
-      case "awaiting_approval":
-        record.state = "awaiting_approval";
-        record.promptShown = true;
-        record.approval = { state: "waiting", device: name };
-        this.arm(record, Math.max(0, (record.expiresAt ?? 0) - this.clock.now()), () => {
-          record.approval = { state: "expired", device: name };
-          this.finish(record, "expired", {
-            reason: `The approval on "${name}" lapsed after ${RENDER_APPROVAL_MS / 1000} s.`,
-            settle: "expired",
-          });
-        });
-        this.bump(record);
-        break;
       case "drawing": {
-        record.approval = {
-          state: record.state === "awaiting_approval" ? "granted" : "remembered",
-          device: name,
-          ...(post.scope !== undefined ? { scope: post.scope } : {}),
-        };
         record.state = "drawing";
         const drawMs = record.input.drawMs;
         this.arm(record, drawMs, () =>
@@ -403,22 +373,9 @@ export class RenderPreviewBroker implements RenderProviderPort {
         this.finish(record, "done", {});
         break;
       }
-      case "denied":
-        record.approval = { state: "denied", device: name };
-        this.finish(record, "denied", { reason: `Denied on "${name}".` });
+      case "refused":
+        this.passOver(record, REFUSAL_WORDS[post.reason] ?? `refused (${post.reason})`);
         break;
-      case "refused": {
-        const words = REFUSAL_WORDS[post.reason] ?? `refused (${post.reason})`;
-        // A person saw a prompt: no other device is asked.
-        if (record.promptShown) {
-          this.finish(record, "failed", {
-            reason: `"${name}" stopped after its prompt: ${words}.`,
-          });
-        } else {
-          this.passOver(record, words);
-        }
-        break;
-      }
       case "failed":
         this.finish(record, "failed", { reason: `"${name}" could not draw it: ${post.message}` });
         break;
@@ -490,15 +447,10 @@ export class RenderPreviewBroker implements RenderProviderPort {
       // Handling one request can route another: a request queued here may already be on
       // another device, or over.
       if (record.socket !== socket || FINAL_STATES.has(record.state)) continue;
-      if (record.state === "queued") {
-        this.passOver(record, "disconnected");
-      } else if (record.promptShown) {
-        this.finish(record, "failed", {
-          reason: `"${record.device?.name ?? socket.deviceId}" left before it finished.`,
-        });
-      } else {
-        this.passOver(record, "disconnected before it answered");
-      }
+      this.passOver(
+        record,
+        record.state === "queued" ? "disconnected" : "disconnected before it answered",
+      );
     }
   }
 
@@ -534,17 +486,13 @@ export class RenderPreviewBroker implements RenderProviderPort {
     record.state = "sent";
     record.socket = socket;
     record.device = this.deviceInfo(socket);
-    record.expiresAt = now + RENDER_APPROVAL_MS;
     record.fetched = false;
-    record.promptShown = false;
-    record.approval = null;
     this.arm(record, RENDER_FETCH_MS, () => this.silent(record));
     this.bump(record);
     const delivered = socket.send({
       type: "render_requested",
       emittedAt: now,
       requestId: record.id,
-      expiresAt: record.expiresAt,
     });
     if (!delivered) this.passOver(record, "disconnected before it answered");
   }
@@ -552,11 +500,11 @@ export class RenderPreviewBroker implements RenderProviderPort {
   /** The device said nothing in time: it hears the request is over, and the next one is asked. */
   private silent(record: RequestRecord): void {
     if (record.state !== "sent" || !record.socket) return;
-    this.settle(record, "expired");
+    this.settle(record, "cancelled");
     this.passOver(record, `did not answer within ${RENDER_FETCH_MS / 1000} s`);
   }
 
-  /** The device did not draw and no prompt was shown: ask the next one, and free this one. */
+  /** The device did not draw: ask the next one, and free this one. */
   private passOver(record: RequestRecord, reason: string): void {
     const socket = record.socket;
     if (!socket) return;
@@ -565,8 +513,6 @@ export class RenderPreviewBroker implements RenderProviderPort {
     record.tried.set(socket.deviceId, reason);
     record.socket = undefined;
     record.device = undefined;
-    record.expiresAt = undefined;
-    record.approval = null;
     // Pages it uploaded before it left are not the next device's: each must upload its own.
     record.pages.clear();
     record.pageBytes = 0;
@@ -655,7 +601,7 @@ export class RenderPreviewBroker implements RenderProviderPort {
       if (!this.wants(record, { deviceId: device.id, declared: socket?.declared })) continue;
       const reason =
         record.tried.get(device.id) ??
-        (socket ? (ineligibleReason(socket) ?? "not asked") : "not connected");
+        (socket ? (ineligibleReason(socket) ?? "not asked") : NOT_CONNECTED);
       rows.push({ device: device.name, reason });
     }
     return rows;
@@ -671,6 +617,12 @@ export class RenderPreviewBroker implements RenderProviderPort {
       return idiom
         ? `No Oppi app on ${IDIOM_WORDS[idiom]} is connected that can draw.`
         : `No paired device is named "${wanted}".`;
+    }
+    // The one device that could have drawn was switched off on purpose: that alone is the reason.
+    const candidates = record.skipped.filter((row) => !NOT_CANDIDATE.has(row.reason));
+    const [only] = candidates;
+    if (candidates.length === 1 && only?.reason === TURNED_OFF) {
+      return `Turned off on "${only.device}".`;
     }
     const lead =
       record.tried.size > 0
@@ -692,7 +644,6 @@ export class RenderPreviewBroker implements RenderProviderPort {
     this.clearTimer(record);
     record.state = state;
     record.reason = end.reason;
-    record.expiresAt = undefined;
     record.keptUntil = this.clock.now() + RENDER_KEEP_MS;
     record.timer = this.clock.setTimeout(() => void this.forget(record), RENDER_KEEP_MS);
     log.info("render_preview.settled", {
@@ -759,7 +710,7 @@ export class RenderPreviewBroker implements RenderProviderPort {
     if (!record) {
       throw new RenderPreviewRefusal(
         404,
-        `No render request ${id}; results are kept ${RENDER_KEEP_MS / 60_000} minutes.`,
+        `No render request ${id}; results are kept ${RENDER_KEEP_MS / 1000} s.`,
       );
     }
     return record;
@@ -805,10 +756,8 @@ export class RenderPreviewBroker implements RenderProviderPort {
       revision: record.revision,
       state: record.state,
       createdAt: record.createdAt,
-      ...(record.expiresAt !== undefined ? { expiresAt: record.expiresAt } : {}),
       ...(record.device ? { device: record.device } : {}),
       caller: record.input.caller,
-      approval: record.approval,
       ...(record.reason !== undefined ? { reason: record.reason } : {}),
       skipped: record.skipped,
       report: record.report,
@@ -817,7 +766,6 @@ export class RenderPreviewBroker implements RenderProviderPort {
         bytes: record.pages.get(page.n) ?? 0,
       })),
       ...(record.keptUntil !== undefined ? { keptUntil: record.keptUntil } : {}),
-      document: record.input.document,
     };
   }
 }
@@ -825,10 +773,10 @@ export class RenderPreviewBroker implements RenderProviderPort {
 /** Why a declared socket cannot be asked now; undefined when it can. */
 function ineligibleReason(socket: Pick<ProviderSocket, "declared">): string | undefined {
   const frame = socket.declared;
-  if (!frame) return "its app does not draw previews";
-  if (!frame.available) return "previews are switched off";
+  if (!frame) return NO_PROVIDER;
+  if (!frame.available) return TURNED_OFF;
   if (frame.locked) return "App Lock is on";
-  // An iOS app that is not active can neither prompt nor safely draw; the Mac app draws hidden.
+  // An iOS app that is not active cannot safely draw; the Mac app draws hidden.
   if (frame.idiom !== "mac" && frame.phase !== "active") {
     return frame.phase === "background" ? "in the background" : "not in the foreground";
   }
@@ -882,22 +830,12 @@ export function parseProviderFrame(
 export function parseStatePost(value: unknown): RenderStatePost | string {
   if (!isRecord(value)) return "The body is a JSON object.";
   switch (value.state) {
-    case "awaiting_approval":
-      return { state: "awaiting_approval" };
-    case "drawing": {
-      const scope = value.scope;
-      if (scope === undefined) return { state: "drawing" };
-      if (typeof scope !== "string" || !/^[a-z_]{1,40}$/.test(scope)) {
-        return "scope is a short word.";
-      }
-      return { state: "drawing", scope };
-    }
+    case "drawing":
+      return { state: "drawing" };
     case "done": {
       const report = parseDeviceReport(value.report);
       return report ?? "report is a device report (v 1, renderer, pages, blocks).";
     }
-    case "denied":
-      return { state: "denied" };
     case "refused": {
       const reason = value.reason;
       if (typeof reason !== "string" || !/^[a-z_]{1,40}$/.test(reason)) {
@@ -911,7 +849,7 @@ export function parseStatePost(value: unknown): RenderStatePost | string {
       return { state: "failed", message: message.trim().slice(0, 500) };
     }
     default:
-      return "state is awaiting_approval, drawing, done, denied, refused or failed.";
+      return "state is drawing, done, refused or failed.";
   }
 }
 

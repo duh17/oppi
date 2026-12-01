@@ -18,7 +18,7 @@ Part of [Oppi server architecture](../architecture-server.md).
 | `agent-launch-service.ts` | idempotent saved-Agent and schedule launches | HTTP mapping |
 | `agent-schedules.ts` + `agent-schedule-runner.ts` | schedule definitions, due runs, leases, run history | Apple UI |
 | `app-event-stream.ts` | app-event WebSocket and its allowlist | focused replay, commands |
-| `render-preview.ts` | render providers, device choice, request clocks, pages; `render_*` events to one socket | drawing, grants |
+| `render-preview.ts` | render providers, device choice, request clocks, pages; `render_*` events to one socket | drawing, consent |
 | `stream.ts` + `ws-message-handler.ts` | focused session and audio framing, fan-out, client-message routing | workspace lists |
 | `runtime-router.ts` | ownership dispatch (`SessionRuntimes`) | projection semantics |
 | `sessions.ts` + `session-*` | managed lifecycle, queue, stop, event translation | HTTP shaping |

@@ -184,6 +184,10 @@ Saved hosts (address, port, user name, sign-in method, Run on Connect command) a
 
 Live Streams is off until the server's owner turns it on. With it on, programs on the server's Mac can publish video to the server on that Mac only (`127.0.0.1`), and a paired device shows a stream only while it is on screen or in Picture in Picture, over the server's encrypted connection. The server keeps a stream's frames since its last keyframe in memory (at most 8 MB) so a new viewer can start at once; neither the server nor the device writes the video to disk, and Oppi sends none of it to a model provider or to diagnostics. Diagnostics count only how playback and publishing went (timings, frame and byte counts, the codec, and why a stream ended or was refused), never a stream's name, key, or pictures. A stream shows whatever the program publishing it captures, such as the Simulator or the screen. See [Live streams](live-streams.md).
 
+## Render previews
+
+When an agent or a shell on a paired server runs `oppi render`, the server can ask one connected Oppi app to draw that Markdown document. The app draws it off screen without asking and nothing shows on the device. It loads the document's data sources and files as it would on screen, and sends the PNG pages and a per-block report back to that server only. The command saves the pages where it was told (a private temporary folder by default); the server deletes its own copy a minute after the request ends. An app with App Lock locked never draws, nor does an iPhone or iPad app that is not in front. Turn this off on a device with **Settings → Privacy & Security → Draw Previews for Agents**; the server then tells the agent it is turned off there.
+
 ## Network metadata
 
 After pairing, Oppi uses authenticated HTTPS/WSS. Automatic routing evaluates verified LAN HTTPS and paired HTTPS, and Tailscale HTTPS is supported. The local CLI stays on an owner-only Unix socket. The network path, DNS resolver, and any TLS terminator you configure can observe ordinary connection metadata: IP addresses, hostnames, SNI, timing, duration, and approximate traffic volume. See [SECURITY.md](../SECURITY.md) and [Onboarding](onboarding.md).
@@ -213,6 +217,7 @@ You control whether to:
 - Select, send, or cancel a prompt attachment.
 - Connect or disconnect a model-provider credential on the paired server.
 - Enable or disable public-build diagnostics upload.
+- Let this device draw render previews for agents, or not.
 - Turn push notifications on or off for each paired server.
 - Delete sessions and clear the local timeline cache.
 - Configure or disable speech-to-text, text-to-speech, and model providers on the server.
