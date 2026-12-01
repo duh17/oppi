@@ -396,7 +396,13 @@ struct SSHTerminalTests {
             for refusal in ["full", "eof", "disconnected"] {
                 if refusal == "full" {
                     channel.event(.writabilityChanged(false))
-                    #expect(channel.send(Data(repeating: 1, count: SSHTerminalChannel.maximumQueuedBytes)))
+                    // The fixture hands over the key's bytes before the pump's
+                    // `await connection.send` returns, and the channel counts them
+                    // until it does. Fill the queue to the cap once the pump has
+                    // released them: a refusal before then is the cap working.
+                    #expect(await waitForMainActorCondition {
+                        channel.send(Data(repeating: 1, count: SSHTerminalChannel.maximumQueuedBytes))
+                    })
                 } else if refusal == "eof" {
                     channel.event(.eof)
                 } else {
