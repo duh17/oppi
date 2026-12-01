@@ -27,7 +27,7 @@ import {
   listCatalogedLocalSessions,
 } from "../src/local-sessions.js";
 import { Storage } from "../src/storage.js";
-import { pushRegistrationMessage } from "../src/push/registration.js";
+import { pushRegistrationMessage, pushRegistrationPqMessage } from "../src/push/registration.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "../src/security.js";
 import { structuralHeifFixture } from "./harness/heic-fixture.js";
 import { gifFixture, pngFixture, webpFixture } from "./harness/image-fixtures.js";
@@ -1509,7 +1509,10 @@ describe("push registration API", () => {
       new URL("../../protocol/push/vectors/cryptokit-hpke.json", import.meta.url),
       "utf8",
     ),
-  ) as { recipient: { publicKey: string; keyId: string } };
+  ) as {
+    recipient: { publicKey: string; keyId: string };
+    xwing: { recipient: { publicKey: string; keyId: string } };
+  };
 
   function signedRegistration(
     overrides: { relay?: string; signer?: KeyObject; sendToken?: string } = {},
@@ -1610,6 +1613,47 @@ describe("push registration API", () => {
       (await put("/me/push-registration", { ...signedRegistration(), suites: "aes-256-gcm" }))
         .status,
     ).toBe(400);
+  });
+
+  it("stores an X-Wing key under its own device signature, and forgets it when the phone sends none", async () => {
+    const registration = signedRegistration();
+    const { keyId, publicKey: xwing } = pushVectors.xwing.recipient;
+    const pqMessage = pushRegistrationPqMessage({
+      deviceId,
+      serverFingerprint: ensureIdentityMaterial(identityConfigForDataDir(dataDir)).fingerprint,
+      pqKeyId: keyId,
+      pqPublicKey: Buffer.from(xwing, "base64url"),
+      keyId: registration.keyId as string,
+      sendToken: registration.sendToken as string,
+      relay: registration.relay as string,
+      issuedAt: registration.issuedAt as number,
+    });
+    const pq = {
+      pqKeyId: keyId,
+      pqPublicKey: xwing,
+      pqSignature: sign("sha256", pqMessage, {
+        key: deviceKeys.privateKey,
+        dsaEncoding: "ieee-p1363",
+      }).toString("base64url"),
+      suites: ["aes-256-gcm", "xwing-aes-256-gcm"],
+    };
+    const stored = () =>
+      storage.getPushRegistrations().find((entry) => entry.deviceId === deviceId);
+
+    expect((await put("/me/push-registration", { ...registration, ...pq })).status).toBe(200);
+    expect(stored()).toMatchObject({ pqKeyId: keyId, pqPublicKey: xwing, suites: pq.suites });
+    // Signed by another device key: refused, and the stored key stays.
+    const forged = sign("sha256", pqMessage, {
+      key: generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey,
+      dsaEncoding: "ieee-p1363",
+    }).toString("base64url");
+    expect(
+      (await put("/me/push-registration", { ...registration, ...pq, pqSignature: forged })).status,
+    ).toBe(401);
+    expect(stored()).toMatchObject({ pqKeyId: keyId });
+    // A registration replaces the last one whole.
+    expect((await put("/me/push-registration", signedRegistration())).status).toBe(200);
+    expect(stored()).not.toHaveProperty("pqPublicKey");
   });
 
   it("DELETE /me/push-registration forgets the calling device's registration", async () => {

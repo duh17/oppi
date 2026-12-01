@@ -539,10 +539,12 @@ describe("new-device alerts", () => {
 
     const { approvalId, pendingToken, approval } = await requestApproval();
     await vi.waitFor(() => expect(calls).toHaveLength(2));
-    const requested = calls.map((relayCall) =>
-      relayCall.authorization === "Bearer osp1.r.p.phone"
-        ? open(relayCall.envelope, "recipient")
-        : open(relayCall.envelope, "other"),
+    const requested = await Promise.all(
+      calls.map((relayCall) =>
+        relayCall.authorization === "Bearer osp1.r.p.phone"
+          ? open(relayCall.envelope, "recipient")
+          : open(relayCall.envelope, "other"),
+      ),
     );
     for (const plaintext of requested) {
       expect(plaintext).toEqual({
@@ -571,7 +573,7 @@ describe("new-device alerts", () => {
       "Bearer osp1.r.p.phone",
     ]);
     const phoneAlert = alerts.find((c) => c.authorization === "Bearer osp1.r.p.phone");
-    expect(open(phoneAlert?.envelope ?? "", "recipient")).toEqual({
+    expect(await open(phoneAlert?.envelope ?? "", "recipient")).toEqual({
       v: 1,
       ts: expect.any(Number),
       event: "device_enrolled",
@@ -627,7 +629,7 @@ describe("new-device alerts", () => {
     expect(Array.from(approval?.deviceName ?? "")).toHaveLength(64);
 
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    const body = open(calls[0]?.envelope ?? "", "recipient").body;
+    const { body } = await open(calls[0]?.envelope ?? "", "recipient");
     expect(body).not.toMatch(/[\r\n]/);
     expect(body.endsWith(" wants to pair (invite, 100.64.0.7).")).toBe(true);
   });
@@ -647,7 +649,7 @@ describe("new-device alerts", () => {
     expect(pending.status).toBe(202);
 
     await vi.waitFor(() => expect(calls).toHaveLength(1));
-    const plaintext = open(calls[0]?.envelope ?? "", "recipient");
+    const plaintext = await open(calls[0]?.envelope ?? "", "recipient");
     const source = Array.from("s ".repeat(250).trim()).slice(0, 128).join("").trim();
     expect(plaintext.body.endsWith(` wants to pair (custom, ${source}).`)).toBe(true);
     // Four UTF-8 bytes each: the name, not the source, is what gives way.

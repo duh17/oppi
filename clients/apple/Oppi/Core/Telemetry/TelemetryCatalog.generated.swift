@@ -463,6 +463,12 @@ enum TelemetryTag {
         case liveActivityEnd = "live_activity_end"
     }
 
+    /// Envelope suite a push was sealed with: `xwing-aes-256-gcm` is post-quantum (X-Wing), `aes-256-gcm` classical (X25519).
+    enum Suite: String, Sendable, CaseIterable {
+        case aes256Gcm = "aes-256-gcm"
+        case xwingAes256Gcm = "xwing-aes-256-gcm"
+    }
+
     /// What started a schedule run.
     enum RunKind: String, Sendable, CaseIterable {
         case due

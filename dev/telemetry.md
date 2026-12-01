@@ -267,7 +267,7 @@ HTTP routes, WebSocket plumbing, push, MCP, schedules, and session lifecycle dri
 | `server.telemetry_dropped` | Which uploaded app events did ingest refuse, why, and from which build and device? One record per event name and reason in an upload, carrying the upload's client envelope. The review marks a device's SLO on that event missing, not ok. | `count` count | `dropped_event`*<br>`drop_reason`* | none |
 | `server.mcp_connect` | How long did a durable session's first connect to an MCP server take, at session start or at the first call of a codemode-only server, and did it fail? | `duration_ms` ms | `status`*: `ok`, `error`<br>`error_kind`: `auth`, `connect`, `config` | none |
 | `server.schedule_run` | How long did dispatching a schedule run take, and why did it fail? | `duration_ms` ms | `run_kind`*<br>`status`*: `ok`, `error`<br>`reason`: `lease_lost`, `not_found`, `launch_in_progress`, `other` | none |
-| `server.push` | How did a push send resolve, and how long did seal-and-relay take? | `send_ms` ms (optional) | `notification`*<br>`result`*: `delivered`, `gone`, `rejected`, `unavailable`, `failed`, `throttled`, `no_activity` | none |
+| `server.push` | How did a push send resolve, in which envelope suite, and how long did seal-and-relay take? | `send_ms` ms (optional) | `notification`*<br>`suite`<br>`result`*: `delivered`, `gone`, `rejected`, `unavailable`, `failed`, `throttled`, `no_activity` | none |
 
 #### Feature Use
 

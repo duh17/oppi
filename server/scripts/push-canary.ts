@@ -653,7 +653,7 @@ async function runCanary(
         fail(`${name}: APNs payload is not the fixed template`);
       }
       opened.push(
-        openPushEnvelopeForTest(payload.e, {
+        await openPushEnvelopeForTest(payload.e, {
           recipientPrivateKey: Buffer.from(vectors.recipient.privateKey, "base64url"),
           serverPublicKey: serverPublicKey,
         }),
@@ -665,7 +665,7 @@ async function runCanary(
     }
     // The card's top line opens to the waiting session's name and question, like an alert.
     const cardTop = JSON.stringify(
-      openPushEnvelopeForTest(liveTop as string, {
+      await openPushEnvelopeForTest(liveTop as string, {
         recipientPrivateKey: Buffer.from(vectors.recipient.privateKey, "base64url"),
         serverPublicKey: serverPublicKey,
       }),

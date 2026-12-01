@@ -12,8 +12,14 @@ import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 
 type PushNotificationKind = EventTags<"server.push">["notification"];
 import type { PushEvent, PushRegistration, ServerConfig } from "../types.js";
-import { type PushPlaintext, type PushSubject, sealPushEnvelope } from "./envelope.js";
-import { PUSH_SEAL_SUITE } from "./suites.js";
+import {
+  type PushPlaintext,
+  type PushSubject,
+  type SealedPushEnvelope,
+  sealPushEnvelope,
+} from "./envelope.js";
+import { xwingSealUnavailable } from "./hpke.js";
+import { type PushSealSuite, pushSealSuitesFor } from "./suites.js";
 import {
   type LiveActivityPush,
   type LiveActivitySendResult,
@@ -25,6 +31,24 @@ const log = createLogger({ base: { component: "push" } });
 
 /** Alerts expire at the relay's maximum TTL. */
 const PUSH_TTL_SECONDS = 3600;
+
+/**
+ * After a relay refuses an X-Wing envelope, how long the server seals 0x02 before trying 0x03
+ * again. A relay older than suite 0x03 refuses its 2,306-character envelope (spec §3.2); a
+ * self-hosted one may be updated at any time, and one refused try every 6 hours costs nothing.
+ */
+export const XWING_RELAY_RETRY_MS = 6 * 60 * 60 * 1000;
+
+/** How a relay that predates suite 0x03 answers its envelope: wrong length, or unknown byte 0. */
+function refusedEnvelopeShape(
+  result: RelaySendResult | LiveActivitySendResult | { status: "failed" },
+): result is { status: "rejected"; httpStatus: number; error?: string } {
+  return (
+    result.status === "rejected" &&
+    ((result.httpStatus === 413 && result.error === "envelope_size") ||
+      (result.httpStatus === 400 && result.error === "bad_envelope"))
+  );
+}
 
 /**
  * Pushes one device may get from this server (protocol/push/spec.md §5), alerts and Live
@@ -307,6 +331,13 @@ export class PushSender {
    * teaches the server again, so persisting would save one relay call and need a new config key.
    */
   private readonly goneSendTokens = new Set<string>();
+  /**
+   * Whether this runtime can seal X-Wing (WebCrypto ML-KEM-768: Bun, Node 24.7+). Found once, by
+   * one seal, the first time a phone could get 0x03; a runtime without it seals 0x02.
+   */
+  private xwingRuntime: Promise<boolean> | undefined;
+  /** No 0x03 before this time: a relay refused an X-Wing envelope (`XWING_RELAY_RETRY_MS`). */
+  private xwingRelayRetryAt = 0;
 
   constructor(
     private readonly storage: PushSenderStorage,
@@ -329,25 +360,82 @@ export class PushSender {
 
   /**
    * Registrations that can receive pushes now: none while push is off. With `event`, only the
-   * phones that listed it and can open this server's envelope suite, so a caller that offers an
-   * alert (the notify tool) never offers one only an older app could get. Live Activity pushes
-   * carry no envelope and list without `event`.
+   * phones that listed it and can open an envelope suite this server seals, so a caller that
+   * offers an alert (the notify tool) never offers one only an older app could get. Live
+   * Activity pushes carry no envelope and list without `event`.
    */
   registrations(event?: PushEvent): PushRegistration[] {
     if (!this.relays()) return [];
     const registrations = this.storage.getPushRegistrations();
     return event
       ? registrations.filter(
-          (entry) => entry.events.includes(event) && entry.suites.includes(PUSH_SEAL_SUITE),
+          (entry) => entry.events.includes(event) && pushSealSuitesFor(entry).length > 0,
         )
       : registrations;
   }
 
   /**
+   * The suite to seal for `registration` now: the first it can open, skipping X-Wing while this
+   * runtime cannot seal it or a relay refused it lately. Undefined when none is left.
+   */
+  private async sealSuite(registration: PushRegistration): Promise<PushSealSuite | undefined> {
+    for (const suite of pushSealSuitesFor(registration)) {
+      if (suite !== "xwing-aes-256-gcm") return suite;
+      if (this.now() >= this.xwingRelayRetryAt && (await this.xwingSealable())) return suite;
+    }
+    return undefined;
+  }
+
+  private xwingSealable(): Promise<boolean> {
+    this.xwingRuntime ??= xwingSealUnavailable().then((reason) => {
+      if (reason === undefined) return true;
+      log.warn("push.xwing_unavailable", { error: reason, sealing: "aes-256-gcm" });
+      return false;
+    });
+    return this.xwingRuntime;
+  }
+
+  /**
+   * Seals `plaintext` to `registration` in `suite` and hands the envelope to `deliver`. When a
+   * relay refuses an X-Wing envelope's shape it predates suite 0x03: the same push goes once
+   * more as 0x02, if the phone opens that, and pushes seal 0x02 for `XWING_RELAY_RETRY_MS`. A
+   * refused push costs nothing at the relay, and this push's budget was taken once.
+   */
+  private async sealAndDeliver<Result extends RelaySendResult | LiveActivitySendResult>(
+    registration: PushRegistration,
+    suite: PushSealSuite,
+    plaintext: PushPlaintext,
+    deliver: (envelope: SealedPushEnvelope) => Promise<Result>,
+  ): Promise<{ result: Result; suite: PushSealSuite }> {
+    const seal = (sealing: PushSealSuite): Promise<SealedPushEnvelope> => {
+      const key =
+        sealing === "xwing-aes-256-gcm" ? registration.pqPublicKey : registration.publicKey;
+      if (key === undefined) throw new Error(`registration has no ${sealing} key`);
+      return sealPushEnvelope({
+        suite: sealing,
+        recipientPublicKey: Buffer.from(key, "base64url"),
+        plaintext,
+        signingKey: this.options.signingKey,
+      });
+    };
+    const result = await deliver(await seal(suite));
+    if (suite !== "xwing-aes-256-gcm" || !refusedEnvelopeShape(result)) return { result, suite };
+
+    this.xwingRelayRetryAt = this.now() + XWING_RELAY_RETRY_MS;
+    log.warn("push.xwing_refused_by_relay", {
+      httpStatus: result.httpStatus,
+      error: result.error,
+      retryAfterMinutes: XWING_RELAY_RETRY_MS / 60_000,
+    });
+    if (!pushSealSuitesFor(registration).includes("aes-256-gcm")) return { result, suite };
+    return { result: await deliver(await seal("aes-256-gcm")), suite: "aes-256-gcm" };
+  }
+
+  /**
    * Seal and send to one device within its budget. Prunes the registration when the primary
    * relay answers `410`. Never throws. Null, sending nothing, for a phone that did not list
-   * the event (it could show only the fixed fallback) or cannot open this server's envelope
-   * suite (an app that predates the suite; it registers again to get alerts), so the relay
+   * the event (it could show only the fixed fallback) or can open no envelope suite this server
+   * seals now (an app that predates the suite; it registers again to get alerts), so the relay
    * never carries a push that phone would show as the fallback.
    */
   async send(
@@ -358,11 +446,12 @@ export class PushSender {
     if (
       !relays ||
       !registration.events.includes(notification.event) ||
-      !registration.suites.includes(PUSH_SEAL_SUITE) ||
       !this.isCurrent(registration)
     ) {
       return null;
     }
+    const suite = await this.sealSuite(registration);
+    if (!suite) return null;
     const startedAt = this.now();
     const waitsOnUser =
       notification.event === "blocked" || notification.event === "pairing_approval";
@@ -377,20 +466,17 @@ export class PushSender {
     }
 
     let result: RelaySendResult | { status: "failed" };
+    let sealed: PushSealSuite | undefined;
     try {
-      const envelope = sealPushEnvelope({
-        recipientPublicKey: Buffer.from(registration.publicKey, "base64url"),
-        plaintext: pushPlaintext(notification, this.now()),
-        signingKey: this.options.signingKey,
-      });
-      result = await new RelayClient(relays, { fetch: this.options.fetch }).push(
-        registration.sendToken,
-        {
-          envelope,
-          collapseId: pushCollapseId(registration.sendToken, pushCollapseKey(notification)),
-          ttl: PUSH_TTL_SECONDS,
-        },
-      );
+      const client = new RelayClient(relays, { fetch: this.options.fetch });
+      const collapseId = pushCollapseId(registration.sendToken, pushCollapseKey(notification));
+      ({ result, suite: sealed } = await this.sealAndDeliver(
+        registration,
+        suite,
+        pushPlaintext(notification, this.now()),
+        (envelope) =>
+          client.push(registration.sendToken, { envelope, collapseId, ttl: PUSH_TTL_SECONDS }),
+      ));
     } catch (err: unknown) {
       log.warn("push.seal_or_send_failed", { error: safeErrorMessage(err) });
       result = { status: "failed" };
@@ -399,7 +485,7 @@ export class PushSender {
     if (result.status === "rejected" && result.retryAfterSeconds !== undefined) {
       this.budget.pauseAlerts(registration.deviceId, this.now() + result.retryAfterSeconds * 1000);
     }
-    this.settle(registration, result, startedAt, notification.event);
+    this.settle(registration, result, startedAt, notification.event, sealed);
     return result;
   }
 
@@ -407,8 +493,9 @@ export class PushSender {
    * Send one Live Activity push to a device that accepts them, within its budget. Prunes
    * the registration on a primary `410`, like `send`. Never throws.
    *
-   * The top line goes sealed to the phone's push key, and only to a phone that can open it (it
-   * listed `blocked` and this server's suite); any other phone's card shows the counts alone.
+   * The top line goes sealed to the phone's push key like an alert, in the same suite, and only
+   * to a phone that can open it (it listed `blocked` and a suite this server seals); any other
+   * phone's card shows the counts alone.
    */
   async sendLiveActivity(
     registration: PushRegistration,
@@ -425,23 +512,24 @@ export class PushSender {
     }
     const { top, ...rest } = card;
     const push: LiveActivityPush = rest;
+    const suite =
+      top && registration.events.includes(top.event)
+        ? await this.sealSuite(registration)
+        : undefined;
     let result: LiveActivitySendResult | { status: "failed" };
+    let sealed: PushSealSuite | undefined;
     try {
-      if (
-        top &&
-        registration.events.includes(top.event) &&
-        registration.suites.includes(PUSH_SEAL_SUITE)
-      ) {
-        push.top = sealPushEnvelope({
-          recipientPublicKey: Buffer.from(registration.publicKey, "base64url"),
-          plaintext: pushPlaintext(top, this.now()),
-          signingKey: this.options.signingKey,
-        });
+      const client = new RelayClient(relays, { fetch: this.options.fetch });
+      if (top && suite) {
+        ({ result, suite: sealed } = await this.sealAndDeliver(
+          registration,
+          suite,
+          pushPlaintext(top, this.now()),
+          (envelope) => client.liveActivity(registration.sendToken, { ...push, top: envelope }),
+        ));
+      } else {
+        result = await client.liveActivity(registration.sendToken, push);
       }
-      result = await new RelayClient(relays, { fetch: this.options.fetch }).liveActivity(
-        registration.sendToken,
-        push,
-      );
     } catch (err: unknown) {
       log.warn("push.seal_or_send_failed", { error: safeErrorMessage(err) });
       result = { status: "failed" };
@@ -456,7 +544,7 @@ export class PushSender {
         this.now() + result.retryAfterSeconds * 1000,
       );
     }
-    this.settle(registration, result, startedAt, event);
+    this.settle(registration, result, startedAt, event, sealed);
     return result;
   }
 
@@ -472,12 +560,18 @@ export class PushSender {
       );
   }
 
-  /** Prune on a primary `410`, log what was not delivered, and record the result. */
+  /**
+   * Prune on a primary `410`, log what was not delivered, and record the result, with the suite
+   * of the envelope the relay last got when there was one: three things can drop a push to
+   * 0x02 (an app or registration without X-Wing, a runtime without ML-KEM, an older relay), and
+   * the metric is where that shows.
+   */
   private settle(
     registration: PushRegistration,
     result: RelaySendResult | LiveActivitySendResult | { status: "failed" },
     startedAt: number,
     event: PushNotificationKind,
+    suite?: PushSealSuite,
   ): void {
     if (result.status === "gone" && result.prune) {
       this.storage.removePushRegistration(registration.deviceId, registration.sendToken);
@@ -494,7 +588,7 @@ export class PushSender {
     this.options.metrics?.record(
       "server.push",
       { send_ms: this.now() - startedAt },
-      { result: result.status, notification: event },
+      { result: result.status, notification: event, ...(suite ? { suite } : {}) },
     );
   }
 

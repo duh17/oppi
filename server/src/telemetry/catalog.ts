@@ -460,6 +460,12 @@ const TAGS = {
     ],
     description: "Push notification kind.",
   },
+  suite: {
+    kind: "enum",
+    values: ["aes-256-gcm", "xwing-aes-256-gcm"],
+    description:
+      "Envelope suite a push was sealed with: `xwing-aes-256-gcm` is post-quantum (X-Wing), `aes-256-gcm` classical (X25519).",
+  },
   run_kind: {
     kind: "enum",
     values: ["due", "manual"],
@@ -1846,11 +1852,14 @@ const EVENTS = {
     },
   },
   "server.push": {
-    description: "How did a push send resolve, and how long did seal-and-relay take?",
+    description:
+      "How did a push send resolve, in which envelope suite, and how long did seal-and-relay take?",
     group: "server_ops",
     fields: { send_ms: OPT_MS },
     tags: {
       notification: { required: true },
+      // Absent when nothing was sealed: throttled, or a Live Activity push without a top line.
+      suite: {},
       result: {
         required: true,
         values: [

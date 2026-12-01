@@ -682,13 +682,18 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       ...(check.liveActivity ? { liveActivity: true } : {}),
       events: check.events,
       suites: check.suites,
+      ...(check.pq ? { pqKeyId: check.pq.keyId, pqPublicKey: check.pq.publicKey } : {}),
     });
     if (replaced === false) {
       helpers.error(res, 403, "Unknown or revoked device");
       return;
     }
     if (replaced) push.sender.releasePermission(replaced);
-    log.info("identity.push.registered", { device: device.id, suites: check.suites });
+    log.info("identity.push.registered", {
+      device: device.id,
+      suites: check.suites,
+      pqKey: check.pq !== undefined,
+    });
     helpers.json(res, { serverPublicKey: push.serverPublicKey, keyId: check.keyId });
   }
 

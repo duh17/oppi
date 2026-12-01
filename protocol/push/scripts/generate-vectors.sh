@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Regenerate the push test vectors (protocol/push/spec.md §7). Ordinary tests never run this.
 # CryptoKit first: the server generator seals to the CryptoKit-derived recipient key.
-# Needs macOS 14+ (CryptoKit HPKE) and `npm ci` in server/.
+# Needs macOS 26+ (CryptoKit X-Wing), `npm ci` in server/, and a Node with WebCrypto ML-KEM
+# (24.7+) for the server's X-Wing sealing.
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"

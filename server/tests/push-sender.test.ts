@@ -1,23 +1,31 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, subtle } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { PUSH_ENVELOPE_BYTES, type SealedPushEnvelope } from "../src/push/envelope.js";
+import {
+  PUSH_ENVELOPE_LAYOUTS,
+  PUSH_ENVELOPE_SUITE_BYTES,
+  type SealedPushEnvelope,
+} from "../src/push/envelope.js";
 import {
   OPPI_PUSH_RELAY,
   PUSH_DEVICE_BUDGET,
   pushCollapseId,
   PushSender,
+  XWING_RELAY_RETRY_MS,
 } from "../src/push/push-sender.js";
 import { RelayClient } from "../src/push/relay-client.js";
 import { Storage } from "../src/storage.js";
+import type { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
 import { openPushEnvelopeForTest } from "./helpers/push-envelope-open.js";
 
+type TestKey = { privateKey: string; publicKey: string; keyId: string };
 const vectors = JSON.parse(
   readFileSync(new URL("../../protocol/push/vectors/cryptokit-hpke.json", import.meta.url), "utf8"),
-) as { recipient: { privateKey: string; publicKey: string; keyId: string } };
+) as { recipient: TestKey; xwing: { recipient: TestKey } };
 const recipientPrivateKey = Buffer.from(vectors.recipient.privateKey, "base64url");
+const xwingSeed = Buffer.from(vectors.xwing.recipient.privateKey, "base64url");
 
 const PRIMARY = "https://primary.example.test";
 const STANDBY = "https://standby.example.test";
@@ -151,11 +159,13 @@ describe("PushSender", () => {
     expect(JSON.stringify(calls)).not.toContain("Deploy");
     expect(JSON.stringify(calls)).not.toContain("Needs Approval");
 
-    const opened = calls.map((call) =>
-      openPushEnvelopeForTest(call.body.envelope, {
-        recipientPrivateKey,
-        serverPublicKey: signing.publicKey,
-      }),
+    const opened = await Promise.all(
+      calls.map((call) =>
+        openPushEnvelopeForTest(call.body.envelope, {
+          recipientPrivateKey,
+          serverPublicKey: signing.publicKey,
+        }),
+      ),
     );
     expect(opened[0]).toMatchObject({ ...notification, v: 1 });
     expect(opened[0]).not.toHaveProperty("seq");
@@ -205,7 +215,15 @@ describe("PushSender", () => {
     expect(await push.send(unsupported, notification)).toBeNull();
     expect(calls).toHaveLength(0);
 
-    // Naming the suite the server seals with is enough.
+    // X-Wing named without the X-Wing key it seals to.
+    storage.setPushRegistration({ ...registered, suites: ["xwing-aes-256-gcm"] });
+    const [keyless] = push.registrations();
+    if (!keyless) throw new Error("missing registration");
+    expect(push.registrations(notification.event)).toEqual([]);
+    expect(await push.send(keyless, notification)).toBeNull();
+    expect(calls).toHaveLength(0);
+
+    // Naming a suite the server seals with is enough.
     storage.setPushRegistration({ ...registered, suites: ["aes-256-gcm"] });
     const [supported] = push.registrations();
     if (!supported) throw new Error("missing registration");
@@ -318,6 +336,179 @@ describe("PushSender", () => {
     expect(on.relays()).toEqual([PRIMARY]);
     expect(await on.send(registration, notification)).toEqual({ status: "delivered" });
     expect(calls).toHaveLength(1);
+  });
+
+  describe("post-quantum suite", () => {
+    const xwing = {
+      suites: ["chacha20-poly1305", "aes-256-gcm", "xwing-aes-256-gcm"] as const,
+      pqKeyId: vectors.xwing.recipient.keyId,
+      pqPublicKey: vectors.xwing.recipient.publicKey,
+    };
+    let clock: number;
+    let recorded: Array<Record<string, string>>;
+
+    function registerXWing(): void {
+      const [registered] = storage.getPushRegistrations();
+      if (!registered) throw new Error("missing registration");
+      storage.setPushRegistration({ ...registered, ...xwing, suites: [...xwing.suites] });
+    }
+
+    function xwingSender(fetchImpl: typeof fetch): PushSender {
+      storage.mutateConfig(() => ({ push: { mode: "relay", relays: [PRIMARY] } }));
+      recorded = [];
+      const metrics = {
+        record: (_name: string, _fields: unknown, tags: Record<string, string>) => {
+          recorded.push(tags);
+        },
+      } as unknown as ServerTelemetry;
+      return new PushSender(storage, {
+        signingKey: signing.privateKey,
+        fetch: fetchImpl,
+        metrics,
+        now: () => clock,
+      });
+    }
+
+    /** Byte 0 of each envelope the relay got. */
+    const suiteBytes = (calls: RelayCall[]) =>
+      calls.map((call) => Buffer.from(call.body.envelope, "base64url")[0]);
+    const XWING = PUSH_ENVELOPE_SUITE_BYTES["xwing-aes-256-gcm"];
+    const AES = PUSH_ENVELOPE_SUITE_BYTES["aes-256-gcm"];
+
+    /** A relay from before suite 0x03: it refuses the 2,306-character envelope as oversize. */
+    function refusingXWing(fetchImpl: typeof fetch): typeof fetch {
+      return (async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body)) as { envelope?: string; top?: string };
+        const envelope = body.envelope ?? body.top;
+        await fetchImpl(url, init);
+        return envelope !== undefined && envelope.length !== 855
+          ? new Response(JSON.stringify({ error: "envelope_size" }), { status: 413 })
+          : ok();
+      }) as typeof fetch;
+    }
+
+    beforeEach(() => {
+      clock = Date.parse("2026-12-01T12:00:00Z");
+    });
+
+    it("seals X-Wing for a phone that registered its key and lists the suite, else AES-256-GCM", async () => {
+      const { fetchImpl, calls } = relayFetch({ [PRIMARY]: ok });
+      const push = xwingSender(fetchImpl);
+      registerXWing();
+      const [registration] = push.registrations(notification.event);
+      if (!registration) throw new Error("missing registration");
+
+      expect(await push.send(registration, notification)).toEqual({ status: "delivered" });
+      expect(suiteBytes(calls)).toEqual([XWING]);
+      expect(calls[0]?.body.envelope).toHaveLength(2306);
+      expect(
+        await openPushEnvelopeForTest(calls[0]!.body.envelope, {
+          recipientPrivateKey: xwingSeed,
+          serverPublicKey: signing.publicKey,
+        }),
+      ).toMatchObject({ ...notification, v: 1 });
+      expect(recorded.at(-1)).toMatchObject({ result: "delivered", suite: "xwing-aes-256-gcm" });
+
+      // The key without the suite's name, or the name without the key: the classical suite.
+      for (const without of [
+        { ...registration, suites: ["aes-256-gcm" as const] },
+        { ...registration, pqKeyId: undefined, pqPublicKey: undefined },
+      ]) {
+        storage.setPushRegistration(without);
+        const [current] = push.registrations(notification.event);
+        expect(await push.send(current!, notification)).toEqual({ status: "delivered" });
+        expect(suiteBytes(calls).at(-1)).toBe(AES);
+        expect(recorded.at(-1)).toMatchObject({ result: "delivered", suite: "aes-256-gcm" });
+      }
+      expect(
+        await openPushEnvelopeForTest(calls.at(-1)!.body.envelope, {
+          recipientPrivateKey,
+          serverPublicKey: signing.publicKey,
+        }),
+      ).toMatchObject({ ...notification, v: 1 });
+    });
+
+    it("sends AES-256-GCM again when a relay refuses X-Wing, and tries X-Wing again 6 hours later", async () => {
+      const { fetchImpl, calls } = relayFetch({ [PRIMARY]: ok });
+      const push = xwingSender(refusingXWing(fetchImpl));
+      registerXWing();
+      const [registration] = push.registrations(notification.event);
+      if (!registration) throw new Error("missing registration");
+
+      // Refused as oversize, then the same push as 0x02, delivered; one alert of the budget.
+      expect(await push.send(registration, notification)).toEqual({ status: "delivered" });
+      expect(suiteBytes(calls)).toEqual([XWING, AES]);
+      const [refused, resent] = await Promise.all([
+        openPushEnvelopeForTest(calls[0]!.body.envelope, {
+          recipientPrivateKey: xwingSeed,
+          serverPublicKey: signing.publicKey,
+        }),
+        openPushEnvelopeForTest(calls[1]!.body.envelope, {
+          recipientPrivateKey,
+          serverPublicKey: signing.publicKey,
+        }),
+      ]);
+      expect(resent).toEqual(refused);
+      expect(recorded).toEqual([
+        { result: "delivered", notification: "blocked", suite: "aes-256-gcm" },
+      ]);
+
+      // Within 6 hours: 0x02 at once, for alerts and the card's top line alike.
+      clock += XWING_RELAY_RETRY_MS - 60_000;
+      await push.send(registration, notification);
+      expect(suiteBytes(calls)).toEqual([XWING, AES, AES]);
+      storage.setPushRegistration({ ...registration, liveActivity: true });
+      const [card] = push.registrations();
+      await push.sendLiveActivity(card!, {
+        event: "update",
+        running: 0,
+        needsYou: 1,
+        top: notification,
+      });
+      expect(calls).toHaveLength(4);
+      const cardTop = (call: RelayCall | undefined) =>
+        Buffer.from((call?.body as { top?: string } | undefined)?.top ?? "", "base64url")[0];
+      expect(calls[3]?.url).toBe(`${PRIMARY}/v1/live-activity`);
+      expect(cardTop(calls[3])).toBe(AES);
+
+      // Then X-Wing again: refused again, and the card's line sent again as 0x02.
+      clock += 60_000;
+      const cardResult = await push.sendLiveActivity(card!, {
+        event: "update",
+        running: 0,
+        needsYou: 1,
+        top: notification,
+      });
+      expect(cardResult).toEqual({ status: "delivered" });
+      expect(calls.slice(4).map(cardTop)).toEqual([XWING, AES]);
+      expect(recorded.at(-1)).toMatchObject({ suite: "aes-256-gcm" });
+    });
+
+    it("seals AES-256-GCM on a runtime without ML-KEM, and finds that out once", async () => {
+      const encapsulate = vi
+        .spyOn(subtle, "encapsulateBits")
+        .mockRejectedValue(new Error("Unrecognized algorithm name"));
+      try {
+        const { fetchImpl, calls } = relayFetch({ [PRIMARY]: ok });
+        const push = xwingSender(fetchImpl);
+        registerXWing();
+        const [registration] = push.registrations(notification.event);
+        if (!registration) throw new Error("missing registration");
+
+        for (let sent = 0; sent < 3; sent += 1) {
+          expect(await push.send(registration, notification)).toEqual({ status: "delivered" });
+        }
+        expect(suiteBytes(calls)).toEqual([AES, AES, AES]);
+        expect(encapsulate).toHaveBeenCalledTimes(1);
+        expect(recorded.map((tags) => tags.suite)).toEqual([
+          "aes-256-gcm",
+          "aes-256-gcm",
+          "aes-256-gcm",
+        ]);
+      } finally {
+        encapsulate.mockRestore();
+      }
+    });
   });
 
   describe("send tokens the primary relay retired", () => {
@@ -668,7 +859,7 @@ describe("PushSender", () => {
       expect(JSON.stringify(body)).not.toContain("Ship the draft");
       expect(JSON.stringify(body)).not.toContain("Release notes");
       expect(
-        openPushEnvelopeForTest(sealed as string, {
+        await openPushEnvelopeForTest(sealed as string, {
           recipientPrivateKey,
           serverPublicKey: signing.publicKey,
         }),
@@ -852,9 +1043,10 @@ describe("RelayClient", () => {
     const cancelled: string[] = [];
     const client = (responses: Record<string, () => Response>) =>
       new RelayClient([PRIMARY, STANDBY], { fetch: relayFetch(responses).fetchImpl });
-    const request = {
-      envelope: "x".repeat(Math.ceil((PUSH_ENVELOPE_BYTES * 4) / 3)) as SealedPushEnvelope,
-    };
+    // Shaped like a 0x02 envelope, which is all the client checks.
+    const shaped = Buffer.alloc(PUSH_ENVELOPE_LAYOUTS["aes-256-gcm"].envelopeBytes);
+    shaped[0] = PUSH_ENVELOPE_SUITE_BYTES["aes-256-gcm"];
+    const request = { envelope: shaped.toString("base64url") as SealedPushEnvelope };
     const push = { event: "update" as const, running: 1, needsYou: 0 };
 
     await client({ [PRIMARY]: () => tracked(200, cancelled, "200") }).push("t", request);
@@ -878,6 +1070,14 @@ describe("RelayClient", () => {
 
     await expect(
       client.push("osp1.r.p.s", { envelope: "plaintext title" as SealedPushEnvelope }),
+    ).rejects.toThrow("sealed v1 envelope");
+    // Each suite has its own length: an X-Wing byte on a 641-byte envelope is no envelope.
+    const mislabelled = Buffer.alloc(PUSH_ENVELOPE_LAYOUTS["aes-256-gcm"].envelopeBytes);
+    mislabelled[0] = PUSH_ENVELOPE_SUITE_BYTES["xwing-aes-256-gcm"];
+    await expect(
+      client.push("osp1.r.p.s", {
+        envelope: mislabelled.toString("base64url") as SealedPushEnvelope,
+      }),
     ).rejects.toThrow("sealed v1 envelope");
     expect(calls).toHaveLength(0);
   });

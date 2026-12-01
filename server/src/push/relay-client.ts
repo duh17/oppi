@@ -5,10 +5,21 @@
  * `410` from the primary prunes: a standby may not share the primary's permissions.
  */
 
-import { PUSH_ENVELOPE_BYTES, type SealedPushEnvelope } from "./envelope.js";
+import { PUSH_ENVELOPE_LAYOUTS, pushEnvelopeSuite, type SealedPushEnvelope } from "./envelope.js";
 
-const ENVELOPE_BASE64URL_LENGTH = Math.ceil((PUSH_ENVELOPE_BYTES * 4) / 3);
 const DEFAULT_TIMEOUT_MS = 10_000;
+
+/**
+ * Defense in depth, the relay's own shape check (spec §3.2): base64url of exactly the length
+ * byte 0's suite has. The type already guarantees a sealed envelope.
+ */
+function isEnvelopeShaped(envelope: string): boolean {
+  const bytes = Buffer.from(envelope, "base64url");
+  const suite = pushEnvelopeSuite(bytes[0]);
+  if (!suite) return false;
+  const length = PUSH_ENVELOPE_LAYOUTS[suite].envelopeBytes;
+  return bytes.length === length && envelope.length === Math.ceil((length * 4) / 3);
+}
 
 export type RelaySendResult =
   | { status: "delivered" }
@@ -79,8 +90,7 @@ export class RelayClient {
   }
 
   async push(sendToken: string, request: RelayPushRequest): Promise<RelaySendResult> {
-    // Defense in depth: the type already guarantees a sealed envelope.
-    if (request.envelope.length !== ENVELOPE_BASE64URL_LENGTH) {
+    if (!isEnvelopeShaped(request.envelope)) {
       throw new Error("refusing to send a push that is not a sealed v1 envelope");
     }
     const body = JSON.stringify({
@@ -120,7 +130,7 @@ export class RelayClient {
   async liveActivity(sendToken: string, push: LiveActivityPush): Promise<LiveActivitySendResult> {
     // Field by field, so nothing but the fixed schema can reach the relay. The top line is the
     // one string, and only a sealed envelope can be one.
-    if (push.top !== undefined && push.top.length !== ENVELOPE_BASE64URL_LENGTH) {
+    if (push.top !== undefined && !isEnvelopeShaped(push.top)) {
       throw new Error("refusing to send a card line that is not a sealed v1 envelope");
     }
     const body = JSON.stringify({

@@ -192,6 +192,14 @@ function normalizePushRegistration(value: unknown): PushRegistration | undefined
   // A registration made before the app named its suites keeps an empty list: it is stored, and
   // gets no alert until the phone registers again, because the server cannot seal one it reads.
   const suites = parsePushSuites(value.suites) ?? [];
+  // The X-Wing key and its kid together, or neither: without them the device gets 0x02 pushes.
+  const pq =
+    typeof value.pqKeyId === "string" &&
+    value.pqKeyId.length > 0 &&
+    typeof value.pqPublicKey === "string" &&
+    value.pqPublicKey.length > 0
+      ? { pqKeyId: value.pqKeyId, pqPublicKey: value.pqPublicKey }
+      : {};
   return {
     deviceId: value.deviceId as string,
     keyId: value.keyId as string,
@@ -201,6 +209,7 @@ function normalizePushRegistration(value: unknown): PushRegistration | undefined
     ...(value.liveActivity === true ? { liveActivity: true } : {}),
     events,
     suites,
+    ...pq,
   };
 }
 

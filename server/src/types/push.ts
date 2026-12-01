@@ -7,10 +7,12 @@ export type SessionPushEvent = "blocked" | "error" | "notify" | "live_stream_sta
 export type PushEvent = SessionPushEvent | "pairing_approval" | "device_enrolled";
 
 /**
- * An HPKE AEAD suite a push envelope can carry (spec §2.1). `chacha20-poly1305` is the suite
- * every envelope used before the server moved to `aes-256-gcm`, which Bun's `node:crypto` has.
+ * An HPKE suite a push envelope can carry (spec §2.1). `chacha20-poly1305` is the suite every
+ * envelope used before the server moved to `aes-256-gcm`, which Bun's `node:crypto` has; both
+ * use an X25519 key. `xwing-aes-256-gcm` is the post-quantum hybrid: the X-Wing KEM (ML-KEM-768
+ * with X25519) and AES-256-GCM.
  */
-export type PushSuite = "chacha20-poly1305" | "aes-256-gcm";
+export type PushSuite = "chacha20-poly1305" | "aes-256-gcm" | "xwing-aes-256-gcm";
 
 /** `relay` (default): end-to-end-encrypted pushes through a push relay. `off`: no pushes. */
 export type PushMode = "off" | "relay";
@@ -46,11 +48,21 @@ export interface PushRegistrationRequest {
    */
   events: string[];
   /**
-   * The envelope AEAD suites this app can open. The server seals with one of them and sends no
-   * alert to a device that did not list it; omitted means none. Outside the signature, like
-   * `events`: leaving one out only withholds alerts.
+   * The envelope suites this app can open. The server seals with the one it prefers of them and
+   * sends no alert to a device that listed none it seals; omitted means none. Outside the
+   * signature, like `events`: leaving one out only withholds alerts or downgrades them.
    */
   suites?: string[];
+  /** `kid` of `pqPublicKey`. The three `pq` fields come together or not at all. */
+  pqKeyId?: string;
+  /** Base64url of the raw X-Wing public key (1,216 bytes), for suite `xwing-aes-256-gcm`. */
+  pqPublicKey?: string;
+  /**
+   * Base64url P-256 `r || s` by the device's enrolled key over the post-quantum message
+   * (`pushRegistrationPqMessage`). A second signature, not a line in the first, so an older
+   * server, which rebuilds the first message exactly, still accepts the registration.
+   */
+  pqSignature?: string;
 }
 
 /**
@@ -75,4 +87,8 @@ export interface PushRegistration {
    * again, because the server cannot seal one it could read.
    */
   suites: PushSuite[];
+  /** `kid` of `pqPublicKey`; present exactly when `pqPublicKey` is. */
+  pqKeyId?: string;
+  /** Base64url of the raw X-Wing public key, which suite `xwing-aes-256-gcm` seals to. */
+  pqPublicKey?: string;
 }

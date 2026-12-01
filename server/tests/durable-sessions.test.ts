@@ -724,6 +724,9 @@ describe("durable-native threads", () => {
     const recent = shown.slice(1, 4);
     const hidden = names.slice(1).find((name) => !recent.includes(byName(name).id))!;
     const again = byName(hidden);
+    // Its row's Done follows its run and its auto-stop comes later, as in the test above: a
+    // resume that overtakes the stop finds it still busy, so wait for the stop itself.
+    await until(() => f.storage.getSession(again.id)?.status === "stopped", "the child to stop");
     await f.manager.startSession(again.id, f.workspace);
     await f.manager.sendPrompt(again.id, "AGAIN please");
     // Two working, that one among them: a child that ends late can count as working a moment.

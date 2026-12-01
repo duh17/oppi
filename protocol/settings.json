@@ -141,7 +141,7 @@
       "storage": "push-registration",
       "type": "string[]",
       "default": [],
-      "validation": "Optional on PUT /me/push-registration: an array of strings naming the envelope AEAD suites the app can open; names the server does not know are dropped, and omitted means none, so the server sends that device no alert.",
+      "validation": "Optional on PUT /me/push-registration: an array of strings naming the envelope suites the app can open; names the server does not know are dropped, and omitted means none, so the server sends that device no alert. The server seals xwing-aes-256-gcm when listed with a registered pqPublicKey, else aes-256-gcm.",
       "revisioned": false
     },
     {
