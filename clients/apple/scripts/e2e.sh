@@ -487,6 +487,8 @@ if $NATIVE_MODE; then
             exit 1
         fi
         OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set tls '{"mode":"self-signed"}'
+        # Live streams ingest on a port the system picks, never the Mac's own server's 1935.
+        OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set liveStreams.rtmpPort 0
         # Durable Sessions is off on a new server, so a create that names no engine is classic.
         # The durable lane turns it on; the classic lanes run on the default.
         if [ "$E2E_SESSION_ENGINE" = "durable" ]; then
@@ -530,12 +532,15 @@ EOF
 
     # Start server as background process
     echo "[e2e] Starting native server on port $E2E_PORT ..."
+    # A session's tool call runs this checkout's CLI as `node "$OPPI_E2E_CLI"`: the `oppi` on
+    # its PATH is whatever this Mac has installed, talking to the data dir it was given.
     (
         cd "$REPO_ROOT/server"
         exec env OPPI_DATA_DIR="$DATA_DIR" PI_CODING_AGENT_DIR="$PI_AGENT_DIR" \
             OPPI_LOCAL_SESSIONS_ROOT="$PI_AGENT_DIR/sessions" \
             OPPI_E2E_UI_HARNESS="$OPPI_E2E_UI_HARNESS" \
             OPPI_E2E_FAUX_PROVIDER="$E2E_FAUX_PROVIDER" \
+            OPPI_E2E_CLI="$REPO_ROOT/server/dist/src/cli.js" \
             node dist/src/cli.js serve
     ) > "$DATA_DIR/server.log" 2>&1 &
     SERVER_PID=$!

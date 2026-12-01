@@ -127,6 +127,19 @@ describe("oppi datasource list", () => {
           "      host_cpu  Mean, %",
         ]),
       );
+      // Once under the list, not per source: the embed, a chart's data.url, the render check,
+      // and where the docs are.
+      const lines = stripVTControlCharacters(result.humanOutput).split("\n");
+      const after = lines.slice(lines.findLastIndex((line) => line.startsWith("  datasource:")));
+      for (const hint of [
+        "![](datasource:<path>)",
+        '"url": "datasource:<path>?<param>=<value>"',
+        "oppi render <file>",
+        "docs/extensions/data-sources.md#in-a-document",
+      ]) {
+        expect(lines.filter((line) => line.includes(hint))).toHaveLength(1);
+        expect(after.some((line) => line.includes(hint))).toBe(true);
+      }
     }
     expect(seen).toEqual(["GET /data-sources", "GET /data-sources"]);
   });

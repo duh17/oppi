@@ -285,6 +285,7 @@ actions: {
 | `link` | item | An `oppi://` link, opened as a link in a chat opens. An item opens one of `push`, `url`, `file` or `link`. |
 | `icon` | item | An icon the person chose, in a saved Agent's shape: `{ kind: "emoji", value }`, `{ kind: "symbol", name }`, a Genmoji or an imported image. It leads the row in `symbol`'s place, drawn as the session list draws an Agent's icon. Keep a `symbol` too: an app without icons draws it, and so does one that cannot read the icon. |
 | `collapsed` | section | The section opens folded; its header folds and unfolds it, and the app keeps the person's choice while the page is open. |
+| `markdown` | row kind | A document, drawn as a note draws it. `![label](stream:name)` in it plays the stream live while the row is on screen, so a closed drawer plays nothing. |
 | `tiles` | row kind | Places drawn as the Pinned screen draws pins: `items: { id, link, title?, subtitle? }[]`, each link one a pin could name (a file, a folder, a session, a stream), without `server=`. An older Oppi shows the tiles' titles as text. |
 
 ### Chat views

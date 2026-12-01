@@ -19,6 +19,7 @@ Part of [Oppi server architecture](../architecture-server.md). Programs on the s
 | The 24-byte media header | `live-streams/media-frame.ts`; Apple `LiveStreamFrameHeader` |
 | `GET`/`POST /media/v1/streams`, `DELETE /media/v1/streams/{name}`, `POST …/{name}/pause|resume` | `routes/live-streams.ts` |
 | Who started a stream (`origin`) and its publish (`publisher`); the Live Stream Started push | `LiveStreams` (`claim`, `notePublishes`); `SessionPushNotifier.liveStreamStarted` |
+| A Session's streams, kept a minute past a publish's end (`oppiHost().sessionStreams()`); the Live chat view | `live-streams/session-streams.ts`; `server/plugins/live-streams` |
 | `oppi stream add|list|read|pause|resume|remove` | `cli/commands/stream.ts`; `localApiStream` in `cli/local-api-client.ts` |
 | Stream pins (`PinRoute` `stream`) | `storage/pins-store.ts`, `routes/pins.ts` |
 

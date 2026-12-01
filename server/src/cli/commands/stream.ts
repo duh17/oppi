@@ -161,13 +161,18 @@ export async function cmdStream(
           body: { name, ...(callerSessionId ? { callerSessionId } : {}) },
         });
         const commands = producerCommands(result.stream.url);
-        output({ ...result, commands }, () => {
+        // Where the app shows it: a link, a reply's or note's embed, and under a running call.
+        const watch = {
+          link: `oppi://stream/${name}`,
+          embed: `![${name}](stream:${name})`,
+          show: `oppi stream show ${name}`,
+        };
+        output({ ...result, commands, watch }, () => {
           writeHumanLine(c.green(`  ✓ Stream ${name} added`));
           writeHumanLine(`  Push URL: ${result.stream.url}`);
           writeHumanLine(ingestLine(result.ingest));
-          writeHumanLine(
-            `  Watch in the app: oppi://stream/${name} · in Markdown: ![${name}](stream:${name})`,
-          );
+          writeHumanLine(`  Watch in the app: ${watch.link} · in Markdown: ${watch.embed}`);
+          writeHumanLine(`  Show it under this tool call: ${watch.show}`);
           writeHumanLine("");
           writeHumanLine("  Simulator (idb, no screen recording grant):");
           writeHumanLine(`    ${commands.simulator}`);

@@ -18,6 +18,7 @@ import type { McpService } from "./mcp-service.js";
 import type { ServerResourceService } from "./server-resource-service.js";
 import type { OppiServerMetricsHost } from "./server-metrics-history.js";
 import type { OppiUsageHost } from "./server-stats.js";
+import type { OppiSessionStreams } from "./live-streams/session-streams.js";
 import type { TraceEvent } from "./trace.js";
 import type { Session } from "./types.js";
 import type { IconChoice } from "./types/icon.js";
@@ -27,6 +28,7 @@ export type { InternalTarget, SchemeReader, SchemeView, SchemeViewer } from "./i
 export type { NotifyInput, NotifyOutcome } from "../plugins/notify/contract.js";
 export type { OppiServerMetricsHost, ServerResourceRecord } from "./server-metrics-history.js";
 export type { OppiUsageHost } from "./server-stats.js";
+export type { OppiSessionStreams, SessionStream } from "./live-streams/session-streams.js";
 
 /**
  * The host API a plugin reaches through `oppi/v1` (`oppi-v1.ts` re-exports this module) for what
@@ -207,6 +209,11 @@ export interface OppiDurableHost {
    * sessions a filter keeps. Undefined while the server has none.
    */
   usage(): OppiUsageHost | undefined;
+  /**
+   * The live streams each Session publishes (its `oppi stream add` or `show`, or a plugin in it),
+   * for a built-in's chat view, and word when that changes. Undefined while the server has none.
+   */
+  sessionStreams(): OppiSessionStreams | undefined;
 }
 
 /** `oppiHost().dictionary()`: the Dictation Dictionary, as the HTTP routes use it. */

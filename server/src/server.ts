@@ -168,6 +168,7 @@ import {
   LiveStreams,
   matchLiveStreamPath,
 } from "./live-streams/live-streams.js";
+import { serveSessionStreamsToPlugins, SessionStreams } from "./live-streams/session-streams.js";
 import { ProviderQuotaService } from "./provider-quota/service.js";
 import {
   garbageCollectUploadStore,
@@ -471,6 +472,8 @@ export class Server {
   private dictationStreamMux!: DictationStreamMux;
   private screensStreamMux!: ScreensStreamMux;
   private readonly liveStreams: LiveStreams;
+  /** Which streams each Session publishes: the Live chat view (`plugins/live-streams`). */
+  private readonly sessionStreams: SessionStreams;
   /** Asks a connected app to draw a document for `oppi render`. */
   private readonly renderPreview: RenderPreviewBroker;
   private mirrorRuntime!: PiTuiMirrorRuntime;
@@ -731,8 +734,12 @@ export class Server {
       dataDir,
       enabled: () => featureOn(this.storage.getConfig(), "liveStreams"),
       rtmpPort: () => this.storage.getConfig().liveStreams?.rtmpPort ?? DEFAULT_RTMP_PORT,
-      // A pinned stream's row says whether it is live: apps read the list again.
-      changed: () => this.appEventStreamMux.emitLiveStreamsChanged(),
+      // A pinned stream's row says whether it is live: apps read the list again. A chat's Live
+      // view follows its Session's publishes.
+      changed: () => {
+        this.appEventStreamMux.emitLiveStreamsChanged();
+        this.sessionStreams.changed();
+      },
       metrics: this.opsMetrics,
       describeSession: (sessionId) => {
         const session = this.storage.getSession(sessionId);
@@ -751,6 +758,8 @@ export class Server {
         this.sessionPushNotifier.liveStreamStarted(origin.sessionId, stream),
     });
     this.sessions.liveStreams = this.liveStreams;
+    this.sessionStreams = new SessionStreams(() => this.liveStreams.list(false).streams);
+    serveSessionStreamsToPlugins(this.sessionStreams);
 
     // Server resource utilization sampler
     this.serverMetricsEnabled = storage.getConfig().serverMetrics?.enabled === true;
@@ -1337,6 +1346,7 @@ export class Server {
     await this.serverUpdate.stop();
     // Before the telemetry flush: stopping ends each live publish, which records its event.
     await this.liveStreams.stop();
+    this.sessionStreams.close();
     this.opsMetrics.stop();
     this.resourceSampler.stop();
     this.stopBonjourAdvertisement();

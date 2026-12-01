@@ -959,6 +959,16 @@ function redrawView(id: string, chatView: boolean, where: ViewWhere | undefined)
 }
 
 /**
+ * Chat `sessionId` bound its durable conversation (its first start, or the branch it follows): its
+ * pages draw again, and one opened before the chat had a conversation starts following its view.
+ */
+export function viewSessionBound(sessionId: string): void {
+  const where: ViewWhere = { target: { scope: "session", sessionId } };
+  for (const pages of live.values())
+    for (const page of pages) if (page.matches(where)) page.bound();
+}
+
+/**
  * After a plugin reload: each watched page follows its view's new code (its `watch` started again,
  * the page drawn again), and a page whose view is gone says so.
  */
@@ -1110,6 +1120,18 @@ class LivePage {
     const pages = live.get(this.id);
     pages?.delete(this);
     if (pages?.size === 0) live.delete(this.id);
+  }
+
+  /**
+   * Its chat bound a conversation: it draws again, and if it opened before the chat had one, so had
+   * nowhere to watch, it follows its view from now.
+   */
+  bound(): void {
+    if (this.isOpen && !this.stopWatch) {
+      this.at = this.resolve();
+      this.startWatch();
+    }
+    void this.draw();
   }
 
   /** After a reload: the view's new `watch`, if it has one now, follows the open page. */

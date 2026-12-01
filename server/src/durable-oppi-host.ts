@@ -26,6 +26,7 @@ import { mcpForPlugins } from "./mcp-service.js";
 import { serverMetricsForPlugins } from "./server-metrics-history.js";
 import { dictionaryForPlugins, skillsForPlugins } from "./server-resource-service.js";
 import { usageForPlugins } from "./server-stats.js";
+import { sessionStreamsForPlugins } from "./live-streams/session-streams.js";
 
 /**
  * The Session bound to a store's conversation: which Session a conversation's host bash reports,
@@ -150,6 +151,7 @@ const durableHost: OppiDurableHost = {
   dictionary: dictionaryForPlugins,
   serverMetrics: serverMetricsForPlugins,
   usage: usageForPlugins,
+  sessionStreams: sessionStreamsForPlugins,
   sessions: (env) => {
     const caller = conversationOfEnv(env);
     return caller?.host.runtime.boundThreads?.forCaller(caller.host, caller.conversationId);

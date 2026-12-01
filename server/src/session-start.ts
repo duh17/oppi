@@ -26,6 +26,7 @@ import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
 import { NOTIFY_EXTENSION } from "../plugins/notify/contract.js";
 import { applyLifecycle, isStopping } from "./session-lifecycle-state.js";
+import { viewSessionBound } from "./plugin-views.js";
 import type { SessionMessageQueueStore } from "./session-queue.js";
 import { workspaceMountRoot } from "./session-work-root.js";
 import type { Storage } from "./storage.js";
@@ -328,7 +329,11 @@ export class SessionStartCoordinator {
         : {}),
       dataDir: this.deps.storage.getDataDir(),
       listWorkspaces: () => this.deps.storage.listWorkspaces(),
-      persistBinding: () => this.deps.persistSessionNow(key, session),
+      persistBinding: () => {
+        this.deps.persistSessionNow(key, session);
+        // A chat view opened before the chat had its conversation draws and follows it now.
+        viewSessionBound(session.id);
+      },
       onEvent: (event) => this.deps.onPiEvent(key, event),
       onRunState: (state) => this.deps.onRunState(key, state),
       onUIBridgeReady: (bridge) => this.deps.onUIBridgeReady?.(key, bridge),

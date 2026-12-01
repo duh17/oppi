@@ -9,6 +9,7 @@
       "./working-words",
       "./background-jobs",
       "./subagents",
+      "./live-streams",
       "./project-context",
       "./sql-explorer",
       "./notify",

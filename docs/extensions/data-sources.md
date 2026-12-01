@@ -17,7 +17,7 @@ The server checks the path's parameters against what the data source declares be
 
 ## Find what a server offers
 
-`oppi datasource list` prints each enabled data source: the path to write, its description, each parameter with its values and default, and its columns, which are the names a chart's fields use. `--json` gives the same list with the parameters as JSON Schema.
+`oppi datasource list` prints each enabled data source: the path to write, its description, each parameter with its values and default, and its columns, which are the names a chart's fields use. `--json` gives the same list with the parameters as JSON Schema. Below the list it says how an agent uses one: `![](datasource:<path>)` in a reply or note embeds a table, or a map for `.geojson`; a vega-lite chart reads it as `"data": {"url": "datasource:<path>?<param>=<value>"}`; and `oppi render <file>` checks how the app draws the page before it is sent ([In a document](#in-a-document)).
 
 ```
 $ oppi datasource list

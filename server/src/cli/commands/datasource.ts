@@ -14,6 +14,14 @@ import { apiStatus } from "../resources.js";
 
 const USAGE = "Usage: oppi datasource list [--json]";
 
+/** How an agent puts one in a reply or a note, once under the list. */
+const USE_IN_A_DOCUMENT = [
+  "In a reply or note: ![](datasource:<path>) embeds a table, or a map for .geojson.",
+  'A vega-lite chart reads one as data: {"data": {"url": "datasource:<path>?<param>=<value>"}}; its columns are the fields.',
+  "Check how the app draws the page with oppi render <file> before you send it.",
+  "Docs: docs/extensions/data-sources.md#in-a-document",
+];
+
 /**
  * `oppi datasource list`: the enabled data sources a document can read, from `GET /data-sources`
  * (the list the app's server answers), each as the path to write, its parameters and columns.
@@ -43,11 +51,7 @@ export async function cmdDataSource(
         for (const line of rest) writeHumanLine(`  ${line}`);
       }
       writeHumanLine("");
-      writeHumanLine(
-        c.dim(
-          "  Write a path as a chart's data.url or an embed, with params as its query: datasource:<name>.csv?<param>=<value>. Its columns are the chart's fields.",
-        ),
-      );
+      for (const line of USE_IN_A_DOCUMENT) writeHumanLine(c.dim(`  ${line}`));
     });
   } catch (error) {
     const message = error instanceof Error ? error.message : "Data source request failed";

@@ -21,7 +21,7 @@ Pi owns the coding-agent manual: slash commands, skills, compaction, and the TUI
 - [Sandbox workspaces](sandbox.md): run a session's tools in a VM
 - [Panes and keyboard](panes.md): files, Git, web pages, and terminals beside a chat on iPad
 - [Viewers and the editor](viewers.md): files, tables, math, diagrams, maps, books, and editing
-- [Live streams](live-streams.md): watch the Simulator, a browser, or the screen from the server's Mac
+- [Live streams](live-streams.md): watch the Simulator, a browser, the screen, or an app's own frames (Blender's viewport) from the server's Mac
 - [Terminal](terminal.md): a shell on a saved host, with Herdr and Rex
 - [Oppi Mirror](oppi-mirror.md): show a terminal Pi session in Oppi
 - [Running the server](server-admin.md): config, voice backends, reverse proxy, updates, uninstall

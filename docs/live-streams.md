@@ -1,6 +1,6 @@
 # Live streams
 
-Watch live video, with its sound, from the server's Mac in Oppi: the iOS Simulator, a headless browser, the desktop through a screen recorder, or anything else that publishes RTMP. Live streams are view only. Programs on the Mac can [read a stream](#read-a-stream) too, to record it or take a frame.
+Watch live video, with its sound, from the server's Mac in Oppi: the iOS Simulator, a headless browser, the desktop through a screen recorder, an app that draws its own frames such as Blender, or anything else that publishes RTMP. Live streams are view only. Programs on the Mac can [read a stream](#read-a-stream) too, to record it or take a frame.
 
 ## Turn it on
 
@@ -19,6 +19,17 @@ Watch live video, with its sound, from the server's Mac in Oppi: the iOS Simulat
 | `oppi stream hide <name>` | Takes the stream off the calling session's rows before the call ends |
 
 Add `--json` for an agent. Sessions can run these commands.
+
+## From an agent
+
+In a durable session, an agent shows you its work live in four steps:
+
+1. `oppi stream add demo` prints the stream's push URL.
+2. Start the producer in the background, so the tool call returns: `ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>' >/dev/null 2>&1 &`
+3. `oppi stream show demo` from a tool call: the chat shows the stream live under that call's row while the turn runs.
+4. Put `![demo](stream:demo)` in the final reply or a note, so it stays in place after the turn.
+
+While the stream is live, the chat's **Live** pill above the composer plays it too ([Watch](#watch)).
 
 ## Who started a stream
 
@@ -50,6 +61,7 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 | iOS Simulator | `idb video-stream --udid <udid> --format mjpeg --fps 30 \| ffmpeg -fflags nobuffer -flags low_delay -probesize 32 -analyzeduration 0 -use_wallclock_as_timestamps 1 -f mjpeg -i - -fps_mode passthrough -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'`. Needs [idb](https://fbidb.io); no Screen Recording permission. The Simulator need not be on screen. idb's own `--format h264` works with `-c copy`, but arrives about 100 ms later and with a keyframe only every few seconds. |
 | Test pattern with a tone | `ffmpeg -re -f lavfi -i testsrc2=size=1280x720:rate=30 -f lavfi -i sine=frequency=440 -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -c:a aac -f flv '<push URL>'` |
 | A file or a URL, with its sound | `ffmpeg -re -i <input> -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -c:a aac -f flv '<push URL>'`. Add `-an` for the picture alone. |
+| An app that draws its own frames (Blender, a game engine, a canvas, matplotlib or p5, headless browser screenshots) | The app writes each frame to ffmpeg's stdin as it draws it: raw pixels to `ffmpeg -f rawvideo -pix_fmt rgba -s 1280x720 -use_wallclock_as_timestamps 1 -i - -fps_mode passthrough -c:v libx264 -preset ultrafast -tune zerolatency -g 30 -bf 0 -pix_fmt yuv420p -f flv '<push URL>'`, or PNG and JPEG images with `-f image2pipe` in place of `-f rawvideo -pix_fmt rgba -s 1280x720`. Better than capturing the screen: it needs no Screen Recording permission, the stream holds the app's picture and nothing else on the screen, and it goes on while the window is behind others. See [Stream an app's own frames](#stream-an-apps-own-frames). |
 | The screen | A recorder that publishes RTMP, such as OBS (Settings → Stream → Custom: the server `rtmp://127.0.0.1:1935/live` and the part after `live/` as the key) or rec-rs. The recorder asks macOS for Screen Recording itself. OBS sends its desktop audio and microphone as AAC unless you mute them in its mixer. |
 | A plugin's tool | The tool publishes through the server, adding its stream, and never sees the key ([Stream a tool's work live](extensions/plugins.md#stream-a-tools-work-live)). A stream a plugin adds is not saved: it goes about 10 minutes after it was last live or watched, and with a server restart. The example [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) plugin streams the browser an agent drives with its own tools, under the tool row at work. |
 
@@ -59,6 +71,25 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 - One program publishes to a stream at a time. A push with a key that names no stream is refused.
 - A push to a paused stream is refused with `NetStream.Publish.Denied`: ffmpeg prints `Stream <name> is paused` and exits, and a producer that tries again (a shell loop, a recorder's reconnect) is refused each time. The server logs these refusals at most once a minute per stream, without the key.
 
+## Stream an app's own frames
+
+An app that renders its own picture can publish it without the screen: it reads each frame back as pixels and writes them to ffmpeg's stdin, with the command in [Publish](#publish).
+
+- `-use_wallclock_as_timestamps 1` stamps each frame with the time it arrived, so frames that come unevenly play at their real pace.
+- Width and height must be even, for `yuv420p`.
+- A GPU readback (OpenGL, Blender) starts at the bottom row: add `-vf vflip`.
+- Leave the sound out. A stream with sound, even silence from `anullsrc`, holds each picture back to keep it in step ([Watch](#watch)), and ffmpeg keeps running on an endless `anullsrc` after the app closes its stdin.
+- Write from a thread of its own and keep only the newest frame. A full pipe blocks the writer, and a blocked draw loop freezes the app.
+- Stop by closing ffmpeg's stdin: the publish ends and viewers show **Paused**. When the stream is stopped or removed, ffmpeg exits, so check it before each frame.
+
+### Blender's 3D viewport
+
+The example [`live-blender`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-blender) plugin ([Examples](extensions/plugins.md#examples)) streams the viewport under each Blender MCP tool row while the call runs. Its [`viewport.py`](https://github.com/duh17/oppi/blob/main/pi-extensions/live-blender/viewport.py) is the reference for capturing Blender by hand:
+
+- A `PRE_VIEW` draw handler on `SpaceView3D` reads the region's colour buffer (`gpu.state.active_framebuffer_get().read_color(...)`), which holds the frame Blender already rendered for the view: a few milliseconds a frame, about 15 frames a second even in Material Preview. A timer calls `area.tag_redraw()` so frames keep coming while nothing changes.
+- That frame is scene-linear, before Blender's overlays and view transform: encode it for display in ffmpeg (`lutrgb` with the sRGB curve, as the plugin's `live-view.ts` does), and expect no grid, gizmos or outlines. Its size is the region's: start again when the view changes size.
+- Rendering the view again with `GPUOffScreen.draw_view3d` keeps the overlays and view transform, but costs a second render each frame: in EEVEE about 0.3 s, which stalls Blender's own window.
+
 ## Watch
 
 - `oppi://stream/sim` opens the stream: full screen on iPhone, in a pane on iPad. Pinch to zoom, and double-tap for 2×. The picture keeps the stream's own shape.
@@ -66,6 +97,7 @@ The server takes streams on `127.0.0.1` only, on port 1935, while Live Streams i
 - `![Simulator|300x600](stream:sim)` sets the size, as it does for an image. Without one, the view takes the stream's shape, at most 1¼ times as tall as it is wide.
 - The stream is the one on the server the reply or note came from.
 - A tool that streams its work names the stream on its row, and an agent can put a stream under the call it runs with `oppi stream show <name>`. While the turn runs, the chat shows the stream live under the newest row that names it, with **Open**; when the turn ends, the view goes.
+- A durable chat's **Live** pill, above the composer, stays while a stream its session publishes is live: one it added or showed (`oppi stream add`, `oppi stream show`), or a plugin's from it ([Who started a stream](#who-started-a-stream)). It reads the stream's name and **live** beside a red dot, or how many streams. For a minute after the publish ends it says **paused**, so a producer that starts again keeps it. Open it to play the stream in the drawer; the drawer's button opens it full screen on iPhone, or beside the chat on iPad. The stream plays only while its drawer or page is open. `oppi extensions disable live-streams` turns the pill off.
 - **Stop Stream**, in the viewer's **…** menu, asks first, then stops the stream on the server: the program publishing to it is disconnected and refused until someone resumes it. Every viewer of it shows **Stopped**, and the viewer offers **Resume**. A stop or resume from any device, or from `oppi stream pause|resume`, shows on every screen that shows the stream.
 - **Picture in Picture**, the button beside **…** in the viewer and an item in a live view's hold menu, plays the stream in a floating window over other sessions and other apps. Pause in the window disconnects and keeps the last picture; play connects again. The window says **Paused**, **Not live**, **Stopped** or **Can't play this stream** in place of the picture. Its restore button returns to the viewer, or opens it again. Closing the window disconnects. One stream plays in Picture in Picture at a time: starting another replaces it. A Mac without Picture in Picture offers neither.
 - A stream with sound plays it in step with the picture: the viewer and Picture in Picture with sound on, a live view in a reply, a note or a tool row muted. The speaker shows while the publish has sound: in the viewer's bar, and in a live view's corner. Its sound and picture wait just long enough for the latest frames to arrive in time, so an uneven moment on the network does not break up the sound: about a quarter of a second behind ffmpeg on the same Mac, more over a slower network, and less again once it settles. A stream without sound shows each picture as it arrives.

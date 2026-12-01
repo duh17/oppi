@@ -49,13 +49,14 @@ const PROMPT_SECTIONS = ["oppi_append", "project_context", "skills"];
  * `server-usage` are the switches of the Server Metrics and Usage sources
  * (`plugins/metrics-screen`, `plugins/usage-screen`): a source must have an extension to be
  * turned off by, an enabled built-in joins every session of a runtime it lists, and these offer
- * a session no tool and no prompt text.
+ * a session no tool and no prompt text. So does `live-streams`, the Live chat view's switch.
  */
 const PLAIN_PI = [
   "coding-tools",
   "fit-images",
   "oppi.file-tools",
   "working-words",
+  "live-streams",
   "project-context",
   "server-telemetry",
   "server-usage",

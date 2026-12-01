@@ -1,0 +1,1 @@
+- **Client/Server:** A durable chat shows a **Live** pill above the composer while a stream its session started or showed is live (`● blender live`). Its drawer plays the stream, with full screen on iPhone and the side pane on iPad, and stops playing when closed. See [Live streams](docs/live-streams.md#watch).
