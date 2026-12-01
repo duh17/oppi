@@ -130,6 +130,7 @@
     "minimatch": "11.0.5",
     "source-map-js": "1.2.2",
     "smol-toml": "1.9.1",
+    "cross-spawn": "7.1.2",
     "@earendil-works/gondolin": {
       "undici": "6.29.1"
     },
