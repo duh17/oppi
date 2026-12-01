@@ -38,6 +38,13 @@ Oppi ships five example plugins, off until you turn one on with `oppi extensions
 | [`example-shelf`](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf) | A [chat view](#chat-views) of tiles that open the chat's files and subagents, drawn again by a hook |
 | [`example-datasource`](https://github.com/duh17/oppi/tree/main/server/plugins/example-datasource) | Three [data sources](data-sources.md) a document charts, maps or plays: rows, a map and a track |
 
+Two more, in [`pi-extensions/`](https://github.com/duh17/oppi/tree/main/pi-extensions), stream work the agent's own tools do, under the tool rows at work ([Show work you watch](#show-work-you-watch)); link one into `~/.pi/agent/plugins/`:
+
+| Plugin | Shows |
+|---|---|
+| [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) | The browser the agent drives with the Chrome DevTools MCP or agent-browser |
+| [`live-blender`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-blender) | Blender's 3D viewport while the agent drives it through the Blender MCP; Blender draws the frames, so no Screen Recording permission |
+
 To start from one, copy its folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, and any document `kind`. A copy that keeps a built-in's names fails to load.
 
 ## A tool

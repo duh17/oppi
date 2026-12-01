@@ -1,0 +1,33 @@
+{
+  "name": "live-blender",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Example Oppi plugin: watch live, in the chat, the Blender viewport an agent drives through the Blender MCP.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "oppi",
+    "oppi-plugin",
+    "blender",
+    "live-stream"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/duh17/oppi.git",
+    "directory": "pi-extensions/live-blender"
+  },
+  "files": [
+    "server.ts",
+    "blender.ts",
+    "config.ts",
+    "controller.ts",
+    "frames.ts",
+    "live-view.ts",
+    "viewport.py",
+    "README.md"
+  ],
+  "scripts": {
+    "typecheck": "node ../../server/node_modules/@typescript/native/bin/tsc -p tsconfig.json",
+    "test": "node ../../server/node_modules/vitest/vitest.mjs run --config vitest.config.ts"
+  }
+}
