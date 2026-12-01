@@ -359,8 +359,7 @@ enum ListSlot<Section: Hashable & Sendable, Item: Hashable & Sendable>: Hashable
 /// - `copyText(of:)`: the text a long press on an info row copies.
 /// - `trailingSwipeActions(for:)`, `decorate(header:section:)`,
 ///   `decorate(footer:section:)`: swipe actions, and an icon or tone on a
-///   section heading; `decorate(stateRow:section:)`: the state row's
-///   background, for a page that draws its sections on its own surface.
+///   section heading.
 /// - `loadConnection()`: the connection the page loads through. Its load takes
 ///   the client with `requireAPIClient()`, which throws `noConnectionFailure()`
 ///   when the connection has none: a route rebuild says it is reconnecting, a
@@ -853,9 +852,6 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// Adjusts a section's footer after the base filled its text: a tone.
     func decorate(footer content: inout UIListContentConfiguration, section: Section) {}
 
-    /// Adjusts a section's state row after the base filled it: its background.
-    func decorate(stateRow cell: UICollectionViewListCell, section: Section) {}
-
     // MARK: - Row helpers
 
     /// A plain list row's content: the title in the theme's title color, and
@@ -1147,7 +1143,6 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     private lazy var stateCell = UICollectionView.CellRegistration<SettingsStateRowCell, ListSlot<Section, Item>> { [weak self] cell, _, slot in
         guard let self, case .state(let section) = slot, let row = models[section]?.state else { return }
         cell.configure(SettingsStateRowCell.State(row.state), identifier: row.identifier)
-        decorate(stateRow: cell, section: section)
     }
 
     private func installDataSource() {

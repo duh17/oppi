@@ -162,7 +162,7 @@ const deploy = defineTool({
 
 ## Views
 
-A view is a page the app draws with its own list rows: a title and sections of rows, computed by plain functions. The app draws every view alike, as a dense table in the theme's code colours: each section is one sheet, and counts, percentages and statuses are monospaced. MCP Servers, Skills, the Dictation Dictionary, Usage and Server Metrics are views. Your own plugins add views as Oppi's built-ins do ([Your own page](#your-own-page)).
+A view is a page the app draws with its own list rows: a title and sections of rows, computed by plain functions. The app draws every view alike, in the look of its own Settings: each section is a card under its header, with counts, percentages and buttons in aligned columns. MCP Servers, Skills, the Dictation Dictionary, Usage and Server Metrics are views. Your own plugins add views as Oppi's built-ins do ([Your own page](#your-own-page)).
 
 ```ts
 import { definePlugin, defineView, sidebar, ViewError } from "oppi/v1";

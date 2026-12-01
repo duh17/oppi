@@ -1,24 +1,22 @@
 import UIKit
 
-/// How every plugin page draws its rows: a dense table in the theme's code colours, the same for
-/// every page and every plugin. It reads only a row's kind and fields and the theme palette.
+/// How every plugin page draws its rows: a dense table in the look of the app's Settings pages, the
+/// same for every page and every plugin. It reads only a row's kind and fields and SettingsStyle.
 ///
-/// - Each section is one flat sheet of the code-block surface (`bgDark`, edged in
-///   `mdCodeBlockBorder`, `cornerRadius`) that holds its header, rows and footer
-///   (`PluginScreenSheetView`). Sections of only notes, tiles and documents stand on the page.
-/// - Hairlines run the sheet's full width between items; an item's open detail keeps its lines at
+/// - Each section is an inset-grouped card in Settings' card colour (`SettingsStyle.cardBackground`),
+///   with the list's own corners and separator colour, under the system header and over the
+///   system footer, as a Settings page draws them. Sections of only notes, tiles and documents
+///   stand on the page.
+/// - Hairlines run the card's full width between items; an item's open detail keeps its lines at
 ///   the item's title, so the detail reads as the item's.
-/// - Metadata is monospaced: headers, the status line, counts and percentages, in the syntax
-///   colours. Titles and descriptions keep the proportional face, so long text stays readable.
+/// - Metadata (the status line, counts and percentages) is in the theme's secondary text colour, in
+///   the proportional face; counts and times use monospaced digits so their column does not shift.
+///   Bars fill in the accent; a row's tone (success, danger…) colours its status and bar.
 /// - An item: its title with its count right-aligned on the same line, its subtitle under it, then
 ///   one line of status, bar and percentage, the percentage under the count.
-/// - Flat: fills and strokes only, no gradient or material. Nothing animates: only the chat
-///   timeline does.
+/// - Flat: fills only, no gradient or material. Nothing animates: only the chat timeline does.
 @MainActor
 enum PluginScreenStyle {
-    /// The sheet's corners, and the action button's.
-    static let cornerRadius: CGFloat = 3
-
     /// An item's symbol column and the space after it: where its title starts.
     static let symbolWidth: CGFloat = 20
     static let symbolGap: CGFloat = 12
@@ -33,12 +31,12 @@ enum PluginScreenStyle {
     /// says; its action's button, one width whatever its title, on its title's line; then one slot
     /// for its chevron or disclosure. In a section where any item has an action, every item keeps
     /// the button's and the chevron's, empty where it has no button or chevron, so the numbers,
-    /// the buttons and the chevrons each stand in one column down the sheet, a detail row's too.
+    /// the buttons and the chevrons each stand in one column down the card, a detail row's too.
     static let actionWidth: CGFloat = 64
     static let chevronWidth: CGFloat = 22
 
     /// The count's column: as wide as the widest time it says under 100 hours (`10:03:22`) in its
-    /// monospaced face, so a tick from `0:59` to `1:00`, `59:59` to `1:00:00` or `9:59:59` to
+    /// monospaced digits, so a tick from `0:59` to `1:00`, `59:59` to `1:00:00` or `9:59:59` to
     /// `10:00:00` moves nothing on the row. A count past that widens its own column rather than cut.
     static func countWidth(_ font: UIFont) -> CGFloat {
         ceil(("00:00:00" as NSString).size(withAttributes: [.font: font]).width)
@@ -53,63 +51,21 @@ enum PluginScreenStyle {
     /// action's button, so the button reads as a control, not as another column of the figures.
     static let actionGutter: CGFloat = 12
 
-    /// How far a sheet stands in from the list's edges, by the width the list has: a narrow
-    /// container (a phone, a drawer, a side pane) gets the phone's inset whatever the device.
-    static func sheetInset(containerWidth: CGFloat) -> CGFloat {
-        containerWidth >= 600 ? 20 : 16
-    }
+    // MARK: - Rows
 
-    /// The space between one section and the next, the layout's inter-section spacing: outside
-    /// every sheet, so a sheet ends where its section's last row or footer does.
-    static let sheetGap: CGFloat = 22
-
-    /// The space inside a sheet under its last row or footer.
-    static let sheetBottomPadding: CGFloat = 6
-
-    /// Readies a layout that lays out these sections (`tableSection`): its sheets' decoration, and
-    /// the gap between sections. Whatever builds such a layout calls this on it.
-    static func prepare(_ layout: UICollectionViewLayout) {
-        layout.register(PluginScreenSheetView.self, forDecorationViewOfKind: PluginScreenSheetView.kind)
-        guard let layout = layout as? UICollectionViewCompositionalLayout else { return }
-        let configuration = layout.configuration
-        configuration.interSectionSpacing = sheetGap
-        layout.configuration = configuration
-    }
-
-    /// The hairlines between rows, and the sheet's edge.
-    static func rule(_ palette: ThemePalette) -> UIColor { palette.ui.mdCodeBlockBorder }
-
-    /// Monospaced metadata in `style`.
-    static func mono(_ style: UIFont.TextStyle, _ weight: UIFont.Weight = .regular) -> UIFont {
-        .scaledMonospaced(style, weight)
-    }
-
-    // MARK: - Headers and rows
-
-    /// A section's header: its words in the monospaced face, upper-cased, in the comment colour.
-    static func decorate(header content: inout UIListContentConfiguration, palette: ThemePalette) {
-        content.textProperties.font = mono(.caption1, .semibold)
-        content.textProperties.color = palette.ui.syntaxComment
-        content.textProperties.transform = .uppercase
-        content.directionalLayoutMargins.top = 12
-        content.directionalLayoutMargins.bottom = 9
-    }
-
-    /// A section's footer: prose, so proportional, quiet.
-    static func decorate(footer content: inout UIListContentConfiguration, palette: ThemePalette) {
-        content.textProperties.font = .scaled(.caption1)
-        content.textProperties.color = palette.ui.comment
-        content.directionalLayoutMargins.top = 6
-        content.directionalLayoutMargins.bottom = 10
-    }
-
-    /// A row on its sheet: clear, so the sheet shows through; dimmed while its button is pressed.
-    static func paintRow(_ cell: UICollectionViewListCell, palette: ThemePalette) {
+    /// A row: on its section's card, Settings' card background, pressed while its button is;
+    /// off a card (a note under the list), clear.
+    static func paintRow(_ cell: UICollectionViewListCell, onCard: Bool) {
         cell.configurationUpdateHandler = { cell, state in
-            var background = UIBackgroundConfiguration.clear()
-            let pressed = (cell as? SidebarListCell).map { !$0.element.isHidden && $0.element.isHighlighted } ?? state.isHighlighted
-            if pressed { background.backgroundColor = palette.ui.fg.withAlphaComponent(0.08) }
-            cell.backgroundConfiguration = background
+            guard onCard else {
+                cell.backgroundConfiguration = .clear()
+                return
+            }
+            var state = state
+            if let element = (cell as? SidebarListCell)?.element, !element.isHidden {
+                state.isHighlighted = element.isHighlighted
+            }
+            cell.backgroundConfiguration = SettingsStyle.cardBackground(for: state)
         }
         cell.setNeedsUpdateConfiguration()
     }
@@ -122,15 +78,15 @@ enum PluginScreenStyle {
     /// `icon` is the row's chosen icon (`IconChoiceUIView`, `symbolWidth` square), which leads the
     /// row in the symbol's column instead of its symbol.
     static func item(
-        _ row: PluginScreenRow, palette: ThemePalette, tone: UIColor?, count: PluginScreenElapsedLabel?,
+        _ row: PluginScreenRow, style: SettingsStyle, tone: UIColor?, count: PluginScreenElapsedLabel?,
         action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil, icon: UIView? = nil
     ) -> UIView {
-        let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: palette.ui.fg, lines: 2)
+        let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: style.title, lines: 2)
         var first: [UIView] = [title, ControlRowViews.spacer()]
         if let count {
-            let font = mono(.subheadline)
+            let font = UIFont.scaled(.subheadline, monospacedDigits: true)
             count.font = font
-            count.textColor = palette.ui.syntaxNumber
+            count.textColor = style.value
             count.textAlignment = .right
             count.widthAnchor.constraint(greaterThanOrEqualToConstant: countWidth(font)).isActive = true
             count.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -155,9 +111,9 @@ enum PluginScreenStyle {
             + spacing * CGFloat(max(columns.count - 1, 0)) + (columns.isEmpty ? 0 : gutter)
         var lines: [UIView] = [firstLine]
         if let subtitle = row.subtitle {
-            lines.append(ControlRowViews.label(subtitle, style: .footnote, color: palette.ui.comment))
+            lines.append(ControlRowViews.label(subtitle, style: .footnote, color: style.value))
         }
-        if let facts = facts(row, palette: palette, tone: tone) {
+        if let facts = facts(row, style: style, tone: tone) {
             // The percentage stands under the count, clear of the button's and chevron's columns.
             if columnsWidth > 0, row.progress != nil {
                 let room = UIView()
@@ -183,7 +139,7 @@ enum PluginScreenStyle {
         }
         guard let symbol = row.symbol else { return text }
         let image = UIImageView(image: UIImage(systemName: symbol))
-        image.tintColor = palette.ui.comment
+        image.tintColor = style.value
         image.contentMode = .center
         image.preferredSymbolConfiguration = UIImage.SymbolConfiguration(font: .scaled(.subheadline, .medium))
         image.setContentHuggingPriority(.required, for: .horizontal)
@@ -213,19 +169,19 @@ enum PluginScreenStyle {
 
     /// The item's metadata line: its status as a dot of its tone and its words, then its bar and
     /// percentage; nil when it has neither.
-    private static func facts(_ row: PluginScreenRow, palette: ThemePalette, tone: UIColor?) -> UIView? {
+    private static func facts(_ row: PluginScreenRow, style: SettingsStyle, tone: UIColor?) -> UIView? {
         var facts: [UIView] = []
         if let status = row.status {
-            let color = tone ?? palette.ui.syntaxComment
-            let text = NSMutableAttributedString(string: "● ", attributes: [.font: mono(.caption1, .bold), .foregroundColor: color])
-            text.append(NSAttributedString(string: status.text, attributes: [.font: mono(.caption1, .medium), .foregroundColor: color]))
+            let color = tone ?? style.value
+            let text = NSMutableAttributedString(string: "● ", attributes: [.font: UIFont.scaled(.caption1, .bold), .foregroundColor: color])
+            text.append(NSAttributedString(string: status.text, attributes: [.font: UIFont.scaled(.caption1, .medium), .foregroundColor: color]))
             let label = UILabel()
             label.attributedText = text
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
             label.setContentHuggingPriority(.required, for: .horizontal)
             if row.progress != nil {
-                // One column, so the bars after it start at one edge down the sheet; one line,
+                // One column, so the bars after it start at one edge down the card; one line,
                 // so a longer status pushes its bar along instead of wrapping.
                 label.numberOfLines = 1
                 label.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -242,11 +198,11 @@ enum PluginScreenStyle {
                 facts.append(column)
             }
             let value = min(max(progress, 0), 1)
-            facts.append(PluginScreenProgressBar(progress: value, fill: tone ?? palette.ui.syntaxFunction, track: rule(palette)))
+            // Settings' accent on the system's track.
+            facts.append(PluginScreenProgressBar(progress: value, fill: tone ?? style.accent, track: .tertiarySystemFill))
             let percent = ControlRowViews.label(
-                value.formatted(.percent.precision(.fractionLength(0))), style: .caption1, color: palette.ui.syntaxNumber, lines: 1
+                value.formatted(.percent.precision(.fractionLength(0))), style: .caption1, color: style.value, lines: 1
             )
-            percent.font = mono(.caption1)
             percent.textAlignment = .right
             percent.setContentHuggingPriority(.required, for: .horizontal)
             percent.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -261,7 +217,7 @@ enum PluginScreenStyle {
 
     // MARK: - Controls and fields
 
-    /// An item's own action: a squared, outlined button in its tint, its title monospaced.
+    /// An item's own action: a small bordered button in its tint.
     static func actionConfiguration(title: String, tint: UIColor) -> UIButton.Configuration {
         var configuration = UIButton.Configuration.bordered()
         configuration.buttonSize = .mini
@@ -269,13 +225,9 @@ enum PluginScreenStyle {
         configuration.titleLineBreakMode = .byClipping
         configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
             var attributes = attributes
-            attributes.font = mono(.footnote, .semibold)
+            attributes.font = UIFont.scaled(.footnote, .semibold)
             return attributes
         }
-        configuration.cornerStyle = .fixed
-        configuration.background.cornerRadius = cornerRadius
-        configuration.background.strokeColor = tint.withAlphaComponent(0.6)
-        configuration.background.strokeWidth = 1
         configuration.baseForegroundColor = tint
         configuration.baseBackgroundColor = tint.withAlphaComponent(0.1)
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 5, leading: 6, bottom: 5, trailing: 6)
@@ -283,14 +235,14 @@ enum PluginScreenStyle {
     }
 
     /// A `value` row: its label and its value trailing; a `mono` one is a key and its value, both
-    /// monospaced, the key in the comment colour.
-    static func valueRow(_ row: PluginScreenRow, palette: ThemePalette) -> UIView {
+    /// monospaced as the row asks, the key in the secondary colour.
+    static func valueRow(_ row: PluginScreenRow, style: SettingsStyle) -> UIView {
         let mono = row.mono == true
-        let key = ControlRowViews.label(row.label, style: .subheadline, color: mono ? palette.ui.syntaxComment : palette.ui.fg, lines: 1)
-        let value = ControlRowViews.label(row.stringValue, style: .subheadline, color: mono ? palette.ui.fg : palette.ui.comment)
+        let key = ControlRowViews.label(row.label, style: .subheadline, color: mono ? style.value : style.title, lines: 1)
+        let value = ControlRowViews.label(row.stringValue, style: .subheadline, color: mono ? style.title : style.value)
         if mono {
-            key.font = Self.mono(.subheadline)
-            value.font = Self.mono(.subheadline)
+            key.font = .scaledMonospaced(.subheadline)
+            value.font = .scaledMonospaced(.subheadline)
         } else {
             value.font = .scaled(.subheadline, monospacedDigits: true)
         }
@@ -298,38 +250,6 @@ enum PluginScreenStyle {
         key.setContentHuggingPriority(.required, for: .horizontal)
         key.setContentCompressionResistancePriority(.required, for: .horizontal)
         return ControlRowViews.stack([key, value], axis: .horizontal, spacing: 12, alignment: .firstBaseline)
-    }
-}
-
-/// The flat sheet behind one section: a section background decoration, painted from the theme when
-/// it is made and again when the theme changes.
-final class PluginScreenSheetView: UICollectionReusableView {
-    static let kind = "pluginScreen.sheet"
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        layer.cornerRadius = PluginScreenStyle.cornerRadius
-        layer.cornerCurve = .continuous
-        NotificationCenter.default.addObserver(self, selector: #selector(paint), name: .oppiThemeDidChange, object: nil)
-        paint()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    deinit { NotificationCenter.default.removeObserver(self) }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        // One pixel, which needs the screen this sheet is on.
-        layer.borderWidth = 1 / max(traitCollection.displayScale, 1)
-    }
-
-    @objc private func paint() {
-        let palette = ThemeRuntimeState.currentPalette()
-        backgroundColor = palette.ui.bgDark
-        layer.borderColor = PluginScreenStyle.rule(palette).cgColor
     }
 }
 

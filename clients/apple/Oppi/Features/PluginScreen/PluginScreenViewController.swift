@@ -5,8 +5,8 @@ import UIKit
 /// sections of rows (`PluginScreens.rowFields`), the page's own state, up to two bar buttons, and
 /// an optional submit that makes it a form. A `markdown` row is a document drawn bare on the page
 /// (`PluginScreenMarkdownCell`): charts and tables reading host files in its folder. Every page
-/// draws as one dense table in the theme's code colours (`PluginScreenStyle`): a flat sheet per
-/// section on the list kit's base (`ListScreenController`), styled by row kind and fields only, so
+/// draws as one dense table in the look of Settings (`PluginScreenStyle`): a card per section on
+/// the list kit's base (`ListScreenController`), styled by row kind and fields only, so
 /// nothing here knows which plugin it draws.
 ///
 /// The page watches while it is on screen: appearing watches again and takes the current value,
@@ -26,7 +26,7 @@ import UIKit
 /// Running work: an item with `since` counts up, every such count on the page advanced by the
 /// page's one clock, which runs once a second only while the page shows one; `progress` is a
 /// static bar. Nothing animates: only the chat timeline does. An item's `action` is a small
-/// outlined button at its trailing edge, asking first through the button rows' confirmation; its
+/// bordered button at its trailing edge, asking first through the button rows' confirmation; its
 /// `detail` rows open in place under it from a chevron. A section the server sends `collapsed`
 /// opens folded, and its header's chevron folds and unfolds it; the person's choice holds while
 /// the page is open. A `tiles` row draws its places as the Pinned screen does (`PlaceTilesView`).
@@ -96,8 +96,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private var folds: [String: Bool] = [:] { didSet { setNeedsUpdateProperties() } }
     /// The page's one clock: it runs while the page is on screen and shows an item's count.
     private var clock: Timer?
-    /// The theme the list's sections were last laid out in.
-    private var laidOutTheme: ThemeID?
 
     private static let hostSection = "\u{1}host"
     private static let hostRow = "\u{1}host"
@@ -360,7 +358,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // measured, a jobs page's live rows kept invalidating the layout of the pass that measured
         // them until UIKit stopped the app as a recursive layout loop.
         collectionView.selfSizingInvalidation = .enabled
-        PluginScreenStyle.prepare(collectionView.collectionViewLayout)
         submitItem.style = .prominent
         submitItem.primaryAction = UIAction { [weak self] _ in self?.submit() }
     }
@@ -401,12 +398,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if let prompt = content?.search?.prompt { installSearch(prompt) }
         title = content.map { $0.title.isEmpty ? fallbackTitle : $0.title } ?? fallbackTitle
         super.updateProperties()
-        // The sections' hairlines take the theme's colour when they are laid out.
-        let themeID = ThemeRuntimeState.currentThemeID()
-        if laidOutTheme != themeID {
-            laidOutTheme = themeID
-            collectionView.collectionViewLayout.invalidateLayout()
-        }
         updateClock()
         if let submit = content?.submit {
             submitItem.title = submit.title
@@ -605,10 +596,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     // MARK: - Table
 
-    /// Whether a section stands on a sheet (`PluginScreenStyle`): the host row, the page's state
-    /// and failures, and any section with rows of its own, except one of only notes, tiles and
-    /// documents, which stand on the page.
-    private func onSheet(_ id: String, page: PluginScreenPage.Section?) -> Bool {
+    /// Whether a section's rows stand on a card (`PluginScreenStyle`): the host row, the page's
+    /// state and failures, and any section with rows of its own, except one of only notes, tiles
+    /// and documents, which stand on the page.
+    private func onCard(_ id: String, page: PluginScreenPage.Section?) -> Bool {
         guard let page else { return id != Self.updateSection }
         return page.rows.contains { row in
             let kind = drawnKind(row)
@@ -616,33 +607,23 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
-    /// A section as a table: a grouped list (a plain one pins its headers and footers over the
-    /// rows) on a sheet, a section background decoration that holds its header, its rows and its
-    /// footer. A rule under the header, hairlines between items across the sheet, and an item's
-    /// open detail ruled from its title.
+    /// A section as a table: Settings' inset-grouped list, its header and footer the system's
+    /// around a card of its rows. Hairlines between items across the card, and an item's open
+    /// detail ruled from its title.
     private func tableSection(
         _ id: String, page: PluginScreenPage.Section?, environment: NSCollectionLayoutEnvironment
     ) -> NSCollectionLayoutSection {
-        let sheet = onSheet(id, page: page)
-        let headed = page.flatMap(header(of:)) != nil
-        let rulesHeader = headed && sheet
-        var config = UICollectionLayoutListConfiguration(appearance: .grouped)
+        var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         config.backgroundColor = .clear
-        // Only a header with words: the host row's empty one would be a gap on the sheet. The
+        // Only a header with words: the host row's empty one would be a gap above its card. The
         // section whose line holds the holding surface's controls has one either way.
-        config.headerMode = headed || holdsTopTrailingControls(id) ? .supplementary : .none
+        config.headerMode = page.flatMap(header(of:)) != nil || holdsTopTrailingControls(id) ? .supplementary : .none
         config.footerMode = page.flatMap(footer(of:)) == nil ? .none : .supplementary
-        config.headerTopPadding = 0
-        var separators = UIListSeparatorConfiguration(listAppearance: .grouped)
-        separators.color = PluginScreenStyle.rule(palette)
-        config.separatorConfiguration = separators
         config.itemSeparatorHandler = { [weak self] indexPath, configuration in
             var configuration = configuration
             guard let self else { return configuration }
-            // The sheet's edge closes the section: no line above the first row unless it rules
-            // off a header, none under the last.
-            configuration.topSeparatorVisibility = indexPath.item == 0 && rulesHeader ? .visible : .hidden
-            configuration.topSeparatorInsets = .zero
+            // The card's edge closes the section: no line above the first row, none under the last.
+            configuration.topSeparatorVisibility = .hidden
             let last = indexPath.item == collectionView.numberOfItems(inSection: indexPath.section) - 1
             configuration.bottomSeparatorVisibility = last ? .hidden : .visible
             let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem
@@ -650,42 +631,15 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 ? UIListSeparatorConfiguration.automaticInsets : .zero
             return configuration
         }
-        let layout = NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-        // The width this list has, not the device's size class: a narrow drawer or pane on an
-        // iPad takes the phone's inset. The gap between sections is the layout's
-        // (`PluginScreenStyle.prepare`), outside the sheet, so the sheet ends with its section.
-        let side = PluginScreenStyle.sheetInset(containerWidth: environment.container.effectiveContentSize.width)
-        layout.contentInsetsReference = .none
-        layout.contentInsets = NSDirectionalEdgeInsets(
-            top: 0, leading: side, bottom: sheet ? PluginScreenStyle.sheetBottomPadding : 0, trailing: side
-        )
-        if sheet {
-            let background = NSCollectionLayoutDecorationItem.background(elementKind: PluginScreenSheetView.kind)
-            background.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: side, bottom: 0, trailing: side)
-            layout.decorationItems = [background]
-        }
-        return layout
+        return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
     }
 
     /// Whether the line under `item` starts at its item's title (the row's own separator guide)
-    /// rather than across the sheet: a detail row, and an item whose detail is open under it.
+    /// rather than across the card: a detail row, and an item whose detail is open under it.
     private func rulesFromTitle(_ item: String) -> Bool {
         if parent(of: item) != nil { return true }
         guard let row = locate(item)?.row else { return false }
         return !openDetail(of: row).isEmpty
-    }
-
-    override func decorate(header content: inout UIListContentConfiguration, section: String) {
-        PluginScreenStyle.decorate(header: &content, palette: palette)
-    }
-
-    override func decorate(footer content: inout UIListContentConfiguration, section: String) {
-        PluginScreenStyle.decorate(footer: &content, palette: palette)
-    }
-
-    /// The page's loading, empty and failed rows sit on their sheet as the rows do.
-    override func decorate(stateRow cell: UICollectionViewListCell, section: String) {
-        PluginScreenStyle.paintRow(cell, palette: palette)
     }
 
     /// A footnote alone in its section is a note under the list, drawn bare like a footer.
@@ -928,9 +882,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func dequeue(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
         let cell = dequeueRow(item, at: indexPath)
         guard let cell = cell as? UICollectionViewListCell else { return cell }
-        // Rows are clear on their sheet; tiles and documents keep their own.
+        // Rows stand on their section's card; tiles and documents keep their own.
         if !(cell is PluginScreenTilesCell), !(cell is PluginScreenMarkdownCell) {
-            PluginScreenStyle.paintRow(cell, palette: palette)
+            let section = dataSource?.sectionIdentifier(for: indexPath.section)
+            let onCard = section.map { id in onCard(id, page: content?.sections.first { $0.id == id }) } ?? true
+            PluginScreenStyle.paintRow(cell, onCard: onCard)
         }
         cell.indentationLevel = 0
         // An item's detail rows start where its title does, and so do the lines between them and
@@ -1025,7 +981,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         case "value":
             // Drawn as a view, so in an item's detail it starts where the item's title does.
             cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
-                PluginScreenStyle.valueRow(row, palette: palette)
+                PluginScreenStyle.valueRow(row, style: SettingsStyle.current)
             }
             cell.accessibilityIdentifier = id
             cell.isAccessibilityElement = true
@@ -1139,17 +1095,18 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // where it has neither.
         var accessories: [UICellAccessory] = []
         var controls: [UIControl] = []
+        let style = SettingsStyle.current
         let reservesAction = reservesAction(in: section)
         let chevronSlot = UICellAccessory.LayoutDimension.custom(PluginScreenStyle.chevronWidth)
         let button = row.itemAction.map { action in
-            actionButton(action, row: row, section: section, identifier: id, enabled: enabled, palette: palette)
+            actionButton(action, row: row, section: section, identifier: id, enabled: enabled, style: style)
         }
         if let button { controls.append(button) }
-        let chevron = hasDetail ? detailButton(row, identifier: id, palette: palette) : nil
+        let chevron = hasDetail ? detailButton(row, identifier: id, style: style) : nil
         if let chevron {
             controls.append(chevron)
         } else if row.push != nil {
-            accessories.append(.disclosureIndicator(options: .init(reservedLayoutWidth: chevronSlot, tintColor: palette.ui.comment)))
+            accessories.append(.disclosureIndicator(options: .init(reservedLayoutWidth: chevronSlot, tintColor: style.value)))
         }
         cell.accessories = accessories
         cell.trailingControls = controls
@@ -1158,7 +1115,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         cell.contentConfiguration = ControlViewContent(
             insets: PluginScreenStyle.itemInsets, separatorLeading: titleInset(of: row)
         ) { [self] in
-            let count = row.since.map { PluginScreenElapsedLabel(start: ElapsedCount.start(epochMilliseconds: $0), color: palette.ui.syntaxNumber) }
+            let count = row.since.map { PluginScreenElapsedLabel(start: ElapsedCount.start(epochMilliseconds: $0), color: style.value) }
             // A chosen icon, drawn as the session list draws an Agent's: its Genmoji and images
             // load from this server.
             let icon = row.icon.map { choice -> UIView in
@@ -1167,7 +1124,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 return view
             }
             return Self.atLeastRowHeight(PluginScreenStyle.item(
-                row, palette: palette, tone: tone(row.status?.tone, palette: palette), count: count,
+                row, style: style, tone: tone(row.status?.tone, palette: palette), count: count,
                 action: button, reservesAction: reservesAction, chevron: chevron, icon: icon
             ))
         }
@@ -1212,13 +1169,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         row.symbol == nil && row.icon == nil ? 0 : PluginScreenStyle.symbolWidth + PluginScreenStyle.symbolGap
     }
 
-    /// An item's action: a small squared outlined button, red for a destructive one, off while it
+    /// An item's action: a small bordered button, red for a destructive one, off while it
     /// runs. It asks first when its action has a confirmation.
     private func actionButton(
         _ action: PluginScreenRow.ItemAction, row: PluginScreenRow, section: String, identifier id: String, enabled: Bool,
-        palette: ThemePalette
+        style: SettingsStyle
     ) -> UIButton {
-        let tint = action.role == "destructive" ? palette.ui.red : palette.ui.blue
+        let tint = action.role == "destructive" ? style.destructive : style.accent
         // The list cell does not pass its tint down to an accessory: the colours are the button's.
         let button = UIButton(configuration: PluginScreenStyle.actionConfiguration(title: action.title, tint: tint))
         button.tintColor = tint
@@ -1235,13 +1192,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     /// The chevron that opens an item's detail in place: right while closed, down while open.
-    private func detailButton(_ row: PluginScreenRow, identifier id: String, palette: ThemePalette) -> UIButton {
+    private func detailButton(_ row: PluginScreenRow, identifier id: String, style: SettingsStyle) -> UIButton {
         let open = expanded.contains(row.id)
         var configuration = UIButton.Configuration.plain()
         configuration.image = UIImage(systemName: open ? "chevron.down" : "chevron.right")
         configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
             .applying(UIImage.SymbolConfiguration(weight: .semibold))
-        configuration.baseForegroundColor = palette.ui.comment
+        configuration.baseForegroundColor = style.value
         // No vertical insets: on the title's line it sits on the text's baseline, as a glyph would;
         // the cell widens its tap target (`SidebarListCell.hitTest`).
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0)

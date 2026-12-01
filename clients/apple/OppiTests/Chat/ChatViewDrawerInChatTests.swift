@@ -96,7 +96,12 @@ struct ChatViewDrawerInChatTests {
             return abs(body.bounds.height - content) < 1
         }
         #expect(fits, "the drawer \(body.bounds.height) pt for a page of \(list.contentSize.height) pt")
-        #expect(list.contentSize.height < 88, "the folded section is \(list.contentSize.height) pt")
+        // Folded, the section shows its header and no row, so the drawer is its header's height.
+        let items = page.dataSource?.snapshot().itemIdentifiers ?? []
+        let shown = items.contains { slot in
+            if case .item(let id) = slot { id.contains("bash-0") } else { false }
+        }
+        #expect(!shown, "the folded section shows its row: \(items)")
     }
 
     @Test("the page's own screen offers Pin only for a view its server lists as pinnable", arguments: [true, false])

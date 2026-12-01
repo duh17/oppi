@@ -121,38 +121,6 @@ struct PluginScreenViewControllerTests {
         #expect(screen.navigationItem.rightBarButtonItems?.first?.accessibilityIdentifier == "screen.\(Self.entry).list.bar.add")
     }
 
-    @Test("a section's footer ends inside its sheet, and the next sheet starts below it")
-    func footersStayOnTheirSheet() async throws {
-        var checked = 0
-        for name in ["list", "dictionary"] {
-            let (screen, window) = try show(page: name)
-            defer { hideTestWindow(window) }
-            await draw(screen, .value(watch: "w", value: try Self.page(name)))
-            screen.collectionView.layoutIfNeeded()
-            let layout = screen.collectionView.collectionViewLayout
-            let sections = screen.dataSource?.snapshot().sectionIdentifiers ?? []
-            for index in sections.indices {
-                let path = IndexPath(item: 0, section: index)
-                guard let footer = layout.layoutAttributesForSupplementaryView(
-                    ofKind: UICollectionView.elementKindSectionFooter, at: path
-                ), footer.frame.height > 0,
-                    let sheet = layout.layoutAttributesForDecorationView(ofKind: PluginScreenSheetView.kind, at: path)
-                else { continue }
-                #expect(footer.frame.maxY <= sheet.frame.maxY, "\(name).\(sections[index]): footer \(footer.frame) past sheet \(sheet.frame)")
-                #expect(footer.frame.minY >= sheet.frame.minY, "\(name).\(sections[index])")
-                if index + 1 < sections.count,
-                   let next = layout.layoutAttributesForDecorationView(
-                       ofKind: PluginScreenSheetView.kind, at: IndexPath(item: 0, section: index + 1)
-                   ) {
-                    #expect(next.frame.minY > sheet.frame.maxY, "\(name).\(sections[index]): sheets touch")
-                }
-                checked += 1
-            }
-        }
-        // MCP's servers, and the dictionary's two lists.
-        #expect(checked == 3)
-    }
-
     @Test("an update reuses each row: one switch per toggle cell, showing the page's new value")
     func updatesReuseRows() async throws {
         let (screen, window) = try show(page: "server/remote")
