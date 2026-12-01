@@ -33,8 +33,7 @@ struct ChatTopBarOverflowTests {
 
         let available = Set(ChatBarItems.availableActions(
             hasWorkspace: true, gitAvailable: chat.mayHaveGit,
-            showsOutline: chat.outlineAvailability.isAvailable, hasTerminalFolder: chat.hasUsableTerminalFolder,
-            offersTerminal: chat.connection.offers(.terminal)
+            showsOutline: chat.outlineAvailability.isAvailable, hasTerminalFolder: chat.hasUsableTerminalFolder
         ))
         #expect(available.isSuperset(of: [.files, .git, .context, .terminal]), "the fixture offers four buttons or more: \(available)")
 

@@ -114,7 +114,7 @@
       "- Model Providers, MCP Servers: keys and tokens stay on the user's server; browser sign-in for providers built into Pi (Anthropic, OpenAI, GitHub Copilot, xAI, others) and for MCP servers.",
       "- Edit with Oppi: \"Describe a change\" on an Agent, schedule, or workspace starts a session that asks before applying it.",
       "- Durable Sessions (Server Settings, off until turned on): the server saves each turn and resumes sessions after a restart.",
-      "- Not on the review server: Rex and Herdr (terminal tools; Server Settings > Features), Sandbox workspaces, Server dictation, read aloud.",
+      "- Not on the review server: Rex and Herdr (terminal tools), Sandbox workspaces, Server dictation, read aloud.",
       "",
       "NOTES",
       "- Agent commands, tools, extensions, and installers run on the user's server, never on iOS. The app downloads no code: extension panels and the Skills and MCP Servers pages are native views drawn from server data, and a tap sends an action name back. HTML previews run in a WKWebView with network blocked and no native bridge. Charts beyond the native set run the bundled Vega library in JavaScriptCore, offline; chart specs are JSON data, not code.",

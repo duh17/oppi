@@ -244,8 +244,8 @@ export interface OppiLiveStreams {
    * Starts publishing to stream `name`, adding the stream when the server has none of that name.
    * An added stream is kept in memory, not saved: it stays between publishes, so a link to it keeps
    * working, and goes about 10 minutes after it was last live or watched, or with a server restart.
-   * A stream `oppi stream add` made stays until it is removed. Rejects, with a reason to show the model, when Live Streams is off (Server Settings
-   * → Features), `name` is not a stream name (1–32 lowercase letters, digits and hyphens), the
+   * A stream `oppi stream add` made stays until it is removed. Rejects, with a reason to show the model, when Live Streams is off (Server
+   * Settings), `name` is not a stream name (1–32 lowercase letters, digits and hyphens), the
    * server keeps 32 streams already, or the stream will not take this publish (another program
    * publishes to it, or it is stopped).
    */

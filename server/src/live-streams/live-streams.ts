@@ -279,8 +279,7 @@ export class LiveStreams {
     name: string,
     origin: Extract<StreamOrigin, { kind: "plugin" }> = { kind: "plugin" },
   ): Promise<ExtensionPublish> {
-    if (!this.enabled)
-      throw new Error("Live Streams is off on this server (Server Settings → Features)");
+    if (!this.enabled) throw new Error("Live Streams is off on this server (Server Settings)");
     if (!this.relay.has(name)) {
       // Added and defined in this turn, so a second publish of the name finds it.
       const stream = newLiveStream(name, this.definitions(), origin);

@@ -1046,12 +1046,15 @@ function viewIds(views: unknown): string[] {
 
 /**
  * Why an owner plugin's view may not be served though a built-in's could: Oppi keeps the `oppi.`
- * prefix (the chat index, its own views) and the server menu, which lists Oppi's own pages.
+ * prefix (the chat index, its own views), the server menu, which lists Oppi's own pages, and
+ * `placement.feature`, since the feature switches are Oppi's own server behaviour.
  */
 function ownerViewProblem(view: View): string | undefined {
   if (view.id.startsWith("oppi.")) return 'ids that start with "oppi." are Oppi\'s own';
   if (view.placement?.at === "serverMenu")
     return "only Oppi's built-in plugins add views to the server menu";
+  if (view.placement && "feature" in view.placement && view.placement.feature !== undefined)
+    return "only Oppi's built-in plugins name a feature switch";
   return undefined;
 }
 

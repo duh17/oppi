@@ -50,7 +50,7 @@ A workspace link only opens the create form. `server` must match a paired server
 
 ## Terminal links
 
-`oppi://terminal/rex?session=<id>&block=<id>` takes Rex's `session_id` and `block_id` as `rex split --json` prints them. It opens that pane on the saved SSH host for the server the link came from, or over Tailscale for a Rex added by name ([Rex](terminal.md#rex)). It never types or runs anything. It needs **Rex** on in the server's [Features](settings.md#features).
+`oppi://terminal/rex?session=<id>&block=<id>` takes Rex's `session_id` and `block_id` as `rex split --json` prints them. It opens that pane on the saved SSH host for the server the link came from, or over Tailscale for a Rex added by name ([Rex](terminal.md#rex)). It never types or runs anything.
 
 ## Links in replies
 

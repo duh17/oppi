@@ -10,14 +10,9 @@ import {
   writeJsonEnvelope,
 } from "../output.js";
 import { isRecord } from "../../json-shape.js";
-import {
-  SERVER_FEATURE_DEFAULTS,
-  SERVER_FEATURE_PRESETS,
-  SERVER_FEATURES,
-} from "../../server-features.js";
+import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURES } from "../../server-features.js";
 
-/** `features`: a preset name (`plainPi`, `all`) or a JSON object of switches. */
-type ConfigValueType = "string" | "number" | "boolean" | "json" | "features";
+type ConfigValueType = "string" | "number" | "boolean" | "json";
 
 type SettableConfigPath = {
   type: ConfigValueType;
@@ -51,8 +46,8 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
     desc: "Durable Sessions: true makes new sessions that name no engine start durable, and --engine classic stays available (default false: every new session is classic; restart, or toggle live in the app's Server Settings). Existing durable sessions keep working when off",
   },
   features: {
-    type: "features",
-    desc: `Feature switches: a preset (${Object.keys(SERVER_FEATURE_PRESETS).join(" or ")}; plainPi turns every feature off) or a JSON object of switches (restart, or switch live in the app's Server Settings)`,
+    type: "json",
+    desc: `Feature switches JSON object (${SERVER_FEATURES.join(", ")}; restart, or switch live in the app's Server Settings)`,
   },
   ...Object.fromEntries(
     SERVER_FEATURES.map((feature) => [
@@ -374,12 +369,6 @@ function coerceValue(raw: string, type: ConfigValueType): unknown {
     }
     case "string":
       return raw;
-    case "features": {
-      if (Object.hasOwn(SERVER_FEATURE_PRESETS, raw)) {
-        return { ...SERVER_FEATURE_PRESETS[raw as keyof typeof SERVER_FEATURE_PRESETS] };
-      }
-      return coerceValue(raw, "json");
-    }
     case "json": {
       try {
         return JSON.parse(raw);

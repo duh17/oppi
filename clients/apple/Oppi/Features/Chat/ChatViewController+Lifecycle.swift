@@ -319,7 +319,7 @@ extension ChatViewController {
         installLeavesIfNeeded()
         // The Agent's chat style is the server's, read once per run; the read's
         // notification redraws this chat in it. A chat without an Agent never asks.
-        if let serverId = resolvedServerId, session?.launch?.agentId != nil, connection.offers(.agents) {
+        if let serverId = resolvedServerId, session?.launch?.agentId != nil {
             AgentChatStyleDirectory.load(serverId: serverId, api: apiClient)
         }
         let root = root

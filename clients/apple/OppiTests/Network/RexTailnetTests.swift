@@ -119,7 +119,7 @@ struct RexTailnetTests {
         #expect(probed.withLock { $0 } == ["box.tail0000.ts.net"])
         section.update(peers: peers, selfDNSName: me, active: true)
         #expect(section.entries.map(\.address) == [Self.rex.address, "box.tail0000.ts.net"])
-        section.clear()
+        section.stop()
     }
 
     /// Turning Find Rex on Your Tailnet off stops a pass that is asking the
@@ -144,7 +144,7 @@ struct RexTailnetTests {
         section.update(peers: peers, selfDNSName: me, active: true)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !discovery.probing }, "the pass stopped")
         #expect(asked.withLock { $0 } == RexTailnetProbe.concurrency, "no computer was asked after the switch")
-        section.clear()
+        section.stop()
     }
 
     // MARK: - Opening a session without SSH

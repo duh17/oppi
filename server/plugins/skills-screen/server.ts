@@ -56,7 +56,7 @@ export const skillsView = defineView<SkillsState>({
   id: SKILLS_SCREEN_ID,
   title: "Skills",
   icon: "sparkles.rectangle.stack",
-  placement: sidebar({ order: 30, feature: "skills" }),
+  placement: sidebar({ order: 30 }),
   load: async ({ page }) => {
     const target = parse(page);
     if (!target) return undefined;

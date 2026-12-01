@@ -460,14 +460,14 @@ enum SettingsCatalog {
     // MARK: - Features
 
     /// One feature switch of the server, for every device that uses it (`features` in
-    /// `protocol/settings.json`). Off hides the feature's entry points in this server's windows.
+    /// `protocol/settings.json`): a toggle row in Server Settings.
     static func feature(_ feature: ServerFeature) -> SettingDeclaration<Bool> {
         SettingDeclaration(
             id: "server.features.\(feature.rawValue)",
             key: feature.rawValue,
             storage: .server(.features, revisioned: false),
             default: feature.isOnByDefault,
-            copy: SettingCopy(title: feature.title)
+            copy: SettingCopy(title: feature.title, footer: feature.footer)
         )
     }
 

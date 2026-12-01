@@ -46,7 +46,7 @@ extension ConnectionCoordinator {
         }
         // A server that lists server-menu views speaks this app's view vocabulary.
         if serverMenu != nil { capabilities.screens = .init(v: PluginScreens.version) }
-        // `SCREENSHOT_FEATURES_OFF=terminal,herdr`: the server's feature switches turned off;
+        // `SCREENSHOT_FEATURES_OFF=schedules,mcp`: the server's feature switches turned off;
         // `SCREENSHOT_FEATURES_ON=liveStreams`: ones that are off by default, turned on.
         let environment = ProcessInfo.processInfo.environment
         let off = environment["SCREENSHOT_FEATURES_OFF"]?.split(separator: ",") ?? []

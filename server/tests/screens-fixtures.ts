@@ -38,7 +38,7 @@ import {
   type ViewConversation,
 } from "../src/plugin-views.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type {
   ConversationDocOp,
   ScreenPage,
@@ -190,7 +190,8 @@ export function buildScreensFixture() {
           entries: [CHAT_INDEX_ID, ...[...sidebar, ...serverMenu, ...chat].map((view) => view.id)],
         },
       },
-      features: SERVER_FEATURE_PRESETS.all,
+      // Every switch on, Live Streams too, so the app reads each one from the wire.
+      features: { ...SERVER_FEATURE_DEFAULTS, liveStreams: true },
       sidebar: sidebar.map(listed),
       serverMenu: serverMenu.map(listed),
       chat: chat.map(listed),

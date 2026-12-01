@@ -1084,7 +1084,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         if page == "theme-import-failed" {
             SettingsSweepFixtureURLProtocol.routes["/themes"] = nil
         }
-        // Server Features answers the switches `/server/info` lists (`SCREENSHOT_FEATURES_OFF`).
+        // The feature switches answer as `/server/info` lists them (`SCREENSHOT_FEATURES_OFF`).
         let off = Set((ProcessInfo.processInfo.environment["SCREENSHOT_FEATURES_OFF"] ?? "").split(separator: ",").map(String.init))
         let switches = Dictionary(uniqueKeysWithValues: ServerFeature.allCases.map { ($0.rawValue, !off.contains($0.rawValue)) })
         SettingsSweepFixtureURLProtocol.routes["/server/features"] = try? JSONEncoder().encode(switches)

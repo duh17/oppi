@@ -10,7 +10,7 @@ Oppi has three settings screens:
 
 ## The sidebar
 
-The sidebar (the iPhone's drawer) lists **All Sessions**, then **Pinned**, **Agents**, **Schedules**, **Skills**, **Extensions**, **MCP Servers**, **Terminal**, and **Rex**, then your workspaces and **App Settings**. A place shows only while its [feature](#features) is on for the server.
+The sidebar (the iPhone's drawer) lists **All Sessions**, then **Pinned**, **Agents**, **Schedules**, **Skills**, **Extensions**, **MCP Servers**, **Terminal**, and **Rex**, then your workspaces and **App Settings**. Schedules and MCP Servers show only while their [switches](#feature-switches) are on for the server.
 
 **Edit Sidebar** (the sliders button at the top) shows or hides each place and sets their order, on this device only.
 
@@ -54,7 +54,6 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 |---|---|
 | **Model Providers** | Sign in to providers, enter API keys, and see [remaining quota](provider-quotas.md) |
 | **Workspaces** | Every workspace, each opening its Workspace Settings |
-| **Features** | Turn whole features off for this server ([below](#features)) |
 | **Dictation Dictionary** | Names and terms that help dictation, for all workspaces. Tap a phrase to rename, move, or delete it; each change saves at once. |
 | **Prompt Texts** | Read, edit, or reset the three texts below ([What an agent sees](agents.md#what-an-agent-sees)) |
 | **Paired Devices** | List devices and **Revoke** one |
@@ -63,28 +62,24 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Mobile Output Guide**, **Oppi Docs Hint**, **Oppi CLI Hint** | Optional additions to a session's prompt, all off on a new server |
 | **Server Metrics** | Sample the server's CPU, memory, disk, and GPU every 30 seconds for the **Server Metrics** page, which shows the last hour to the last 30 days. Off by default. Samples are kept 30 days under `diagnostics/telemetry/` in the data directory; `OPPI_SERVER_METRICS_RETENTION_DAYS` changes that. |
 | **Durable Sessions** | Off by default: every new session is Classic. On, new sessions start on the [durable engine](sessions.md#durable-sessions), and Quick Session can start one Classic. Turning it off keeps sessions that are already durable working. **Start Sessions as Durable** (this device, on unless you turn it off) shows under it while it is on. |
+| **Schedules**, **MCP Servers**, **Live Streams** | Server features for every device that uses the server ([below](#feature-switches)) |
 | **Notifications** | **Push Notifications** and **Live Activities** for this device on this server ([Notifications](notifications.md)) |
 | **Lock Server** | Ask for Face ID, Touch ID, or the passcode before showing this server (this device) |
 | **Remove Server** | Unpair this device. Nothing on the server is deleted. |
 
-### Features
+### Feature switches
 
-Plain Pi is chat, sessions, and files. Every larger feature is a switch in **Server Settings → Features**, for every device that uses the server. Changes apply at once.
+Three switches in **Server Settings** turn off something the server runs, for every device that uses it. Changes apply at once.
 
 | Switch | When off |
 |---|---|
-| **Agents** | Hides **Agents** and the Agent picker in Quick Session. Schedules can still start an Agent. |
 | **Schedules** | Hides **Schedules** and pauses every schedule. Back on, each runs at its next slot. |
-| **Skills** | Hides **Skills**. Sessions still use installed skills. |
-| **Extensions** | Hides **Extensions**. Sessions still use installed extensions. |
 | **MCP Servers** | Hides **MCP Servers**, and new sessions load no MCP servers. |
-| **Terminal** | Hides **Terminal** in the sidebar, new panes, and the chat and workspace bars. |
-| **Rex** | Hides **Rex** and Rex links. Independent of Terminal. |
-| **Herdr** | A terminal on a Herdr host opens a plain shell. |
-| **Web Pages in Panes** | Web links open in a sheet instead of a pane. |
 | **Live Streams** | Off on a new server. On, programs on the server's Mac can publish video for its devices to watch ([Live streams](live-streams.md)). |
 
-**Plain Pi** turns them all off and **Turn All On** turns them all on. From the host: `oppi config set features plainPi` (or `all`), or `oppi config set features.terminal false` for one, then restart.
+From the host: `oppi config set features.schedules false`, then restart.
+
+Every other place (Agents, Skills, Extensions, Terminal, Rex) is always there. Hide it on one device with **Edit Sidebar**, and a chat's Terminal button with **Top Bar**.
 
 ## Workspace Settings
 

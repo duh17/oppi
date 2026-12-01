@@ -588,7 +588,7 @@ extension AppOpener {
                 return nil
             }
         case .webLink(let url):
-            guard let serverId = windowServerId, coordinator.server(serverId, offers: .browserPane) else { return nil }
+            guard let serverId = windowServerId else { return nil }
             return PaneOpenContent(entry: PaneStackEntry(serverId: serverId, route: .browser(url)))
         case .sessionFile(let reference):
             return Self.sessionFileTarget(for: reference).map { PaneOpenContent(file: $0) }

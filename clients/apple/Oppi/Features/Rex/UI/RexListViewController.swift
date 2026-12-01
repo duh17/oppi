@@ -85,11 +85,6 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// What the window's server offers (its Rex switch).
-    private var access: SSHTerminalMultiplexerAccess {
-        .offered(by: AppRootEnvironment.near(self)?.windowConnection)
-    }
-
     override func viewDidLoad() {
         super.viewDidLoad()
         installBarItems()
@@ -446,7 +441,7 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
         }
         let direct = tailnetRex.listedFollowers.map { RexListDedupe.Direct(address: $0.host.address, hostID: $0.monitor.hostID) }
         let shown = Set(RexListDedupe.savedShown(saved, direct: direct))
-        let listed = access.rex ? profiles.filter { shown.contains($0.id) } : []
+        let listed = profiles.filter { shown.contains($0.id) }
         guard listed != listedProfiles else { return }
         listedProfiles = listed
         syncRexHosts()
@@ -483,14 +478,6 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
     /// connect chrome) per listed node, each run only while the screen is
     /// `active`.
     private func syncTailnetRex(active: Bool) {
-        guard access.rex else {
-            tailnetRex.clear()
-            for id in tailnetChromes.keys {
-                tailnetChromes[id]?.hostDidDisappear()
-                tailnetChromes[id] = nil
-            }
-            return
-        }
         let tailnet = TailnetNodeController.shared
         // Discovery does not outlive the foreground (the followers stop on their own).
         if AppScenePhase.shared.isBackground { tailnetRex.stop() }

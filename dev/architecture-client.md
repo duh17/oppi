@@ -120,10 +120,9 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 
 ## Server features and Experiments
 
-- **Rule:** a server switch (`ServerFeature`, `features` in `/server/info`) says whether a feature exists on that server for every device; a device Experiment (Settings → Experiments) only hides a feature that is unfinished. A feature shows when both allow it. A graduating feature loses its Experiment and keeps its switch; a device-only feature (Calendar Events) has no switch.
-- **Reading:** `ServerConnection.offers(_:)` is the one answer, from `ServerInfo.appCapabilities`; an older server without `features` offers everything. Entry points read the switch of the server they belong to: the window's (sidebar, Terminal page), the leaf's (pane launcher, Web Pages in Panes), the chat's (bar, Quick Session), or the link's.
-- Terminal, Rex and Herdr hide entry points only in that server's windows: `SSHTerminalMultiplexerAccess.offered(by:)`; Terminal settings and terminals already open stay device-level. Herdr needs Terminal (it runs in an SSH shell); Rex does not (`Capabilities.offers`).
-- **Changes:** `features_changed` re-reads `/server/info`; a save from this device updates the connection at once (`liveServerAfterWrite`). The server switches and Plain Pi live in Server Settings → Features (`ServerFeaturesViewController`).
+- **Rule:** a server switch (`ServerFeature`: Schedules, MCP, Live Streams) turns off server behaviour for every device; only what the server runs has one. A surface the app only shows has none: Edit Sidebar and Top Bar hide it per device. A device Experiment (Settings → Experiments) only hides an unfinished feature.
+- **Reading:** `ServerConnection.offers(_:)` is the one answer, from `ServerInfo.appCapabilities`; a key the server leaves out reads as its default. Entry points read the switch of the server they belong to.
+- **Changes:** `features_changed` re-reads `/server/info`; a save from this device updates the connection at once (`liveServerAfterWrite`). The switches are toggle rows in `ServerSettingsViewController`.
 
 ## Chat composer
 
@@ -174,7 +173,6 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 - `SSHTerminalRegistry` keys terminals by `SSHTerminalIdentity` (profile, folder; a Rex pane adds its session, never the pane). Editing or deleting a host ends all its terminals.
 - **Remote commands:** the folder is never shell code. `SSHTerminalRemoteShell` owns every generated command (its comments say why values travel octal-encoded); a missing folder exits non-zero instead of opening a shell elsewhere.
 - **Bar:** `SSHTerminalBarOffer` (`SSHTerminalBarPlacement.swift`) owns what the bar offers (`BarLayout` is shared with Chat). Tap, VoiceOver, and the menu all run `SSHTerminalViewController.perform(_:)`. Nothing branches on an agent name beyond `SSHTerminalAgentDetection.agents`. `SSHTerminalBarContext` hides actions as presentation only.
-- **Rex and Herdr:** no device switch; only the server's `rex` and `herdr` switches narrow them, through `SSHTerminalMultiplexerAccess` ([above](#server-features-and-experiments)). A saved host keeps its Rex or Herdr choice while the server has it off and opens a plain shell.
 - **Overviews:** `SSHTerminalOverviewViewController` draws Herdr's sheet, the Rex panel, and a Rex host's screen; the bar's one overview button reads `HerdrMonitor` through `readableHerdr`.
 - **Colours:** `SSHTerminalColorLoader` reads the host's Ghostty config through bounded side commands, parsing only colour keys on device; choices live in `SSHTerminalColorStore` by host id, outside `SSHTerminalProfile`, so a colour change never closes a terminal.
 

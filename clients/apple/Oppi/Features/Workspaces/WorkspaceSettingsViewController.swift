@@ -298,13 +298,10 @@ final class WorkspaceSettingsViewController: ListScreenController<
         var sections = [
             ListSection<Section, Item>(.summary, items: [.summary]),
         ]
-        // Skills, Extensions and MCP Servers only while the server's switch for each is on.
-        let offers = { (feature: ServerFeature) in self.connection?.offers(feature) ?? true }
-        var pages: [Item] = [.instructions]
-        if offers(.skills) { pages.append(.skills) }
-        if offers(.extensions) { pages.append(.extensions) }
-        // A host workspace's MCP Servers is the server's plugin page, which an older server lacks.
-        if offers(.mcp), model.isSandbox || connection?.pluginEntry(for: .mcp, scope: "workspace") != nil {
+        var pages: [Item] = [.instructions, .skills, .extensions]
+        // MCP Servers only while the server's MCP switch is on. A host workspace's MCP Servers is
+        // the server's plugin page, which an older server lacks.
+        if connection?.offers(.mcp) ?? true, model.isSandbox || connection?.pluginEntry(for: .mcp, scope: "workspace") != nil {
             pages.append(.mcpServers)
         }
         pages += settingsEntries.map { .plugin($0.id) }

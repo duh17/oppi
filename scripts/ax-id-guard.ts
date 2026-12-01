@@ -172,8 +172,11 @@ function literals(file: string, source: string): Literal[] {
 
 /** `root.segment…`, at least two segments; a kebab root (`fullscreen-code.back`) counts. Flat kebab ids and plain text have no dot. */
 const idShape = /^[a-z][A-Za-z0-9-]*(\.[A-Za-z0-9_\u{E000}-]+)+$/u;
-/** Not identifiers: reverse-DNS names, file names, version strings. */
-const notIdRoots = new Set(["com", "dev", "org", "io", "net", "public", "www", "localhost", "e", "i"]);
+/**
+ * Not identifiers: reverse-DNS names, file names, version strings, and Oppi's own server view ids
+ * (`oppi.skills`), which the server defines and a test reads from `/server/info`.
+ */
+const notIdRoots = new Set(["com", "dev", "org", "io", "net", "public", "www", "localhost", "e", "i", "oppi"]);
 const hostSuffixes = new Set(["com", "org", "net", "io", "dev", "edu", "gov"]);
 const fileExtensions = new Set([
   "swift", "md", "json", "txt", "png", "jpg", "jpeg", "gif", "webp", "heic", "pdf", "html", "css", "js", "ts", "tsx",

@@ -78,10 +78,8 @@ extension QuickSessionViewController: ChatComposerSource {
         )
         // Regular width groups who runs the launch at the bottom right:
         // Agent, model, thinking. Compact keeps the Agent at the leading end.
-        // A server with Agents off launches Pi only: no Agent picker.
-        let agents = model.offersAgents ? [agentAction] : []
-        if wide { return ComposerActionRow(trailing: agents + toolbar.trailing) }
-        return ComposerActionRow(leading: agents, trailing: toolbar.trailing)
+        if wide { return ComposerActionRow(trailing: [agentAction] + toolbar.trailing) }
+        return ComposerActionRow(leading: [agentAction], trailing: toolbar.trailing)
     }
 
     /// Pi's and every Agent's tile in the Agent list: one size, so the rows line up.

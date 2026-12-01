@@ -693,7 +693,7 @@ const HELP_TOPICS: HelpTopic[] = [
       { name: "--label <text>", summary: "show: what the live view calls the stream" },
     ],
     notes: [
-      "Needs the Live Streams switch (off by default): Server Settings → Features, or 'oppi config set features.liveStreams true'. The RTMP listener binds 127.0.0.1 only, on liveStreams.rtmpPort (default 1935), while the switch is on and a stream exists.",
+      "Needs the Live Streams switch (off by default): Server Settings, or 'oppi config set features.liveStreams true'. The RTMP listener binds 127.0.0.1 only, on liveStreams.rtmpPort (default 1935), while the switch is on and a stream exists.",
       "A name is 1–32 lowercase letters, digits and hyphens. The push URL's key only publishes; it never goes to a device and grants no viewing.",
       "Paired devices can stop and resume a stream too (Stop Stream in the app's viewer), never add or remove one or see its key. A paused stream's producer is refused with NetStream.Publish.Denied each time it tries.",
       "H.264, or HEVC over Enhanced RTMP; audio is dropped. Keep one keyframe a second and no B-frames. Through ffmpeg, encode with x264 '-tune zerolatency': its VideoToolbox encoders hold 5 to 12 frames even with '-realtime 1'.",

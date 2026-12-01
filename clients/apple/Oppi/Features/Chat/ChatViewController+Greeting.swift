@@ -30,7 +30,7 @@ extension ChatViewController {
     func loadAgentGreetingIfNeeded() {
         guard model.agentGreeting == nil, model.agentGreetingTask == nil,
               let agentId = session?.launch?.agentId, !agentId.isEmpty,
-              connection.offers(.agents), let api = apiClient
+              let api = apiClient
         else { return }
         model.agentGreetingTask = Task { [weak self] in
             let agents = try? await api.listAgents()

@@ -23,7 +23,7 @@ import { createServerResourceRoutes } from "../src/routes/server-resources.js";
 import type { RouteContext } from "../src/routes/types.js";
 import { announceViewListings, CHAT_INDEX_ID, serveViewSessions } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type { ServerMessage, Session, Workspace } from "../src/types.js";
 import { makeRequest, makeResponse } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";
@@ -163,7 +163,7 @@ async function fixture() {
     const views = manager;
     screens = new ScreensStreamMux({
       views: () => views.pluginViews(),
-      features: () => SERVER_FEATURE_PRESETS.all,
+      features: () => SERVER_FEATURE_DEFAULTS,
       workspaceExists: () => true,
     });
     const mux = screens;

@@ -16,15 +16,8 @@
       }
     },
     "features": {
-      "agents": true,
       "schedules": true,
-      "skills": true,
-      "extensions": true,
       "mcp": true,
-      "terminal": true,
-      "rex": true,
-      "herdr": true,
-      "browserPane": true,
       "liveStreams": true
     },
     "sidebar": [
@@ -36,8 +29,7 @@
         "scopes": [
           "server"
         ],
-        "at": "sidebar",
-        "feature": "skills"
+        "at": "sidebar"
       },
       {
         "id": "oppi.mcp",

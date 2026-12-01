@@ -1,92 +1,76 @@
 import XCTest
 
-/// Server Settings → Features against a real paired server: Plain Pi turns every feature off,
-/// and the sidebar (and, on iPad, a new pane's choices) keeps only chat, sessions and files.
-/// Turning Terminal back on brings back exactly Terminal. Screenshots go to
+/// The feature switches in Server Settings against a real paired server: Schedules and MCP
+/// Servers off save on the server and leave the sidebar (the server drops its MCP Servers
+/// entry), and one switch back on brings back exactly its place. Screenshots go to
 /// `/tmp/oppi-screenshots/server-features-*.png`.
 @MainActor
 final class ServerFeaturesE2ETests: E2ETestCase {
     override var e2eLaunchesSessionsInboxOnly: Bool { true }
     override var e2eAutoCreatesSessionOnLaunch: Bool { false }
 
-    /// The sidebar rows a server switch hides, by accessibility identifier. Skills and MCP Servers
-    /// are the server's plugin entries, whose rows the sidebar names by the entry's id, read from
-    /// `/server/info` while every switch is on.
+    /// The sidebar rows a server switch hides, by accessibility identifier. MCP Servers is the
+    /// server's plugin entry, whose row the sidebar names by the entry's id, read from
+    /// `/server/info` while its switch is on.
     private var switchedRows: [String] = []
 
     private func readSwitchedRows() throws {
         let sidebar = try e2eLabAPIJSON(method: "GET", path: "/server/info")["sidebar"] as? [[String: Any]]
-        let entry = { (feature: String) in
-            try XCTUnwrap(sidebar?.first { $0["feature"] as? String == feature }?["id"] as? String, "No \(feature) entry")
-        }
-        switchedRows = [
-            "workspace.agents.open", "workspace.schedules.open", "workspace.plugin.\(try entry("skills")).open",
-            "workspace.extensions.open", "workspace.plugin.\(try entry("mcp")).open", "workspace.terminal.open",
-        ]
+        let mcp = try XCTUnwrap(sidebar?.first { $0["feature"] as? String == "mcp" }?["id"] as? String, "No mcp entry")
+        switchedRows = ["workspace.schedules.open", "workspace.plugin.\(mcp).open"]
     }
 
     private var isPad: Bool { min(app.frame.width, app.frame.height) >= 700 }
 
+    private var device: String { isPad ? "ipad" : "iphone" }
+
     override func tearDownWithError() throws {
-        // The switches outlive a case on the shared server: every feature back on.
-        let allOn = Dictionary(uniqueKeysWithValues: Self.featureNames.map { ($0, true) })
-        _ = try? e2eLabAPIJSON(method: "PUT", path: "/server/features", body: allOn)
+        // The switches outlive a case on the shared server: both back on.
+        _ = try? e2eLabAPIJSON(method: "PUT", path: "/server/features", body: ["schedules": true, "mcp": true])
         try super.tearDownWithError()
     }
 
-    private static let featureNames = [
-        "agents", "schedules", "skills", "extensions", "mcp", "terminal", "rex", "herdr", "browserPane",
-    ]
-
-    func testPlainPiLeavesChatSessionsAndFilesAndOneSwitchComesBack() throws {
+    func testSwitchesInServerSettingsHideTheirPlacesAndOneComesBack() throws {
         try readSwitchedRows()
-        openFeatures()
-        try saveLabScreenshot(name: "server-features-\(device)-all-on")
-        // The presets sit at the top, above every switch.
-        let plainPi = app.buttons["server.features.plainPi"]
-        XCTAssertTrue(plainPi.waitForExistence(timeout: 10) && plainPi.isHittable, "Plain Pi is not at the top")
-        tap(plainPi, named: "Plain Pi")
-        waitForSwitch("server.features.agents", on: false)
-        waitForSwitch("server.features.skills", on: false)
-        try saveLabScreenshot(name: "server-features-\(device)-plain-pi-switches")
+        openSidebar()
+        expectSidebar(showing: Set(switchedRows))
+
+        openServerSettings()
+        try saveLabScreenshot(name: "server-features-\(device)-server-settings")
+        setSwitch("schedules", on: false)
+        setSwitch("mcp", on: false)
         let saved = try e2eLabAPIJSON(method: "GET", path: "/server/features")
-        XCTAssertEqual(saved.values.compactMap { $0 as? Bool }.filter { $0 }.count, 0, "The server kept a feature on: \(saved)")
-
+        XCTAssertEqual(saved["schedules"] as? Bool, false, "The server kept Schedules on: \(saved)")
+        XCTAssertEqual(saved["mcp"] as? Bool, false, "The server kept MCP on: \(saved)")
         openSidebar()
-        XCTAssertTrue(app.buttons["workspace.settings.open"].waitForExistence(timeout: 10), "The sidebar did not show")
         expectSidebar(showing: [])
-        try saveLabScreenshot(name: "server-features-\(device)-plain-pi-sidebar")
-        if isPad {
-            expectLauncher(offering: ["sessions", "files"], hiding: ["terminal", "web"])
-            try saveLabScreenshot(name: "server-features-\(device)-plain-pi-launcher")
-        }
+        try saveLabScreenshot(name: "server-features-\(device)-off-sidebar")
 
-        // One switch back: exactly Terminal returns.
-        openFeatures()
-        let terminal = app.switches["server.features.terminal"]
-        XCTAssertTrue(scrollToElement(terminal, in: app.collectionViews["server.features.list"], timeout: 20), "No Terminal switch")
-        tap(terminal, named: "Terminal switch")
-        waitForSwitch("server.features.terminal", on: true)
+        // One switch back: exactly Schedules returns.
+        openServerSettings()
+        setSwitch("schedules", on: true)
         openSidebar()
-        expectSidebar(showing: ["workspace.terminal.open"])
-        try saveLabScreenshot(name: "server-features-\(device)-terminal-back-sidebar")
-        if isPad {
-            expectLauncher(offering: ["sessions", "files", "terminal"], hiding: ["web"])
-        }
+        expectSidebar(showing: ["workspace.schedules.open"])
+        try saveLabScreenshot(name: "server-features-\(device)-schedules-back-sidebar")
     }
 
-    private var device: String { isPad ? "ipad" : "iphone" }
-
-    /// Server Settings → Features, from wherever the app is.
-    private func openFeatures() {
+    /// Server Settings, from wherever the app is, with its switches loaded.
+    private func openServerSettings() {
         returnToInbox()
         closeSidebar()
         tap(app.buttons["server.switcher"], named: "server switcher", timeout: 15)
         tap(app.buttons["hostSwitcher.serverSettings"], named: "Server Settings", timeout: 5)
         XCTAssertTrue(app.navigationBars["Server Settings"].waitForExistence(timeout: 10), "Server Settings did not open")
-        tapListButton("server.row.features", named: "Features row", in: "server.details.list")
-        XCTAssertTrue(app.navigationBars["Features"].waitForExistence(timeout: 10), "Features did not open")
-        waitForSwitch("server.features.agents", on: nil)
+    }
+
+    /// Scrolls to the feature's switch, flips it to `on`, and waits for the saved value.
+    private func setSwitch(_ feature: String, on: Bool) {
+        let identifier = "server.features.\(feature)"
+        let element = app.switches[identifier]
+        XCTAssertTrue(scrollToElement(element, in: app.collectionViews["server.details.list"], timeout: 20), "No \(identifier) switch")
+        waitForSwitch(element, identifier, on: !on)
+        tap(element, named: "\(feature) switch")
+        waitForSwitch(element, identifier, on: on)
     }
 
     /// Back until the root of the stack: the sessions inbox. Server Settings has a switcher of
@@ -111,6 +95,7 @@ final class ServerFeaturesE2ETests: E2ETestCase {
         returnToInbox()
         let toggle = app.buttons["workspace.sidebar.open"]
         if toggle.waitForExistence(timeout: 5), toggle.isHittable { toggle.tap() }
+        XCTAssertTrue(app.buttons["workspace.settings.open"].waitForExistence(timeout: 10), "The sidebar did not show")
     }
 
     private func expectSidebar(showing shown: Set<String>) {
@@ -124,32 +109,8 @@ final class ServerFeaturesE2ETests: E2ETestCase {
         }
     }
 
-    /// A new pane's choices: ⌘D beside the focused pane the first time; later the launcher
-    /// already open, which follows a switch while it shows.
-    private func expectLauncher(offering shown: [String], hiding hidden: [String]) {
-        returnToInbox()
-        closeSidebar()
-        if !app.buttons["pane.launcher.sessions"].exists { app.typeKey("d", modifierFlags: .command) }
-        XCTAssertTrue(app.buttons["pane.launcher.sessions"].waitForExistence(timeout: 10), "⌘D opened no launcher")
-        for choice in shown {
-            XCTAssertTrue(app.buttons["pane.launcher.\(choice)"].waitForExistence(timeout: 10), "The launcher has no \(choice)")
-        }
-        for choice in hidden {
-            XCTAssertFalse(app.buttons["pane.launcher.\(choice)"].exists, "The launcher offers \(choice)")
-        }
-    }
-
-    private func tapListButton(_ identifier: String, named name: String, in list: String) {
-        let button = app.buttons[identifier]
-        XCTAssertTrue(scrollToElement(button, in: app.collectionViews[list], timeout: 20), "No \(name)")
-        tap(button, named: name)
-    }
-
-    /// Waits for the switch to exist and, with `on`, for its value.
-    private func waitForSwitch(_ identifier: String, on: Bool?) {
-        let element = app.switches[identifier]
-        XCTAssertTrue(element.waitForExistence(timeout: 20), "No \(identifier) switch")
-        guard let on else { return }
+    /// Waits for the switch's value.
+    private func waitForSwitch(_ element: XCUIElement, _ identifier: String, on: Bool) {
         let value = NSPredicate(format: "value == %@", on ? "1" : "0")
         XCTAssertEqual(
             XCTWaiter.wait(for: [expectation(for: value, evaluatedWith: element)], timeout: 20),

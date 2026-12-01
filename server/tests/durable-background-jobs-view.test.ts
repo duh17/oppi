@@ -18,7 +18,7 @@ import { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";
 import { announceViewListings, CHAT_INDEX_ID, serveViewSessions } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type { ServerConfig, ServerMessage, Session } from "../src/types.js";
 import { serveDeviceHostToPlugins } from "../src/invite.js";
 import { makeTempDir } from "./harness/temp-dir.js";
@@ -171,7 +171,7 @@ async function fixture() {
   serveViewSessions(manager.viewSessions());
   const screens = new ScreensStreamMux({
     views: () => manager.pluginViews(),
-    features: () => SERVER_FEATURE_PRESETS.all,
+    features: () => SERVER_FEATURE_DEFAULTS,
     workspaceExists: () => true,
   });
   announceViewListings(() => screens.featuresChanged());

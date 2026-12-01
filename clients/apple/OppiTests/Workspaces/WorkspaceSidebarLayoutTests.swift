@@ -68,9 +68,9 @@ struct WorkspaceSidebarLayoutTests {
             .allSessions, .utility(.sshTerminal), .utility(.pinned), .utility(.agents), .utility(.schedules),
             .utility(.extensions), .utility(.rex),
         ])
-        // Terminal off on the server: no row, and the layout keeps its spot for when it is back.
-        #expect(!places(stored, plugins: [Self.mcp]) { $0 != .terminal }.contains(.utility(.sshTerminal)))
-        #expect(stored.order.first == .terminal)
+        // Schedules off on the server: no row, and the layout keeps its spot for when it is back.
+        #expect(!places(stored, plugins: [Self.mcp]) { $0 != .schedules }.contains(.utility(.schedules)))
+        #expect(stored.order.firstIndex(of: .schedules) == 3)
     }
 
     /// All Sessions is not in the layout: a plugin place ordered before every

@@ -24,7 +24,7 @@ Paths use dot notation. `oppi config set` with no arguments lists the supported 
 | `runtimeEnv.<NAME>` | An environment variable for sessions and the server, such as a provider API key. Stored in plain text. |
 | `asr.*`, `tts.*` | [Voice](#voice) backends |
 | `push.mode`, `push.relays` | [Push](#push) |
-| `features`, `features.<name>` | Which [features](settings.md#features) the server offers |
+| `features`, `features.<name>` | The [feature switches](settings.md#feature-switches): `schedules`, `mcp`, `liveStreams` |
 | `experimental.serverDurable` | `true` starts new sessions on the [durable engine](sessions.md#durable-sessions); unset or `false` (the default) starts every new session on Classic |
 | `serverMetrics.enabled` | Sample CPU, memory, disk, and GPU for the app's **Server Metrics** page |
 | `uploadStore.maxFileBytes`, `uploadStore.maxTurnBytes` | [Attachment](#attachment-uploads) caps |

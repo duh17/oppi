@@ -12,7 +12,7 @@ import {
 } from "../src/durable-extension-api.js";
 import { PluginHost } from "../src/plugin-host.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type {
   McpAddServerRequest,
   McpServerSummary,
@@ -144,7 +144,7 @@ class FakeSocket extends EventEmitter {
 function connect() {
   const mux = new ScreensStreamMux({
     views: async () => host.views(),
-    features: () => SERVER_FEATURE_PRESETS.all,
+    features: () => SERVER_FEATURE_DEFAULTS,
     workspaceExists: () => true,
   });
   const ws = new FakeSocket();

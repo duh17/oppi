@@ -59,7 +59,7 @@ enum SSHTerminalSwitcher {
         if let rexPane { return "Rex \u{00B7} " + rexPane.label }
         if let folder { return folderName(folder) }
         // What the terminal runs.
-        let command = profile.commandOnConnect()?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let command = profile.startupCommand?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         return command.isEmpty ? "Login shell" : command
     }
 

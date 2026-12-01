@@ -1,29 +1,23 @@
 /**
- * Feature switches: whether each larger feature exists on this server, for every device that uses
- * it. Plain Pi (chat, sessions and files) has no switch. Stored as `features` in `config.json`,
- * where an absent key is its default: on, so an older config and an older app see every feature,
- * except an opt-in feature that adds a footprint of its own (`OFF_BY_DEFAULT`). Listed whole in
- * `/server/info` and `GET /server/features`.
+ * Feature switches: server behaviour the owner turns off for every device. Only features the
+ * server itself runs have one; a surface the app only shows or hides has none, and each device
+ * hides it in Edit Sidebar. Stored as `features` in `config.json`, where an absent key is its
+ * default: on, except an opt-in feature that adds a footprint of its own (`OFF_BY_DEFAULT`).
+ * Listed whole in `/server/info` and `GET /server/features`; an app reads an absent key as its
+ * default.
  *
- * Readers: the app hides an off feature's entry points (sidebar, pane launcher, chat bar, links);
- * the server stops loading MCP tools into new sessions while `mcp` is off, lists a plugin
- * sidebar entry only while its feature is on (`plugin-screens.ts`, `screens-stream.ts`), and
- * binds the RTMP ingest only while `liveStreams` is on (`live-streams/live-streams.ts`).
+ * Readers: the schedule runner starts no runs while `schedules` is off (and the app hides
+ * Schedules), new sessions load no MCP tools while `mcp` is off, a built-in sidebar entry is
+ * listed only while its feature is on (`plugin-views.ts`, `screens-stream.ts`), and the RTMP
+ * ingest binds only while `liveStreams` is on (`live-streams/live-streams.ts`).
  */
 import type { ServerConfig, ServerFeature } from "./types.js";
 import { isRecord } from "./json-shape.js";
 
 /** Every switch, in the order Server Settings lists them. */
 export const SERVER_FEATURES = [
-  "agents",
   "schedules",
-  "skills",
-  "extensions",
   "mcp",
-  "terminal",
-  "rex",
-  "herdr",
-  "browserPane",
   "liveStreams",
 ] as const satisfies readonly ServerFeature[];
 
@@ -38,18 +32,6 @@ void everyFeatureListed;
 export type ServerFeatureSwitches = Record<ServerFeature, boolean>;
 export type ServerFeaturePatch = Partial<ServerFeatureSwitches>;
 
-function every(on: boolean): ServerFeatureSwitches {
-  return Object.fromEntries(
-    SERVER_FEATURES.map((feature) => [feature, on]),
-  ) as ServerFeatureSwitches;
-}
-
-/** Named sets of switches: `all` turns every feature on, `plainPi` every feature off. */
-export const SERVER_FEATURE_PRESETS = {
-  all: every(true),
-  plainPi: every(false),
-} as const satisfies Record<string, ServerFeatureSwitches>;
-
 /** Every switch as a new server has it: on, except the opt-in ones. */
 export const SERVER_FEATURE_DEFAULTS: Readonly<ServerFeatureSwitches> = Object.fromEntries(
   SERVER_FEATURES.map((feature) => [feature, !OFF_BY_DEFAULT.has(feature)]),
@@ -57,9 +39,20 @@ export const SERVER_FEATURE_DEFAULTS: Readonly<ServerFeatureSwitches> = Object.f
 
 /**
  * Switches an earlier server had, skipped wherever switches are read, even strictly, so an older
- * config file or app still saves: `godotPane` switched the removed Godot pane.
+ * config file or app still saves (an older app's Plain Pi and Turn All On send every switch it
+ * knows): `godotPane` switched the removed Godot pane; the rest only hid app surfaces, which are
+ * now always there.
  */
-const RETIRED_FEATURES: ReadonlySet<string> = new Set(["godotPane"]);
+const RETIRED_FEATURES: ReadonlySet<string> = new Set([
+  "godotPane",
+  "agents",
+  "skills",
+  "extensions",
+  "terminal",
+  "rex",
+  "herdr",
+  "browserPane",
+]);
 
 export function isServerFeature(value: unknown): value is ServerFeature {
   return typeof value === "string" && (SERVER_FEATURES as readonly string[]).includes(value);

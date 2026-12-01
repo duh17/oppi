@@ -16,8 +16,7 @@ extension AppOpener {
             profiles: SSHTerminalProfileStore().load(),
             // The Rexes this device reaches over Tailscale with no saved host:
             // the ones added by Tailscale name, which the Rex screen lists too.
-            tailnetRex: RexDirectStore().tailnetHosts(),
-            serverOffersRex: serverId.map { coordinator.server($0, offers: .rex) } ?? true
+            tailnetRex: RexDirectStore().tailnetHosts()
         )
         // The host's shell is behind this link, so a locked server asks first.
         if let serverId, route.opensPane {
@@ -57,8 +56,6 @@ enum TerminalLinkPresenter {
         switch route {
         case .invalid:
             toast(String(localized: "This terminal link is not valid."))
-        case .rexOff:
-            toast(String(localized: "Rex is turned off on this server. Turn it on in Server Settings › Features."))
         case .noServerHost:
             toast(String(localized: "Connect to a server first, then tap the terminal link again."))
         case .addHost(let serverHost):

@@ -207,12 +207,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         }
 
         /// Whether the server offers `feature`: its switch is on, by the feature's default when
-        /// the server does not list it, and Herdr, which runs inside an SSH shell, also needs
-        /// Terminal. Rex stands alone: it is reached on its own server, so Terminal off leaves it.
+        /// the server does not list it.
         func offers(_ feature: ServerFeature) -> Bool {
-            guard features?[feature.rawValue] ?? feature.isOnByDefault else { return false }
-            if feature == .herdr { return offers(.terminal) }
-            return true
+            features?[feature.rawValue] ?? feature.isOnByDefault
         }
 
         /// Durable Sessions is on, so Quick Session offers the engine pill: `sessionEngines`, or

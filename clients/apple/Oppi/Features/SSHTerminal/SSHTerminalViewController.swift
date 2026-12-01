@@ -2457,7 +2457,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// then opened without leaving it.
     private func openMultiplexerFolderIfNeeded() {
         guard let session, let target = session.multiplexerFolder, channel.connected,
-              let kind = SSHTerminalMultiplexerKind.detected(in: session.connectedProfile?.commandOnConnect()),
+              let kind = SSHTerminalMultiplexerKind.detected(in: session.connectedProfile?.startupCommand),
               case .inHostTerminal(let run)? = kind.multiplexer.opening(target) else { return }
         session.multiplexerFolder = nil
         openFolderInMultiplexer(target, multiplexer: kind.multiplexer, run: run)

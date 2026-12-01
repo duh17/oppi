@@ -15,7 +15,7 @@ import { screenPageToSend } from "../src/plugin-screens.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { ServerResourceNotFoundError } from "../src/server-resource-service.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type { ScreenPage, ScreensClientMessage, ScreensServerMessage } from "../src/types.js";
 import { filesPage } from "../plugins/skills-screen/pages.js";
 import { makeTempDir } from "./harness/temp-dir.js";
@@ -103,7 +103,7 @@ class FakeSocket extends EventEmitter {
 function connect() {
   const mux = new ScreensStreamMux({
     views: async () => host.views(),
-    features: () => SERVER_FEATURE_PRESETS.all,
+    features: () => SERVER_FEATURE_DEFAULTS,
     workspaceExists: () => true,
   });
   const ws = new FakeSocket();

@@ -16,7 +16,7 @@ final class SSHTerminalHostListViewController:
     private let profileStore: @Sendable () -> SSHTerminalProfileStore
 
     /// A host row's terminal follows the window's server switches, as the page does.
-    private lazy var session = SSHTerminalConnectSession(access: { [weak self] in self?.access ?? .all })
+    private lazy var session = SSHTerminalConnectSession()
     private var chrome: SSHTerminalConnectChrome?
     private var profiles: [SSHTerminalProfile] = []
     private var connectingProfile = SSHTerminalProfile()
@@ -42,12 +42,6 @@ final class SSHTerminalHostListViewController:
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
-
-    /// What the window's server offers (its Rex and Herdr switches): what a host's terminal
-    /// may run.
-    private var access: SSHTerminalMultiplexerAccess {
-        .offered(by: AppRootEnvironment.near(self)?.windowConnection)
-    }
 
     override func viewDidLoad() {
         super.viewDidLoad()

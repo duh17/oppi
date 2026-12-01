@@ -45,8 +45,6 @@ Touch and hold a file or folder link, a file row, or a file pill for **Open Here
 - Oppi never opens a paired server's own address there and never skips certificate checks.
 - Pages use their own website data store, apart from Safari's ([Privacy](privacy.md)).
 
-A server can turn web page panes off ([Features](settings.md#features)); web links then open in a sheet.
-
 ## Keyboard
 
 With a hardware keyboard, these commands are in the iPad menu bar and in the list you see when you hold ⌘.

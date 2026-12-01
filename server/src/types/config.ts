@@ -97,20 +97,10 @@ export interface AccessTokenRecord {
 }
 
 /**
- * A feature the server owner turns off for every device. Plain Pi (chat, sessions and files) has
- * no switch; each larger feature has one. The list with its order is `SERVER_FEATURES`.
+ * Server behaviour the owner turns off for every device. The list with its order is
+ * `SERVER_FEATURES`.
  */
-export type ServerFeature =
-  | "agents"
-  | "schedules"
-  | "skills"
-  | "extensions"
-  | "mcp"
-  | "terminal"
-  | "rex"
-  | "herdr"
-  | "browserPane"
-  | "liveStreams";
+export type ServerFeature = "schedules" | "mcp" | "liveStreams";
 
 export interface ServerConfig {
   configVersion?: number;

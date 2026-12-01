@@ -1,8 +1,7 @@
 import UIKit
 
 /// What a fresh split shows: the workspace's Sessions, Files, a Terminal,
-/// Rex, or a Web Page, as large choices. Terminal, Rex and Web Page show only
-/// while the leaf's server offers them (`ServerFeature`). Picking one replaces the
+/// Rex, or a Web Page, as large choices. Picking one replaces the
 /// launcher in its leaf; Rex opens the Terminal page's Rex list, Web Page
 /// the browser with its address field up. New Session
 /// waits for two live chats per server, so a new chat never takes the place
@@ -19,21 +18,6 @@ import UIKit
 final class PaneLauncherViewController: UIViewController {
     enum Choice: CaseIterable {
         case sessions, files, terminal, rex, web
-
-        /// The server switch a choice needs; Sessions and Files are plain Pi.
-        var feature: ServerFeature? {
-            switch self {
-            case .sessions, .files: nil
-            case .terminal: .terminal
-            case .rex: .rex
-            case .web: .browserPane
-            }
-        }
-
-        /// The choices for a leaf on a server that `offers` these features.
-        static func offered(by offers: (ServerFeature) -> Bool) -> [Self] {
-            allCases.filter { $0.feature.map(offers) ?? true }
-        }
     }
 
     /// The narrowest a choice gets in a two-column grid.
@@ -53,7 +37,6 @@ final class PaneLauncherViewController: UIViewController {
     private let grid = UIStackView()
     private let pinned = UIStackView()
     private var buttons: [UIButton] = []
-    private var shownChoices: [Choice] = []
     private var shownPins: [PinnedChoice] = []
     private var preferredWidth: NSLayoutConstraint?
     private(set) var columns = 1
@@ -115,7 +98,8 @@ final class PaneLauncherViewController: UIViewController {
             content.widthAnchor.constraint(lessThanOrEqualTo: frame.widthAnchor, constant: -2 * Self.margin),
             preferredWidth,
         ])
-        showChoices(offeredChoices)
+        buttons = Choice.allCases.map(button(for:))
+        arrange(columns: 1)
     }
 
     override func viewDidLayoutSubviews() {
@@ -136,24 +120,8 @@ final class PaneLauncherViewController: UIViewController {
         super.updateProperties()
         // Observation tracking re-runs this when the theme store or the pins change.
         view.backgroundColor = root?.themeStore.backgroundColor ?? .systemBackground
-        // A server switch that changes while the launcher is up adds or takes away its choice.
-        let offered = offeredChoices
-        if offered != shownChoices { showChoices(offered) }
         let choices = (pins?.store.pins ?? []).filter { $0.target.isBrowserPlace }.map { PinnedChoice(pin: $0, workspaceName: workspaceName($0.target.workspaceId)) }
         if choices != shownPins { showPinned(choices) }
-    }
-
-    /// The choices this leaf's server offers now (its connection is observed).
-    private var offeredChoices: [Choice] {
-        guard let coordinator = root?.coordinator else { return Choice.offered { _ in true } }
-        return Choice.offered { coordinator.server(serverId, offers: $0) }
-    }
-
-    private func showChoices(_ choices: [Choice]) {
-        shownChoices = choices
-        buttons = choices.map(button(for:))
-        arrange(columns: 1)
-        view.setNeedsLayout()
     }
 
     /// This leaf's server's pins, never the window's active server's.

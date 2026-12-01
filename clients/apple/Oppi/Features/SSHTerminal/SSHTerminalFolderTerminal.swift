@@ -19,23 +19,12 @@ struct SSHTerminalFolderTarget: Equatable {
     let label: String
     /// The folder is a session's git worktree, so Herdr opens it as one.
     let isWorktree: Bool
-    /// What the server this folder belongs to offers of Rex and Herdr, as it was when the
-    /// terminal was asked for (`SSHTerminalMultiplexerAccess.offered(by:)`): with its Herdr
-    /// switch off a Herdr host opens the folder in a plain shell.
-    let serverOffers: SSHTerminalMultiplexerAccess
 
-    init(
-        serverHost: String,
-        folder: String,
-        label: String = "",
-        isWorktree: Bool = false,
-        serverOffers: SSHTerminalMultiplexerAccess = .all
-    ) {
+    init(serverHost: String, folder: String, label: String = "", isWorktree: Bool = false) {
         self.serverHost = serverHost
         self.folder = folder
         self.label = label
         self.isWorktree = isWorktree
-        self.serverOffers = serverOffers
     }
 
     var isUsable: Bool {
@@ -123,7 +112,7 @@ enum SSHTerminalHostMatch {
 
     /// A host whose Run on Connect command starts a multiplexer this device may use.
     private static func startsAMultiplexer(_ profile: SSHTerminalProfile) -> Bool {
-        SSHTerminalMultiplexerKind.detected(in: profile.commandOnConnect()) != nil
+        SSHTerminalMultiplexerKind.detected(in: profile.startupCommand) != nil
     }
 
     private static func hasNoStartupCommand(_ profile: SSHTerminalProfile) -> Bool {
@@ -315,7 +304,7 @@ enum SSHTerminalFolderEntry {
         session.listsRexSessions = false
         guard let target else { return }
         // No multiplexer: the plain login shell in the folder.
-        guard let multiplexer = SSHTerminalMultiplexerKind.detected(in: profile.commandOnConnect(target.serverOffers))?.multiplexer else {
+        guard let multiplexer = SSHTerminalMultiplexerKind.detected(in: profile.startupCommand)?.multiplexer else {
             session.folder = target.folder
             return
         }

@@ -14,7 +14,7 @@ import { PluginHost } from "../src/plugin-host.js";
 import { screenPageToSend, SCREENS_VERSION } from "../src/plugin-screens.js";
 import { CHAT_INDEX_ID, viewListings } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type {
   ScreenMarkdownRow,
   ScreenPage,
@@ -94,7 +94,7 @@ class FakeSocket extends EventEmitter {
 function connect(watched = "list") {
   const mux = new ScreensStreamMux({
     views: async () => host.views(),
-    features: () => SERVER_FEATURE_PRESETS.all,
+    features: () => SERVER_FEATURE_DEFAULTS,
     workspaceExists: () => true,
   });
   const ws = new FakeSocket();
@@ -140,7 +140,7 @@ const markdownRow = (page: ScreenPage | undefined): ScreenMarkdownRow | undefine
 
 describe("Server Metrics plugin screen", () => {
   it("is listed in the server menu only while sampling is on, and never in the sidebar", () => {
-    const listings = () => viewListings(host.views(), SERVER_FEATURE_PRESETS.all);
+    const listings = () => viewListings(host.views(), SERVER_FEATURE_DEFAULTS);
     const off = listings();
     expect(off.serverMenu).toEqual([]);
     expect(off.sidebar).toEqual([]);

@@ -376,8 +376,7 @@ extension WorkspaceDetailViewController {
             SSHTerminalFolderTarget(
                 serverHost: host,
                 folder: SSHTerminalFolderTarget.workspace(workspace) ?? "",
-                label: workspace.name,
-                serverOffers: .offered(by: connection)
+                label: workspace.name
             ),
             from: self
         )

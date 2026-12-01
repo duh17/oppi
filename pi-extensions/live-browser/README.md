@@ -6,7 +6,7 @@ An example Oppi [plugin](../../docs/extensions/plugins.md): while an agent works
 
 When the agent does something in a watched browser while one of its tool calls runs, the chat shows that browser live under the row of the call running then, with **Open** for the full viewer (beside the chat on iPad). A code mode script that drives the browser shows it under the code mode row. It stops 20 seconds after the browser goes quiet, and the view keeps the last picture, marked **Paused · waiting for the agent**, until the agent's next step in the browser starts it again; it goes as soon as the turn ends.
 
-The stream is `browser` (`browser-2` to `browser-4` while another program publishes to the first); `oppi stream list` shows it, and **Live Streams** must be on (Server Settings → Features). The plugin adds the stream each time it starts; the server keeps it in memory and drops it about 10 minutes after it was last live or watched.
+The stream is `browser` (`browser-2` to `browser-4` while another program publishes to the first); `oppi stream list` shows it, and **Live Streams** must be on (Server Settings). The plugin adds the stream each time it starts; the server keeps it in memory and drops it about 10 minutes after it was last live or watched.
 
 ## When it starts
 

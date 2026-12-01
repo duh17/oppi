@@ -132,10 +132,10 @@ enum WorkspaceSidebarPlaces {
     }
 
     /// The places a server offers, in their default order (`order`): the built-in ones this
-    /// window's server offers (`offers`, its feature switches) and its plugin entries that have a
-    /// sidebar row; an entry sorts after a built-in place of the same order. The server lists only
-    /// plugin entries whose feature is on, so a feature off on the server has no place here, and
-    /// none in Edit Sidebar. Pinned needs a server that keeps pins (`ServerConnection.pinsAvailable`).
+    /// window's server offers (`offers`, its feature switches: Schedules) and its plugin entries
+    /// that have a sidebar row; an entry sorts after a built-in place of the same order. The server
+    /// lists only plugin entries whose feature is on, so a feature off on the server has no place
+    /// here, and none in Edit Sidebar. Pinned needs a server that keeps pins (`ServerConnection.pinsAvailable`).
     static func offered(
         plugins: [PluginScreenSidebarEntry],
         pinsAvailable: Bool,

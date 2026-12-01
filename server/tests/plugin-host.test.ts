@@ -435,6 +435,7 @@ describe("plugin host", () => {
     owned("taken", viewFacet("board"));
     owned("reserved", viewFacet("oppi.usage"));
     owned("menu", viewFacet("my.menu", "serverMenu({ order: 1 })"));
+    owned("switched", viewFacet("my.switched", 'sidebar({ order: 1, feature: "mcp" })'));
     owned(
       "upstream",
       viewFacet(
@@ -459,6 +460,7 @@ describe("plugin host", () => {
       taken: 'View "board": its id is taken by plugin "views"',
       reserved: 'View "oppi.usage": ids that start with "oppi." are Oppi\'s own',
       menu: 'View "my.menu": only Oppi\'s built-in plugins add views to the server menu',
+      switched: 'View "my.switched": only Oppi\'s built-in plugins name a feature switch',
       upstream:
         'server.ts imports "@earendil-works/chord", "left-pad", "../fine/lib/helper.ts": a plugin\'s server.ts imports only oppi/v1, oppi/v1/schema, Node\'s own modules, its own files and the packages its package.json depends on (never an @earendil-works one)',
     });

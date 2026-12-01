@@ -116,23 +116,20 @@ struct ServerAdapter: Sendable {
         try await resolved(serverId).loadSettings(endpoint)
     }
 
-    /// Writes `value` to the declarations' fields, all on `endpoint`, in one request (one
-    /// field for a single setting). `baseRevision` is sent only when the route revisions
-    /// its document and the last document carried a revision; a route without revisions
-    /// has no conflict path.
+    /// Writes `value` to the declaration's field on `endpoint`. `baseRevision` is sent only
+    /// when the route revisions its document and the last document carried a revision; a
+    /// route without revisions has no conflict path.
     func save<Value>(
-        _ declarations: [SettingDeclaration<Value>],
+        _ declaration: SettingDeclaration<Value>,
         _ value: Value,
         endpoint: SettingEndpoint,
         revisioned: Bool,
         baseRevision: Int?,
         serverId: String
     ) async throws -> SettingsServerDocument {
-        let encoded = try Self.encode(value)
-        let fields = Dictionary(uniqueKeysWithValues: declarations.map { ($0.key, encoded) })
-        return try await resolved(serverId).saveSettings(
+        try await resolved(serverId).saveSettings(
             endpoint,
-            fields: fields,
+            fields: [declaration.key: Self.encode(value)],
             baseRevision: revisioned ? baseRevision : nil
         )
     }

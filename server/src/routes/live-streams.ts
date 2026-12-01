@@ -100,7 +100,7 @@ export function createLiveStreamRoutes(ctx: RouteContext, helpers: RouteHelpers)
         if (!owner || !isLocalRequest(req)) return false;
         const name = read[1] ?? "";
         if (!streams.enabled) {
-          helpers.error(res, 404, "Live Streams is off (Server Settings → Features)");
+          helpers.error(res, 404, "Live Streams is off (Server Settings)");
           return true;
         }
         if (!streams.has(name)) {

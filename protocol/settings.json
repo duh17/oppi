@@ -56,20 +56,13 @@
       "key": "features",
       "scope": "server",
       "storage": "config",
-      "type": "{ agents: boolean, schedules: boolean, skills: boolean, extensions: boolean, mcp: boolean, terminal: boolean, rex: boolean, herdr: boolean, browserPane: boolean, liveStreams: boolean }",
+      "type": "{ schedules: boolean, mcp: boolean, liveStreams: boolean }",
       "default": {
-        "agents": true,
         "schedules": true,
-        "skills": true,
-        "extensions": true,
         "mcp": true,
-        "terminal": true,
-        "rex": true,
-        "herdr": true,
-        "browserPane": true,
         "liveStreams": false
       },
-      "validation": "PUT /server/features takes only the switches it changes, each true or false; an unknown name is a 400. Absent from config.json means its default: on, except liveStreams.",
+      "validation": "PUT /server/features takes only the switches it changes, each true or false; an unknown name is a 400, and a retired one (agents, skills, extensions, terminal, rex, herdr, browserPane, godotPane) is skipped, so an older app's preset still saves. Absent from config.json means its default: on, except liveStreams.",
       "revisioned": false
     },
     {

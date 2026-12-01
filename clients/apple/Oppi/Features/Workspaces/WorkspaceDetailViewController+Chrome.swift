@@ -73,9 +73,7 @@ extension WorkspaceDetailViewController {
                 gitStatusEnabled: detail.workspace.gitStatusEnabled,
                 loadedStatus: detail.gitStatus
             ),
-            // Terminal also needs the server's Terminal switch on.
-            showsTerminal: SSHTerminalFolderTarget.workspace(detail.workspace) != nil
-                && connection?.offers(.terminal) ?? true,
+            showsTerminal: SSHTerminalFolderTarget.workspace(detail.workspace) != nil,
             title: title
         )
         if bars != barState {

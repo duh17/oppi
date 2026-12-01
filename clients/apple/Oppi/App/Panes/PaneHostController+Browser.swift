@@ -15,14 +15,12 @@ extension PaneHostController {
     /// Opens `url` in a pane beside the focused one, where a web page goes
     /// (`PanePlacement.sideContent`): a web page pane already open loads it in
     /// place. Says which pane took it, by what that pane was before the tap.
-    /// Nil when it belongs in Safari's sheet: on a compact window, with no
-    /// room for a pane, or when the focused pane's server turned its Web Pages
-    /// in Panes switch off.
+    /// Nil when it belongs in Safari's sheet: on a compact window, or with no
+    /// room for a pane.
     @discardableResult
     func openBrowser(_ url: URL) -> WebLinkBranch? {
         let serverId = panes.context(of: focusedCell).serverId
-        guard let root = AppRootEnvironment.near(self),
-              root.coordinator.server(serverId, offers: .browserPane) else { return nil }
+        guard let root = AppRootEnvironment.near(self) else { return nil }
         let destination = NavigationDestination.page(.entry(PaneStackEntry(serverId: serverId, route: .browser(url))))
         let before = panes.cellLayout
         let framesBefore = cellPresentation?.frames ?? [:]

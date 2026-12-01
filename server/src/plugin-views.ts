@@ -158,7 +158,7 @@ export type ViewPlacement =
       readonly order: number;
       /** Also one host workspace's own page, opened from Workspace Settings by `feature`. */
       readonly workspace?: boolean;
-      /** The server switch (Server Settings › Features) that hides the view while off. */
+      /** The server switch (Server Settings) that hides the view while off; built-ins only. */
       readonly feature?: ServerFeature;
     }
   | {

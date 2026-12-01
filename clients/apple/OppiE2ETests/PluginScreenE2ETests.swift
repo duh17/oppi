@@ -18,9 +18,11 @@ final class PluginScreenE2ETests: E2ETestCase {
         "screen.\(entry).\(page).\(section).\(row)"
     }
 
-    private func findEntry(feature: String = "mcp") throws {
+    /// The sidebar entry whose `key` is `value` in `/server/info`: MCP Servers by its feature switch,
+    /// Skills (which has none) by its id.
+    private func findEntry(where key: String = "feature", is value: String = "mcp") throws {
         let sidebar = try e2eLabAPIJSON(method: "GET", path: "/server/info")["sidebar"] as? [[String: Any]]
-        entry = try XCTUnwrap(sidebar?.first { $0["feature"] as? String == feature }?["id"] as? String, "No \(feature) entry")
+        entry = try XCTUnwrap(sidebar?.first { $0[key] as? String == value }?["id"] as? String, "No entry with \(key) \(value)")
     }
 
     /// The Add sheet filled with `name` and an HTTP URL, then Add.
@@ -122,7 +124,7 @@ final class PluginScreenE2ETests: E2ETestCase {
     }
 
     func testSkillsPageSearchesSwitchesAndOpensFiles() throws {
-        try findEntry(feature: "skills")
+        try findEntry(where: "id", is: "oppi.skills")
         let catalog = try e2eLabAPIJSON(method: "GET", path: "/server/resources/skills")["skills"] as? [[String: Any]] ?? []
         guard let release = catalog.first(where: { $0["name"] as? String == "release-checklist" })?["id"] as? String else {
             throw XCTSkip("The server has no seeded Skills (e2e.sh --native copies server/e2e/skills)")

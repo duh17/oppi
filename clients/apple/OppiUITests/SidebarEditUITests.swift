@@ -54,12 +54,6 @@ final class SidebarEditUITests: XCTestCase, PreviewUITestCase {
         let list = app.collectionViews["workspace.sidebar.edit.list"]
         XCTAssertTrue(list.waitUntilExists(timeout: 5), "Edit Sidebar did not open")
         XCTAssertTrue(app.cells["workspace.sidebar.edit.row.agents"].waitUntilExists(timeout: 5), "Edit Sidebar lists the places")
-        if device == "ipad" {
-            XCTAssertTrue(
-                app.buttons["workspace.sidebar.edit.features"].waitUntilExists(timeout: 5),
-                "A server with feature switches has the Features row"
-            )
-        }
         capture("\(device)-edit-sidebar")
 
         app.switches["workspace.sidebar.edit.terminal"].tap()
@@ -130,9 +124,8 @@ final class SidebarEditUITests: XCTestCase, PreviewUITestCase {
     }
 
     private func launchShell() {
-        // A server with feature switches (Herdr off has no sidebar place), so
-        // Edit Sidebar has its Features row.
-        launchPreview(screen: "workspace-shell", environment: ["SCREENSHOT_FEATURES_OFF": "herdr"], colorScheme: "dark", ready: nil)
+        // A server with feature switches, at their defaults.
+        launchPreview(screen: "workspace-shell", environment: ["SCREENSHOT_FEATURES_OFF": "liveStreams"], colorScheme: "dark", ready: nil)
         XCTAssertTrue(app.collectionViews["workspace.sessionList"].waitUntilExists(timeout: 10), "The workspace shell did not appear")
     }
 

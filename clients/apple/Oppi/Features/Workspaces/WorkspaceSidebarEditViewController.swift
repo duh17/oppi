@@ -7,28 +7,19 @@ import UIKit
 /// All Sessions is always first and not listed. The sidebar redraws as each
 /// switch flips or row drops.
 ///
-/// A switch never turns a feature off: a feature off on the server has no
-/// place here at all, and the Features row under the list opens that server's
-/// Features page (`ServerFeaturesViewController`), which turns features on or
-/// off for every device. The row shows while the server has feature switches,
-/// as Server Settings' does.
+/// A switch never turns a feature off: Schedules off on the server (a switch
+/// in Server Settings) has no place here at all.
 ///
 /// The sidebar's Edit opens it as a popover beside the sidebar on a wide
 /// window and a sheet over the drawer on a compact one (`present(from:source:)`).
-final class WorkspaceSidebarEditViewController: BarCustomizeViewController<
-    WorkspaceSidebarPlaceID, WorkspaceSidebarEditViewController.Extra
-> {
-    enum Extra: Hashable, Sendable {
-        case features
-    }
-
+final class WorkspaceSidebarEditViewController: BarCustomizeViewController<WorkspaceSidebarPlaceID, Never> {
     private let root: AppRootEnvironment
 
     init(root: AppRootEnvironment, defaults: UserDefaults = .standard) {
         self.root = root
         let preference = WorkspaceSidebarPlaces.layoutPreference
-        // Read on every pass: a feature turned on or off from the Features
-        // row adds or removes its place while the screen is up.
+        // Read on every pass: a server feature turned on or off, or a plugin
+        // page that comes or goes, adds or removes its place while the screen is up.
         let offered = { Self.offeredPlaces(root: root) }
         let ids = { WorkspaceSidebarPlaces.layoutIDs(offered()) }
         super.init(surface: BarSurface(
@@ -89,65 +80,5 @@ final class WorkspaceSidebarEditViewController: BarCustomizeViewController<
             SymbolSizedLogo.image(named: $0, reference: place.systemImage, configuration: symbol, fallbackSide: 17)
         } ?? UIImage(systemName: place.systemImage, withConfiguration: symbol)
         return .init(title: place.title, image: image)
-    }
-
-    // MARK: - Features
-
-    /// The window's server, while it has feature switches to open.
-    private var featuresServer: PairedServer? {
-        guard let id = root.windowServerId, root.coordinator.serverHasFeatureSwitches(id) else { return nil }
-        return root.coordinator.serverStore.server(for: id)
-    }
-
-    /// Reads the server's switches each time the screen shows, for the
-    /// Features row's summary ("All On", "8 of 10 On").
-    override var loadPolicy: LoadPolicy { .eachAppearance }
-
-    override var offersPullToRefresh: Bool { false }
-
-    override func load() async throws {
-        guard let server = featuresServer else { return }
-        // One read brings every switch: they share the route's document.
-        _ = await root.coordinator.settings(for: server.id).reload(SettingsCatalog.feature(.agents))
-    }
-
-    override func extraSections() -> [BarCustomizeExtraSection<Extra>] {
-        guard let server = featuresServer else { return [] }
-        return [BarCustomizeExtraSection(
-            footer: String(localized: "Turns features on or off for every device that uses \(server.name). A feature that's off has no place above."),
-            rows: [.features]
-        )]
-    }
-
-    private var featuresSummary: String? {
-        featuresServer.flatMap { ServerFeaturesViewController.summary(root.coordinator.settings(for: $0.id)) }
-    }
-
-    override func inputs(ofExtra extra: Extra) -> AnyHashable {
-        AnyHashable([featuresServer?.name, featuresSummary])
-    }
-
-    private lazy var featuresRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Extra> { [weak self] cell, _, _ in
-        guard let self, let server = featuresServer else { return }
-        cell.configure(
-            title: String(localized: "Features on \(server.name)"),
-            image: .symbol("switch.2"),
-            value: featuresSummary,
-            identifier: "workspace.sidebar.edit.features"
-        ) { [weak self] in self?.openFeatures() }
-    }
-
-    override func prepareRegistrations() {
-        super.prepareRegistrations()
-        _ = featuresRow
-    }
-
-    override func dequeue(extra: Extra, at indexPath: IndexPath) -> UICollectionViewCell? {
-        collectionView.dequeueConfiguredReusableCell(using: featuresRow, for: indexPath, item: extra)
-    }
-
-    private func openFeatures() {
-        guard let server = featuresServer else { return }
-        Router.push(ServerFeaturesViewController(server: server, settings: root.coordinator.settings(for: server.id)), from: self)
     }
 }

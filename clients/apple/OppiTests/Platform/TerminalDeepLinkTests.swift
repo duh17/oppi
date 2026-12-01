@@ -63,12 +63,9 @@ struct TerminalDeepLinkTests {
         _ link: Result<TerminalDeepLink, TerminalDeepLinkError>? = nil,
         host: String? = "mac-studio.tail1234.ts.net",
         profiles: [SSHTerminalProfile],
-        tailnetRex: [RexTailnetHost] = [],
-        serverRex: Bool = true
+        tailnetRex: [RexTailnetHost] = []
     ) -> TerminalLinkRoute {
-        TerminalLinkRoute.decide(
-            link: link ?? good, serverHost: host, profiles: profiles, tailnetRex: tailnetRex, serverOffersRex: serverRex
-        )
+        TerminalLinkRoute.decide(link: link ?? good, serverHost: host, profiles: profiles, tailnetRex: tailnetRex)
     }
 
     private func tailnetHost(_ address: String = "mac-studio.tail1234.ts.net") -> RexTailnetHost {
@@ -115,13 +112,6 @@ struct TerminalDeepLinkTests {
         #expect(decide(.failure(.missing("block")), profiles: [notRex]) == .invalid(.missing("block")))
     }
 
-    /// A server with its Rex switch off opens none of its Rex links, even with a saved Rex host.
-    @Test func aServerWithRexOffSaysSoInsteadOfOpening() {
-        let rex = profile("mac-studio", rex: true)
-        #expect(decide(profiles: [rex], serverRex: false) == .rexOff)
-        #expect(decide(profiles: [], tailnetRex: [tailnetHost()], serverRex: false) == .rexOff)
-    }
-
     /// Only a route that shows one of the server's panes asks for the server's lock.
     @Test func onlyOpeningRoutesNeedTheServerUnlocked() {
         #expect(decide(profiles: [profile("mac-studio", rex: true)]).opensPane)
@@ -129,6 +119,5 @@ struct TerminalDeepLinkTests {
         #expect(decide(profiles: [], tailnetRex: [tailnetHost()]).opensPane)
         #expect(!decide(profiles: [profile("mac-mini", rex: true)]).opensPane)
         #expect(!decide(host: nil, profiles: []).opensPane)
-        #expect(!decide(profiles: [profile("mac-studio", rex: true)], serverRex: false).opensPane)
     }
 }

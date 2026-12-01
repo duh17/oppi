@@ -155,7 +155,7 @@ function endedWords(
 ): string {
   switch (reason) {
     case "off":
-      return `${target.entry} is turned off on this server (Server Settings › Features).`;
+      return `${target.entry} is turned off on this server (Server Settings).`;
     case "gone":
       return `${target.entry} has no page "${target.page}" in scope ${target.scope}.`;
     default:

@@ -165,7 +165,7 @@ final class SSHTerminalFolderViewController: UIViewController, SSHTerminalOpener
     /// The connecting line, naming the multiplexer when the folder opens inside
     /// one, so the wait says where the folder will land.
     private func multiplexerLabel(_ folder: String) -> String {
-        guard let kind = SSHTerminalMultiplexerKind.detected(in: profile.commandOnConnect(target.serverOffers)) else {
+        guard let kind = SSHTerminalMultiplexerKind.detected(in: profile.startupCommand) else {
             return String(localized: "Connecting to \(profile.endpointLabel)…")
         }
         return String(localized: "Opening \(folder) in \(kind.multiplexer.name) on \(profile.endpointLabel)…")

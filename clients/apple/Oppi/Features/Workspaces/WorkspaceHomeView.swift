@@ -240,12 +240,8 @@ enum WorkspaceUtilityNavTarget: Hashable {
     /// every server has.
     var serverFeature: ServerFeature? {
         switch self {
-        case .agents: .agents
         case .schedules: .schedules
-        case .extensions: .extensions
-        case .sshTerminal: .terminal
-        case .rex: .rex
-        case .pinned, .pluginScreen, .manageServers, .serverMenuView, .appSettings: nil
+        case .agents, .extensions, .sshTerminal, .rex, .pinned, .pluginScreen, .manageServers, .serverMenuView, .appSettings: nil
         }
     }
 }

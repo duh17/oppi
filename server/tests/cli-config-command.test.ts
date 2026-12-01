@@ -8,11 +8,7 @@ import { runCli } from "../src/cli/runner.js";
 import { captureCliOutput } from "../src/cli/output.js";
 import { cmdConfig } from "../src/cli/commands/config.js";
 import { createCliConfigStorage } from "../src/cli/connection-config.js";
-import {
-  SERVER_FEATURE_DEFAULTS,
-  SERVER_FEATURE_PRESETS,
-  serverFeatures,
-} from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS, serverFeatures } from "../src/server-features.js";
 
 const dirs: string[] = [];
 
@@ -211,28 +207,33 @@ describe("config command agent safety", () => {
     ).toBeUndefined();
   });
 
-  it("sets feature switches: the Plain Pi preset, then one switch back on, refusing unknown names", async () => {
+  it("sets feature switches as an object or one by one, refusing presets and unknown names", async () => {
     const dataDir = makeDataDir();
     const set = (key: string, value: string) =>
       runCli(["config", "set", key, value], { dataDir, captureHuman: true, forceJson: true });
     const features = () => createCliConfigStorage(dataDir).getConfig().features;
     expect(serverFeatures({ features: features() })).toEqual(SERVER_FEATURE_DEFAULTS);
-    expect(SERVER_FEATURE_DEFAULTS).toEqual({ ...SERVER_FEATURE_PRESETS.all, liveStreams: false });
+    expect(SERVER_FEATURE_DEFAULTS).toEqual({ schedules: true, mcp: true, liveStreams: false });
 
-    const plain = await set("features", "plainPi");
-    expect(plain.json).toMatchObject({ ok: true, data: { restartHint: expect.any(String) } });
-    expect(features()).toEqual(SERVER_FEATURE_PRESETS.plainPi);
-
-    expect((await set("features.terminal", "on")).ok).toBe(true);
+    const off = await set("features", '{"schedules":false,"mcp":false}');
+    expect(off.json).toMatchObject({ ok: true, data: { restartHint: expect.any(String) } });
+    expect((await set("features.liveStreams", "on")).ok).toBe(true);
     expect(serverFeatures({ features: features() })).toEqual({
-      ...SERVER_FEATURE_PRESETS.plainPi,
-      terminal: true,
+      schedules: false,
+      mcp: false,
+      liveStreams: true,
     });
 
-    // A switch the server lacks is refused and changes nothing.
+    // The presets and the retired switches are gone, and a switch the server lacks changes
+    // nothing: an owner's script fails loudly instead.
+    expect((await set("features", "plainPi")).ok).toBe(false);
+    expect((await set("features.terminal", "false")).ok).toBe(false);
     expect((await set("features", '{"voice":false}')).ok).toBe(false);
-    expect((await set("features.voice", "false")).ok).toBe(false);
-    expect(serverFeatures({ features: features() }).terminal).toBe(true);
+    expect(serverFeatures({ features: features() })).toEqual({
+      schedules: false,
+      mcp: false,
+      liveStreams: true,
+    });
   });
 
   it("reports invalid validation as structured data with a clean JSON run", async () => {

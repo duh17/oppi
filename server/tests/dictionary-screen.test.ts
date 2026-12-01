@@ -8,7 +8,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { bindOppiHost, type OppiDurableHost } from "../src/durable-extension-api.js";
 import { PluginHost } from "../src/plugin-host.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import { DictationDictionaryStore } from "../src/storage/dictation-dictionary-store.js";
 import type { ScreenPage, ScreensClientMessage, ScreensServerMessage } from "../src/types.js";
 import { screenPageToSend } from "../src/plugin-screens.js";
@@ -72,7 +72,7 @@ class FakeSocket extends EventEmitter {
 function connect(scope: string) {
   const mux = new ScreensStreamMux({
     views: async () => host.views(),
-    features: () => SERVER_FEATURE_PRESETS.all,
+    features: () => SERVER_FEATURE_DEFAULTS,
     workspaceExists: (id) => id === "w1",
   });
   const ws = new FakeSocket();

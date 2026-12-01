@@ -1,25 +1,27 @@
 import Foundation
 
-/// A feature the server owner switches off for every device (`features` in `/server/info`,
-/// Server Settings → Features). Plain Pi (chat, sessions and files) has no switch. The server
-/// switch says whether a feature exists on that server; a device Experiment only hides one
-/// that is unfinished (`dev/architecture-client.md`, "Server features and Experiments").
+/// Server behaviour the owner switches off for every device (`features` in `/server/info`, a
+/// toggle row in Server Settings). Only what the server itself runs has a switch; each device
+/// hides a sidebar place in Edit Sidebar. A device Experiment only hides a feature that is
+/// unfinished (`dev/architecture-client.md`, "Server features and Experiments").
 enum ServerFeature: String, CaseIterable, Sendable {
-    case agents, schedules, skills, extensions, mcp, terminal, rex, herdr, browserPane, liveStreams
+    case schedules, mcp, liveStreams
 
-    /// The switch's row title in Server Settings → Features.
+    /// The switch's row title in Server Settings.
     var title: String {
         switch self {
-        case .agents: String(localized: "Agents")
         case .schedules: String(localized: "Schedules")
-        case .skills: String(localized: "Skills")
-        case .extensions: String(localized: "Extensions")
         case .mcp: String(localized: "MCP Servers")
-        case .terminal: String(localized: "Terminal")
-        case .rex: String(localized: "Rex")
-        case .herdr: String(localized: "Herdr")
-        case .browserPane: String(localized: "Web Pages in Panes")
         case .liveStreams: String(localized: "Live Streams")
+        }
+    }
+
+    /// What off does, for the switch's footer in Server Settings.
+    var footer: String {
+        switch self {
+        case .schedules: String(localized: "Off pauses every schedule and hides Schedules. Turned back on, each schedule runs at its next time; times missed while it was off are skipped.")
+        case .mcp: String(localized: "Off hides MCP Servers, and new sessions load no MCP tools.")
+        case .liveStreams: String(localized: "Programs on this server's Mac can publish video (RTMP, on 127.0.0.1 only) for this server's devices to watch. Off by default; add a stream with oppi stream add.")
         }
     }
 

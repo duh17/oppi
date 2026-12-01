@@ -266,7 +266,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 // The host page stays: another server may have it. A route's pinned page stays
                 // too: the route, not the page, decides what its server gets.
                 problem = switch reason {
-                case "off": String(localized: "This page is turned off on this server. Turn it on in Server Settings › Features.")
+                case "off": String(localized: "This page is turned off on this server. Turn it on in Server Settings.")
                 case "gone": String(localized: "This server does not have this page.")
                 default: String(localized: "Update Oppi to open this page.")
                 }

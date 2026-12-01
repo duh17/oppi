@@ -150,14 +150,6 @@ struct SSHTerminalProfile: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
-    /// What the host's own terminal runs: its Run on Connect command, unless that
-    /// starts Herdr while Herdr is off (the saved host keeps the command).
-    func commandOnConnect(_ access: SSHTerminalMultiplexerAccess = .all) -> String? {
-        guard let command = startupCommand, !access.herdr,
-              SSHTerminalMultiplexerKind.detected(in: command) == .herdr else { return startupCommand }
-        return nil
-    }
-
     /// Chooses the host's multiplexer. Herdr and tmux are what Run on Connect
     /// runs, so choosing one writes its command (keeping one that already starts
     /// it, flags and all); Rex runs no command; None clears a multiplexer's
@@ -201,31 +193,6 @@ enum SSHTerminalMultiplexerChoice: CaseIterable, Equatable, Sendable {
         }
     }
 
-}
-
-/// Which of Rex and Herdr a terminal may use: what the window's server offers (its Rex and
-/// Herdr switches, `ServerFeature`). A host saved with one keeps the saved setting while the
-/// server has it off: it opens as a plain shell, and turning the switch on restores it,
-/// because nothing here rewrites a saved host.
-struct SSHTerminalMultiplexerAccess: Equatable, Sendable {
-    var rex: Bool
-    var herdr: Bool
-
-    /// Both allowed: a terminal with no server (Settings → Terminal, a terminal already open).
-    static let all = Self(rex: true, herdr: true)
-
-    /// What a server offers of the two: its Rex and Herdr switches (`ServerFeature`). Nil, a
-    /// window with no server, offers both.
-    @MainActor
-    static func offered(by connection: ServerConnection?) -> Self {
-        Self(rex: connection?.offers(.rex) ?? true, herdr: connection?.offers(.herdr) ?? true)
-    }
-
-    /// What the server `serverId` offers of the two.
-    @MainActor
-    static func offered(by serverId: String, coordinator: ConnectionCoordinator) -> Self {
-        Self(rex: coordinator.server(serverId, offers: .rex), herdr: coordinator.server(serverId, offers: .herdr))
-    }
 }
 
 struct SSHTerminalCatalog: Codable, Equatable, Sendable {

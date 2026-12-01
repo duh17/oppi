@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
 
 import { Server } from "../src/server.js";
-import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURE_PRESETS } from "../src/server-features.js";
 import { Storage } from "../src/storage.js";
 
 // The real Server wiring behind the settings routes: its model runtime and its metrics latch.
@@ -136,10 +135,10 @@ describe("settings through a running server", () => {
     expect(await defaultEngine()).toBe("classic");
   }, 30_000);
 
-  it("switches features: on by default except Live Streams, Plain Pi turns all off, one comes back, apps hear each change", async () => {
+  it("switches features: on by default except Live Streams, an old app's Plain Pi still saves, apps hear each change", async () => {
     const info = async () =>
       ((await (await request("GET", "/server/info")).json()) as { features: unknown }).features;
-    expect(await info()).toEqual(SERVER_FEATURE_DEFAULTS);
+    expect(await info()).toEqual({ schedules: true, mcp: true, liveStreams: false });
     // The first read starts the plugins' load, whose end apps hear too: let it end first.
     await vi.waitFor(
       async () =>
@@ -149,17 +148,25 @@ describe("settings through a running server", () => {
 
     const events = await openAppEvents();
     try {
-      // An app from before the Godot pane was removed still sends its retired switch.
+      // An older app's Plain Pi sends every switch it knows, the retired ones too.
+      const allOff = { schedules: false, mcp: false, liveStreams: false };
       const plain = await request("PUT", "/server/features", {
-        ...SERVER_FEATURE_PRESETS.plainPi,
+        ...allOff,
+        agents: false,
+        skills: false,
+        extensions: false,
+        terminal: false,
+        rex: false,
+        herdr: false,
+        browserPane: false,
         godotPane: false,
       });
-      expect(await plain.json()).toEqual(SERVER_FEATURE_PRESETS.plainPi);
-      expect(await info()).toEqual(SERVER_FEATURE_PRESETS.plainPi);
+      expect(await plain.json()).toEqual(allOff);
+      expect(await info()).toEqual(allOff);
       await events.next("features_changed");
 
       const mcp = await request("PUT", "/server/features", { mcp: true });
-      expect(await mcp.json()).toEqual({ ...SERVER_FEATURE_PRESETS.plainPi, mcp: true });
+      expect(await mcp.json()).toEqual({ ...allOff, mcp: true });
       await events.next("features_changed");
 
       // A save that changes nothing tells nobody; a name the server lacks changes nothing.
@@ -167,10 +174,10 @@ describe("settings through a running server", () => {
       const unknown = await request("PUT", "/server/features", { voice: false });
       expect(unknown.status).toBe(400);
       expect(await (await request("GET", "/server/features")).json()).toEqual({
-        ...SERVER_FEATURE_PRESETS.plainPi,
+        ...allOff,
         mcp: true,
       });
-      await request("PUT", "/server/features", { terminal: true });
+      await request("PUT", "/server/features", { liveStreams: true });
       expect(await events.next("features_changed")).toBeDefined();
       expect(events.count("features_changed")).toBe(3);
     } finally {
@@ -179,9 +186,9 @@ describe("settings through a running server", () => {
 
     // Saved in config.json: a restarted server reads the same switches.
     expect(new Storage(dataDir).getConfig().features).toEqual({
-      ...SERVER_FEATURE_PRESETS.plainPi,
+      schedules: false,
       mcp: true,
-      terminal: true,
+      liveStreams: true,
     });
   }, 30_000);
 

@@ -80,8 +80,6 @@ struct TerminalOpen: Equatable, Sendable {
 /// between a tapped link and its pane.
 enum TerminalLinkRoute: Equatable {
     case invalid(TerminalDeepLinkError)
-    /// The link's server turned its Rex switch off.
-    case rexOff
     /// No server to take a host from.
     case noServerHost
     /// No route to the server's Rex at all: Add Host, with the server's host
@@ -103,7 +101,7 @@ enum TerminalLinkRoute: Equatable {
     var opensPane: Bool {
         switch self {
         case .openPane, .openHostPane, .openTailnetPane: true
-        case .invalid, .rexOff, .noServerHost, .addHost: false
+        case .invalid, .noServerHost, .addHost: false
         }
     }
 
@@ -111,15 +109,13 @@ enum TerminalLinkRoute: Equatable {
         link: Result<TerminalDeepLink, TerminalDeepLinkError>,
         serverHost: String?,
         profiles: [SSHTerminalProfile],
-        tailnetRex: [RexTailnetHost] = [],
-        serverOffersRex: Bool
+        tailnetRex: [RexTailnetHost] = []
     ) -> Self {
         let pane: TerminalDeepLink
         switch link {
         case .failure(let error): return .invalid(error)
         case .success(let value): pane = value
         }
-        guard serverOffersRex else { return .rexOff }
         let host = serverHost?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
         guard !host.isEmpty else { return .noServerHost }
         // A Rex host first, so a plain shell entry for the same machine does not hide it.

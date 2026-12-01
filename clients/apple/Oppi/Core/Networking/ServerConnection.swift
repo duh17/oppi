@@ -858,7 +858,7 @@ final class ServerConnection {
         serverCapabilities?.noteDurableSessions(available)
     }
 
-    /// A feature switch as the server stored it (Server Settings → Features). The server applies
+    /// A feature switch as the server stored it (Server Settings). The server applies
     /// a save at once, so the loaded capabilities follow it until the next `/server/info` read.
     func noteFeature(_ feature: ServerFeature, on: Bool) {
         capabilitiesRefresh.noteLocalChange()

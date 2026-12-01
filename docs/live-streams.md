@@ -4,7 +4,7 @@ Watch live video, with its sound, from the server's Mac in Oppi: the iOS Simulat
 
 ## Turn it on
 
-1. Turn on **Live Streams** in **Server Settings → Features**. It is off on a new server. From the host: `oppi config set features.liveStreams true`, then restart.
+1. Turn on **Live Streams** in **Server Settings**. It is off on a new server. From the host: `oppi config set features.liveStreams true`, then restart.
 2. Add a stream: `oppi stream add sim`. It prints the stream's push URL, `rtmp://127.0.0.1:1935/live/sim-…`, and commands that publish to it.
 
 | Command | What it does |

@@ -87,7 +87,7 @@ export function producerCommands(url: string): Record<string, string> {
 function ingestLine(ingest: LiveStreamIngestStatus): string {
   if (!ingest.enabled) {
     return c.yellow(
-      "  Live Streams is off. Turn it on in Server Settings → Features, or: oppi config set features.liveStreams true",
+      "  Live Streams is off. Turn it on in Server Settings, or: oppi config set features.liveStreams true",
     );
   }
   if (ingest.listening) return c.dim(`  RTMP ingest listening on 127.0.0.1:${ingest.port}`);

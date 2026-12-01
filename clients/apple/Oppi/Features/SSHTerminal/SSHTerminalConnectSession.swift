@@ -82,17 +82,13 @@ final class SSHTerminalConnectSession {
     /// Whether this device has a route onto the tailnet (`RexTailnetPath`);
     /// tests pin it.
     @ObservationIgnored private let rexTailnetUsable: @Sendable () -> Bool
-    /// What the window's server offers: a Rex path asks this before it dials anything.
-    @ObservationIgnored private let access: @MainActor () -> SSHTerminalMultiplexerAccess
 
     init(
         registry: SSHTerminalRegistry = .shared,
         profileStore: @escaping @Sendable () -> SSHTerminalProfileStore = { SSHTerminalProfileStore() },
         openRexDirect: @escaping RexLink.OpenDirect = RexTLSStream.open,
-        rexTailnetUsable: @escaping @Sendable () -> Bool = { RexTailnetPath.usable() },
-        access: @escaping @MainActor () -> SSHTerminalMultiplexerAccess = { .all }
+        rexTailnetUsable: @escaping @Sendable () -> Bool = { RexTailnetPath.usable() }
     ) {
-        self.access = access
         self.registry = registry
         self.profileStore = profileStore
         self.openRexDirect = openRexDirect
@@ -112,13 +108,6 @@ final class SSHTerminalConnectSession {
         overSSH: Bool = false,
         onSaved: ((SSHTerminalProfile) -> Void)? = nil
     ) {
-        // Every Rex path needs the server's Rex: a reconnect of a closed Rex pane, a
-        // Rex sessions screen, or a Rex reached over Tailscale says so instead of
-        // dialing Rex nothing may read.
-        if rexPane != nil || listsRexSessions || profile.rexTailnet != nil, !access().rex {
-            failure = "Rex is off for this server in Server Settings › Features."
-            return
-        }
         if let host = profile.rexTailnet.flatMap({ RexTailnetHost(url: $0) }) {
             return connectTailnetRex(host)
         }
@@ -215,7 +204,7 @@ final class SSHTerminalConnectSession {
                 if let folder {
                     command = folderCommand ?? SSHTerminalFolderCommand.command(folder: folder)
                 } else {
-                    command = value.commandOnConnect(access())
+                    command = value.startupCommand
                 }
                 if let rexPane {
                     // A Rex pane runs no shell: the signed-in connection carries
@@ -372,8 +361,7 @@ final class SSHTerminalConnectSession {
             registry: registry,
             profileStore: profileStore,
             openRexDirect: openRexDirect,
-            rexTailnetUsable: rexTailnetUsable,
-            access: access
+            rexTailnetUsable: rexTailnetUsable
         )
     }
 

@@ -240,17 +240,6 @@ final class RexTailnetSection {
         }
     }
 
-    /// The window's server had Rex off when this last looked: nothing is listed, read,
-    /// or offered (the saved nodes stay in the store, so turning it on lists them).
-    func clear() {
-        stop()
-        for follower in followers.values { follower.close() }
-        followers = [:]
-        entries = []
-        reach = .none
-        peers = []
-    }
-
     /// The tab is gone (another screen, or Oppi left the foreground): discovery
     /// stops, and the next visit asks again what did not answer.
     func stop() {

@@ -1,8 +1,9 @@
 import UIKit
 
 /// Server Settings for one server: a summary of it, one index row per focused
-/// page, its badge, the Mobile Output Guide, prompt hint, Server Metrics, and Durable
-/// Sessions switches, this device's Notifications for it, its lock, and Remove Server.
+/// page, its badge, the Mobile Output Guide, prompt hint, Server Metrics, Durable
+/// Sessions and feature switches (Schedules, MCP Servers, Live Streams), this device's
+/// Notifications for it, its lock, and Remove Server.
 ///
 /// The page is pinned to the server it was made for: its `SettingsStore`, its
 /// `ServerSettingsModel`, its Notifications controller, the switcher's current
@@ -18,16 +19,18 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     enum Section: Hashable, Sendable {
         case summary, pages, badge, mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
         case serverMetrics, durableSessions, startDurable
+        case feature(ServerFeature)
         case notifications, lock, remove
     }
 
     enum Item: Hashable, Sendable {
         case summary
-        case modelProviders, workspaces, features, promptTexts, pairedDevices, about
+        case modelProviders, workspaces, promptTexts, pairedDevices, about
         /// A server plugin's page listed in Settings (`ServerConnection.settingsEntries`), by entry id.
         case plugin(String)
         case mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
         case serverMetrics, durableSessions, startDurable, settingFailure(String)
+        case feature(ServerFeature)
         case pushSwitch, pushWorking, pushError
         case liveActivitySwitch, liveActivityWorking, liveActivityError, liveActivitySystemOff
         case badge, lock, remove
@@ -102,7 +105,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         // Another device may have changed a server setting while this page sat under one it
         // pushed. The first appearance already reads them.
         if hasAppeared, let settings {
-            let hasFeatures = coordinator.serverHasFeatureSwitches(server.id)
+            let hasFeatures = hasFeatureSwitches
             Task {
                 _ = await settings.reload(SettingsCatalog.mobileOutputGuideEnabled)
                 _ = await settings.reload(SettingsCatalog.oppiDocsPromptEnabled)
@@ -110,7 +113,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 _ = await settings.reload(SettingsCatalog.serverMetricsEnabled)
                 _ = await settings.reload(SettingsCatalog.durableSessionsEnabled)
                 // One read brings every switch: they share the route's document.
-                if hasFeatures { _ = await settings.reload(SettingsCatalog.feature(.agents)) }
+                if hasFeatures { _ = await settings.reload(SettingsCatalog.feature(.schedules)) }
             }
         }
         hasAppeared = true
@@ -147,8 +150,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         _ = await settings.reload(SettingsCatalog.oppiDocsPromptEnabled)
         _ = await settings.reload(SettingsCatalog.oppiCliPromptEnabled)
         _ = await settings.reload(SettingsCatalog.durableSessionsEnabled)
-        if coordinator.serverHasFeatureSwitches(server.id) {
-            _ = await settings.reload(SettingsCatalog.feature(.agents))
+        if hasFeatureSwitches {
+            _ = await settings.reload(SettingsCatalog.feature(.schedules))
         }
     }
 
@@ -204,7 +207,6 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         let serverSections: [ListSection<Section, Item>] = [
             ListSection(.summary, items: summary, state: summaryState),
             ListSection(.pages, items: [.modelProviders, .workspaces]
-                + (coordinator.serverHasFeatureSwitches(server.id) ? [.features] : [])
                 + settingsEntries.map { .plugin($0.id) }
                 // Only a server that edits Oppi's prompt texts (`origin=oppi`) has the page.
                 + (model.info?.capabilities?.oppiFileEditing != nil ? [.promptTexts] : [])
@@ -268,7 +270,26 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 items: [.remove]
             ),
         ]
-        return serverSections + startDurableSection + deviceSections
+        // The feature switches follow Durable Sessions and the device row it shows.
+        return serverSections + startDurableSection + featureSections + deviceSections
+    }
+
+    /// Whether the server lists its feature switches (`features` in `/server/info`); one
+    /// from before them has none to show.
+    private var hasFeatureSwitches: Bool { coordinator.serverHasFeatureSwitches(server.id) }
+
+    /// One switch per feature (`GET|PUT /server/features`), for every device that uses the
+    /// server, each with a footer that says what off does.
+    private var featureSections: [ListSection<Section, Item>] {
+        guard hasFeatureSwitches else { return [] }
+        return ServerFeature.allCases.map { feature in
+            let setting = SettingsCatalog.feature(feature)
+            return ListSection(
+                .feature(feature),
+                footer: setting.copy.footer,
+                items: settingRows(setting, .feature(feature)) { .settingFailure($0) }
+            )
+        }
     }
 
     /// This device's default engine, shown under the server's switch while it is on: it
@@ -318,8 +339,6 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             return AnyHashable([model.providerSummary, String(describing: model.providerSetupState)])
         case .workspaces:
             return AnyHashable(workspaceCount ?? "")
-        case .features:
-            return AnyHashable(settings.flatMap { ServerFeaturesViewController.summary($0) } ?? "")
         case .pairedDevices:
             return AnyHashable(pairedDeviceCount ?? "")
         case .about:
@@ -340,6 +359,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             return settingInputs(SettingsCatalog.durableSessionsEnabled)
         case .startDurable:
             return settingInputs(SettingsCatalog.startSessionsAsDurable, store: deviceSettings)
+        case .feature(let feature):
+            return settingInputs(SettingsCatalog.feature(feature))
         case .settingFailure(let id):
             return settingFailureInputs(id)
         case .pushSwitch:
@@ -426,7 +447,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         switch item {
         case .summary:
             collectionView.dequeueConfiguredReusableCell(using: summaryRow, for: indexPath, item: item)
-        case .modelProviders, .workspaces, .features, .plugin, .promptTexts, .pairedDevices, .about, .badge:
+        case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
         case .settingFailure, .pushWorking, .pushError,
              .liveActivityWorking, .liveActivityError, .liveActivitySystemOff:
@@ -434,7 +455,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         case .remove:
             collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
         case .mobileOutputGuide, .oppiDocsPrompt, .oppiCliPrompt, .serverMetrics, .durableSessions, .startDurable,
-             .pushSwitch, .liveActivitySwitch, .lock:
+             .feature, .pushSwitch, .liveActivitySwitch, .lock:
             super.dequeue(item, at: indexPath)
         }
     }
@@ -454,6 +475,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             settingToggleRow(cell, SettingsCatalog.durableSessionsEnabled)
         case .startDurable:
             settingToggleRow(cell, SettingsCatalog.startSessionsAsDurable, store: deviceSettings)
+        case .feature(let feature):
+            settingToggleRow(cell, SettingsCatalog.feature(feature))
         case .pushSwitch:
             switchRow(
                 cell,
@@ -519,13 +542,6 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 value: workspaceCount,
                 identifier: "server.manageWorkspaces"
             ) { [weak self] in self?.open(.workspaces) }
-        case .features:
-            cell.configure(
-                title: String(localized: "Features"),
-                image: .symbol("switch.2"),
-                value: settings.flatMap { ServerFeaturesViewController.summary($0) },
-                identifier: "server.row.features"
-            ) { [weak self] in self?.open(.features) }
         case .plugin(let id):
             guard let entry = settingsEntries.first(where: { $0.id == id }) else { return }
             cell.configure(
@@ -617,7 +633,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     override func isSelectable(_ item: Item) -> Bool {
         switch item {
-        case .modelProviders, .workspaces, .features, .plugin, .promptTexts, .pairedDevices, .about, .badge: true
+        case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge: true
         default: false
         }
     }
@@ -638,9 +654,6 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             root.navigation.open(.page(.modelProviders(ModelProvidersNavTarget(serverId: server.id))))
         case .workspaces:
             push(WorkspaceListViewController(server: server, root: root))
-        case .features:
-            guard let settings else { return }
-            push(ServerFeaturesViewController(server: server, settings: settings))
         case .plugin(let id):
             guard let entry = settingsEntries.first(where: { $0.id == id }), let connection = model.connection() else { return }
             push(PluginScreenViewController(entry: id, page: "list", title: entry.title, root: root, connection: connection))

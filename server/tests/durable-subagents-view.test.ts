@@ -30,7 +30,7 @@ import {
 import { SCREEN_PAGE_MAX_BYTES } from "../src/plugin-screens.js";
 import { SessionRuntimes } from "../src/runtime-router.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
-import { SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import { SessionLifecycleService } from "../src/session-lifecycle-service.js";
 import { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";
@@ -316,7 +316,7 @@ function serve(storage: Storage) {
   serveViewSessions(manager.viewSessions());
   const screens = new ScreensStreamMux({
     views: () => manager.pluginViews(),
-    features: () => SERVER_FEATURE_PRESETS.all,
+    features: () => SERVER_FEATURE_DEFAULTS,
     workspaceExists: () => true,
   });
   announceViewListings(() => screens.featuresChanged());

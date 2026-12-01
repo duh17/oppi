@@ -201,7 +201,7 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       helpers.error(
         res,
         409,
-        "The Schedules feature is turned off on this server. Turn it on in Server Settings › Features.",
+        "The Schedules feature is turned off on this server. Turn it on in Server Settings.",
       );
       return true;
     }

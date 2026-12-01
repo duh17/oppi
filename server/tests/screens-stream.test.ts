@@ -26,7 +26,7 @@ import {
   type ViewSession,
 } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
-import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURE_PRESETS } from "../src/server-features.js";
+import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type { ScreensClientMessage } from "../src/types.js";
 import { FakeScreensSocket, screensClient } from "./harness/screens-client.js";
 import { createRouteHelpers } from "../src/routes/http.js";
@@ -261,7 +261,7 @@ async function loadedHost() {
 /** A screens stream over `host`'s views, and one app's socket on it. */
 function streamOf(host: PluginHost, options: { pingIntervalMs?: number } = {}) {
   /** The server's switches the stream reads; a test turns one off and calls `featuresChanged`. */
-  const features = { ...SERVER_FEATURE_PRESETS.all };
+  const features = { ...SERVER_FEATURE_DEFAULTS };
   const mux = new ScreensStreamMux({
     views: async () => host.views(),
     features: () => features,
@@ -459,7 +459,7 @@ describe("plugin screens", () => {
   it("counts a watch from its message, so the limit holds while the plugins load", async () => {
     const mux = new ScreensStreamMux({
       views: () => new Promise(() => undefined),
-      features: () => SERVER_FEATURE_PRESETS.all,
+      features: () => SERVER_FEATURE_DEFAULTS,
       workspaceExists: () => true,
     });
     const ws = new FakeScreensSocket();
