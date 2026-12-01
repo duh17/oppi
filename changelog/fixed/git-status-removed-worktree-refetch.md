@@ -1,0 +1,1 @@
+- **Client:** The app no longer asks the server for the Git status of a removed worktree each time it returns to the foreground, so the server stops logging a "Worktree not found" error for each one.

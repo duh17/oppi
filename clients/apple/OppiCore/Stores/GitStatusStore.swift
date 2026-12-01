@@ -23,7 +23,11 @@ struct GitStatusStoreEnvironment: Sendable {
 /// The server pushes `git_status` after file-mutating tool calls and
 /// invalidates after workspace mutations; `loadInitial` fetches over REST, and
 /// `refreshTracked` fetches every tracked checkout again when the connection's
-/// event stream (re)connects.
+/// event stream (re)connects, except a worktree the server said it no longer
+/// has.
+///
+/// A removed worktree stays tracked: a screen still on it keeps reading its
+/// error, and an untracked checkout would read as still on its way.
 @MainActor @Observable
 final class GitStatusStore {
     private struct Checkout: Hashable {
@@ -43,6 +47,10 @@ final class GitStatusStore {
         /// Why the last fetch failed, until a status arrives.
         var error: String?
         var gitStatusEnabled = true
+        /// The server answered 404 for this worktree: it was removed. A
+        /// reconnect stops asking for it (each foreground asked again, forever);
+        /// opening it (`loadInitial`) or a status for it clears this.
+        var isRemoved = false
     }
 
     private let environment: GitStatusStoreEnvironment
@@ -92,6 +100,7 @@ final class GitStatusStore {
         if entry.gitStatus != status { entry.gitStatus = status }
         entry.isLoading = false
         entry.error = nil
+        entry.isRemoved = false
         entries[key] = entry
     }
 
@@ -138,6 +147,7 @@ final class GitStatusStore {
         }
         var entry = entries[key] ?? Entry()
         entry.gitStatusEnabled = true
+        entry.isRemoved = false
         guard let apiClient else {
             // No connection yet (a cold launch restoring a Git pane): tracked
             // and on its way; the event stream's connect fetches it.
@@ -152,7 +162,7 @@ final class GitStatusStore {
     /// Fetches every tracked checkout again: the event stream (re)connected,
     /// so pushes may have been missed, or a checkout was waiting for a client.
     func refreshTracked(apiClient: any WorkspaceGitStatusFetching) {
-        for (key, entry) in entries where entry.gitStatusEnabled {
+        for (key, entry) in entries where entry.gitStatusEnabled && !entry.isRemoved {
             fetch(key, apiClient: apiClient, debounce: nil)
         }
     }
@@ -166,24 +176,39 @@ final class GitStatusStore {
                 if let debounce { try await Task.sleep(for: debounce) }
                 let status = try await apiClient.getGitStatus(workspaceId: key.workspaceId, worktreeId: key.worktreeId)
                 try Task.checkCancellation()
-                self?.finish(key, status: status, error: nil)
+                self?.finish(key, status: status, error: nil, isRemoved: false)
             } catch is CancellationError {
                 // A newer fetch or push for this checkout replaced this one.
             } catch {
                 // A cancelled URL load throws its own error, not CancellationError.
                 guard !Task.isCancelled else { return }
                 self?.environment.logWarning("Git status fetch failed: \(error.localizedDescription)")
-                self?.finish(key, status: nil, error: error.localizedDescription)
+                self?.finish(
+                    key, status: nil, error: error.localizedDescription,
+                    isRemoved: Self.isRemovedWorktree(key, error)
+                )
             }
         }
     }
 
-    private func finish(_ key: Checkout, status: GitStatus?, error: String?) {
+    private func finish(_ key: Checkout, status: GitStatus?, error: String?, isRemoved: Bool) {
         fetchTasks[key] = nil
         guard var entry = entries[key], entry.gitStatusEnabled else { return }
         if let status, entry.gitStatus != status { entry.gitStatus = status }
         entry.isLoading = false
         entry.error = status == nil ? error : nil
+        entry.isRemoved = isRemoved
         entries[key] = entry
+    }
+
+    /// A 404 for a worktree: the server no longer has it. The main checkout is
+    /// never removed, so a 404 there (an unknown workspace) keeps being retried
+    /// on reconnect.
+    private static func isRemovedWorktree(_ key: Checkout, _ error: any Error) -> Bool {
+        guard key.worktreeId != WorkspaceWorktree.mainId else { return false }
+        switch error as? APIError {
+        case .server(status: 404, _), .codedServer(status: 404, _, _): return true
+        default: return false
+        }
     }
 }

@@ -98,6 +98,83 @@ struct GitStatusStoreTests {
         #expect(store.status(workspaceId: "ws-off", worktreeId: nil) == nil, "Git status off stays off")
     }
 
+    // MARK: - Removed worktrees
+
+    /// A worktree removed on the server answers 404 forever; every reconnect
+    /// (each foreground) asked for it again. Live checkouts still refresh, the
+    /// removed one keeps its error on screen, and nothing reads as loading.
+    @Test func refreshTrackedSkipsACheckoutTheServerNoLongerHas() async {
+        let store = GitStatusStore()
+        let fetcher = CountingFetcher(missing: ["wt-gone-1", "wt-gone-2"])
+        let live: [(String, String?)] = [("ws-1", nil), ("ws-1", "wt-live")]
+        let gone: [(String, String?)] = [("ws-1", "wt-gone-1"), ("ws-1", "wt-gone-2")]
+        for (workspaceId, worktreeId) in live + gone {
+            store.loadInitial(workspaceId: workspaceId, worktreeId: worktreeId, apiClient: fetcher)
+        }
+        await settle(store, live + gone)
+        #expect(await fetcher.total == 4)
+
+        // Two reconnects.
+        for round in 1...2 {
+            store.refreshTracked(apiClient: fetcher)
+            await waitForFetches(fetcher, live, count: 1 + round)
+            await settle(store, gone)
+        }
+
+        // N = 4 tracked, K = 2 removed: each reconnect asks for the 2 live ones only.
+        let mainAsks = await fetcher.count("ws-1", nil)
+        let liveAsks = await fetcher.count("ws-1", "wt-live")
+        let goneAsks = [await fetcher.count("ws-1", "wt-gone-1"), await fetcher.count("ws-1", "wt-gone-2")]
+        let totalAsks = await fetcher.total
+        #expect(mainAsks == 3)
+        #expect(liveAsks == 3)
+        #expect(goneAsks == [1, 1], "A removed worktree is not asked for again")
+        #expect(totalAsks == 8)
+        #expect(store.status(workspaceId: "ws-1", worktreeId: "wt-live")?.branch == "ws-1/wt-live")
+        #expect(store.loadError(workspaceId: "ws-1", worktreeId: "wt-gone-1") == "Worktree not found",
+                "A screen still on it keeps showing why")
+        #expect(!store.isAwaitingStatus(workspaceId: "ws-1", worktreeId: "wt-gone-1"), "No spinner")
+    }
+
+    /// Opening the removed checkout again is an explicit ask: it fetches, and
+    /// once the server has it again a reconnect refreshes it as before.
+    @Test func openingARemovedCheckoutAsksTheServerAgain() async {
+        let store = GitStatusStore()
+        let fetcher = CountingFetcher(missing: ["wt-gone"])
+        store.loadInitial(workspaceId: "ws-1", worktreeId: "wt-gone", apiClient: fetcher)
+        await settle(store, [("ws-1", "wt-gone")])
+        store.refreshTracked(apiClient: fetcher)
+        await settle(store, [("ws-1", "wt-gone")])
+        let asksAfterReconnect = await fetcher.count("ws-1", "wt-gone")
+        #expect(asksAfterReconnect == 1)
+
+        await fetcher.restore("wt-gone")
+        store.loadInitial(workspaceId: "ws-1", worktreeId: "wt-gone", apiClient: fetcher)
+        await settle(store, [("ws-1", "wt-gone")])
+        let asksAfterReopen = await fetcher.count("ws-1", "wt-gone")
+        #expect(asksAfterReopen == 2)
+        #expect(store.status(workspaceId: "ws-1", worktreeId: "wt-gone")?.branch == "ws-1/wt-gone")
+
+        store.refreshTracked(apiClient: fetcher)
+        await waitForFetches(fetcher, [("ws-1", "wt-gone")], count: 3)
+        let asksAfterSecondReconnect = await fetcher.count("ws-1", "wt-gone")
+        #expect(asksAfterSecondReconnect == 3, "Tracked again on reconnect")
+    }
+
+    /// The main checkout has no "removed": a 404 there (a workspace that is
+    /// gone or not yet synced) is retried on every reconnect, as before.
+    @Test func refreshTrackedStillRetriesTheMainCheckoutAfterA404() async {
+        let store = GitStatusStore()
+        let fetcher = CountingFetcher(missing: [WorkspaceWorktree.mainId])
+        store.loadInitial(workspaceId: "ws-1", apiClient: fetcher)
+        await settle(store, [("ws-1", nil)])
+
+        store.refreshTracked(apiClient: fetcher)
+        await waitForFetches(fetcher, [("ws-1", nil)], count: 2)
+        let mainAsks = await fetcher.count("ws-1", nil)
+        #expect(mainAsks == 2)
+    }
+
     // MARK: - Disabled and invalidation
 
     @Test func disabledGitIsTrackedWithNoStatusAndNotAwaiting() {
@@ -152,6 +229,44 @@ struct GitStatusStoreTests {
             try? await Task.sleep(for: .milliseconds(5))
         }
         Issue.record("The store's fetches did not settle")
+    }
+
+    /// Waits until the fetcher was asked for each of `checkouts` `count` times.
+    private func waitForFetches(_ fetcher: CountingFetcher, _ checkouts: [(String, String?)], count: Int) async {
+        let pairs = checkouts.map { [$0.0, $0.1 ?? WorkspaceWorktree.mainId] }
+        let reached = await waitForTestCondition(timeout: .seconds(2)) {
+            for pair in pairs where await fetcher.count(pair[0], pair[1]) < count { return false }
+            return true
+        }
+        #expect(reached, "The store did not ask for every live checkout")
+    }
+
+    /// Counts asks per checkout; a worktree in `missing` answers the server's
+    /// 404 for a removed checkout.
+    private actor CountingFetcher: WorkspaceGitStatusFetching {
+        private var missing: Set<String>
+        private var asks: [String: Int] = [:]
+
+        init(missing: Set<String>) { self.missing = missing }
+
+        var total: Int { asks.values.reduce(0, +) }
+
+        func count(_ workspaceId: String, _ worktreeId: String?) -> Int {
+            asks["\(workspaceId)/\(worktreeId ?? WorkspaceWorktree.mainId)", default: 0]
+        }
+
+        func restore(_ worktreeId: String) { missing.remove(worktreeId) }
+
+        func getGitStatus(workspaceId: String, worktreeId: String?) async throws -> GitStatus {
+            let worktreeId = worktreeId ?? WorkspaceWorktree.mainId
+            asks["\(workspaceId)/\(worktreeId)", default: 0] += 1
+            if missing.contains(worktreeId) { throw APIError.server(status: 404, message: "Worktree not found") }
+            return GitStatus(
+                isGitRepo: true, branch: "\(workspaceId)/\(worktreeId)", headSha: "abc1234",
+                ahead: 0, behind: 0, dirtyCount: 0, untrackedCount: 0, stagedCount: 0, files: [], totalFiles: 0,
+                addedLines: 0, removedLines: 0, stashCount: 0, lastCommitMessage: nil, lastCommitDate: nil, recentCommits: []
+            )
+        }
     }
 
     /// Answers each checkout with a branch named after it, or fails, without a URLSession.
