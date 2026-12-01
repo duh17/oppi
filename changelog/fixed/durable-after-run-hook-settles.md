@@ -1,1 +1,0 @@
-- **Server:** A durable session with a plugin that registers an `afterRun` hook now goes back to ready after each turn, instead of staying busy forever.

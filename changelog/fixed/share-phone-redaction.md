@@ -1,0 +1,1 @@
+- **Server:** **Share Session** no longer redacts timestamps, decimals and ids as phone numbers; it redacts numbers written as phone numbers and `tel:` links.

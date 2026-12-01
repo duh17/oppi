@@ -1,1 +1,0 @@
-- **Server:** In MCP Servers, **Sign In Again** now opens a new sign-in page. Before, a server that still accepted the stored credentials finished at once as signed in, with no page. A sign-in that offers no page within 30 seconds now fails and says why, instead of showing "Preparing the sign-in page…" until it expires.

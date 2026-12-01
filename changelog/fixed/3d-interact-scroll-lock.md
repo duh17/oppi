@@ -1,1 +1,0 @@
-- **Client:** A chat or note scrolls again after a 3D model's **Interact**: opening the model full screen, or leaving the screen it is on, ends Interact instead of leaving the page unable to scroll until **Done**.

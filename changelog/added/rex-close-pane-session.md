@@ -1,1 +1,0 @@
-- **Client:** Close a Rex pane from its row's swipe or long-press menu, and close a whole Rex session from its heading's ⋯ or its swipe. A session with panes asks before they end; a session with none closes on the tap, so the empty ones left after their panes closed no longer stay in the list.

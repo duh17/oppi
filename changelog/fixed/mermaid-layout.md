@@ -1,0 +1,1 @@
+- **Client:** Mermaid flowcharts and sequence diagrams lay out more like Mermaid's own: edge labels no longer cover boxes, a decision's branches leave the side facing the flow, a fan-out stays symmetric, a phone no longer squeezes a box's text into a narrow column, and each sequence message, note and loop title gets the room its label needs.

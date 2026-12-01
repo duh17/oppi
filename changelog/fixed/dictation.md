@@ -1,0 +1,1 @@
+- **Client/Server:** Dictation keeps every word heard so far when a call, Siri, another app, a lost microphone or a dropped speech connection interrupts it, ends within about 3 s when the speech engine stalls, and no longer loses a new take started right after cancelling one.

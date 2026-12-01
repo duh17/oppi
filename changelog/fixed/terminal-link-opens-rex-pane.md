@@ -1,1 +1,0 @@
-- **Client:** An "Open pane" link in a chat now opens its Rex pane on every device, including where the server's machine is reached over Tailscale or is saved as a plain SSH host: the link takes the same route the Rex screen takes, instead of asking you to set that host's Multiplexer to Rex.

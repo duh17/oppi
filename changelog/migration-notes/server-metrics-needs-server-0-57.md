@@ -1,1 +1,0 @@
-- **Compatibility:** **Server Metrics** in this app needs `oppi-server@0.57.0`; an older server's menu does not list it. Build 59 and older keep their own Server Metrics page against the new server.

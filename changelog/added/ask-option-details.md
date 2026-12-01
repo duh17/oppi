@@ -1,2 +1,1 @@
-- **Client:** An Ask question can explain what it is about, and each option can open a detail page in the reader (screenshots, mockup and file links, diffs) where you compare the options and choose one. Agents fill these for real choices; asks without them look as before.
-- **Server:** The `ask` tool takes an optional Markdown `context` per question and `detail` per option; terminal Pi prints them, and the answer format is unchanged.
+- **Client/Server:** An Ask question can say what it is about, and each option can open a detail page in the reader (screenshots, mockups, file links, diffs) for comparing the options; the `ask` tool takes an optional Markdown `context` per question and `detail` per option. Asks without them look as before.

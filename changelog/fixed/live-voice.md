@@ -1,0 +1,1 @@
+- **Client/Server:** **End** on a Live Voice call always ends it on the server, so the next call starts fresh. With a Yuwp too old for Live Voice, **About This Server → Voice** says "Update Yuwp" instead of offering a call that fails. See [Voice](docs/server-admin.md#voice).

@@ -1,1 +1,0 @@
-- **Client:** Scrolling past an expanded `read` row that shows an image no longer stutters: the row sets up several times faster, and the first one in a chat no longer pauses to start a web view it does not use.

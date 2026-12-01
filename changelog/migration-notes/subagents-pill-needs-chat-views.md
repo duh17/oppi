@@ -1,1 +1,0 @@
-- **Compatibility:** With this server, an app from before chat views (build 59 and earlier) shows no subagents pill on a durable session: the subagents panel is gone, and the children are a chat view only newer apps draw. The `subagent` tool, the cards a child's report makes, and `agent://` reads work as before.

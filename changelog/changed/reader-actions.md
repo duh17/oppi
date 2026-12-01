@@ -1,0 +1,1 @@
+- **Client:** The reader's bar and **…** menu offer only the actions its content can use, and one **Edit** item opens the bar editor on the reader, the chat's top bar and the terminal's bottom bar.

@@ -1,1 +1,1 @@
-- **Client:** Tapping a voice message shows it loading at once, and tapping again cancels it before it plays.
+- **Client:** Tapping a voice message shows it loading at once, and tapping again cancels it.

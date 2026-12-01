@@ -1,0 +1,1 @@
+- **Client:** Live Voice calls (an experiment) run inside Oppi instead of as system calls, so the Lock Screen, Dynamic Island and AirPods press no longer control them; use the call's own mute. A call keeps going with the screen locked or in another app, and a phone call or Siri puts it on hold.

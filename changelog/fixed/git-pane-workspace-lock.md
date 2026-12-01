@@ -1,1 +1,1 @@
-- **Client:** A Git or commit pane of a locked workspace shows the lock cover and asks for device authentication before it opens, as Files does, instead of opening without asking.
+- **Client:** A Git or commit pane of a locked workspace asks for device authentication before it opens, as Files does.

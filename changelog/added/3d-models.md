@@ -1,0 +1,1 @@
+- **Client/Server:** The 3D viewer opens USD (`.usd`, `.usda`, `.usdc`), `.reality`, STL, OBJ, PLY and Alembic models as well as USDZ, inline, full screen and in the file browser, centred and lit, with the model's size and triangle count. A model's own animation plays and loops, with a pause button. See [3D models](docs/viewers.md#3d-models).

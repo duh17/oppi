@@ -1,0 +1,1 @@
+- **Client:** A chat or note scrolls again after a 3D model's **Interact**: opening the model full screen or leaving its screen ends Interact. A note's 3D model no longer sticks on "Loading 3D scene" after you scroll away and back.

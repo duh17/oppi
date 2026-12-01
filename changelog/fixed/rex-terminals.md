@@ -1,0 +1,1 @@
+- **Client:** A Rex terminal comes back after a silent network drop or a server close instead of sitting on a dead connection, and offers **Reconnect** after repeated failures. A new pane can be added to a Rex session with no windows, and an "Open pane" link opens its Rex pane over Tailscale or a plain SSH host too.

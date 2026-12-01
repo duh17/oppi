@@ -1,1 +1,1 @@
-- **Client:** On the iPhone, and the iPad mini in portrait, a right swipe that closes a session row's swipe actions no longer also opens the workspace drawer.
+- **Client:** On iPhone, and iPad mini in portrait, a right swipe that closes a session row's actions no longer also opens the workspace drawer.

@@ -1,1 +1,0 @@
-- **Server:** Ending a dictation no longer hangs when the speech engine stalls; after about 3 s it keeps the text so far, marked as possibly incomplete.

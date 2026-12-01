@@ -104,49 +104,49 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 59 · Changes since Build 58
+    /// Build 60 · Changes since Build 59
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
-            id: "agent-icons",
-            icon: .symbol("sparkles"),
+            id: "chat-views",
+            icon: .symbol("rectangle.bottomthird.inset.filled"),
             iconColor: \.blue,
-            title: String(localized: "Agent icons"),
-            description: String(localized: "Animated icons, and pick their size in the session list.")
+            title: String(localized: "Jobs and Subagents"),
+            description: String(localized: "Durable chats show jobs and subagents in a drawer above the composer.")
         ),
         WhatsNewFeature(
-            id: "pins",
-            icon: .symbol("pin"),
+            id: "charts",
+            icon: .symbol("chart.xyaxis.line"),
             iconColor: \.orange,
-            title: String(localized: "Pins"),
-            description: String(localized: "Pin sessions, files and pages to the sidebar.")
+            title: String(localized: "Charts and Tables"),
+            description: String(localized: "Vega-Lite charts, maps, sortable tables and more 3D formats in chat and notes.")
         ),
         WhatsNewFeature(
-            id: "panes",
-            icon: .symbol("rectangle.split.2x1"),
+            id: "live-documents",
+            icon: .symbol("chart.bar.doc.horizontal"),
             iconColor: \.green,
-            title: String(localized: "Panes"),
-            description: String(localized: "Many pane improvements on iPad.")
+            title: String(localized: "Live Documents"),
+            description: String(localized: "Charts read live data from your server; Usage and Server Metrics are live pages.")
         ),
         WhatsNewFeature(
-            id: "rex-terminal",
-            icon: .symbol("apple.terminal"),
-            iconColor: \.yellow,
-            title: String(localized: "Rex and Terminal"),
-            description: String(localized: "Rex has its own page; terminals open like a chat.")
+            id: "live-streams",
+            icon: .symbol("dot.radiowaves.left.and.right"),
+            iconColor: \.red,
+            title: String(localized: "Live Streams"),
+            description: String(localized: "An opt-in server feature streams video from the server's Mac, with sound and Picture in Picture.")
         ),
         WhatsNewFeature(
-            id: "comments",
-            icon: .symbol("text.bubble"),
+            id: "plain-pi",
+            icon: .piMark,
             iconColor: \.purple,
-            title: String(localized: "Comments"),
-            description: String(localized: "You can now comment on PDFs too.")
+            title: String(localized: "Plain Pi"),
+            description: String(localized: "New durable sessions and Agents start as plain Pi and add only what you turn on.")
         ),
         WhatsNewFeature(
             id: "more",
             icon: .symbol("ellipsis.circle"),
             iconColor: \.cyan,
             title: String(localized: "And more"),
-            description: String(localized: "Server feature switches, larger background uploads, an Animations setting, and many fixes.")
+            description: String(localized: "Rex pane controls, Siri with your Agents, readable Mermaid, a new app icon, and many fixes.")
         ),
     ]
 

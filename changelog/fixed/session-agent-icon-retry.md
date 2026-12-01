@@ -1,0 +1,1 @@
+- **Client:** A session row's Agent picture that failed to load is fetched again on its own instead of staying the generic person symbol until a relaunch.

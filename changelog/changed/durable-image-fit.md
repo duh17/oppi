@@ -1,0 +1,1 @@
+- **Server:** Durable sessions fit images from MCP tools, code mode and the phone to 1568 px on the long edge before the model gets them, as `read` already did, and the timeline shows the fitted copy of your photo.

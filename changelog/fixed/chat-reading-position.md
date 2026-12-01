@@ -1,0 +1,1 @@
+- **Client:** A chat you scrolled up in keeps the reply you were reading when its timeline reloads while you are away, instead of coming back scrolled to the bottom.

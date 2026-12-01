@@ -1,0 +1,1 @@
+- **Compatibility:** An older app's **Edit with Oppi** and **Create with Oppi** get `404` from this server; update the app and server together. Old Oppi Control sessions stay in the database, unlisted, with their files left under the data folder to delete by hand.

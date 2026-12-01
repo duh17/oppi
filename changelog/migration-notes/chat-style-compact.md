@@ -1,0 +1,1 @@
+- **Client:** Chats and Agents set to **Compact** now use **Chat**. On first launch, each per-Agent chat style saved on this device moves onto its Agent where the server has none.

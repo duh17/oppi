@@ -1,1 +1,1 @@
-- **Server:** `oppi worktree preview` no longer takes `--mode`, and its preview no longer reports a `mode`. The mode never changed the answer: fast-forward, already-merged, and conflict results are the same without it. Drop `--mode` from scripts, because the CLI now refuses it; an HTTP request that still sends `mode` is ignored.
+- **Server:** `oppi worktree preview --mode`, which never changed the answer; the CLI now refuses it, so drop it from scripts.

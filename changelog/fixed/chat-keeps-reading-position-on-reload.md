@@ -1,1 +1,0 @@
-- **Client:** A chat you scrolled up in keeps the reply you were reading when its timeline reloads while you are away from it, for instance after opening a file link beside the chat on iPad while the agent keeps working and the session's stream reconnects. It no longer comes back scrolled to the bottom; a chat you left at the bottom still shows the newest rows.

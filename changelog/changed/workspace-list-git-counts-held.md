@@ -1,1 +1,0 @@
-- **Server:** The workspace list no longer waits for `git status` in every workspace. It answers with each workspace's last known changed-file and ahead/behind counts and checks them again in the background, so a large repository or a busy server no longer holds the list, and the session list loaded after it, for up to two seconds; a count that changed updates a moment later.

@@ -1,1 +1,0 @@
-- **Client:** Looking for your server on the local network no longer freezes Oppi. The search could hold up the screen at launch and whenever Siri or Shortcuts read your Agents and workspaces; those reads now also share one search.

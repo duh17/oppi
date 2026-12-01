@@ -1,1 +1,0 @@
-- **Client:** In the **Chat** style, a background job's result, or any other extension event, is one dim line of its status mark, title, and status ("Background job bash-82 · failed ›") instead of a bordered terminal card. Tap it for the output or details the Full style shows.

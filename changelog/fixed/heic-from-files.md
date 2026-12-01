@@ -1,0 +1,1 @@
+- **Client:** A HEIC photo picked from Files is sent as JPEG, as from the Photo Library, so the model accepts it.

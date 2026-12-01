@@ -1,1 +1,0 @@
-- **Client:** An audio embed (`![[song.mp3]]`) and the audio file viewer name a tagged file by its title, artist, and album instead of its file name, and the full-screen player shows the format and bitrate (`MP3 · 320 kbps`) under the seek bar. A file without tags keeps its file name. See [Attachments](docs/extensions/attachments.md#markdown-embeds).

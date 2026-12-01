@@ -1,0 +1,1 @@
+- **Server:** `oppi session create --tools` now refuses a list Pi would refuse, such as one mixing names with `+name` / `-name` entries or a `+`/`-` entry carrying a `*` pattern; fix scripts that pass one.

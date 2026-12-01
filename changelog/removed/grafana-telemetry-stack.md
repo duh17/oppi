@@ -1,1 +1,1 @@
-- **Server:** The local Grafana telemetry dashboard is gone from the server source: no `docker-compose.telemetry.yml`, provisioned dashboards or alert rules, SQLite importer, or `npm run telemetry:import*` and `telemetry:grafana:*` scripts. `npm run telemetry:review` and the other review commands still read the telemetry JSONL files directly.
+- **Server:** The local Grafana telemetry stack and its `telemetry:import*` and `telemetry:grafana:*` scripts; `npm run telemetry:review` still reads the telemetry files.

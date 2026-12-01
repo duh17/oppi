@@ -1,1 +1,0 @@
-- **Client:** A Skill's file opened from **Workspace Settings → Skills** or a chat's **Context** panel shows its bar again: Back, and for a Skill you own the pencil and **Edit with Session**.

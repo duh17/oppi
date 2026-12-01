@@ -1,1 +1,0 @@
-- **Client:** A terminal whose shell or command exits (`exit`, or a **Run on Connect** command finishing) closes its screen and goes back to where you opened it, and so does a Rex pane that Rex closes. A connection that only dropped keeps the screen and its Reconnect, because the pane is still running on the host.

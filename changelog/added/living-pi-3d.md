@@ -1,0 +1,1 @@
+- **Client:** Touch and hold the π at the top of the sidebar to open the living mark as a small animated 3D scene drawn from the app icon.

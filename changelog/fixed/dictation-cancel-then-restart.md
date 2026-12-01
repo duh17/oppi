@@ -1,1 +1,0 @@
-- **Server:** Starting dictation right after cancelling one no longer drops the new take's audio, final text or dictionary words when the speech engine is slow to close the old take.

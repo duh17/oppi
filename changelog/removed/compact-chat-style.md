@@ -1,1 +1,1 @@
-- **Client:** The **Compact** chat style and its **Work Strip** choice (**Icons** or **Words**) are gone; **Full** and **Chat** remain. A chat or Agent set to Compact now uses **Chat**, including the per-Agent styles saved on this device.
+- **Client:** The **Compact** chat style and its **Work Strip** choice; **Full** and **Chat** remain.

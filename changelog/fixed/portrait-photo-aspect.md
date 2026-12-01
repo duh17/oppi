@@ -1,1 +1,1 @@
-- **Client:** A portrait photo from the camera or Photo Library keeps its shape when attached: the thumbnail, the Canvas, and the image the agent receives no longer squash it into a wide, short picture.
+- **Client:** A portrait photo keeps its shape when attached, in the thumbnail, the Canvas and the image the agent receives.

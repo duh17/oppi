@@ -1,0 +1,1 @@
+- **Client:** **Edit**'s reorder control moves a pin in the File Browser and on the Pinned screen instead of putting it back.
