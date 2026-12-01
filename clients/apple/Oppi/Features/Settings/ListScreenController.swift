@@ -104,6 +104,11 @@ struct ListFold {
 /// A section header, which a fold (`ListSection.fold`) makes one button: a
 /// tap anywhere on it, or VoiceOver's activation, runs the fold's toggle.
 final class ListHeaderCell: UICollectionViewListCell {
+    /// The fold chevron's glyph, which a holding surface's control beside it on the header line
+    /// (`ListScreenController.topTrailingControls`) takes too, so the two stand at one size.
+    static let symbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
+        .applying(UIImage.SymbolConfiguration(weight: .semibold))
+
     private lazy var tap = UITapGestureRecognizer(target: self, action: #selector(toggle))
 
     /// The header's fold; nil leaves it a plain heading.
@@ -167,23 +172,40 @@ final class ListHeaderCell: UICollectionViewListCell {
 }
 
 /// A header's place for the holding surface's controls (`ListScreenController.topTrailingControls`),
-/// as its trailing accessory. A cell owns its accessories' views: a header that drops one puts it
-/// back in itself to animate it away, even after another header took it. With the controls
-/// themselves as the accessory, two headers took them from each other (five times for one new
-/// first section), and each move had the list measure its headers again. Each header that holds
-/// them gets a slot of its own, so only configuring a header moves the controls.
-private final class HostControlsSlot: UIView {
-    /// Puts `controls` in this slot, out of the slot that held them before.
+/// as its trailing accessory, with the header's fold chevron right before them: the two end the
+/// line together, centred on one another. A cell owns its accessories' views: a header that drops
+/// one puts it back in itself to animate it away, even after another header took it. With the
+/// controls themselves as the accessory, two headers took them from each other (five times for
+/// one new first section), and each move had the list measure its headers again. Each header
+/// that holds them gets a slot of its own, so only configuring a header moves the controls.
+private final class HostControlsSlot: UIStackView {
+    private let chevron = UIImageView()
+
+    init() {
+        super.init(frame: .zero)
+        axis = .horizontal
+        alignment = .center
+        spacing = 14
+        chevron.preferredSymbolConfiguration = ListHeaderCell.symbolConfiguration
+        chevron.isHidden = true
+        addArrangedSubview(chevron)
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// Shows the fold's chevron, `folded` or open, in `color`; nil shows none.
+    func showFold(_ folded: Bool?, color: UIColor) {
+        chevron.isHidden = folded == nil
+        guard let folded else { return }
+        chevron.image = UIImage(systemName: folded ? "chevron.right" : "chevron.down")
+        chevron.tintColor = color
+    }
+
+    /// Puts `controls` in this slot, after the chevron, out of the slot that held them before.
     func hold(_ controls: UIView) {
         guard controls.superview !== self else { return }
-        controls.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(controls)
-        NSLayoutConstraint.activate([
-            controls.topAnchor.constraint(equalTo: topAnchor),
-            controls.bottomAnchor.constraint(equalTo: bottomAnchor),
-            controls.leadingAnchor.constraint(equalTo: leadingAnchor),
-            controls.trailingAnchor.constraint(equalTo: trailingAnchor),
-        ])
+        addArrangedSubview(controls)
     }
 }
 
@@ -436,11 +458,10 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// Whether the page paints the theme's background behind its cards. A page another surface
     /// holds (a chat view in its chat's drawer) leaves that surface showing. Set before it loads.
     var paintsBackground = true
-    /// Controls of the surface that holds the page (a chat view's drawer: its menu and collapse),
-    /// drawn at the trailing end of the first section's header line, beside its fold's chevron.
+    /// Controls of the surface that holds the page (a chat view's drawer: its open button), drawn
+    /// at the trailing end of the first section's header line, right after its fold's chevron.
     /// They are part of the page, so they scroll away with its rows and never cover one. The
-    /// header holds them at their fitting size (`HostControlsSlot`): a stack of fixed-size buttons.
-    /// Set before it loads.
+    /// header holds them at their fitting size (`HostControlsSlot`). Set before it loads.
     var topTrailingControls: UIView?
     /// The header that holds `topTrailingControls` now, and the slot it holds them in.
     private weak var controlsHolder: UICollectionViewListCell?
@@ -1218,15 +1239,17 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             controlsHolder = nil
             controlsSlot = nil
         }
-        // At the trailing edge itself, after every other trailing accessory: outside a fold's
-        // chevron, which keeps the place a header without controls gives it.
+        // At the trailing edge itself, after every other trailing accessory, with the fold's chevron
+        // right before the controls in the slot.
         let hostControls: [UICellAccessory] = slot.map {
             [.customView(configuration: .init(
                 customView: $0, placement: .trailing(at: { $0.count }), reservedLayoutWidth: .actual
             ))]
         } ?? []
         (view as? ListHeaderCell)?.hostControls = controls.map { [$0] } ?? []
+        let comment = ThemeRuntimeState.currentPalette().ui.comment
         guard let section = dataSource?.sectionIdentifier(for: indexPath.section), let model = models[section] else {
+            slot?.showFold(nil, color: comment)
             view.contentConfiguration = nil
             view.accessories = hostControls
             return
@@ -1237,16 +1260,18 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             decorate(header: &content, section: section)
             view.contentConfiguration = content
             var accessories: [UICellAccessory] = []
+            let fold = (view as? ListHeaderCell).flatMap { _ in model.fold }
             if let foldHeader = view as? ListHeaderCell {
                 foldHeader.fold = model.fold
                 foldHeader.accessibilityLabel = model.fold == nil ? nil : model.header
-                accessories = model.fold.map { fold in
-                    let chevron = UIImageView(image: UIImage(systemName: fold.isFolded ? "chevron.right" : "chevron.down"))
-                    chevron.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote, scale: .medium)
-                        .applying(UIImage.SymbolConfiguration(weight: .semibold))
-                    chevron.tintColor = ThemeRuntimeState.currentPalette().ui.comment
-                    return [.customView(configuration: .init(customView: chevron, placement: .trailing()))]
-                } ?? []
+            }
+            if let slot {
+                slot.showFold(fold?.isFolded, color: comment)
+            } else if let fold {
+                let chevron = UIImageView(image: UIImage(systemName: fold.isFolded ? "chevron.right" : "chevron.down"))
+                chevron.preferredSymbolConfiguration = ListHeaderCell.symbolConfiguration
+                chevron.tintColor = comment
+                accessories = [.customView(configuration: .init(customView: chevron, placement: .trailing()))]
             }
             view.accessories = accessories + hostControls
         } else {

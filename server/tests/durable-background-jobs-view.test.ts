@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -26,8 +26,8 @@ import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-b
 import { screensClient, type FakeScreensSocket } from "./harness/screens-client.js";
 
 // The jobs view of a durable chat, driven as the app drives it: the chat's index for the pill,
-// the view's page in the drawer, and its Stop, Kill and Clear Finished. The jobs are real
-// processes on this machine, and so is a process the chat did not start.
+// the view's page in the drawer, and its Stop and Clear Finished. The jobs are real processes on
+// this machine, and so is a process the chat did not start.
 
 beforeAll(bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS);
 
@@ -72,6 +72,19 @@ const callsPromptedTool: FauxResponseFactory = (transcript) => {
   const { tool, args } = JSON.parse(text) as { tool: string; args: object };
   return fauxAssistantMessage([fauxToolCall(tool, args)], { stopReason: "toolUse" });
 };
+
+/** The pid of the one process whose whole command line is `command`, once it runs. */
+async function pidOf(command: string): Promise<number> {
+  let pid = 0;
+  await vi.waitFor(() => {
+    const found = execFileSync("pgrep", ["-f", `^${command}$`], { encoding: "utf8" })
+      .trim()
+      .split("\n");
+    expect(found).toHaveLength(1);
+    pid = Number(found[0]);
+  });
+  return pid;
+}
 
 function alive(pid: number): boolean {
   try {
@@ -227,7 +240,7 @@ function watch(
 }
 
 describe("the jobs view", () => {
-  it("shows the chat's own processes with usage and ports, stops and kills them, and clears what finished", async () => {
+  it("shows each job as one row with its processes' usage and ports, stops it, and clears what finished", async () => {
     const f = await fixture();
     // This server's devices reach it at the host its invite names.
     serveDeviceHostToPlugins(() => ({ publicUrl: "https://jobs.example.test" }) as ServerConfig);
@@ -239,7 +252,7 @@ describe("the jobs view", () => {
     const outsider = spawn("sleep", ["300"], { stdio: "ignore" });
     children.push(outsider);
 
-    await f.call("background_job", { action: "start", command: "sleep 300" });
+    await f.call("background_job", { action: "start", command: "sleep 301" });
     await f.call("background_job", {
       action: "start",
       command: `node -e "const h = require('http'); h.createServer((q, s) => s.end('ok')).listen(${local}, '127.0.0.1'); h.createServer((q, s) => s.end('ok')).listen(${wide}, '0.0.0.0')"`,
@@ -278,6 +291,18 @@ describe("the jobs view", () => {
     expect(samples()).toBeGreaterThan(0);
     const page = app.replica("w1");
     const server = row(page, "bash-2")!;
+    // A job is one row, its whole command: its detail is its output, its ports and its full
+    // output, never a row per process.
+    expect(row(page, "bash-1")!.detail!.map((detail) => detail.id)).toEqual([
+      "bash-1.tail",
+      "bash-1.output",
+    ]);
+    expect(server.detail!.map((detail) => detail.id)).toEqual([
+      "bash-2.tail",
+      `bash-2.port${ports[0]}`,
+      `bash-2.port${ports[1]}`,
+      "bash-2.output",
+    ]);
     // The port every device reaches opens at this server's host, never the device's localhost;
     // the one bound to loopback says so, with nothing to open.
     expect(server.detail!.filter((detail) => detail.id.includes(".port"))).toEqual(
@@ -300,9 +325,6 @@ describe("the jobs view", () => {
     expect(server.detail!.find((detail) => detail.title === "Full output")).toMatchObject({
       link: `oppi://read?session=${f.session.id}&url=proc%3A%2F%2Fbash-2`,
     });
-    // The process the chat did not start is nowhere on the page.
-    expect(JSON.stringify(page)).not.toContain(` ${outsider.pid!} `);
-    expect(JSON.stringify(page)).not.toContain(`pid${outsider.pid!}`);
     // What failed is on screen now: the pill stops counting it.
     expect(section(page, "finished")).toMatchObject({ collapsed: true });
     expect(row(page, "bash-3")?.status).toMatchObject({
@@ -312,14 +334,12 @@ describe("the jobs view", () => {
     await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual(["Jobs · 2 running"]));
 
     // Stop: SIGTERM to the sleep, which ends; the model hears the job was cancelled.
-    const sleeper = row(page, "bash-1")!
-      .detail!.find((detail) => detail.kind === "item" && detail.action?.id === "kill")!
-      .id.replace("bash-1.pid", "");
-    expect(alive(Number(sleeper))).toBe(true);
+    const sleeper = await pidOf("sleep 301");
+    expect(alive(sleeper)).toBe(true);
     let seen = app.ws.sent.length;
     app.send({ type: "act", watch: "w1", call: "c1", action: "stop", row: "bash-1" });
     expect(await app.frame("result", seen)).toEqual({ type: "result", call: "c1", ok: true });
-    await vi.waitFor(() => expect(alive(Number(sleeper))).toBe(false));
+    await vi.waitFor(() => expect(alive(sleeper)).toBe(false));
     await vi.waitFor(
       () => expect(row(app.replica("w1"), "bash-1")?.status?.text).toMatch(/^stopped · /u),
       {
@@ -333,13 +353,10 @@ describe("the jobs view", () => {
       },
     );
 
-    // Kill, from the server's detail: SIGKILL to the process the page showed.
-    const kill = row(app.replica("w1"), "bash-2")!.detail!.find(
-      (detail) => detail.action?.id === "kill",
-    )!;
-    const serverPid = Number(kill.id.replace("bash-2.pid", ""));
+    // Stop on the server: its whole tree ends, the server's listening process with it.
+    const serverPid = await pidOf(`node -e .*listen\\(${wide}.*`);
     seen = app.ws.sent.length;
-    app.send({ type: "act", watch: "w1", call: "c2", action: "kill", row: kill.id });
+    app.send({ type: "act", watch: "w1", call: "c2", action: "stop", row: "bash-2" });
     expect(await app.frame("result", seen)).toEqual({ type: "result", call: "c2", ok: true });
     await vi.waitFor(() => expect(alive(serverPid)).toBe(false));
     await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual(["Jobs · 3 finished"]), {
@@ -369,46 +386,37 @@ describe("the jobs view", () => {
     await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([]));
   }, 60_000);
 
-  it("keeps two chats' jobs apart: each lists and stops only its own process, though their tasks share ids", async () => {
+  it("keeps two chats' jobs apart: each stops only its own process, though their tasks share ids", async () => {
     const a = await fixture();
     const b = await a.chat("Other jobs");
     // Each chat's store numbers its own tasks: the two jobs' runners share a task id.
     await Promise.all([
-      a.call("background_job", { action: "start", command: "sleep 300" }),
-      b.call("background_job", { action: "start", command: "sleep 300" }),
+      a.call("background_job", { action: "start", command: "sleep 311" }),
+      b.call("background_job", { action: "start", command: "sleep 312" }),
     ]);
     const app = a.app();
     watch(app, "wa", "background-jobs", a.session);
     watch(app, "wb", "background-jobs", b.session);
-    /** The pids a chat's page lists for its one job, from its process rows. */
-    const listed = (id: string): number[] =>
-      (row(app.replica(id), "bash-1")?.detail ?? [])
-        .filter((detail) => detail.action?.id === "kill")
-        .map((detail) => Number(detail.id.replace("bash-1.pid", "")));
+    // Each page has sampled its own job, which Stop checks against.
     await vi.waitFor(
       () => {
-        expect(listed("wa")).toHaveLength(1);
-        expect(listed("wb")).toHaveLength(1);
+        for (const id of ["wa", "wb"])
+          expect(row(app.replica(id), "bash-1")?.status?.text).toMatch(/ · \d+\.\d% · /u);
       },
       { timeout: 15_000 },
     );
-    const [pidA] = listed("wa");
-    const [pidB] = listed("wb");
-    expect(pidA).not.toBe(pidB);
-    expect(alive(pidA!) && alive(pidB!)).toBe(true);
-    // Each page keeps to its own process across samples.
-    await new Promise((resolve) => setTimeout(resolve, 2_500));
-    expect(listed("wa")).toEqual([pidA]);
-    expect(listed("wb")).toEqual([pidB]);
+    const pidA = await pidOf("sleep 311");
+    const pidB = await pidOf("sleep 312");
+    expect(alive(pidA) && alive(pidB)).toBe(true);
 
     // Stop in chat A ends A's process and leaves B's running.
     const seen = app.ws.sent.length;
     app.send({ type: "act", watch: "wa", call: "c1", action: "stop", row: "bash-1" });
     expect(await app.frame("result", seen)).toEqual({ type: "result", call: "c1", ok: true });
-    await vi.waitFor(() => expect(alive(pidA!)).toBe(false));
+    await vi.waitFor(() => expect(alive(pidA)).toBe(false));
     await new Promise((resolve) => setTimeout(resolve, 1_000));
-    expect(alive(pidB!)).toBe(true);
+    expect(alive(pidB)).toBe(true);
     expect(row(app.replica("wb"), "bash-1")?.status?.text).toMatch(/^Running/u);
-    process.kill(pidB!, "SIGKILL");
+    process.kill(pidB, "SIGKILL");
   }, 60_000);
 });

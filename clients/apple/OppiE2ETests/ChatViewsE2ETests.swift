@@ -79,10 +79,9 @@ final class ChatViewsE2ETests: E2ETestCase {
         try saveLabScreenshot(name: "chat-views-\(device)-3-done")
 
         guard device == "ipad" else { return }
-        // The drawer's menu moves the page to the chat's pane, which has Close. The iPad mini held
-        // upright gives the pane the whole window (the pool's simulators keep a portrait display), so
-        // the chat and its pill are under it.
-        tap(app.buttons["chatView.drawer.menu"], named: "drawer menu")
+        // The drawer's open button moves the page to the chat's pane, which has Close. The iPad mini
+        // held upright gives the pane the whole window (the pool's simulators keep a portrait
+        // display), so the chat and its pill are under it.
         tap(app.buttons["chatView.menu.openInPane"], named: "Open in Side Pane")
         let close = app.buttons["screen.example-board.list.close"]
         XCTAssertTrue(close.waitForExistence(timeout: 10), "The board did not open in the side pane")

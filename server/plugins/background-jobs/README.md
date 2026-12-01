@@ -46,15 +46,15 @@ interrupted after the person last opened the view; the summary's danger tone the
 icon red. The pill counts how long the oldest running
 job has run.
 
-The view is a process manager for what the chat started. **Running** lists each background job,
-and each `bash` call still in the foreground, by a short title (the program and its first plain
-arguments, without a leading `cd … &&`, options, pipes, or redirects). Its status line says
-`Running`, the folder, and, while the page is on screen, the CPU, memory and listening ports of
-the job's processes; a timeout reads "kills in 4m". **Stop** asks first, then sends SIGTERM to
-every process of the job. The detail holds the last 8 lines of output (480 characters at most,
-escape codes removed, a carriage-return progress line at its latest state), each process with its
-usage and **Kill** (SIGKILL, with its own confirmation), a row for each listening port, and **Full
-output**, which opens the job's `proc://` view beside the chat. A port bound beyond loopback
+A job is one row: its whole shell command, never a row per process. **Running** lists each
+background job, and each `bash` call still in the foreground, by a short title (the program and
+its first plain arguments, without a leading `cd … &&`, options, pipes, or redirects). Its status
+line says `Running`, the folder, and, while the page is on screen, the CPU, memory and listening
+ports of the job's processes together; a timeout reads "kills in 4m". **Stop** asks first, then
+sends SIGTERM to every process of the job. The detail holds the last 8 lines of output (480
+characters at most, escape codes removed, a carriage-return progress line at its latest state),
+a row for each listening port, and **Full output**, which opens the job's `proc://` view beside
+the chat. A port bound beyond loopback
 opens as **Open host:PORT** at the host paired devices reach this server at
 (`oppiHost().deviceHost()`, the host its pairing invite names), never the device's own localhost;
 one bound only to `127.0.0.1` or `::1` reads "localhost only", and one with no such host to name
@@ -65,9 +65,9 @@ runner records with the job when it ends, and **Clear Finished**.
 The processes are the ones the job's command runs as (`oppiHost().execPids`) and every process
 under them in the host's process table (`processes.ts`): `ps` for the tree, `lsof` (or Linux's
 `ss`) for its ports, and no ports when neither answers. They are sampled every 2 seconds while
-the page is on screen, never for the pill and never for any other process. Stop and Kill read the
-tree again as they act: a process no longer under the job, or a pid that now names a process
-started at another time, is refused and nothing is signalled. A job ended by Stop or Kill reports
+the page is on screen, never for the pill and never for any other process. Stop reads the tree
+again as it acts: a job whose sampled process is no longer under it, or whose pid now names a
+process started at another time, is refused and nothing is signalled. A job ended by Stop reports
 itself cancelled to the agent, as `background_job cancel` does. A sandbox job's processes run in
 its VM: it shows no usage or ports, and its Stop cancels it as `background_job cancel` does.
 

@@ -19,16 +19,18 @@ import { DurableJobs, type Job } from "./contract.js";
 import { displayCommand, displayLines } from "./jobs.js";
 import { readTrees, signalTree, type ListeningPort, type ProcessInfo } from "./processes.js";
 
-// The jobs view of a durable chat: a process manager for what the chat started. A pill by the
-// composer counts the jobs that run and the failures the person has not seen; the page lists each
-// running job (its background jobs, and a `bash` call still in the foreground) with its CPU,
-// memory and listening ports, Stop and Kill, and the jobs that finished, until cleared.
+// The jobs view of a durable chat. A pill by the composer counts the jobs that run and the
+// failures the person has not seen; the page lists each running job (its background jobs, and a
+// `bash` call still in the foreground) as one row, a whole shell command: its folder, time limit,
+// CPU, memory and listening ports, its output, and Stop; then the jobs that finished, until
+// cleared.
 //
 // It is drawn from the saved job list (`DurableJobs`) whenever someone looks, so it needs no
 // restore after a restart. Output and processes are memory: the runner registers itself in
-// `runningJobs`, and the processes are sampled only while the page is on screen (`watch`, never
-// for the pill), and only for the processes the chat's jobs started. The classic extension
-// (`index.ts`) keeps its widget; a Classic chat has no chat views.
+// `runningJobs`, and a job's processes are sampled only while the page is on screen (`watch`,
+// never for the pill), and only those the chat's jobs started, to sum a job's usage and ports
+// and to check Stop's target. The classic extension (`index.ts`) keeps its widget; a Classic chat
+// has no chat views.
 
 /** A running job's output as its runner holds it: the last 64,000 characters, and how many came before. */
 export type LiveOutput = { output: string; truncated: boolean; dropped: number };
@@ -87,9 +89,7 @@ const TAIL_CHARS = 480;
 const TITLE_CHARS = 32;
 /** The finished jobs the page lists, newest first; the rest wait behind them until cleared. */
 const FINISHED_SHOWN = 20;
-/** The processes a job's detail lists, its roots first. */
-const PROCESSES_SHOWN = 8;
-/** How often an open page samples its processes and reads new output. */
+/** How often an open page samples its jobs' processes and reads new output. */
 const SAMPLE_MS = 2_000;
 
 function clamp(value: string, chars: number): string {
@@ -148,12 +148,6 @@ export function commandTitle(command: string): string {
     if (cut) break;
   }
   return clamp(title.join(" ") || displayCommand(command), TITLE_CHARS);
-}
-
-/** A process as `ps` words it, its program named by its file: `python3 -m http.server 0`. */
-function processName(command: string): string {
-  const [program = "", ...args] = command.split(" ");
-  return clamp([leaf(program), ...args].join(" "), 40);
 }
 
 function leaf(path: string): string {
@@ -404,14 +398,6 @@ function runningRow(job: ShownJob, state: JobsState): ViewItemRow {
       mono: true,
       style: "footnote",
     },
-    // Each process, its usage, and Kill: the person can end one that ignores Stop.
-    ...processes.slice(0, PROCESSES_SHOWN).map((info): ViewItemRow => ({
-      kind: "item",
-      id: `${job.id}.pid${info.pid}`,
-      title: `${info.pid} ${processName(info.command)}`,
-      status: { text: usage([info]).join(" · "), tone: "secondary" },
-      action: { id: "kill", values: { job: job.id, pid: String(info.pid), started: info.started } },
-    })),
     ...ports.map((port) => portRow(job.id, port, state.deviceHost)),
     {
       kind: "item",
@@ -421,6 +407,7 @@ function runningRow(job: ShownJob, state: JobsState): ViewItemRow {
       link: outputLink(state.sessionId, job.id),
     },
   ];
+  // A job is its whole shell command: its usage and ports are its process tree's, summed.
   const status: ScreenStatus = {
     text: [
       job.stopping ? "Stopping" : "Running",
@@ -437,7 +424,7 @@ function runningRow(job: ShownJob, state: JobsState): ViewItemRow {
     ...(notes.length > 0 ? { subtitle: notes.join(" · ") } : {}),
     status,
     since: job.startedAt,
-    // The root as shown: Stop refuses when the pid now names another process.
+    // The root as sampled: Stop refuses when the pid now names another process.
     action: {
       id: "stop",
       values: {
@@ -518,18 +505,17 @@ async function runningJob(
   return job;
 }
 
-/** Records the person's signal on a job that runs, so it reports itself cancelled when it ends. */
-async function markSignal(
+/** Records the person's Stop on a job that runs, so it reports itself cancelled when it ends. */
+async function markStopped(
   conversation: ViewConversation,
   jobId: string,
-  signal: "SIGTERM" | "SIGKILL",
   context: Context,
 ): Promise<void> {
   await conversation.commit(async (tx) => {
     const job = (await tx.doc(DurableJobs, conversation.conversationId)).jobs.find(
       (candidate) => candidate.id === jobId,
     );
-    if (job?.status === "running") job.signal = signal;
+    if (job?.status === "running") job.signal = "SIGTERM";
   }, context);
 }
 
@@ -613,35 +599,8 @@ export const jobsView = defineView<JobsState>({
         const shown = { pid: Number(values.pid), started: values.started };
         // The root as the page showed it must still be the job's: then its whole tree gets it.
         if (!roots.includes(shown.pid)) throw new ViewError(GONE);
-        const sent = await signalTree(roots, shown, "SIGTERM", {
-          before: () => markSignal(conversation, job.id, "SIGTERM", context),
-        });
-        if (sent === "refused") throw new ViewError(GONE);
-      },
-    },
-    kill: {
-      title: "Kill",
-      role: "destructive",
-      pending: "Killing…",
-      confirm: {
-        title: "Kill this process?",
-        message:
-          "It and the processes it started get SIGKILL and end at once, without cleaning up.",
-        button: "Kill",
-      },
-      run: async ({ values }, { at }, context) => {
-        const conversation = conversationOf(at.target);
-        const chat = chatOf(at.target);
-        if (!conversation || !chat) throw new ViewError("This chat has no jobs.");
-        const job = await runningJob(conversation, values, context);
-        const pid = Number(values.pid);
-        if (!Number.isInteger(pid) || typeof values.started !== "string") throw new ViewError(GONE);
-        const roots = rootsOf(chat, job);
-        const sent = await signalTree(roots, { pid, started: values.started }, "SIGKILL", {
-          // Killing the job's own process ends the job.
-          before: async ({ root }) => {
-            if (root) await markSignal(conversation, job.id, "SIGKILL", context);
-          },
+        const sent = await signalTree(roots, shown, {
+          before: () => markStopped(conversation, job.id, context),
         });
         if (sent === "refused") throw new ViewError(GONE);
       },

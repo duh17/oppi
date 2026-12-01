@@ -14,6 +14,17 @@ struct ControlViewContent: UIContentConfiguration {
     /// list's own.
     var separatorLeading: CGFloat?
     let make: @MainActor () -> UIView
+    /// Which `make` this is: copies share it, a configuration made anew has its own.
+    private let build = Build()
+
+    private final class Build {}
+
+    /// Whether `other` draws the same row: the same `make`, pinned the same way.
+    fileprivate func drawsSameRow(as other: Self?) -> Bool {
+        guard let other else { return false }
+        return build === other.build && insets == other.insets && followsLayoutMargins == other.followsLayoutMargins
+            && separatorLeading == other.separatorLeading
+    }
 
     init(
         insets: NSDirectionalEdgeInsets = NSDirectionalEdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0),
@@ -38,8 +49,27 @@ private final class ControlViewContentView: UIView, UIContentView {
     private var content: UIView?
     /// The list cell's separator tied to `content`, replaced with each rebuild.
     private var separatorAlignment: NSLayoutConstraint?
+    /// A configuration builds its row once for the traits it is built under. A list cell sets its
+    /// configuration again on every state change (a highlight, a selection, a trait) and on
+    /// `setNeedsUpdateConfiguration()`, and `updated(for:)` returns the same one: the row it built
+    /// stays unless the text size or appearance its fonts and colours were made for changed. Built
+    /// again, every touch and repaint swapped the row's views and constraints, which a list that
+    /// measures its rows on constraint changes (`selfSizingInvalidation`) has to measure again.
     var configuration: UIContentConfiguration {
-        didSet { rebuild() }
+        didSet {
+            if let next = configuration as? ControlViewContent, next.drawsSameRow(as: oldValue as? ControlViewContent),
+               builtFor.map({ $0 == Self.buildTraits(of: traitCollection) }) == true { return }
+            rebuild()
+        }
+    }
+    /// The traits the row was last built under (`buildTraits`).
+    private var builtFor: (UIContentSizeCategory, UILegibilityWeight, UIUserInterfaceStyle)?
+
+    /// The traits a row's views read once, as it is built: its text size, bold text, light or dark.
+    private static func buildTraits(
+        of traits: UITraitCollection
+    ) -> (UIContentSizeCategory, UILegibilityWeight, UIUserInterfaceStyle) {
+        (traits.preferredContentSizeCategory, traits.legibilityWeight, traits.userInterfaceStyle)
     }
 
     init(configuration: ControlViewContent) {
@@ -64,6 +94,7 @@ private final class ControlViewContentView: UIView, UIContentView {
 
     private func rebuild() {
         content?.removeFromSuperview()
+        builtFor = Self.buildTraits(of: traitCollection)
         guard let configuration = configuration as? ControlViewContent else { return }
         let view = configuration.make()
         view.translatesAutoresizingMaskIntoConstraints = false

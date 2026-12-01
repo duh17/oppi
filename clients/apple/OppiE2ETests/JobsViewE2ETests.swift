@@ -1,13 +1,12 @@
 import XCTest
 
-/// The background jobs view, a process manager for what one durable chat started, against the real
-/// server on the scripted faux model, with real processes on the server's Mac: a `sleep`, a small
-/// HTTP server on a free port of every interface beside one on loopback only, and a job that
-/// fails. The **Jobs** pill counts what runs and the failure nobody opened; its drawer lists each
-/// job with its CPU, memory and ports, opens the reachable port at the server's own host in the
-/// browser (never the device's localhost) and says the loopback one is localhost only, stops one
-/// job and kills the other's process, each after a confirmation, and clears what finished, which
-/// takes the pill away.
+/// The background jobs view of what one durable chat started, against the real server on the
+/// scripted faux model, with real processes on the server's Mac: a `sleep`, a small HTTP server on
+/// a free port of every interface beside one on loopback only, and a job that fails. The **Jobs**
+/// pill counts what runs and the failure nobody opened; its drawer lists each job as one row with
+/// its CPU, memory and ports, opens the reachable port at the server's own host in the browser
+/// (never the device's localhost) and says the loopback one is localhost only, stops both jobs,
+/// each after a confirmation, and clears what finished, which takes the pill away.
 ///
 /// Run with `e2e.sh --native --durable --faux-model` (iPad: `OPPI_SIM_DEVICE_PROFILE=ipad`);
 /// skipped otherwise.
@@ -36,7 +35,7 @@ final class JobsViewE2ETests: E2ETestCase {
         try super.tearDownWithError()
     }
 
-    func testJobsPillListsStopsKillsAndClearsTheChatsProcesses() throws {
+    func testJobsPillListsStopsAndClearsTheChatsJobs() throws {
         guard E2ELabServerContext.durableSessions else {
             throw XCTSkip("Needs e2e.sh --native --durable --faux-model")
         }
@@ -79,14 +78,15 @@ final class JobsViewE2ETests: E2ETestCase {
         XCTAssertFalse((pill.value as? String ?? "").contains("failed"), "Opened, the failure is seen")
         try saveLabScreenshot(name: "jobs-\(device)-2-running")
 
-        // The server's detail: its output, its process with Kill, its port, its full output.
+        // The server's detail: its output, its ports, its full output; no row per process.
+        let processRows = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "\(Self.page).running.bash-2.pid"))
         tap(app.buttons["\(Self.page).running.bash-2.detail"], named: "server detail")
         // The server's port rows: a button for a port another device can open, text otherwise.
         let portButtons = app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@", "\(Self.page).running.bash-2.port"
         ))
         let open = portButtons.firstMatch
-        // Two processes make the detail taller than the drawer: scroll it to the port rows.
+        // Its output can make the detail taller than the drawer: scroll it to the port rows.
         let page = app.collectionViews["\(Self.page).list"].firstMatch
         let opened = reveal(open, in: page)
         try saveLabScreenshot(name: "jobs-\(device)-3-detail")
@@ -99,6 +99,7 @@ final class JobsViewE2ETests: E2ETestCase {
         XCTAssertTrue(loopback.waitForExistence(timeout: 15), "The loopback port is not marked localhost only")
         XCTAssertTrue(open.label.hasPrefix("Open "), "The reachable port reads \(open.label)")
         XCTAssertEqual(portButtons.count, 1, "Only the reachable port opens")
+        XCTAssertEqual(processRows.count, 0, "The job lists its processes one by one")
 
         // Open <host>:PORT opens the page on the server's Mac: its directory listing.
         let address = open.label.replacingOccurrences(of: "Open ", with: "")
@@ -128,20 +129,15 @@ final class JobsViewE2ETests: E2ETestCase {
         let stopped = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: sleeper)
         XCTAssertEqual(XCTWaiter.wait(for: [stopped], timeout: 20), .completed, "The stopped job still runs")
 
-        // Kill, from the server's detail, asks again, then ends its process: SIGKILL.
-        if !app.buttons["\(Self.page).running.bash-2.detail"].exists { XCTFail("The server is no longer listed") }
-        // Its detail stays open; its output may have pushed its processes' rows away.
-        let kill = app.buttons.matching(NSPredicate(
-            format: "identifier BEGINSWITH %@ AND identifier ENDSWITH '.action'", "\(Self.page).running.bash-2.pid"
-        )).firstMatch
-        XCTAssertTrue(reveal(kill, in: page), "The server's process has no Kill")
-        tap(kill, named: "Kill")
-        let confirmKill = app.buttons[kill.identifier + ".confirm"].firstMatch
-        XCTAssertTrue(confirmKill.waitForExistence(timeout: 10), "Kill did not ask first")
-        try saveLabScreenshot(name: "jobs-\(device)-6-kill-confirm")
-        tap(confirmKill, named: "Kill confirm")
-        let killed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: server)
-        XCTAssertEqual(XCTWaiter.wait(for: [killed], timeout: 20), .completed, "The killed server is still listed")
+        // Stop on the server ends it whole: its shell and the two servers it started.
+        let stopServer = app.buttons["\(Self.page).running.bash-2.action"]
+        XCTAssertTrue(reveal(stopServer, in: page), "The server has no Stop")
+        tap(stopServer, named: "Stop server")
+        let confirmServer = app.buttons["\(Self.page).running.bash-2.action.confirm"].firstMatch
+        XCTAssertTrue(confirmServer.waitForExistence(timeout: 10), "Stop did not ask first")
+        tap(confirmServer, named: "Stop server confirm")
+        let ended = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: server)
+        XCTAssertEqual(XCTWaiter.wait(for: [ended], timeout: 20), .completed, "The stopped server is still listed")
         XCTAssertTrue(waitFor(pill, valueContains: "3 finished"), "Pill reads \(String(describing: pill.value))")
 
         // Finished is folded: its header unfolds it to each job's end, then Clear Finished.

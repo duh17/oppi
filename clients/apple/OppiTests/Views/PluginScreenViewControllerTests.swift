@@ -199,6 +199,30 @@ struct PluginScreenViewControllerTests {
         window.endEditing(true)
     }
 
+    @Test("a multiline field's row grows with the text typed into it")
+    func multilineFieldGrows() async throws {
+        let (screen, window) = try show(page: "note")
+        defer { hideTestWindow(window) }
+        await draw(screen, .value(watch: "w", value: .object([
+            "title": .string("Note"),
+            "submit": .object(["title": .string("Save"), "action": .string("save")]),
+            "sections": .array([.object(["id": .string("main"), "rows": .array([.object([
+                "kind": .string("field"), "id": .string("note"), "input": .string("multiline"), "label": .string("Note"),
+            ])])])]),
+        ])))
+        let editor = try #require(views(UITextView.self, id("note", "main", "note"), in: screen).first)
+        let cell = try #require(screen.collectionView.visibleCells.first { editor.isDescendant(of: $0) })
+        let before = cell.bounds.height
+        // Typed: the text view tells its row, as UIKit does for each keystroke.
+        editor.text = String(repeating: "a line of words long enough to wrap ", count: 6)
+        editor.delegate?.textViewDidChange?(editor)
+        let grew = await waitForMainActorCondition(timeout: .seconds(2)) {
+            screen.collectionView.layoutIfNeeded()
+            return cell.bounds.height > before + 20
+        }
+        #expect(grew, "the row stayed \(cell.bounds.height) pt from \(before) pt")
+    }
+
     @Test("a row kind this app does not know, without a fallback, says to update the app, and the page says it once")
     func unknownKindAsksForAnUpdate() async throws {
         let (screen, window) = try show(page: "list")

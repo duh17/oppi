@@ -5,9 +5,10 @@ import UIKit
 
 /// A chat view's drawer in a durable chat, opened from its pill, with the page served over a
 /// scripted screens stream: the composer keeps its height and its place inside the safe area
-/// whatever the drawer holds; the drawer is as tall as its page up to the room above the composer
-/// and scrolls past it; an item's chevron opens its detail in place, with the drawer still
-/// open; and the drawer's menu offers Pin only for a view its server lists as pinnable.
+/// whatever the drawer holds; the drawer is as tall as its page, however short, up to the room
+/// above the composer, and scrolls past it; an item's chevron opens its detail in place, with the
+/// drawer still open; and the page's own screen offers Pin only for a view its server lists as
+/// pinnable.
 @MainActor
 @Suite("Chat view drawer in a chat", .serialized)
 struct ChatViewDrawerInChatTests {
@@ -24,10 +25,13 @@ struct ChatViewDrawerInChatTests {
         let atRest = host.frame(of: composer)
         try #require(atRest.height > 40, "the composer never laid out: \(atRest)")
 
-        try await host.openDrawer(page: Self.jobs(processes: 2))
+        try await host.openDrawer(page: Self.jobs(lines: 8))
         let drawer = try #require(host.find(Self.drawer), "the drawer did not open")
         let page = try #require(host.page, "the drawer did not mount the view's page")
         try host.expectComposer(at: atRest, "with the drawer open")
+        // One way out of the drawer besides its pill: the page full screen, on its first header.
+        #expect(host.find("chatView.menu.fullScreen", in: page.view) != nil, "the first header has no full-screen button")
+        #expect(host.find("chatView.drawer.menu") == nil && host.find("extension-strip-aboveEditor-drawer-collapse") == nil)
         #expect(host.frame(of: drawer).maxY <= host.frame(of: composer).minY + 0.5, "the drawer covers the composer")
 
         // The chevron, as a tap sends it: the detail opens under its row, the drawer stays.
@@ -53,7 +57,7 @@ struct ChatViewDrawerInChatTests {
     func drawerGivesWayToTheComposer() async throws {
         let host = try await Host.open()
         defer { host.hide() }
-        try await host.openDrawer(page: Self.jobs(processes: 2))
+        try await host.openDrawer(page: Self.jobs(lines: 8))
         let page = try #require(host.page)
         let chevron = try #require(host.find("\(Self.row).detail", in: page.view) as? UIControl)
         chevron.sendActions(for: .primaryActionTriggered)
@@ -78,33 +82,61 @@ struct ChatViewDrawerInChatTests {
         #expect(list.bounds.height > 0 && list.contentSize.height > list.bounds.height, "the page does not scroll: \(list.contentSize) in \(list.bounds)")
     }
 
-    @Test("the drawer's menu offers Pin only for a view its server lists as pinnable", arguments: [true, false])
-    func menuOffersPinOnlyForAPinnableView(pinnable: Bool) async throws {
+    @Test("a drawer whose page is one folded section is as tall as that section's header")
+    func drawerFitsAFoldedSection() async throws {
+        let host = try await Host.open()
+        defer { host.hide() }
+        try await host.openDrawer(page: Self.finishedOnly()) { page in page.collectionView.contentSize.height > 0 }
+        let page = try #require(host.page)
+        let list = page.collectionView
+        let drawer = try #require(host.find(Self.drawer))
+        let body = try #require(Host.subviews(of: ChatViewDrawerBody.self, in: drawer).first)
+        let fits = await host.settle {
+            let content = list.contentSize.height + list.adjustedContentInset.top + list.adjustedContentInset.bottom
+            return abs(body.bounds.height - content) < 1
+        }
+        #expect(fits, "the drawer \(body.bounds.height) pt for a page of \(list.contentSize.height) pt")
+        #expect(list.contentSize.height < 88, "the folded section is \(list.contentSize.height) pt")
+    }
+
+    @Test("the page's own screen offers Pin only for a view its server lists as pinnable", arguments: [true, false])
+    func pageOffersPinOnlyForAPinnableView(pinnable: Bool) async throws {
         let host = try await Host.open(pinnable: pinnable)
         defer { host.hide() }
-        let pill = try #require(host.chat.chatViews.pills.first)
-        let items = host.chat.chatViewMenuItems(pill).map { ($0 as? UIAction)?.accessibilityIdentifier }
-        // iPhone-sized, so the chat has no side pane: Open Full Screen, with Pin when pinnable.
-        let expected = pinnable ? ["chatView.menu.fullScreen", "chatView.menu.pin"] : ["chatView.menu.fullScreen"]
-        #expect(items == expected)
+        let page = try #require(host.chat.makeChatViewScreen(Self.view, page: nil, closes: false))
+        page.loadViewIfNeeded()
+        page.setNeedsUpdateProperties()
+        page.updatePropertiesIfNeeded()
+        let more = page.navigationItem.rightBarButtonItems?.first { $0.accessibilityIdentifier == "screen.\(Self.view).list.more" }
+        let items = (page.pinMenu?() ?? []).map { ($0 as? UIAction)?.accessibilityIdentifier }
+        #expect((more != nil) == pinnable, "the page's … menu shows \(more != nil) for pinnable \(pinnable)")
+        #expect(items == (pinnable ? ["chatView.menu.pin"] : []))
     }
 
     // MARK: - Pages
 
-    /// The jobs view's page: one running job with Stop, its detail (output, `processes` process
-    /// rows with Kill, a port, Full output), and Finished, folded.
-    private static func jobs(processes: Int) -> JSONValue {
+    /// The jobs view's page with nothing running: Finished alone, folded.
+    private static func finishedOnly() -> JSONValue {
+        .object([
+            "title": .string("Jobs"),
+            "sections": .array([.object([
+                "id": .string("finished"), "header": .string("Finished"), "collapsed": .bool(true),
+                "rows": .array([.object([
+                    "kind": .string("item"), "id": .string("bash-0"), "title": .string("ls"), "symbol": .string("terminal"),
+                    "status": .object(["text": .string("exit 0 · 1s"), "tone": .string("success")]),
+                ])]),
+            ])]),
+        ])
+    }
+
+    /// The jobs view's page: one running job with Stop, its detail (its last output, `lines` long
+    /// lines, a port, Full output), and Finished, folded.
+    private static func jobs(lines: Int) -> JSONValue {
+        let output = (1...lines).map { "step \($0): compiling and linking the targets of the build, then signing them" }
         var detail: [JSONValue] = [
-            .object(["kind": .string("text"), "id": .string("bash-1.tail"), "text": .string("building\nlinking\nsigning"),
+            .object(["kind": .string("text"), "id": .string("bash-1.tail"), "text": .string(output.joined(separator: "\n")),
                      "mono": .bool(true), "style": .string("footnote")]),
         ]
-        for index in 0..<processes {
-            detail.append(.object([
-                "kind": .string("item"), "id": .string("bash-1.pid\(index)"), "title": .string("\(4000 + index) bash e2e.sh"),
-                "status": .object(["text": .string("72.3% · 751 MB"), "tone": .string("secondary")]),
-                "action": .object(["id": .string("kill"), "title": .string("Kill"), "role": .string("destructive")]),
-            ]))
-        }
         detail += [
             .object(["kind": .string("text"), "id": .string("bash-1.port54720"), "text": .string("Port 54720 · localhost only"),
                      "style": .string("footnote")]),
@@ -216,13 +248,16 @@ struct ChatViewDrawerInChatTests {
             return host
         }
 
-        /// Taps the pill, and serves `page` to the drawer's watch.
-        func openDrawer(page value: JSONValue) async throws {
+        /// Taps the pill, and serves `page` to the drawer's watch, until `ready` holds for the page.
+        func openDrawer(
+            page value: JSONValue,
+            ready: @escaping (PluginScreenViewController) -> Bool = { $0.shownItems.contains("bash-1") }
+        ) async throws {
             let pill = try #require(find(ChatViewDrawerInChatTests.pill) as? UIControl)
             pill.sendActions(for: .touchUpInside)
             let watch = try await watch(entry: ChatViewDrawerInChatTests.view)
             try send(value, to: watch)
-            let rows = await settle { [self] in page?.shownItems.contains("bash-1") == true }
+            let rows = await settle { [self] in page.map(ready) == true }
             try #require(
                 rows,
                 "the drawer's page never showed its rows: page \(page.map { "\($0.shownItems)" } ?? "none"), drawer \(find(ChatViewDrawerInChatTests.drawer) != nil), sent \(factory.sockets.map(\.sent))"
@@ -235,6 +270,10 @@ struct ChatViewDrawerInChatTests {
         }
 
         func frame(of view: UIView) -> CGRect { view.convert(view.bounds, to: window) }
+
+        static func subviews<T: UIView>(of type: T.Type, in root: UIView) -> [T] {
+            root.subviews.flatMap { child -> [T] in ((child as? T).map { [$0] } ?? []) + subviews(of: type, in: child) }
+        }
 
         /// The composer is where it was at rest, at its height, inside the safe area.
         func expectComposer(at rest: CGRect, _ when: String, sourceLocation: SourceLocation = #_sourceLocation) throws {

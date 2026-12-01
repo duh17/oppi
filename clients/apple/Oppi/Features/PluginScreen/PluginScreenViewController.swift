@@ -55,6 +55,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private let onClose: (() -> Void)?
     /// The page is the root of a pane beside its chat, which its own Close shuts.
     private let showsClose: Bool
+    /// What the holder adds to the page's … menu, read as it opens: a chat view's Pin or Unpin.
+    /// The page shows no … without it.
+    let pinMenu: (() -> [UIMenuElement])?
 
     /// Embedded in a pinned server route, which owns the bar and what the server gets.
     private var isPinnedPage: Bool { parent is any PinnedServerRouting }
@@ -108,7 +111,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
         showsHost: Bool = false, serverMenu: HostSwitcherDestination? = nil, connection: ServerConnection? = nil,
-        onClose: (() -> Void)? = nil, showsClose: Bool = false
+        onClose: (() -> Void)? = nil, showsClose: Bool = false, pinMenu: (() -> [UIMenuElement])? = nil
     ) {
         self.entry = entry
         self.scope = scope
@@ -118,6 +121,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self.pinned = connection
         self.onClose = onClose
         self.showsClose = showsClose && onClose != nil
+        self.pinMenu = pinMenu
         self.root = root
         self.fallbackTitle = title
         super.init(
@@ -350,8 +354,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        // A `markdown` row grows as its charts and tables draw.
-        collectionView.selfSizingInvalidation = .enabledIncludingConstraints
+        // A row is measured again when the page reconfigures it, or when it says it grew (a
+        // `markdown` row as its charts and tables draw, a multiline field as its text wraps), never
+        // for a constraint that changes as it is laid out. On iOS 27.3, with every constraint change
+        // measured, a jobs page's live rows kept invalidating the layout of the pass that measured
+        // them until UIKit stopped the app as a recursive layout loop.
+        collectionView.selfSizingInvalidation = .enabled
         PluginScreenStyle.prepare(collectionView.collectionViewLayout)
         submitItem.style = .prominent
         submitItem.primaryAction = UIAction { [weak self] _ in self?.submit() }
@@ -416,7 +424,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let items = (content?.bar ?? []).reversed().map(barButton)
         let leading = showsClose || (presentingViewController != nil && navigationController?.viewControllers.first === self)
             ? [closeButton()] : []
-        ListScreen.setBarItems(trailing: serverPill() + items, leading: leading, on: pinnedRouteNavigationItem)
+        let more = pinMenu == nil ? [] : [moreButton()]
+        ListScreen.setBarItems(trailing: more + serverPill() + items, leading: leading, on: pinnedRouteNavigationItem)
     }
 
     /// The server menu's pill (on the Duo's rail, its symbol) for a page that is one of that
@@ -454,6 +463,18 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             if let page = item.push { self?.open(page: page) }
             if let action = item.action { self?.act(action, row: item.id, section: nil) }
         }
+        return button
+    }
+
+    /// The page's … menu: what its holder adds (`pinMenu`), read each time it opens.
+    private func moreButton() -> UIBarButtonItem {
+        if let button = barButtons["\u{1}more"] { return button }
+        let menu = UIMenu(children: [UIDeferredMenuElement.uncached { [weak self] completion in
+            MainActor.assumeIsolated { completion(self?.pinMenu?() ?? []) }
+        }])
+        let button = UIBarButtonItem(title: String(localized: "More"), image: UIImage(systemName: "ellipsis"), menu: menu)
+        button.accessibilityIdentifier = "screen.\(entry).\(page).more"
+        barButtons["\u{1}more"] = button
         return button
     }
 

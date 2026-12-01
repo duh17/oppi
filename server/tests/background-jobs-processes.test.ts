@@ -10,8 +10,8 @@ import {
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import { jobsView, portRow, runnerKey, runningJobs } from "../plugins/background-jobs/view.js";
 
-// The jobs view's process tree: what it lists and what Stop and Kill may signal. `ps` and `lsof`
-// answer from canned tables here, so a pid can be reused between two reads.
+// The jobs view's process tree: what it sums and what Stop may signal. `ps` and `lsof` answer
+// from canned tables here, so a pid can be reused between two reads.
 
 /** `ps -A -o pid= -o ppid=`: launchd, the server, two job shells and their children, an outsider. */
 const TABLE = `
@@ -28,9 +28,7 @@ const TABLE = `
 const START = "Sun Nov 29 22:04:53 2026";
 
 function detail(rows: ReadonlyArray<[number, number, string]>): string {
-  return rows
-    .map(([pid, ppid, started]) => `${pid} ${ppid} 1.5 2048 Ss ${started} /bin/cmd ${pid} --flag`)
-    .join("\n");
+  return rows.map(([pid, ppid, started]) => `${pid} ${ppid} 1.5 2048 Ss ${started}`).join("\n");
 }
 
 /** Answers `ps` and `lsof` from tables; records what each call asked for. */
@@ -102,65 +100,63 @@ describe("a chat's process tree", () => {
   });
 });
 
-describe("Stop and Kill", () => {
-  it("Stop signals every process of the job and nothing else", async () => {
+describe("Stop", () => {
+  it("sends SIGTERM to every process of the job when the root the page showed is still the job's", async () => {
     const { run } = tools({});
     const killed: Array<[number, string]> = [];
-    const sent = await signalTree([601], undefined, "SIGTERM", {
-      run,
-      kill: (pid, signal) => killed.push([pid, signal]),
-    });
+    let before = 0;
+    const sent = await signalTree(
+      [601],
+      { pid: 601, started: START },
+      {
+        run,
+        kill: (pid, signal) => killed.push([pid, signal]),
+        before: async () => void before++,
+      },
+    );
     expect(sent).toBe(3);
     expect(killed).toEqual([
       [601, "SIGTERM"],
       [602, "SIGTERM"],
       [603, "SIGTERM"],
     ]);
-  });
-
-  it("Kill signals the process the page showed and what it started", async () => {
-    const { run } = tools({});
-    const killed: number[] = [];
-    let root: boolean | undefined;
-    const sent = await signalTree([601], { pid: 602, started: START }, "SIGKILL", {
-      run,
-      kill: (pid) => killed.push(pid),
-      before: async (hit) => {
-        root = hit.root;
-      },
-    });
-    expect(sent).toBe(2);
-    expect(killed).toEqual([602, 603]);
-    // Not the job's own process: the job is left to end, or not, on its own.
-    expect(root).toBe(false);
+    expect(before).toBe(1);
   });
 
   it("refuses a pid outside the chat's tree", async () => {
     const { run } = tools({});
     const killed: number[] = [];
-    const before: unknown[] = [];
+    let before = 0;
     expect(
-      await signalTree([601], { pid: 901, started: START }, "SIGKILL", {
-        run,
-        kill: (pid) => killed.push(pid),
-        before: async (hit) => void before.push(hit),
-      }),
+      await signalTree(
+        [601],
+        { pid: 901, started: START },
+        {
+          run,
+          kill: (pid) => killed.push(pid),
+          before: async () => void before++,
+        },
+      ),
     ).toBe("refused");
     expect(killed).toEqual([]);
-    expect(before).toEqual([]);
+    expect(before).toBe(0);
   });
 
-  it("refuses a pid another program took since the page was drawn", async () => {
-    // pid 603 ended and a new process got its number, under the same parent: it started later.
+  it("refuses a root another program took since the page was drawn", async () => {
+    // The job's shell ended and a new process got its number: it started later.
     const { run } = tools({
-      started: (pid) => (pid === 603 ? "Sun Nov 29 22:09:01 2026" : START),
+      started: (pid) => (pid === 601 ? "Sun Nov 29 22:09:01 2026" : START),
     });
     const killed: number[] = [];
     expect(
-      await signalTree([601], { pid: 603, started: START }, "SIGKILL", {
-        run,
-        kill: (pid) => killed.push(pid),
-      }),
+      await signalTree(
+        [601],
+        { pid: 601, started: START },
+        {
+          run,
+          kill: (pid) => killed.push(pid),
+        },
+      ),
     ).toBe("refused");
     expect(killed).toEqual([]);
   });
@@ -169,26 +165,25 @@ describe("Stop and Kill", () => {
     const { run } = tools({});
     const killed: number[] = [];
     expect(
-      await signalTree([4242], undefined, "SIGTERM", { run, kill: (pid) => killed.push(pid) }),
+      await signalTree(
+        [4242],
+        { pid: 4242, started: START },
+        { run, kill: (pid) => killed.push(pid) },
+      ),
     ).toBe("refused");
     expect(killed).toEqual([]);
   });
 });
 
 describe("tool output", () => {
-  it("reads ps rows whose start day is padded and whose command has spaces", () => {
-    expect(
-      parseProcesses(
-        "  603   602   12.5  10240 S+   Mon Dec  1 09:03:07 2026 node vite --port 5173\n",
-      ),
-    ).toEqual([
+  it("reads ps rows whose start day is padded", () => {
+    expect(parseProcesses("  603   602   12.5  10240 S+   Mon Dec  1 09:03:07 2026\n")).toEqual([
       {
         pid: 603,
         ppid: 602,
         started: "Mon Dec 1 09:03:07 2026",
         cpu: 12.5,
         rss: 10_485_760,
-        command: "node vite --port 5173",
         ports: [],
       },
     ]);
@@ -198,9 +193,9 @@ describe("tool output", () => {
     expect(
       parseProcesses(
         [
-          "  601   500    0.0   1520 Ss   Mon Dec  1 09:03:07 2026 bash -c node server.js",
-          "93026   601    0.0      0 Z    Mon Dec  1 09:03:08 2026 <defunct>",
-          "93027   601    0.0      0 Z+   Mon Dec  1 09:03:09 2026 <defunct>",
+          "  601   500    0.0   1520 Ss   Mon Dec  1 09:03:07 2026",
+          "93026   601    0.0      0 Z    Mon Dec  1 09:03:08 2026",
+          "93027   601    0.0      0 Z+   Mon Dec  1 09:03:09 2026",
         ].join("\n"),
       ).map((info) => info.pid),
     ).toEqual([601]);

@@ -2,7 +2,7 @@ import UIKit
 
 /// What a chat view's drawer needs from its chat (`ExtensionSurfaceDrawerActions.chatViews`): the
 /// view's real page (`PluginScreenViewController`, a child of the chat while the drawer is open),
-/// how tall the drawer may grow, and the drawer's menu.
+/// how tall the drawer may grow, and the way to the page's own screen.
 @MainActor
 struct ChatViewDrawerHost {
     /// The chat, which holds the page as its child.
@@ -12,8 +12,11 @@ struct ChatViewDrawerHost {
     let makePage: (_ pill: ChatViewPill, _ collapse: @escaping () -> Void) -> PluginScreenViewController?
     /// The drawer's tallest for a pill's view, from its `size`.
     let maxHeight: (_ pill: ChatViewPill) -> CGFloat
-    /// The drawer's menu: Open in Side Pane (Open Full Screen without one), and Pin or Unpin.
-    let menu: (_ pill: ChatViewPill) -> UIMenu
+    /// Opens a pill's view on its own screen, beside the chat where it has a side pane (`opensBeside`)
+    /// and full screen elsewhere; the drawer closes, so the page shows once.
+    let open: (_ pill: ChatViewPill) -> Void
+    /// Whether `open` puts the page in the chat's side pane.
+    let opensBeside: () -> Bool
 }
 
 /// A chat view's drawer body: its page, hosted as the chat's child while the drawer is in the
@@ -25,7 +28,7 @@ final class ChatViewDrawerBody: UIView {
     private var host: ChatViewDrawerHost?
     private var pill: ChatViewPill?
     private var collapse: (() -> Void)?
-    /// The drawer's menu and collapse, which the page draws on its first header line.
+    /// The drawer's way to the page's own screen, which the page draws on its first header line.
     private var controls: UIView?
     /// The rows' height up to the cap. Below the footer's top limit (749), as a capped drawer
     /// body's hug is (`CappedScrollView`): where the chat has less room, the page scrolls.
@@ -95,11 +98,13 @@ final class ChatViewDrawerBody: UIView {
         }
     }
 
+    /// As tall as the page's rows, however few: a folded section alone is its header. Until the list
+    /// has laid out rows, the drawer keeps the height it has.
     override func updateConstraints() {
-        if let page {
+        if let page, page.collectionView.contentSize.height > 0 {
             let list = page.collectionView
             let content = list.contentSize.height + list.adjustedContentInset.top + list.adjustedContentInset.bottom
-            let next = min(max(content, 88), maxHeight)
+            let next = min(content, maxHeight)
             if abs(height.constant - next) > 0.5 { height.constant = next }
         }
         super.updateConstraints()

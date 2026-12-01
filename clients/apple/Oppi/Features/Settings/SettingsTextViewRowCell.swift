@@ -2,8 +2,8 @@ import UIKit
 
 /// A growing text editor in an inset-grouped settings list, with a
 /// placeholder, in the theme's title color. Past `maxHeight` it scrolls inside
-/// the row. A page that holds one sets `collectionView.selfSizingInvalidation`
-/// to `.enabledIncludingConstraints`, so the row grows with its text.
+/// the row. The row asks its list to measure it again when its text takes
+/// another height, so it grows with its text in any self-sizing list.
 ///
 /// The editors of an Agent's system prompt and description, of a schedule's
 /// prompt, and of the MCP add-server form. With `singleLine` it is a name
@@ -19,6 +19,8 @@ final class SettingsTextViewRowCell: UICollectionViewListCell, UITextViewDelegat
     private var onCaretMove: ((UITextView) -> Void)?
     private var minHeight: NSLayoutConstraint?
     private var cappedHeight: NSLayoutConstraint?
+    /// The text's height when the list last measured the row for it.
+    private var textHeight: CGFloat?
     private var maxHeight: CGFloat?
     private var isSingleLine = false
 
@@ -105,6 +107,13 @@ final class SettingsTextViewRowCell: UICollectionViewListCell, UITextViewDelegat
     func textViewDidChange(_ textView: UITextView) {
         placeholderLabel.isHidden = !textView.text.isEmpty
         updateScrolling()
+        if textView.bounds.width > 0 {
+            let height = textView.sizeThatFits(CGSize(width: textView.bounds.width, height: .greatestFiniteMagnitude)).height
+            if height != textHeight {
+                textHeight = height
+                invalidateIntrinsicContentSize()
+            }
+        }
         onChange?(textView.text)
         onCaretMove?(textView)
     }
@@ -134,6 +143,7 @@ final class SettingsTextViewRowCell: UICollectionViewListCell, UITextViewDelegat
         super.prepareForReuse()
         onChange = nil
         onCaretMove = nil
+        textHeight = nil
         textView.accessibilityIdentifier = nil
     }
 }

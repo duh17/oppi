@@ -41,8 +41,9 @@ export type Job = {
    */
   resumed?: "stopped";
   /**
-   * The signal the person sent the job's processes from the jobs view (Stop, or Kill on its own
-   * process). A job that then ends reports itself cancelled, as `background_job cancel` does.
+   * The signal the person sent the job's processes from the jobs view: Stop's SIGTERM (SIGKILL in
+   * a job an older server's per-process Kill ended). A job that then ends reports itself
+   * cancelled, as `background_job cancel` does.
    */
   signal?: "SIGTERM" | "SIGKILL";
   /**

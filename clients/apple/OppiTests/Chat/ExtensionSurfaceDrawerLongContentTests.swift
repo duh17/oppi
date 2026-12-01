@@ -13,9 +13,9 @@ struct ExtensionSurfaceDrawerLongContentTests {
     // MARK: - Chat view
 
     /// A chat view's drawer is its page: the page spans the drawer's width, so only its own sheets
-    /// inset it, and the menu and collapse sit at the end of the page's first header line. They
-    /// are part of the page: scrolled, they go with the header, and a tap on the top row's Stop
-    /// or chevron reaches that row, never the drawer's controls.
+    /// inset it, and the open button sits at the end of the page's first header line, where it
+    /// opens the page full screen. It is part of the page: scrolled, it goes with the header, and
+    /// a tap on the top row's Stop or chevron reaches that row, never the drawer's button.
     @Test func aChatViewsControlsSitOnItsFirstHeaderAndNeverCoverARow() async throws {
         for window in Self.windows { window.isHidden = true }
         Self.windows.removeAll()
@@ -26,6 +26,7 @@ struct ExtensionSurfaceDrawerLongContentTests {
         Self.windows.append(window)
         let root = makeTestAppRoot()
         var shown: PluginScreenViewController?
+        var opened: [String] = []
         var actions = ExtensionSurfaceDrawerActions(openReader: { _ in })
         actions.chatViews = ChatViewDrawerHost(
             parent: host,
@@ -38,7 +39,8 @@ struct ExtensionSurfaceDrawerLongContentTests {
                 return page
             },
             maxHeight: { _ in 320 },
-            menu: { _ in UIMenu(children: []) }
+            open: { opened.append($0.id) },
+            opensBeside: { false }
         )
         let panel = ExtensionSurfacePanelView(placement: .aboveEditor, actions: actions)
         panel.apply(ExtensionSurfacePanelView.Content(
@@ -74,20 +76,25 @@ struct ExtensionSurfaceDrawerLongContentTests {
         let body = try #require(subviews(of: ChatViewDrawerBody.self, in: drawer).first)
         let frame = body.convert(body.bounds, to: drawer)
         #expect(abs(frame.minX) < 0.5 && abs(frame.maxX - drawer.bounds.width) < 0.5, "the page spans the drawer: \(frame)")
-        // At rest the controls are on the first header line, at its end, and answer their taps.
+        // At rest the open button is on the first header line, at its end, and takes its tap. The
+        // drawer has no menu and no collapse of its own: the pill collapses it.
         let working = try #require(page.dataSource?.snapshot().sectionIdentifiers.firstIndex(of: "working"))
         let header = try #require(list.supplementaryView(
             forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: working)
         ))
-        let buttons = try ["chatView.drawer.menu", "extension-strip-aboveEditor-drawer-collapse"].map { id in
-            try #require(control(id, in: drawer), "\(id) is not in the drawer")
-        }
-        for button in buttons {
-            #expect(button.isDescendant(of: header), "\(button.accessibilityIdentifier ?? "") is on the first header line")
-            let frame = button.convert(button.bounds, to: header)
-            #expect(frame.width >= 32 && header.bounds.contains(frame), "\(button.accessibilityIdentifier ?? "") lies inside the header: \(frame)")
-            #expect(hit(button, in: window), "\(button.accessibilityIdentifier ?? "") takes its own tap")
-        }
+        let open = try #require(control("chatView.menu.fullScreen", in: drawer) as? UIButton, "the drawer has no open button")
+        #expect(open.isDescendant(of: header), "the open button is on the first header line")
+        let openFrame = open.convert(open.bounds, to: header)
+        #expect(
+            header.bounds.contains(openFrame) && header.bounds.maxX - openFrame.maxX < 40,
+            "the open button ends the header: \(openFrame) in \(header.bounds)"
+        )
+        #expect(hit(open, in: window), "the open button takes its own tap")
+        #expect(control("chatView.drawer.menu", in: drawer) == nil && control("extension-strip-aboveEditor-drawer-collapse", in: drawer) == nil)
+        // Its tap opens the view's page through the chat.
+        open.sendActions(for: .primaryActionTriggered)
+        #expect(open.accessibilityLabel == "Open Full Screen")
+        #expect(opened == ["work"])
 
         // Scrolled so a row's top meets the drawer's top: its Stop and chevron take their own taps.
         let rows = list.visibleCells.sorted { $0.frame.minY < $1.frame.minY }

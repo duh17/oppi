@@ -199,6 +199,34 @@ struct PluginScreenRunningWorkTests {
         #expect(await waitForMainActorCondition { !screen.isCounting })
     }
 
+    @Test("a running item keeps the row it drew while it is pressed and repainted, and its count keeps moving")
+    func pressedRowKeepsItsViews() async throws {
+        let start = Self.wholeSecond(ago: 10)
+        let screen = screen()
+        let window = try show(screen)
+        defer { hideTestWindow(window) }
+        screen.receive(.value(watch: "w", value: try Self.runningWork(since: start)))
+        await settle(screen) { !self.views(UIButton.self, self.id("running", "job.test.action"), in: screen).isEmpty }
+        let row = try #require(views(UIButton.self, id("running", "job.test"), in: screen).first)
+        let cell = try #require(cell(holding: row, in: screen) as? UICollectionViewListCell)
+        let drawn = { Self.descendants(of: cell.contentView).map(ObjectIdentifier.init) }
+        let before = drawn()
+        let count = try #require(Self.descendants(of: cell).compactMap { $0 as? PluginScreenElapsedLabel }.first)
+
+        // A press and its release, and a repaint, as the row's own highlight and the list's theme
+        // pass send them: each applies the row's configuration again.
+        cell.isHighlighted = true
+        cell.layoutIfNeeded()
+        cell.isHighlighted = false
+        cell.layoutIfNeeded()
+        cell.setNeedsUpdateConfiguration()
+        cell.layoutIfNeeded()
+        // Built again, the row's views and constraints were new, and the list measured it again.
+        #expect(drawn() == before, "the row drew itself again")
+        screen.tickElapsed(at: start.addingTimeInterval(65))
+        #expect(count.window != nil && count.text == "1:05")
+    }
+
     @Test("a section the server sends collapsed opens folded; its header folds it, and the page keeps the choice")
     func collapsedSectionFolds() async throws {
         let screen = screen()
@@ -230,19 +258,14 @@ struct PluginScreenRunningWorkTests {
         await settle(screen) { self.items(in: "finished", of: screen).isEmpty }
     }
 
-    @Test("a holding surface's controls sit at the end of the first header line, beside its chevron, as sections come and go")
+    @Test("a holding surface's control ends the first header line, right after its chevron and at its size, as sections come and go")
     func firstHeaderHoldsTheHostsControls() async throws {
         let screen = screen()
-        // Two 32 pt buttons 8 pt apart, as a chat view's drawer gives its page.
-        let buttons = (0..<2).map { _ in
-            let button = UIButton()
-            NSLayoutConstraint.activate([
-                button.widthAnchor.constraint(equalToConstant: 32), button.heightAnchor.constraint(equalToConstant: 32),
-            ])
-            return button
-        }
-        let controls = UIStackView(arrangedSubviews: buttons)
-        controls.spacing = 8
+        // One glyph button, as a chat view's drawer gives its page.
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(systemName: "arrow.up.left.and.arrow.down.right", withConfiguration: ListHeaderCell.symbolConfiguration)
+        configuration.contentInsets = .zero
+        let controls = UIButton(configuration: configuration)
         screen.topTrailingControls = controls
         let window = try show(screen)
         defer { hideTestWindow(window) }
@@ -280,13 +303,20 @@ struct PluginScreenRunningWorkTests {
         screen.receive(.value(watch: "w", value: .object(fields)))
         await settle(screen) { screen.dataSource?.snapshot().sectionIdentifiers.first == "finished" }
         let first = try #require(header("finished", of: screen))
-        let chevron = try #require(Self.descendants(of: first).compactMap { $0 as? UIImageView }.first { $0.image != nil })
+        let chevron = try #require(
+            Self.descendants(of: first).compactMap { $0 as? UIImageView }.first { $0.image != nil && !$0.isDescendant(of: controls) }
+        )
         let chevronFrame = chevron.convert(chevron.bounds, to: first)
         let controlsFrame = controls.convert(controls.bounds, to: first)
+        let glyph = try #require(controls.imageView)
+        let glyphFrame = glyph.convert(glyph.bounds, to: first)
         #expect(
-            controlsFrame.minX >= chevronFrame.maxX && controlsFrame.width >= 72,
-            "the controls end the line, after the chevron: chevron \(chevronFrame), controls \(controlsFrame), header \(first.bounds)"
+            controlsFrame.minX >= chevronFrame.maxX && controlsFrame.minX - chevronFrame.maxX <= 20
+                && first.bounds.maxX - controlsFrame.maxX < 40,
+            "the control ends the line, right after the chevron: chevron \(chevronFrame), control \(controlsFrame), header \(first.bounds)"
         )
+        // On one line, centred on one another.
+        #expect(abs(chevronFrame.midY - glyphFrame.midY) < 1, "chevron \(chevronFrame) vs glyph \(glyphFrame)")
         #expect(controls.isDescendant(of: first), "the controls moved to the new first header")
         // The fold stays one element beside them, still a button that folds.
         let elements = try #require(first.accessibilityElements)
@@ -603,7 +633,7 @@ struct PluginScreenRunningWorkTests {
         #expect(abs(edges[0].0 - edges[0].1) < 1, "count \(edges[0].0) vs percent \(edges[0].1)")
     }
 
-    @Test("running rows keep their count and their buttons in fixed columns, a detail row's Kill too, and a tick moves none")
+    @Test("running rows keep their count and their buttons in fixed columns, a detail row's too, and a tick moves none")
     func runningColumnsHold() async throws {
         let now = Self.wholeSecond(ago: 0)
         let screen = screen()
@@ -619,30 +649,30 @@ struct PluginScreenRunningWorkTests {
             if !detail.isEmpty { fields["detail"] = .array(detail) }
             return .object(fields)
         }
-        let kill = JSONValue.object([
-            "kind": .string("item"), "id": .string("fresh.pid42"), "title": .string("42 node vite --port 5173"),
-            "status": .object(["text": .string("0.4% \u{00B7} 12 MB")]),
-            "action": .object(["id": .string("kill"), "title": .string("Kill")]),
+        let step = JSONValue.object([
+            "kind": .string("item"), "id": .string("fresh.lint"), "title": .string("lint the changed files"),
+            "status": .object(["text": .string("3 warnings")]),
+            "action": .object(["id": .string("retry"), "title": .string("Retry")]),
         ])
         screen.receive(.value(watch: "w", value: .object([
             "title": .string("Jobs"),
             "sections": .array([.object([
                 "id": .string("running"), "header": .string("Running"),
                 "rows": .array([
-                    job("fresh", ago: 7, detail: [kill]), job("build", ago: 252), job("hour", ago: 3592), job("server", ago: 3802),
+                    job("fresh", ago: 7, detail: [step]), job("build", ago: 252), job("hour", ago: 3592), job("server", ago: 3802),
                     job("night", ago: 36202),
                 ]),
             ])]),
         ])))
         await settle(screen) { self.items(in: "running", of: screen).count == 4 }
         try #require(views(UIButton.self, id("running", "fresh.detail"), in: screen).first).sendActions(for: .primaryActionTriggered)
-        await settle(screen) { !self.views(UIButton.self, self.id("running", "fresh.pid42.action"), in: screen).isEmpty }
+        await settle(screen) { !self.views(UIButton.self, self.id("running", "fresh.lint.action"), in: screen).isEmpty }
         screen.tickElapsed(at: now)
         screen.collectionView.layoutIfNeeded()
 
         /// Each row's count and button frames, and its button's top from its title's, in the list.
         func columns() throws -> [(count: CGRect?, button: CGRect, buttonFromTitle: CGFloat)] {
-            try [("fresh", "fresh"), ("build", "build"), ("hour", "hour"), ("server", "server"), ("night", "night"), ("fresh.pid42", "42 node vite --port 5173")]
+            try [("fresh", "fresh"), ("build", "build"), ("hour", "hour"), ("server", "server"), ("night", "night"), ("fresh.lint", "lint the changed files")]
                 .map { id, title in
                     let button = try #require(views(UIButton.self, self.id("running", "\(id).action"), in: screen).first)
                     let cell = try #require(cell(holding: button, in: screen))

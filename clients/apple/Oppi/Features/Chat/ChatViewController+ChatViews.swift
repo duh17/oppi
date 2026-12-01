@@ -33,19 +33,30 @@ extension ChatViewController {
     }
 
     /// A chat view's page beside this chat (`closes`: the pane's root, shut by its Close), or
-    /// pushed full screen, which Back leaves. Nil while the chat is out of its window.
+    /// pushed full screen, which Back leaves. Nil while the chat is out of its window. A view its
+    /// server lists `pinnable` offers Pin or Unpin in the page's … menu, where the server keeps
+    /// pins; a pin made before still opens the view.
     func makeChatViewScreen(_ id: String, page: String?, closes: Bool) -> PluginScreenViewController? {
         guard let root else { return nil }
         let title = chatViews.pills.first { $0.id == id }?.title ?? chatViewListing(id)?.title ?? ""
+        let sessionId = sessionId
+        let pinMenu: (() -> [UIMenuElement])? = chatViewListing(id)?.pinnable == true ? { [weak self, weak connection] in
+            guard let self, let connection, connection.pinsAvailable, let api = connection.apiClient else { return [] }
+            return [PinMenu.toggle(
+                route: .panel(session: sessionId, id: id, page: page),
+                identifiers: ("chatView.menu.pin", "chatView.menu.unpin"),
+                pins: connection.pins, api: api, view: view
+            ).action]
+        } : nil
         return PluginScreenViewController(
             entry: id, scope: ChatViews.scope(sessionId: sessionId), page: page ?? ChatViews.indexPage,
             title: title, root: root, connection: connection,
-            onClose: closes ? { [weak self] in self?.showPanel(nil) } : nil, showsClose: closes
+            onClose: closes ? { [weak self] in self?.showPanel(nil) } : nil, showsClose: closes, pinMenu: pinMenu
         )
     }
 
     /// What a chat view's drawer hosts: the view's page as this chat's child, at most as tall as
-    /// its size allows, and the drawer's menu.
+    /// its size allows, and the way to the page's own screen.
     func chatViewDrawerHost() -> ChatViewDrawerHost {
         ChatViewDrawerHost(
             parent: self,
@@ -55,45 +66,21 @@ extension ChatViewController {
                     entry: pill.id, scope: ChatViews.scope(sessionId: sessionId), page: pill.page ?? ChatViews.indexPage,
                     title: pill.title, root: root, connection: connection, onClose: collapse
                 )
-                // The drawer's glass shows behind the page's cards; the drawer puts its menu and
-                // collapse on the page's first header line (`ChatViewDrawerBody`).
+                // The drawer's glass shows behind the page's cards; the drawer puts its open
+                // button on the page's first header line (`ChatViewDrawerBody`).
                 page.paintsBackground = false
                 return page
             },
             maxHeight: { [weak self] pill in
                 ChatViewDrawerMetrics.maxHeight(ChatViewSize(self?.chatViewListing(pill.id)?.size))
             },
-            menu: { [weak self] pill in
-                UIMenu(children: [UIDeferredMenuElement.uncached { completion in
-                    MainActor.assumeIsolated { completion(self?.chatViewMenuItems(pill) ?? []) }
-                }])
-            }
+            open: { [weak self] pill in
+                guard let self else { return }
+                // The page shows once: the drawer closes as it opens.
+                model.extensionDrawerCollapseRequestID &+= 1
+                openExtensionPanel(pill.id, page: pill.page)
+            },
+            opensBeside: { [weak self] in self?.opensPanelsBeside ?? false }
         )
-    }
-
-    /// The drawer's menu, read when it opens: Open in Side Pane where the chat has one (Open Full
-    /// Screen where it has not), then Pin or Unpin the view's link where the server keeps pins and
-    /// lists the view `pinnable`. A pin made before still opens the view from Pinned.
-    func chatViewMenuItems(_ pill: ChatViewPill) -> [UIMenuElement] {
-        let beside = opensPanelsBeside
-        let open = UIAction(
-            title: beside ? String(localized: "Open in Side Pane") : String(localized: "Open Full Screen"),
-            image: UIImage(systemName: beside ? "rectangle.righthalf.inset.filled" : "arrow.up.left.and.arrow.down.right")
-        ) { [weak self] _ in
-            guard let self else { return }
-            // The page shows once: the drawer closes as it opens.
-            model.extensionDrawerCollapseRequestID &+= 1
-            openExtensionPanel(pill.id, page: pill.page)
-        }
-        open.accessibilityIdentifier = beside ? "chatView.menu.openInPane" : "chatView.menu.fullScreen"
-        var items: [UIMenuElement] = [open]
-        if connection.pinsAvailable, chatViewListing(pill.id)?.pinnable == true, let api = connection.apiClient {
-            items.append(PinMenu.toggle(
-                route: pill.route(sessionId: sessionId),
-                identifiers: ("chatView.menu.pin", "chatView.menu.unpin"),
-                pins: connection.pins, api: api, view: view
-            ).action)
-        }
-        return items
     }
 }

@@ -88,12 +88,12 @@ final class SubagentsViewE2ETests: E2ETestCase {
         try shot("2-page")
         try saveElementShot(app.descendants(matching: .any)[Self.drawer], name: "subagents-\(device)-3-working-closeup")
 
-        // Scrolled, the drawer's menu and collapse go with the page's first header: nothing
-        // covers a row, and the rows' own controls take their taps.
+        // Scrolled, the drawer's open button goes with the page's first header: nothing covers a
+        // row, and the rows' own controls take their taps.
         list.swipeUp(velocity: .slow)
         RunLoop.current.run(until: Date().addingTimeInterval(1))
         try saveElementShot(app.descendants(matching: .any)[Self.drawer], name: "subagents-\(device)-3b-scrolled")
-        let drawerControls = [app.buttons["chatView.drawer.menu"], app.buttons["extension-strip-aboveEditor-drawer-collapse"]]
+        let drawerControls = [app.buttons["chatView.menu.fullScreen"], app.buttons["chatView.menu.openInPane"]]
         let rowButtons = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH %@", "\(Self.page).")).allElementsBoundByIndex
         for control in drawerControls where control.exists && control.isHittable {
             for button in rowButtons where button.exists && button.isHittable {

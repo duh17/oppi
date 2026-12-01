@@ -1,10 +1,11 @@
 import { execFile } from "node:child_process";
 
-// A chat's processes, as the jobs view shows and signals them: the processes its jobs' shells
-// started (`oppiHost().execPids`), and every process under them in the host's process table. The
-// view reads this only while someone looks at it, and only for these processes: `ps` once for the
-// table's pid and parent columns, then once more, with CPU, memory and start time, for the tree
-// alone, and `lsof` (or Linux's `ss`) for the ports the tree listens on.
+// A chat's processes, as the jobs view sums and stops them: the processes its jobs' shells
+// started (`oppiHost().execPids`), and every process under them in the host's process table. A
+// job is its whole tree: the view shows the tree's CPU, memory and ports together, and Stop signals
+// all of it. The view reads this only while someone looks at it, and only for these processes:
+// `ps` once for the table's pid and parent columns, then once more, with CPU, memory and start
+// time, for the tree alone, and `lsof` (or Linux's `ss`) for the ports the tree listens on.
 
 /** One process of a chat's tree. */
 export interface ProcessInfo {
@@ -19,7 +20,6 @@ export interface ProcessInfo {
   cpu: number;
   /** Resident memory, in bytes. */
   rss: number;
-  command: string;
   /** TCP ports it listens on, ascending. */
   ports: ListeningPort[];
 }
@@ -74,16 +74,16 @@ export function treePids(roots: readonly number[], parents: ReadonlyMap<number, 
 }
 
 /**
- * `ps -o pid= -o ppid= -o pcpu= -o rss= -o state= -o lstart= -o args=`: the tree's processes, no
- * ports yet. A zombie (state `Z`) has ended and waits only for its parent to reap it: it is left
- * out, as nothing is left to show or to signal.
+ * `ps -o pid= -o ppid= -o pcpu= -o rss= -o state= -o lstart=`: the tree's processes, no ports
+ * yet. A zombie (state `Z`) has ended and waits only for its parent to reap it: it is left out,
+ * as nothing is left to show or to signal.
  */
 export function parseProcesses(text: string): ProcessInfo[] {
   const shown: ProcessInfo[] = [];
   for (const line of text.split("\n")) {
-    // `lstart` is five words (`Sun Nov  9 22:04:53 2026`); the command, the rest of the line.
+    // `lstart` is five words (`Sun Nov  9 22:04:53 2026`), the line's last.
     const words = line.trim().split(/\s+/u);
-    if (words.length < 11 || words[4]?.startsWith("Z")) continue;
+    if (words.length < 10 || words[4]?.startsWith("Z")) continue;
     const [pid = Number.NaN, ppid = Number.NaN, cpu = 0, rss = 0] = words.slice(0, 4).map(Number);
     if (!Number.isInteger(pid) || !Number.isInteger(ppid)) continue;
     shown.push({
@@ -92,7 +92,6 @@ export function parseProcesses(text: string): ProcessInfo[] {
       started: words.slice(5, 10).join(" "),
       cpu: Number.isFinite(cpu) ? cpu : 0,
       rss: Number.isFinite(rss) ? rss * 1024 : 0,
-      command: words.slice(10).join(" "),
       ports: [],
     });
   }
@@ -196,10 +195,7 @@ export async function readTrees(
   const pidsByJob = new Map([...rootsByJob].map(([job, pids]) => [job, treePids(pids, parents)]));
   const all = [...new Set([...pidsByJob.values()].flat())];
   if (all.length === 0) return trees;
-  const fields = ["pid=", "ppid=", "pcpu=", "rss=", "state=", "lstart=", "args="].flatMap((f) => [
-    "-o",
-    f,
-  ]);
+  const fields = ["pid=", "ppid=", "pcpu=", "rss=", "state=", "lstart="].flatMap((f) => ["-o", f]);
   const detail = await run("ps", [...fields, "-p", all.join(",")]);
   if (detail === undefined) return trees;
   const byPid = new Map(parseProcesses(detail).map((info) => [info.pid, info]));
@@ -219,13 +215,6 @@ export async function readTrees(
   return trees;
 }
 
-/** `pid` and every process under it in `tree`, parents first. */
-function subtree(tree: readonly ProcessInfo[], pid: number): ProcessInfo[] {
-  const parents = new Map(tree.map((info) => [info.pid, info.ppid]));
-  const pids = new Set(treePids([pid], parents));
-  return tree.filter((info) => pids.has(info.pid));
-}
-
 /** A process as a page showed it: its pid and when it started. */
 export interface ShownProcess {
   pid: number;
@@ -233,18 +222,18 @@ export interface ShownProcess {
 }
 
 /**
- * Signals a job's processes, checked at the moment it acts against a fresh read of the tree under
- * `roots`: `target` and everything under it, or with no target the whole tree. A target that is
- * no longer in the tree, or whose pid now names a process that started at another time (the pid
- * was reused), is refused, and nothing is signalled. `before` runs between the check and the
- * signals. Answers how many processes were signalled, or `refused`.
+ * Stop: sends SIGTERM to every process of a job's tree, checked at the moment it acts against a
+ * fresh read of the tree under `roots`. The process the page showed must still be in the tree
+ * and must have started when the page said: one that left it, or whose pid now names a process
+ * that started at another time (the pid was reused), is refused, and nothing is signalled.
+ * `before` runs between the check and the signals. Answers how many processes were signalled,
+ * or `refused`.
  */
 export async function signalTree(
   roots: readonly number[],
-  target: ShownProcess | undefined,
-  signal: "SIGTERM" | "SIGKILL",
+  shown: ShownProcess,
   options: {
-    before?: (hit: { root: boolean }) => Promise<void>;
+    before?: () => Promise<void>;
     run?: RunTool;
     kill?: (pid: number, signal: NodeJS.Signals) => void;
   } = {},
@@ -253,18 +242,14 @@ export async function signalTree(
     "job",
   );
   if (!tree || tree.length === 0) return "refused";
-  let hit = tree;
-  if (target) {
-    const found = tree.find((info) => info.pid === target.pid);
-    if (!found || found.started !== target.started) return "refused";
-    hit = subtree(tree, found.pid);
-  }
-  await options.before?.({ root: hit.some((info) => roots.includes(info.pid)) });
+  const found = tree.find((info) => info.pid === shown.pid);
+  if (!found || found.started !== shown.started) return "refused";
+  await options.before?.();
   const kill = options.kill ?? ((pid, sent) => process.kill(pid, sent));
   let sent = 0;
-  for (const info of hit) {
+  for (const info of tree) {
     try {
-      kill(info.pid, signal);
+      kill(info.pid, "SIGTERM");
       sent++;
     } catch {
       // It ended between the read and the signal.

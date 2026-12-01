@@ -136,8 +136,8 @@ enum PluginScreenStyle {
             count.setContentCompressionResistancePriority(.required, for: .horizontal)
             first.append(count)
         }
-        // The button on the title's line, at its baseline: Stop and a detail row's Kill stand at
-        // one height on their rows, whatever the lines under them.
+        // The button on the title's line, at its baseline: an item's action and a detail row's
+        // stand at one height on their rows, whatever the lines under them.
         let actionSlotWidth = max(actionWidth, action?.intrinsicContentSize.width ?? 0)
         let column = slot(action, width: actionSlotWidth, reserves: reservesAction)
         // The detail's chevron beside it, in its own column; kept empty where the section keeps the

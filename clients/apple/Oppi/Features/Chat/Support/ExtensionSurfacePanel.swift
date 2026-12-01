@@ -487,11 +487,11 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
     private var messageQueue: MessageQueueView?
     /// A chat view's page.
     private var chatViewBody: ChatViewDrawerBody?
-    /// A chat view's menu: Open in Side Pane, and Pin.
-    private let menuButton = MinimumHitTargetButton(type: .custom)
+    /// A chat view's way to its page's own screen: full screen, or the chat's side pane where it
+    /// has one. Its page draws it at the end of its first header line, after that section's fold
+    /// chevron and the chevron's size; the pill collapses the drawer.
+    private let chatViewOpenButton = MinimumHitTargetButton(type: .custom)
     private var shownChatView: ChatViewPill?
-    /// A chat view's menu and collapse, which its page draws on its first header line.
-    private var chatViewControls: UIView?
     private var adoptedWidth: CGFloat = 0
     var onCollapse: (() -> Void)?
 
@@ -521,22 +521,16 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         fullScreenButton.isHidden = !entry.supportsFullScreen
         fullScreenButton.accessibilityIdentifier = "extension.strip.fullScreen.\(placementID)"
         fullScreenButton.addAction(UIAction { [weak self] _ in self?.openFullScreen() }, for: .touchUpInside)
-        menuButton.layer.cornerRadius = 16
-        menuButton.showsMenuAsPrimaryAction = true
-        menuButton.accessibilityIdentifier = "chatView.drawer.menu"
-        menuButton.accessibilityLabel = String(localized: "More")
         if case .chatView = entry {
-            // A chat view's page is the whole drawer: its menu and collapse sit at the end of the
-            // page's first header line, part of the page, so they scroll away with its rows and
-            // never cover one. The pill still collapses the drawer.
+            // A chat view's page is the whole drawer: its open button sits at the end of the page's
+            // first header line, part of the page, so it scrolls away with its rows and never
+            // covers one. The pill collapses the drawer.
             spansWidth()
-            let controls = UIStackView(arrangedSubviews: [menuButton, collapseButton])
-            controls.axis = .horizontal
-            controls.spacing = 8
-            chatViewControls = controls
+            chatViewOpenButton.setContentHuggingPriority(.required, for: .horizontal)
+            chatViewOpenButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+            chatViewOpenButton.addAction(UIAction { [weak self] _ in self?.openChatView() }, for: .primaryActionTriggered)
         } else {
-            menuButton.isHidden = true
-            let header = UIStackView(arrangedSubviews: [titles, menuButton, fullScreenButton, collapseButton])
+            let header = UIStackView(arrangedSubviews: [titles, fullScreenButton, collapseButton])
             header.axis = .horizontal
             header.alignment = .top
             header.spacing = 10
@@ -546,10 +540,8 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
             collapseButton.widthAnchor.constraint(equalToConstant: 32),
             collapseButton.heightAnchor.constraint(equalToConstant: 32),
             fullScreenButton.heightAnchor.constraint(equalToConstant: 32),
-            menuButton.widthAnchor.constraint(equalToConstant: 32),
-            menuButton.heightAnchor.constraint(equalToConstant: 32),
         ])
-        for button in [menuButton, fullScreenButton, collapseButton] {
+        for button in [fullScreenButton, collapseButton] {
             button.setContentHuggingPriority(.required, for: .horizontal)
             button.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
@@ -649,9 +641,6 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         buttonConfiguration.background.cornerRadius = 16
         buttonConfiguration.contentInsets = .zero
         collapseButton.configuration = buttonConfiguration
-        var menuConfiguration = buttonConfiguration
-        menuConfiguration.image = UIImage.scaledSymbol("ellipsis", style: .caption1, weight: .bold, color: palette.ui.comment)
-        menuButton.configuration = menuConfiguration
         let opensBeside = actions.readerOpensBeside
         let iconOnly = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
         let fullScreenSymbol = opensBeside ? "sidebar.trailing" : "arrow.up.left.and.arrow.down.right"
@@ -718,11 +707,9 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
             messageQueue?.isHidden = configuration == nil
         case .chatView(let pill, _):
             let host = actions.chatViews
-            // Its items read the pins when it opens; built again only for a new pill, so a tick of
-            // the strip's clock never replaces an open menu.
-            if menuButton.menu == nil || shownChatView != pill { menuButton.menu = host?.menu(pill) }
             shownChatView = pill
-            chatViewBody?.apply(pill, host: host, controls: chatViewControls) { [weak self] in self?.onCollapse?() }
+            styleChatViewOpenButton(beside: host?.opensBeside() ?? false, palette: palette)
+            chatViewBody?.apply(pill, host: host, controls: chatViewOpenButton) { [weak self] in self?.onCollapse?() }
         case .title(let title):
             bodyLabel?.text = title
         case .status(_, let key, let text):
@@ -740,6 +727,27 @@ private final class ExtensionSurfaceDrawerView: ExtensionDrawerPanelView {
         adoptedWidth = nativeViewport.bounds.width
         nativeViewport.adoptLayoutWidth(adoptedWidth)
         nativeViewport.contentDidChange()
+    }
+
+    /// The chat view's open button: a glyph the fold chevron's size and colour, which stands beside
+    /// it on the page's first header line. Its identifier and label say where it opens; a tap and
+    /// VoiceOver's activation run the same action.
+    private func styleChatViewOpenButton(beside: Bool, palette: ThemePalette) {
+        var configuration = UIButton.Configuration.plain()
+        configuration.image = UIImage(
+            systemName: beside ? "sidebar.trailing" : "arrow.up.left.and.arrow.down.right",
+            withConfiguration: ListHeaderCell.symbolConfiguration
+        )
+        configuration.baseForegroundColor = palette.ui.comment
+        configuration.contentInsets = .zero
+        chatViewOpenButton.configuration = configuration
+        chatViewOpenButton.accessibilityIdentifier = beside ? "chatView.menu.openInPane" : "chatView.menu.fullScreen"
+        chatViewOpenButton.accessibilityLabel = beside ? String(localized: "Open in Side Pane") : String(localized: "Open Full Screen")
+    }
+
+    private func openChatView() {
+        guard let shownChatView else { return }
+        actions.chatViews?.open(shownChatView)
     }
 
     /// Opens the whole surface. Beside the chat it opens in its panel pane and the drawer closes,
