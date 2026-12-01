@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { withAgentChoices, withAgentSelectable } from "./agent-selectable-plugins.js";
+import { withAgentChoices } from "./agent-selectable-plugins.js";
 import { canonicalRealPath, expandHome, isPathWithinRoot } from "./path-utils.js";
 
 import {
@@ -473,7 +473,9 @@ export class ServerResourceService {
       (candidate) => candidate.summary.id === id,
     );
     if (!entry) throw new ServerResourceNotFoundError("extension");
-    const summary = copyExtensionSummary(withPlugin(entry.summary, plugins));
+    const summary = copyExtensionSummary(
+      this.asAgentChoice(withPlugin(entry.summary, plugins), plugins),
+    );
     const attached = plugins.attached.get(id);
     const definitions =
       attached?.extension === undefined || inspectTools ? undefined : attached.definitions();
@@ -575,7 +577,8 @@ export class ServerResourceService {
       const authoritative = await this.buildExtensionCatalog(latest);
       const current = authoritative.entries.find((entry) => entry.summary.id === id);
       if (!current) throw new ServerResourceNotFoundError("extension");
-      return copyExtensionSummary(withPlugin(current.summary, await this.pluginRows(latest)));
+      const now = await this.pluginRows(latest);
+      return copyExtensionSummary(this.asAgentChoice(withPlugin(current.summary, now), now));
     });
   }
 
@@ -647,6 +650,16 @@ export class ServerResourceService {
     const resource = this.matchResourceById("extension", context.extensions, id);
     if (!resource) return false;
     return packageHasPlugin(resource.path, resource.metadata);
+  }
+
+  /**
+   * One classic row marked as the extension list marks it (`withAgentChoices`): beside the
+   * built-ins, so the owner's link of a built-in is still not a second choice of that name.
+   */
+  private asAgentChoice(row: ServerExtensionSummary, plugins: PluginRows): ServerExtensionSummary {
+    const builtIns = [...plugins.own].map(([id, plugin]) => pluginRow(id, plugin, this.agentDir));
+    const [marked = row] = withAgentChoices([row, ...builtIns]);
+    return marked;
   }
 
   /**
@@ -1457,8 +1470,8 @@ function pluginProvenance(plugin: PluginListing, agentDir: string): ResourceProv
   return { kind: "userSettings", label: "Pi user settings" };
 }
 
-function copyExtensionSummary(source: ServerExtensionSummary): ServerExtensionSummary {
-  const summary = withAgentSelectable(source);
+/** A deep copy; `agentSelectable` is the caller's (`withAgentChoices`), never re-derived here. */
+function copyExtensionSummary(summary: ServerExtensionSummary): ServerExtensionSummary {
   return {
     ...summary,
     provenance: { ...summary.provenance },

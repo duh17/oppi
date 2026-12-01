@@ -62,10 +62,14 @@ final class AgentCapabilitySelectionViewController: ListScreenController<
         } else if snapshot.choices.isEmpty {
             sections.append(.init(.choices, footer: snapshot.listFooter, items: [.status]))
         } else {
+            // A row is its name, the name an Agent saves: a catalog that lists one name twice
+            // (two Skill folders, a package linking a built-in) still shows it once, the first
+            // listing, which is the one its row reads.
+            var seen = Set<String>()
             sections.append(.init(
                 .choices,
                 footer: snapshot.listFooter,
-                items: snapshot.choices.map { .choice($0.name) }
+                items: snapshot.choices.filter { seen.insert($0.name).inserted }.map { .choice($0.name) }
             ))
         }
         return sections

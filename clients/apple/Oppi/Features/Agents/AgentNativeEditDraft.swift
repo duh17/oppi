@@ -262,12 +262,17 @@ final class AgentNativeEditDraft {
     /// name the server does not offer shows as "Not on this server" instead. A row without a
     /// plugin summary is still a plugin (the live `secret` row is one): its tools are what it
     /// contributes. A plugin is selected by the name its installed extension has, which is the
-    /// name a session selects it by.
+    /// name a session selects it by, so one name is one row: the built-in's, when the owner's
+    /// Pi package links Oppi's own (`background-jobs`) and an older server marks both.
     var availablePlugins: [ServerExtensionSummary] {
         guard let serverId = connection.currentServerId else { return [] }
-        return connection.serverResourceStore.extensions(forServer: serverId)
-            .filter { $0.agentSelectable == true }
-            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+        var byName: [String: ServerExtensionSummary] = [:]
+        for plugin in connection.serverResourceStore.extensions(forServer: serverId) where plugin.agentSelectable == true {
+            let name = pluginName(plugin)
+            if let kept = byName[name], kept.isBuiltIn || !plugin.isBuiltIn { continue }
+            byName[name] = plugin
+        }
+        return byName.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     /// The tools a plugin row offers, whether or not its plugin summary is attached.
@@ -325,9 +330,13 @@ final class AgentNativeEditDraft {
                     : "Off on this server"
             )
         }
+        // Until every workspace has answered, a chosen project server may still be on its way.
+        let unlistedStatus = isLoadingMcpServers
+            ? String(localized: "Looking in workspaces…")
+            : "Not on this server"
         choices += unlisted(mcpSelection.keys, listed: choices.map(\.name)) { name in
             AgentCapabilityChoice(name: name, title: name, subtitle: nil, isAvailable: false,
-                                  opensPage: true, status: "Not on this server")
+                                  opensPage: true, status: unlistedStatus)
         }
         return choices
     }
@@ -415,9 +424,12 @@ final class AgentNativeEditDraft {
         )
     }
 
+    /// The page's status row, only while it has no server to list: the list shows as soon as the
+    /// global scope answers, and project servers join it as their workspaces do.
     var mcpCatalogStatus: String? {
+        guard mcpServers.isEmpty else { return nil }
         if isLoadingMcpServers { return String(localized: "Loading MCP servers…") }
-        guard mcpCatalogError != nil, mcpServers.isEmpty else { return nil }
+        guard mcpCatalogError != nil else { return nil }
         return String(localized: "Could not load this server's MCP servers.")
     }
 
@@ -451,26 +463,34 @@ final class AgentNativeEditDraft {
         var listed: [ListedMcpServer] = []
         var failure: String?
         // The global scope, then each workspace's own `.pi/mcp.json`: a project server an Agent
-        // names is a server it may reach, so the picker lists it too.
+        // names is a server it may reach, so the picker lists it too. Each listing is Pi's live
+        // probe of that scope (a second or more each, one after another so the host starts one
+        // set of MCP servers at a time), so the page shows each scope's servers as it answers
+        // rather than after the last workspace.
         let scopes: [(id: String, workspaceName: String?)] = [Self.mcpScopeId].map { ($0, nil) }
             + workspaces.map { ($0.id, $0.name) }
         for scope in scopes {
             do {
                 let response = try await apiClient.listMcpServers(scopeId: scope.id)
-                listed += response.scope.servers.map {
+                let servers = response.scope.servers.map {
                     ListedMcpServer(server: $0, workspaceName: scope.workspaceName)
                 }
+                listed += servers
+                if !servers.isEmpty { mcpServers = Self.oneChoicePerName(listed) }
             } catch {
                 failure = error.localizedDescription
             }
         }
-        // One server configured in several scopes is one choice: the first listing (global) keeps
-        // its tool list, and a project one labels it.
-        var byName: [String: ListedMcpServer] = [:]
-        for entry in listed where byName[entry.name] == nil { byName[entry.name] = entry }
-        mcpServers = byName.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
         // The rows it already has stay: a saved server is still turned off from here.
         mcpCatalogError = failure
+    }
+
+    /// One server configured in several scopes is one choice: the first listing (global) keeps
+    /// its tool list, and a project one labels it.
+    private static func oneChoicePerName(_ listed: [ListedMcpServer]) -> [ListedMcpServer] {
+        var byName: [String: ListedMcpServer] = [:]
+        for entry in listed where byName[entry.name] == nil { byName[entry.name] = entry }
+        return byName.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
     // MARK: Saving

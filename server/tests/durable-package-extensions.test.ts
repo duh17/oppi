@@ -816,6 +816,36 @@ describe("plugins from Pi packages", () => {
       source: "built-in",
     });
   });
+
+  it("offers the owner's link of a built-in to an Agent once, as the built-in", async () => {
+    // The owner's ~/.pi/agent/extensions/background-jobs links Oppi's own package: two rows of
+    // one name, and an Agent names a plugin by name, so only the built-in's is a choice.
+    writePackage("background-jobs");
+    const f = await fixture(callsTool("unused"));
+    const choice = (row: ServerExtensionSummary) => ({
+      source: row.source,
+      agentSelectable: row.agentSelectable,
+    });
+    const jobs = (await f.rows()).filter((row) => row.name === "background-jobs");
+    expect(jobs.map(choice)).toEqual(
+      expect.arrayContaining([
+        { source: "built-in", agentSelectable: true },
+        { source: "owner", agentSelectable: undefined },
+      ]),
+    );
+    expect(jobs).toHaveLength(2);
+
+    // The owner row's detail and its switch answer as the list does, so an app that keeps the
+    // answer in its catalog still has one choice of the name.
+    const owner = jobs.find((row) => row.source === "owner")!;
+    const detail = await f.route("GET", `/server/resources/extensions/${owner.id}`);
+    expect(choice(detail.body.summary as ServerExtensionSummary)).toEqual(choice(owner));
+    const switched = await f.route("PUT", `/server/resources/extensions/${owner.id}/enabled`, {
+      enabled: true,
+    });
+    expect(switched.status).toBe(200);
+    expect(choice(switched.body as unknown as ServerExtensionSummary)).toEqual(choice(owner));
+  });
 });
 
 /** A VM that only answers the calls attaching a sandbox session makes. */

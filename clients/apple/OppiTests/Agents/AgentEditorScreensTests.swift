@@ -524,6 +524,72 @@ struct AgentEditorScreensTests {
         #expect(gmailRows.first?.accessibilityValue == "Not selected, 12 tools")
     }
 
+    /// Each scope's listing is Pi's live probe of it, a second or more each, so a server with
+    /// many workspaces answers the last one long after the global one.
+    @Test("the MCP picker lists the global servers while a workspace is still answering")
+    func mcpPickerListsGlobalServersBeforeEveryWorkspaceAnswers() async throws {
+        let connection = makeConnection()
+        connection.workspaceStore.workspacesByServer[Self.serverId] = [
+            Workspace(id: "ws-slow", name: "slow", runtime: .host, createdAt: .now, updatedAt: .now),
+        ]
+        let editor = makeEditor(
+            agent: makeAgent(capabilities: AgentCapabilities(mcp: ["slow-repo": .all])),
+            connection: connection
+        )
+        AgentEditorURLProtocol.holdScope("ws-slow")
+        let screen = try Screen(editor)
+        defer { screen.hide() }
+
+        let row = try #require(await screen.waitForButton("agent.nativeEdit.mcpServers"))
+        row.sendActions(for: .touchUpInside)
+        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
+
+        let gmail = try #require(
+            await screen.waitForButton("agent.nativeEdit.mcp.gmail", in: page.view),
+            "the global servers show before the workspace answers"
+        )
+        #expect(gmail.accessibilityValue == "Not selected, 12 tools")
+        // The chosen project server is not called missing while its workspace may still list it.
+        let chosen = try #require(screen.button("agent.nativeEdit.mcp.slow-repo", in: page.view))
+        #expect(chosen.accessibilityValue?.hasPrefix("Selected") == true)
+        let statuses = screen.visibleViews(of: UILabel.self, in: page.view).compactMap(\.text)
+        #expect(statuses.contains("Looking in workspaces…"))
+        #expect(!statuses.contains("Not on this server"))
+    }
+
+    /// The owner's Pi package can link Oppi's own (`background-jobs` in ~/.pi/agent/extensions),
+    /// and a server from before the fix marks both rows: an Agent names a plugin by name, so
+    /// the page lists it once, as the built-in, and saves the name once.
+    @Test("a plugin listed twice under one name is one row, the built-in's")
+    func pluginListedTwiceIsOneRow() async throws {
+        let editor = makeEditor()
+        AgentEditorURLProtocol.addExtensions([
+            AgentEditorURLProtocol.piExtension("background-jobs", tools: ["background_job"]),
+            AgentEditorURLProtocol.builtIn("background-jobs", tools: ["background_job", "bash"]),
+        ])
+        let screen = try Screen(editor)
+        defer { screen.hide() }
+
+        let row = try #require(await screen.waitForButton("agent.nativeEdit.plugins"))
+        row.sendActions(for: .touchUpInside)
+        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
+
+        let jobs = try #require(await screen.waitForButton("agent.nativeEdit.plugin.background-jobs", in: page.view))
+        let rows = screen.visibleViews(of: UIButton.self, in: page.view)
+            .filter { $0.accessibilityIdentifier == "agent.nativeEdit.plugin.background-jobs" }
+        #expect(rows.count == 1)
+        #expect(jobs.accessibilityValue == "Not selected, background_job, bash", "the built-in's row")
+        jobs.sendActions(for: .touchUpInside)
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.plugin.background-jobs", in: page.view)?
+                .accessibilityValue?.hasPrefix("Selected") == true
+        })
+        screen.navigation.popViewController(animated: false)
+        try await screen.saveAndWait()
+
+        #expect(AgentEditorURLProtocol.savedAgent?.definition.capabilities?.plugins == ["background-jobs"])
+    }
+
     @Test("an unlisted workspace stays choosable when it is already chosen, and the runtime filters the rest")
     func workspacePageFiltersByRuntime() async throws {
         let connection = makeConnection()
@@ -691,6 +757,10 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
     nonisolated(unsafe) private static var savedValue: StoredAgentDefinition?
     /// Servers by scope id: `global`, then each workspace's own `.pi/mcp.json`.
     nonisolated(unsafe) private static var scopedServers: [String: [McpServerSummary]] = [:]
+    /// Scopes whose listing never answers, as a workspace whose live probe is still running.
+    nonisolated(unsafe) private static var heldScopes: Set<String> = []
+    /// Rows listed after the catalog's own.
+    nonisolated(unsafe) private static var addedExtensions: [ServerExtensionSummary] = []
 
     static var agent: StoredAgentDefinition? {
         get { lock.withLock { agentValue } }
@@ -708,11 +778,21 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
             agentValue = nil
             savedValue = nil
             scopedServers = [:]
+            heldScopes = []
+            addedExtensions = []
         }
     }
 
     static func setServers(_ servers: [McpServerSummary], scope: String) {
         lock.withLock { scopedServers[scope] = servers }
+    }
+
+    static func holdScope(_ scope: String) {
+        lock.withLock { _ = heldScopes.insert(scope) }
+    }
+
+    static func addExtensions(_ rows: [ServerExtensionSummary]) {
+        lock.withLock { addedExtensions += rows }
     }
 
     static func makeClient() -> APIClient {
@@ -741,7 +821,7 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
             body = Self.json(ServerSkillsCatalog(skills: Self.skills))
         case ("GET", "/server/resources/extensions"):
             body = Self.json(ServerExtensionCatalog(
-                extensions: Self.extensions,
+                extensions: Self.extensions + Self.lock.withLock { Self.addedExtensions },
                 builtInTools: Self.builtInTools,
                 optionalTools: Self.optionalTools
             ))
@@ -749,6 +829,7 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
             let scopeId = path
                 .replacingOccurrences(of: "/mcp/scopes/", with: "")
                 .replacingOccurrences(of: "/servers", with: "")
+            if Self.lock.withLock({ Self.heldScopes.contains(scopeId) }) { return }
             let listed = Self.lock.withLock { Self.scopedServers[scopeId] }
             body = Self.json(McpServersResponse(
                 scope: McpScopeSnapshot(
@@ -875,12 +956,26 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
 
     /// A row the server marks selectable with no plugin summary attached: the live `secret` row is
     /// one, and its tools are what it contributes.
-    private static func piExtension(_ name: String, tools: [String]) -> ServerExtensionSummary {
+    static func piExtension(_ name: String, tools: [String]) -> ServerExtensionSummary {
         ServerExtensionSummary(
             id: "extension_\(name)", name: name, description: "The \(name) extension.",
             kind: .directory, provenance: provenance("~/.pi/agent/plugins"), path: "/plugins/\(name)",
             state: .on, loadError: nil, warnings: [], isRemovable: false, contributedTools: tools,
             kinds: [.piExtension], source: .owner, plugin: nil, agentSelectable: true
+        )
+    }
+
+    /// One of Oppi's own feature plugins, which an Agent names to reach.
+    static func builtIn(_ name: String, tools: [String]) -> ServerExtensionSummary {
+        ServerExtensionSummary(
+            id: "builtin_\(name)", name: name, description: "Oppi's \(name).", kind: .builtIn,
+            provenance: ServerResourceProvenance(kind: .builtIn, label: "Oppi"), path: nil, state: .on,
+            loadError: nil, warnings: [], isRemovable: false, kinds: [.plugin], source: .builtIn,
+            plugin: ServerPluginSummary(
+                extensionName: name, required: false, enabled: true, runtimes: ["host"],
+                tools: tools, hooks: [], sections: [], wraps: [], tasks: [], loadError: nil, kept: false
+            ),
+            agentSelectable: true
         )
     }
 
