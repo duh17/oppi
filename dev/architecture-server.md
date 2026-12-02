@@ -12,6 +12,7 @@ The server owns sessions, workspace access, runtime configuration, and the mobil
 | [Tool inspection](architecture-server/tool-inspection.md) | Producer facts, renderer registry, full output |
 | [Durable conversation stream](architecture-server/durable-conversation-stream.md) | `attach` / `snapshot` / `update` replica wire |
 | [Durable extension UI](architecture-server/durable-extension-ui.md) | Durable dialogs, notification slots, cards, background jobs |
+| [Plugin screens](architecture-server/plugin-screens.md) | `defineView` pages, placements, chat views, `/screens/stream` |
 | [Live streams](architecture-server/live-streams.md) | Loopback RTMP ingest, relay, the media lane, and the app's viewer |
 | [Cleanup targets and code map](architecture-server/code-map.md) | Cleanup targets, file pointers |
 
@@ -39,7 +40,7 @@ A managed session runs on classic (`sdk-backend.ts`), Pi's own runtime and the d
 
 ## Session lifecycle
 
-`server/src/session-lifecycle-state.ts` is the only writer of `Session.status`; the `session-status-writer` check rejects an assignment anywhere else (new rows set it in an object literal). Callers apply events with `applyLifecycle`; one the phase disallows is logged and ignored. The six wire values are a frozen projection of the phase: Build 57 and older decode a closed enum, so abort and terminate both show `stopping`. Read paths never transition. `turnRunning` is the one test for a running turn; idle expiry reads the phase, holding a quiet running turn two hours and a stop one timeout. A stop during `starting` wins before registration, never saving `ready`. `aborting` and `terminating` carry their stop's timers and completion (`StopState`) in every engine, mirror included; `runtime_ended` broadcasts a stopped summary before `session_ended`.
+`server/src/session-lifecycle-state.ts` is the sole writer of `Session.status` (enforced by `session-status-writer`; new rows initialize it in literals). Transitions run through `applyLifecycle`; disallowed events log and drop, and read paths never transition. The six wire values stay frozen (`abort` and `terminate` both project to `stopping`). `turnRunning` is the one active-turn check; idle expiry reads the phase. A stop during `starting` wins before registration. `aborting` and `terminating` carry `StopState` timers in every engine; `runtime_ended` emits a stopped summary before `session_ended`.
 
 ## Program status
 
@@ -63,25 +64,20 @@ Push is relay-only and end-to-end encrypted ([protocol/push/spec.md](../protocol
 
 ## Live Voice
 
-A call belongs to one ordinary session over a second focused stream (`voice_call_*` frames plus binary PCM: 16 kHz in, 24 kHz out; playback PCM skips permessage-deflate, see `stream.ts`).
+A call belongs to one session over a second focused stream (`voice_call_*` frames + binary PCM: 16 kHz in, 24 kHz out; playback PCM skips permessage-deflate in `stream.ts`).
 
-- Owners: `VoiceCallController` (`continuous-voice-call.ts`: identity, controller lease, status), `VoiceCallMediaCoordinator` (`continuous-voice-media.ts`: one media adapter per connection), `TranscriptionVoiceMediaAdapter` (local and OpenRouter routes), `LiveVoiceSessionLink` and `LiveVoiceSpeech` (`live-voice-speech.ts`).
-- What the caller says reaches the session through `sendPrompt` with steering. The reply's opening paragraph is what gets spoken (`SpokenOpening`); `speak` is only a heads-up tool. Call guidance and spoken-style rules live in `plugins/live-voice/contract.ts`, shared by both engines.
-- Classic sessions learn the call mode from hidden `display: false` messages sent with `triggerTurn: false`, reconciled on `session_start`, `session_compact`, and `session_tree`. Durable sessions get `oppi.live-voice` only while a call is attached (`LiveVoiceSpeech.attachRuntime`); a child spawned during a call never inherits it.
-- A paired device is the only voice principal; owner tokens never control a call. A call socket kept past its access token carries only that call. Terminal mirrors refuse calls.
-- `voice_media.*` telemetry carries counts, durations, reasons, and ids only, never transcript or spoken text, and nothing per frame.
-- Listening: `RealtimeTranscriptionClient` (`realtime-transcription.ts`, wire in `server/docs/asr.md`) opens one realtime WebSocket per call to `asr.sttEndpoint`; the ASR server's VAD ends turns, items finish in commit order, and a `failed` item is an empty turn. A socket that fails before `session.updated` fails the start; after it, the call ends, with no reconnect. Stall, keepalive, and backpressure rules live at the owner. Dictation keeps the HTTP session API (`stt-provider.ts`).
-- `asr.liveVoiceBackend: openrouter` has no realtime transcription, so `OpenRouterLiveTranscription` (`openrouter-live-voice.ts`) is the one place the server detects turns itself; results go out in cut order and a failed request is an empty turn.
+- Owners: `VoiceCallController` (`continuous-voice-call.ts`), `VoiceCallMediaCoordinator` (`continuous-voice-media.ts`), `TranscriptionVoiceMediaAdapter`, `LiveVoiceSessionLink`, and `LiveVoiceSpeech` (`live-voice-speech.ts`). Call guidance lives in `plugins/live-voice/contract.ts`.
+- Caller turns route through `sendPrompt` with steering; `SpokenOpening` speaks the opening paragraph and `speak` is a heads-up tool. Classic uses hidden `display: false` messages; durable attaches `oppi.live-voice` only while a call is active (never inherited by children).
+- Paired devices are the sole voice principals; owner tokens and terminal mirrors are refused. `voice_media.*` telemetry logs counts/durations/reasons only, never text or per-frame metrics.
+- `RealtimeTranscriptionClient` (`realtime-transcription.ts`, wire in `server/docs/asr.md`) streams to `asr.sttEndpoint` without reconnecting after `session.updated`; `OpenRouterLiveTranscription` (`openrouter-live-voice.ts`) runs server-side turn cutting for `openrouter`. Dictation keeps HTTP (`stt-provider.ts`).
 
 ### Barge-in
 
-Three paths stop the reply, counting only while it is audible or may still be playing (`playbackEndsAt`):
+While speech is audible (`playbackEndsAt`), three paths cancel via `cancelAssistantSpeech()` (bumping speech generation so queued sentences drop; no path changes turn-taking):
 
-1. **Phone** (`source: local`): `voice_call_barge_in` with lease and `requestId`. `VoiceCallMediaCoordinator.bargeIn` cancels before the `command_result` goes out, so every audio frame after the result is new speech; a repeated `requestId` is a no-op. Client side: [Live Voice calls](architecture-client.md#live-voice-calls).
-2. **Server VAD** (`source: vad`, local route): `speech_started` cancels at once and sends a `"…"` partial (no debounce).
-3. **Transcript** (`source: transcript`): the first new words cancel.
-
-All local-route paths end in `cancelAssistantSpeech()` (bumps the speech generation, so later sentences of that reply drop too). The second path for the same speech finds nothing audible and does nothing. No path changes turn-taking. On Grok Voice, xAI's VAD interrupts by itself; a phone barge-in only withholds the current response's audio.
+1. **Phone** (`source: local`): `voice_call_barge_in` cancels before sending `command_result` (idempotent on `requestId`). Client: [Live Voice calls](architecture-client.md#live-voice-calls).
+2. **Server VAD** (`source: vad`, local route): `speech_started` cancels immediately and emits `"…"`.
+3. **Transcript** (`source: transcript`): first new words cancel. On Grok Voice, xAI's VAD interrupts natively; phone barge-in only withholds audio.
 
 ## Protocol boundary
 

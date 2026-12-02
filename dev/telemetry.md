@@ -16,7 +16,7 @@ npm run diagnostics:review -- --days 1 # client reviews take --device iphone|ipa
 npm run telemetry:review:gate -- --commit <rc> # release gate, per device
 ```
 
-`--device` uses `scripts/device-family.ts`, which derives `iPhone`, `iPad`, `Mac`, or `Other` from client kind and model.
+`--device` uses `server/scripts/device-family.ts`, which derives `iPhone`, `iPad`, `Mac`, or `Other` from client kind and model.
 
 ## Privacy model
 
@@ -39,14 +39,13 @@ npm run telemetry:review:gate -- --commit <rc> # release gate, per device
 - `appInstanceId` is a this-device-only keychain item.
 - Daily files are named by the server's UTC write date; readers filter by each record's `ts`.
 - Retention: MetricKit and app events/client logs 14 days, server events 30 (`OPPI_METRICKIT_RETENTION_DAYS`, `OPPI_CHAT_METRICS_RETENTION_DAYS`, `OPPI_SERVER_METRICS_RETENTION_DAYS`). Daily caps: `OPPI_TELEMETRY_DAILY_FILE_MAX_BYTES`, `OPPI_SERVER_METRICS_DAILY_FILE_MAX_BYTES`; the server cap excludes `server.resources`, so ops events and samples cannot starve each other.
-- `server.log` is the launchd agent's stdout and stderr (`launchd.ts`). `server-log-rotation.ts` moves each finished UTC day out of it into `<OPPI_DATA_DIR>/server-YYYY-MM-DD.log`, at start and every 5 minutes, and keeps those 14 days (`OPPI_SERVER_LOG_RETENTION_DAYS`). It rewrites the live file in place and never renames it: launchd holds the file open with O_APPEND, and a rename would redirect its writes to the renamed file. Text ahead of the first timestamped record belongs to that record's day. A day that logs far more than usual is not capped. `server-log-review.ts` reads the daily files in its window first. `oppi-mirror-*.log` is pruned at 14 days by the extension; `serve.log` (the `install.sh` background start without systemd) is unbounded.
-- Pre-catalog files (`chat-metrics-*`, `server-ops-metrics-*`, `server-metrics-*`) are neither written nor read; retention prunes them.
+- `server.log` (`launchd.ts` stdout/stderr): `server-log-rotation.ts` extracts finished UTC days to `server-YYYY-MM-DD.log` (14-day retention, `OPPI_SERVER_LOG_RETENTION_DAYS`) by rewriting in place—never renaming, because launchd holds the fd open with `O_APPEND`. `server-log-review.ts` reads daily files first. `oppi-mirror-*.log` prunes at 14 days; `serve.log` (non-systemd `install.sh`) is unbounded.
 
 ## Server resource sampling
 
 - `ServerResourceSampler` runs only while `serverMetrics.enabled` is true (default false): off means no timer, host reads, or samples, so the app's Server Metrics page and the `server.resources.event_loop_max_ms` gate input stay empty. The switch is latched at startup; `PUT /server/metrics/settings` toggles it live, `oppi config set` needs a restart.
 - Each sample is one `server.resources` event. `host-resource-probe.ts` adds host or container readings (a container reads its cgroup like `docker stats`); a failed read is omitted, never estimated, and an unreadable container cgroup never reports the machine instead. On macOS it also reads GPU use from IOAccelerator's `PerformanceStatistics` via `ioreg`, unprivileged. Process `cpu_total_pct` is a share of one core and can exceed 100.
-- `GET /server/metrics?range=1h|24h|7d|30d` buckets `server.resources` events from the daily files (`server-metrics-history.ts`); there are no derived files, and the response keeps its pre-catalog shape: build 59 and older draw Server Metrics from it, newer apps from the `metrics/*` sources.
+- `GET /server/metrics?range=1h|24h|7d|30d` buckets `server.resources` directly from daily files (`server-metrics-history.ts`; no derived files; current apps read `metrics/*` data sources).
 
 ## Telemetry catalog
 
@@ -82,7 +81,7 @@ Each tag key has exactly one meaning and one kind (`TAGS`): `enum` (closed, narr
 
 ### Apple client recording
 
-- One path: `Telemetry.record(<generated struct>, sessionId:, workspaceId:)` (`clients/apple/Oppi/Core/Telemetry/Telemetry.swift`). It applies `emit` rules first (the catalog is the only place a threshold lives), drops non-finite fields (one NaN fails JSON encoding for the whole batch), and hands off to `TelemetryEventUploader`. A 2xx never requeues; dropped events are logged and never resent (the server stores them as `server.telemetry_dropped` and logs `telemetry_events.dropped` once per reason, build, and device model).
+- One path: `Telemetry.record(<generated struct>, sessionId:, workspaceId:)` (`clients/apple/Oppi/Core/Telemetry/Telemetry.swift`). Applies `emit` rules first, drops non-finite fields (NaN breaks batch JSON encoding), and queues to `TelemetryEventUploader`. A 2xx never requeues; dropped events never resend.
 - `Telemetry.record` drops durations that overlapped a background period (`TelemetryBackgroundSpans`); catalog `spansBackground` opts an event out.
 - `TelemetryContext` is the one provider of ambient `screen`, `stream_state`, `agents`, `voice`; unknown is `unknown`, never absent.
 - `TelemetryErrorKind.classify` is the one mapping from errors to `error_kind`. `OppiCore` vocabularies are enums whose raw values are catalog values; a test fails on any case without a catalog counterpart.

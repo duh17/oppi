@@ -26,7 +26,7 @@ Configure TLS for network HTTP/WebSocket transport as self-signed (with leaf-cer
 
 Remote Apple/server routing uses authenticated HTTPS/WSS, including HTTPS through Tailscale and a configured public reverse proxy.
 
-A plain network HTTP listener can be used for health-only development, but pairing, device-auth, `dt_`/`at_` API authentication, and remote WebSockets require HTTPS/WSS or a trusted reverse-proxy HTTPS assertion. Binding HTTP to a non-loopback interface requires `publicUrl` plus `proxy.trustedPeers`, or the explicit `tls.allowInsecureNetworkHttp=true` escape hatch. Owner HTTP and the bearer-free Mirror bridge stay on the owner-only Unix socket.
+A plain network HTTP listener can be used for health-only development, but pairing, device-auth, `at_` API authentication, and remote WebSockets require HTTPS/WSS or a trusted reverse-proxy HTTPS assertion. Binding HTTP to a non-loopback interface requires `publicUrl` plus `proxy.trustedPeers`, or the explicit `tls.allowInsecureNetworkHttp=true` escape hatch. Owner HTTP and the bearer-free Mirror bridge stay on the owner-only Unix socket.
 
 ## Privacy
 

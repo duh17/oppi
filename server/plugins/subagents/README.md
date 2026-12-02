@@ -1,6 +1,6 @@
 # subagents
 
-Reference Pi extension. Not a product feature. Copy it if you want a `subagent` tool and a widget of this session's Oppi subagents.
+Built-in Oppi plugin (durable sessions, with a **Subagents** chat view) and classic Pi extension (`index.ts`) that provides the `subagent` tool and live child-session status. Off by default (`oppi extensions enable subagents`, or enabled per Agent via **Subagents**).
 
 `launch` creates a child through `oppi session create` and returns immediately. One async `oppi session wait` watches those ids so the widget can go to Done. With `supervise` left on, settlement, attention, stall, and wait failure start a visible parent turn. A timeout while a child is still running does not. Prompt-cache refresh is Pi's warmer; this extension does not send acknowledgment replies to keep it warm. `supervise: false` is the detached path: widget wait only, no settlement turn. A bash `oppi session create` this session saw is the same widget-only wait. Do not also call `oppi session wait`.
 

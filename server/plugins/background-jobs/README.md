@@ -1,6 +1,6 @@
 # background-jobs
 
-Reference Pi extension. Not a product feature. Copy it if you want long shell commands to leave the foreground and come back as a follow-up.
+Built-in Oppi plugin (durable sessions, with a **Jobs** chat view) and classic Pi extension (`index.ts`) that moves long shell commands to the background and reports results as follow-ups. Off by default (`oppi extensions enable background-jobs`).
 
 Bash waits 15 seconds. If the command is still running, it becomes a background job and a composer pill shows it. In the terminal the band stays collapsed: a spinner, the job, and the last output line. Ctrl+O, the same key as tool output, expands the tail and wraps long lines; click the band to toggle that too. In Oppi, tap a job row in the pill's drawer to see that job's live output tail, colors and progress redraws included. The tail refreshes with the widget (at most every 400 ms) and is display only; the model still gets output once, in the batched result. Finished results are batched at the next safe model boundary, or sent once when the session is idle. A stop does not wake the model just to acknowledge them. A trailing `&` backgrounds immediately. Polling a running job is blocked.
 

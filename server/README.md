@@ -171,25 +171,22 @@ docker compose start
 
 ## Commands
 
-Use `oppi ...` for npm/global and Docker installs. In a source checkout before linking, use `node dist/src/cli.js ...` from the `server/` directory. Docker commands run inside the server container, for example `docker compose exec oppi-server oppi session list`, because Docker Desktop does not bridge the container's Unix socket to the host.
+Use `oppi ...` for npm/global and Docker installs (in an unlinked source checkout, use `node dist/src/cli.js ...` from `server/`). In Docker, run CLI commands inside the container (`docker compose exec oppi-server oppi ...`). Run `oppi --help` or `oppi <noun> help --json` for the complete, generated command reference.
 
 ```bash
-oppi serve [--host <h>]      # start server
-oppi init                    # interactive first-time setup
-oppi pair [--host <h>] [--ttl <d>]  # regenerate pairing QR + invite link; ttl 1s to 30d
-oppi status                  # server, network, and pairing status
-oppi quota                   # provider plan, remaining quota, and pace
-oppi models [query]          # enabled models by provider, with quota
-oppi doctor                  # security and environment diagnostics
-oppi workspace ...           # list/inspect/create/update/delete workspaces
-oppi worktree ...            # list/create/open/preview/remove worktrees
-oppi session ...             # create/send/wait/inspect/resume/fork/delete sessions
-oppi agent ...               # manage saved Agents
-oppi schedule ...            # manage schedules and run history
-oppi server ...              # install/status/restart/stop/uninstall launchd service
-oppi config ...              # show/get/set/validate config
-oppi token rotate            # rotate owner bearer token
-oppi update                  # update the npm-installed server and CLI
+oppi serve [--host <h>]             # start server in foreground
+oppi init                           # interactive first-time setup
+oppi pair [--host <h>] [--ttl <d>]  # generate pairing QR + invite link (1s to 30d)
+oppi status | doctor                # server status and diagnostics
+oppi server install|status|restart  # manage background service (launchd / systemd)
+oppi config show|get|set|validate   # inspect and edit config
+oppi workspace | worktree | session # manage workspaces, worktrees, and sessions
+oppi agent | schedule | dictionary  # manage saved Agents, schedules, and dictation terms
+oppi extensions | mcp | devices     # manage plugins/extensions, MCP, and paired devices
+oppi stream | datasource | view     # live streams, data sources, and plugin views
+oppi render <file> | layout check   # verify charts/live docs and pane layouts
+oppi quota | models | update        # provider quota, models, and npm updates
+oppi token rotate | uninstall       # rotate owner token or uninstall Oppi
 ```
 
 See [provider-quotas.md](../docs/provider-quotas.md) for remaining usage windows and snapshot pace.
@@ -202,14 +199,14 @@ Managed host sessions cannot use `oppi session` to target themselves. They may c
 
 ### Saved Agents and schedules
 
-Saved Agents store reusable user definitions. An optional `icon` string accepts one Unicode emoji or an SF Symbol name; `icon: null` clears it. Saved-Agent launches snapshot the current Agent version and icon into session launch metadata, so later Agent edits do not change existing session rows or chat identity. Unsupported SF Symbols and malformed persisted values render the generic Agent icon without affecting execution.
+Saved Agents store reusable definitions with an optional icon (emoji, SF Symbol with optional animation, Genmoji, or imported PNG/animated WebP; see [Icons](../docs/agents.md#icons)). Launches snapshot the Agent's version and icon into session metadata so later edits do not alter existing sessions.
 
-Schedules store a trigger and an action. `oppi schedule create` accepts `--at`, `--every`, or `--cron`; actions can start a new session in a workspace or send input to an existing session. The background schedule runner materializes due runs, dispatches active schedules, and records run history. Pause or archive a schedule to stop future automatic runs.
+Schedules store a trigger (`--at`, `--every`, or `--cron`) and an action targeting a workspace, saved Agent, or existing session. The background schedule runner dispatches due runs and records run history. Pause or archive a schedule to stop future runs.
 
 ### Install and update modes
 
-- **npm global install:** npm owns both server code and the `oppi` executable used by humans and managed host sessions. Use `oppi update`, the iPhone **Server** screen, or `npm install -g oppi-server@latest` to upgrade, and `npm uninstall -g oppi-server` to remove it. The app and CLI share the same global-npm check and install only an already-discovered latest version.
-- **Mac app:** the Mac Catalyst build of Oppi carries Bun (`Contents/Helpers`) and this server (`Contents/Resources/server`), put there and signed by its build (`clients/apple/scripts/bundle-mac-server-bun.ts`). **Settings → Server on This Mac** registers the login item `dev.chaosdonkey.oppi.server` (SMAppService), which runs the server in the background, after the app quits, and at login, with the same data directory and log as the CLI's LaunchAgent. The server process is the bundled Bun, signed as `dev.chenda.Oppi.server` with a designated requirement of that identifier and the team, so a Full Disk Access grant survives app and Bun updates. One server runs per Mac: while `oppi server install` has installed the CLI's LaunchAgent, the app uses that server and does not register its own (`oppi server uninstall` first to switch). When the app's agent runs the server, `oppi server status` reports it and `oppi server restart` restarts it. Updating means installing a new app; `oppi update` does not apply. No Mac app ships publicly yet. `oppi server install` uses Homebrew or system Node (22.19+).
+- **npm global install:** npm owns both server code and the `oppi` executable used by humans and managed host sessions. Use `oppi update`, **Server Settings → About This Server → Update**, or `npm install -g oppi-server@latest` to upgrade, and `npm uninstall -g oppi-server` to remove it.
+- **Mac app *(in development — not yet shipped publicly)*:** the Mac Catalyst build of Oppi carries Bun (`Contents/Helpers`) and this server (`Contents/Resources/server`), put there and signed by its build (`clients/apple/scripts/bundle-mac-server-bun.ts`). **Settings → Server on This Mac** registers the login item `dev.chaosdonkey.oppi.server` (SMAppService), which runs the server in the background, after the app quits, and at login, with the same data directory and log as the CLI's LaunchAgent. The server process is the bundled Bun, signed as `dev.chenda.Oppi.server` with a designated requirement of that identifier and the team, so a Full Disk Access grant survives app and Bun updates. One server runs per Mac: while `oppi server install` has installed the CLI's LaunchAgent, the app uses that server and does not register its own (`oppi server uninstall` first to switch). When the app's agent runs the server, `oppi server status` reports it and `oppi server restart` restarts it. Updating means installing a new app; `oppi update` does not apply. `oppi server install` uses Homebrew or system Node (22.19+).
 - **Git/bootstrap install:** git owns server code. Use `git pull && npm install && npm run build` to upgrade a checkout. For a machine-wide development CLI, run `bash setup.sh --install`; it source-links `oppi` to the checkout and installs the LaunchAgent from that exact link.
 
 ## Extensions
@@ -220,7 +217,7 @@ See [Extensions in Oppi](../docs/extensions/index.md) for extension loading and 
 
 ## Server stats API
 
-`GET /server/stats?range=7|30|90&tz=<offset>` returns aggregate session counts, cost, token usage, model breakdown, workspace breakdown, and daily trends. `GET /server/stats/daily/YYYY-MM-DD?tz=<offset>` returns an hourly breakdown and session list for a single day. The app's Usage screen consumes these endpoints.
+`GET /server/stats?range=7|30|90&tz=<offset>` and `GET /server/stats/daily/YYYY-MM-DD?tz=<offset>` return aggregate and daily token/cost usage for CLI and legacy clients. Current Oppi apps render **Usage** as a live document over the `usage/*` [data sources](../docs/extensions/data-sources.md#built-in-data-sources).
 
 ## Workspace files API
 

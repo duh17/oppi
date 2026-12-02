@@ -52,7 +52,6 @@ UIKit owns every iOS view and all app structure; `scripts/uikit-structure-guard.
 - `ReaderTrace` is the one live-trace type: the reader holds one observation per installed body (`ReaderBodyContext.follow`), never the body, and rebuilds the body once the trace outgrows it.
 - `WorktreeGlyph` is the one worktree mark, wherever a control, row, menu, or chip means a worktree. The main checkout keeps `house`; `arrow.triangle.branch` means a branch or a fork.
 - `ReviewCommentStashFloatingButton` is the one staged-comment button; `ReaderChunkStackLayout` the one layout of virtualized chunk bodies.
-- `McpSignInPresenter` presents `McpSignInOwner`'s sheet from whichever MCP screen is in the window, so one sheet is up and it closes with the owner.
 
 ### Alerts and confirmations
 
@@ -75,7 +74,7 @@ UIKit owns every iOS view and all app structure; `scripts/uikit-structure-guard.
 
 ### The SwiftUI allow-list
 
-- `swiftUIImporters` names exactly five files the app target compiles, the whole of SwiftUI in the iOS app. The framework leaves are `UsageCharts.swift` and `USDZRealityCanvas.swift`: values only, no `@Environment` or app service, and `UsageChartLeafHost` and `USDZRealityCanvasHost` are the only `UIHostingController`s in the app. `FeatureEducationTips.swift` holds the TipKit tips, whose `Text`/`Image` need SwiftUI while their display is UIKit. `Shared/Theme/ModelColorHelpers.swift` holds the shared `StatsDailyChart`, the model colors, and the contrast rules its labels use: a model color is a `ThemeColor` too, and a SwiftUI leaf draws one with `viewColor(_:)`. `Shared/Activity/LiveActivityPresentation.swift` is the Live Activity surface, shared with the widget extension. `Shared/Theme/ModelStatsValues.swift` (model identity, aggregations, provider labels) imports neither SwiftUI nor Charts.
+- `swiftUIImporters` in `scripts/uikit-structure-guard.ts` pins the five app-target files allowed to import SwiftUI (`UsageCharts.swift`, `USDZRealityCanvas.swift`, `FeatureEducationTips.swift`, `Shared/Theme/ModelColorHelpers.swift`, `Shared/Activity/LiveActivityPresentation.swift`). `UsageChartLeafHost` and `USDZRealityCanvasHost` are the only `UIHostingController`s in the app; framework leaves take plain values (no `@Environment` or app services). `Shared/Theme/ModelStatsValues.swift` imports neither SwiftUI nor Charts.
 
 ### App services
 
@@ -101,9 +100,9 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 
 ### Structure guard
 
-`scripts/uikit-structure-guard.ts` scans `Oppi`, `OppiDebugHarness`, `OppiCore`, `Shared`, and `OppiShareExtension` with comments and strings stripped. SwiftUI navigation and presentation constructs and `UIHostingController` are disallowed outside its commented `allowed` list (the two leaf hosts); another exception needs the owner's approval. The Debug-only harness is UIKit too: a harness or preview is a controller that `DebugHarnessLaunch` routes. Stack writes outside `SceneNavigation` are disallowed too. The other ratchets (settings theming and writes, alerts, load states, entity artwork, page loads, idiom and raw size-class reads outside `adaptiveWidthExceptions`, stray UIKit pushes) count per file against `scripts/uikit-structure-baseline.json`: new files start at 0, decreases pass, a settings page that moves onto the kit commits the lowered baseline from `--update`, a rename keeps its count, and ordinary runs never write it.
+`scripts/uikit-structure-guard.ts` scans `Oppi`, `OppiDebugHarness`, `OppiCore`, `Shared`, and `OppiShareExtension` (comments/strings stripped). It forbids SwiftUI navigation/presentation, unallowed `UIHostingController`, and stack writes outside `SceneNavigation`, and ratchets settings theming/writes, alerts, load states, entity artwork, page loads, raw idiom/size-class checks, and stray pushes against `scripts/uikit-structure-baseline.json` (new files start at 0; lower with `--update`).
 
-**Mac:** the Mac Catalyst build of `Oppi` (in progress); there is no separate Mac app or AppKit code. `PlatformCapabilities` owns what that build can do (no Live Activities, no in-app Tailscale node, the minimum window, a Library shared with other apps); the guard disallows `targetEnvironment(macCatalyst)` and `isMacCatalystApp` outside `platformCheckOwners`, the files that hide an API the Catalyst SDK lacks. The build is unsandboxed, so a store's folder comes from `AppLibrary`, and nothing walks or deletes Application Support, Caches or `$TMPDIR` themselves. Test command: the pre-push `catalyst` lane ([testing](testing/README.md)).
+**Mac:** Mac Catalyst build of `Oppi` (in progress); no separate Mac app or AppKit code. `PlatformCapabilities` owns Catalyst feature differences; the guard forbids `targetEnvironment(macCatalyst)` / `isMacCatalystApp` outside `platformCheckOwners`. Unsandboxed storage roots come from `AppLibrary`; never delete shared Application Support, Caches, or `$TMPDIR`. Checked by the pre-push `catalyst` lane ([testing](testing/README.md)).
 
 ## The shell
 
@@ -155,8 +154,8 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 - **Auto-Save is one setting** (`CodeEditorPreferences.autoSaves`, `SettingsCatalog.autoSave`) for every document; no origin has its own policy. Every write passes `WorkspaceFileEditSession.send(bytes:generation:condition:origin:)`: `.automatic` runs only with Auto-Save on, `.confirmed` always. With it off, `hasUnconfirmedChanges` gates Done with a `Confirmation`. Settings writes post `.codeEditorAutoSaveDidChange`, because a stored write redraws no screen.
 - `ServerSkillFilePresentation.editable` decides whether a Skill file is editable (never a package Skill or symlink). Skill files open by host path (`HostFileScreen`). A Skill's file list comes from the loaded detail (`ServerResourceStore.skillDetail`), never a catalog rebuild. An extension is editable only as a single user-owned file (`ServerExtensionListPresentation.editablePath`).
 - `WorkspaceFileEditPath` maps a session-reported path to the workspace path, refusing a session worktree's absolute paths and anything outside the mount. `ChatReaderViewController` owns a tool row's edit entry, re-applies `barItems` once after its read, and closes the editor through `endEditing()`; a row opened while its output streams has no pencil.
-- **Reader task controls** (checkboxes, Org states and dates) edit through the same owner: `makeReaderTaskEditing` gates on the owner's identity, `maxBytes`, and tagged base (never the subject's own identity), so any source that gives the owner an identity gets controls. `TaskSourceEdit` (OppiCore) rewrites only the lines an edit owns; `saveReaderEdit` sends through the session with its version check, and a write that does not land opens the editor on its conflict. Renderers stamp the source line on the attachment (`ReaderTaskControl`); Org lines cross the Markdown re-parse as `MarkdownSourceLineMarker`. A text view with controls or spoken attachments is an accessibility container (`ReaderTaskControls.swift`) and vends its own link elements. Only `FileViewerViewController` wires controls; a save remounts its reader, which keeps its place through the viewer's viewport store.
-- `scripts/document-edit-guard.ts` fails editing types, capability reads, and pencil symbols outside `Features/DocumentEditing/` unless an allowlist entry gives a reason; it runs with the architecture check and in the pre-push Apple lane.
+- **Reader task controls** (checkboxes, Org states/dates) gate on `DocumentEditOwner` (`makeReaderTaskEditing`), rewrite targeted lines via `TaskSourceEdit`, and save through `WorkspaceFileEditSession` (conflicts open the editor). Renderers stamp source lines (`ReaderTaskControl` / `MarkdownSourceLineMarker`); only `FileViewerViewController` wires controls and preserves viewport on remount.
+- `scripts/document-edit-guard.ts` forbids editing types, capability reads, and pencil symbols outside `Features/DocumentEditing/` (outside its allowlist); runs in the architecture check and pre-push Apple lane.
 
 ## Chat bar
 
@@ -178,15 +177,10 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 
 ### Rex
 
-- Code: `Features/Rex/{Client,UI}`; Herdr: `Features/SSHTerminal/Herdr`. Entry: `RexListViewController` (sidebar, `PaneLocalScreen.rex`; `RexListDedupe` lists a Rex once); links open `SSHTerminalRexSessionsViewController`.
-- `RexMonitor` subscribes with `session.attach_all` (`RexRemote.swift` says why); one `session.view` runs per session at a time, dropping replies older than the applied revision. Rex has no replay, so catch-up is a full resync.
-- Rex's WebSockets are framed client-side (`RexPipeSocket`/`RexWebSocketCodec`) over the SSH bridge (`RexBridge`) or TLS over Tailscale (`RexTLSStream`). `RexRoutePlan` (`RexDirect.swift`) tries direct first and falls back to the bridge; every monitor shares its `RexDirectHost`, so all take one route.
-- `RexSessionConnection`: one control connection plus one data connection per live pane (`maximumLivePanes`). `session.attach` and `session.own_block` stay sequential because Rex does not order one connection's requests; switching never calls a focus method. A new pane becomes the shown pane in the same lock as the first view that lists it, so it never opens as an untaken neighbour.
-- Ownership: a pane is marked owned before its take is sent; take-back happens only while the page shows with the app active, at most `maximumReclaims` times between user actions, so two clients cannot trade a pane forever.
-- `SSHTerminalChannel` keeps one engine per pane; the grid's `presentShownPane` alone sets `presented`, so screen and typing cannot drift apart. Snapshot restore order (READY, FINISH, width) belongs to `RexTerminalStream` and `SSHTerminalEngine`.
-- `SSHTerminalRexFollower` owns one Rex host's monitor, sign-in, and background end (`sync(active:)` from `updateProperties()`). `RexMonitor.onFinding` is the one source of what `SSHTerminalRexHostStore` remembers; management never edits the snapshot (events do). A tab follower signs in automatically only when `connectsWithoutPrompt`, reading the store in `viewWillAppear` before `appeared()`, so an edited or deleted host is never signed in from a stale copy.
-- Tailnet Rex (`RexTailnet*.swift`) has no sign-in and no side commands (`sideCommandsUnavailable`); discovery rules live in `RexTailnetDiscovery.swift`.
-- Rex panes attach through Rex (`RexUpload`); `SSHTerminalAttachRoute` decides Attach and Paste.
+- Code: `Features/Rex/{Client,UI}`; Herdr: `Features/SSHTerminal/Herdr`; entry: `RexListViewController` (`RexListDedupe`, links open `SSHTerminalRexSessionsViewController`).
+- `RexMonitor` subscribes via `session.attach_all`, running one `session.view` per session (dropping stale revisions; no replay, so catch-up is full resync). `RexRoutePlan` (`RexDirect.swift`) prefers direct `RexTLSStream` over Tailscale before falling back to `RexBridge` over SSH, shared per `RexDirectHost`.
+- `RexSessionConnection` holds one control + per-pane data connections (`maximumLivePanes`), sequencing `session.attach` and `session.own_block`. Ownership reclaims only while visible and active, capped at `maximumReclaims` between user actions. `SSHTerminalChannel` keeps one engine per pane; `presentShownPane` alone sets `presented`.
+- `SSHTerminalRexFollower` drives monitor/sign-in/background end; `RexMonitor.onFinding` is the sole writer to `SSHTerminalRexHostStore`. Tailnet Rex (`RexTailnet*.swift`) has no sign-in or side commands (`sideCommandsUnavailable`). Attachments go through `RexUpload` (`SSHTerminalAttachRoute`).
 
 ## Settings pages
 

@@ -10,7 +10,7 @@ The picture is read back from the frame Blender already rendered for the view, s
 
 It stops at the turn's final answer, or 60 seconds after the last Blender call ended, whichever comes first, and starts again at the next Blender call. **Stop Stream** in the app stops it too. When the 3D view changes size, the stream starts again at the new size.
 
-The stream is `blender` (`blender-2` to `blender-4` while another program publishes to the first); `oppi stream list` shows it, and **Live Streams** must be on (Server Settings → Features). The plugin adds the stream each time it starts; the server keeps it in memory and drops it about 10 minutes after it was last live or watched.
+The stream is `blender` (`blender-2` to `blender-4` while another program publishes to the first); `oppi stream list` shows it, and **Live Streams** must be on (Server Settings). The plugin adds the stream each time it starts; the server keeps it in memory and drops it about 10 minutes after it was last live or watched.
 
 ## When it cannot stream
 

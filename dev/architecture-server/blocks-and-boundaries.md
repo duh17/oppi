@@ -14,7 +14,7 @@ Part of [Oppi server architecture](../architecture-server.md).
 | `current-file.ts` | origin resolution, sandbox realpath confinement, servable limits, ranges, sidecars | HTTP status mapping |
 | `git-safe.ts` | the only place the host runs git: mount confinement, read-only shadow git dir, no sandbox worktrees | status/diff parsing |
 | `token-usage.ts` | static built-in pricing | lifecycle |
-| `sources.ts` + `source-reads.ts` | plugin data sources (`defineDataSource`, `DataSources`): `GET /data-sources` reads, parameter checks, time limit, read slots, caps, ETag, answer cache. A plugin with a data source must contribute its extension, whose switch is the data source's. An `audio` answer is a checked `ServedTrack`; `routes/sources.ts` sends it with `sendFileBytes`, never its path | time arithmetic (`timeWindow` is a library), documents |
+| `sources.ts` + `source-reads.ts` | plugin `DataSources` (`GET /data-sources`), validation, caps, ETag cache, `ServedTrack` audio via `sendFileBytes` (requires a plugin extension) | `timeWindow`, documents |
 | `agent-launch-service.ts` | idempotent saved-Agent and schedule launches | HTTP mapping |
 | `agent-schedules.ts` + `agent-schedule-runner.ts` | schedule definitions, due runs, leases, run history | Apple UI |
 | `app-event-stream.ts` | app-event WebSocket and its allowlist | focused replay, commands |
@@ -34,19 +34,16 @@ Part of [Oppi server architecture](../architecture-server.md).
 
 ## Routes
 
-`RouteHandler` dispatches to the domain files in `server/src/routes/`; `sessions.ts` serves workspace and control scopes and delegates policy to the session services. Every route also needs a [registry row](../architecture-server.md#route-registry).
+`RouteHandler` dispatches to `server/src/routes/`; `sessions.ts` delegates workspace session policy to session services. Every route needs a [registry row](../architecture-server.md#route-registry).
 
 **Current files** (`host-files.ts`, writes in `workspace-file-edit.ts`, owners in `file-edit-owner.ts`):
 
-- `resolveFileEditOwner` alone decides which origin edits a canonical file (Pi, Skill, deepest checkout, then home outside `isProtectedHostPath`); a sandbox read, or a path through a link inside a sandbox mount, is confined to that workspace. Never decide editability from the request origin.
-- Every `GET`/`HEAD` of a file names its version in a strong `ETag` and honours `If-None-Match` (and `If-Modified-Since`) with `304` (`http-conditional.ts`): a tagged read's content hash, else `fileVersionKey`. Attachments and `/paths` do too. Client caches key on it, so a file route never answers without one.
-- `X-Oppi-Edit-Resolve: 1` reads answer `X-Oppi-Edit-Origin` plus the owner's content-hash `ETag`, or `X-Oppi-Edit-Refusal`; a refused read's `ETag` is only its version, never an edit tag.
-- `PUT ?origin=host` is owner or `at_` device only, 403 for a refused file, and 409 when a narrower origin owns it; the refusal list and `allowsHostFile` are rechecked on every inspection.
-- Reads never refuse a file by name: the owner reads credentials too. Only an export's read (`X-Oppi-Exclude-Credentials: 1`, from `FileShareService.exportReads`) refuses one (`isCredentialPath`, either name) with 403 `credential_file`.
-
-- Workspace-, skill-, and pi-origin reads advertise a strong `ETag` of the exact bytes. `origin=skill` resolves through `ServerResourceService.skillEditRoot` (editable Skills only, a single-file Skill limited to its file). `origin=pi` is allowlisted in `pi-agent-files.ts` (`SYSTEM.md`, `prompts/*.md`), re-checked on the canonical path. `origin=oppi` does the same for `oppi-prompt-texts.ts`.
-- A missing allowlisted pi file answers an empty body, no `ETag`, and `X-Oppi-Creatable: 1`; one `PUT` with `If-None-Match: *` creates it via an fsynced temp `link`ed into place (a file that appeared first is 412). Workspace pane layouts (`.oppi/layouts/*.json`) create too; other files never do.
-- Writes serialize per canonical file in-process only. The last recheck proves the target tag and the temp's inode and bytes, then renames by path; a same-host writer that swaps the temp after that check can still win (an accepted race, like an agent or git writing during the save). A 200 means "the editor's bytes were renamed into place", not a no-clobber guarantee.
+- `resolveFileEditOwner` alone decides the edit origin (Pi, Skill, deepest checkout, then home outside `isProtectedHostPath`); sandbox reads/links stay confined to that workspace. Never decide editability from the request origin.
+- Every `GET`/`HEAD` file, attachment, and `/paths` route returns a strong `ETag` and honours `If-None-Match` / `If-Modified-Since` with `304` (`http-conditional.ts`); client caches key on it.
+- `X-Oppi-Edit-Resolve: 1` returns `X-Oppi-Edit-Origin` + content-hash `ETag`, or `X-Oppi-Edit-Refusal` (a refused read's `ETag` is version-only, never an edit tag).
+- `PUT ?origin=host` requires owner or `at_` device (403 refused, 409 narrower owner). `origin=skill` resolves through `ServerResourceService.skillEditRoot`; `origin=pi` and `origin=oppi` allowlist through `pi-agent-files.ts` and `oppi-prompt-texts.ts` on canonical paths.
+- Reads never filter by credential name; only exports (`X-Oppi-Exclude-Credentials: 1`, `FileShareService.exportReads`) return 403 `credential_file` on `isCredentialPath`.
+- Missing allowlisted Pi files (`X-Oppi-Creatable: 1`) and `.oppi/layouts/*.json` create via `PUT` with `If-None-Match: *` and fsynced temp `link` (412 if raced). Writes serialize in-process per canonical file and verify tag/inode before rename; same-host external writers remain an accepted race.
 
 ## WebSocket upgrades
 
@@ -56,5 +53,5 @@ Part of [Oppi server architecture](../architecture-server.md).
 | `/app/events/stream` | `AppEventStreamMux` | session rows, extension attention |
 | `/dictation/stream` | `DictationStreamMux` | dictation control and audio |
 | `/screens/stream` | `ScreensStreamMux` | [plugin screen](plugin-screens.md) pages |
-| `/media/v1/streams/:name` | `LiveStreams` | a [live stream](live-streams.md)'s video, paired devices only |
+| `/media/v1/streams/:name` | `LiveStreams` | a [live stream](live-streams.md)'s video and audio, paired devices only |
 | `/mirror/v1/bridge` (Unix socket only) | `PiTuiMirrorRuntime` | terminal mirror registration and commands |

@@ -18,7 +18,7 @@ Oppi brings [Pi](https://github.com/earendil-works/pi) coding sessions to iPhone
   - `.internal/` lasting private work (reports, research, diagrams)
   - `.pi/` session state, todos, attachments, prompts, worktrees, temporary caches
   - `docs/` public documentation (daily use and extension authoring only)
-  - `dev/` contributor architecture, leftover transport notes, telemetry, testing docs
+  - `dev/` contributor architecture, networking, telemetry, testing docs
 
 ## Build and Test Rules
 

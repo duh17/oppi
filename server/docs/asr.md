@@ -9,7 +9,7 @@ ASR is configured globally in Oppi server through `~/.config/oppi/config.json`, 
 
 ## iOS dictation engines
 
-In **Settings → Voice → Dictation Engine**:
+In **Settings → Voice & Dictation → Dictation Engine**:
 
 - **Server** — route dictation through Oppi server and the configured STT backend.
 - **On-device** — use Apple local dictation.
@@ -151,7 +151,7 @@ oppi config set asr.sttEndpoint http://127.0.0.1:7936
 oppi config validate
 ```
 
-Restart the Oppi server. Then choose **Settings → Voice → Dictation Engine → Server** in the iOS app.
+Restart the Oppi server. Then choose **Settings → Voice & Dictation → Dictation Engine → Server** in the iOS app.
 
 ## Remote ASR
 
