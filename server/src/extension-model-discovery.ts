@@ -31,6 +31,14 @@ import {
 
 import { createLogger } from "./logger.js";
 import {
+  declareProviderPromptReporter,
+  dropProviderPromptSource,
+  EXTENSION_PROVIDER_PROMPT_CHANNEL,
+  parseProviderPromptReporter,
+  providerPromptSource,
+  type ProviderPromptSource,
+} from "./prompt-sections.js";
+import {
   EXTENSION_PROVIDER_QUOTA_CHANNEL,
   extensionQuotaAdapter,
   parseExtensionQuotaSource,
@@ -187,6 +195,8 @@ export class ExtensionProviderCatalog {
   private queue: Promise<void> = Promise.resolve();
   /** Created by the first discovery, removed by dispose(). */
   private discoveryRoot?: string;
+  /** This catalog's prompt declarations: a sync replaces them, dispose() forgets them. */
+  private readonly promptSource: ProviderPromptSource = providerPromptSource();
   private disposed = false;
 
   constructor(
@@ -224,6 +234,7 @@ export class ExtensionProviderCatalog {
     await this.queue;
     this.quotaGeneration.abort();
     this.quotaSources = [];
+    dropProviderPromptSource(this.promptSource);
     const root = this.discoveryRoot;
     this.discoveryRoot = undefined;
     if (!root) return;
@@ -270,6 +281,7 @@ export class ExtensionProviderCatalog {
     // A reload must stop callbacks before provider ownership or auth changes.
     this.quotaGeneration.abort();
     this.quotaSources = [];
+    dropProviderPromptSource(this.promptSource);
     try {
       const { applied, diagnostics, removedProviderIds, quotaSources } =
         await this.loadAndReplace();
@@ -350,20 +362,28 @@ export class ExtensionProviderCatalog {
     // Only capture declarations during global extension loading. This catalog
     // runtime never starts a session, so callbacks must not fetch until requested.
     const eventBus = createEventBus();
-    const loads: Array<{ path: string; result: LoadExtensionsResult; claims: unknown[] }> = [];
+    const loads: Array<{
+      path: string;
+      result: LoadExtensionsResult;
+      claims: unknown[];
+      promptClaims: unknown[];
+    }> = [];
     const discoveryRoot = (this.discoveryRoot ??= mkdtempSync(
       join(tmpdir(), "oppi-provider-catalog-"),
     ));
     try {
       for (const path of enabledPaths) {
         const claims: unknown[] = [];
-        // One emitter per resource gives quota declarations the same ownership
-        // boundary as its queued Pi provider registrations. Other channels still
-        // share the bus across extensions during catalog discovery.
+        const promptClaims: unknown[] = [];
+        // One emitter per resource gives quota and provider prompt declarations
+        // the same ownership boundary as its queued Pi provider registrations.
+        // Other channels still share the bus across extensions during catalog
+        // discovery.
         const scopedBus: EventBus = {
           on: eventBus.on.bind(eventBus),
           emit(channel, data) {
             if (channel === EXTENSION_PROVIDER_QUOTA_CHANNEL) claims.push(data);
+            else if (channel === EXTENSION_PROVIDER_PROMPT_CHANNEL) promptClaims.push(data);
             else eventBus.emit(channel, data);
           },
         };
@@ -373,7 +393,7 @@ export class ExtensionProviderCatalog {
           discoveryRoot,
           scopedBus,
         );
-        loads.push({ path, result, claims });
+        loads.push({ path, result, claims, promptClaims });
       }
     } finally {
       eventBus.clear();
@@ -440,6 +460,20 @@ export class ExtensionProviderCatalog {
         if (claimed.has(source.providerId)) duplicates.add(source.providerId);
         claimed.add(source.providerId);
         quotaSources.push({ source, path: load.path });
+      }
+      // A provider an extension streams itself also says what prompt it sends. Durable
+      // sessions reach that provider through this catalog's runtime, so the report is
+      // declared here, beside the stream code it describes.
+      for (const claim of load.promptClaims) {
+        const reporter = parseProviderPromptReporter(claim);
+        if (!reporter || !registered.registeredProviderIds.includes(reporter.providerId)) {
+          diagnostics.push({
+            extensionPath: load.path,
+            message: "Invalid or unregistered provider prompt reporter",
+          });
+          continue;
+        }
+        declareProviderPromptReporter(reporter, this.promptSource);
       }
     }
     diagnostics.push(...applied.diagnostics);

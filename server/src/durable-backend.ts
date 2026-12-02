@@ -23,6 +23,7 @@ import {
   type UsageState,
   type EntryRecord,
   type Extension,
+  ProviderDoc,
 } from "@earendil-works/pi-durable";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
@@ -38,7 +39,8 @@ import {
   durablePromptSections,
   promptSectionSnapshots,
   promptSectionText,
-  providerOverlay,
+  providerPromptRows,
+  providerPromptSections,
   type PromptSection,
 } from "./prompt-sections.js";
 import {
@@ -1534,10 +1536,13 @@ export class DurableBackend implements AgentBackend {
       tokens.total += value.totalTokens;
       cost += value.cost.total;
     }
-    // The effective prompt is the replay of the active context's `pi.system` entries.
-    const system = getCurrentSystemMessage(entries.flatMap((entry) => entry.model ?? []));
-    const systemPromptChars = system ? getSystemMessageText(system).length : 0;
+    // The effective prompt is the replay of the active context's `pi.system` entries, unless a
+    // provider extension reports the prompt it sends: that is what the model got.
     const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
+    const prompt = await this.promptRows(entries, agent);
+    const system = getCurrentSystemMessage(entries.flatMap((entry) => entry.model ?? []));
+    const systemPromptChars =
+      prompt.reportedChars ?? (system ? getSystemMessageText(system).length : 0);
     const agentsFiles = this.resources.contextFiles.map((file) => ({
       path: file.path,
       chars: file.content.length,
@@ -1562,7 +1567,7 @@ export class DurableBackend implements AgentBackend {
         skillsListingTokens: estimateTokensFromChars(skillsListingChars),
         tools: this.contextTools(agent),
         ...(compaction.enabled ? { compactionReserveTokens: compaction.reserveTokens } : {}),
-        promptSections: promptSectionSnapshots(await this.promptSections(entries, agent)),
+        promptSections: promptSectionSnapshots(prompt.rows),
       },
       loadedResources: {
         skills: this.resources.skills.map((skill) => ({
@@ -1595,26 +1600,45 @@ export class DurableBackend implements AgentBackend {
     const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
     return promptSectionText(await this.promptSections(await this.contextEntries(), agent), key);
   }
-  /** The sections the model has now: the replay of the active context's `pi.system` entries. */
+  /** The panel's prompt rows, with the size of the prompt a provider reported sending. */
+  private async promptRows(
+    entries: readonly EntryRecord[],
+    agent: Awaited<ReturnType<Conversation["agent"]>>,
+  ): Promise<{ rows: PromptSection[]; reportedChars?: number }> {
+    const system = getCurrentSystemMessage(entries.flatMap((entry) => entry.model ?? []));
+    const [launched, providerSession] = await Promise.all([
+      this.harness.snapshot(OppiAgentDoc, this.conversation.id, BACKGROUND_CONTEXT),
+      // The identity the provider's stream code sees as `sessionId` (`ensureProviderSessionId`).
+      this.harness.snapshot(ProviderDoc, this.conversation.id, BACKGROUND_CONTEXT),
+    ]);
+    const provider = providerPromptSections({
+      models: this.modelRuntime,
+      provider: agent.model?.provider,
+      sessionId: providerSession?.sessionId,
+    });
+    return {
+      rows: providerPromptRows(
+        durablePromptSections({
+          sections: system?.sections ?? {},
+          extensions: agent.extensions,
+          appends: this.resources.appends,
+          ...(launched?.agent ? { agentName: launched.agent.name } : {}),
+        }),
+        provider,
+      ),
+      ...(provider.replacesPrompt ? { reportedChars: provider.chars } : {}),
+    };
+  }
+
+  /**
+   * The sections the model has now: the replay of the active context's `pi.system` entries, or,
+   * for a provider an extension streams itself, the sections that extension reports it sends.
+   */
   private async promptSections(
     entries: readonly EntryRecord[],
     agent: Awaited<ReturnType<Conversation["agent"]>>,
   ): Promise<PromptSection[]> {
-    const system = getCurrentSystemMessage(entries.flatMap((entry) => entry.model ?? []));
-    const launched = await this.harness.snapshot(
-      OppiAgentDoc,
-      this.conversation.id,
-      BACKGROUND_CONTEXT,
-    );
-    return [
-      ...durablePromptSections({
-        sections: system?.sections ?? {},
-        extensions: agent.extensions,
-        appends: this.resources.appends,
-        ...(launched?.agent ? { agentName: launched.agent.name } : {}),
-      }),
-      ...providerOverlay(this.modelRuntime, agent.model?.provider),
-    ];
+    return (await this.promptRows(entries, agent)).rows;
   }
   /** Every entry of this conversation, oldest first, including entries before the active head. */
   private async historyEntries(): Promise<EntryRecord[]> {

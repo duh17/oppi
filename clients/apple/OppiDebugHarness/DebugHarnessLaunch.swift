@@ -115,6 +115,8 @@ enum DebugHarnessLaunch {
         // The shell with its pane tree saved and restored across launches.
         case "pane-restore": return PaneRestorePreviewController()
         case "session-timeline": return SessionTimelinePreviewController(root: root)
+        // The Context panel where a provider's extension rewrote the prompt it sends.
+        case "context-inspector": return ContextInspectorPreviewController(root: root)
         // One tool call whose long arguments stream in, for its full-screen reader.
         case "tool-args-stream": return ToolArgsStreamPreviewController(root: root)
         case "markdown-tables": return MarkdownTablesPreviewController(root: root)

@@ -282,16 +282,23 @@ struct ContextInspectorTests {
              {"key": "notebook", "chars": 10753, "source": {"kind": "plugin", "name": "notebook"}},
              {"key": "later", "chars": 3, "source": {"kind": "future", "name": "x"}},
              {"key": "before_agent_start", "chars": -40, "source": {"kind": "extensions", "name": ""}},
+             {"key": "agents", "chars": 900, "group": "agents", "source": {"kind": "provider", "name": "AGENTS"}},
+             {"key": "elsewhere", "chars": 90, "group": "future", "source": {"kind": "provider", "name": "x"}},
              {"key": "provider-overlay", "source": {"kind": "provider", "name": "anthropic"}}
            ]}}
         """
         let value = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
         let sections = try #require(SessionStatsParser.parse(value)?.contextComposition).promptSections
 
-        #expect(sections.map(\.key) == ["oppi_append/workspace", "notebook", "before_agent_start", "provider-overlay"])
+        #expect(sections.map(\.key) == [
+            "oppi_append/workspace", "notebook", "before_agent_start", "agents", "elsewhere",
+            "provider-overlay",
+        ])
         #expect(sections[1] == ContextPromptSectionSnapshot(key: "notebook", chars: 10_753, sourceKind: .plugin, sourceName: "notebook"))
         #expect(sections[2].chars == -40)
-        #expect(sections[3].chars == nil, "an overlay has no size")
+        #expect(sections[3].group == .agents, "a reported row keeps the group it was filed under")
+        #expect(sections[4].group == nil, "a group this build does not know is no group")
+        #expect(sections[5].chars == nil, "an overlay has no size")
     }
 
     @Test func statsParserLeavesToolsEmptyForOlderRuntimes() throws {
@@ -386,9 +393,12 @@ struct ContextInspectorTests {
         _ key: String,
         _ kind: ContextPromptSectionSnapshot.SourceKind,
         _ name: String = "",
-        chars: Int? = 10
+        chars: Int? = 10,
+        group: ContextPromptSectionSnapshot.Group? = nil
     ) -> ContextPromptSectionSnapshot {
-        ContextPromptSectionSnapshot(key: key, chars: chars, sourceKind: kind, sourceName: name)
+        ContextPromptSectionSnapshot(
+            key: key, chars: chars, group: group, sourceKind: kind, sourceName: name
+        )
     }
 
     /// What names no source the session lists stays with its kind: a plugin whose extension
@@ -411,9 +421,10 @@ struct ContextInspectorTests {
         #expect(placement.toolGroups.isEmpty)
     }
 
-    /// The whole prompt is every section the model gets, in order; an overlay has no text. A
-    /// classic session whose extensions edited the prompt reports the edited prompt whole as
-    /// that edit's text, so the whole prompt is that one text.
+    /// The whole prompt is every section the model gets, in order; a provider row with no size
+    /// has no text. A provider that reports the prompt it sends reports all of it, so its rows
+    /// are the only ones; a classic session whose extensions edited the prompt reports the edited
+    /// prompt whole as that edit's text.
     @Test func theWholePromptIsWhatTheModelGets() {
         let sections = [
             promptRow("preamble", .pi, chars: 1_000),
@@ -429,6 +440,64 @@ struct ContextInspectorTests {
             extensions: []
         )
         #expect(edited.wholePrompt == ["before_agent_start"])
+
+        let reported = ContextPromptPlacement(
+            [
+                promptRow("preamble", .pi, chars: 1_000),
+                promptRow("omp-base", .provider, "OMP base", chars: 18_240),
+                promptRow("runtime", .provider, "Anthropic (Trenchcoat)", chars: 486),
+            ],
+            toolGroups: [],
+            extensions: []
+        )
+        #expect(reported.wholePrompt == ["omp-base", "runtime"], "the prompt the provider sent, not Pi's")
+    }
+
+    /// A reported row joins the group it was filed under: the AGENTS files group lists it, and the
+    /// base prompt only keeps the rows the report calls base. The whole prompt still reads every
+    /// reported row in wire order, whichever group it is listed in.
+    @Test func aReportedRowJoinsTheGroupItNames() {
+        let sections = [
+            promptRow("omp-base", .provider, "OMP base", chars: 18_240),
+            promptRow("agents", .provider, "AGENTS", chars: 8_913, group: .agents),
+            promptRow("skills", .provider, "Skills", chars: 11_986, group: .skills),
+            promptRow("platform", .provider, "Platform", chars: 7_420, group: .oppi),
+            promptRow("runtime", .provider, "Runtime facts", chars: 486),
+        ]
+        let placement = ContextPromptPlacement(sections, toolGroups: [], extensions: [])
+        #expect(placement.basePrompt.map(\.key) == ["omp-base", "runtime"])
+        #expect(placement.agentsFiles.map(\.key) == ["agents"])
+        #expect(placement.skills.map(\.key) == ["skills"])
+        #expect(placement.oppiAdditions.map(\.key) == ["platform"])
+        #expect(placement.wholePrompt == ["omp-base", "agents", "skills", "platform", "runtime"])
+    }
+
+    /// A provider an extension streams itself has no switch; when it reports the sections it
+    /// sends, each is a row like any other and names its own source.
+    @Test func aReportedProviderSectionIsARowWithItsSourceAndNoSwitch() {
+        typealias Control = ContextInspectorViewController.PromptControl
+        let reported = ContextPromptSectionSnapshot(
+            key: "agents", chars: 8_913, sourceKind: .provider, sourceName: "AGENTS"
+        )
+        #expect(ContextInspectorViewController.promptControl(for: reported, agentId: nil, hasWorkspace: true) == nil)
+        #expect(ContextInspectorViewController.promptTitle(reported) == "agents")
+        #expect(ContextInspectorViewController.promptKindLabel(.provider) == "Provider")
+        #expect(ContextInspectorViewController.promptDetail(reported) == "AGENTS")
+        #expect(ContextInspectorViewController.promptSizeText(8_913, signed: false) == "2.2k")
+        #expect(ContextInspectorViewController.promptSizeText(9, signed: false) == "3")
+    }
+
+    /// A prompt rewritten and not reported is one line that says so, naming the extension where
+    /// it declared itself and the provider where Oppi never heard of one.
+    @Test func anUnreportedProviderPromptSaysWhoRewroteIt() {
+        func overlay(_ name: String) -> ContextPromptSectionSnapshot {
+            ContextPromptSectionSnapshot(key: "provider-overlay", chars: nil, sourceKind: .provider, sourceName: name)
+        }
+        #expect(
+            ContextInspectorViewController.promptOverlayText(overlay("Anthropic (Trenchcoat)"))
+                == "Rewritten by Anthropic (Trenchcoat), not reported"
+        )
+        #expect(ContextInspectorViewController.promptOverlayText(overlay("anthropic")) == "Rewritten by anthropic, not reported")
     }
 
     // MARK: - Display
@@ -952,6 +1021,47 @@ struct ContextInspectorReloadTests {
             return
         }
         #expect(text == keys.map { "Text of \($0)" }.joined(separator: "\n\n"))
+    }
+
+    /// A provider an extension streams itself lists the sections that extension reports, in wire
+    /// order, each with its own source and size; Whole prompt reads those, so the panel shows the
+    /// prompt the model got rather than the one Pi built before the rewrite.
+    @Test func aProviderThatReportsItsPromptListsTheSectionsItSent() async throws {
+        let recorder = Recorder()
+        recorder.stats = Self.promptStats([
+            .init(key: "instructions", chars: 2_464, sourceKind: .pi, sourceName: ""),
+            .init(key: "omp-base", chars: 18_240, group: .base, sourceKind: .provider, sourceName: "OMP base"),
+            .init(key: "agents", chars: 8_913, group: .agents, sourceKind: .provider, sourceName: "AGENTS"),
+            .init(key: "runtime", chars: 486, group: .base, sourceKind: .provider, sourceName: "Anthropic (Trenchcoat)"),
+        ])
+        let mounted = mount(row: LiveRow(), recorder: recorder, root: makeTestAppRoot())
+        defer { hideTestWindow(mounted.window) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.statsLoads == 1 })
+        let rows = try #require(mounted.rows)
+        try mounted.open(.basePrompt)
+
+        // The base group is the base prompt; the row the report files under AGENTS files is
+        // listed there, beside the file it was built from, not in the base prompt.
+        #expect(rows.snapshot(for: .basePrompt).snapshot(of: .header(.basePrompt)).items == [
+            .promptSection("instructions"), .promptSection("omp-base"), .promptSection("runtime"),
+        ], "the base group stays in wire order, under Base prompt")
+        let agentsFiles = rows.snapshot(for: .agentsFiles)
+        #expect(agentsFiles.snapshot(of: .header(.agentsFiles)).items == [
+            .promptSection("agents"), .agentsFile("/w/AGENTS.md"),
+        ], "the AGENTS group holds the row the report filed there")
+        try mounted.open(.agentsFiles)
+        let agents = try mounted.texts(of: .promptSection("agents"))
+        #expect(agents.contains("agents"), "\(agents)")
+        #expect(agents.contains(ContextInspectorViewController.promptSizeText(8_913, signed: false)))
+        // The row names the source the extension reported, after its kind.
+        let list = try #require(mounted.list)
+        let path = try #require(mounted.rows?.indexPath(for: .promptSection("agents")))
+        let cell = try #require(list.cellForItem(at: path) as? UICollectionViewListCell)
+        let content = try #require(cell.contentConfiguration as? UIListContentConfiguration)
+        #expect(content.secondaryAttributedText?.string == "Provider  AGENTS")
+        // Every reported row opens its own text.
+        try mounted.tap(.promptSection("agents"))
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { recorder.promptKeys == ["agents"] })
     }
 
     /// The whole prompt's row carries the whole size, in tokens as the window card counts, and

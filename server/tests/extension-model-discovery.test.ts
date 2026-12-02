@@ -20,6 +20,7 @@ import {
 import type { Provider } from "@earendil-works/pi-ai";
 
 import { fetchProviderQuotas, quotaAdaptersForProviders } from "../src/provider-quota.js";
+import { providerPromptSections } from "../src/prompt-sections.js";
 import {
   applyPendingProviderRegistrations,
   ExtensionProviderCatalog,
@@ -487,6 +488,62 @@ describe("ExtensionProviderCatalog", () => {
       ]),
     );
     expect(catalog.getQuotaAdapters(runtime)).toEqual([]);
+  });
+
+  it("declares a provider's prompt report for the durable sessions that reach it through this catalog", async () => {
+    const sent = "Sent by the extension.";
+    const { catalog, runtime } = await setupCatalog(`
+export default function (pi) {
+  pi.registerProvider("promptext", {
+    name: "Prompt Example",
+    api: "openai-completions",
+    baseUrl: "https://api.test.local/v1",
+    apiKey: "test-key",
+    models: [{
+      id: "model", name: "model", reasoning: false, input: ["text"],
+      cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+      contextWindow: 100000, maxTokens: 8000,
+    }],
+    streamSimple() { throw new Error("this test sends no request"); },
+  });
+  pi.events.emit("oppi:provider-prompt:v1", {
+    providerId: "promptext",
+    name: "Prompt Example",
+    sections: () => [{ key: "base", source: "Base prompt", text: ${JSON.stringify(sent)} }],
+  });
+}
+`);
+    await catalog.sync();
+    // What a durable session on this provider reads in the Context panel.
+    expect(
+      providerPromptSections({ models: runtime, provider: "promptext", sessionId: "c1" }),
+    ).toEqual({
+      sections: [
+        {
+          key: "base",
+          chars: sent.length,
+          group: "base",
+          source: { kind: "provider", name: "Base prompt" },
+          text: sent,
+        },
+      ],
+      replacesPrompt: true,
+      chars: sent.length,
+    });
+  });
+
+  it("ignores a prompt report for a provider the extension did not register", async () => {
+    const { catalog } = await setupCatalog(`
+export default function (pi) {
+  pi.events.emit("oppi:provider-prompt:v1", {
+    providerId: "notmine", sections: () => [{ key: "base", text: "never shown" }],
+  });
+}
+`);
+    const result = await catalog.sync();
+    expect(result.diagnostics.map((d) => d.message)).toEqual(
+      expect.arrayContaining(["Invalid or unregistered provider prompt reporter"]),
+    );
   });
 
   it("rejects a claim emitted by another resource or a failing factory", async () => {

@@ -69,12 +69,22 @@ struct ContextPromptSectionSnapshot: Equatable, Sendable {
         case pi, oppi, plugin, mcp, skills, agents, agent, workspace, extensions, provider
     }
 
+    /// The panel group a provider's reported row belongs to: the panel lists it with the sections
+    /// that add that part of the prompt. Nil on every other row, and on a provider row that says
+    /// the prompt was rewritten and not reported.
+    enum Group: String, Sendable {
+        case base, oppi, agents, skills, extensions
+    }
+
     let key: String
     /// Characters of its text. For `extensions`, what extensions' edits added (negative when
-    /// they cut). Nil for a `provider` overlay, which Oppi cannot measure.
+    /// they cut). Nil for a `provider` row that says the provider's extension rewrote the prompt
+    /// without reporting what it sent: there is no text to size or read.
     let chars: Int?
+    var group: Group? = nil
     let sourceKind: SourceKind
-    /// The plugin's extension, the Agent, Oppi's text, the provider; empty when the kind says it all.
+    /// The plugin's extension, the Agent, Oppi's text, the provider, a reported section's own
+    /// source; empty when the kind says it all.
     let sourceName: String
 }
 

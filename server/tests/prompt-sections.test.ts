@@ -1,13 +1,22 @@
 import { describe, expect, it } from "vitest";
 
+import { createEventBus } from "@earendil-works/pi-coding-agent";
+
 import { DURABLE_MCP_EXTENSION_PREFIX } from "../src/durable-mcp.js";
 import {
   classicAppendParts,
   classicPromptSections,
+  declareProviderPromptReporter,
+  dropProviderPromptSource,
   durablePromptSections,
+  EXTENSION_PROVIDER_PROMPT_CHANNEL,
+  parseProviderPromptReporter,
   promptSectionSnapshots,
   promptSectionText,
-  providerOverlay,
+  providerPromptRows,
+  providerPromptSections,
+  providerPromptSource,
+  trackProviderPromptReporters,
 } from "../src/prompt-sections.js";
 
 describe("durable prompt sections", () => {
@@ -157,17 +166,238 @@ describe("classic prompt sections", () => {
   });
 });
 
-describe("provider overlay", () => {
-  it("marks a provider an extension streams itself as not recorded, with no size or text", () => {
-    const models = {
-      getRegisteredProviderConfig: (provider: string) =>
-        provider === "anthropic" ? { streamSimple: () => undefined as never } : undefined,
-    };
-    const rows = providerOverlay(models as never, "anthropic");
-    expect(promptSectionSnapshots(rows)).toEqual([
-      { key: "provider-overlay", source: { kind: "provider", name: "anthropic" } },
+describe("a provider an extension streams itself", () => {
+  /** A runtime with `streamSimple` registered for the ids a test names, as an extension does. */
+  const models = {
+    getRegisteredProviderConfig: (provider: string) =>
+      provider.startsWith("rewritten") ? { streamSimple: () => undefined as never } : undefined,
+  } as never;
+
+  it("marks a rewritten prompt with no report as not reported, naming the extension", () => {
+    const rows = providerPromptSections({
+      models,
+      provider: "rewritten-undeclared",
+      sessionId: "s1",
+    });
+    expect(promptSectionSnapshots(rows.sections)).toEqual([
+      { key: "provider-overlay", source: { kind: "provider", name: "rewritten-undeclared" } },
     ]);
-    expect(() => promptSectionText(rows, "provider-overlay")).toThrow(/no section/);
-    expect(providerOverlay(models as never, "openai")).toEqual([]);
+    expect(rows.replacesPrompt).toBe(false);
+    // Nothing is recorded to read, so the row opens nothing.
+    expect(() => promptSectionText(rows.sections, "provider-overlay")).toThrow(/no section/);
+    // A provider no extension streams is no row at all.
+    expect(
+      providerPromptSections({ models, provider: "openai", sessionId: "s1" }).sections,
+    ).toEqual([]);
+  });
+
+  it("keeps the declaration an extension emits as it loads, naming it before its first request", () => {
+    const bus = createEventBus();
+    trackProviderPromptReporters(bus);
+    bus.emit(EXTENSION_PROVIDER_PROMPT_CHANNEL, {
+      providerId: "rewritten-early",
+      name: "Anthropic (Trenchcoat)",
+      sections: () => null,
+    });
+    expect(
+      providerPromptSections({ models, provider: "rewritten-early", sessionId: "s2" }).sections,
+    ).toEqual([
+      { key: "provider-overlay", source: { kind: "provider", name: "Anthropic (Trenchcoat)" } },
+    ]);
+  });
+
+  it("lists the sections the extension reports, in wire order, and they are the whole prompt", () => {
+    const sent = new Map<
+      string,
+      readonly { key: string; group?: string; source?: string; text: string }[]
+    >();
+    const reporter = parseProviderPromptReporter({
+      providerId: "rewritten-tiers",
+      name: "Anthropic (Trenchcoat)",
+      sections: (sessionId: string | undefined) => sent.get(sessionId ?? ""),
+    });
+    expect(reporter).toBeDefined();
+    declareProviderPromptReporter(reporter!);
+
+    sent.set("s3", [
+      { key: "base", source: "OMP base", text: "You are Claude Code." },
+      // The AGENTS files group adds this part of the prompt, so the panel lists it there.
+      { key: "agents", group: "agents", source: "AGENTS", text: "Project notes." },
+      // A section that names no source is the extension's own, and no group is the base prompt.
+      { key: "runtime", text: "Working directory: /w" },
+    ]);
+    const reported = providerPromptSections({
+      models,
+      provider: "rewritten-tiers",
+      sessionId: "s3",
+    });
+    expect(reported.replacesPrompt).toBe(true);
+    expect(promptSectionSnapshots(reported.sections)).toEqual([
+      {
+        key: "base",
+        chars: 20,
+        group: "base",
+        source: { kind: "provider", name: "OMP base" },
+      },
+      {
+        key: "agents",
+        chars: 14,
+        group: "agents",
+        source: { kind: "provider", name: "AGENTS" },
+      },
+      {
+        key: "runtime",
+        chars: 21,
+        group: "base",
+        source: { kind: "provider", name: "Anthropic (Trenchcoat)" },
+      },
+    ]);
+    // Its rows are the prompt, so their characters are what the window card's split counts.
+    expect(reported.chars).toBe(20 + 14 + 21);
+    expect(
+      providerPromptSections({ models, provider: "rewritten-tiers", sessionId: "s4" }).chars,
+    ).toBeUndefined();
+    expect(promptSectionText(reported.sections, "agents").text).toBe("Project notes.");
+    // The reported rows are the prompt the model got, so Pi's are not listed beside them.
+    const built = classicPromptSections({
+      sections: { preamble: "Pi's prompt" },
+      text: "Pi's prompt",
+      recorded: undefined,
+      preamble: { kind: "pi", name: "" },
+      appends: [],
+    });
+    expect(providerPromptRows(built, reported).map((row) => row.key)).toEqual([
+      "base",
+      "agents",
+      "runtime",
+    ]);
+    // Another session of the same provider has sent nothing yet: Pi's rows stay, one row says so.
+    const waiting = providerPromptSections({
+      models,
+      provider: "rewritten-tiers",
+      sessionId: "s4",
+    });
+    expect(providerPromptRows(built, waiting).map((row) => row.key)).toEqual([
+      "preamble",
+      "provider-overlay",
+    ]);
+  });
+
+  it("keeps one extension's declaration per session, so two sessions of it each read their own", () => {
+    // One extension, loaded in two classic sessions: same name, same provider, two loads.
+    const rows = new Map<string, string>([
+      ["session-a", "Rows for A."],
+      ["session-b", "Rows for B."],
+    ]);
+    const declareFor = (sourceId: string) =>
+      declareProviderPromptReporter(
+        {
+          providerId: "rewritten-two-sessions",
+          name: "Tiers",
+          // A load's stream code only answers for the session it streams.
+          sections: (sessionId) =>
+            sourceId === `load-${sessionId ?? ""}`
+              ? [{ key: "base", text: rows.get(sessionId ?? "") ?? "" }]
+              : undefined,
+        },
+        providerPromptSource(sourceId),
+      );
+    declareFor("load-session-a");
+    declareFor("load-session-b");
+
+    expect(
+      promptSectionText(
+        providerPromptSections({
+          models,
+          provider: "rewritten-two-sessions",
+          sessionId: "session-a",
+        }).sections,
+        "base",
+      ).text,
+    ).toBe("Rows for A.");
+    expect(
+      promptSectionText(
+        providerPromptSections({
+          models,
+          provider: "rewritten-two-sessions",
+          sessionId: "session-b",
+        }).sections,
+        "base",
+      ).text,
+    ).toBe("Rows for B.");
+    // A session neither load streams has one not-reported row, named by the provider because two
+    // declarations exist and Oppi cannot tell which one streams it.
+    expect(
+      providerPromptSections({ models, provider: "rewritten-two-sessions", sessionId: "session-c" })
+        .sections,
+    ).toEqual([
+      { key: "provider-overlay", source: { kind: "provider", name: "rewritten-two-sessions" } },
+    ]);
+  });
+
+  it("replaces a load's own declaration when it reloads, and forgets one whose load is gone", () => {
+    const source = providerPromptSource("load-reloading");
+    const declare = (key: string, text: string): void =>
+      declareProviderPromptReporter(
+        {
+          providerId: "rewritten-reload",
+          name: "Tiers",
+          // This load streams s9 only, so any other session is still waiting for its first request.
+          sections: (sessionId) => (sessionId === "s9" ? [{ key, text }] : undefined),
+        },
+        source,
+      );
+    declare("before", "The first load's rows.");
+    declare("after", "The reloaded rows.");
+    // One declaration: the reload replaced its own load's, and a session that has not sent yet is
+    // named by the extension.
+    expect(
+      providerPromptSections({
+        models,
+        provider: "rewritten-reload",
+        sessionId: "s9",
+      }).sections.map((row) => row.key),
+    ).toEqual(["after"]);
+    expect(
+      providerPromptSections({ models, provider: "rewritten-reload", sessionId: "s8" }).sections,
+    ).toEqual([{ key: "provider-overlay", source: { kind: "provider", name: "Tiers" } }]);
+
+    dropProviderPromptSource(source);
+    expect(
+      providerPromptSections({ models, provider: "rewritten-reload", sessionId: "s9" }).sections,
+    ).toEqual([
+      { key: "provider-overlay", source: { kind: "provider", name: "rewritten-reload" } },
+    ]);
+  });
+
+  it("shows the not-reported row when a report cannot be read", () => {
+    const source = providerPromptSource("load-broken");
+    declareProviderPromptReporter(
+      {
+        providerId: "rewritten-broken",
+        name: "Broken",
+        sections: () => {
+          throw new Error("no");
+        },
+      },
+      source,
+    );
+    expect(
+      providerPromptSections({ models, provider: "rewritten-broken", sessionId: "s5" }).sections,
+    ).toEqual([{ key: "provider-overlay", source: { kind: "provider", name: "Broken" } }]);
+    // A shape Oppi cannot place is no report either: a repeated key would list one section twice,
+    // and a group the panel has no home for would silently file it under the base prompt.
+    for (const rows of [
+      [{ key: "again" }, { key: "again", text: "twice" }],
+      [{ key: "again", group: "mcp", text: "no such group" }],
+    ]) {
+      declareProviderPromptReporter(
+        { providerId: "rewritten-broken", name: "Broken", sections: () => rows as never },
+        source,
+      );
+      expect(
+        providerPromptSections({ models, provider: "rewritten-broken", sessionId: "s5" }).sections,
+      ).toEqual([{ key: "provider-overlay", source: { kind: "provider", name: "Broken" } }]);
+    }
   });
 });

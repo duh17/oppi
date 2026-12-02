@@ -135,6 +135,37 @@ pi.events.emit("oppi:provider-quota:v1", {
 - Declarations load only from global Pi resources, not project extensions. Two declarations for one ID are both ignored.
 - An extension that registers a provider ID replaces that ID's built-in quota adapter, so a custom token never reaches a built-in quota URL.
 
+### Provider prompt
+
+An extension that registers a provider with its own `streamSimple` decides what prompt that provider's requests carry, so Oppi cannot list it in **Context**. Declare what you send: the panel then lists your sections with their source and size instead of Pi's, and **Whole prompt** reads them in the order you sent them.
+
+```typescript
+const sent = new Map<string, { key: string; group?: string; source?: string; text: string }[]>();
+
+pi.registerProvider("anthropic", {
+  streamSimple(model, context, options) {
+    const sections = layout(context, model);       // your request's sections, in wire order
+    sent.set(options?.sessionId ?? "", sections);
+    return stream(sections);
+  },
+});
+
+pi.events.emit("oppi:provider-prompt:v1", {
+  providerId: "anthropic",                         // a provider this extension registered
+  name: "Anthropic (Trenchcoat)",                  // what the panel calls it; defaults to the id
+  sections: (sessionId) => sent.get(sessionId ?? ""),
+});
+```
+
+- `sections` runs only when a client opens the Context panel. Keep the last request's sections in memory and return them: do no work there.
+- Its rows are `{ key, group?, source?, text }` in the order the request carries them. `key` names the row, `source` is where the text comes from, and `text` is exactly what you sent. Up to 64 rows, each key once. Return `null` or nothing until the first request.
+- `group` files the row under the panel group that adds that part of the prompt: `agents` (the AGENTS files), `skills`, `oppi` (Oppi's own texts) or `extensions`, so a section is listed once, with its source, and the groups still add up to the prompt. Anything else, absent included, is `base`, the base prompt. A group Oppi does not know makes the whole report unreadable, so it reads as not reported.
+- Reported rows are the prompt the model got, so the panel lists them instead of Pi's sections, and the window's **System prompt** figure counts them. Only the session's owner sees them, after the same pairing as any other panel content, and nothing Oppi does changes a byte of what you send.
+- Until the first request, the panel lists Pi's sections and adds one line under them: `Rewritten by <name>, not reported`. It names the extension when one load has declared for that provider, and the provider itself when several have, because Oppi cannot tell which one streams this session. An extension that overrides a provider's stream without declaring shows the same line, named by the provider.
+- Declarations are kept per extension load: one per session's runtime, and one for the server's provider catalog. A reload replaces its own load's declaration and leaves another session's alone, so two sessions of one extension each read their own report. The server keeps a provider's newest loads and forgets a session's when its runtime goes away.
+- Where a declaration is checked against what the extension registered: the catalog (which durable sessions read) ignores a declaration for a provider that extension did not register. A classic session's declaration is read only for a provider that same session's runtime streams itself, so it cannot name a provider the session does not override — but Oppi does not check there *which* extension registered it.
+- `sessionId` is the one your `streamSimple` receives as `options.sessionId`. A classic session loads the declaration with that session's extensions; a durable session reaches the provider through the server's shared catalog, where the declaration loads too.
+
 ### Pending wake
 
 Oppi stops a session that has been idle for the idle timeout. A classic extension that will wake its session later, such as one running a background job, reports its pending work to keep the session alive:

@@ -124,7 +124,11 @@ import {
   classicPromptSections,
   promptSectionSnapshots,
   promptSectionText,
-  providerOverlay,
+  dropProviderPromptSource,
+  providerPromptRows,
+  providerPromptSections,
+  trackProviderPromptReporters,
+  type ProviderPromptSource,
   type ClassicPromptSources,
   type PromptSection,
 } from "./prompt-sections.js";
@@ -1036,6 +1040,8 @@ export class SdkBackend implements AgentBackend {
   private disposed = false;
   private localCleanupFailures: string[] = [];
   private readonly pendingWake: PendingWakeTracker;
+  /** This session's extension load, whose prompt declarations end when the backend does. */
+  private readonly providerPrompts?: ProviderPromptSource;
   private readonly promptContextJournal?: { current?: PromptContextJournal };
 
   private constructor(
@@ -1056,6 +1062,7 @@ export class SdkBackend implements AgentBackend {
       lostOnRestart: () => false,
       reportsLostWork: () => false,
     },
+    providerPrompts?: ProviderPromptSource,
     promptContextJournal?: { current?: PromptContextJournal },
     private readonly promptSources: ClassicPromptSources = {
       preamble: { kind: "pi", name: "" },
@@ -1063,6 +1070,7 @@ export class SdkBackend implements AgentBackend {
     },
   ) {
     this.pendingWake = pendingWake;
+    this.providerPrompts = providerPrompts;
     this.promptContextJournal = promptContextJournal;
     this.runtime = runtime;
     this.emitEvent = emitEvent;
@@ -1177,6 +1185,9 @@ export class SdkBackend implements AgentBackend {
     // keeps reporting pending wakes to the same listener.
     const extensionEvents = createEventBus();
     const pendingWake = trackPendingWake(extensionEvents);
+    // Above the loader: a provider's stream code declares what it sends as its extension loads, and
+    // the source keeps this session's declaration apart from another session's.
+    const providerPrompts = trackProviderPromptReporters(extensionEvents);
     const uiBridge = new SdkUiBridge(
       onEvent,
       () => bridgeDisposed || backendRef.current?.disposed === true,
@@ -1811,6 +1822,7 @@ export class SdkBackend implements AgentBackend {
       () => consumeSelectedResourceReloadError?.(),
       uiBridge,
       pendingWake,
+      providerPrompts,
       promptContextJournal,
       promptSources,
     );
@@ -1909,6 +1921,7 @@ export class SdkBackend implements AgentBackend {
     const session = this.piSession;
     const entries = session.sessionManager.getEntries();
     const recorded = this.recordedPrompt();
+    const prompt = this.promptRows(recorded);
     return {
       ...session.getSessionStats(),
       cacheWaste: computeCacheWaste(entries, this.cacheMissModelPriceSource),
@@ -1917,7 +1930,15 @@ export class SdkBackend implements AgentBackend {
         // What the model last got: Pi's build leaves out what extensions add per run (the MCP
         // server list). Before the first request, the prompt Pi builds.
         ...collectSessionContextComposition(session, recorded ?? session.systemPrompt),
-        promptSections: promptSectionSnapshots(this.promptSections(recorded)),
+        // A provider that reports what it sends tells the window's split the prompt it got, which
+        // is not the one Pi measured above.
+        ...(prompt.reportedChars === undefined
+          ? {}
+          : {
+              piSystemPromptChars: prompt.reportedChars,
+              piSystemPromptTokens: estimateTokensFromChars(prompt.reportedChars),
+            }),
+        promptSections: promptSectionSnapshots(prompt.rows),
       },
       loadedResources: collectLoadedSessionResources(session),
     };
@@ -1934,20 +1955,38 @@ export class SdkBackend implements AgentBackend {
     return recorded ? getSystemMessageText(recorded) : undefined;
   }
 
-  /** Pi's sections as it builds them now, and the prompt the transcript last recorded. */
-  private promptSections(recorded = this.recordedPrompt()): PromptSection[] {
+  /** The panel's prompt rows, with the size of the prompt a provider reported sending. */
+  private promptRows(recorded = this.recordedPrompt()): {
+    rows: PromptSection[];
+    reportedChars?: number;
+  } {
     const session = this.piSession;
     const sections = piSystemPromptSections(baseSystemPromptOptions(session));
-    return [
-      ...classicPromptSections({
-        sections,
-        text: getSystemMessageText({ role: "system", content: "", sections, timestamp: 0 }),
-        recorded,
-        preamble: this.promptSources.preamble,
-        appends: this.promptSources.appends,
-      }),
-      ...providerOverlay(session.modelRuntime, session.model?.provider),
-    ];
+    const built = classicPromptSections({
+      sections,
+      text: getSystemMessageText({ role: "system", content: "", sections, timestamp: 0 }),
+      recorded,
+      preamble: this.promptSources.preamble,
+      appends: this.promptSources.appends,
+    });
+    const provider = providerPromptSections({
+      models: session.modelRuntime,
+      provider: session.model?.provider,
+      sessionId: session.sessionId,
+    });
+    return {
+      rows: providerPromptRows(built, provider),
+      ...(provider.replacesPrompt ? { reportedChars: provider.chars } : {}),
+    };
+  }
+
+  /**
+   * Pi's sections as it builds them now, and the prompt the transcript last recorded. A provider
+   * an extension streams itself sends its own prompt: the sections it reports replace Pi's, which
+   * are not what the model got.
+   */
+  private promptSections(recorded = this.recordedPrompt()): PromptSection[] {
+    return this.promptRows(recorded).rows;
   }
 
   exportToHtml(outputPath: string): Promise<string> {
@@ -2564,6 +2603,15 @@ export class SdkBackend implements AgentBackend {
         sessionId: this.oppiSessionId,
         error: errorMessage,
       });
+    }
+
+    try {
+      // The runtime is gone, so its report can never arrive: another session of the same provider
+      // must not read this one's declaration as "not reported".
+      if (this.providerPrompts) dropProviderPromptSource(this.providerPrompts);
+    } catch (error: unknown) {
+      const errorMessage = safeErrorMessage(error);
+      this.recordLocalCleanupFailure(`Provider prompt cleanup failed: ${errorMessage}`);
     }
 
     try {

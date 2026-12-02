@@ -5,7 +5,9 @@ import UIKit
 /// prompt is built: the Base prompt (what Pi, the person, their Agent, or the provider
 /// wrote), Oppi's additions, then each source (AGENTS files, Skills, tools, MCP servers,
 /// extensions) with the prompt sections it adds, and the session's usage and cost. Every
-/// size is in tokens, the window's unit.
+/// size is in tokens, the window's unit. A provider an extension streams itself reports the
+/// sections it sends: each takes the place of the group it belongs to, so a part of the prompt is
+/// listed once, under the source that adds it.
 ///
 /// The session row drives the window totals live; the breakdown comes from
 /// `get_session_stats`, loaded when the panel opens and after each reload. The bar's
@@ -77,7 +79,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         case status(Section)
         /// The one line the last reload left, above the window card.
         case reloadStatus
-        /// One prompt section, by key; a provider overlay is a row too.
+        /// One prompt section, by key; a provider's reported sections are rows too.
         case promptSection(String)
         /// The whole prompt in one text: every section's, in prompt order.
         case wholePrompt
@@ -994,7 +996,8 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         switch dataSource.itemIdentifier(for: indexPath) {
         case .header, .toolGroup, .extensionResource, .wholePrompt: true
         case .promptSection(let key):
-            model.promptSections.first { $0.key == key }.map { $0.sourceKind != .provider } ?? false
+            // A row opens what the server recorded for it; one with no size has no text to read.
+            model.promptSections.first { $0.key == key }?.chars != nil
         case .skill: model.isHostSession
         case .agentsFile(let path): opensOnHost(path)
         default: false
@@ -1095,16 +1098,17 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     // MARK: - Prompt
 
     /// One prompt section: its key, where it comes from, its size, and a link to the
-    /// screen that controls it. A provider overlay has no size Oppi can know.
+    /// screen that controls it. A provider row with no size is one line: the extension that
+    /// streams the provider rewrote the prompt and did not report what it sent.
     private func promptSectionRow(_ cell: UICollectionViewListCell, section: ContextPromptSectionSnapshot) {
         cell.accessibilityIdentifier = "chat.context.prompt.\(section.key)"
-        guard let chars = section.chars, section.sourceKind != .provider else {
+        guard let chars = section.chars else {
             statusRow(cell, text: Self.promptOverlayText(section), isWarning: false)
             return
         }
         // A readable name over a tag: the source's colour (the window card's colour for the
         // same part), its kind, and what names it in the prompt.
-        let tint = promptColor(section.sourceKind)
+        let tint = promptColor(section)
         var content = UIListContentConfiguration.subtitleCell()
         content.image = UIImage(systemName: "circle.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold))
         content.imageProperties.tintColor = tint
@@ -1182,7 +1186,23 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         return tag
     }
 
-    /// The same colour the window card gives the part of the prompt a source fills.
+    /// The same colour the window card gives the part of the prompt a source fills; a row a
+    /// provider reported takes the colour of the group it was filed under.
+    private func promptColor(_ section: ContextPromptSectionSnapshot) -> UIColor {
+        switch section.group {
+        case .agents?:
+            return palette.ui.cyan
+        case .skills?:
+            return palette.ui.yellow
+        case .oppi?:
+            return palette.ui.blue
+        case .extensions?:
+            return palette.ui.comment
+        case .base?, nil:
+            return promptColor(section.sourceKind)
+        }
+    }
+
     private func promptColor(_ kind: ContextPromptSectionSnapshot.SourceKind) -> UIColor {
         let palette = palette
         return switch kind {
@@ -1243,7 +1263,7 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
     /// Where a section is controlled. A session with a saved Agent got what the Agent
     /// chose, so its page holds those switches; the workspace's instructions and Oppi's
     /// own texts are the same for every session. An extension's edit and a provider's
-    /// overlay have no screen.
+    /// rows have no screen.
     nonisolated static func promptControl(
         for section: ContextPromptSectionSnapshot,
         agentId: String?,
@@ -1296,23 +1316,27 @@ final class ContextInspectorViewController: UIViewController, UICollectionViewDe
         }
     }
 
-    /// What else names the section, after its kind: the plugin or Agent that adds it, else
-    /// its key in the prompt. Nil when that only repeats the row's name or kind.
+    /// What else names the section, after its kind: the plugin or Agent that adds it, the source
+    /// a provider reported for it, else its key in the prompt. Nil when that only repeats the
+    /// row's name or kind. A provider row always shows the source it reported: it is what the
+    /// extension called that part of the prompt, and a key that spells it differently is still
+    /// worth both.
     nonisolated static func promptDetail(_ section: ContextPromptSectionSnapshot) -> String? {
         let title = promptTitle(section)
+        let kind = promptKindLabel(section.sourceKind)
         let named: String? = switch section.sourceKind {
-        case .plugin, .agent, .pi: section.sourceName.isEmpty ? nil : section.sourceName
+        case .plugin, .agent, .pi, .provider: section.sourceName.isEmpty ? nil : section.sourceName
         default: nil
         }
         let detail = named ?? section.key
-        let repeats = [title, promptKindLabel(section.sourceKind)].contains {
-            $0.caseInsensitiveCompare(detail) == .orderedSame
-        }
-        return repeats ? nil : detail
+        let others = section.sourceKind == .provider ? [kind] : [title, kind]
+        return others.contains { $0.caseInsensitiveCompare(detail) == .orderedSame } ? nil : detail
     }
 
+    /// What a session's prompt says when the extension that streams its provider rewrote it and
+    /// reported no sections: named by the extension where it declared one, else by the provider.
     nonisolated static func promptOverlayText(_ section: ContextPromptSectionSnapshot) -> String {
-        String(localized: "Not recorded: \(section.sourceName) overlay")
+        String(localized: "Rewritten by \(section.sourceName), not reported")
     }
 
     /// A prompt text's size in tokens, from its characters as the server estimates the window

@@ -52,6 +52,11 @@ import { SdkBackend } from "../src/sdk-backend.js";
 import { resolveSandboxGuestCwd } from "../src/workspace-folder.js";
 import type { GondolinVm } from "../src/gondolin-ops.js";
 import { DurableBackend, DurableNotSupportedError } from "../src/durable-backend.js";
+import {
+  declareProviderPromptReporter,
+  dropProviderPromptSource,
+  providerPromptSource,
+} from "../src/prompt-sections.js";
 import { Storage } from "../src/storage.js";
 import { SessionManager } from "../src/sessions.js";
 import { SessionRuntimes } from "../src/runtime-router.js";
@@ -1495,7 +1500,9 @@ describe("server durable managed runtime", () => {
     managers.push(restarted);
     await restarted.resumeDurableSessions();
     expect(await failureCards(restarted)).toHaveLength(1);
-    const restartedOutline = await restarted.durableAccess.getServerDurableTraceOutline(f.session.id);
+    const restartedOutline = await restarted.durableAccess.getServerDurableTraceOutline(
+      f.session.id,
+    );
     expect(
       restartedOutline!.outline.entries.filter(
         (entry) => entry.kind === "custom" && entry.summary === "Run failed",
@@ -2717,7 +2724,9 @@ describe("server durable managed runtime", () => {
       // A stopped session is not in the resume queue, so startup does not open
       // its store. The leftover job is fenced on the next open.
       if (stopped)
-        expect(await restarted.durableAccess.getServerDurableTracePage(f.session.id, {})).not.toBeNull();
+        expect(
+          await restarted.durableAccess.getServerDurableTracePage(f.session.id, {}),
+        ).not.toBeNull();
       root = (await harness.conversation(id, context))!;
       await harness.waitForTask(job.taskId, context);
       await root.waitForIdle(context);
@@ -3705,6 +3714,99 @@ describe("server durable managed runtime", () => {
     expect(prompts[1]).toContain("Use spaces.");
     expect(prompts[1]).not.toContain("Use tabs.");
     projection.unsubscribe();
+  });
+
+  it("shows each durable session the rows its own provider reports, not another session's", async () => {
+    const f = await fixture([fauxAssistantMessage("A"), fauxAssistantMessage("B")]);
+    // A provider an extension streams itself, as the tiering extension does for Anthropic: the
+    // durable sessions reach it through the server's shared runtime, so the registration and the
+    // report are the same shape they have in a live server.
+    const stream = f.faux.provider.streamSimple;
+    f.models.registerProvider("tiers", {
+      name: "Tiers",
+      api: f.faux.api as never,
+      baseUrl: "https://tiers.example.invalid",
+      apiKey: "test-only-tiers-credential",
+      models: [
+        {
+          id: "tier-model",
+          name: "Tier Model",
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 200_000,
+          maxTokens: 8_000,
+        },
+      ],
+      streamSimple: (model, transcript, options) => stream(model, transcript, options),
+    });
+    const source = providerPromptSource("durable-two-sessions");
+    declareProviderPromptReporter(
+      {
+        providerId: "tiers",
+        name: "Tiers",
+        // One report per provider identity, which is what the stream code sees as `sessionId`.
+        sections: (sessionId) =>
+          sessionId === undefined
+            ? undefined
+            : [{ key: "base", source: "Base prompt", text: `Prompt of ${sessionId}.` }],
+      },
+      source,
+    );
+    f.session.model = "tiers/tier-model";
+    f.storage.saveSession(f.session);
+    const second = createDurableSession(f.storage, "Durable proof two");
+    second.model = "tiers/tier-model";
+    second.workspaceId = f.workspace.id;
+    f.storage.saveSession(second);
+    try {
+      const rows = async (sessionId: string) => {
+        const stats = (await f.manager.runCommand(sessionId, {
+          type: "get_session_stats",
+        })) as {
+          contextComposition: {
+            piSystemPromptChars: number;
+            promptSections: Array<{ key: string; chars?: number; group?: string; source: object }>;
+          };
+        };
+        const text = (
+          (await f.manager.runCommand(sessionId, { type: "get_prompt_section", key: "base" })) as {
+            text: string;
+          }
+        ).text;
+        return { ...stats.contextComposition, text };
+      };
+
+      for (const session of [f.session, second]) {
+        await f.manager.startSession(session.id, f.workspace);
+        const projection = observe(f.manager, session.id);
+        const end = projection.next((message) => message.type === "agent_end");
+        await f.manager.sendPrompt(session.id, "Hello");
+        await end;
+        projection.unsubscribe();
+      }
+
+      const first = await rows(f.session.id);
+      const other = await rows(second.id);
+      for (const report of [first, other]) {
+        expect(report.promptSections).toEqual([
+          {
+            key: "base",
+            chars: report.text.length,
+            group: "base",
+            source: { kind: "provider", name: "Base prompt" },
+          },
+        ]);
+        // The window's split counts the prompt the model got, which here is only the report.
+        expect(report.piSystemPromptChars).toBe(report.text.length);
+      }
+      expect(first.text).toMatch(/^Prompt of \S+\.$/);
+      expect(other.text).toMatch(/^Prompt of \S+\.$/);
+      // Two sessions of one provider: each reads the report its own request produced.
+      expect(first.text).not.toBe(other.text);
+    } finally {
+      dropProviderPromptSource(source);
+    }
   });
 
   it("lists the prompt the model got section by section, with each one's source and text", async () => {
@@ -4936,7 +5038,10 @@ describe("server durable managed runtime", () => {
       "second question",
       "third question",
     ]);
-    const sourceTrace = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!;
+    const sourceTrace = (await f.manager.durableAccess.getServerDurableTrace(
+      f.session.id,
+      "full",
+    ))!;
     expect(sourceTrace.filter((event) => event.type === "user").map((event) => event.id)).toEqual(
       forkPoints.map((point) => point.entryId),
     );
@@ -4993,9 +5098,9 @@ describe("server durable managed runtime", () => {
       "assistant:FORK_ANSWER",
     ]);
     // The source neither saw the fork's turn nor lost its own history, and still runs.
-    expect(JSON.stringify(await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))).toBe(
-      sourceBefore,
-    );
+    expect(
+      JSON.stringify(await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full")),
+    ).toBe(sourceBefore);
     await ask(f.manager, f.session.id, "source follow-up");
     expect(JSON.stringify(await forkTrace(f.manager))).not.toContain("source follow-up");
 
@@ -5218,15 +5323,19 @@ describe("server durable managed runtime", () => {
     const { messages: points } = (await f.manager.runCommand(f.session.id, {
       type: "get_fork_messages",
     })) as { messages: Array<{ entryId: string; text: string }> };
-    const userRows = (await f.manager.durableAccess.getServerDurableTrace(f.session.id, "full"))!.filter(
-      (event) => event.type === "user",
-    );
+    const userRows = (await f.manager.durableAccess.getServerDurableTrace(
+      f.session.id,
+      "full",
+    ))!.filter((event) => event.type === "user");
     expect(points.map((point) => point.entryId)).toEqual(userRows.map((event) => event.id));
     expect(points.map((point) => point.text)).toEqual(["typed", "[Image]"]);
     expect(JSON.stringify(points)).not.toContain(bytes);
 
     // Each listed point forks: the image-only message branches before itself.
-    const forkId = await f.manager.durableAccess.forkServerDurableConversation(f.session.id, points[1]!.entryId);
+    const forkId = await f.manager.durableAccess.forkServerDurableConversation(
+      f.session.id,
+      points[1]!.entryId,
+    );
     expect(forkId).toBeDefined();
     const fork = (await harness.conversation(forkId!, context))!;
     expect((await fork.entries({}, 10, undefined, context)).items.map((e) => e.id)).toEqual([
@@ -6749,9 +6858,13 @@ describe("server durable managed runtime", () => {
       expect(full?.filter((event) => event.type === "user").map((event) => event.text)).toEqual([
         "bound prompt",
       ]);
-      const page = await f.manager.durableAccess.getServerDurableTracePage(f.session.id, { targetEvents: 50 });
+      const page = await f.manager.durableAccess.getServerDurableTracePage(f.session.id, {
+        targetEvents: 50,
+      });
       expect(page?.trace.some((event) => event.type === "user")).toBe(true);
-      await expect(f.manager.durableAccess.getServerDurableTraceOutline(f.session.id)).resolves.not.toBeNull();
+      await expect(
+        f.manager.durableAccess.getServerDurableTraceOutline(f.session.id),
+      ).resolves.not.toBeNull();
 
       const sdkCreate = vi.spyOn(SdkBackend, "create");
       await f.manager.startSession(f.session.id, f.workspace);

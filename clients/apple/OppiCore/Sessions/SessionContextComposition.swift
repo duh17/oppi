@@ -139,7 +139,9 @@ struct ContextToolGroup: Identifiable, Equatable, Sendable {
 /// Each part keeps prompt order; a key the server repeats is placed once.
 struct ContextPromptPlacement: Equatable, Sendable {
     /// The base prompt: what Pi, the person, their Agent, or the provider wrote. Pi's own
-    /// sections, the Agent's prompt, the workspace instructions, and a provider overlay.
+    /// sections, the Agent's prompt, the workspace instructions, a provider's base group, and the
+    /// row that says it rewrote the prompt without reporting. Its other reported rows go to their
+    /// own group, as `group` says.
     var basePrompt: [ContextPromptSectionSnapshot] = []
     /// Oppi's own texts.
     var oppiAdditions: [ContextPromptSectionSnapshot] = []
@@ -155,8 +157,9 @@ struct ContextPromptPlacement: Equatable, Sendable {
     /// extension the session does not list.
     var extensions: [ContextPromptSectionSnapshot] = []
     /// The sections whose texts, joined as Pi joins a prompt's sections, are the whole prompt the
-    /// model gets. A classic session's `extensions` section already holds that whole prompt with
-    /// the extensions' edits, so then it is the only one; a provider overlay has no text.
+    /// model gets. A provider that reports the prompt it sends reports all of it, so its rows are
+    /// the only ones then; a classic session's `extensions` section already holds that whole
+    /// prompt with the extensions' edits. A provider row with no size has no text to read.
     var wholePrompt: [String] = []
 
     init() {}
@@ -170,6 +173,19 @@ struct ContextPromptPlacement: Equatable, Sendable {
         let sections = sections.filter { seen.insert($0.key).inserted }
         for section in sections {
             let named = !section.sourceName.isEmpty
+            // A provider's reported row goes where the panel lists that part of the prompt, so the
+            // AGENTS files, Skills, Oppi additions and Extensions groups hold what was sent rather
+            // than Pi's sections beside it.
+            if let group = section.group {
+                switch group {
+                case .agents: agentsFiles.append(section)
+                case .skills: skills.append(section)
+                case .oppi: oppiAdditions.append(section)
+                case .extensions: extensions.append(section)
+                case .base: basePrompt.append(section)
+                }
+                continue
+            }
             switch section.sourceKind {
             case .oppi: oppiAdditions.append(section)
             case .agents: agentsFiles.append(section)
@@ -191,7 +207,10 @@ struct ContextPromptPlacement: Equatable, Sendable {
             case .agent, .workspace, .provider: basePrompt.append(section)
             }
         }
-        wholePrompt = if let edited = sections.last(where: { $0.sourceKind == .extensions }) {
+        let reported = sections.filter { $0.sourceKind == .provider && $0.chars != nil }
+        wholePrompt = if !reported.isEmpty {
+            reported.map(\.key)
+        } else if let edited = sections.last(where: { $0.sourceKind == .extensions }) {
             [edited.key]
         } else {
             sections.filter { $0.sourceKind != .provider }.map(\.key)

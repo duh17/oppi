@@ -124,9 +124,12 @@ enum SessionStatsParser {
                   let kind = source["kind"]?.stringValue.flatMap(ContextPromptSectionSnapshot.SourceKind.init(rawValue:)) else {
                 return nil
             }
+            let group = section["group"]?.stringValue.flatMap(ContextPromptSectionSnapshot.Group.init(rawValue:))
             return ContextPromptSectionSnapshot(
                 key: key,
                 chars: parseInt(section["chars"]),
+                // A group this build does not know is no group: the row keeps its kind's place.
+                group: group,
                 sourceKind: kind,
                 sourceName: source["name"]?.stringValue ?? ""
             )
