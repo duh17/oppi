@@ -37,6 +37,8 @@ struct SSHTerminalTouchTests {
     @Test func longPressDragIsMouseOnlyWhileTheAppReports() {
         #expect(SSHTerminalDragTarget.resolve(mouseReporting: false) == .selection)
         #expect(SSHTerminalDragTarget.resolve(mouseReporting: true) == .mouse)
+        // The hold menu's Select Text: the next drag selects here, even in a program that takes the mouse.
+        #expect(SSHTerminalDragTarget.resolve(mouseReporting: true, selectsText: true) == .selection)
     }
 
     @Test func appStepsLandWithinHalfAStepOfTheFingerAndIgnoreAWobble() {

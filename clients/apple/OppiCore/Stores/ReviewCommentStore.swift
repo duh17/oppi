@@ -20,6 +20,8 @@ enum ReviewCommentStoreError: LocalizedError, Equatable {
 
 enum ReviewCommentLocalScope {
     static let controlDraft = "__oppi_control_draft__"
+    /// Comments on an SSH terminal's output, one stash per terminal screen.
+    static let terminal = "__oppi_terminal__"
 }
 
 enum ReviewCommentPathFormatting: Equatable {

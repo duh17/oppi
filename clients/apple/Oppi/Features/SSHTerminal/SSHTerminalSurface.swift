@@ -72,7 +72,7 @@ struct SSHTerminalDisplayLinkPolicy: Equatable {
 /// at fixed positions and supplies UITextInput and physical-key events.
 /// Software ⌫ auto-repeats only for UITextInput; UIKeyInput fires once.
 final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGestureRecognizerDelegate,
-    UIEditMenuInteractionDelegate {
+    @preconcurrency UIEditMenuInteractionDelegate {
     let channel: SSHTerminalChannel
     let requestPaste: (String?) -> Void
     let followChanged: (Bool) -> Void
@@ -211,7 +211,21 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// a URL, or a path. Cleared when the menu closes.
     private var heldCell: SSHTerminalHeldCell?
     private var heldOpenTarget: SSHTerminalOpenTarget?
+    /// The dragged selection the edit menu acts on (Comment, Copy); nil while
+    /// the menu is a hold's.
+    private var menuSelection: SSHTerminalSelectionSnapshot?
+    /// Which comment bubble opened from the menu is the grid's: while it is up,
+    /// the selection it comments on stays marked.
+    private var commentGeneration = 0
+    private var commentOpen = false
+    /// Select Text, in a program that takes the mouse: the next hold-drag
+    /// selects here instead of going to the program.
+    private var selectsTextOnce = false
     private lazy var editMenu = UIEditMenuInteraction(delegate: self)
+    /// Where a selection's comment goes, while this terminal takes comments.
+    var commentTarget: () -> SSHTerminalCommentTarget? = { nil }
+    /// A comment bubble this grid opened came up (true) or closed (false).
+    var commentDraftChanged: (Bool) -> Void = { _ in }
     /// An image from Paste or the paste control, for the host to save.
     var pasteImage: (SSHTerminalPastedImage) -> Void = { _ in }
     /// The Open choice for a held cell, if this terminal can open one. The
@@ -276,7 +290,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         // Allow Paste alert and blocks the main thread until it is answered.
         pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.plainText.identifier, UTType.image.identifier])
         accessibilityIdentifier = "sshTerminal.grid"
-        accessibilityLabel = "Terminal. Tap to hide the keyboard. Double-tap a word to copy it. Drag to scroll. Touch and hold for Open, Copy, and Paste, or hold then drag to select."
+        accessibilityLabel = "Terminal. Tap to hide the keyboard. Double-tap a word to copy it. Drag to scroll. Touch and hold for Open, Comment, Copy, and Paste, or hold then drag to select text to comment on or copy."
         addInteraction(editMenu)
         installGestures()
         bar = makeAccessoryBar()
@@ -465,6 +479,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         historyScroll.frame = bounds
         if bounds.size != paintedSize {
             paintedSize = bounds.size
+            // The program redraws for the new size (a keyboard, a rotation), so
+            // a marked selection no longer sits on its text.
+            clearHighlight()
             needsFullPaint = true
             needsPaint = true
             requestDisplayLink()
@@ -761,6 +778,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
 
     func handleTap(at point: CGPoint, now: TimeInterval) {
         if tapIgnore.consumeTap() { return }
+        dismissSelection()
         let cell = self.cell(at: point)
         let snapshot = channel.engine.selectWord(column: cell.column, row: cell.row)
         switch tapSequence.recognize(location: point, time: now, snapshot: snapshot) {
@@ -892,24 +910,101 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         return super.canPerformAction(action, withSender: sender)
     }
 
-    /// The hold menu. A held link, URL, or path gets Open beside Copy and
-    /// Paste; anything else keeps the system's Paste-only menu (`nil` leaves
-    /// `defaultMenu` in place).
+    /// The edit menu: a dragged selection's (Comment, Copy), or a hold's. A
+    /// held word gets Comment, Copy, and Paste, with Open beside them on a link,
+    /// URL, or path; a cell with nothing to open or copy keeps the system's
+    /// Paste-only menu (`nil` shows the system's).
     func editMenuInteraction(
         _ interaction: UIEditMenuInteraction,
         menuFor configuration: UIEditMenuConfiguration,
-        defaultMenu: UIMenu
+        suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
-        Self.holdMenu(
-            held: heldCell,
+        if let selection = menuSelection {
+            return Self.selectionMenu(
+                comment: commentActions(for: selection),
+                copy: { [weak self] in self?.copySelection(selection) }
+            )
+        }
+        let held = heldCell
+        let offersSelectText = channel.connected && channel.engine.mouseTracking
+        return Self.holdMenu(
+            held: held,
             target: heldOpenTarget,
             paneItems: heldOpenTarget.flatMap(paneItems(for:)),
+            comment: held.map { commentActions(for: SSHTerminalSelectionSnapshot(text: $0.text, spans: $0.spans)) } ?? [],
             canPaste: canPerformAction(#selector(paste(_:)), withSender: nil),
             open: { [weak self] target in self?.open(target, nil) },
             copy: { [weak self] in self?.copyHeldWord() },
             copyLink: { [weak self] in self?.copyHeldLink() },
-            paste: { [weak self] in self?.paste(nil) }
+            paste: { [weak self] in self?.paste(nil) },
+            selectText: offersSelectText ? { [weak self] in self?.selectsTextOnce = true } : nil
         )
+    }
+
+    /// A menu closed without a comment leaves nothing marked. Copy's short
+    /// flash plays out on its own.
+    func editMenuInteraction(
+        _ interaction: UIEditMenuInteraction,
+        willDismissMenuFor configuration: UIEditMenuConfiguration,
+        animator: any UIEditMenuInteractionAnimating
+    ) {
+        animator.addCompletion { [weak self] in
+            guard let self else { return }
+            self.menuSelection = nil
+            if !self.commentOpen, self.highlightClear == nil { self.clearHighlight() }
+        }
+    }
+
+    /// The mic and Comment (`ReviewCommentSelectionMenuBuilder.commentActions`)
+    /// for `selection`, which open the comment bubble on it; none while the
+    /// terminal takes no comments or the selection is blank.
+    private func commentActions(for selection: SSHTerminalSelectionSnapshot) -> [UIMenuElement] {
+        let text = ReviewCommentSelectionTextFormatter.normalizedSelectedText(selection.text)
+        guard !text.isEmpty, let target = commentTarget() else { return [] }
+        return ReviewCommentSelectionMenuBuilder.commentActions(router: target.router) { [weak self] startsDictation in
+            self?.openComment(on: selection, text: text, target: target, startsDictation: startsDictation)
+        }
+    }
+
+    /// The full-screen viewers' comment bubble, anchored on the selection, which
+    /// stays marked until the bubble closes.
+    private func openComment(
+        on selection: SSHTerminalSelectionSnapshot,
+        text: String,
+        target: SSHTerminalCommentTarget,
+        startsDictation: Bool
+    ) {
+        FeatureEducationTips.markReviewCommentCreated()
+        target.willOpen()
+        commentGeneration &+= 1
+        let generation = commentGeneration
+        commentOpen = true
+        commentDraftChanged(true)
+        showHighlight(selection, lingering: false)
+        needsPaint = true
+        let anchor = highlightBounds ?? CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+        ReviewCommentInlineDraftPresenter.present(
+            sourceView: self,
+            anchorRect: anchor,
+            request: ReviewCommentSelectionRequest(selectedText: text, source: target.source, startsDictation: startsDictation),
+            router: target.router,
+            onDismiss: { [weak self] in
+                // A bubble this grid opened since owns the mark.
+                guard let self, self.commentGeneration == generation else { return }
+                self.commentOpen = false
+                self.commentDraftChanged(false)
+                self.clearHighlight()
+            }
+        )
+    }
+
+    /// A tap or a scroll ends the marked selection and its menu. The selection a
+    /// comment bubble is open on stays.
+    private func dismissSelection() {
+        guard !commentOpen, shownSelection != nil || menuSelection != nil else { return }
+        menuSelection = nil
+        editMenu.dismissMenu()
+        if highlightClear == nil { clearHighlight() }
     }
 
     /// The chat link menu's pane choices (Open Here, a new pane to the right
@@ -923,20 +1018,29 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         }
     }
 
+    /// A dragged selection's menu: the mic and Comment, then Copy.
+    static func selectionMenu(comment: [UIMenuElement], copy: @escaping () -> Void) -> UIMenu {
+        UIMenu(children: comment + [UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in copy() }])
+    }
+
     /// The items a hold menu shows, in order: Open when the cell can open
     /// something, then the pane choices, Copy Link for an OSC 8 link's
-    /// address, Copy for the text the cell shows (not repeated when the text
-    /// is the address), then Paste. A cell with nothing to open and nothing
-    /// to copy keeps the system's menu.
+    /// address, the mic and Comment (`comment`, for the word the cell shows),
+    /// Copy for that word (not repeated when the text is the address), Paste,
+    /// and Select Text while a program takes the mouse (`selectText`). A cell
+    /// with nothing to open and nothing to copy keeps the system's menu,
+    /// unless it offers Select Text.
     static func holdMenu(
         held: SSHTerminalHeldCell?,
         target: SSHTerminalOpenTarget?,
         paneItems: UIMenu? = nil,
+        comment: [UIMenuElement] = [],
         canPaste: Bool,
         open: @escaping (SSHTerminalOpenTarget) -> Void,
         copy: @escaping () -> Void,
         copyLink: @escaping () -> Void,
-        paste: @escaping () -> Void
+        paste: @escaping () -> Void,
+        selectText: (() -> Void)? = nil
     ) -> UIMenu? {
         var items: [UIMenuElement] = []
         if let target {
@@ -949,12 +1053,16 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         if let held, let link = linkText(for: held) {
             items.append(UIAction(title: copyLinkTitle(for: link), image: UIImage(systemName: "link")) { _ in copyLink() })
         }
+        if let held, copyText(for: held) != nil { items += comment }
         if let held, let text = copyText(for: held), text != held.hyperlink {
             items.append(UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in copy() })
         }
-        guard !items.isEmpty else { return nil }
+        guard !items.isEmpty || selectText != nil else { return nil }
         if canPaste {
             items.append(UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { _ in paste() })
+        }
+        if let selectText {
+            items.append(UIAction(title: "Select Text", image: UIImage(systemName: "selection.pin.in.out")) { _ in selectText() })
         }
         return UIMenu(children: items)
     }
@@ -1096,6 +1204,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             tapIgnore.arm()
             tapSequence.reset()
             cancelTapAction()
+            dismissSelection()
             historyScroll.isScrollEnabled = false
             holdStart = location
             dragSnapshot = nil
@@ -1126,8 +1235,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             case .selection:
                 channel.engine.endSelection(column: cell.column, row: cell.row)
                 if gesture.state == .ended, let snapshot = dragSnapshot {
-                    channel.copyLocalSelection(snapshot.text)
-                    showHighlight(snapshot, lingering: true)
+                    presentSelectionMenu(snapshot)
                 } else {
                     clearHighlight()
                     channel.engine.cancelSelection()
@@ -1152,16 +1260,40 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// a hold for the menu.
     private static let holdDragThreshold: CGFloat = 6
 
-    /// A hold that lifts in place opens the edit menu at the finger. When the
-    /// held cell is an OSC 8 link, a URL, or a path, the menu offers Open and
-    /// Copy beside Paste; otherwise it is the usual Paste menu. Opening never
-    /// writes to the host, and a tap keeps its own behaviour.
+    /// A hold that lifts in place marks the held word and opens the edit menu
+    /// at it (`holdMenu`). When the held cell is an OSC 8 link, a URL, or a
+    /// path, the menu offers Open too. Opening never writes to the host, and a
+    /// tap keeps its own behaviour.
     private func presentHoldMenu(at point: CGPoint) {
         let cell = self.cell(at: point)
         let held = channel.engine.heldCell(column: cell.column, row: cell.row)
         heldCell = held
         heldOpenTarget = held.flatMap(openTargetForHeldCell)
+        menuSelection = nil
+        if let held, Self.copyText(for: held) != nil {
+            showHighlight(SSHTerminalSelectionSnapshot(text: held.text, spans: held.spans), lingering: false)
+        }
         editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
+    }
+
+    /// A drag that lifts keeps its selection marked and opens the edit menu at
+    /// it: Comment, then Copy. Nothing is copied until Copy is chosen.
+    private func presentSelectionMenu(_ selection: SSHTerminalSelectionSnapshot) {
+        heldCell = nil
+        heldOpenTarget = nil
+        menuSelection = selection
+        showHighlight(selection, lingering: false)
+        let bounds = highlightBounds ?? .zero
+        editMenu.presentEditMenu(with: UIEditMenuConfiguration(
+            identifier: nil, sourcePoint: CGPoint(x: bounds.midX, y: bounds.minY)
+        ))
+    }
+
+    /// The selection menu's Copy: the same local copy, and its short flash.
+    private func copySelection(_ selection: SSHTerminalSelectionSnapshot) {
+        channel.copyLocalSelection(selection.text)
+        showHighlight(selection, lingering: true)
+        needsPaint = true
     }
     /// Copy in the hold menu: the same local copy the double tap makes, never
     /// a remote clipboard write. It copies the text the person sees.
@@ -1201,7 +1333,8 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         let cell = self.cell(at: start)
         let scale = max(traitCollection.displayScale, 1)
         let surface = CGPoint(x: start.x * scale, y: start.y * scale + CGFloat(historyShiftPixels))
-        let target = SSHTerminalDragTarget.resolve(mouseReporting: channel.engine.mouseTracking)
+        let target = SSHTerminalDragTarget.resolve(mouseReporting: channel.engine.mouseTracking, selectsText: selectsTextOnce)
+        selectsTextOnce = false
         dragTarget = target
         switch target {
         case .mouse:
@@ -1231,6 +1364,8 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
 
     func scrollViewWillBeginDragging(_ scrollView: UIScrollView) {
         guard scrollView === historyScroll else { return }
+        // The marked cells move with the text; the mark does not.
+        dismissSelection()
         // Local history sends nothing, so dictation keeps its document.
         if channel.engine.scrollAction != .history { resetTextInput() }
         appScroll.resetGesture()
@@ -1787,6 +1922,8 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         }
         selectionOverlay.isHidden = selectionOverlay.spans.isEmpty
         highlightClear?.cancel()
+        // Nil while the mark stays (a selection the menu or a comment acts on).
+        highlightClear = nil
         guard lingering else { return }
         highlightGeneration &+= 1
         let generation = highlightGeneration
@@ -1795,6 +1932,13 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             guard let self, self.highlightGeneration == generation else { return }
             self.clearHighlight()
         }
+    }
+
+    /// The marked cells' bounds in the grid's coordinates; nil when none are marked.
+    private var highlightBounds: CGRect? {
+        guard !selectionOverlay.isHidden, let first = selectionOverlay.spans.first else { return nil }
+        let union = selectionOverlay.spans.dropFirst().reduce(first) { $0.union($1) }
+        return selectionOverlay.convert(union, to: self)
     }
 
     private func clearHighlight() {

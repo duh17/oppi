@@ -148,8 +148,9 @@ final class SSHTerminalDictation {
     }
 
     /// Points the shared manager at this server (the server engine's
-    /// credentials and dictionary) and at the current engine preference.
-    private func claim(connection: ServerConnection?) {
+    /// credentials and dictionary) and at the current engine preference. A
+    /// take, or the comment bubble's mic, then runs on it; `release` gives it back.
+    func claim(connection: ServerConnection?) {
         manager.loadPreferences()
         let serverId = connection?.currentServerId ?? connection?.credentials.map { "\($0.host):\($0.port)" } ?? ""
         generation = ComposerShared.prepareStandaloneVoiceInput(

@@ -130,18 +130,26 @@ private final class ReviewCommentStashRowView: UIView {
             ])
             stack.addArrangedSubview(well)
         }
-        let body = UIButton(type: .custom)
-        var configuration = UIButton.Configuration.plain()
-        var title = AttributedString(comment.body)
-        title.font = AppFont.messageBody
-        title.foregroundColor = palette.ui.fg
-        configuration.attributedTitle = title
-        configuration.contentInsets = .zero
-        configuration.titleAlignment = .leading
-        configuration.titleLineBreakMode = .byWordWrapping
-        body.configuration = configuration
-        body.contentHorizontalAlignment = .leading
+        // A label in a plain control: a configured button's title clipped the
+        // first glyph of each line at its leading edge.
+        let body = UIControl()
+        let bodyText = UILabel()
+        bodyText.text = comment.body
+        bodyText.font = AppFont.messageBody
+        bodyText.textColor = palette.ui.fg
+        bodyText.numberOfLines = 0
+        bodyText.translatesAutoresizingMaskIntoConstraints = false
+        body.addSubview(bodyText)
+        NSLayoutConstraint.activate([
+            bodyText.topAnchor.constraint(equalTo: body.topAnchor),
+            bodyText.bottomAnchor.constraint(equalTo: body.bottomAnchor),
+            bodyText.leadingAnchor.constraint(equalTo: body.leadingAnchor),
+            bodyText.trailingAnchor.constraint(equalTo: body.trailingAnchor),
+        ])
+        body.isAccessibilityElement = true
+        body.accessibilityTraits = .button
         body.accessibilityLabel = "Edit review comment"
+        body.accessibilityValue = comment.body
         body.addAction(UIAction { [weak self] _ in self?.onEdit?() }, for: .touchUpInside)
         stack.addArrangedSubview(body)
 
@@ -173,12 +181,21 @@ private final class ReviewCommentStashRowView: UIView {
 
 // MARK: - Sheet
 
+/// The sheet's way to send what is staged, for a screen whose bar sends them too (the
+/// terminal's Send). `title` is read on every pass of the sheet, so it follows what a tap
+/// would do now; `perform` closes the sheet itself when it needs the screen under it.
+struct ReviewCommentStashSendAction {
+    let title: () -> String
+    let perform: () -> Void
+}
+
 /// The staged review comments in a sheet, at the root of a router navigation
 /// controller (`.inNavigation()`): the list, or one comment's editor in its
 /// place. It reads the stash live, so edits and removals show while it is up.
 final class ReviewCommentStashViewController: UIViewController, UITextViewDelegate {
     private let stash: any ReviewCommentStashHandling
     private let onClose: () -> Void
+    private let send: ReviewCommentStashSendAction?
     private var editingComment: ReviewComment?
 
     private let scrollView = UIScrollView()
@@ -213,6 +230,12 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         item.accessibilityLabel = "Cancel"
         return item
     }()
+    private lazy var sendItem: UIBarButtonItem = {
+        let item = UIBarButtonItem()
+        item.style = .prominent
+        item.accessibilityIdentifier = "reviewComments.stash.send"
+        return item
+    }()
     private lazy var closeItem: UIBarButtonItem = {
         let item = UIBarButtonItem(systemItem: .close, primaryAction: UIAction { [weak self] _ in
             self?.onClose()
@@ -221,14 +244,17 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         return item
     }()
 
-    /// `editing` opens straight on that comment's editor.
+    /// `editing` opens straight on that comment's editor. `send` adds the screen's Send
+    /// beside the list.
     init(
         stash: any ReviewCommentStashHandling,
         editing: ReviewComment? = nil,
+        send: ReviewCommentStashSendAction? = nil,
         onClose: @escaping () -> Void
     ) {
         self.stash = stash
         editingComment = editing
+        self.send = send
         self.onClose = onClose
         super.init(nibName: nil, bundle: nil)
     }
@@ -329,7 +355,15 @@ final class ReviewCommentStashViewController: UIViewController, UITextViewDelega
         scrollView.isHidden = isEditing || comments.isEmpty
         empty.isHidden = isEditing || !comments.isEmpty
         navigationItem.leftBarButtonItem = isEditing ? cancelItem : closeItem
-        navigationItem.rightBarButtonItem = isEditing ? saveItem : nil
+        if isEditing {
+            navigationItem.rightBarButtonItem = saveItem
+        } else if let send, !comments.isEmpty {
+            // The action carries the title: a bar item built from one draws its title.
+            sendItem.primaryAction = UIAction(title: send.title()) { [weak self] _ in self?.send?.perform() }
+            navigationItem.rightBarButtonItem = sendItem
+        } else {
+            navigationItem.rightBarButtonItem = nil
+        }
         if isEditing { updateSaveEnabled() }
     }
 

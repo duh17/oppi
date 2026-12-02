@@ -14,8 +14,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private let reconnect: () -> Void
     private let editHost: () -> Void
     /// Follows the terminal shown: the switcher changes it.
-    private var hostLabel: String
-    private weak var session: SSHTerminalConnectSession?
+    private(set) var hostLabel: String
+    private(set) weak var session: SSHTerminalConnectSession?
     /// Screenshot preview only: a server-scoped connection for dictation. The
     /// live app uses the window's root.
     private let dictationConnection: ServerConnection?
@@ -87,12 +87,12 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var roomEndsAtPanes: NSLayoutConstraint?
     private var roomEndsAtEdge: NSLayoutConstraint?
     private var menuTitle: String?
-    private let dictation: SSHTerminalDictation
+    let dictation: SSHTerminalDictation
     /// The take failure last shown as a notice, so each is shown once.
     private var shownDictationFailure: VoiceCaptureFailure?
     private let attachPicker = SSHTerminalAttachPicker()
     private let gridClip = UIView()
-    private var gridBottom: NSLayoutConstraint?
+    private(set) var gridBottom: NSLayoutConstraint?
     /// The grid's sides, inset by `gridSideInsets()`.
     private var gridClipLeft: NSLayoutConstraint?
     private var gridClipRight: NSLayoutConstraint?
@@ -193,6 +193,19 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var defaultsObserver: NSObjectProtocol?
     private var reduceMotionObserver: NSObjectProtocol?
     private var keyboardObserver: NSObjectProtocol?
+    /// Comments on this terminal's output (`SSHTerminalViewController+Comments.swift`):
+    /// the stash of this terminal screen, loaded under `commentScope`.
+    let comments: ChatReviewCommentsController
+    var commentScope: String?
+    /// The router the grid's Comment opens the bubble with, kept while the quick
+    /// comments and the mic stay the same.
+    var commentRouter: (key: [String], router: ReviewCommentSelectionRouter)?
+    weak var commentsSheet: UIViewController?
+    /// Holds the grid's size while a comment bubble owns the keyboard (`holdGridForComment`).
+    var gridHeldForComment: NSLayoutConstraint?
+    /// The sheet's Send closed it: the comments go once it is gone, so a paste
+    /// confirmation can show over the terminal.
+    var sendsCommentsAfterSheet = false
 
     init(
         channel: SSHTerminalChannel,
@@ -203,8 +216,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         dictationConnection: ServerConnection? = nil,
         rexPaneOpener: ((RexPaneTarget) -> Void)? = nil,
         barStore: SSHTerminalBarStore = SSHTerminalBarStore(),
-        dictation: SSHTerminalDictation = SSHTerminalDictation()
+        dictation: SSHTerminalDictation = SSHTerminalDictation(),
+        comments: ChatReviewCommentsController = ChatReviewCommentsController()
     ) {
+        self.comments = comments
         self.rexPaneOpener = rexPaneOpener
         self.dictation = dictation
         self.barStore = barStore
@@ -413,6 +428,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         if let shown = channel.rex?.shownTarget, let profile = session?.connectedProfile {
             hostLabel = profile.terminalLabel(folder: nil, rexPane: shown)
         }
+        loadComments()
         let connected = channel.connected
         let connecting = channel.connecting
         let networkChanged = channel.networkChanged
@@ -542,6 +558,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         backPill.sidebarButton.addAction(UIAction { [weak self] _ in self?.mainPaneSidebarItem?.toggle() }, for: .touchUpInside)
         barPill.buttons.perform = { [weak self] slot in self?.perform(slot) }
         keyboardBarButtons.perform = { [weak self] slot in self?.perform(slot) }
+        for control in [barPill.buttons.comments, keyboardBarButtons.comments] {
+            control.openStash = { [weak self] in self?.openCommentsSheet() }
+            control.send = { [weak self] in self?.sendComments() }
+        }
         barPill.deliverPaste = { [weak self] items in self?.gridView?.paste(itemProviders: items) }
         dictation.type = { [weak self] text in self?.gridView?.typeDictation(text) }
         dictation.startFailed = { [weak self] message in
@@ -724,6 +744,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             constant: -bottomBarReserve
         )
         gridBottom = bottom
+        gridHeldForComment = nil
         let overlayBottom = overlay.bottomAnchor.constraint(equalTo: grid.bottomAnchor)
         overlayBottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -757,6 +778,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         grid.openTargetForHeldCell = { [weak self] held in self?.heldOpenTarget(held) }
         grid.open = { [weak self] target, placement in self?.open(target, placement: placement) }
         grid.requestsKeyboard = { [weak self] in self?.showTerminalKeyboard() }
+        grid.commentTarget = { [weak self] in self?.commentTarget() }
+        grid.commentDraftChanged = { [weak self] open in self?.holdGridForComment(open) }
         grid.paneStepping = paneStepping
         grid.paneTransition.onSwitching = { [weak self] in self?.rexMinimap.setSwitching($0) }
         return grid
@@ -1050,7 +1073,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         SSHTerminalKeyboardBar.carriesBar(accessoryShown: accessoryShown, connected: channel.connected)
     }
 
-    private func serverConnection() -> ServerConnection? {
+    func serverConnection() -> ServerConnection? {
         dictationConnection ?? AppRootEnvironment.near(self)?.windowConnectionOrStandIn
     }
 
@@ -1147,14 +1170,21 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         }
         let offer = barOffer(openTerminals: openTerminals)
         let background = lastTerminalColors?.background.map(UIColor.init) ?? themeID.palette.ui.bg
+        let stagedComments = commentScope == nil ? 0 : comments.stagedCount
+        let showsComments = stagedComments > 0
+        let delivery = commentDelivery
+        for control in [barPill.buttons.comments, keyboardBarButtons.comments] {
+            control.apply(count: stagedComments, delivery: delivery, palette: themeID.palette, tint: tint)
+        }
         barPlacement = offer.placement(
             layout: barLayout,
             capacity: SSHTerminalBottomBar.capacity(
                 width: view.bounds.width,
                 safeInsets: view.safeAreaInsets,
                 rexPanesShown: rexPanesShown,
-                // The status symbol, when a program has reported, and ….
-                fixedItems: (showsStatus ? 1 : 0) + 1
+                // The status symbol, when a program has reported, the staged
+                // comments and their Send, and ….
+                fixedItems: (showsStatus ? 1 : 0) + (showsComments ? SSHTerminalCommentsControl.itemSpan : 0) + 1
             ),
             dictating: dictating
         )
@@ -1166,7 +1196,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             background: background,
             keysEnabled: canSendKeys
         )
-        barPill.show(barPlacement.bar, showsStatus: showsStatus, animated: animates)
+        barPill.show(barPlacement.bar, showsStatus: showsStatus, showsComments: showsComments, animated: animates)
         installSwitcherMenu()
         rexPill.apply(
             state: channel.rex?.state, tint: tint, status: rexPillStatus(headline: headline, progress: progress),
@@ -1179,7 +1209,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         )
         updateKeyboardBar(
             offer: offer, themeID: themeID, tint: tint, background: background, openTerminals: openTerminals,
-            showsStatus: showsStatus, rexStatus: rexPillStatus(headline: headline, progress: progress)
+            showsStatus: showsStatus, showsComments: showsComments,
+            rexStatus: rexPillStatus(headline: headline, progress: progress)
         )
         updateRexPanes(themeID: themeID)
         installMenu(
@@ -1203,6 +1234,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         background: UIColor,
         openTerminals: Int,
         showsStatus: Bool,
+        showsComments: Bool,
         rexStatus: SSHTerminalRexPillStatus
     ) {
         guard let gridView else { return }
@@ -1214,9 +1246,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // Back has a dock of its own on regular width; on compact the edge
         // swipe and VoiceOver's scrub go back, and its dot moves to ….
         let showsBack = AdaptiveWidth.isWide(traitCollection)
-        let capacity = SSHTerminalKeyboardBar.capacity(
+        // The staged comments and their Send keep their place first.
+        let capacity = max(0, SSHTerminalKeyboardBar.capacity(
             width: view.bounds.width, safeInsets: view.safeAreaInsets, showsBack: showsBack
-        )
+        ) - (showsComments ? SSHTerminalCommentsControl.itemSpan : 0))
         keyboardBarPlacement = offer.placement(
             layout: barLayout, capacity: capacity, surface: .keyboardBar, dictating: dictating
         )
@@ -1251,6 +1284,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             .init(
                 slots: keyboardBarPlacement.bar,
                 extras: extras,
+                comments: showsComments ? keyboardBarButtons.comments.views : [],
                 showsMore: true,
                 showsBack: showsBack,
                 attentionPending: attentionPending(),
@@ -1456,7 +1490,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // here too: it lands in the one resize this change already sends.
         applyBottomBarGeometry(visible: !keyboardBarCarriesBar)
         applyControlsVisibility(animation: SSHTerminalKeyboard.animation(duration: max(duration, 0.2), curve: curve))
-        guard isOnScreen, !isLeaving, let gridView else { return }
+        // A comment bubble's keyboard is not the grid's: the grid keeps its size.
+        guard isOnScreen, !isLeaving, let gridView, gridHeldForComment == nil else { return }
         keyboardTransition &+= 1
         let transition = keyboardTransition
         gridView.holdResize()
@@ -1701,6 +1736,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// The grid took or gave up the keyboard: the bar moves to the surface
     /// that shows now, in the next pass.
     private func keyboardOwnershipChanged() {
+        if gridView?.isFirstResponder == true { holdGridForComment(false) }
         applyControlsVisibility(animation: .init(duration: 0.2, options: [.curveEaseInOut, .beginFromCurrentState]))
         setNeedsUpdateProperties()
     }
@@ -1711,7 +1747,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// does not bring back a responder the screen resigned itself.
     private var keyboardReturnsWhenUncovered = false
 
-    private func leaveKeyboardForSheet() {
+    func leaveKeyboardForSheet() {
         guard let grid = gridView, grid.isFirstResponder else { return }
         keyboardReturnsWhenUncovered = true
         _ = grid.resignFirstResponder()
@@ -1724,7 +1760,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     /// A sheet opened from the bar closed. Asks again once its dismissal has
     /// finished, since a picker reports before it has gone.
-    private func sheetClosed() {
+    func sheetClosed() {
         if let coordinator = presentedViewController?.transitionCoordinator {
             coordinator.animate(alongsideTransition: nil) { [weak self] _ in self?.setNeedsUpdateProperties() }
         } else {
@@ -2333,7 +2369,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     private var pasteLineCount: Int { SSHTerminalEngine.pasteLineCount(pendingPaste ?? "") }
 
-    private func requestPaste(_ text: String?) {
+    /// `onSent` runs once the text has gone to the terminal, after the
+    /// confirmation when one is asked; never when it is refused or cancelled.
+    func requestPaste(_ text: String?, onSent: (() -> Void)? = nil) {
         guard channel.connected else { channel.send(Data()); return }
         guard let text else {
             showPasteNotice("Nothing pasted \u{2014} the clipboard has no text, or paste access was not allowed.")
@@ -2354,14 +2392,20 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             ).present(from: self, anchor: nil) { [weak self] in
                 guard let self, let text = self.pendingPaste else { return }
                 self.pendingPaste = nil
-                do { try self.channel.paste(text, confirmed: true) } catch {
+                do {
+                    try self.channel.paste(text, confirmed: true)
+                    onSent?()
+                } catch {
                     self.presentPasteFailure("Paste was not sent. \(error.localizedDescription)")
                 }
             } onCancel: { [weak self] in
                 self?.pendingPaste = nil
             }
         } else {
-            do { try channel.paste(text) } catch {
+            do {
+                try channel.paste(text)
+                onSent?()
+            } catch {
                 presentPasteFailure("Paste was not sent. \(error.localizedDescription)")
             }
         }

@@ -22,8 +22,10 @@ enum SSHTerminalDragTarget: Equatable {
     case selection
     case mouse
 
-    static func resolve(mouseReporting: Bool) -> Self {
-        mouseReporting ? .mouse : .selection
+    /// `selectsText`: the hold menu's Select Text asked for this drag to select
+    /// here, even in a program that takes the mouse.
+    static func resolve(mouseReporting: Bool, selectsText: Bool = false) -> Self {
+        mouseReporting && !selectsText ? .mouse : .selection
     }
 }
 

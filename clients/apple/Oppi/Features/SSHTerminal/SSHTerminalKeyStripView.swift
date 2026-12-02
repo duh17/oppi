@@ -20,6 +20,9 @@ final class SSHTerminalKeyStripView: UIView {
         var slots: [SSHTerminalBarSlot] = []
         /// The Rex control and the status symbol, after the slots, when room is left.
         var extras: [UIView] = []
+        /// The staged comments and their Send (`SSHTerminalCommentsControl`), last,
+        /// whatever room is left: they never go to the … menu.
+        var comments: [UIView] = []
         /// … in the dock. False while the pill carries the bar.
         var showsMore = false
         /// Back in the leading dock (regular width only).
@@ -147,7 +150,9 @@ final class SSHTerminalKeyStripView: UIView {
             ])
             moreDot.pin(to: buttons.more)
         }
-        let views = content.slots.map(buttons.view(for:)) + content.extras
+        let views = content.slots.map(buttons.view(for:)) + content.extras + content.comments
+        // The pill hides its comment buttons while the stash is empty; here they show whenever drawn.
+        for view in content.comments { view.isHidden = false }
         buttons.keepOnly(content.slots)
         if group.arrangedSubviews.count != views.count || !zip(group.arrangedSubviews, views).allSatisfy({ $0 === $1 }) {
             group.arrangedSubviews.forEach { $0.removeFromSuperview() }

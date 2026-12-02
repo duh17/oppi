@@ -51,7 +51,7 @@ UIKit owns every iOS view and all app structure; `scripts/uikit-structure-guard.
 - `FullScreenCodeViewController` is the one full-screen document reader and owns its chrome. Each `FullScreenCodeContent` case answers what to show in `Core/Views/Reader/FullScreenCodeContent+Reader.swift` and each body answers through `ReaderBody`, so the controller has no per-kind `switch`. New reader-only bodies get one `Core/Views/Reader/` file each; a view the timeline also shows, or its thin wrapper, conforms beside the view. `BookReaderBody` owns a book's chapter, table of contents, and its saved (chapter, block, offset) position in a bounded store: the reader's viewport intent cannot name a chapter.
 - `ReaderTrace` is the one live-trace type: the reader holds one observation per installed body (`ReaderBodyContext.follow`), never the body, and rebuilds the body once the trace outgrows it.
 - `WorktreeGlyph` is the one worktree mark, wherever a control, row, menu, or chip means a worktree. The main checkout keeps `house`; `arrow.triangle.branch` means a branch or a fork.
-- `ReviewCommentStashFloatingButton` is the one staged-comment button; `ReaderChunkStackLayout` the one layout of virtualized chunk bodies.
+- `ReviewCommentStashFloatingButton` is the one floating staged-comment button; the SSH terminal's bar draws its own (`SSHTerminalCommentsControl`). Both open `ReviewCommentStashViewController`, and `ReviewCommentsMarkdown` is the one client renderer of staged comments as text. `ReaderChunkStackLayout` is the one layout of virtualized chunk bodies.
 
 ### Alerts and confirmations
 

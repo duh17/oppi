@@ -38,6 +38,8 @@ final class SSHTerminalBarButtons {
     /// The mic, which turns into the dictation orb while it listens.
     let dictate = SSHTerminalDictateButton()
     let more = SSHTerminalPillButton(systemName: "ellipsis", label: "More", identifier: "sshTerminal.more")
+    /// The staged comments and their Send, while the stash holds any.
+    let comments = SSHTerminalCommentsControl()
 
     private var made: [String: (slot: SSHTerminalBarSlot, view: UIView)] = [:]
     private var tint: UIColor = .label
@@ -58,7 +60,7 @@ final class SSHTerminalBarButtons {
 
     /// The buttons kept for the life of the set, whether drawn or not.
     var persistent: [UIView] {
-        [switcher, attach, dictate, more, herdr]
+        [switcher, attach, dictate, more, herdr] + comments.views
     }
 
     func isPersistent(_ view: UIView) -> Bool {
@@ -279,13 +281,15 @@ final class SSHTerminalBarPill: SSHTerminalGlassPill {
         buttons.view(for: slot) as? UIButton
     }
 
-    /// Draws `next` between the status symbol (when `showsStatus`) and …. A
+    /// Draws `next` between the status symbol (when `showsStatus`) and …, with
+    /// the staged comments and their Send just before … while `showsComments`. A
     /// change is one animation block: buttons that come grow in and the pill
     /// widens from its centre, buttons that go shrink out; `animated` false
     /// (Reduce Motion, or no window yet) makes the same change at once.
-    func show(_ next: [SSHTerminalBarSlot], showsStatus: Bool, animated: Bool) {
+    func show(_ next: [SSHTerminalBarSlot], showsStatus: Bool, showsComments: Bool, animated: Bool) {
         slots = next
-        let wanted: [UIView] = (showsStatus ? [status] : []) + next.map(buttons.view(for:)) + [more]
+        let wanted: [UIView] = (showsStatus ? [status] : []) + next.map(buttons.view(for:))
+            + (showsComments ? buttons.comments.views : []) + [more]
         let wantedIDs = Set(wanted.map(ObjectIdentifier.init))
         let incoming = wanted.filter { $0.isHidden || $0.superview !== stack }
         let outgoing = stack.arrangedSubviews.filter { !$0.isHidden && !wantedIDs.contains(ObjectIdentifier($0)) }

@@ -111,7 +111,7 @@ extension SSHTerminalBarPill {
             themeID: ThemeRuntimeState.currentThemeID(), herdrWaiting: herdrWaiting, openTerminals: 0,
             tint: .label, background: .black, keysEnabled: keysEnabled
         )
-        show(slots, showsStatus: showsStatus, animated: false)
+        show(slots, showsStatus: showsStatus, showsComments: false, animated: false)
     }
 
     func draw(

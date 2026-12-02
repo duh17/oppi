@@ -3564,6 +3564,117 @@ struct SSHTerminalTests {
         #expect(enter.accessibilityLabel == "Send Return")
     }
 
+    /// The bar's comment Send. To a shell it is Paste: the staged comments go as one block
+    /// through the paste confirmation and Return is never pressed. To a coding agent at rest
+    /// or working that takes bracketed paste it is Send: the block is pasted and Return
+    /// pressed in one tap. An agent blocked on a question, or without bracketed paste, gets
+    /// Paste again. Only the comments that went leave the stash; a comment staged while the
+    /// confirmation was up stays, and a send that cannot reach the terminal keeps them all.
+    @Test func commentSendPastesToAShellAndSubmitsToAnAgentClearingOnlyWhatWent() async throws {
+        let suite = "SSHTerminalTests.comments.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let comments = ChatReviewCommentsController(store: ReviewCommentStore(defaults: defaults, keyPrefix: suite))
+        let fixture = TerminalConnectionFixture()
+        let channel = try SSHTerminalChannel()
+        channel.opened(fixture)
+        // Bracketed paste, as a modern shell and pi ask for it.
+        channel.event(.data(Data("\u{1b}[?2004h$ ".utf8)))
+        let mounted = try MountedTerminalTestController(SSHTerminalViewController(
+            channel: channel, reconnect: {}, editHost: {}, hostLabel: "alex@mac-studio",
+            barStore: SSHTerminalBarStore(defaults: defaults), comments: comments
+        ))
+        defer { mounted.dismiss(); channel.close(reason: "done") }
+        let terminal = mounted.controller
+        try await settle(mounted)
+        let scope = try #require(SSHTerminalCommentScope.key(profileID: nil, folder: nil, rexSession: nil, hostLabel: "alex@mac-studio"))
+        func stage(_ body: String) {
+            let request = ReviewCommentSelectionRequest(
+                selectedText: "error: \(body)",
+                source: ReviewCommentSourceContext(sessionId: scope, surface: .sshTerminal, sourceLabel: "alex@mac-studio")
+            )
+            _ = comments.save(body: body, request: request, localScopeId: ReviewCommentLocalScope.terminal, sessionId: scope)
+        }
+        func sendButton(labelled label: String) async -> UIButton? {
+            _ = await waitForMainActorCondition {
+                terminal.updatePropertiesIfNeeded()
+                mounted.host.view.layoutIfNeeded()
+                return (mounted.find { $0.accessibilityIdentifier == "sshTerminal.comments.send" && !$0.isHidden } as? UIButton)?
+                    .accessibilityLabel == label
+            }
+            return mounted.find { $0.accessibilityIdentifier == "sshTerminal.comments.send" && !$0.isHidden } as? UIButton
+        }
+        func sent(since count: Int) async -> Data {
+            for _ in 0..<50 {
+                let bytes = await fixture.sentBytes
+                if bytes.count > count { return Data(bytes.dropFirst(count)) }
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            return Data()
+        }
+        func bracketed(_ text: String) -> Data { Data("\u{1b}[200~\(text)\u{1b}[201~".utf8) }
+
+        // A shell: Paste, after the confirmation, without Return.
+        stage("one")
+        stage("two")
+        let firstBlock = ReviewCommentsMarkdown.block(comments.contextItems())
+        let paste = try #require(await sendButton(labelled: "Paste Comments"))
+        let beforePaste = await fixture.sentBytes.count
+        paste.sendActions(for: .touchUpInside)
+        let alert = try #require(await waitForMainActorCondition { terminal.presentedViewController is UIAlertController }
+            ? terminal.presentedViewController as? UIAlertController : nil, "Paste asks first")
+        #expect(await fixture.sentBytes.count == beforePaste, "Nothing goes before the confirmation")
+        stage("three")
+        let confirm = try #require(alert.actions.first { $0.title == "Paste" })
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let handler = unsafeBitCast(try #require(confirm.value(forKey: "handler") as AnyObject?), to: Handler.self)
+        alert.dismiss(animated: false)
+        handler(confirm)
+        #expect(await sent(since: beforePaste) == bracketed(firstBlock), "The block, and no Return")
+        #expect(comments.stagedComments.map(\.body) == ["three"], "Only the comments that went are cleared")
+        _ = await waitForMainActorCondition { terminal.presentedViewController == nil }
+
+        // pi reports its status: Send pastes the block and presses Return.
+        channel.event(.data(Data("\u{1b}]7501;state=idle:app=pi\u{1b}\\".utf8)))
+        let secondBlock = ReviewCommentsMarkdown.block(comments.contextItems())
+        let send = try #require(await sendButton(labelled: "Send Comments"))
+        #expect(send === paste, "one button, relabelled")
+        let beforeSend = await fixture.sentBytes.count
+        send.sendActions(for: .touchUpInside)
+        var expected = bracketed(secondBlock)
+        expected.append(Data("\r".utf8))
+        #expect(await sent(since: beforeSend) == expected)
+        #expect(comments.stagedCount == 0)
+
+        // pi waits on a question: Return would pick its highlighted answer, so the
+        // comments go through the paste confirmation and nothing is sent yet.
+        stage("four")
+        channel.event(.data(Data("\u{1b}]7501;state=blocked:kind=question:app=pi\u{1b}\\".utf8)))
+        let blocked = try #require(await sendButton(labelled: "Paste Comments"))
+        #expect(blocked.accessibilityLabel == "Paste Comments")
+        let beforeBlocked = await fixture.sentBytes.count
+        blocked.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { terminal.presentedViewController is UIAlertController }, "Paste asks first")
+        #expect(await fixture.sentBytes.count == beforeBlocked, "No paste and no Return before the confirmation")
+        terminal.presentedViewController?.dismiss(animated: false)
+        _ = await waitForMainActorCondition { terminal.presentedViewController == nil }
+
+        // pi at rest without bracketed paste: every pasted line would submit, so Paste.
+        channel.event(.data(Data("\u{1b}[?2004l\u{1b}]7501;state=idle:app=pi\u{1b}\\".utf8)))
+        #expect(await sendButton(labelled: "Paste Comments")?.accessibilityLabel == "Paste Comments")
+
+        // The connection is gone: nothing is sent, and the comment stays staged.
+        channel.event(.data(Data("\u{1b}[?2004h\u{1b}]7501;state=done:app=pi\u{1b}\\".utf8)))
+        let stale = try #require(await sendButton(labelled: "Send Comments"))
+        #expect(stale.accessibilityLabel == "Send Comments")
+        channel.close(reason: "gone")
+        let beforeFailure = await fixture.sentBytes.count
+        stale.sendActions(for: .touchUpInside)
+        try await settle(mounted)
+        #expect(await fixture.sentBytes.count == beforeFailure)
+        #expect(comments.stagedComments.map(\.body) == ["four"])
+    }
+
     /// The screen updates its properties on the next runloop pass, and asks for
     /// first responder from a block it dispatches to the main queue. Await those
     /// passes instead of sleeping: a block queued now runs after the screen's,

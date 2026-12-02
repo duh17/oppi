@@ -10,6 +10,8 @@ extension ReviewCommentSurfaceKind {
             return .file
         case .toolCommand, .toolOutput, .toolExpandedText, .fullScreenTerminal:
             return .toolOutput
+        case .sshTerminal:
+            return .terminalOutput
         case .assistantProse, .userMessage, .assistantCodeBlock, .assistantTable, .thinking, .fullScreenThinking:
             return .timelineText
         }
@@ -45,15 +47,19 @@ enum ReviewCommentInlineDraftPresenter {
         )
     }
 
+    /// `onDismiss` runs once the bubble closes, saved or not (at once when there is no
+    /// bubble to show), so a source that marks the selection can unmark it.
     static func present(
         sourceView: UIView,
         anchorRect: CGRect? = nil,
         request: ReviewCommentSelectionRequest,
-        router: ReviewCommentSelectionRouter
+        router: ReviewCommentSelectionRouter,
+        onDismiss: (() -> Void)? = nil
     ) {
         guard router.supportsInlineCommentComposer,
               let hostView = hostView(for: sourceView) else {
             router.dispatch(request, presentingViewController: sourceView.nearestViewController)
+            onDismiss?()
             return
         }
 
@@ -70,7 +76,8 @@ enum ReviewCommentInlineDraftPresenter {
             router: router,
             quickComments: router.inlineQuickComments,
             sourceView: sourceView,
-            anchorRect: rect
+            anchorRect: rect,
+            onDismiss: onDismiss
         )
         activeView = composer
         composer.present(in: hostView)
@@ -160,6 +167,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
     private let router: ReviewCommentSelectionRouter
     private let quickComments: [QuickCommentTemplate]
     private let anchorRect: CGRect
+    private var onDismiss: (() -> Void)?
     /// Spans the host from its top edge to the keyboard layout guide, so its
     /// height is the keyboard's top edge in host coordinates. UIKit moves the
     /// guide with the keyboard in the keyboard's own animation, so no
@@ -195,13 +203,15 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         router: ReviewCommentSelectionRouter,
         quickComments: [QuickCommentTemplate],
         sourceView: UIView,
-        anchorRect: CGRect
+        anchorRect: CGRect,
+        onDismiss: (() -> Void)? = nil
     ) {
         self.request = request
         self.router = router
         self.quickComments = quickComments
         self.sourceView = sourceView
         self.anchorRect = anchorRect
+        self.onDismiss = onDismiss
         super.init(frame: .zero)
         setup()
     }
@@ -278,6 +288,8 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
     private func teardown(cancelOwnedVoiceInput: Bool) {
         guard !isTornDown else { return }
         isTornDown = true
+        onDismiss?()
+        onDismiss = nil
         isObservingVoiceInput = false
         inputTextView.resignFirstResponder()
         if cancelOwnedVoiceInput {

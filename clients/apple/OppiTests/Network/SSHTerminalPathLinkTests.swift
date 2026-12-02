@@ -451,6 +451,43 @@ struct SSHTerminalHoldMenuTitleTests {
         #expect(SSHTerminalGridView.linkText(for: SSHTerminalHeldCell(text: "notes.md", spans: [], hyperlink: nil)) == nil)
     }
 
+    /// A held word can be commented on: the mic and Comment come after Open and
+    /// Copy Link and before Copy; in a program that takes the mouse, Select Text
+    /// ends the menu, even on a blank cell.
+    @Test func aHeldWordOffersCommentBeforeCopyAndAMouseProgramOffersSelectText() throws {
+        let comment: [UIMenuElement] = [UIAction(title: "") { _ in }, UIAction(title: "Comment") { _ in }]
+        let word = SSHTerminalHeldCell(text: "build.log", spans: [], hyperlink: "https://example.com/build.log")
+        let menu = try #require(SSHTerminalGridView.holdMenu(
+            held: word,
+            target: .web(url: URL(string: "https://example.com/build.log")!, hostLabel: "example.com"),
+            comment: comment,
+            canPaste: true,
+            open: { _ in }, copy: {}, copyLink: {}, paste: {},
+            selectText: {}
+        ))
+        #expect(menu.children.map(\.title) == [
+            "Open example.com", "Copy Link to example.com", "", "Comment", "Copy", "Paste", "Select Text",
+        ])
+
+        // Nothing to comment on in a blank cell; Select Text still shows.
+        let blank = try #require(SSHTerminalGridView.holdMenu(
+            held: SSHTerminalHeldCell(text: "", spans: [], hyperlink: nil),
+            target: nil, comment: comment, canPaste: true,
+            open: { _ in }, copy: {}, copyLink: {}, paste: {}, selectText: {}
+        ))
+        #expect(blank.children.map(\.title) == ["Paste", "Select Text"])
+
+        // A dragged selection: the mic and Comment, then Copy. Nothing else.
+        #expect(SSHTerminalGridView.selectionMenu(comment: comment, copy: {}).children.map(\.title) == ["", "Comment", "Copy"])
+    }
+
+    /// UIKit asks the delegate for the menu through the protocol's own selector; a
+    /// method that only looks like it is never called, and the hold showed Paste alone.
+    @Test func theGridAnswersUIKitsMenuRequest() throws {
+        let grid = SSHTerminalGridView(channel: try SSHTerminalChannel(), paste: { _ in }, followChanged: { _ in })
+        #expect(grid.responds(to: #selector(UIEditMenuInteractionDelegate.editMenuInteraction(_:menuFor:suggestedActions:))))
+    }
+
     @Test func aPlainCellKeepsTheSystemMenu() {
         #expect(
             SSHTerminalGridView.holdMenu(

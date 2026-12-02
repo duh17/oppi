@@ -1,0 +1,1 @@
+- **Client:** You can comment on terminal output the way you comment on chat text: select text in the terminal, choose **Comment**, and the staged comments appear in the bar with a **Send** button that sends them all to the coding agent in front, or pastes them into any other program. See [Comment on output](docs/terminal.md#comment-on-output).

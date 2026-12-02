@@ -124,10 +124,13 @@ enum ReviewCommentSurfaceKind: Equatable {
     case fullScreenTerminal
     case fullScreenMarkdown
     case fullScreenThinking
+    /// The live SSH terminal's grid (a host's shell, a Rex or Herdr pane).
+    case sshTerminal
 
     var usesInlineCommentWidget: Bool {
         switch self {
-        case .toolExpandedText, .fullScreenCode, .fullScreenDiff, .fullScreenSource, .fullScreenTerminal, .fullScreenMarkdown, .fullScreenThinking:
+        case .toolExpandedText, .fullScreenCode, .fullScreenDiff, .fullScreenSource, .fullScreenTerminal, .fullScreenMarkdown,
+             .fullScreenThinking, .sshTerminal:
             true
         case .assistantProse, .userMessage, .assistantCodeBlock, .assistantTable, .thinking, .toolCommand, .toolOutput:
             false
