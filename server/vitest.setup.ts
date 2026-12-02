@@ -55,6 +55,38 @@ export function clearTailscaleBinaryOverride(environment: NodeJS.ProcessEnv): vo
 }
 clearTailscaleBinaryOverride(process.env);
 
+const PROVIDER_AUTH_ENV_VARS = [
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_OAUTH_TOKEN",
+  "COPILOT_GITHUB_TOKEN",
+  "HF_TOKEN",
+  "GOOGLE_CLOUD_PROJECT",
+  "GCLOUD_PROJECT",
+  "GOOGLE_CLOUD_LOCATION",
+  "GOOGLE_APPLICATION_CREDENTIALS",
+  "AWS_PROFILE",
+  "AWS_ACCESS_KEY_ID",
+  "AWS_SECRET_ACCESS_KEY",
+  "AWS_BEARER_TOKEN_BEDROCK",
+  "AWS_CONTAINER_CREDENTIALS_RELATIVE_URI",
+  "AWS_CONTAINER_CREDENTIALS_FULL_URI",
+  "AWS_WEB_IDENTITY_TOKEN_FILE",
+] as const;
+
+/**
+ * Pi's model registry treats any matching provider API key or cloud credential in the
+ * shell environment as a signed-in model provider. Scrub them so tests that expect an
+ * unauthenticated server (or deterministic model selection) never depend on the
+ * developer's shell. Tests that need a key set it themselves.
+ */
+export function clearProviderAuthEnvironment(environment: NodeJS.ProcessEnv): void {
+  for (const name of Object.keys(environment)) {
+    if (name.endsWith("_API_KEY")) delete environment[name];
+  }
+  for (const name of PROVIDER_AUTH_ENV_VARS) delete environment[name];
+}
+clearProviderAuthEnvironment(process.env);
+
 const gitLocalVariableNames = execFileSync("git", ["rev-parse", "--local-env-vars"], {
   encoding: "utf8",
 })
