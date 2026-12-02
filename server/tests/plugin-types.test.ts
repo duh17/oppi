@@ -18,6 +18,7 @@ const EXAMPLES = [
   "example-release-notes",
   "example-shelf",
   "example-datasource",
+  "example-rex-panes",
 ];
 
 /** A folder outside the repository with the package installed as `oppi`, its types built. */

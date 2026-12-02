@@ -116,6 +116,7 @@ const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
   "oppi-example-bookmarks",
   "oppi-example-datasource",
   "oppi-example-release-notes",
+  "oppi-example-rex-panes",
   "oppi-example-shelf",
 ]);
 

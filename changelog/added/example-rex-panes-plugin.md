@@ -1,0 +1,1 @@
+- **Server:** New example plugin `example-rex-panes`, off by default: a durable chat can start other agents, a shell, or any command in Rex terminal panes, type into them, and read their screens, and its **Rex Panes** pill opens each pane in the terminal. See [Plugins](docs/extensions/plugins.md#examples).

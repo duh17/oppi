@@ -314,6 +314,7 @@ describe("plugins from Pi packages", () => {
       "oppi-example-bookmarks",
       "oppi-example-datasource",
       "oppi-example-release-notes",
+      "oppi-example-rex-panes",
       "oppi-example-shelf",
       "probe",
       "subagents",

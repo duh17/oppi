@@ -24,7 +24,8 @@
       "./example-board",
       "./example-shelf",
       "./example-datasource",
-      "./example-release-notes"
+      "./example-release-notes",
+      "./example-rex-panes"
     ]
   }
 }

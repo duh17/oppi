@@ -1,5 +1,6 @@
-import { writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -21,7 +22,14 @@ import { Storage } from "../src/storage.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createServerResourceRoutes } from "../src/routes/server-resources.js";
 import type { RouteContext } from "../src/routes/types.js";
-import { announceViewListings, CHAT_INDEX_ID, serveViewSessions } from "../src/plugin-views.js";
+import {
+  announceViewListings,
+  CHAT_INDEX_ID,
+  serveViewSessions,
+  type ViewConversation,
+  type ViewSessionTarget,
+} from "../src/plugin-views.js";
+import { panesView } from "../plugins/example-rex-panes/server.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type { ServerMessage, Session, Workspace } from "../src/types.js";
@@ -70,6 +78,124 @@ function shelfTiles(page: unknown): string[] {
       [`${section.id}:`, tile.link, tile.title].filter(Boolean).join(" "),
     ),
   );
+}
+
+/** The Rex panes drawer's rows as `title · status · link`, `-` for a row with no link. */
+function paneRows(page: unknown): string[] {
+  return ((page as Page | undefined)?.sections[0]?.rows ?? []).map((row) =>
+    [row.title, (row.status as { text: string }).text, row.link ?? "-"].join(" · "),
+  );
+}
+
+/**
+ * A stand-in `rex` in a folder of its own, put first on PATH: it records each argument list it
+ * gets in `calls.jsonl` and keeps sessions, blocks and what was typed in `state.json`, answering
+ * as Rex does (JSON with `--json`, exit 3 for a target it does not have).
+ */
+function fakeRex(): {
+  dir: string;
+  calls(): string[][];
+  end(block: string): void;
+  moveTo(block: string, session: string): void;
+  failNext(): void;
+} {
+  const dir = makeTempDir("oppi-fake-rex-");
+  const script = `#!${process.execPath}
+const fs = require("node:fs");
+const path = require("node:path");
+const dir = path.dirname(process.argv[1]);
+const file = path.join(dir, "state.json");
+const argv = process.argv.slice(2);
+fs.appendFileSync(path.join(dir, "calls.jsonl"), JSON.stringify(argv) + "\\n");
+const state = fs.existsSync(file)
+  ? JSON.parse(fs.readFileSync(file, "utf8"))
+  : { next: 1, sessions: {}, programs: {}, screens: {} };
+const args = [...argv];
+while (args[0] && (args[0].startsWith("--autostart") || args[0] === "--timeout"))
+  args.splice(0, args[0] === "--timeout" ? 2 : 1);
+const dash = args.indexOf("--");
+const words = dash < 0 ? args : args.slice(0, dash);
+const rest = dash < 0 ? [] : args.slice(dash + 1);
+const flag = (name) => (words.includes(name) ? words[words.indexOf(name) + 1] : undefined);
+const missing = (kind, id) => {
+  process.stderr.write("Error: " + kind + ' target "' + id + '" not found\\n');
+  process.exit(3);
+};
+const live = (block) => Object.values(state.sessions).some((blocks) => blocks.includes(block));
+const open = (session) => {
+  const block = "block:fake-" + state.next++;
+  state.sessions[session].push(block);
+  state.programs[block] = rest[0] ? path.basename(rest[0]) : "zsh";
+  state.screens[block] = ["$ " + rest.join(" ")];
+  return block;
+};
+const print = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
+if (fs.existsSync(path.join(dir, "fail-next"))) {
+  fs.rmSync(path.join(dir, "fail-next"));
+  process.stderr.write("Error: connecting to Rex server: timed out\\n");
+  process.exit(4);
+}
+const block = flag("-b");
+const session = flag("-s");
+const verb = words[0] === "window" || words[0] === "block" ? words[0] + " " + words[1] : words[0];
+if (verb === "new") {
+  const created = "session:fake-" + state.next++;
+  state.sessions[created] = [];
+  print({ session_id: created, initial_windows: [{ block_ids: [open(created)] }] });
+} else if (verb === "block ls" && words.includes("-A")) {
+  process.stdout.write(Object.values(state.sessions).flat().map((id) => id + "\\n").join(""));
+} else if (verb === "block inspect") {
+  const owner = Object.keys(state.sessions).find((id) => state.sessions[id].includes(words[2]));
+  if (!owner) missing("block", words[2]);
+  print({ session_id: owner, block: { block_id: words[2] } });
+} else if (verb === "window new" || verb === "block ls") {
+  if (!state.sessions[session]) missing("session", session);
+  if (verb === "window new") print({ block_ids: [open(session)] });
+  else print({ blocks: state.sessions[session].map((id) => ({ block_id: id })) });
+} else {
+  if (!live(block)) missing("block", block);
+  if (verb === "block call")
+    print({ last_exit: null, child: { name: "login" }, foreground: { name: state.programs[block] } });
+  else if (verb === "send") state.screens[block].push(rest.join(" "));
+  else if (verb === "send-key") state.screens[block].push("<" + words.at(-1) + ">");
+  else if (verb === "capture") process.stdout.write(state.screens[block].join("\\n") + "\\n");
+}
+fs.writeFileSync(file, JSON.stringify(state));
+`;
+  writeFileSync(join(dir, "rex"), script);
+  chmodSync(join(dir, "rex"), 0o755);
+  return {
+    dir,
+    calls: () =>
+      readFileSync(join(dir, "calls.jsonl"), "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line) as string[]),
+    /** The pane's program exits: Rex closes its block. */
+    end(block) {
+      const file = join(dir, "state.json");
+      const state = JSON.parse(readFileSync(file, "utf8")) as {
+        sessions: Record<string, string[]>;
+      };
+      for (const [session, blocks] of Object.entries(state.sessions))
+        state.sessions[session] = blocks.filter((candidate) => candidate !== block);
+      writeFileSync(file, JSON.stringify(state));
+    },
+    /** Rex does not answer the next call, as while it restarts. */
+    failNext() {
+      writeFileSync(join(dir, "fail-next"), "");
+    },
+    /** The person moves the pane's tab to another Rex session; the block keeps its id. */
+    moveTo(block, session) {
+      this.end(block);
+      const file = join(dir, "state.json");
+      const state = JSON.parse(readFileSync(file, "utf8")) as {
+        sessions: Record<string, string[]>;
+      };
+      state.sessions[session] = [...(state.sessions[session] ?? []), block];
+      writeFileSync(file, JSON.stringify(state));
+    },
+  };
 }
 
 /** `harness`, whose conversations take 20 ms to open, as on a slow disk. */
@@ -302,9 +428,15 @@ describe("example plugins", () => {
         source: "built-in",
         state: "off",
       }),
+      expect.objectContaining({
+        name: "oppi-example-rex-panes",
+        source: "built-in",
+        state: "off",
+      }),
       expect.objectContaining({ name: "oppi-example-shelf", source: "built-in", state: "off" }),
     ]);
     expect(examples.map((row) => row.plugin)).toEqual([
+      expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
@@ -527,6 +659,207 @@ describe("example plugins", () => {
       reason: "off",
       message: expect.stringContaining("example-shelf"),
     });
+  });
+
+  it("rex-panes: starts and drives panes with the agent's words as arguments, lists each chat's own, and keeps a pill only while one runs", async () => {
+    const rex = fakeRex();
+    const path = process.env.PATH;
+    process.env.PATH = `${rex.dir}${delimiter}${path}`;
+    try {
+      const f = await fixture();
+      await f.manager.setPluginEnabled("example-rex-panes", true);
+      const chat = await f.session("Rex panes");
+      const other = await f.session("Another chat");
+
+      // Each word reaches Rex as one argument, after `--`: nothing reads `$(…)` or `;`.
+      const tricky = ["claude", "--append-system-prompt", "$(touch pwned); echo hi"];
+      const first = await f.call(chat, "example_rex_start", { command: tricky, name: "Reviewer" });
+      expect(first).toEqual({
+        isError: false,
+        text: [
+          'Started "Reviewer" as pane-1.',
+          "Rex session_id: session:fake-1",
+          "Rex block_id: block:fake-2",
+          "Open it: oppi://terminal/rex?session=session:fake-1&block=block:fake-2",
+        ].join("\n"),
+      });
+      // The chat's second pane is a tab in its Rex session, named after its program.
+      expect((await f.call(chat, "example_rex_start", { command: ["bash"] })).text).toContain(
+        'Started "bash" as pane-2.',
+      );
+      expect(
+        await f.call(chat, "example_rex_send", { pane: "pane-1", text: "-h; echo $HOME" }),
+      ).toEqual({ isError: false, text: "Sent to pane-1 and pressed Return." });
+      expect(await f.call(chat, "example_rex_read", { pane: "pane-1" })).toEqual({
+        isError: false,
+        text: `pane-1 (Reviewer), its last 60 lines at most:\n$ ${tricky.join(" ")}\n-h; echo $HOME\n<enter>`,
+      });
+      const calls = rex.calls().map((args) => args.slice(3)); // after the global options
+      expect(calls).toEqual([
+        [
+          "new",
+          // Named after the chat where the server names sessions.
+          expect.stringMatching(/^oppi-/),
+          "--window=Reviewer",
+          "-c",
+          f.dir,
+          "--json",
+          "--",
+          ...tricky,
+        ],
+        ["window", "new", "-s", "session:fake-1", "bash", "-c", f.dir, "--json", "--", "bash"],
+        ["send", "-b", "block:fake-2", "--", "-h; echo $HOME"],
+        ["send-key", "-b", "block:fake-2", "enter"],
+        ["capture", "-b", "block:fake-2", "--trim"],
+      ]);
+
+      // Another chat has panes of its own: none.
+      expect(await f.call(other, "example_rex_read", { pane: "pane-1" })).toEqual({
+        isError: true,
+        text: expect.stringContaining("This chat has started no Rex panes."),
+      });
+      expect(await f.call(chat, "example_rex_send", { pane: "pane-9", text: "hi" })).toEqual({
+        isError: true,
+        text: expect.stringContaining(
+          'This chat has no pane "pane-9". Its panes: pane-1 (Reviewer), pane-2 (bash).',
+        ),
+      });
+
+      const app = f.screens();
+      const watch = (id: string, entry: string, session: Session) =>
+        app.send({
+          type: "watch",
+          watch: id,
+          entry,
+          scope: `session:${session.id}`,
+          page: "list",
+          v: 1,
+        });
+      const pill = (open: string) =>
+        `Rex Panes · ${open} · oppi://panel?session=${chat.id}&id=example-rex-panes`;
+      const link = (block: string, session = "session:fake-1") =>
+        `oppi://terminal/rex?session=${session}&block=${block}`;
+      watch("i1", CHAT_INDEX_ID, chat);
+      watch("i2", CHAT_INDEX_ID, other);
+      watch("w1", "example-rex-panes", chat);
+      await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("2 open")]));
+      await vi.waitFor(() => expect(app.replica("i2")).toMatchObject({ title: "Chat" }));
+      expect(pills(app.replica("i2"))).toEqual([]);
+      // Newest first, each opening its pane, with what it runs now.
+      await vi.waitFor(() =>
+        expect(paneRows(app.replica("w1"))).toEqual([
+          `bash · Running · bash · ${link("block:fake-3")}`,
+          `Reviewer · Running · claude · ${link("block:fake-2")}`,
+        ]),
+      );
+
+      // The person moves Reviewer's tab to another Rex session, and bash exits, so Rex closes its
+      // pane. Reviewer still runs, found by its block id, and opens where it is now; bash has
+      // ended, with nothing to open, not an error.
+      rex.moveTo("block:fake-2", "session:elsewhere");
+      rex.end("block:fake-3");
+      expect(await f.call(chat, "example_rex_read", { pane: "pane-2" })).toEqual({
+        isError: false,
+        text: "pane-2 has ended: Rex no longer has its pane.",
+      });
+      await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("1 open")]));
+      await vi.waitFor(() =>
+        expect(paneRows(app.replica("w1"))).toEqual([
+          "bash · Ended · -",
+          `Reviewer · Running · claude · ${link("block:fake-2", "session:elsewhere")}`,
+        ]),
+      );
+
+      // The last running pane ends: the pill goes, and the open drawer still lists both, ended.
+      rex.end("block:fake-2");
+      await f.call(chat, "example_rex_read", { pane: "pane-1" });
+      await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([]));
+      await vi.waitFor(() =>
+        expect(paneRows(app.replica("w1"))).toEqual(["bash · Ended · -", "Reviewer · Ended · -"]),
+      );
+
+      // After a restart, the drawer lists the same panes from the chat's document.
+      await f.manager.stopSession(chat.id);
+      await f.restart();
+      const after = f.screens();
+      after.send({
+        type: "watch",
+        watch: "w1",
+        entry: "example-rex-panes",
+        scope: `session:${chat.id}`,
+        page: "list",
+        v: 1,
+      });
+      await vi.waitFor(() =>
+        expect(paneRows(after.replica("w1"))).toEqual(["bash · Ended · -", "Reviewer · Ended · -"]),
+      );
+    } finally {
+      process.env.PATH = path;
+    }
+  });
+
+  it("rex-panes: the pill's timer asks again only for a chat whose pill last found a pane open", async () => {
+    const rex = fakeRex();
+    const path = process.env.PATH;
+    process.env.PATH = `${rex.dir}${delimiter}${path}`;
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const created = JSON.parse(
+        execFileSync(join(rex.dir, "rex"), ["new", "chat", "--json", "--", "bash"], {
+          encoding: "utf8",
+        }),
+      ) as { session_id: string; initial_windows: { block_ids: string[] }[] };
+      const block = created.initial_windows[0]!.block_ids[0]!;
+      const chatWith = (sessionId: string, panes: object[]): ViewSessionTarget => ({
+        scope: "session",
+        sessionId,
+        conversation: {
+          conversationId: 1,
+          snapshot: async () => ({ panes }),
+        } as unknown as ViewConversation,
+      });
+      const pane = { id: "pane-1", name: "bash", command: ["bash"], session: created.session_id };
+      const running = chatWith("chat-with-a-pane", [{ ...pane, block }]);
+      const empty = chatWith("chat-without-panes", []);
+      const pill = (target: ViewSessionTarget) =>
+        panesView.load({ page: "list", target, summary: true }, undefined, context);
+      expect(await pill(running)).toBeDefined();
+      expect(await pill(empty)).toBeUndefined();
+
+      const ticks = { running: 0, empty: 0 };
+      const stops = [
+        panesView.watch!(
+          { page: "list", target: running, summary: true },
+          () => ticks.running++,
+          context,
+        ),
+        panesView.watch!(
+          { page: "list", target: empty, summary: true },
+          () => ticks.empty++,
+          context,
+        ),
+      ];
+      vi.advanceTimersByTime(45_000);
+      expect(ticks).toEqual({ running: 3, empty: 0 });
+
+      // Rex does not answer once: the pill hides for that tick, its timer keeps asking, and the
+      // next answer shows it again.
+      rex.failNext();
+      expect(await pill(running)).toBeUndefined();
+      vi.advanceTimersByTime(15_000);
+      expect(ticks).toEqual({ running: 4, empty: 0 });
+      expect(await pill(running)).toBeDefined();
+
+      // Its pane ends: the next pill load finds none open, and the timer stops asking.
+      rex.end(block);
+      expect(await pill(running)).toBeUndefined();
+      vi.advanceTimersByTime(45_000);
+      expect(ticks).toEqual({ running: 4, empty: 0 });
+      for (const stop of stops) stop();
+    } finally {
+      vi.useRealTimers();
+      process.env.PATH = path;
+    }
   });
 
   it("release-notes: returns the top of the workspace's CHANGELOG.md, and an error without one", async () => {

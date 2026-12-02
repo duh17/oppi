@@ -1,0 +1,7 @@
+{
+  "name": "oppi-example-rex-panes",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Oppi example plugin (off by default): tools that start and drive commands in Rex terminal panes, and a chat view that opens each pane.",
+  "type": "module"
+}
