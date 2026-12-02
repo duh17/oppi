@@ -11,6 +11,7 @@
 | iOS user journey | The E2E lane | [iOS E2E tests](apple.md#ios-e2e-tests) |
 | Coverage, privacy manifest, project file | Coverage gate, archive report, `clients/apple/scripts/generate-project.sh` | [Apple](apple.md) |
 | `dev/**/*.md` | `bun scripts/dev-docs-guard.ts` | [dev/README.md](../README.md#what-belongs-in-dev) |
+| `changelog/`, `CHANGELOG.md`, `docs/` | `bun scripts/release/changelog.ts check` | [changelog/README.md](../../changelog/README.md) |
 | A red pre-push or land gate | Read the summary lines | [Gate reports](#gate-reports) |
 
 - Never pipe `sim-pool.sh` output through `grep`, `tail`, or `head`; read its summary and log paths. Long runs go through `background_job`.

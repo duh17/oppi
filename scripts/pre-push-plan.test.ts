@@ -81,6 +81,28 @@ describe("pre-push gate planning", () => {
     expect([plan.server, plan.apple, plan.harness, plan.simPool, plan.docs]).toEqual(["none", "none", true, false, true]);
   });
 
+  test.each([
+    ["a fragment", ["changelog/fixed/x.md"], true],
+    ["the changelog", ["CHANGELOG.md"], true],
+    ["a public doc", ["docs/extensions/views.md"], true],
+    ["the checker", ["scripts/release/changelog.ts"], true],
+    ["a dev doc", ["dev/architecture.md"], false],
+    ["the README", ["README.md"], false],
+    ["server source", ["server/src/server.ts"], false],
+  ] as const)("runs the changelog check for %s: %p", (_name, paths, expected) => {
+    expect(planForPaths(paths).changelog).toBe(expected);
+  });
+
+  test("a changelog doc push plans no product lane", () => {
+    const plan = planForPaths(["changelog/added/x.md", "CHANGELOG.md", "docs/usage.md"]);
+    expect([plan.server, plan.apple, plan.harness, plan.changelog]).toEqual(["none", "none", false, true]);
+  });
+
+  test("a changelog checker change runs its tests in the harness lane and no product lane", () => {
+    const plan = planForPaths(["scripts/release/changelog.ts", "scripts/release/changelog.test.ts"]);
+    expect([plan.server, plan.apple, plan.harness, plan.simPool, plan.changelog]).toEqual(["none", "none", true, false, true]);
+  });
+
   test("deduplicates and sorts paths for deterministic cache input", () => {
     const plan = planForPaths(["server/src/z.ts", "server/src/a.ts", "server/src/z.ts"]);
     expect(plan.changedPaths).toEqual(["server/src/a.ts", "server/src/z.ts"]);

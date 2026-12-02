@@ -1,57 +1,17 @@
 # Changelog
 
-All notable changes to Oppi will be documented in this file.
-
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and Oppi uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) for public releases.
+All notable changes to Oppi are in this file. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and public releases use [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## Versioning policy
 
-- **Major** versions include incompatible client/server protocol changes or other user-visible breaking changes that require manual migration.
-- **Minor** versions include backward-compatible features, new app/server capabilities, and additive protocol extensions.
-- **Patch** versions include bug fixes, performance improvements, hardening, documentation updates, and dependency updates.
+- **Major** versions break the client and server protocol, or need a manual migration.
+- **Minor** versions add features and backward-compatible protocol extensions.
+- **Patch** versions fix bugs, harden, and update docs and dependencies.
 - TestFlight build numbers, Apple build numbers, and internal tags are not SemVer releases.
 
-When a release includes multiple artifacts, the release heading uses the public tag/version. The entry notes component versions that differ, such as the iOS marketing version, macOS marketing version, or npm `oppi-server` version.
+A release heading uses the public version. The entry names any component version that differs, such as the iOS version or the `oppi-server` version.
 
-## Changelog style
-
-Keep one top-level product changelog for coordinated client/server releases. Use component scopes inside bullets instead of duplicating the same release across multiple files. If `oppi-server` or an Apple client starts releasing on a truly independent cadence, add a component changelog at that artifact root and include it in that artifact's package/release.
-
-Unreleased entries are not written here. Each change adds its bullet as a small file in [`changelog/`](changelog/README.md), in the folder for its section, so two changes never edit the same file. The release cut moves every fragment into a new version section below `[Unreleased]` and deletes the fragments.
-
-An entry tells someone who runs Oppi what is different after they update. Write it for the people using the app and server, not for a reviewer of the diff.
-
-- **Include** what a user, operator, or extension author can notice: new or changed behavior, noticeable performance changes, fixes for bugs that reached a shipped build, security and privacy fixes, removals, and anything that needs action on update.
-- **Leave out** refactors, renames, test and CI work, contributor scripts, internal storage layout, and bugs that appeared and were fixed in the same unreleased cycle. When a refactor changes what users see, describe only that change.
-- **One bullet per feature or fix, one or two sentences.** Say what changed and where (screen, setting, command, or API), not how it works. Edge cases, limits, and wire details belong in `docs/` or the commit message; link the doc.
-- **Update, don't append.** When later work changes an unreleased feature, rewrite its fragment so the next release describes the current state. No bullet may contradict a later one.
-- **Migration notes** hold whatever needs action or breaks a mixed-version setup: version requirements, breaking protocol changes, irreversible data migrations, and config changes.
-
-Use these component scopes:
-
-- **Client:** iOS/macOS app changes, UI, onboarding, app settings, TestFlight-facing behavior.
-- **Server:** CLI, pairing, session runtime, policy, storage, telemetry, extensions, npm package behavior.
-- **Protocol:** wire-contract changes that require both server and Apple updates.
-- **Docs:** README, setup, security, release, and troubleshooting docs.
-- **Build:** requirements for building Oppi from source.
-
-Example:
-
-```markdown
-### Changed
-
-- **Client:** **Settings → Chat → Style** picks Full, Compact, or Chat. It replaces the Compact Turns toggle.
-
-### Fixed
-
-- **Client:** A server reached through the in-app Tailscale proxy no longer stays on "Connecting…" after a launch where its first connection attempt failed while the proxy was still starting. After any first-connection failure that waiting can clear (a timeout, an unreachable server, a server error), the app retries on its own while it is open, after 1, 2, 4, 8, 16, then every 30 seconds, and stops once connected or when the server rejects the connection.
-- **Server:** `oppi doctor` on Linux no longer aborts with `Command failed: launchctl print …`; it skips the macOS LaunchAgent check. `oppi server` commands on Linux say to run `oppi serve` under systemd or Docker instead of crashing.
-- **Client:** Tapping a notification while another chat is open shows the tapped session instead of an empty timeline.
-
-### Migration notes
-
-- **Compatibility:** Build 55 requires `oppi-server@0.52.0`; update the app and the server together.
-```
+To write an entry, see [Changelog fragments](changelog/README.md).
 
 ## [Unreleased]
 <!-- Entries for the next release are fragments in changelog/; the release cut moves them here. Don't add entries to this section. -->
@@ -67,7 +27,7 @@ Durable chats show their jobs and subagents as chat views in a drawer above the 
 - **Client/Server:** The 3D viewer opens USD (`.usd`, `.usda`, `.usdc`), `.reality`, STL, OBJ, PLY and Alembic models as well as USDZ, inline, full screen and in the file browser, centred and lit, with the model's size and triangle count. A model's own animation plays and loops, with a pause button. See [3D models](docs/viewers.md#3d-models).
 - **Client/Server:** An Ask question can say what it is about, and each option can open a detail page in the reader (screenshots, mockups, file links, diffs) for comparing the options; the `ask` tool takes an optional Markdown `context` per question and `detail` per option. Asks without them look as before.
 - **Client/Server:** An audio embed (`![[song.mp3]]`) shows the file's cover art, a waveform you can scrub, and the title, artist and album from its tags, as do the full-screen player, the lock screen and Control Center; a file without a cover gets one drawn from its title. See [Attachments](docs/extensions/attachments.md#markdown-embeds).
-- **Client/Server:** Chat views: a durable chat shows a pill by the composer for each plugin view that has something to show, with its title, status, running count and progress, and the pill opens the view's page. A plugin adds one with the `chat()` placement in `oppi/v1`, drawn from its saved state, so it is back after a restart. See [Chat views](docs/extensions/plugins.md#chat-views).
+- **Client/Server:** Chat views: a durable chat shows a pill by the composer for each plugin view that has something to show, with its title, status, running count and progress, and the pill opens the view's page. A plugin adds one with the `chat()` placement in `oppi/v1`, drawn from its saved state, so it is back after a restart. See [Chat views](docs/extensions/views.md#chat-views).
 - **Client/Server:** The Context panel lists the session's system prompt by section, each under what adds it (Pi, you, your Agent, an Oppi hint, a tool, a Skill or MCP server list, a plugin), sized in tokens, and opens any section or the whole prompt in the reader. In a classic session the prompt's size now also counts what extensions add to each request.
 - **Server:** Data sources: `defineDataSource` in `oppi/v1` lets a plugin offer live, read-only data, a table or an audio track, that a chart, table, map or audio card reads by a `datasource:` path. `oppi datasource list` prints each enabled source with its parameters and columns, and the `example-datasource` plugin ships off. See [Data sources](docs/extensions/data-sources.md).
 - **Client:** Charts, tables and maps in one message or note link through the columns they share: scrubbing a chart moves every linked chart's cursor and marks the nearest table row and map point, and tapping a bar, row or map feature highlights that category everywhere.
@@ -79,8 +39,8 @@ Durable chats show their jobs and subagents as chat views in a drawer above the 
 - **Server:** `oppi render <file>` checks how the app draws a Markdown document, from the installed package: a verdict per chart, table and map in the app's own words, with Vega-Lite blocks checked against the app's subset and linked columns, layouts and `datasource:` paths listed. It asks a connected app to draw the document as PNG pages and waits for them; with no picture, it names each device it passed over and why.
 - **Client:** Pinned sessions lead **All Sessions** and their workspace's list in a **Pinned** section above **Your Turn**, in your pin order; pin and unpin from a row's swipe or hold menu, and reorder with **Edit**. See [Sessions](docs/sessions.md#the-session-list).
 - **Client:** **Pin** sits in a link's own long-press menu on iPhone and iPad, for a web page, a file or folder link, and an `oppi://session/…` link, so pinning needs no pane.
-- **Server:** `defineView` in `oppi/v1` gives a plugin pages with actions, in the sidebar, Settings, the server menu or by a chat's composer, with rows for running work (a ticking count, progress, a button, folding detail, place tiles); a page follows its extension's switch. Skills, MCP Servers, the Dictation Dictionary, Usage and Server Metrics are views now, `oppi view show <id>` prints any of them as text, and `defineView` replaces `defineScreen` and `Sidebar`. See [Plugins](docs/extensions/plugins.md#views).
-- **Server:** Your own plugins in `~/.pi/agent/plugins/` or a Pi package can add pages to the sidebar, Settings, a chat's composer or a link, loaded by `oppi extensions reload` with no restart, and `definePlugin({ extension, dataSources })` replaces the facet code for a plugin that only contributes. Every built-in plugin but the core can be turned off, removed with `oppi extensions remove`, or replaced by one of yours with its name. See [Your own page](docs/extensions/plugins.md#your-own-page).
+- **Server:** `defineView` in `oppi/v1` gives a plugin pages with actions, in the sidebar, Settings, the server menu or by a chat's composer, with rows for running work (a ticking count, progress, a button, folding detail, place tiles); a page follows its extension's switch. Skills, MCP Servers, the Dictation Dictionary, Usage and Server Metrics are views now, `oppi view show <id>` prints any of them as text, and `defineView` replaces `defineScreen` and `Sidebar`. See [Plugins](docs/extensions/views.md).
+- **Server:** Your own plugins in `~/.pi/agent/plugins/` or a Pi package can add pages to the sidebar, Settings, a chat's composer or a link, loaded by `oppi extensions reload` with no restart, and `definePlugin({ extension, dataSources })` replaces the facet code for a plugin that only contributes. Every built-in plugin but the core can be turned off, removed with `oppi extensions remove`, or replaced by one of yours with its name. See [Your own page](docs/extensions/views.md#a-sidebar-page).
 - **Client/Server:** **Server Settings → Prompt Texts** shows the Mobile Output Guide and the Oppi docs and CLI hints as sessions get them, to edit or reset to Oppi's default. All the text Oppi adds is shorter and no longer repeats what the tools' own descriptions say; a text you edited is kept as you wrote it.
 - **Client:** Push alerts and the Live Activity's top line are encrypted post-quantum: the app registers an X-Wing key (ML-KEM-768 with X25519) beside its X25519 key, and a server with this release encrypts to it, so an alert recorded today cannot be read later with a quantum computer. With an older server, or one that cannot encrypt X-Wing, alerts keep the X25519 encryption. See [Privacy](docs/privacy.md#push-notifications).
 - **Client:** The app draws a picture when an agent runs `oppi render`. The server asks one connected iPhone, iPad or Mac app, which draws the document off screen without asking, in its own theme and text size at the asked width with its live data loaded, and sends back the pages and what each block drew. An iPhone or iPad draws only while Oppi is in front, and no device draws while App Lock is locked; the Mac app draws without coming forward. **Settings → Privacy & Security → Draw Previews for Agents** (on by default) turns it off for the device, and the agent is told `Turned off on "<device>"`.
@@ -103,8 +63,8 @@ Durable chats show their jobs and subagents as chat views in a drawer above the 
 - **Client:** The app icon matches the sidebar's living π: the faded cells are gone, the right leg is half built, and a builder elf, a fairy and a little whale are at work around it.
 - **Client:** The **Chat** style is quieter: a turn's work, a background job's result and other extension events are one dim line each ("Worked 9s · 2 steps ›"), your answers to the agent's questions fold to question and answer, and a reply that only thought gets no "Thought 0s" pill. The chat title is one line without the model under it, and on iPad the composer shows its "+", model and thinking row only while you type.
 - **Client:** A chat view opens in a drawer above the composer, as tall as its page up to the room the composer leaves. The pill opens and collapses it, and one button at the end of the page's first header opens the page full screen, or beside the chat on iPad; a view that can be pinned offers **Pin** in the full-screen page's **…** menu.
-- **Client/Server:** In durable chats, background jobs are a chat view. The **Jobs** pill counts running jobs and unseen failures, and its page shows each job and foreground `bash` call as one row for the whole command, with its folder, CPU, memory, listening ports (**Open host:PORT**), output and **Stop**; finished jobs stay folded until **Clear Finished**, and Classic chats keep their jobs widget. See [Background jobs](docs/sessions.md#background-jobs).
-- **Client/Server:** In durable chats, subagents are a chat view. The **Subagents** pill shows the most urgent count, and its page lists the children that need you, those working, with what each is doing and **Stop**, and recent ones; a child started as a saved Agent shows that Agent's icon. See [Subagents](docs/sessions.md#subagents).
+- **Client/Server:** In durable chats, background jobs are a chat view. The **Jobs** pill counts running jobs and unseen failures, and its page shows each job and foreground `bash` call as one row for the whole command, with its folder, CPU, memory, listening ports (**Open host:PORT**), output and **Stop**; finished jobs stay folded until **Clear Finished**, and Classic chats keep their jobs widget. See [Background jobs](docs/sessions.md#composer-pills-subagents-jobs-and-live).
+- **Client/Server:** In durable chats, subagents are a chat view. The **Subagents** pill shows the most urgent count, and its page lists the children that need you, those working, with what each is doing and **Stop**, and recent ones; a child started as a saved Agent shows that Agent's icon. See [Subagents](docs/sessions.md#composer-pills-subagents-jobs-and-live).
 - **Client/Server:** An image or PDF export of a note leaves credential files out: a chart, table or map that reads a key, token or env file shows **Credential file not included**, even through a symlink. You can still open and read these files in the app, and the editor still refuses to edit them. See [Who can read what](docs/viewers.md#who-can-read-what).
 - **Client/Server:** Opted-in diagnostics also report how live streams, charts, tables, maps and 3D models load, and why a dictation ended, with timings, counts and reasons only, never names, paths or text. See [Privacy](docs/privacy.md#optional-diagnostics).
 - **Docs:** The public docs are one page per task at about a third of their length, starting at [docs/index.md](docs/index.md); extension authoring is under `docs/extensions/`.
@@ -124,7 +84,7 @@ Durable chats show their jobs and subagents as chat views in a drawer above the 
 - **Server:** A message one durable session sends another (`oppi session send`, `oppi session create --prompt`) shows as a card naming the sender, as a subagent's report does, instead of a bubble of your own.
 - **Client:** A Skill's file opens in the same file viewer from **Workspace Settings → Skills**, a chat's **Context** panel and the sidebar's **Skills**, with its bar, and a project's or sandbox workspace's Skill files can be edited there too.
 - **Server:** The workspace list no longer waits for `git status` in every workspace: it answers with the last known counts and updates them a moment later, so a large repository or a busy server no longer holds the list, or the session list after it.
-- **Server:** `oppi stream add` says how to show the new stream under the calling tool row (`--json` adds `watch` with its link, embed and `show` command), and `oppi datasource list` ends with how to embed a data source, chart it, and check the page with `oppi render`. See [Live streams](docs/live-streams.md#from-an-agent) and [Data sources](docs/extensions/data-sources.md#find-what-a-server-offers).
+- **Server:** `oppi stream add` says how to show the new stream under the calling tool row (`--json` adds `watch` with its link, embed and `show` command), and `oppi datasource list` ends with how to embed a data source, chart it, and check the page with `oppi render`. See [Live streams](docs/live-streams.md#from-an-agent) and [Data sources](docs/extensions/data-sources.md#discover-what-a-server-offers).
 
 ### Fixed
 
@@ -165,7 +125,7 @@ Durable chats show their jobs and subagents as chat views in a drawer above the 
 ### Removed
 
 - **Client:** The **Compact** chat style and its **Work Strip** choice; **Full** and **Chat** remain.
-- **Client/Server:** Extension panels: `surface()`, `oppiHost().surfaces()` and the panel builders are gone from `oppi/v1`, and the app no longer draws panels. A plugin's page by the composer is a [chat view](docs/extensions/plugins.md#chat-views); Pi widgets work as before.
+- **Client/Server:** Extension panels: `surface()`, `oppiHost().surfaces()` and the panel builders are gone from `oppi/v1`, and the app no longer draws panels. A plugin's page by the composer is a [chat view](docs/extensions/views.md#chat-views); Pi widgets work as before.
 - **Client/Server:** The Godot pane, its game engine, its experiment and server switch, and the `godot_*` tools; saved Godot pins are dropped.
 - **Server:** The local Grafana telemetry stack and its `telemetry:import*` and `telemetry:grafana:*` scripts; `npm run telemetry:review` still reads the telemetry files.
 - **Server:** Oppi Control: its routes, the `oppi-control` plugin, the `controlSessions` capability and `oppiHost().control()`. **Edit with Oppi** starts ordinary sessions instead.
@@ -182,7 +142,7 @@ Durable chats show their jobs and subagents as chat views in a drawer above the 
 - **Compatibility:** `/server/info` reports `capabilities.sessionEngines` in place of `durableSessions`: apps older than Build 60 show no Classic / Durable pill against this server, and this app still reads `durableSessions` from an older server.
 - **Compatibility:** An older app's **Edit with Oppi** and **Create with Oppi** get `404` from this server; update the app and server together. Old Oppi Control sessions stay in the database, unlisted, with their files left under the data folder to delete by hand.
 - **Server:** On first start, an existing server keeps the built-in plugins it had on (`ask`, background jobs, `subagent`, the SQL explorer) in `experimental.durableExtensions.enabled`, and drops their `disabled` entries: `enabled` is now the only switch for them. It also writes into each saved Agent what it had by omission, after backing up the database; a tool that pushes Agent definitions should send only the keys it manages, because a `null` for a key the server wrote turns that capability off.
-- **Plugins:** A plugin that publishes a panel with `surface()` or imports a panel builder no longer loads, or throws when it calls them. Move it to `defineView` with the `chat()` placement, as `example-board` and `example-shelf` do. See [Chat views](docs/extensions/plugins.md#chat-views).
+- **Plugins:** A plugin that publishes a panel with `surface()` or imports a panel builder no longer loads, or throws when it calls them. Move it to `defineView` with the `chat()` placement, as `example-board` and `example-shelf` do. See [Chat views](docs/extensions/views.md#chat-views).
 - **Plugins:** A plugin whose `server.ts` imports an `@earendil-works` package, a file outside its folder, or a package its `package.json` does not list no longer loads, and `oppi extensions list` names the import. Import those APIs from `oppi/v1`. See [Loading rules](docs/extensions/plugins.md#loading-rules).
 - **Plugins:** `oppiHost().sessions(env).waitForIdle` is replaced by `checkChild(sessionId)`, which does not wait; a plugin that waited for a child submits with `notify`, sleeps on `SubmissionSettled`, and reads the result when it runs again. A plugin that still calls `waitForIdle` fails at the call.
 - **Compatibility:** Push alerts are sealed with AES-256-GCM, and this server sends them only to apps that register that suite: an app older than Build 60 gets no push alerts from it until it updates. Update the app and the server together; this app still opens alerts from an older server.

@@ -104,7 +104,7 @@ run_self_test() {
     bun test "$REPO_ROOT/scripts/pre-push-plan.test.ts" "$REPO_ROOT/scripts/heavy.test.ts" \
       "$REPO_ROOT/scripts/batch-gate.test.ts" "$REPO_ROOT/scripts/batch-gate-health.test.ts" \
       "$REPO_ROOT/scripts/gate-report.test.ts" "$REPO_ROOT/scripts/dev-docs-guard.test.ts" \
-      "$REPO_ROOT/scripts/apple-warnings.test.ts"
+      "$REPO_ROOT/scripts/apple-warnings.test.ts" "$REPO_ROOT/scripts/release/changelog.test.ts"
     if [[ "$mode" != "--no-sim-pool" ]]; then
       "$SIM_POOL" self-test
     fi
@@ -698,6 +698,7 @@ APPLE_MODE="none"
 HARNESS_CHANGED=0
 SIM_POOL_CHANGED=0
 DOCS_CHANGED=0
+CHANGELOG_CHANGED=0
 CHANGED_COUNT=0
 # Fails closed: a planner that says nothing about Release leaves it on.
 APPLE_RELEASE=1
@@ -714,6 +715,7 @@ while IFS='=' read -r key value; do
     HARNESS_CHANGED) HARNESS_CHANGED="$value" ;;
     SIM_POOL_CHANGED) SIM_POOL_CHANGED="$value" ;;
     DOCS_CHANGED) DOCS_CHANGED="$value" ;;
+    CHANGELOG_CHANGED) CHANGELOG_CHANGED="$value" ;;
     CHANGED_COUNT) CHANGED_COUNT="$value" ;;
     APPLE_RELEASE) APPLE_RELEASE="$value" ;;
     APPLE_RELEASE_WHY) APPLE_RELEASE_WHY="$value" ;;
@@ -722,7 +724,7 @@ done <<< "$PLAN_OUTPUT"
 
 case "$SERVER_MODE" in none|changed|full) ;; *) echo "pre-push: invalid server plan." >&2; exit 1 ;; esac
 case "$APPLE_MODE" in none|unit|all) ;; *) echo "pre-push: invalid Apple plan." >&2; exit 1 ;; esac
-[[ "$HARNESS_CHANGED" =~ ^[01]$ && "$SIM_POOL_CHANGED" =~ ^[01]$ && "$DOCS_CHANGED" =~ ^[01]$ && "$APPLE_RELEASE" =~ ^[01]$ && "$CHANGED_COUNT" =~ ^[1-9][0-9]*$ ]] || {
+[[ "$HARNESS_CHANGED" =~ ^[01]$ && "$SIM_POOL_CHANGED" =~ ^[01]$ && "$DOCS_CHANGED" =~ ^[01]$ && "$CHANGELOG_CHANGED" =~ ^[01]$ && "$APPLE_RELEASE" =~ ^[01]$ && "$CHANGED_COUNT" =~ ^[1-9][0-9]*$ ]] || {
   echo "pre-push: incomplete planner output." >&2
   exit 1
 }
@@ -1082,7 +1084,7 @@ run_compile_lane() {
   grep -E '\*\* BUILD' "$build_log" || true
 }
 
-echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED sim_pool=$SIM_POOL_CHANGED docs=$DOCS_CHANGED"
+echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED sim_pool=$SIM_POOL_CHANGED docs=$DOCS_CHANGED changelog=$CHANGELOG_CHANGED"
 
 # Cheap repo-wide invariant that no lane owns: tracked source and configuration
 # must not record an absolute home directory. It runs on every push because an
@@ -1100,6 +1102,15 @@ fi
 if [[ "$DOCS_CHANGED" -eq 1 ]]; then
   if ! run_without_git_local_env bun "$REPO_ROOT/scripts/dev-docs-guard.ts"; then
     echo "pre-push: dev/ docs outside their budgets; see the list above." >&2
+    exit 1
+  fi
+fi
+
+# Changelog fragments keep to the bullet limit in changelog/README.md, and links in the fragments
+# and the newest release resolve. A renamed docs/ heading can break them, so docs/ changes run it too.
+if [[ "$CHANGELOG_CHANGED" -eq 1 ]]; then
+  if ! run_without_git_local_env bun "$REPO_ROOT/scripts/release/changelog.ts" check; then
+    echo "pre-push: changelog check failed; see the list above." >&2
     exit 1
   fi
 fi

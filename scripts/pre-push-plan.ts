@@ -14,6 +14,8 @@ export type PrePushPlan = {
   simPool: boolean;
   /** A `dev/` doc, its budgets, or their guard changed: the hook runs scripts/dev-docs-guard.ts. */
   docs: boolean;
+  /** A fragment, CHANGELOG.md, a public doc, or the checker changed: the hook runs `changelog.ts check`. */
+  changelog: boolean;
   changedPaths: string[];
 };
 
@@ -26,12 +28,22 @@ const gatePolicyPaths = new Set([
   "scripts/heavy.test.ts",
   "scripts/dev-docs-guard.ts",
   "scripts/dev-docs-guard.test.ts",
+  "scripts/release/changelog.ts",
+  "scripts/release/changelog.test.ts",
 ]);
 
 function affectsDevDocs(path: string): boolean {
   return (path.startsWith("dev/") && path.endsWith(".md"))
     || path === "dev/doc-budgets.json"
     || path === "scripts/dev-docs-guard.ts";
+}
+
+// Changelog links point into docs/, so a renamed heading there can break a fragment or the newest release.
+function affectsChangelog(path: string): boolean {
+  return path.startsWith("changelog/")
+    || path === "CHANGELOG.md"
+    || path.startsWith("docs/")
+    || path === "scripts/release/changelog.ts";
 }
 
 // Gate code that is also executable product-adjacent tooling: its own tests run in the hook's
@@ -106,9 +118,11 @@ export function planForPaths(inputPaths: Iterable<string>): PrePushPlan {
   let harness = false;
   let simPool = false;
   let docs = false;
+  let changelog = false;
 
   for (const path of changedPaths) {
     if (affectsDevDocs(path)) docs = true;
+    if (affectsChangelog(path)) changelog = true;
     if (harnessTestedPaths.has(path)) harness = true;
     // unit-shards.ts and ui-shards.ts import scripts/gate-report.ts, and sim-pool self-test is
     // the only gate lane that runs their tests and typechecks them.
@@ -184,7 +198,7 @@ export function planForPaths(inputPaths: Iterable<string>): PrePushPlan {
     apple = strongerApple(apple, "unit");
   }
 
-  return { server, apple, harness, simPool, docs, changedPaths };
+  return { server, apple, harness, simPool, docs, changelog, changedPaths };
 }
 
 /**
@@ -350,6 +364,7 @@ if (import.meta.main) {
     console.log(`HARNESS_CHANGED=${plan.harness ? 1 : 0}`);
     console.log(`SIM_POOL_CHANGED=${plan.simPool ? 1 : 0}`);
     console.log(`DOCS_CHANGED=${plan.docs ? 1 : 0}`);
+    console.log(`CHANGELOG_CHANGED=${plan.changelog ? 1 : 0}`);
     console.log(`CHANGED_COUNT=${plan.changedPaths.length}`);
     console.log(`APPLE_RELEASE=${releaseWhy === null ? 0 : 1}`);
     // Last: the hook reads the rest of the line as the reason.
