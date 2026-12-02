@@ -10,13 +10,13 @@ On iPad, and in any window wide enough, Oppi shows several things side by side: 
 - Double-tap the divider for the default width.
 - Drag the divider to the window's leading edge to fill the window, or to the trailing edge to close the column.
 
-A chat's views open there too. A plugin can add a view to a chat ([chat views](extensions/plugins.md#chat-views)): a pill by the composer, beside the other pills. Tap the pill to open the view in a drawer above the composer, and tap it again to close the drawer. The button at the end of the page's first header moves the view to the column (on iPhone it opens it full screen); there, a view that can be pinned has **Pin** in the page's **…** menu, which adds it to **Pinned**. A view made to open in a pane opens in the column when you tap its pill.
+A chat's views open there too. A plugin can add a [chat view](extensions/views.md#chat-views): a pill above the composer that opens a drawer (or a side column directly when configured with `opens: "pane"`). From the drawer, tap the open button to move it to the side column (or full screen on iPhone), where pinnable views offer **Pin** in **…**.
 
 A workspace's **Files** screen works the same way: the folder list and the open file are two panes.
 
 ## Split panes
 
-⌘D splits the focused pane to the right and ⇧⌘D splits it down. A new pane offers **Sessions**, **Files**, **Terminal**, **Rex**, and **Web Page**, for the features the server has on.
+⌘D splits the focused pane to the right and ⇧⌘D splits it down. A new pane offers **Sessions**, **Files**, **Terminal**, **Rex**, and **Web Page**.
 
 With more than one pane, each has a **…** button under its bar:
 

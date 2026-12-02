@@ -1,6 +1,6 @@
 # Pane layouts
 
-A pane layout is a small JSON document that arranges Oppi's panes: for example a chat beside a file, with an extension's panel above it. An agent writes one to offer you an arrangement for the next step.
+A pane layout is a small JSON document that arranges Oppi's panes: for example a chat beside a file, with a chat view or widget above it. An agent writes one to offer you an arrangement for the next step.
 
 **Status:** the server reads, checks, and lists layout files, and agents can write and check them. The app does not open layouts yet, so a layout changes nothing on screen for now.
 
@@ -54,7 +54,7 @@ Each leaf has a `pane` id and exactly one of these content fields:
 | --- | --- | --- |
 | `chat` | `"self"` or a session id | `"self"` is the chat the layout is opened from |
 | `file` | A path relative to the checkout, or an absolute path; optional `line` | The file, scrolled to the line |
-| `panel` | An extension surface id, like `widget:subagents`; optional `session` (`"self"` when absent) | That extension's panel |
+| `panel` | A [chat view](extensions/views.md#chat-views) or widget id, like `widget:subagents`; optional `session` (`"self"` when absent) | That view or widget |
 | `git` | `"status"` or a commit sha | Git status, or one commit |
 | `web` | An `http` or `https` URL | The page |
 | `terminal` | `{ "rex": block }`, `{ "hc": terminal }` or `{ "ssh": saved host }` | A terminal |

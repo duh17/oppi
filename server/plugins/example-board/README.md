@@ -23,4 +23,4 @@ Start a durable session and ask it to "add 'Write the release notes' to the boar
 
 ## Copy it
 
-To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tool, the view `id`, and the document's `kind`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Chat views](../../../docs/extensions/plugins.md#chat-views).
+To start your own plugin from this one, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tool, the view `id`, and the document's `kind`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Chat views](../../../docs/extensions/views.md#chat-views).

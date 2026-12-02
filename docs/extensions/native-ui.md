@@ -7,7 +7,7 @@ Reference for how Oppi turns Pi's extension UI into native iPhone and iPad UI. T
 | [Prompts](#prompts) | `ctx.ui.ask()`, `select()`, `confirm()`, `input()`, `editor()` | Cards and sheets the user answers |
 | [Widgets](#widgets-version-1) | `ctx.ui.setWidget()` with `renderNative()` | A pill by the composer with a display-only drawer |
 
-A [plugin](plugins.md) that wants a page of its own by the composer, with buttons, writes a [chat view](plugins.md#chat-views).
+A [plugin](plugins.md) that wants a page of its own by the composer, with buttons, writes a [chat view](views.md#chat-views).
 
 Native UI needs explicit structure. Oppi never infers it from terminal output, and extensions cannot ship native views: every surface is data the app renders.
 

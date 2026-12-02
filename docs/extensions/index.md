@@ -5,7 +5,8 @@ How to make a Pi extension work well in Oppi. For the extension API itself (pack
 - [Native UI](native-ui.md): prompts and Pi widgets
 - [Attachments](attachments.md): images, audio, video
 - [Plugins](plugins.md): extensions for durable sessions
-- [Data sources](data-sources.md): live data a plugin offers to charts, tables, and maps
+- [Views](views.md): native sidebar, Settings, and chat drawer pages
+- [Data sources](data-sources.md): live data a plugin offers to charts, tables, maps, and audio cards
 
 To turn extensions on and off as a user, see [Settings](../settings.md#extensions).
 
@@ -148,4 +149,4 @@ Emit again whenever the count changes, and emit `count: 0` from `session_shutdow
 
 The packages in [`server/plugins/`](https://github.com/duh17/oppi/tree/main/server/plugins) each hold a classic Pi extension and its durable plugin: `ask` (`ctx.ui.ask()` with a terminal fallback), `subagents` (a launch tool with a status widget), `background-jobs` (jobs and the pending wake channel), and `auto-name` (a hook). Link one into `~/.pi/agent/extensions/` or run `pi -e <path>`.
 
-[`pi-extensions/live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) is a plugin only: while an agent works in its browser with its own tools (the Chrome DevTools MCP, agent-browser, code mode), you watch that browser live under the tool row doing the work (`ToolTask` hooks and `oppiHost().sessionLiveStreams`). Link it into `~/.pi/agent/plugins/`.
+Live-stream plugins in [`pi-extensions/`](https://github.com/duh17/oppi/tree/main/pi-extensions) (link into `~/.pi/agent/plugins/`): [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) streams a browser driven by Chrome DevTools MCP or `agent-browser`, and [`live-blender`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-blender) streams Blender's 3D viewport via Blender MCP. Both use `ToolTask` hooks and `oppiHost().sessionLiveStreams`.

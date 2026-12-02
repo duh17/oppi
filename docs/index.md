@@ -33,8 +33,9 @@ Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/
 - [Extensions in Oppi](extensions/index.md): what loads, tool output, and making an extension work on a phone
 - [Native UI](extensions/native-ui.md): prompts and Pi widgets
 - [Attachments](extensions/attachments.md): images, audio, video, and Markdown embeds
-- [Plugins](extensions/plugins.md): extensions for durable sessions
-- [Data sources](extensions/data-sources.md): live data a plugin offers to charts, tables, and maps
+- [Plugins](extensions/plugins.md): extensions, tools, state, and live streams for durable sessions
+- [Views](extensions/views.md): native sidebar, Settings, and chat drawer pages from a plugin
+- [Data sources](extensions/data-sources.md): live data a plugin offers to charts, tables, maps, and audio cards
 
 ## Reference
 

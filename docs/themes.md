@@ -136,4 +136,4 @@ A custom theme is used exactly as written, so check these rules yourself:
 | Thinking levels | `thinkingOff` / `thinkingMinimal` / `thinkingLow` / `thinkingMedium` / `thinkingHigh` | The level's indicator |
 | | `thinkingXhigh` | Extra-high and max |
 
-All keys except `assistantMessageBg` and `userMessageAccent` are required.
+All 49 keys except the two optional chat tokens (`assistantMessageBg` and `userMessageAccent`) are required.

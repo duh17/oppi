@@ -20,7 +20,7 @@ Oppi supports two session paths:
 - **SDK sessions:** `oppi-server` embeds the Pi SDK in-process for tool execution, event streaming, and standard Pi extension UI.
 - **TUI bridge:** the `oppi-mirror` extension mirrors a terminal-owned Pi session in Oppi.
 
-Oppi renders extension prompts, confirmations, editor requests, status, and widgets as iOS cards, editor sheets, rows, panels, or fallback text. Pi continues to own extension behavior, tools, providers, and session files.
+Oppi renders extension prompts, confirmations, editor requests, status, widgets, and plugin views as native iOS cards, sheets, and drawers. Pi continues to own extension behavior, tools, providers, and session files.
 
 ```
 ┌─────────────────────┐
@@ -134,36 +134,28 @@ To remove Oppi and everything it added to the machine, run `oppi uninstall` ([Un
 
 ## Commands
 
-After installing `oppi-server` from npm, use these common commands:
+Common CLI flows (run `oppi --help` or `oppi <command> --help` / `oppi <noun> help --json` for the full, generated reference):
 
 ```bash
-oppi serve [--host <h>]      # start server
-oppi init                    # interactive first-time setup
-oppi pair [--host <h>] [--ttl <d>]  # regenerate pairing QR + invite link
-oppi status                  # server, network, and pairing status
-oppi doctor                  # security and environment diagnostics
-oppi workspace ...           # list/create/update/delete workspaces
-oppi worktree ...            # list/create/open/preview/remove worktrees
-oppi session ...             # create/send/wait/inspect/resume/fork/delete sessions
-oppi agent ...               # manage saved Agents
-oppi schedule ...            # manage schedules and run history
-oppi server ...              # install/status/restart/stop/uninstall launchd service
-oppi config ...              # show/get/set/validate config
-oppi token rotate            # rotate owner bearer token
-oppi update                  # update the npm-installed server and CLI
+oppi serve [--host <h>]             # start server in foreground
+oppi pair [--host <h>] [--ttl <d>]  # generate pairing QR + invite link
+oppi status | doctor                # server status and environment checks
+oppi server install|status|restart  # manage background service (launchd / systemd)
+oppi config show|get|set|validate   # inspect and edit config
+oppi workspace | session | agent    # manage workspaces, sessions, and saved Agents
+oppi schedule | extensions | mcp    # manage schedules, plugins/extensions, and MCP
+oppi stream | datasource | view     # live streams, data sources, and plugin views
+oppi render <file>                  # check charts, tables, maps, and live docs
+oppi quota | models | update        # provider quota, models, and npm updates
 ```
 
-You can manage saved Agents and schedules from the Oppi sidebar or server CLI/API. Saved Agents store reusable definitions and can use an emoji, an SF Symbol, a Genmoji, or an image imported from Photos or Files as an icon. Any photo works; an animated WebP can be up to 1 MB, and GIF is not supported. A symbol icon can also carry an SF Symbols animation (bounce, pulse, breathe, wiggle, or rotate). Every icon kind draws on the same rounded tile in the theme's colour. An icon plays on the Agent's page, on its row in the Agents list, and in the icon picker, and a session row plays it for a moment when its session needs you; everywhere else it holds still, and Reduce Motion or Low Power Mode keeps it still. The icon appears in Agent management and sessions started from that Agent. Clearing it restores the generic Agent icon. See [Icons](docs/agents.md#icons) for limits and framing.
-
-Schedules support `at`, `every`, and `cron` triggers. Each schedule can target a workspace, saved Agent, or existing session. Oppi keeps run history for manual and approved automatic runs.
-
-`oppi agent` and `oppi schedule` take a definition inline with size-limited `--definition-json` arguments instead of temporary files. Run `oppi --help` or see [server/README.md](server/README.md) for all commands.
+Manage saved Agents (reusable models, instructions, tools, and custom icons—see [Agents and schedules](docs/agents.md)) and `at`/`every`/`cron` schedules from the sidebar or CLI. See [server/README.md](server/README.md) for Docker and development commands.
 
 ## On a Mac
 
-There is no Mac app at the moment. The experimental AppKit Mac app is retired; the iPhone and iPad app is coming to the Mac as a Mac Catalyst build that runs the server for you. Until then, run the server with the CLI ([Quick start](#quick-start), [Background service](#background-service)) and pair your iPhone or iPad with it.
+The Mac Catalyst build of Oppi (which bundles its own server as a login item) is in progress and not yet shipped publicly. Until then, run the server with the CLI ([Quick start](#quick-start), [Background service](#background-service)) and pair your iPhone or iPad with it.
 
-`oppi init`, local status, and pairing work before you pair a phone. Workspace, session, Agent, and schedule commands require the local owner credentials created during setup.
+`oppi init`, local status, and pairing work before you pair a phone. Workspace, session, Agent, and schedule commands use the local owner credentials created during setup.
 
 ## Docs
 
@@ -172,7 +164,7 @@ Start at [docs/index.md](docs/index.md). Pi slash commands, skills, compaction, 
 ### Daily use
 
 - [Get started](docs/onboarding.md): install, connect a provider, pair
-- [Sessions](docs/sessions.md): prompt, steer, follow up, stop, review changes
+- [Sessions](docs/sessions.md): prompt, steer, follow up, stop, review changes, durable sessions
 - [Settings](docs/settings.md): every settings screen
 - [Agents and schedules](docs/agents.md)
 - [Notifications](docs/notifications.md)
@@ -180,6 +172,7 @@ Start at [docs/index.md](docs/index.md). Pi slash commands, skills, compaction, 
 - [Sandbox workspaces](docs/sandbox.md)
 - [Panes and keyboard](docs/panes.md)
 - [Viewers and the editor](docs/viewers.md)
+- [Live streams](docs/live-streams.md)
 - [Terminal](docs/terminal.md)
 - [Oppi Mirror](docs/oppi-mirror.md)
 - [Running the server](docs/server-admin.md): config, voice, reverse proxy, updates, uninstall
@@ -193,11 +186,13 @@ Start at [docs/index.md](docs/index.md). Pi slash commands, skills, compaction, 
 - [Native UI](docs/extensions/native-ui.md)
 - [Attachments](docs/extensions/attachments.md)
 - [Plugins](docs/extensions/plugins.md)
+- [Views](docs/extensions/views.md)
+- [Data sources](docs/extensions/data-sources.md)
 - [Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
 
 ## Contributor docs
 
-- [Contributor docs](dev/README.md) — architecture, leftover transport notes, telemetry, and testing
+- [Contributor docs](dev/README.md) — architecture, networking, telemetry, and testing
 - [Architecture](dev/architecture.md)
 - [Testing](dev/testing/README.md)
 - [Telemetry](dev/telemetry.md)

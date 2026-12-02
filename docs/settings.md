@@ -2,139 +2,132 @@
 
 Oppi has three settings screens:
 
-| Screen | Applies to | Open it from |
+| Screen | Applies to | Open from |
 |---|---|---|
 | [App Settings](#app-settings) | This device | **App Settings** at the bottom of the sidebar, or ⌘, |
-| [Server Settings](#server-settings) | One server and every device paired with it, except the rows marked "this device" | The server switcher's menu, or **Settings → Servers** |
-| [Workspace Settings](#workspace-settings) | One workspace | The workspace's settings button, or **Server Settings → Workspaces** |
+| [Server Settings](#server-settings) | One server and all its paired devices (except rows marked *this device*) | Server switcher menu, or **Settings → Servers** |
+| [Workspace Settings](#workspace-settings) | One workspace | Workspace settings button, or **Server Settings → Workspaces** |
 
 ## The sidebar
 
-The sidebar (the iPhone's drawer) lists **All Sessions**, then **Pinned**, **Agents**, **Schedules**, **Skills**, **Extensions**, **MCP Servers**, **Terminal**, and **Rex**, then your workspaces and **App Settings**. Schedules and MCP Servers show only while their [switches](#feature-switches) are on for the server.
+The sidebar (drawer on iPhone) lists **All Sessions**, **Pinned**, **Agents**, **Schedules**, **Skills**, **Extensions**, **MCP Servers**, **Terminal**, **Rex**, your workspaces, and **App Settings**. **Schedules** and **MCP Servers** appear only when enabled on the server. Tap **Edit Sidebar** (sliders icon) to hide or reorder items on this device.
 
-**Edit Sidebar** (the sliders button at the top) shows or hides each place and sets their order, on this device only.
-
-The server switcher at the top changes servers and opens **Model Providers**, **Usage**, **Server Metrics** (when it is on), and **Server Settings**. **Usage** shows cost, tokens, and sessions by model and by workspace, over the range you choose.
-
-**Skills**, **MCP Servers**, **Dictation Dictionary**, **Server Metrics**, and **Usage** are pages the server draws for the app. `oppi view show <id>` prints one as text on the server's Mac: `oppi view show oppi.mcp`, with `--page server/<name>` for one server, or `--scope workspace:<id>` for a workspace's page. A name it does not know lists the ones it does. When a newer server sends a row your app cannot draw, the app shows that row's text instead, and **Update Oppi for the full page** at the bottom.
+The server switcher at the top changes servers and opens **Model Providers**, **Usage** (cost, tokens, and sessions by model/workspace), **Server Metrics** (when enabled), and **Server Settings**.
 
 ## App Settings
 
-| Page | What it sets |
+| Page | Sets |
 |---|---|
-| **Server on This Mac** | Mac only, under the paired servers: runs the app's own server as a login item, or says the `oppi server install` server is in use ([Keep it running](onboarding.md#keep-it-running)) |
-| **General** | **Haptic Feedback**, **Keep Awake After Activity**, and **Open Links** (Oppi's in-app browser or your default browser) |
-| **Appearance** | The theme: Dark, OLED, Light, Night, or a [custom theme](themes.md), chosen by hand or following iOS light and dark. **Pi Icon** is **Color** or **Monochrome**. |
-| **Text** | **Message Text Size**, **Code Font**, **Code Text Size**, and **Monospaced Messages** |
-| **Editor** | The [code editor](viewers.md#edit-files): keybindings, indentation, wrapping, **Auto-Save**, **Customize Keys**, and the **Reader Bar** |
-| **Chat** | **Style**, **Animations**, **Busy Animation**, **Top Bar**, and **Quick Comments** ([below](#chat)) |
-| **Session Rows** | The details and icon size of session rows |
-| **Panes** | Where new [panes](panes.md) open. Shown only on a wide window. |
-| **Voice & Dictation** | **Dictation Engine** (**On-device** or **Server**), **Dictation Animation**, **Voice Replies**, the window's server's **Dictation Dictionary**, and, while that server dictates through a speech service, **Send Selected Phrases to Server Dictation** |
-| **Tailscale** | Oppi's in-app Tailscale connection, and **Set Up a Mac or Linux Computer** |
-| **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, and the **Bottom Bar** ([Terminal](terminal.md)) |
-| **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services** (the providers you allowed), **Load Remote Images**, **Draw Previews for Agents**, and **Send Diagnostics** ([Privacy](privacy.md)) |
-| **Experiments** | **Live Voice**, **Live Activity**, and **Calendar Events**, all off by default |
-| **Storage & About** | **Clear Local Cache**, the app version, and **Support & Contact** |
+| **Server on This Mac** | *Mac Catalyst build (in progress):* runs the app's bundled server as a login item, or detects an `oppi server install` server ([Keep it running](onboarding.md#keep-it-running)) |
+| **General** | **Haptic Feedback**, **Keep Awake After Activity**, **Open Links** (in-app or default browser) |
+| **Appearance** | Theme (Dark, OLED, Light, Night, or [custom theme](themes.md)), light/dark follow, **Pi Icon** (Color or Monochrome) |
+| **Text** | **Message Text Size**, **Code Font**, **Code Text Size**, **Monospaced Messages** |
+| **Editor** | [Code editor](viewers.md#edit-files): keybindings (Vim), indentation, wrapping, **Auto-Save**, **Customize Keys**, **Reader Bar** |
+| **Chat** | **Style**, **Animations**, **Busy Animation**, **Top Bar**, **Quick Comments** ([below](#chat)) |
+| **Session Rows** | Row details, icon size, and **Agent Summary** thread strip |
+| **Panes** | Default placement for new [panes](panes.md) (wide windows only) |
+| **Voice & Dictation** | **Dictation Engine** (**On-device** or **Server**), animation, **Voice Replies**, server **Dictation Dictionary**, and sending phrases to server dictation |
+| **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
+| **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
+| **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
+| **Experiments** | **Live Voice**, **Live Activity**, **Calendar Events** (all off by default) |
+| **Storage & About** | **Clear Local Cache**, version, **Support & Contact** |
 
 ### Chat
 
-**Style** sets how every chat looks, unless the chat's Agent sets its own (Agents → **Edit Agent** → **Chat Style**, saved on the Agent):
+**Style** applies to every chat unless the chat's Agent overrides it (**Edit Agent → Chat Style**, saved on the server):
 
-- **Full** (default): every tool call and thinking block.
-- **Chat**: your messages as bubbles, replies as plain text, and each stretch of work folded into a "Worked" line you tap to open.
+- **Full** (default): shows every tool call and thinking block.
+- **Chat**: bubbles for your messages, plain text replies, and collapsed `"Worked"` summaries you tap to expand.
 
-**Animations** is **On**, **Short** (spinners hold still; an icon plays briefly when something happens), or **Off**. Reduce Motion and Low Power Mode hold everything still whatever it says.
-
-**Top Bar** chooses which buttons a chat's bar shows, and their order: **Files**, **Git**, **Outline**, **Context**, and **Terminal**. The rest stay in the **…** menu.
+**Animations** is **On**, **Short**, or **Off** (Reduce Motion and Low Power Mode always hold animations still). **Top Bar** chooses and orders **Files**, **Git**, **Outline**, **Context**, and **Terminal** on the chat bar; the rest stay in **…**.
 
 ## Server Settings
 
-| Row | What it does |
+| Row | Does |
 |---|---|
-| **Model Providers** | Sign in to providers, enter API keys, and see [remaining quota](provider-quotas.md) |
-| **Workspaces** | Every workspace, each opening its Workspace Settings |
-| **Dictation Dictionary** | Names and terms that help dictation, for all workspaces. Tap a phrase to rename, move, or delete it; each change saves at once. |
-| **Prompt Texts** | Read, edit, or reset the three texts below ([What an agent sees](agents.md#what-an-agent-sees)) |
-| **Paired Devices** | List devices and **Revoke** one |
-| **About This Server** | Connection, uptime, versions, [voice backend](server-admin.md#voice) states, and [updates](server-admin.md#update) |
-| **Badge Icon** | This server's badge in the switcher (this device) |
-| **Mobile Output Guide**, **Oppi Docs Hint**, **Oppi CLI Hint** | Optional additions to a session's prompt, all off on a new server |
-| **Server Metrics** | Sample the server's CPU, memory, disk, and GPU every 30 seconds for the **Server Metrics** page, which shows the last hour to the last 30 days. Off by default. Samples are kept 30 days under `diagnostics/telemetry/` in the data directory; `OPPI_SERVER_METRICS_RETENTION_DAYS` changes that. |
-| **Durable Sessions** | Off by default: every new session is Classic. On, new sessions start on the [durable engine](sessions.md#durable-sessions), and Quick Session can start one Classic. Turning it off keeps sessions that are already durable working. **Start Sessions as Durable** (this device, on unless you turn it off) shows under it while it is on. |
-| **Schedules**, **MCP Servers**, **Live Streams** | Server features for every device that uses the server ([below](#feature-switches)) |
-| **Notifications** | **Push Notifications** and **Live Activities** for this device on this server ([Notifications](notifications.md)) |
-| **Lock Server** | Ask for Face ID, Touch ID, or the passcode before showing this server (this device) |
-| **Remove Server** | Unpair this device. Nothing on the server is deleted. |
+| **Model Providers** | Sign in, set API keys, view [remaining quota](provider-quotas.md) |
+| **Workspaces** | Opens each workspace's settings |
+| **Dictation Dictionary** | Server-wide names and terms for dictation (saves immediately) |
+| **Prompt Texts** | Read, edit, or reset the three optional prompt texts ([What an agent sees](agents.md#what-an-agent-sees)) |
+| **Paired Devices** | List and **Revoke** paired devices |
+| **About This Server** | Connection, uptime, versions, [voice backend](server-admin.md#voice) status, and [updates](server-admin.md#update) |
+| **Badge Icon** | Server badge in the switcher *(this device)* |
+| **Mobile Output Guide**, **Oppi Docs Hint**, **Oppi CLI Hint** | Optional prompt additions (all off on a new server) |
+| **Server Metrics** | Samples CPU, memory, disk, and GPU every 30 s (kept 30 days in `diagnostics/telemetry/`; override with `OPPI_SERVER_METRICS_RETENTION_DAYS`). Off by default. |
+| **Durable Sessions** | Off by default (new sessions are Classic). On: new sessions start [durable](sessions.md#durable-sessions), with a per-device **Start Sessions as Durable** toggle underneath. |
+| **Schedules**, **MCP Servers**, **Live Streams** | Server-wide [feature switches](#feature-switches) |
+| **Notifications** | **Push Notifications** and **Live Activities** for this server *(this device)* ([Notifications](notifications.md)) |
+| **Lock Server** | Require Face ID / Touch ID / passcode before showing this server *(this device)* |
+| **Remove Server** | Unpair this device (deletes nothing on the server) |
 
 ### Feature switches
 
-Three switches in **Server Settings** turn off something the server runs, for every device that uses it. Changes apply at once.
+Three switches in **Server Settings** toggle server features immediately for every paired device (from the host: `oppi config set features.<name> true|false` and restart):
 
-| Switch | When off |
+| Switch | Behavior |
 |---|---|
-| **Schedules** | Hides **Schedules** and pauses every schedule. Back on, each runs at its next slot. |
-| **MCP Servers** | Hides **MCP Servers**, and new sessions load no MCP servers. |
-| **Live Streams** | Off on a new server. On, programs on the server's Mac can publish video for its devices to watch ([Live streams](live-streams.md)). |
+| **Schedules** | Off hides **Schedules** and pauses scheduled runs; back on resumes at the next slot |
+| **MCP Servers** | Off hides **MCP Servers** and stops new sessions from loading MCP servers |
+| **Live Streams** | Off on a new server; on allows local RTMP publishing ([Live streams](live-streams.md)) |
 
-From the host: `oppi config set features.schedules false`, then restart.
-
-Every other place (Agents, Skills, Extensions, Terminal, Rex) is always there. Hide it on one device with **Edit Sidebar**, and a chat's Terminal button with **Top Bar**.
+Other sidebar places (Agents, Skills, Extensions, Terminal, Rex) are always available; hide them per device with **Edit Sidebar**.
 
 ## Workspace Settings
 
-The header opens **Details**: name, description, icon, and **Workspace Folder**.
+Tap the header for **Details** (name, description, icon, **Workspace Folder**).
 
-| Row | What it does |
+| Row | Does |
 |---|---|
-| **Instructions** | Text added to the prompt of every session in this workspace |
-| **Skills**, **Extensions** | Turn a Skill or a Pi extension on or off for this workspace. The switches write Pi's resource settings for the workspace's folder. |
-| **MCP Servers** | The workspace's own `.pi/mcp.json` servers, and the global ones that load here ([MCP servers](mcp.md)) |
-| **Dictation Dictionary** | Terms for this workspace, beside the list for all workspaces |
-| **Network Access** | A [sandbox](sandbox.md) workspace's **Allowed Hosts** |
-| **Show Changes in Chat** | Show the branch, changed files, and line counts above this workspace's chats |
-| **Project Trust** | Read-only: **Trusted**, **Asks at session start**, or **Not trusted** ([Project trust](mcp.md#project-trust)) |
-| **Lock Workspace** | Ask for device authentication before showing this workspace (this device) |
-| **Delete Workspace** | Removes the workspace from Oppi, not its folder or files |
+| **Instructions** | Prompt text added to every session in this workspace |
+| **Skills**, **Extensions** | Per-workspace Skill and Pi extension toggles (writes Pi workspace settings) |
+| **MCP Servers** | Workspace `.pi/mcp.json` and global MCP servers ([MCP servers](mcp.md)) |
+| **Dictation Dictionary** | Workspace-specific dictation terms |
+| **Network Access** | [Sandbox](sandbox.md) **Allowed Hosts** |
+| **Show Changes in Chat** | Show branch, changed files, and line counts above chats |
+| **Project Trust** | Read-only status (**Trusted**, **Asks at session start**, or **Not trusted**; [Project trust](mcp.md#project-trust)) |
+| **Lock Workspace** | Require device authentication *(this device)* |
+| **Delete Workspace** | Removes the workspace record from Oppi (leaves folder and files intact) |
 
 ## Extensions
 
-**Extensions** in the sidebar lists everything that can add tools, hooks, or prompt text to sessions on this server: Pi extensions, and [plugins](extensions/plugins.md) for durable sessions. Each row is marked **Plugin**, **Pi extension**, or both, and **Built-in** for the ones Oppi ships.
+**Extensions** in the sidebar lists Pi extensions and durable [plugins](extensions/plugins.md), tagged **Plugin**, **Pi extension**, or both, plus **Built-in**.
 
-- Open a row for its source, its tools, its prompt sections, and the **Enabled** switch. Turning on a Pi extension here writes Pi's user settings, so terminal Pi loads it too.
-- Rows that failed to load are under **Needs Attention**, with the error first.
-- **Reload** loads plugins again without a restart and shows the result under **Last Reload**.
-- From the host: `oppi extensions list`, `enable <name>`, `disable <name>`, and `reload`.
+- Open a row for its source, tools, prompt sections, and **Enabled** toggle (toggling a Pi extension writes Pi's user settings). Load errors appear under **Needs Attention**.
+- **Reload** reloads plugins without restarting the server. CLI: `oppi extensions list|enable|disable|reload`.
 
-Oppi installs no Pi extension by itself, and a session without an Agent is plain Pi with your Pi settings and the workspace's. The built-in plugins:
+Switchable built-in plugins (in addition to always-on core file/context tools and built-in views for **Skills**, **MCP Servers**, **Dictation Dictionary**, **Usage**, and **Server Metrics**):
 
 | Plugin | Adds | Default |
 |---|---|---|
-| File tools, project context | What a durable session needs to match Pi | **Always on** |
-| `oppi-notify` | The `notify` tool ([Notifications](notifications.md)) | On while a device has push on |
-| `ask` | The `ask` tool: questions as cards | Off |
-| `background-jobs` | Long shell commands run as jobs shown above the composer | Off |
-| `subagents` | The `subagent` tool ([Subagents](sessions.md#subagents)) | Off |
+| `oppi-notify` | `notify` push tool ([Notifications](notifications.md)) | On while a device has push on |
+| `live-streams` | Chat **Live** pill for active session streams ([Live streams](live-streams.md)) | On |
+| `working-words` | Custom status phrases while working | On |
+| `ask` | `ask` tool (interactive question cards) | Off |
+| `background-jobs` | Background shell jobs and chat **Jobs** pill ([Sessions](sessions.md#composer-pills-subagents-jobs-and-live)) | Off |
+| `subagents` | `subagent` tool and chat **Subagents** pill | Off |
 | `oppi-sql-explorer` | SQL explorer tools | Off |
-| `cached-compaction` | Durable compactions that reuse the provider's prompt cache. It applies while the cache is still warm and reading it is cheaper; otherwise the session compacts as usual. The summary request counts in the session's usage. | Off |
-| `auto-name` | Names an unnamed session from its first message with a small model. The model is set in `~/.pi/agent/auto-name.json` as `{ "model": "provider/model-id" }`. A session on an OpenAI Codex subscription names nothing until that file sets a model of another provider. | Off |
-| `example-*` | Four [example plugins](extensions/plugins.md#examples) | Off |
+| `cached-compaction` | Durable compaction reusing a warm prompt cache when cheaper | Off |
+| `auto-name` | Names unnamed sessions from their first message (`~/.pi/agent/auto-name.json`: `{ "model": "provider/model-id" }`; required for OpenAI Codex subscriptions) | Off |
+| `example-*` | Five [example plugins](extensions/plugins.md#examples) | Off |
 
-An [Agent](agents.md) gets the plugins it names whether or not they are on here.
+A saved [Agent](agents.md) receives every plugin it names even if disabled here.
+
+**Inspecting built-in pages from the CLI:** `oppi view show <id>` prints server-drawn pages (**Skills**, **MCP Servers**, **Dictation Dictionary**, **Usage**, **Server Metrics**) as text—for example `oppi view show oppi.mcp --page server/<name>` or `--scope workspace:<id>`.
 
 ## Skills
 
-**Skills** in the sidebar lists the Skills Pi finds for your user: **Needs Attention**, **Enabled**, and **Disabled**. A Skill's page has its server default switch, where it comes from, and **Browse Files**. Files of a Skill you own open in the [editor](viewers.md#edit-files); package Skills are read-only. New sessions use a changed setting.
+**Skills** lists Pi's discovered Skills (**Needs Attention**, **Enabled**, **Disabled**) with server default toggles and **Browse Files**. User-owned Skill files open in the [editor](viewers.md#edit-files); package Skills are read-only. Changes apply to new sessions.
 
 ## Edit with Oppi
 
-Instead of editing a setting by hand, describe the change. Each request starts an ordinary session on the server's default engine, and opens its chat. Its first message is your request after a prompt that names what to change and how: the `oppi` CLI for Agents, schedules, and workspaces, the file's path for the rest.
+Instead of filling out a form, describe the change to start a normal session in a host workspace (using `oppi` CLI commands for Agents, schedules, and workspaces, or editing the target file directly):
 
-| To change | Where |
+| Target | Entry point |
 |---|---|
-| Agents, schedules | The composer in the **Agents** or **Schedules** list creates one. The **Describe a change…** bar on an Agent's or schedule's page changes it. |
-| Workspaces | **Create with Oppi** in the create sheet; the bar in Workspace Settings |
-| Custom themes | The composer in **Settings → Appearance → Custom Themes**; swipe a theme for **Edit with Session** |
-| Skill files, extensions, Pi's `SYSTEM.md` | **Edit with Session** in the file reader's **…** menu, or the bar on the page |
+| Agents, schedules | List composer to create; **Describe a change…** bar on an item to edit |
+| Workspaces | **Create with Oppi** in the create sheet; bar in Workspace Settings |
+| Custom themes | Composer in **Settings → Appearance → Custom Themes**; swipe for **Edit with Session** |
+| Skills, extensions, `SYSTEM.md` | **Edit with Session** in the reader's **…** menu, or the bar on the page |
 
-The session runs in a host workspace, because what it changes is on the host: the workspace the composer names when it is a host workspace, else the one it belongs to or the one you are in, else the last one you used. With no host workspace on the server, the first request creates one named **Home** and runs there; later requests use it too. Like **Let Oppi Create a Folder**, it gets a new folder in the server's data folder, because a workspace may not sit at your home folder itself. Home is an ordinary workspace: rename or delete it like any other. The session is like any other in its workspace, with your prompt, tools, extensions, and permissions; no extra confirmation step guards its changes.
+If the server has no host workspace yet, the first request creates one named **Home** in Oppi's data directory. The session runs with your normal workspace permissions and no extra confirmation step.
