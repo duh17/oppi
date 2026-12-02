@@ -18,6 +18,10 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         throw XCTSkip("SSH terminal bar tests are simulator-only")
 #endif
         continueAfterFailure = false
+        // The simulator keeps the orientation an earlier suite left. On an iPad left in
+        // landscape the app-wide swipes below do not scroll the Customize and Rex sheets:
+        // three of these tests failed every nightly iPad run that followed such a suite.
+        XCUIDevice.shared.orientation = .portrait
     }
 
     private func launch(screen: String) {

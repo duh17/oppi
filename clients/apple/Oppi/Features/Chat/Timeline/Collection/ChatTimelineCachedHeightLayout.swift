@@ -205,6 +205,15 @@ final class ChatTimelineCachedHeightLayout: UICollectionViewLayout {
         func cachedHeightForTesting(itemID: String, width: CGFloat) -> CGFloat? {
             cachedHeightByItemID[itemID]?.height(atWidth: width)
         }
+
+        /// Rows this timeline's cells sized through Auto Layout: this layout's
+        /// share of `ChatTimelinePerf.rowMeasureCount`, which other timelines
+        /// in the process add to as well. Read as deltas.
+        private(set) var rowMeasureCountForTesting = 0
+
+        func recordRowMeasureForTesting() {
+            rowMeasureCountForTesting &+= 1
+        }
     #endif
 
     override var collectionViewContentSize: CGSize { contentSize }

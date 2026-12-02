@@ -86,11 +86,15 @@ struct PaneLiveResizeTimelineTests {
         /// Each measure of a row new to the width adds it to the cache once;
         /// a measure of a row the cache already had at that width adds
         /// nothing, so the two counts differ.
+        ///
+        /// Only this timeline's measures count (`rowMeasureCountForTesting`):
+        /// `ChatTimelinePerf.rowMeasureCount` is process-wide, and suites running
+        /// beside this one can measure their own rows into it during the wait.
         func rotate(to size: CGSize, rowWidth: CGFloat? = nil) async throws -> (measured: Int, gained: Int) {
             // A turn of the main queue first: the width change before is over.
             try await Task.sleep(for: .milliseconds(30))
             let before = rowWidth.map(rowsWithHeight(atRowWidth:)) ?? 0
-            let measured = ChatTimelinePerf.rowMeasureCount
+            let measured = layout.rowMeasureCountForTesting
             host.window.frame = CGRect(origin: .zero, size: size)
             host.window.layoutIfNeeded()
             // UIKit asks the cells for their sizes again in later passes, as a
@@ -100,7 +104,7 @@ struct PaneLiveResizeTimelineTests {
             // A chat that drifted mid-history would show other rows each turn.
             #expect(isAtTail(host.timeline), "the rotation to \(size) left the chat's tail")
             let after = rowWidth.map(rowsWithHeight(atRowWidth:)) ?? 0
-            return (ChatTimelinePerf.rowMeasureCount - measured, after - before)
+            return (layout.rowMeasureCountForTesting - measured, after - before)
         }
         let first = try await rotate(to: portrait)
         #expect(first.measured > 0, "the first portrait width is new to the rows it shows")

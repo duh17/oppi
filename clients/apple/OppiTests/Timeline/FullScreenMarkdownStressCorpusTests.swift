@@ -881,7 +881,7 @@ struct FullScreenMarkdownStressCorpusTests {
 
         let placeholderHeight = try #require(body.debugReservedHeightForTesting(imageItem))
         await fetchGate.release()
-        let reservedFromPixels = await waitForTimelineCondition(timeoutMs: 3_000) { @MainActor in
+        let reservedFromPixels = await waitForMainActorCondition(timeout: .seconds(3)) {
             (body.debugReservedHeightForTesting(imageItem) ?? 0) > placeholderHeight + 1
         }
         #expect(reservedFromPixels, "workspace image never committed prepared pixel geometry")
@@ -893,7 +893,7 @@ struct FullScreenMarkdownStressCorpusTests {
             stage: "image growth above anchor"
         )
 
-        let imageLoaded = await waitForTimelineCondition(timeoutMs: 3_000) { @MainActor in
+        let imageLoaded = await waitForMainActorCondition(timeout: .seconds(3)) {
             timelineAllImageViews(in: body).contains { !$0.isHidden && $0.image != nil }
         }
         #expect(imageLoaded, "workspace image never settled after first layout")
@@ -1075,25 +1075,29 @@ struct FullScreenMarkdownStressCorpusTests {
     ///
     /// The condition is the body's own work state, so this cannot paper over a
     /// moved anchor: the assertion still runs once, against settled geometry.
+    /// The budget is main-actor turns (`waitForMainActorCondition`), not seconds:
+    /// a wall-clock 5 s ran out while a gate's other shards starved this process.
     private func settleDeferredReaderWork(
         in body: NativeFullScreenMarkdownBody,
-        stage: String,
-        timeoutMs: Int = 5_000
+        stage: String
     ) async {
-        let settled = await waitForTimelineCondition(timeoutMs: timeoutMs) { @MainActor in
-            guard !body.debugHasDeferredReaderWorkForTesting else { return false }
+        var settled = false
+        for _ in 0 ..< 10 where !settled {
             // Taking the layout pass can display cells and queue a height
-            // flush of its own, and the reader queues closures on the main
-            // queue that no task handle covers, so re-check after the pass and
-            // after the main queue has drained them.
-            body.debugLayoutVisibleMarkdownCellsForTesting()
-            guard !body.debugHasDeferredReaderWorkForTesting else { return false }
+            // flush of its own, so the work must be gone after the pass too.
+            guard await waitForMainActorCondition(timeout: .seconds(5), {
+                guard !body.debugHasDeferredReaderWorkForTesting else { return false }
+                body.debugLayoutVisibleMarkdownCellsForTesting()
+                return !body.debugHasDeferredReaderWorkForTesting
+            }) else { break }
+            // The reader queues closures on the main queue that no task handle
+            // covers: settled once they have drained and queued nothing more.
             await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
                 DispatchQueue.main.async { continuation.resume() }
             }
-            return !body.debugHasDeferredReaderWorkForTesting
+            settled = !body.debugHasDeferredReaderWorkForTesting
         }
-        #expect(settled, "\(stage) still had deferred reader work after \(timeoutMs) ms; \(readerState(body))")
+        #expect(settled, "\(stage) still had deferred reader work; \(readerState(body))")
     }
 
     /// The reader's pending-work state at the moment an assertion fires. A gate

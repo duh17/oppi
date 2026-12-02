@@ -271,12 +271,17 @@ struct SSHTerminalTouchTests {
         defer { mounted.dismiss(); channel.close(reason: "done") }
         channel.engine.receive(Data("see /usr/local/bin/thing now".utf8))
         let point = try mounted.point(column: 10, row: 0)
+        var hidden = false
+        grid.keyboardDismissed = { hidden = true }
         #expect(grid.becomeFirstResponder())
         grid.handleTap(at: point, now: 10)
         grid.handleTap(at: point, now: 10.1)
-        try await Task.sleep(for: .seconds(SSHTerminalTapSequence.doubleTapTimeout + 0.15))
-        #expect(grid.isFirstResponder, "tap 2 must not let tap 1 hide the keyboard")
+        // Read before anything suspends: suites running beside this one write the general
+        // pasteboard too, and could during the wait below.
         #expect(UIPasteboard.general.string == "/usr/local/bin/thing")
+        try await Task.sleep(for: .seconds(SSHTerminalTapSequence.doubleTapTimeout + 0.15))
+        // The grid's own hide, not `isFirstResponder`: another suite's resign can take that.
+        #expect(!hidden, "tap 2 must not let tap 1 hide the keyboard")
     }
 
     @Test func followChromeHidesTheButtonWithoutWritingFollowOutsideHistory() {

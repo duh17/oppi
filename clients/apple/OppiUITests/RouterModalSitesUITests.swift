@@ -564,6 +564,13 @@ final class RouterModalSitesUITests: XCTestCase, PreviewUITestCase {
 
         host.tap()
         XCTAssertTrue(sheet.waitUntilExists(timeout: 5), "Password sheet did not open in a navigation bar")
+        // The sheet focuses its field itself. Read from the field, not the keyboard: a
+        // slot that has seen a hardware keyboard keeps the software one minimized.
+        let password = app.secureTextFields["sshTerminal.password"]
+        XCTAssertTrue(
+            waitFor((password.value(forKey: "hasKeyboardFocus") as? Bool) == true),
+            "The password sheet must focus its field"
+        )
         let savePassword = app.switches["Save Password"]
         XCTAssertTrue(waitUntilAboveTheKeyboard(savePassword), "The password sheet must settle above the keyboard")
         XCTAssertEqual(savePassword.value as? String, "0")
@@ -576,6 +583,10 @@ final class RouterModalSitesUITests: XCTestCase, PreviewUITestCase {
 
         host.tap()
         XCTAssertTrue(sheet.waitUntilExists(timeout: 5), "Password sheet did not reopen")
+        XCTAssertTrue(
+            waitFor((password.value(forKey: "hasKeyboardFocus") as? Bool) == true),
+            "The reopened sheet must focus its field"
+        )
         XCTAssertTrue(waitUntilAboveTheKeyboard(savePassword), "The reopened sheet must settle above the keyboard")
         dragToBottom(sheet)
         XCTAssertTrue(sheet.waitUntilGone(timeout: 5), "Swipe-down must close the password sheet")

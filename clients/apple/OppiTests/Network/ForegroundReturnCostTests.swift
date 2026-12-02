@@ -182,10 +182,16 @@ private final class ReturnRig {
         scope?.end()
     }
 
-    /// The handshake's repair read the session list and finished.
+    /// The handshake's repair read the session list and finished. Finished means its
+    /// refresh tasks are over, not only that the store stopped syncing: a list refresh
+    /// still saves the list to the cache after that, and a return made in that window
+    /// joins the setup's refresh instead of reading, so the return reads nothing: the
+    /// state gates failed in (no session read, nothing syncing, the stream up).
     func waitForSessionListRead() async -> Bool {
         await waitForMainActorCondition(timeout: .seconds(10)) {
             reads.count(path: "/sessions/recent") >= 1 && !connection.sessionStore.isSyncing
+                && connection.sessionListRefreshTask == nil
+                && connection.workspaceCatalogRefreshTask == nil
         }
     }
 

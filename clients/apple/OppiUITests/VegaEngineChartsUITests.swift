@@ -41,12 +41,35 @@ final class VegaEngineChartsUITests: XCTestCase {
         return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: predicate, object: element)], timeout: timeout) == .completed
     }
 
-    /// Scrolls until `element` sits whole on screen, then lets it be seen.
+    /// Scrolls until `element` sits whole on screen (its top on screen when it is taller),
+    /// then lets it be seen. Each step drags the page by the distance still to go and holds at
+    /// the end, so the page does not coast: a swipe coasts as far as the host's load lets it,
+    /// and one carried a chart from below the screen to above it without ever showing it.
     private func reveal(_ element: XCUIElement) {
         let scroll = app.scrollViews["markdownMath.scroll"]
         XCTAssertTrue(element.waitUntilExists(timeout: 15), "\(element) drew")
-        for _ in 0 ..< 14 where !(element.isHittable && app.windows.firstMatch.frame.contains(element.frame)) {
-            scroll.swipeUp(velocity: .slow)
+        for _ in 0 ..< 14 {
+            let visible = scroll.frame.intersection(app.windows.firstMatch.frame).insetBy(dx: 0, dy: 8)
+            let frame = element.frame
+            let tall = frame.height > visible.height
+            let fits = tall ? (visible.minY ... visible.minY + 16).contains(frame.minY) : visible.contains(frame)
+            if fits, element.isHittable { break }
+            // How far the page moves up (down when negative) to bring the chart 8 pt
+            // inside the edge it has to clear.
+            let distance = tall || frame.minY < visible.minY
+                ? frame.minY - (visible.minY + 8)
+                : frame.maxY - (visible.maxY - 8)
+            let step = max(-visible.height * 0.4, min(visible.height * 0.4, distance))
+            // A drag moves the page only once it passes the pan's slop, so that is added on.
+            let drag = step + (step > 0 ? 12 : -12)
+            // From the page's leading edge, clear of a chart's touch and hold.
+            let start = scroll.coordinate(withNormalizedOffset: CGVector(dx: 0.03, dy: 0.5))
+            start.press(
+                forDuration: 0.05,
+                thenDragTo: start.withOffset(CGVector(dx: 0, dy: -drag)),
+                withVelocity: .slow,
+                thenHoldForDuration: 0.3
+            )
         }
         XCTAssertTrue(element.isHittable, "\(element) never came on screen")
         Thread.sleep(forTimeInterval: 1.2)

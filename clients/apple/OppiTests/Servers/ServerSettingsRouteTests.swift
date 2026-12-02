@@ -343,7 +343,6 @@ struct ServerSettingsRouteTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             HeldRequestProtocol.heldHosts.contains("server-a.held.test")
         })
-        let asked = HeldRequestProtocol.startedPaths
 
         // The page leaves while the load waits, then the server answers what it waited on.
         h.navigation.setViewControllers([UIViewController()], animated: false)
@@ -352,12 +351,13 @@ struct ServerSettingsRouteTests {
 
         // A load whose page is gone asks nothing more, and writes nothing: the answer it was
         // given after the page left is nobody's, and the facts it would have asked for next
-        // (the providers, the devices) are not asked for.
+        // (the providers, the devices) are not asked for. Only those two count: comparing
+        // every request the host saw against a snapshot taken while the load waited failed
+        // in gates whenever another request started after the snapshot.
+        let followUps: Set = ["/provider-auth/status", "/auth/devices"]
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
-            HeldRequestProtocol.startedPaths == asked
-        }, "a load the page left asked the server for more")
-        #expect(!HeldRequestProtocol.startedPaths.contains("/provider-auth/status"))
-        #expect(!HeldRequestProtocol.startedPaths.contains("/auth/devices"))
+            followUps.isDisjoint(with: HeldRequestProtocol.startedPaths(on: "server-a.held.test"))
+        }, "a load the page left asked the server for more: \(HeldRequestProtocol.startedPaths(on: "server-a.held.test"))")
         #expect(model.info == nil, "a load the page left kept the info it was answered with")
         #expect(model.providerSetupState == .unknown)
         #expect(model.pairedDevices == nil)
@@ -429,7 +429,7 @@ private final class HeldRequestProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var held: [HeldRequestProtocol] = []
     nonisolated(unsafe) private static var answered: Set<String> = []
-    nonisolated(unsafe) private static var started: [String] = []
+    nonisolated(unsafe) private static var started: [(host: String, path: String)] = []
 
     override class func canInit(with request: URLRequest) -> Bool {
         request.url?.host?.hasSuffix(".held.test") == true
@@ -441,7 +441,7 @@ private final class HeldRequestProtocol: URLProtocol, @unchecked Sendable {
         let host = request.url?.host ?? ""
         let path = request.url?.path ?? ""
         let answerNow = Self.lock.withLock {
-            Self.started.append(path)
+            Self.started.append((host, path))
             if Self.answered.contains(host) { return true }
             Self.held.append(self)
             return false
@@ -456,7 +456,13 @@ private final class HeldRequestProtocol: URLProtocol, @unchecked Sendable {
     /// Every path a request started for since `reset()`, in order, held or not: a test that
     /// cancels a load can tell one it stopped from one that asked anyway.
     static var startedPaths: [String] {
-        lock.withLock { started }
+        lock.withLock { started.map(\.path) }
+    }
+
+    /// The paths requests started for on `host` since `reset()`: a request an earlier test's
+    /// page made to its other server can start after this test reset.
+    static func startedPaths(on host: String) -> [String] {
+        lock.withLock { started.filter { $0.host == host }.map(\.path) }
     }
 
     private func fail() {

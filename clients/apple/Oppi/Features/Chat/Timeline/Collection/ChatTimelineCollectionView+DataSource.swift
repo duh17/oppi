@@ -312,6 +312,9 @@ final class SafeSizingCell: UICollectionViewCell {
             verticalFittingPriority: .defaultLow
         )
         ChatTimelinePerf.recordRowMeasure(kind: configuredTimelineKind, startNs: measureStartNs)
+        #if DEBUG
+            timelineLayout?.recordRowMeasureForTesting()
+        #endif
 
         let width = attributes.size.width
         let height: CGFloat

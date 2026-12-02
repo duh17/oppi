@@ -418,7 +418,25 @@ const EXPORTS: Record<string, readonly string[]> = {
 
 const serverRoot = fileURLToPath(new URL("..", import.meta.url));
 
-/** `oppi/v1`'s exports as the type checker reads `src/oppi-v1.ts`, in the shape of `EXPORTS`. */
+/** The module specifier of the import or export declaration `node` sits in. */
+function moduleSpecifierOf(node: ts.Node): ts.StringLiteral | undefined {
+  for (let at: ts.Node | undefined = node; at; at = at.parent) {
+    if ((ts.isImportDeclaration(at) || ts.isExportDeclaration(at)) && at.moduleSpecifier)
+      return ts.isStringLiteral(at.moduleSpecifier) ? at.moduleSpecifier : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * `oppi/v1`'s exports as the type checker reads `src/oppi-v1.ts`, in the shape of `EXPORTS`.
+ *
+ * A program of everything `src/oppi-v1.ts` imports parses about 2,000 files (the server, the
+ * model SDKs, Node's types) and ran past the 10 s test timeout under gate load. Only the files
+ * an export's alias chain passes through decide where it is declared, so every other file reads
+ * as empty. Each round loads the modules a loaded file re-exports (`export … from`, which covers
+ * `export *` chains) and the module behind each import alias the empty files left unresolved,
+ * until a round loads nothing new: about 200 files, a quarter of the time.
+ */
 function exportSurface(): Record<string, string[]> {
   const entry = join(serverRoot, "src", "oppi-v1.ts");
   const config = ts.getParsedCommandLineOfConfigFile(
@@ -431,13 +449,64 @@ function exportSurface(): Record<string, string[]> {
       },
     },
   );
-  const program = ts.createProgram([entry], config!.options);
-  const checker = program.getTypeChecker();
-  const module = checker.getSymbolAtLocation(program.getSourceFile(entry)!)!;
+  // Where a name is declared needs no default library or ambient `@types`.
+  const options: ts.CompilerOptions = { ...config!.options, noLib: true, types: [] };
+  const host = ts.createCompilerHost(options, true);
+  const readSourceFile = host.getSourceFile.bind(host);
+  const loaded = new Set([entry]);
+  const parsed = new Map<string, ts.SourceFile | undefined>();
+  host.getSourceFile = (file, language, onError) => {
+    if (!loaded.has(file)) return ts.createSourceFile(file, "", language);
+    if (!parsed.has(file)) parsed.set(file, readSourceFile(file, language, onError));
+    return parsed.get(file);
+  };
+  const load = (specifier: ts.StringLiteral): void => {
+    const from = specifier.getSourceFile().fileName;
+    const resolved = ts.resolveModuleName(specifier.text, from, options, host).resolvedModule;
+    if (!resolved) throw new Error(`cannot resolve "${specifier.text}" from ${from}`);
+    loaded.add(resolved.resolvedFileName);
+  };
+
+  let program: ts.Program | undefined;
+  let checker: ts.TypeChecker;
+  let exports: ts.Symbol[];
+  for (;;) {
+    const before = loaded.size;
+    program = ts.createProgram([entry], options, host, program);
+    checker = program.getTypeChecker();
+    for (const file of program.getSourceFiles()) {
+      if (!loaded.has(file.fileName)) continue;
+      for (const statement of file.statements) {
+        if (ts.isExportDeclaration(statement)) {
+          const specifier = moduleSpecifierOf(statement);
+          if (specifier) load(specifier);
+        }
+      }
+    }
+    exports = checker.getExportsOfModule(
+      checker.getSymbolAtLocation(program.getSourceFile(entry)!)!,
+    );
+    for (const symbol of exports) {
+      let alias = symbol;
+      while (alias.flags & ts.SymbolFlags.Alias) {
+        const target = checker.getImmediateAliasedSymbol(alias);
+        if (!target?.declarations?.length) {
+          const specifier = moduleSpecifierOf(alias.declarations![0]!);
+          if (specifier) load(specifier);
+          break;
+        }
+        alias = target;
+      }
+    }
+    if (loaded.size === before) break;
+  }
+
   const surface: Record<string, string[]> = {};
-  for (const symbol of checker.getExportsOfModule(module)) {
+  for (const symbol of exports) {
     const declared =
       symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    if (!declared.declarations?.length)
+      throw new Error(`cannot find where ${symbol.name} is declared`);
     const typeOnly = (symbol.declarations ?? []).some(
       (node) => ts.isExportSpecifier(node) && (node.isTypeOnly || node.parent.parent.isTypeOnly),
     );

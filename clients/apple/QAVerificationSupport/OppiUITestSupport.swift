@@ -168,12 +168,21 @@ extension PreviewUITestCase where Self: XCTestCase {
     /// field focused in `viewDidAppear` raises it after the sheet has appeared,
     /// later still on a loaded simulator. A keyboard off screen still exists,
     /// framed below the screen, so the wait asks for a hittable one.
+    /// A slot that has seen a hardware keyboard (`HardwareKeyboardLastSeen` in
+    /// its keyboard preferences) keeps the software keyboard minimized for every
+    /// later run: framed below the screen on an iPhone, zero-height at its foot
+    /// on an iPad. When no keyboard has come on screen in all of `timeout`, none
+    /// is coming, and a hittable `element` is already where it stays.
     func waitUntilAboveTheKeyboard(_ element: XCUIElement, timeout: TimeInterval = 5) -> Bool {
         let keyboard = app.keyboards.firstMatch
-        return waitFor(
-            keyboard.exists && keyboard.isHittable && element.exists && element.frame.maxY <= keyboard.frame.minY,
-            timeout: timeout
-        )
+        let screen = app.windows.firstMatch.frame
+        func onScreen() -> Bool {
+            keyboard.exists && keyboard.frame.height >= 1 && keyboard.frame.minY < screen.maxY && keyboard.isHittable
+        }
+        if waitFor(element.exists && onScreen() && element.frame.maxY <= keyboard.frame.minY, timeout: timeout) {
+            return true
+        }
+        return !onScreen() && element.exists && element.isHittable
     }
 }
 
