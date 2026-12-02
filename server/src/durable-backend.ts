@@ -158,7 +158,7 @@ import {
 } from "./agent-capabilities.js";
 import { durableAgentWarnings, durableLoadablePlugins } from "./durable-agent-warnings.js";
 import { mcpServerFacts } from "./durable-mcp.js";
-import { ProjectContextDoc } from "../plugins/project-context/contract.js";
+import { BasePromptDoc, ProjectContextDoc } from "../plugins/project-context/contract.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { noticeSettings, type NoticeSettings } from "./notices.js";
@@ -794,7 +794,7 @@ export class DurableBackend implements AgentBackend {
             (await tx.doc(DurableSessionDoc, id)).sessionId = session.id;
             Object.assign(await tx.doc(OppiAgentDoc, id), created.doc);
             if (created.basePrompt) {
-              Object.assign(await tx.doc(ProjectContextDoc, id), created.basePrompt);
+              Object.assign(await tx.doc(BasePromptDoc, id), created.basePrompt);
             }
           },
           // The resolved agent, committed with the conversation: one configure.

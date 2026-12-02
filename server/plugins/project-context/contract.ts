@@ -15,6 +15,21 @@ export const BASE_PROMPT_SECTIONS = [
 export type BasePromptField = (typeof BASE_PROMPT_SECTIONS)[number]["field"];
 
 /**
+ * The immutable base prompt sections of a conversation, written at creation/spawn and carried
+ * across forks (`fork: "current"`). Kept separate from `ProjectContextDoc` so existing
+ * conversations' `oppi.project-context` document semantics (`fork: "initial"`) stay unchanged.
+ */
+export const BasePromptDoc = defineDoc<Partial<Record<BasePromptField, string>>>({
+  kind: "oppi.base-prompt",
+  version: 1,
+  scope: "conversation",
+  history: "latest",
+  fork: "current",
+  initial: () => ({}),
+  checkpointWhen: () => false,
+});
+
+/**
  * The `project-context` sections synced on attach and reload, in prompt order: each section's key,
  * the `ProjectContextDoc` field holding its body (unset omits the section), and whether it renders
  * tagged.
@@ -32,19 +47,18 @@ export const PROJECT_CONTEXT_SECTIONS = [
 ] as const;
 
 export type ProjectContextField = (typeof PROJECT_CONTEXT_SECTIONS)[number]["field"];
-export type ProjectContextDocField = BasePromptField | ProjectContextField;
 
 /**
- * The rendered base prompt and `project-context` sections of a conversation. Base prompt fields are
- * written when the conversation is configured; synced project-context fields are updated on attach
- * and reload. Shared by server and plugin, so it imports nothing from `oppi/v1`.
+ * The rendered `project-context` sections of a conversation. The server writes it when a session
+ * attaches or reloads; the plugin reads it. Shared by both, so it imports nothing from `oppi/v1`,
+ * which only the plugin host resolves.
  */
-export const ProjectContextDoc = defineDoc<Partial<Record<ProjectContextDocField, string>>>({
+export const ProjectContextDoc = defineDoc<Partial<Record<ProjectContextField, string>>>({
   kind: "oppi.project-context",
   version: 1,
   scope: "conversation",
   history: "latest",
-  fork: "current",
+  fork: "initial",
   initial: () => ({}),
   // Written only when a section changes.
   checkpointWhen: () => false,

@@ -21,7 +21,7 @@ import type {
 } from "./durable-extension-api.js";
 import { childDelegationGrant } from "./agent-launch-service.js";
 import type { AgentDefinition, AgentMcpServerFact } from "./agent-definition.js";
-import { BASE_PROMPT_SECTIONS, ProjectContextDoc } from "../plugins/project-context/contract.js";
+import { BASE_PROMPT_SECTIONS, BasePromptDoc } from "../plugins/project-context/contract.js";
 import {
   OppiAgentDoc,
   resolveDurableAgent,
@@ -444,14 +444,15 @@ export class DurableThreads {
         if (workspaceId !== undefined) to.workspaceId = workspaceId;
         if (worktree) to.worktreeId = worktree.id;
         Object.assign(await tx.doc(OppiAgentDoc, child), structuredClone(doc));
-        const childContext = await tx.doc(ProjectContextDoc, child);
+        const childBasePrompt = await tx.doc(BasePromptDoc, child);
         if (basePrompt) {
-          for (const { field } of BASE_PROMPT_SECTIONS) delete childContext[field];
-          Object.assign(childContext, basePrompt);
+          for (const { field } of BASE_PROMPT_SECTIONS) delete childBasePrompt[field];
+          Object.assign(childBasePrompt, basePrompt);
         } else {
-          const parentContext = await tx.doc(ProjectContextDoc, parentId);
+          const parentBasePrompt = await tx.doc(BasePromptDoc, parentId);
           for (const { field } of BASE_PROMPT_SECTIONS) {
-            if (parentContext[field] !== undefined) childContext[field] = parentContext[field];
+            if (parentBasePrompt[field] !== undefined)
+              childBasePrompt[field] = parentBasePrompt[field];
           }
         }
         const cwd = worktree?.path ?? elsewhere;
