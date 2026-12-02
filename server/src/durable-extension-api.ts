@@ -415,15 +415,24 @@ export type SubagentRequest = {
   excludeTools?: string[];
   /** Read and run commands only (`bash` is not a sandbox). */
   readOnly?: boolean;
+  /**
+   * The other workspace the child runs in, as `resolveWorkspace` returned it; omitted: the
+   * caller's. There a spawn without `agent` launches as the caller's own saved Agent, if it has
+   * one, so that Agent's launch constraints are checked against this workspace.
+   */
+  workspaceId?: string;
 };
 
-/** `subagent spawn`'s `worktree`, which runs the child in a checkout of its own. */
+/**
+ * `subagent spawn`'s `worktree`, which runs the child in a checkout of its own. For a child in
+ * another workspace it is a worktree of that workspace, and the HEAD is its main checkout's.
+ */
 export type SubagentWorktreeRequest =
   /** A new branch named from the child, based on the parent's HEAD. */
   | "new"
   /** Create or adopt the worktree of a branch; `base` defaults to the parent's HEAD. */
   | { branch: string; base?: string }
-  /** Adopt an existing worktree of this workspace by id (`wt_…`). */
+  /** Adopt an existing worktree of the workspace by id (`wt_…`). */
   | { id: string };
 
 /**
@@ -431,8 +440,12 @@ export type SubagentWorktreeRequest =
  * checkout exists. A `"new"` plan is never adopted back: a rerun plans the next free branch and
  * the untouched orphan stays for the daily safe cleanup.
  */
-export type SubagentWorktreePlan =
-  { mode: "adopt"; id: string } | { mode: "create"; branch: string; base: string };
+export type SubagentWorktreePlan = (
+  { mode: "adopt"; id: string } | { mode: "create"; branch: string; base: string }
+) & {
+  /** The other workspace the worktree is in; absent: the caller's. */
+  workspaceId?: string;
+};
 
 /** A spawn the host resolved: how the child conversation is configured. */
 export interface ResolvedSubagent {
@@ -511,15 +524,25 @@ export interface DurableSessionsHost {
    */
   resolveAgent(request: SubagentRequest, agent: Agent): Promise<ResolvedSubagent>;
   /**
+   * The workspace a spawn's `workspace` names, by id or unique name as `oppi session create
+   * --workspace` takes it, when it is another than the caller's; undefined for the caller's own.
+   * Rejects with a message for the model: no such workspace, a name several workspaces have, a
+   * sandbox caller (it reaches no other workspace), or a sandbox workspace. `resolveAgent` and
+   * `planWorktree` take the id it returns and check it again.
+   */
+  resolveWorkspace(reference: string): Promise<{ id: string; name: string } | undefined>;
+  /**
    * Check a spawn's `worktree` and return what to provision: it must be a host workspace that is
    * a git repository, and an adopted id must be a worktree of it. A `"new"` name stays held for
    * `call` until `provisionWorktree` settles, so concurrent spawns cannot plan the same branch.
-   * Reads only.
+   * With `workspaceId` (from `resolveWorkspace`) the worktree is that workspace's and a new
+   * branch starts from its main checkout's HEAD, never the caller's. Reads only.
    */
   planWorktree(
     request: SubagentWorktreeRequest,
     name: string,
     call: string,
+    workspaceId?: string,
   ): Promise<SubagentWorktreePlan>;
   /**
    * Create the planned worktree and release the name `call` held. `adopt` takes the worktree a

@@ -39,6 +39,11 @@ export type Child = {
    * child works: landing takes it, or Oppi's daily cleanup once it is clean, landed, and unused.
    */
   worktree?: SubagentWorktree;
+  /**
+   * The workspace this child runs in, when its spawn named another than its parent's (`list`
+   * names it). Absent: its parent's.
+   */
+  workspace?: { id: string; name: string };
   /** Where `worktree` stood at the child's newest report: commits ahead of its base, and dirty. */
   progress?: { ahead: number; dirty: boolean };
 };

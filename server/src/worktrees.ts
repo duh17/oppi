@@ -753,7 +753,7 @@ export async function resolveCreateBase(
     if (!head)
       throw new WorkspaceWorktreeError(
         400,
-        "The spawning session's checkout has no commit to branch from",
+        `The checkout of workspace ${workspace.name} has no commit to branch from`,
       );
     return head;
   }

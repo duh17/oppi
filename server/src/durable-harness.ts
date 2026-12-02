@@ -101,6 +101,11 @@ import type {
 /** Persist the execution boundary so a resumed conversation cannot change runtime. */
 export const DurableRuntime = defineDoc<{
   kind: "host" | "sandbox";
+  /**
+   * The workspace this conversation runs in, when something must hold it there: a sandbox
+   * conversation's VM, or a child that `subagent spawn` placed in another workspace than its
+   * parent's, whose Session row takes its workspace from here. A child copies its parent's.
+   */
   workspaceId?: string;
   /**
    * The worktree this conversation's files live in, when it runs in one: a `subagent spawn`

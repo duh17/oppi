@@ -146,6 +146,19 @@ function gitIn(cwd: string, args: string[]): string {
   return execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
 }
 
+/** A repository of its own with one commit: the folder of a second workspace. */
+function otherRepo(): string {
+  const repo = join(makeTempDir("oppi-durable-other-ws-"), "repo");
+  mkdirSync(repo, { recursive: true });
+  gitIn(repo, ["init", "--initial-branch=main"]);
+  gitIn(repo, ["config", "user.email", "oppi-test@example.invalid"]);
+  gitIn(repo, ["config", "user.name", "Oppi Test"]);
+  writeFileSync(join(repo, "README.md"), "other\n");
+  gitIn(repo, ["add", "README.md"]);
+  gitIn(repo, ["commit", "-m", "initial"]);
+  return repo;
+}
+
 async function fixture(
   responses: FauxResponseStep[],
   options?: {
@@ -2511,6 +2524,290 @@ describe("durable-native threads", () => {
     expect(existsSync(stranger.path)).toBe(true);
   });
 
+  it("runs a child in another workspace's main checkout, shows it in the parent's pill and list, and wakes the parent with its answer", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        const toolName = (last as { toolName?: string }).toolName;
+        if (toolName === "bash") return fauxAssistantMessage("REMOTE_DONE");
+        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (text.includes("Delegate"))
+          return spawnCall({ name: "Remote", task: "REMOTE_TASK", workspace: "Other" });
+        if (text.includes("Show them")) return subagentCall("list");
+        if (text.includes("Again"))
+          return subagentCall("send", { name: "Remote", message: "AGAIN_TASK" });
+        return toolCall("bash", { command: "pwd" });
+      }),
+      { git: true },
+    );
+    const repo = otherRepo();
+    const other = f.storage.createWorkspace({ name: "Other", hostMount: repo });
+    // The parent runs in a worktree of its own workspace, which its child must not inherit.
+    const own = await createWorkspaceWorktree(
+      f.workspace,
+      { branch: "lead/own" },
+      { dataDir: f.dir },
+    );
+    f.parent.worktreeId = own.id;
+    f.storage.saveSession(f.parent);
+    // Its project's own system prompt files, which its trusted checkout puts in its instructions.
+    mkdirSync(join(own.path, ".pi"), { recursive: true });
+    writeFileSync(join(own.path, ".pi", "SYSTEM.md"), "OWN_PROJECT_SYSTEM_PROMPT");
+    writeFileSync(join(own.path, ".pi", "APPEND_SYSTEM.md"), "OWN_PROJECT_APPEND_PROMPT");
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    const parentInstructions = (await harness.snapshot(AgentDoc, parentConversation, context))!
+      .instructions;
+    expect(parentInstructions).toContain("OWN_PROJECT_SYSTEM_PROMPT");
+    expect(parentInstructions).toContain("OWN_PROJECT_APPEND_PROMPT");
+    const parentAnswers = async () =>
+      (
+        await (await harness.conversation(parentConversation, context))!.entries(
+          {},
+          200,
+          undefined,
+          context,
+        )
+      ).items.flatMap((entry) =>
+        entry.model?.[0]?.role === "assistant" ? [textOf(entry.model[0])] : [],
+      );
+    await f.manager.sendPrompt(f.parent.id, "Delegate it");
+    await until(
+      async () => (await reports(harness, parentConversation)).length === 1,
+      "the child's report",
+    );
+
+    // The child is a Session of the other workspace, in the parent's store and thread.
+    const child = f.storage.listSessions().find((session) => session.name === "Remote")!;
+    expect(child).toMatchObject({
+      workspaceId: other.id,
+      launch: {
+        parentSessionId: f.parent.id,
+        target: { workspaceId: other.id, runtime: "host" },
+      },
+    });
+    expect(child.worktreeId).toBeUndefined();
+    expect(child.launch?.target?.worktreeId).toBeUndefined();
+    expect(durableStoreId(child)).toBe(durableStoreId(f.storage.getSession(f.parent.id)!));
+    const childConversation = conversationOf(f.storage, child);
+    // It ran in that workspace's main checkout, and its instructions say so.
+    const ranIn = (await toolResults(harness, childConversation))[0]!.text.trim();
+    expect(realpathSync(ranIn)).toBe(realpathSync(repo));
+    const childAgent = await harness.snapshot(AgentDoc, childConversation, context);
+    expect(realpathSync(childAgent!.cwd!)).toBe(realpathSync(repo));
+    expect(childAgent!.instructions).toContain(`Working directory: ${childAgent!.cwd}`);
+    expect(childAgent!.instructions).not.toContain(own.path);
+    // Its prompt starts from Pi's base for that workspace, not from its parent's project files.
+    expect(childAgent!.instructions).toMatch(/^You are a coding assistant running inside pi/);
+    expect(childAgent!.instructions).not.toContain("OWN_PROJECT_SYSTEM_PROMPT");
+    expect(childAgent!.instructions).not.toContain("OWN_PROJECT_APPEND_PROMPT");
+
+    // Its answer came back as a report, and the report woke the parent.
+    expect((await reports(harness, parentConversation))[0]).toContain("REMOTE_DONE");
+    await until(async () => (await parentAnswers()).includes("NOTED"), "the parent's turn");
+    // The parent's record names where it runs, and the pill has its row.
+    expect(
+      (await harness.snapshot(Subagents, parentConversation, context))?.children.Remote,
+    ).toMatchObject({ sessionId: child.id, workspace: { id: other.id, name: "Other" } });
+    await until(
+      async () => (await pillRowsOf(harness, parentConversation))[0]?.state === "success",
+      "the child's finished row",
+    );
+    expect((await pillRowsOf(harness, parentConversation))[0]).toMatchObject({
+      id: child.id,
+      title: "Remote",
+      link: `oppi://session/${child.id}`,
+    });
+
+    // `list` names the workspace, and `send` reaches the child where it runs.
+    await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+    await f.manager.sendPrompt(f.parent.id, "Show them");
+    await until(
+      async () =>
+        (await toolResults(harness, parentConversation)).some((result) =>
+          result.text.includes("Remote |"),
+        ),
+      "list",
+    );
+    const listed = (await toolResults(harness, parentConversation)).find((result) =>
+      result.text.includes("Remote |"),
+    )!;
+    expect(listed.text).toContain(`session: ${child.id} | workspace: Other`);
+    await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+    await f.manager.sendPrompt(f.parent.id, "Again please");
+    await until(
+      async () => (await reports(harness, parentConversation)).length === 2,
+      "the answer to the message",
+    );
+    const again = (await toolResults(harness, childConversation))[1]!.text.trim();
+    expect(realpathSync(again)).toBe(realpathSync(repo));
+    // Nothing of it touched the parent's workspace.
+    expect(await listWorkspaceWorktrees(f.workspace, { dataDir: f.dir })).toHaveLength(2);
+    expect(await listWorkspaceWorktrees(other, { dataDir: f.dir })).toHaveLength(1);
+  });
+
+  it("branches a child's new worktree in another workspace from that workspace's HEAD", async () => {
+    let otherId = "";
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        const toolName = (last as { toolName?: string }).toolName;
+        if (toolName === "bash") return fauxAssistantMessage("WORKER_DONE");
+        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (text.includes("Delegate"))
+          return spawnCall({
+            name: "Worker",
+            task: "WORK_COMMIT",
+            workspace: otherId,
+            worktree: "new",
+            wait: true,
+          });
+        return toolCall("bash", {
+          command: "pwd && printf 'work\\n' > work.txt && git add work.txt && git commit -qm work",
+        });
+      }),
+      { git: true },
+    );
+    const repo = otherRepo();
+    const other = f.storage.createWorkspace({ name: "Other", hostMount: repo });
+    otherId = other.id;
+    // The parent's HEAD is a commit the other repository does not have.
+    writeFileSync(join(f.repo, "ahead.txt"), "ahead\n");
+    gitIn(f.repo, ["add", "ahead.txt"]);
+    gitIn(f.repo, ["commit", "-m", "ahead"]);
+    const otherHead = gitIn(repo, ["rev-parse", "HEAD"]);
+    await f.manager.startSession(f.parent.id, f.workspace);
+    await f.manager.sendPrompt(f.parent.id, "Delegate it");
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    await until(async () => (await toolResults(harness, parentConversation)).length === 1, "spawn");
+    const [result] = await toolResults(harness, parentConversation);
+    expect(result!.isError, result!.text).toBeFalsy();
+    const child = f.storage.listSessions().find((session) => session.name === "Worker")!;
+    expect(child.workspaceId).toBe(other.id);
+    expect(child.worktreeId).toMatch(/^wt_/);
+    // The worktree is the other workspace's, on a branch of its repository from its HEAD.
+    const worktree = (await listWorkspaceWorktrees(other, { dataDir: f.dir })).find(
+      (candidate) => candidate.id === child.worktreeId,
+    )!;
+    expect(worktree.branch).toBe("subagent/worker");
+    expect(worktree.path).toContain(join("worktrees", other.id));
+    expect(gitIn(worktree.path, ["rev-parse", "HEAD~1"])).toBe(otherHead);
+    expect(
+      (await harness.snapshot(Subagents, parentConversation, context))?.children.Worker?.worktree,
+    ).toMatchObject({ id: worktree.id, base: otherHead });
+    // The child ran and committed there, and its answer reports that worktree.
+    const ranIn = (await toolResults(harness, conversationOf(f.storage, child)))[0]!.text
+      .trim()
+      .split("\n")[0]!;
+    expect(realpathSync(ranIn)).toBe(realpathSync(worktree.path));
+    expect(result!.text).toContain("WORKER_DONE");
+    expect(result!.text).toContain(`worktree: subagent/worker \u00b7 ${worktree.id}`);
+    expect(result!.text).toContain("1 commit ahead");
+    // Neither main checkout changed, and the parent's repository got no branch or worktree.
+    expect(gitIn(repo, ["status", "--porcelain"])).toBe("");
+    expect(existsSync(join(repo, "work.txt"))).toBe(false);
+    expect(gitIn(f.repo, ["status", "--porcelain"])).toBe("");
+    expect(gitIn(f.repo, ["branch", "--list", "subagent/worker"])).toBe("");
+    expect(await listWorkspaceWorktrees(f.workspace, { dataDir: f.dir })).toHaveLength(1);
+  });
+
+  it("resolves a spawn's workspace by id or unique name and refuses the ones it may not reach", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (last.role === "toolResult") return fauxAssistantMessage("DONE");
+        if (text.includes("Reach"))
+          return spawnCall({ name: "Lost", task: "LOST_TASK", workspace: "Nowhere" });
+        return fauxAssistantMessage("OK");
+      }),
+      { git: true },
+    );
+    const other = f.storage.createWorkspace({ name: "Other", hostMount: otherRepo() });
+    const twins = ["a", "b"].map((suffix) =>
+      f.storage.createWorkspace({
+        name: "Twin",
+        hostMount: makeTempDir(`oppi-durable-twin-${suffix}-`),
+      }),
+    );
+    const box = f.storage.createWorkspace({
+      name: "Box",
+      hostMount: makeTempDir("oppi-durable-box-"),
+      runtime: "sandbox",
+    });
+    const mine = await createWorkspaceWorktree(
+      f.workspace,
+      { branch: "review/mine" },
+      { dataDir: f.dir },
+    );
+    const theirs = await createWorkspaceWorktree(
+      other,
+      { branch: "review/theirs" },
+      { dataDir: f.dir },
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    const parent = (await harness.conversation(parentConversation, context))!;
+    const agent = await parent.agent(context);
+    const sessions = (await f.threads()).forCaller(await f.owner(), parentConversation);
+
+    const elsewhere = { id: other.id, name: "Other" };
+    await expect(sessions.resolveWorkspace(other.id)).resolves.toEqual(elsewhere);
+    await expect(sessions.resolveWorkspace(" Other ")).resolves.toEqual(elsewhere);
+    // The caller's own workspace is no other one: the spawn runs as without `workspace`.
+    await expect(sessions.resolveWorkspace(f.workspace.id)).resolves.toBeUndefined();
+    await expect(sessions.resolveWorkspace(f.workspace.name)).resolves.toBeUndefined();
+    await expect(sessions.resolveWorkspace("Nowhere")).rejects.toThrow(
+      "Workspace not found: Nowhere",
+    );
+    // An ambiguous name says so and offers the ids, whichever order the store lists them in.
+    const ambiguous = await sessions
+      .resolveWorkspace("Twin")
+      .catch((error: Error) => error.message);
+    expect(ambiguous).toContain("Workspace reference is ambiguous: 2 workspaces are named Twin");
+    for (const twin of twins) expect(ambiguous).toContain(twin.id);
+    // A sandbox workspace takes no child, by name or by an id handed straight to the host.
+    const sandboxed = "Workspace Box is a sandbox workspace";
+    await expect(sessions.resolveWorkspace("Box")).rejects.toThrow(sandboxed);
+    await expect(sessions.resolveAgent({ workspaceId: box.id }, agent)).rejects.toThrow(sandboxed);
+    await expect(sessions.planWorktree("new", "Boxed", "call-box", box.id)).rejects.toThrow(
+      sandboxed,
+    );
+    // A worktree id is one of the target workspace's, never one of the caller's.
+    await expect(
+      sessions.planWorktree({ id: mine.id }, "Mine", "call-mine", other.id),
+    ).rejects.toThrow(`Worktree ${mine.id} is not a worktree of workspace Other`);
+    await expect(
+      sessions.planWorktree({ id: theirs.id }, "Theirs", "call-theirs", other.id),
+    ).resolves.toEqual({ mode: "adopt", id: theirs.id, workspaceId: other.id });
+
+    // A refusal is the spawn's error result, and no child exists.
+    await f.manager.sendPrompt(f.parent.id, "Reach out");
+    await until(
+      async () => (await toolResults(harness, parentConversation)).length === 1,
+      "the refusal",
+    );
+    expect((await toolResults(harness, parentConversation))[0]).toMatchObject({
+      toolName: "subagent",
+      isError: true,
+      text: expect.stringContaining("Workspace not found: Nowhere"),
+    });
+    expect(f.storage.listSessions().map((session) => session.id)).toEqual([f.parent.id]);
+
+    // A sandbox session reaches no workspace but its own, and learns of no other one.
+    await parent.waitForIdle(context);
+    await harness.commit(async (tx) => {
+      const runtime = await tx.doc(DurableRuntime, parentConversation);
+      runtime.kind = "sandbox";
+      runtime.workspaceId = f.workspace.id;
+    }, context);
+    const confined = "A sandbox session can only spawn children in its own workspace";
+    await expect(sessions.resolveWorkspace("Other")).rejects.toThrow(confined);
+    await expect(sessions.resolveWorkspace("Nowhere")).rejects.toThrow(confined);
+    await expect(sessions.resolveWorkspace(f.workspace.name)).resolves.toBeUndefined();
+    await expect(sessions.resolveAgent({ workspaceId: other.id }, agent)).rejects.toThrow(confined);
+  });
+
   it("gives a nested child its parent's worktree", async () => {
     const f = await fixture(
       model(async ({ last, text }) => {
@@ -4555,6 +4852,65 @@ describe("durable engine on create requests", () => {
     expect(f.storage.getSession(pluggedId)?.warnings ?? []).toEqual([]);
   });
 
+  it("checks a saved Agent's workspaces for the other workspace its session spawns a child in", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (last.role === "toolResult") return fauxAssistantMessage("DONE");
+        // No `agent`: the child would be a copy of its parent, the Agent included.
+        if (text.includes("Reach"))
+          return spawnCall({ name: "Away", task: "AWAY_TASK", workspace: "Other", wait: true });
+        return fauxAssistantMessage("AWAY_ANSWER");
+      }),
+      { git: true },
+    );
+    const repo = otherRepo();
+    const other = f.storage.createWorkspace({ name: "Other", hostMount: repo });
+    const agents = f.storage.getAgentDefinitionStore();
+    const agent = agents.createAgent({
+      name: "Homebody",
+      instructions: { mode: "append", text: "HOMEBODY_RULES" },
+      capabilities: { tools: ["read", "bash"], subagent: true, plugins: [], mcp: {} },
+      launchConstraints: { allowedWorkspaceIds: [f.workspace.id] },
+    });
+    const created = await route(f, "POST", `/agents/${agent.id}/sessions`, {
+      prompt: { text: "Reach out" },
+      target: { workspaceId: f.workspace.id },
+      engine: "durable",
+    });
+    expect(created.status).toBe(201);
+    const sessionId = (created.body.session as Session).id;
+    const conversation = conversationOf(f.storage, sessionId);
+    const harness = await f.openStore(sessionId);
+    const spawned = async (count: number) => {
+      await until(
+        async () =>
+          (await toolResults(harness, conversation)).length === count &&
+          (await harness.snapshot(LiveDoc, conversation, context))?.run === undefined,
+        `spawn ${count}`,
+      );
+      return (await toolResults(harness, conversation))[count - 1]!;
+    };
+
+    // The Agent may not run in the other workspace, so neither may a child that would run as it.
+    const refused = await spawned(1);
+    expect(refused).toMatchObject({ toolName: "subagent", isError: true });
+    expect(refused.text).toContain("Agent Homebody cannot run in this host workspace (Other)");
+    expect(f.storage.listSessions().some((session) => session.name === "Away")).toBe(false);
+
+    // Once the Agent permits that workspace, the child runs there as the Agent.
+    agents.updateAgent(agent.id, {
+      launchConstraints: { allowedWorkspaceIds: [f.workspace.id, other.id] },
+    });
+    await f.manager.sendPrompt(sessionId, "Reach out again");
+    expect(await spawned(2)).toMatchObject({ toolName: "subagent", text: "AWAY_ANSWER" });
+    const child = f.storage.listSessions().find((session) => session.name === "Away")!;
+    expect(child).toMatchObject({ workspaceId: other.id, launch: { agentId: agent.id } });
+    const childAgent = await harness.snapshot(AgentDoc, conversationOf(f.storage, child), context);
+    expect(realpathSync(childAgent!.cwd!)).toBe(realpathSync(repo));
+    expect(childAgent!.instructions).toContain(`Working directory: ${childAgent!.cwd}`);
+    expect(childAgent!.instructions).toMatch(/HOMEBODY_RULES$/);
+  });
+
   it("starts a plain durable session with only the tools its --tools or --no-tools names", async () => {
     const f = await fixture(model(() => fauxAssistantMessage("PLAIN_ANSWER")));
     for (const [policy, expected] of [
@@ -4962,6 +5318,7 @@ describe("subagent arguments", () => {
         excludeTools: ["subagent"],
       },
       { action: "spawn", name: "reviewer", task: "Review.", worktree: "wt_night-experience-2" },
+      { action: "spawn", name: "remote", task: "Fix.", workspace: "kypu", worktree: "new" },
       { action: "spawn", name: "ios", task: "Build.", worktree: { branch: "subagent/ios" } },
       {
         action: "spawn",

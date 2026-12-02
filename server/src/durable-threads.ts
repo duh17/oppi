@@ -81,6 +81,7 @@ export interface DurableThreadsDeps {
     | "getSession"
     | "getWorkspace"
     | "listAllWorkspaceSessionSnapshots"
+    | "listWorkspaces"
     | "saveSession"
   >;
   /**
@@ -136,6 +137,9 @@ const MAX_THREAD_DEPTH = 64;
 /** A `"new"` branch a spawn planned but never provisioned is free again after this. */
 const HELD_BRANCH_MAX_AGE_MS = 10 * 60_000;
 
+/** What a sandbox session's spawn into another workspace is told, as `oppi session create` holds it. */
+const SANDBOX_STAYS_HOME = "A sandbox session can only spawn children in its own workspace";
+
 export class DurableThreads {
   /** Concurrent materializations of one child (tool rerun, reporter) share one result. */
   private readonly materializing = new Map<string, Promise<string>>();
@@ -144,7 +148,10 @@ export class DurableThreads {
    * asked: two spawns can plan at once, and neither may take the other's branch. Entries older
    * than a call that never provisioned are dropped at the next plan.
    */
-  private readonly heldBranches = new Map<string, { branch: string; at: number }>();
+  private readonly heldBranches = new Map<
+    string,
+    { workspaceId: string; branch: string; at: number }
+  >();
 
   constructor(private readonly deps: DurableThreadsDeps) {}
 
@@ -205,7 +212,9 @@ export class DurableThreads {
         return this.activate(sessionId, submit);
       },
       resolveAgent: (request, agent) => this.resolveAgent(request, host, caller, agent),
-      planWorktree: (request, name, call) => this.planWorktree(request, name, call, host, caller),
+      resolveWorkspace: (reference) => this.resolveWorkspace(reference, host, caller),
+      planWorktree: (request, name, call, workspaceId) =>
+        this.planWorktree(request, name, call, host, caller, workspaceId),
       provisionWorktree: (plan, options) => this.provisionWorktree(plan, options, host, caller),
       worktreeState: (worktree) => this.worktreeState(worktree),
     };
@@ -284,21 +293,44 @@ export class DurableThreads {
       ? this.deps.storage.getWorkspace(parent.workspaceId)
       : undefined;
     if (!parent || !workspace) throw new Error("Only a workspace session can spawn child sessions");
+    // Where the child runs: the caller's workspace, or the other one its spawn named. A saved
+    // Agent's launch constraints, MCP servers, and base prompt are that workspace's.
+    const other = this.otherWorkspace(
+      workspace,
+      runtime === "sandbox" || workspace.runtime === "sandbox",
+      request.workspaceId,
+    );
+    const place = other ?? workspace;
+    // Without a worktree, a child in another workspace runs in that workspace's main checkout.
+    const elsewhere = other ? await this.mainCheckout(other) : undefined;
 
+    // A spawn that names no Agent copies its parent, saved Agent included. In another workspace
+    // that copy would run the Agent where its launch constraints were never asked, so there the
+    // child launches as its parent's Agent: the constraints below are checked against the
+    // target, as `oppi session create --agent` checks them, and its prompt starts from the
+    // target's base with the Agent's own instructions.
+    const inheritedAgent = other && request.agent === undefined ? parentDoc?.agent : undefined;
+    const named = request.agent ?? inheritedAgent?.id;
     let saved: SavedAgent | undefined;
-    if (request.agent !== undefined) {
-      const found = this.deps.storage.getAgentDefinitionStore().resolveAgent(request.agent);
+    if (named !== undefined) {
+      const found = this.deps.storage.getAgentDefinitionStore().resolveAgent(named);
       if (!found || found.status === "archived")
-        throw new Error(`Saved Agent not found: ${request.agent}`);
+        throw new Error(
+          inheritedAgent
+            ? `This session's Agent ${inheritedAgent.name} is no longer saved, so its launch ` +
+                `constraints cannot be checked for workspace ${place.name}; name an agent in ` +
+                "the spawn."
+            : `Saved Agent not found: ${named}`,
+        );
       saved = { id: found.id, version: found.version, definition: found.definition };
       const constraints = found.definition.launchConstraints;
       const allowed = constraints?.allowedWorkspaceIds;
       if (
-        (allowed && !allowed.includes(workspace.id)) ||
+        (allowed && !allowed.includes(place.id)) ||
         (constraints?.requiredRuntime && constraints.requiredRuntime !== runtime)
       )
         throw new Error(
-          `Agent ${found.name} cannot run in this ${runtime} workspace (${workspace.name}): it ` +
+          `Agent ${found.name} cannot run in this ${runtime} workspace (${place.name}): it ` +
             `requires ${[
               constraints?.requiredRuntime ? `a ${constraints.requiredRuntime} workspace` : "",
               allowed ? `one of the workspaces ${allowed.join(", ")}` : "",
@@ -323,7 +355,7 @@ export class DurableThreads {
             runtime,
             mcpServers: await mcpServerFacts({
               agentDir: getAgentDir(),
-              cwd: workspace.hostMount,
+              cwd: place.hostMount,
               projectTrusted: false,
               dataDir: this.deps.storage.getDataDir(),
             }),
@@ -378,13 +410,15 @@ export class DurableThreads {
           }
         : {}),
       // A saved Agent's child starts from Pi's base prompt as its own session would; the project's
-      // `.pi/` files count only for a top-level launch, which resolves the project's trust.
-      ...(saved
+      // `.pi/` files count only for a top-level launch, which resolves the project's trust. So
+      // does every child in another workspace: its parent's instructions may hold the parent
+      // project's trusted `.pi/SYSTEM.md` and `APPEND_SYSTEM.md`, which are not that workspace's.
+      ...(saved || other
         ? {
             instructions: {
-              cwd: agent.cwd ?? "",
+              cwd: elsewhere ?? agent.cwd ?? "",
               base: piBaseSystemPrompt({
-                cwd: workspace.hostMount,
+                cwd: place.hostMount,
                 agentDir: getAgentDir(),
                 projectTrusted: false,
                 sandbox: runtime === "sandbox",
@@ -400,19 +434,23 @@ export class DurableThreads {
       ...(icon && icon.kind !== "default" ? { icon } : {}),
       apply: async (tx, child, worktree) => {
         await configure(tx, child, change);
-        // The child runs where its parent runs, unless its spawn gave it a worktree of its own.
+        // The child runs where its parent runs, unless its spawn gave it another workspace or a
+        // worktree of its own. Another workspace is recorded here, and its Session row reads it.
         const from = await tx.doc(DurableRuntime, parentId);
         const to = await tx.doc(DurableRuntime, child);
         to.kind = from.kind;
-        if (from.workspaceId !== undefined) to.workspaceId = from.workspaceId;
+        const workspaceId = other?.id ?? from.workspaceId;
+        if (workspaceId !== undefined) to.workspaceId = workspaceId;
         if (worktree) to.worktreeId = worktree.id;
         Object.assign(await tx.doc(OppiAgentDoc, child), structuredClone(doc));
-        if (!worktree) return;
-        // Its `pi.agent` cwd is where the Harness runs it: the worktree, and the instructions
-        // say so too (a child copies its parent's, which names the parent's checkout).
+        const cwd = worktree?.path ?? elsewhere;
+        if (cwd === undefined) return;
+        // Its `pi.agent` cwd is where the Harness runs it: the worktree or the other workspace's
+        // checkout, and the instructions say so too (a child copies its parent's, which names
+        // the parent's checkout).
         const agentDoc = await tx.doc(AgentDoc, child);
-        agentDoc.cwd = worktree.path;
-        const instructions = retargetInstructions(agentDoc.instructions, worktree.path);
+        agentDoc.cwd = cwd;
+        const instructions = retargetInstructions(agentDoc.instructions, cwd);
         if (instructions !== undefined) agentDoc.instructions = instructions;
       },
     };
@@ -465,6 +503,78 @@ export class DurableThreads {
     return { parent, workspace, runtime };
   }
 
+  /**
+   * `subagent spawn`'s `workspace`, resolved as `oppi session create --workspace` resolves it:
+   * a workspace id, else the one workspace of that name. Undefined for the caller's own.
+   */
+  private async resolveWorkspace(
+    reference: string,
+    host: SessionHost,
+    caller: ConversationId,
+  ): Promise<{ id: string; name: string } | undefined> {
+    const { workspace, runtime } = await this.worktreeCaller(host, caller);
+    const named = reference.trim();
+    if (!named) throw new Error("workspace needs a workspace id or name");
+    // Before any lookup: a sandbox session learns of no workspace but its own.
+    if (runtime?.kind === "sandbox" || workspace.runtime === "sandbox") {
+      if (named === workspace.id || named === workspace.name) return undefined;
+      throw new Error(SANDBOX_STAYS_HOME);
+    }
+    const byId = this.deps.storage.getWorkspace(named);
+    const found = byId
+      ? [byId]
+      : this.deps.storage.listWorkspaces().filter((candidate) => candidate.name === named);
+    if (found.length > 1)
+      throw new Error(
+        `Workspace reference is ambiguous: ${found.length} workspaces are named ${named}. ` +
+          `Use an id: ${found.map((candidate) => candidate.id).join(", ")}.`,
+      );
+    const [target] = found;
+    if (!target) throw new Error(`Workspace not found: ${named}`);
+    const other = this.otherWorkspace(workspace, false, target.id);
+    return other ? { id: other.id, name: other.name } : undefined;
+  }
+
+  /**
+   * The other workspace a spawn places its child in, by the id `resolveWorkspace` returned;
+   * undefined for the caller's own (`own`). Checked wherever a spawn names it, so nothing reaches
+   * a workspace `resolveWorkspace` refuses: a sandbox session reaches none but its own, as
+   * `oppi session create` holds it, and a sandbox workspace takes no child from here. A child
+   * starts as a copy of its parent's agent in its parent's store, and a host session's plugins
+   * and tools are not what a sandbox may run; `oppi session create` starts a session there with
+   * the sandbox's own.
+   */
+  private otherWorkspace(
+    own: Workspace,
+    sandbox: boolean,
+    workspaceId: string | undefined,
+  ): Workspace | undefined {
+    if (workspaceId === undefined || workspaceId === own.id) return undefined;
+    if (sandbox) throw new Error(SANDBOX_STAYS_HOME);
+    const target = this.deps.storage.getWorkspace(workspaceId);
+    if (!target) throw new Error(`Workspace not found: ${workspaceId}`);
+    if (target.runtime === "sandbox")
+      throw new Error(
+        `Workspace ${target.name} is a sandbox workspace: subagent cannot start a child there. ` +
+          `Start a session in it instead: oppi session create --workspace ${target.id} ` +
+          "--prompt <task>.",
+      );
+    return target;
+  }
+
+  /** The main checkout of another workspace: where its child runs, and what a branch starts from. */
+  private async mainCheckout(workspace: Workspace): Promise<string> {
+    const root = await resolveSessionWorkRoot(
+      { workspaceId: workspace.id },
+      workspace,
+      this.deps.storage.getDataDir(),
+      { create: false },
+    );
+    if (root.kind !== "ok")
+      throw new Error(`The folder of workspace ${workspace.name} is unavailable (${root.kind})`);
+    return root.root;
+  }
+
   /** Worktree ids a Session of this workspace still references: reusing one would move history. */
   private reservedWorktreeIds(workspaceId: string): Set<string> {
     const ids = new Set<string>();
@@ -479,7 +589,7 @@ export class DurableThreads {
    * What a spawn's `worktree` asks for, checked before anything runs: a host workspace that is a
    * git repository, and an adopted id that is one of its worktrees. A `"new"` branch stays held
    * for `call` until `provisionWorktree` settles, so a concurrent spawn plans another one.
-   * Reads only.
+   * With `workspaceId` all of it is that other workspace's, and the plan says so. Reads only.
    */
   private async planWorktree(
     request: SubagentWorktreeRequest,
@@ -487,37 +597,49 @@ export class DurableThreads {
     call: string,
     host: SessionHost,
     caller: ConversationId,
+    workspaceId?: string,
   ): Promise<SubagentWorktreePlan> {
     const { parent, workspace, runtime } = await this.worktreeCaller(host, caller);
     if (runtime?.kind === "sandbox")
       throw new Error(
         "A sandbox session cannot spawn a worktree child: worktrees need the host's git repository",
       );
-    await workspaceGitRoot(workspace);
+    const other = this.otherWorkspace(workspace, workspace.runtime === "sandbox", workspaceId);
+    const place = other ?? workspace;
+    const where = other ? { workspaceId: other.id } : {};
+    await workspaceGitRoot(place);
     const dataDir = this.deps.storage.getDataDir();
     if (typeof request !== "string" && "id" in request) {
-      const worktree = await resolveWorkspaceWorktree(workspace, request.id, { dataDir });
+      const worktree = await resolveWorkspaceWorktree(place, request.id, { dataDir });
       if (!worktree || worktree.isMain)
-        throw new Error(`Worktree ${request.id} is not a worktree of workspace ${workspace.name}`);
-      return { mode: "adopt", id: worktree.id };
+        throw new Error(`Worktree ${request.id} is not a worktree of workspace ${place.name}`);
+      return { mode: "adopt", id: worktree.id, ...where };
     }
-    const root = await resolveSessionWorkRoot(parent, workspace, dataDir, { create: false });
-    if (root.kind !== "ok")
-      throw new Error(
-        `The spawning session's checkout is unavailable (${root.kind}); a worktree child needs one`,
-      );
+    // A branch starts from the HEAD of the checkout the child would run in without a worktree:
+    // the caller's own, or the other workspace's main one. The caller's HEAD is a commit of its
+    // own repository, which another workspace's does not have.
+    let from: string;
+    if (other) from = await this.mainCheckout(other);
+    else {
+      const root = await resolveSessionWorkRoot(parent, workspace, dataDir, { create: false });
+      if (root.kind !== "ok")
+        throw new Error(
+          `The spawning session's checkout is unavailable (${root.kind}); a worktree child needs one`,
+        );
+      from = root.root;
+    }
     const base = await resolveCreateBase(
-      workspace,
-      root.root,
+      place,
+      from,
       typeof request === "string" ? undefined : request.base,
     );
     if (request === "new") {
-      const branch = await this.holdBranch(workspace, call, subagentWorktreeBranch(name), dataDir);
-      return { mode: "create", branch, base };
+      const branch = await this.holdBranch(place, call, subagentWorktreeBranch(name), dataDir);
+      return { mode: "create", branch, base, ...where };
     }
     const branch = typeof request === "string" ? "" : request.branch.trim();
     if (!branch) throw new Error('worktree needs a branch name or "new"');
-    return { mode: "create", branch, base };
+    return { mode: "create", branch, base, ...where };
   }
 
   /**
@@ -532,7 +654,13 @@ export class DurableThreads {
     caller: ConversationId,
   ): Promise<SubagentWorktree> {
     try {
-      const { workspace } = await this.worktreeCaller(host, caller);
+      const spawning = await this.worktreeCaller(host, caller);
+      const workspace =
+        this.otherWorkspace(
+          spawning.workspace,
+          spawning.runtime?.kind === "sandbox" || spawning.workspace.runtime === "sandbox",
+          plan.workspaceId,
+        ) ?? spawning.workspace;
       const dataDir = this.deps.storage.getDataDir();
       if (plan.mode === "adopt") {
         const worktree = await resolveWorkspaceWorktree(workspace, plan.id, { dataDir });
@@ -591,7 +719,7 @@ export class DurableThreads {
       if (key !== call && now - held.at > HELD_BRANCH_MAX_AGE_MS) this.heldBranches.delete(key);
     let start = base;
     for (let round = 0; round < 99; round += 1) {
-      const claimed = this.claimBranch(call, start);
+      const claimed = this.claimBranch(workspace.id, call, start);
       const free = await availableWorktreeBranch(workspace, claimed, {
         dataDir,
         reservedWorktreeIds: this.reservedWorktreeIds(workspace.id),
@@ -603,15 +731,16 @@ export class DurableThreads {
     throw new Error(`No free branch name for ${base}`);
   }
 
-  /** Claim the next branch from `start` no other call holds, synchronously. */
-  private claimBranch(call: string, start: string): string {
+  /** Claim the next branch of `workspaceId` from `start` no other call holds, synchronously. */
+  private claimBranch(workspaceId: string, call: string, start: string): string {
     for (let attempt = 1; attempt <= 99; attempt += 1) {
       const candidate = attempt === 1 ? start : `${start}-${attempt}`;
       const holder = [...this.heldBranches].find(
-        ([key, held]) => key !== call && held.branch === candidate,
+        ([key, held]) =>
+          key !== call && held.workspaceId === workspaceId && held.branch === candidate,
       );
       if (holder) continue;
-      this.heldBranches.set(call, { branch: candidate, at: Date.now() });
+      this.heldBranches.set(call, { workspaceId, branch: candidate, at: Date.now() });
       return candidate;
     }
     throw new Error(`No free branch name for ${start}`);
@@ -685,19 +814,23 @@ export class DurableThreads {
     if (ownerConversation === undefined)
       throw new Error(`Durable conversation ${conversationId} is not owned by a parent`);
     const parent = this.deps.storage.findSessionByDurableConversation(storeId, ownerConversation);
-    const workspace = parent?.workspaceId
-      ? this.deps.storage.getWorkspace(parent.workspaceId)
-      : undefined;
-    if (!parent || !parent.workspaceId || !workspace)
+    if (!parent || !parent.workspaceId || !this.deps.storage.getWorkspace(parent.workspaceId))
       throw new Error("Only a workspace session can spawn child sessions");
     const conversation = await harness.conversation(conversationId, BACKGROUND_CONTEXT);
     if (!conversation) throw new Error(`Durable conversation ${conversationId} is missing`);
     // The spawn configured the child in its creating commit; the row shows what it launched as.
     const launched = await harness.snapshot(OppiAgentDoc, conversationId, BACKGROUND_CONTEXT);
-    // A worktree spawn bound the child's worktree on its runtime document, so the row (and a
-    // crash re-bind that reaches this without new arguments) reads it from there.
+    // A spawn bound the child's worktree, and its workspace when that is another than its
+    // parent's, on its runtime document, so the row (and a crash re-bind that reaches this
+    // without new arguments) reads them from there.
     const childRuntime = await harness.snapshot(DurableRuntime, conversationId, BACKGROUND_CONTEXT);
-    const worktreeId = childRuntime?.worktreeId ?? parent.worktreeId;
+    const workspaceId = childRuntime?.workspaceId ?? parent.workspaceId;
+    const workspace = this.deps.storage.getWorkspace(workspaceId);
+    if (!workspace) throw new Error(`Workspace not found: ${workspaceId}`);
+    // In another workspace the parent's worktree is not the child's: it runs in the main checkout.
+    const worktreeId =
+      childRuntime?.worktreeId ??
+      (workspaceId === parent.workspaceId ? parent.worktreeId : undefined);
     const agent = await conversation.agent(BACKGROUND_CONTEXT);
     const model = agent.model ? `${agent.model.provider}/${agent.model.modelId}` : parent.model;
     const now = Date.now();
@@ -712,7 +845,7 @@ export class DurableThreads {
       tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       cost: 0,
       runtime: "oppi",
-      workspaceId: parent.workspaceId,
+      workspaceId,
       ...(worktreeId ? { worktreeId } : {}),
       thinkingLevel: agent.thinkingLevel,
       // Bound before anything is submitted, so a restart finds the conversation in `resumeIds`.
@@ -735,7 +868,7 @@ export class DurableThreads {
         // it settles with no pending wake, and `activate` attaches it again for new work.
         autoStop: true,
         target: {
-          workspaceId: parent.workspaceId,
+          workspaceId,
           ...(worktreeId ? { worktreeId } : {}),
           runtime: workspace.runtime === "sandbox" ? "sandbox" : "host",
         },

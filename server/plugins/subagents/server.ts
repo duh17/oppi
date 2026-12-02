@@ -762,7 +762,8 @@ const GUIDANCE =
   "A child's answers arrive as follow-up messages: do not poll for them. An answer that wait " +
   "returns does not arrive again. While a child's own background work that ends by itself " +
   "still runs (its subagents, or jobs started with a timeout or in the foreground), its answer " +
-  "is held until that work ends, and then notes how many it held.";
+  "is held until that work ends, and then notes how many it held. For work in another " +
+  "workspace, spawn with workspace instead of oppi session create.";
 
 type ReplyDetails = Record<string, JsonValue>;
 
@@ -909,7 +910,7 @@ export function createDurableSessions(
     name: SUBAGENT_TOOL,
     description:
       "Manage child sessions by name. spawn (name, task; optional agent, model, thinking, wait, " +
-      "allowNestedDelegation, worktree, tools, excludeTools, readOnly) starts one: in the " +
+      "allowNestedDelegation, workspace, worktree, tools, excludeTools, readOnly) starts one: in the " +
       "background by default, its answer arrives later as a follow-up message; wait: true " +
       "returns its final answer instead, once it has no background work of its own pending. " +
       'worktree runs the child in a checkout of its own: "new" for a branch named after it, a ' +
@@ -917,7 +918,8 @@ export function createDurableSessions(
       "that may land should use worktree, so the parent's checkout stays untouched. Those " +
       "children's answers and list rows also report their worktree, commits ahead and whether " +
       "they are dirty. spawn never removes the worktree it made; landing or the daily cleanup " +
-      "does. " +
+      "does. workspace starts the child in another workspace, by id or unique name: in its " +
+      "main checkout, or with worktree in a worktree of it. " +
       "Tools narrow only: tools and readOnly name an exact set (readOnly keeps read and bash, " +
       "and bash is not a sandbox), while excludeTools only removes the tools it names. " +
       "send (name, message; " +
@@ -942,6 +944,12 @@ export function createDurableSessions(
       allowNestedDelegation: opt(
         bool({ description: "spawn: let the child spawn children of its own." }),
       ),
+      workspace: opt(
+        str({
+          description:
+            "spawn: run the child in another workspace, by id or unique name; default: yours.",
+        }),
+      ),
       worktree: opt(
         union(
           [
@@ -953,8 +961,9 @@ export function createDurableSessions(
             description:
               'spawn: run the child in its own worktree. "new" branches from your HEAD with a ' +
               "branch named after the child; { branch } creates or adopts that branch, based on " +
-              '`base` or your HEAD; a "wt_…" id adopts that worktree of this workspace. Use it ' +
-              "for work that may land.",
+              '`base` or your HEAD; a "wt_…" id adopts that worktree of this workspace. With ' +
+              "`workspace`, the worktree and the HEAD are that workspace's. Use it for work " +
+              "that may land.",
           },
         ),
       ),
@@ -1125,6 +1134,7 @@ export function createDurableSessions(
                   `agent: ${child.agent ?? "none"}`,
                   `model: ${model ? `${model.provider}/${model.modelId}` : "default"}`,
                   `session: ${child.sessionId ?? "pending"}`,
+                  ...(child.workspace ? [`workspace: ${child.workspace.name}`] : []),
                   ...(worktree ? [worktree] : []),
                 ].join(" | "),
                 ids: {
@@ -1152,6 +1162,7 @@ export function createDurableSessions(
       thinking?: string;
       wait?: boolean;
       allowNestedDelegation?: boolean;
+      workspace?: string;
       worktree?: string | { branch: string; base?: string };
       tools?: string[];
       excludeTools?: string[];
@@ -1175,11 +1186,16 @@ export function createDurableSessions(
       return reply(`${name} already exists; use send.`, { name }, true);
     const foreground = args.wait === true;
     const prompt = args.readOnly === true ? `${READ_ONLY_PREFIX}\n\n${task}` : task;
-    // A rerun finds its child below; only a new spawn resolves the Agent.
+    // A rerun finds its child below; only a new spawn resolves where it runs and the Agent.
+    const elsewhere =
+      rerun || args.workspace === undefined
+        ? undefined
+        : await sessions.resolveWorkspace(args.workspace);
     const resolved = rerun
       ? undefined
       : await sessions.resolveAgent(
           {
+            ...(elsewhere ? { workspaceId: elsewhere.id } : {}),
             ...(args.agent ? { agent: args.agent } : {}),
             ...(args.model ? { model: args.model } : {}),
             ...(args.thinking ? { thinking: args.thinking } : {}),
@@ -1198,7 +1214,7 @@ export function createDurableSessions(
     const earlier = rerun ? before?.children[name] : undefined;
     let worktree: SubagentWorktree | undefined = earlier?.worktree;
     if (earlier === undefined && request !== undefined) {
-      const plan = await sessions.planWorktree(request, name, call);
+      const plan = await sessions.planWorktree(request, name, call, elsewhere?.id);
       worktree = await sessions.provisionWorktree(plan, { call, adopt: request !== "new" });
     }
     const conversationId = await api.commit(async (tx) => {
@@ -1225,6 +1241,7 @@ export function createDurableSessions(
         background: !foreground,
         ...(resolved.agent ? { agent: resolved.agent } : {}),
         ...(resolved.icon ? { icon: resolved.icon } : {}),
+        ...(elsewhere ? { workspace: elsewhere } : {}),
         ...(worktree ? { worktree } : {}),
       };
       state.calls[call] = name;
@@ -1251,9 +1268,10 @@ export function createDurableSessions(
           background,
         );
       }, context);
+      const placed = earlier?.workspace ?? elsewhere;
       return reply(
-        `Started ${name} (session ${sessionId}) in the background. Its answer arrives later as ` +
-          "a follow-up message; do not poll.",
+        `Started ${name} (session ${sessionId})${placed ? ` in workspace ${placed.name}` : ""} ` +
+          "in the background. Its answer arrives later as a follow-up message; do not poll.",
         { name, conversationId, sessionId, background: true },
       );
     }
