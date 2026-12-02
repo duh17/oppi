@@ -73,11 +73,10 @@ describe("oppi/v1 published types", () => {
         join(serverRoot, "plugins", example, "server.ts"),
         "utf8",
       );
-    // The view the plugin guide prints (docs/extensions/plugins.md, Views).
-    const guide = readFileSync(join(serverRoot, "..", "docs", "extensions", "plugins.md"), "utf8");
-    files["guide-view.ts"] = /## Views\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
-    // And its chat view (Views, Chat views).
-    files["guide-chat-view.ts"] = /### Chat views\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
+    // The views guide's sidebar page and chat view (docs/extensions/views.md).
+    const guide = readFileSync(join(serverRoot, "..", "docs", "extensions", "views.md"), "utf8");
+    files["guide-view.ts"] = /## A sidebar page\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
+    files["guide-chat-view.ts"] = /## Chat views\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
     // Real types, not `any`: each misuse below must be an error for its expectation to hold.
     files["misuse.ts"] = [
       'import { chat, defineView, definePlugin, serverMenu } from "oppi/v1";',

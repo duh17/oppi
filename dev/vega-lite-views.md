@@ -44,4 +44,15 @@ A ` ```vega-lite ` Markdown block draws natively (`VegaLiteRenderer` over `OppiC
 
 `server/src/view-check/` runs in the CLI (`oppi render <file.view.md>`, or `oppi render - --root <workspace> < reply.md`; `--json` matches `protocol/render-preview.json`). Exits 1 on any `card` or `invalid` block, validates `datasource:` paths and control defaults against the running server, and warns on bare wiki paths or column type mismatches.
 
+A table file beside the chart that reads it (`server/tests/check-view.test.ts` checks this example):
+
+::: {layout-ncol=2}
+![[./runs/miles.csv]]
+
+```vega-lite
+{"title": "Mile splits", "data": {"url": "./runs/miles.csv"}, "mark": "bar",
+ "encoding": {"x": {"field": "mile", "type": "ordinal"}, "y": {"field": "pace", "type": "quantitative"}}}
+```
+:::
+
 Tests: server `check-view`, `bun scripts/vega-lite/parity-goldens.ts --check`, Apple `VegaLite*Tests`, `LiveDocument*Tests`, `MarkdownDocumentGrammarTests`, `SourceReadAPIClientTests`, `ChartDrawTelemetryTests`, `LinkedSelectionPerfBench`, and E2E `LiveDocumentE2ETests` / `ServerMetricsDocumentE2ETests` (`e2e.sh --native`).
