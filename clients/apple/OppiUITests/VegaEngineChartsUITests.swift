@@ -75,10 +75,17 @@ final class VegaEngineChartsUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 1.2)
     }
 
-    /// Scrubs `element` left to right under touch and hold, and lifts.
+    /// Scrubs `element` left to right under touch and hold, and lifts. The element is the whole
+    /// block, but the press has to start on the drawn plot: a scrub starts only there. An engine
+    /// chart draws at its natural width (about 360 pt) and is never scaled up, so in a wider block
+    /// (an iPad's) it sits centred with empty margins either side. The scrub runs 100 pt either
+    /// side of the block's centre, which lies on the plot for this fixture's charts: each is about
+    /// 360 pt wide with its plot spanning the centre. A much narrower chart would need less.
     private func scrub(_ element: XCUIElement, at height: CGFloat = 0.6) {
-        let start = element.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: height))
-        let end = element.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: height))
+        let reach: CGFloat = 100
+        let centre = element.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: height))
+        let start = centre.withOffset(CGVector(dx: -reach, dy: 0))
+        let end = centre.withOffset(CGVector(dx: reach, dy: 0))
         start.press(forDuration: 0.8, thenDragTo: end, withVelocity: 90, thenHoldForDuration: 0.8)
     }
 
