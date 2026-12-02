@@ -34,16 +34,16 @@ export const BasePromptDoc = defineDoc<Partial<Record<BasePromptField, string>>>
  * the `ProjectContextDoc` field holding its body (unset omits the section), and whether it renders
  * tagged.
  *
- * - `oppi_append`: Oppi's appends to the system prompt, in the order `oppiAppendSystemPrompt`
- *   gives them (the docs hint, the `oppi` CLI hint, the workspace prompt, the Mobile Output
- *   Guide), untagged as a classic session appends them.
  * - `project_context`: the AGENTS files.
  * - `skills`: the model-visible Skills.
+ * - `oppi_append`: Oppi's appends to the system prompt, in the order `oppiAppendSystemPrompt`
+ *   gives them (the docs hint, the `oppi` CLI hint, the workspace prompt, the Mobile Output
+ *   Guide), wrapped in `<oppi_append>` so every top-level section uses consistent XML framing.
  */
 export const PROJECT_CONTEXT_SECTIONS = [
-  { key: "oppi_append", field: "oppiAppend", tag: false },
   { key: "project_context", field: "projectContext", tag: true },
   { key: "skills", field: "skills", tag: true },
+  { key: "oppi_append", field: "oppiAppend", tag: true },
 ] as const;
 
 export type ProjectContextField = (typeof PROJECT_CONTEXT_SECTIONS)[number]["field"];

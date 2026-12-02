@@ -3844,7 +3844,7 @@ describe("server durable managed runtime", () => {
     });
     expect(byKey.get("oppi_append/workspace")).toEqual({
       key: "oppi_append/workspace",
-      chars: "Answer in haiku.".length,
+      chars: sent.oppi_append!.length,
       source: { kind: "workspace", name: "" },
     });
     // No Agent: Pi's base prompt opens the prompt, before Oppi's appends and plugin guidelines.
@@ -3864,7 +3864,7 @@ describe("server durable managed runtime", () => {
         type: "get_prompt_section",
         key: "oppi_append/workspace",
       }),
-    ).toEqual({ key: "oppi_append/workspace", text: "Answer in haiku." });
+    ).toEqual({ key: "oppi_append/workspace", text: sent.oppi_append });
     await expect(
       f.manager.runCommand(f.session.id, { type: "get_prompt_section", key: "missing" }),
     ).rejects.toThrow(/no section "missing"/);

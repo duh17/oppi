@@ -40,8 +40,8 @@ import { DurableLiveVoice } from "../plugins/live-voice/server.js";
  * ls, find, grep, nor codemode is offered. Note the reattached sessions: their `{ add }` edit
  * applies to the Harness default selection.
  */
-/** The `project-context` sections: Oppi's appends, then AGENTS files and Skills. */
-const PROMPT_SECTIONS = ["oppi_append", "project_context", "skills"];
+/** The `project-context` sections: AGENTS files, Skills, then Oppi's appends. */
+const PROMPT_SECTIONS = ["project_context", "skills", "oppi_append"];
 
 /**
  * A bare session is plain Pi: Pi's tools, the core built-ins (file tools, project context), the
