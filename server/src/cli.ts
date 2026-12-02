@@ -42,6 +42,7 @@ import { generateInvite, resolveInviteHost, type GeneratedInvite } from "./invit
 import { activePushRelays, releasePushPermissions } from "./push/push-sender.js";
 import { allowsTrustedPrivateHttpBind, parsePublicUrl } from "./proxy-config.js";
 import { getPackageInfo } from "./version.js";
+import { stabilizePiPackageDir } from "./pi-package-dir.js";
 import { startServerLogRotation } from "./server-log-rotation.js";
 import { requestServerStop } from "./server-stop-marker.js";
 import {
@@ -218,6 +219,9 @@ async function cmdServe(storage: Storage, pairHost?: string): Promise<void> {
   const wasPaired = storage.isPaired();
 
   applyManagedHostEnv(storage.getConfig());
+  // Before any session renders a prompt: Pi names its own package directory in the prompt it
+  // builds (its docs section, codemode's), and a versioned build path changes at each restart.
+  stabilizePiPackageDir();
 
   // Auto-init: generate owner token + identity keys if this is a fresh install.
   if (!hasOwnerToken) {

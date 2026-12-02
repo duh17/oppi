@@ -1,9 +1,18 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import * as PiSdk from "@earendil-works/pi-coding-agent";
 
+import { stableBuildPath } from "../src/build-paths.js";
 import { OPPI_CLI_SYSTEM_PROMPT_HINT } from "../src/oppi-cli-prompt.js";
 import {
   buildMobileOutputGuide,
@@ -49,6 +58,44 @@ describe("Oppi documentation prompt hint", () => {
     const folders = (hint?.match(/^- [\w-]+\/(?=:)/gm) ?? []).map((line) => line.slice(2));
     expect(folders.length).toBeGreaterThan(0);
     for (const folder of folders) expect(existsSync(join(docsPath!, folder)), folder).toBe(true);
+  });
+
+  // A prompt is paid for once per cached prefix, so a server rebuilt into another
+  // `dist/.builds/<stamp>/` must still send the same sentence: the hint names the folder through
+  // the build's `current` link, which both builds reach.
+  it("sends identical docs-hint bytes from two builds of the same server", () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-docs-builds-"));
+    cwd = root;
+    const builds = ["20260101-000000-000000000", "20260102-000000-000000000"];
+    for (const id of builds) {
+      mkdirSync(join(root, "dist", ".builds", id, "docs", "oppi", "extensions"), {
+        recursive: true,
+      });
+      writeFileSync(join(root, "dist", ".builds", id, "docs", "oppi", "index.md"), "# Docs\n");
+      writeFileSync(
+        join(root, "dist", ".builds", id, "docs", "oppi", "extensions", "index.md"),
+        "# Extensions\n",
+      );
+    }
+    symlinkSync(join(".builds", builds[0]!), join(root, "dist", "current"));
+
+    const hints = builds.map((id) =>
+      buildOppiSystemPromptAppend(
+        stableBuildPath(join(root, "dist", ".builds", id, "docs", "oppi")),
+      ),
+    );
+    expect(hints[0]).toBeDefined();
+    expect(hints[1]).toBe(hints[0]);
+    expect(hints[0]).toContain(join(root, "dist", "current", "docs", "oppi"));
+    // The named folder is the one the server sends: its pages are real files.
+    for (const page of hints[0]!.match(/[\w/-]+\.md\b/g) ?? [])
+      expect(existsSync(join(root, "dist", "current", "docs", "oppi", page)), page).toBe(true);
+  });
+
+  // Whatever build this test runs from, the hint never carries a build stamp.
+  it("never names a build stamp", () => {
+    expect(getOppiDocsPath()).not.toContain("/.builds/");
+    expect(buildOppiSystemPromptAppend()).not.toContain("/.builds/");
   });
 
   it("keeps the optional capability guide behind saved-Agent replacement authority", async () => {

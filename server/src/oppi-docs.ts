@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { stableBuildPath } from "./build-paths.js";
 import { OPPI_CLI_SYSTEM_PROMPT_HINT } from "./oppi-cli-prompt.js";
 import type { ServerConfig } from "./types.js";
 
@@ -40,6 +41,10 @@ function isOppiDocsDir(path: string): boolean {
 
 export function getOppiDocsPath(): string | undefined {
   const dir = moduleDir();
+  // Node resolves this module to its real path, so a server running from a versioned build
+  // (`dist/.builds/<stamp>/`, `build-paths.ts`) finds the docs inside that build. Sessions name
+  // the folder in their system prompt, which is paid for once per cached prefix: through the
+  // build's `current` link the same sentence survives the next build, byte for byte.
   const candidates = [
     // Packaged/bundled server build: server/dist/src/oppi-docs.js -> server/dist/docs/oppi
     resolve(dir, "../docs/oppi"),
@@ -49,7 +54,8 @@ export function getOppiDocsPath(): string | undefined {
     resolve(dir, "../../../docs"),
   ];
 
-  return candidates.find(isOppiDocsDir);
+  const docs = candidates.find(isOppiDocsDir);
+  return docs === undefined ? undefined : stableBuildPath(docs);
 }
 
 export function buildOppiSystemPromptAppend(docsPath = getOppiDocsPath()): string | undefined {
