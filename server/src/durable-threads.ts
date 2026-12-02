@@ -21,6 +21,7 @@ import type {
 } from "./durable-extension-api.js";
 import { childDelegationGrant } from "./agent-launch-service.js";
 import type { AgentDefinition, AgentMcpServerFact } from "./agent-definition.js";
+import { BASE_PROMPT_SECTIONS, ProjectContextDoc } from "../plugins/project-context/contract.js";
 import {
   OppiAgentDoc,
   resolveDurableAgent,
@@ -370,7 +371,7 @@ export class DurableThreads {
     // The child's own Pi tools: its saved Agent's (plus codemode when an admitted MCP server needs
     // it), else what its parent offers.
     const piTools = sessionPiTools(compiled, new Set(agent.tools.map((tool) => tool.name)));
-    const { change, doc } = resolveDurableAgent({
+    const { change, doc, basePrompt } = resolveDurableAgent({
       ...(saved ? { saved } : {}),
       ...choice,
       ...(parentDoc ? { inherited: parentDoc } : {}),
@@ -443,6 +444,16 @@ export class DurableThreads {
         if (workspaceId !== undefined) to.workspaceId = workspaceId;
         if (worktree) to.worktreeId = worktree.id;
         Object.assign(await tx.doc(OppiAgentDoc, child), structuredClone(doc));
+        const childContext = await tx.doc(ProjectContextDoc, child);
+        if (basePrompt) {
+          for (const { field } of BASE_PROMPT_SECTIONS) delete childContext[field];
+          Object.assign(childContext, basePrompt);
+        } else {
+          const parentContext = await tx.doc(ProjectContextDoc, parentId);
+          for (const { field } of BASE_PROMPT_SECTIONS) {
+            if (parentContext[field] !== undefined) childContext[field] = parentContext[field];
+          }
+        }
         const cwd = worktree?.path ?? elsewhere;
         if (cwd === undefined) return;
         // Its `pi.agent` cwd is where the Harness runs it: the worktree or the other workspace's

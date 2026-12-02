@@ -167,9 +167,14 @@ export class DurablePluginCatalog {
     return extensionReport(await this.host.reload());
   }
 
-  /** Installed built-in plugins, in install order. */
+  /**
+   * Installed built-in plugins, in install order, with `project-context` first so the base prompt,
+   * AGENTS files, and Skills open every durable session before tool and plugin guidelines.
+   */
   private get bundled(): readonly LoadedPlugin[] {
-    return (this.host?.plugins ?? []).filter((plugin) => plugin.source === "built-in");
+    const all = (this.host?.plugins ?? []).filter((plugin) => plugin.source === "built-in");
+    const base = all.find((plugin) => plugin.extension.name === "project-context");
+    return base ? [base, ...all.filter((plugin) => plugin !== base)] : all;
   }
 
   /** Installed owner plugins, in install order. */

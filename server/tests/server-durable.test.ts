@@ -3847,8 +3847,10 @@ describe("server durable managed runtime", () => {
       chars: "Answer in haiku.".length,
       source: { kind: "workspace", name: "" },
     });
-    // No Agent: the instructions are Pi's base prompt.
-    expect(byKey.get("instructions")?.source).toEqual({ kind: "pi", name: "" });
+    // No Agent: Pi's base prompt opens the prompt, before Oppi's appends and plugin guidelines.
+    expect(rows[0]?.key).toBe("preamble");
+    expect(byKey.get("preamble")?.source).toEqual({ kind: "pi", name: "" });
+    expect(byKey.get("cwd")?.source).toEqual({ kind: "pi", name: "" });
     expect(byKey.get("ask-guidelines")?.source).toEqual({ kind: "plugin", name: DurableAsk.name });
     // The text is read on demand and is exactly what the model got.
     expect(
@@ -4948,7 +4950,7 @@ describe("server durable managed runtime", () => {
     expect(data.entries.map((entry) => entry.message?.role)).toEqual(["user", "assistant"]);
     expect(data.entries[1]).toMatchObject({ parentId: data.entries[0]!.id });
     expect(data.leafId).toBe(data.entries[1]!.id);
-    expect(data.systemPrompt).toContain("Working directory:");
+    expect(data.systemPrompt).toContain("<cwd>");
     expect(data.tools.map((tool) => tool.name)).toContain("bash");
 
     // The phone's Share reaches the same exporter; a durable session has no Pi session file.
@@ -5131,7 +5133,12 @@ describe("server durable managed runtime", () => {
     });
     // Attaching rewrites the extension selection as an `{ add }` edit, so compare the rest.
     const { model, thinkingLevel, cwd, instructions } = (await stored(sourceConversation)).agent!;
-    expect(freshState.agent).toMatchObject({ model, thinkingLevel, cwd, instructions });
+    expect(freshState.agent).toMatchObject({
+      model,
+      thinkingLevel,
+      cwd,
+      ...(instructions !== undefined ? { instructions } : {}),
+    });
     expect(freshState.runtime).toEqual({ kind: "host" });
     await ask(f.manager, fresh.id, "fresh question");
     expect(

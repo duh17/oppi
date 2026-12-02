@@ -85,6 +85,40 @@ describe("durable prompt sections", () => {
     ]);
     expect(promptSectionText(rows, "oppi_append").text).toBe("Old workspace prompt\n\nGuide text");
   });
+
+  it("attributes durable base prompt sections to Pi, or to the Agent when replacePrompt is set", () => {
+    const baseSections = {
+      preamble: "You are a coding assistant.",
+      tools: "<tools>\n- read\n</tools>",
+      rules: "<rules>\n- Be concise\n</rules>",
+      docs: "<docs>\nPi docs\n</docs>",
+      cwd: "<cwd>\n/work\n</cwd>",
+    };
+    const plain = durablePromptSections({
+      sections: baseSections,
+      extensions,
+      appends: [],
+      agentName: "Worker",
+    });
+    expect(plain.map(({ key, source }) => ({ key, source }))).toEqual([
+      { key: "preamble", source: { kind: "pi", name: "" } },
+      { key: "tools", source: { kind: "pi", name: "" } },
+      { key: "rules", source: { kind: "pi", name: "" } },
+      { key: "docs", source: { kind: "pi", name: "" } },
+      { key: "cwd", source: { kind: "pi", name: "" } },
+    ]);
+    const replaced = durablePromptSections({
+      sections: { preamble: "Agent prompt", cwd: "<cwd>\n/work\n</cwd>" },
+      extensions,
+      appends: [],
+      agentName: "Reviewer",
+      replacePrompt: true,
+    });
+    expect(replaced.map(({ key, source }) => ({ key, source }))).toEqual([
+      { key: "preamble", source: { kind: "agent", name: "Reviewer" } },
+      { key: "cwd", source: { kind: "pi", name: "" } },
+    ]);
+  });
 });
 
 describe("classic prompt sections", () => {

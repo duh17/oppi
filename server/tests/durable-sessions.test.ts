@@ -2722,9 +2722,11 @@ describe("durable-native threads", () => {
     await f.manager.startSession(f.parent.id, f.workspace);
     const harness = await f.harness();
     const parentConversation = conversationOf(f.storage, f.parent);
+    const parentPreamble = (await harness.snapshot(ProjectContextDoc, parentConversation, context))!
+      .preamble;
     const parentInstructions = (await harness.snapshot(AgentDoc, parentConversation, context))!
       .instructions;
-    expect(parentInstructions).toContain("OWN_PROJECT_SYSTEM_PROMPT");
+    expect(parentPreamble).toContain("OWN_PROJECT_SYSTEM_PROMPT");
     expect(parentInstructions).toContain("OWN_PROJECT_APPEND_PROMPT");
     const parentAnswers = async () =>
       (
@@ -2760,13 +2762,12 @@ describe("durable-native threads", () => {
     const ranIn = (await toolResults(harness, childConversation))[0]!.text.trim();
     expect(realpathSync(ranIn)).toBe(realpathSync(repo));
     const childAgent = await harness.snapshot(AgentDoc, childConversation, context);
+    const childContext = await harness.snapshot(ProjectContextDoc, childConversation, context);
     expect(realpathSync(childAgent!.cwd!)).toBe(realpathSync(repo));
-    expect(childAgent!.instructions).toContain(`Working directory: ${childAgent!.cwd}`);
-    expect(childAgent!.instructions).not.toContain(own.path);
     // Its prompt starts from Pi's base for that workspace, not from its parent's project files.
-    expect(childAgent!.instructions).toMatch(/^You are a coding assistant running inside pi/);
-    expect(childAgent!.instructions).not.toContain("OWN_PROJECT_SYSTEM_PROMPT");
-    expect(childAgent!.instructions).not.toContain("OWN_PROJECT_APPEND_PROMPT");
+    expect(childContext?.preamble).toMatch(/^You are a coding assistant running inside pi/);
+    expect(childContext?.preamble).not.toContain("OWN_PROJECT_SYSTEM_PROMPT");
+    expect(childAgent?.instructions ?? "").not.toContain("OWN_PROJECT_APPEND_PROMPT");
 
     // Its answer came back as a report, and the report woke the parent.
     expect((await reports(harness, parentConversation))[0]).toContain("REMOTE_DONE");
@@ -4209,7 +4210,10 @@ describe("durable-native threads", () => {
     expect(stored?.tools).toEqual(expect.arrayContaining(["read", "ask"]));
     expect(stored?.tools).not.toContain("write");
     expect(stored?.tools).not.toContain("edit");
-    expect(stored?.instructions?.startsWith("REVIEWER_PROMPT\n\nWorking directory: ")).toBe(true);
+    expect((await harness.snapshot(ProjectContextDoc, childConversation, context))?.preamble).toBe(
+      "REVIEWER_PROMPT",
+    );
+    expect(stored?.instructions).toBeUndefined();
     expect(await harness.snapshot(OppiAgentDoc, childConversation, context)).toMatchObject({
       agent: { id: reviewer.id, version: 1, name: "Reviewer", icon: { kind: "default" } },
       spawn: false,
@@ -4949,10 +4953,11 @@ describe("durable engine on create requests", () => {
     expect(stored?.tools).toContain("bash");
     expect(stored?.tools).not.toContain("write");
     expect(stored?.tools).not.toContain("edit");
-    // Pi's own base prompt, as a classic session starts from, then the Agent's append.
-    expect(stored?.instructions).toMatch(
-      /^You are a coding assistant running inside pi[^]*SCOUT_RULES$/,
+    // Pi's own base prompt in `preamble`, then the Agent's append in `instructions`.
+    expect((await harness.snapshot(ProjectContextDoc, conversation, context))?.preamble).toMatch(
+      /^You are a coding assistant running inside pi/,
     );
+    expect(stored?.instructions).toBe("SCOUT_RULES");
     expect(await harness.snapshot(OppiAgentDoc, conversation, context)).toMatchObject({
       agent: { id: agent.id, version: 1, name: "Scout" },
       spawn: true,
@@ -5072,7 +5077,6 @@ describe("durable engine on create requests", () => {
     expect(child).toMatchObject({ workspaceId: other.id, launch: { agentId: agent.id } });
     const childAgent = await harness.snapshot(AgentDoc, conversationOf(f.storage, child), context);
     expect(realpathSync(childAgent!.cwd!)).toBe(realpathSync(repo));
-    expect(childAgent!.instructions).toContain(`Working directory: ${childAgent!.cwd}`);
     expect(childAgent!.instructions).toMatch(/HOMEBODY_RULES$/);
   });
 
@@ -5200,7 +5204,10 @@ describe("durable engine on create requests", () => {
     expect(conversation).toBeDefined();
     const harness = await f.openStore(result.sessionId);
     const stored = await harness.snapshot(AgentDoc, conversation, context);
-    expect(stored?.instructions?.startsWith("NIGHTLY_PROMPT\n\nWorking directory: ")).toBe(true);
+    expect((await harness.snapshot(ProjectContextDoc, conversation, context))?.preamble).toBe(
+      "NIGHTLY_PROMPT",
+    );
+    expect(stored?.instructions).toBeUndefined();
     expect(await harness.snapshot(OppiAgentDoc, conversation, context)).toMatchObject({
       agent: { id: agent.id, version: 1, name: "Nightly" },
       replacePrompt: true,

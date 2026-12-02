@@ -405,6 +405,7 @@ export function durablePromptSections(input: {
   extensions: readonly { name: string; sections?: readonly { key: string }[] }[];
   appends: readonly OppiAppend[];
   agentName?: string;
+  replacePrompt?: boolean;
 }): PromptSection[] {
   const owners = new Map<string, string>();
   for (const extension of input.extensions)
@@ -413,6 +414,21 @@ export function durablePromptSections(input: {
   return Object.entries(input.sections).flatMap(([key, text]) => {
     if (text === null) return [];
     switch (key) {
+      case "preamble":
+        return [
+          row(
+            key,
+            text,
+            input.replacePrompt && input.agentName
+              ? { kind: "agent", name: input.agentName }
+              : { kind: "pi", name: "" },
+          ),
+        ];
+      case "tools":
+      case "rules":
+      case "docs":
+      case "cwd":
+        return [row(key, text, { kind: "pi", name: "" })];
       case "instructions":
         return [
           row(

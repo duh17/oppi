@@ -54,17 +54,26 @@ const PROMPT_SECTIONS = ["oppi_append", "project_context", "skills"];
 const PLAIN_PI = [
   "coding-tools",
   "fit-images",
+  "project-context",
   "oppi.file-tools",
   "working-words",
   "live-streams",
-  "project-context",
   "server-telemetry",
   "server-usage",
   "codemode",
 ];
 const PLAIN_PI_TOOLS = ["read", "write", "edit", "bash"];
 /** `internal-urls` is selected but renders nothing for a bare session (`describe`). */
-const PLAIN_PI_SECTIONS = ["internal-urls", ...PROMPT_SECTIONS, "codemode", "instructions"];
+const PLAIN_PI_SECTIONS = [
+  "preamble",
+  "tools",
+  "rules",
+  "docs",
+  ...PROMPT_SECTIONS,
+  "cwd",
+  "internal-urls",
+  "codemode",
+];
 
 const PINNED = {
   host: {
@@ -763,9 +772,11 @@ describe("durable prompt appends", () => {
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(prompts[0]).not.toContain(GUIDE);
-    // The prompt still ends with the Agent's own instructions: its text and the working directory.
-    const tail = prompts[0]!.slice(prompts[0]!.indexOf("REPLACEMENT_MARKER"));
-    expect(tail).toMatch(/^REPLACEMENT_MARKER\n\nWorking directory: [^\n]+\n<\/instructions>$/);
+    // The prompt opens with the Agent's replacement prompt and includes `<cwd>` (no Pi default sections).
+    expect(prompts[0]!.startsWith("REPLACEMENT_MARKER\n\n")).toBe(true);
+    expect(prompts[0]).toMatch(/<cwd>\n[^\n]+\n<\/cwd>/);
+    expect(prompts[0]).not.toContain("<tools>");
+    expect(prompts[0]).not.toContain("<rules>");
   });
 
   it("keeps a saved Agent's appended text that starts with the workspace prompt", async () => {
@@ -791,7 +802,7 @@ describe("durable prompt appends", () => {
     await turn(f, created.session.id);
     await f.manager.stopSession(created.session.id);
 
-    expect(prompts[0]).toMatch(new RegExp(`Working directory: [^\\n]+\\n\\n${own}`));
+    expect(prompts[0]).toContain(`<instructions>\n${own}\n</instructions>`);
   });
 
   it("renders the workspace prompt once for a conversation whose instructions still carry it", async () => {
@@ -799,13 +810,13 @@ describe("durable prompt appends", () => {
     const f = await fixture(steps);
     const { session, workspace } = withWorkspacePrompt(f, "host");
     await f.manager.startSession(session.id, workspace);
-    // As a conversation created before the workspace prompt moved out of its instructions.
+    // As a legacy conversation created before the base prompt and workspace prompt moved out of its instructions.
     const harness: Harness = (await f.opening.mock.results.at(-1)!.value).harness;
     const id = f.storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
     const conversation = (await harness.conversation(id, context))!;
     await conversation.commit(async (tx) => {
       const agent = await tx.doc(AgentDoc, id);
-      agent.instructions = `${agent.instructions}\n\n${WORKSPACE_PROMPT}`;
+      agent.instructions = `Legacy base\n\nWorking directory: ${workspace.id}\n\n${WORKSPACE_PROMPT}`;
     }, context);
     await f.manager.stopSession(session.id);
 

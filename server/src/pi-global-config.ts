@@ -170,6 +170,14 @@ Guidelines:
 - Be concise in your responses.
 - Show sandbox file paths clearly when working with files.`;
 
+/** The base system prompt sections a durable session emits before project context and plugins. */
+export interface DurableBasePromptSections {
+  readonly preamble: string;
+  readonly tools?: string;
+  readonly rules?: string;
+  readonly docs?: string;
+}
+
 /**
  * A durable session's base prompt, as Pi's resource loader makes a classic session's: the trusted
  * project's `.pi/SYSTEM.md`, else `~/.pi/agent/SYSTEM.md`, else Pi's own preamble, tool list,
@@ -184,7 +192,7 @@ export function piBaseSystemPrompt(options: {
   sandbox: boolean;
   /** The session's tool names; Pi's own among them are the ones its default prompt lists. */
   tools: Iterable<string>;
-}): { system: string; append?: string } {
+}): { system: string; sections: DurableBasePromptSections; append?: string } {
   const found = (name: string): string | undefined => {
     const project = join(options.cwd, ".pi", name);
     if (options.projectTrusted && existsSync(project)) return project;
@@ -193,14 +201,18 @@ export function piBaseSystemPrompt(options: {
   };
   const read = (path: string | undefined): string | undefined =>
     path === undefined ? undefined : readFileSync(path, "utf8").replace(/^\uFEFF/, "");
-  const system = options.sandbox
-    ? SANDBOX_SYSTEM_PROMPT
-    : (read(found("SYSTEM.md")) ??
-      buildPiDefaultSystemPromptTemplate(
-        [...options.tools].filter((name) => SETTING_TOOL_NAMES.has(name)),
-      ));
+  const custom = options.sandbox ? SANDBOX_SYSTEM_PROMPT : read(found("SYSTEM.md"));
+  const sections: DurableBasePromptSections =
+    custom !== undefined
+      ? { preamble: custom }
+      : buildPiDefaultSystemPromptSections(
+          [...options.tools].filter((name) => SETTING_TOOL_NAMES.has(name)),
+        );
+  const system = [sections.preamble, sections.tools, sections.rules, sections.docs]
+    .filter((section) => section !== undefined)
+    .join("\n\n");
   const append = read(found("APPEND_SYSTEM.md"));
-  return append === undefined ? { system } : { system, append };
+  return append === undefined ? { system, sections } : { system, sections, append };
 }
 
 /** Pi's ordered system prompt sections for `options`, as Pi builds them for a classic session. */
@@ -217,9 +229,9 @@ export function piSystemPromptSections(options: BuildSystemPromptOptions): Recor
  * its preamble, tools, rules, and docs sections), built by Pi itself for `tools` (its default
  * tools unless given).
  */
-function buildPiDefaultSystemPromptTemplate(
+function buildPiDefaultSystemPromptSections(
   tools: readonly string[] = PI_DEFAULT_TOOL_NAMES,
-): string {
+): DurableBasePromptSections {
   const createToolDefinition = piTools.createToolDefinition as (
     name: string,
     cwd: string,
@@ -245,6 +257,18 @@ function buildPiDefaultSystemPromptTemplate(
     toolSnippets,
     toolGuidelines,
   });
+  return {
+    preamble: sections.preamble ?? "",
+    ...(sections.tools !== undefined ? { tools: sections.tools } : {}),
+    ...(sections.rules !== undefined ? { rules: sections.rules } : {}),
+    ...(sections.docs !== undefined ? { docs: sections.docs } : {}),
+  };
+}
+
+function buildPiDefaultSystemPromptTemplate(
+  tools: readonly string[] = PI_DEFAULT_TOOL_NAMES,
+): string {
+  const sections = buildPiDefaultSystemPromptSections(tools);
   return [sections.preamble, sections.tools, sections.rules, sections.docs]
     .filter((section) => section !== undefined)
     .join("\n\n");

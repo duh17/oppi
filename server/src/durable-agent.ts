@@ -106,30 +106,44 @@ export interface SavedAgent {
 }
 
 /** A durable session's base prompt, as `piBaseSystemPrompt` reads it. */
-export type DurableBasePrompt = { system: string; append?: string };
+export type DurableBasePrompt = {
+  system: string;
+  sections?: {
+    readonly preamble: string;
+    readonly tools?: string;
+    readonly rules?: string;
+    readonly docs?: string;
+  };
+  append?: string;
+};
+
+/** The base prompt sections written to `ProjectContextDoc` when a durable conversation starts. */
+export type DurableBasePromptDoc = {
+  readonly preamble: string;
+  readonly tools?: string;
+  readonly rules?: string;
+  readonly docs?: string;
+};
 
 /**
- * The `instructions` of a durable session, as a classic session's prompt is made: Pi's base
- * prompt (`SYSTEM.md`, or Pi's default) or the Agent's replacement, then cwd, `APPEND_SYSTEM.md`,
- * and the Agent's append. A replacement is authoritative, so `APPEND_SYSTEM.md` does not follow
- * it. The workspace prompt is one of Oppi's appends, rendered by the `project-context` plugin's
- * `oppi_append` section from the current workspace.
+ * Split a durable session's prompt into its top-of-prompt base sections (`preamble`, `tools`,
+ * `rules`, `docs`, rendered by `project-context` first) and its tail `instructions`
+ * (`APPEND_SYSTEM.md` and the Agent's `append` text, rendered last by pi-durable). A `replace`
+ * Agent's text becomes `preamble` with no `APPEND_SYSTEM.md` or default Pi sections.
  */
-function durableInstructions(options: {
-  cwd: string;
+function durablePromptParts(options: {
   base: DurableBasePrompt;
   instructions?: AgentDefinition["instructions"];
-}): string {
-  const { cwd, base, instructions } = options;
-  const replace = instructions?.mode === "replace";
-  return [
-    replace ? instructions.text : base.system,
-    `Working directory: ${cwd}`,
-    replace ? undefined : base.append,
-    instructions?.mode === "append" ? instructions.text : undefined,
-  ]
+}): { basePrompt: DurableBasePromptDoc; instructions?: string } {
+  const { base, instructions } = options;
+  if (instructions?.mode === "replace") {
+    return { basePrompt: { preamble: instructions.text } };
+  }
+  const basePrompt: DurableBasePromptDoc = base.sections ?? { preamble: base.system };
+  const tail = [base.append, instructions?.mode === "append" ? instructions.text : undefined]
     .filter(Boolean)
     .join("\n\n");
+  return tail ? { basePrompt, instructions: tail } : { basePrompt };
 }
 
 /**
@@ -326,8 +340,8 @@ function narrowTools(
 }
 
 /**
- * `instructions` with its `Working directory` line pointing at `cwd`. A child inherits its
- * parent's instructions; a worktree child says where it really runs.
+ * `instructions` with its `Working directory` line pointing at `cwd`, for legacy conversations
+ * created before `cwd` moved to the `project-context` extension's `<cwd>` section.
  */
 export function retargetInstructions(
   instructions: string | undefined,
@@ -335,8 +349,9 @@ export function retargetInstructions(
 ): string | undefined {
   if (instructions === undefined) return undefined;
   const line = /^Working directory: .*$/m;
-  if (line.test(instructions)) return instructions.replace(line, `Working directory: ${cwd}`);
-  return `${instructions}\n\nWorking directory: ${cwd}`;
+  return line.test(instructions)
+    ? instructions.replace(line, `Working directory: ${cwd}`)
+    : instructions;
 }
 
 interface DurableAgentInput {
@@ -419,6 +434,7 @@ interface DurableAgentInput {
 export function resolveDurableAgent(input: DurableAgentInput): {
   change: DurableAgentChange;
   doc: OppiAgentState;
+  basePrompt?: DurableBasePromptDoc;
 } {
   const { saved, runtime, loaded, compiled } = input;
   const definition = saved?.definition;
@@ -515,17 +531,20 @@ export function resolveDurableAgent(input: DurableAgentInput): {
 
   const preset = definition?.sessionDefaults;
   const thinkingLevel = input.thinkingLevel ?? preset?.thinkingLevel;
+  const promptParts = input.instructions
+    ? durablePromptParts({
+        base: input.instructions.base,
+        ...(definition?.instructions ? { instructions: definition.instructions } : {}),
+      })
+    : undefined;
   const change: DurableAgentChange = {
     ...(input.model ? { model: input.model } : {}),
     ...(thinkingLevel ? { thinkingLevel } : {}),
     extensions,
     tools,
-    ...(input.instructions
+    ...(promptParts
       ? {
-          instructions: durableInstructions({
-            ...input.instructions,
-            ...(definition?.instructions ? { instructions: definition.instructions } : {}),
-          }),
+          instructions: promptParts.instructions ?? null,
         }
       : {}),
   };
@@ -580,7 +599,11 @@ export function resolveDurableAgent(input: DurableAgentInput): {
         grant: input.grant,
         ...(toolPolicy ? { tools: toolPolicy } : {}),
       };
-  return { change, doc };
+  return {
+    change,
+    doc,
+    ...(promptParts ? { basePrompt: promptParts.basePrompt } : {}),
+  };
 }
 
 /** The tool policy a compiled plan asks for: exclusions only, so the Pi Tools setting stays in force. */

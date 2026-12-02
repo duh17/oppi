@@ -793,6 +793,9 @@ export class DurableBackend implements AgentBackend {
             if (sandbox) runtime.workspaceId = workspace.id;
             (await tx.doc(DurableSessionDoc, id)).sessionId = session.id;
             Object.assign(await tx.doc(OppiAgentDoc, id), created.doc);
+            if (created.basePrompt) {
+              Object.assign(await tx.doc(ProjectContextDoc, id), created.basePrompt);
+            }
           },
           // The resolved agent, committed with the conversation: one configure.
           agent,
@@ -1623,6 +1626,7 @@ export class DurableBackend implements AgentBackend {
           extensions: agent.extensions,
           appends: this.resources.appends,
           ...(launched?.agent ? { agentName: launched.agent.name } : {}),
+          ...(launched?.replacePrompt ? { replacePrompt: true } : {}),
         }),
         provider,
       ),
