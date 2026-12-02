@@ -12,6 +12,7 @@ import {
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { HttpStatusError } from "./http-status-error.js";
 import { RuntimeDisconnectedError, type RuntimeCommand } from "./agent-runtime-transport.js";
+import { KeyedMutex } from "./keyed-mutex.js";
 import { isPathWithinRoot } from "./path-utils.js";
 import {
   canResumeStoppedMirrorAsOppi,
@@ -26,6 +27,7 @@ import {
 import { safeErrorMessage } from "./log-utils.js";
 import { isRequiredModelUnavailableError } from "./model-resolution.js";
 import { createLogger } from "./logger.js";
+import { DURABLE_WORKTREE_RESTORED_REQUEST_ID_PREFIX } from "./durable-request-ids.js";
 import type { DurableSessionAccess } from "./durable-session-access.js";
 import type { SessionRuntimes } from "./runtime-router.js";
 import { forkPiSessionFrom, resolveSdkSessionCwdAsync } from "./sdk-backend.js";
@@ -48,8 +50,10 @@ import type {
 } from "./types.js";
 import {
   listWorkspaceWorktrees,
+  restoreWorkspaceWorktree,
   workspaceHasPendingWorktreeClaim,
   WorkspaceWorktreeError,
+  type RestoredWorkspaceWorktree,
 } from "./worktrees.js";
 
 const log = createLogger({ base: { component: "session_lifecycle" } });
@@ -65,6 +69,32 @@ function stashWorktreeRebindNotice(sessionId: string): void {
 /** One-shot in-memory notice. HTTP resume and focused open do not share a service instance. */
 export function takePendingWorktreeRebindNotice(sessionId: string): boolean {
   return pendingWorktreeRebindNotices.delete(sessionId);
+}
+
+/**
+ * Notes for agents whose worktree a resume restored, until they are in the session's context.
+ * In memory, like the rebind notice: a note that cannot be written at once is tried again at
+ * the session's next resume or open by this process.
+ */
+const pendingWorktreeRestoreNotes = new Map<string, { id: string; text: string }>();
+
+/** Restores in flight, by workspace and worktree id. Module-wide, as the service has several instances. */
+const worktreeRestores = new KeyedMutex();
+
+/** What a restored subagent reads before its next turn: where its worktree came from. */
+function worktreeRestoredNote(restored: RestoredWorkspaceWorktree): string {
+  const { worktree, branch, from, startSha } = restored;
+  const start = startSha?.slice(0, 12);
+  const source =
+    from === "branch"
+      ? `Its branch ${branch} still existed and is checked out again.`
+      : from === "landed-commit"
+        ? `Its branch ${branch} had been deleted and was created again from ${start}, the commit it landed as.`
+        : `Its branch ${branch} had been deleted and was created again from the main checkout's HEAD (${start}).`;
+  return (
+    `[Oppi] Your worktree had been removed and was restored at the same path (${worktree.path}). ` +
+    `${source} Work you had not committed there is gone.`
+  );
 }
 
 type WorktreeBindingState =
@@ -130,6 +160,17 @@ export class SessionLifecycleError extends HttpStatusError {
   }
 }
 
+/**
+ * A subagent's worktree is gone and this request did not put it back: an open or wake never
+ * restores it, and a resume could not. The same request fails the same way again, so a caller
+ * that retries on failure (a session stream) must end instead.
+ */
+export class SessionWorktreeGoneError extends SessionLifecycleError {
+  constructor(message: string) {
+    super(message, 409);
+  }
+}
+
 export interface SessionLifecycleServiceDeps {
   storage: Pick<
     Storage,
@@ -160,8 +201,13 @@ export interface SessionLifecycleServiceDeps {
     runCommand(sessionId: string, command: RuntimeCommand): Promise<unknown>;
     durableAccess: Pick<
       DurableSessionAccess,
-      "forkServerDurableConversation" | "deleteUnusedServerDurableStore" | "abortServerDurableWork"
+      | "forkServerDurableConversation"
+      | "deleteUnusedServerDurableStore"
+      | "abortServerDurableWork"
+      | "subagentWorktreeRecord"
     >;
+    /** Whether the note is now in the session's context; false while it cannot be written yet. */
+    appendContextNote(sessionId: string, note: { id: string; text: string }): Promise<boolean>;
     stopSession(sessionId: string): Promise<void>;
     recordOwnerStop(sessionId: string): Promise<void>;
   };
@@ -271,11 +317,21 @@ export class SessionLifecycleService {
     };
   }
 
+  /**
+   * `restoreChildWorktree`: the owner's Resume (the route, `oppi session resume`) puts a
+   * subagent's removed worktree back at its path. A restart's resume never does: nobody asked.
+   */
   async resumeWorkspaceSession(params: {
     session: Session;
     workspace: Workspace;
+    restoreChildWorktree?: boolean;
   }): Promise<OpenSessionResult> {
-    const binding = await this.ensureManagedWorktreeBinding(params.session, params.workspace);
+    const binding = await this.ensureManagedWorktreeBinding(params.session, params.workspace, {
+      restoreChildWorktree: params.restoreChildWorktree === true,
+    });
+    // Before a start: a durable conversation takes the note while its session is stopped, so
+    // work that the start continues reads it too.
+    await this.deliverWorktreeRestoreNote(params.session.id);
     const session = this.prepareMirrorSessionForOpen(binding.session);
     if (session.owner === "pi-tui") {
       const active =
@@ -299,6 +355,7 @@ export class SessionLifecycleService {
     }
 
     const started = await this.startManagedSession(binding.session, params.workspace);
+    await this.deliverWorktreeRestoreNote(params.session.id);
     return {
       session: this.deps.ensureSessionContextWindow(started),
       owner: "oppi",
@@ -327,6 +384,7 @@ export class SessionLifecycleService {
     const hadActiveSession =
       !binding.rebound && this.deps.sessionRuntimes.isSessionConnected(params.session.id);
     const started = await this.startManagedSession(binding.session, params.workspace);
+    await this.deliverWorktreeRestoreNote(params.session.id);
     return {
       session: this.deps.ensureSessionContextWindow(started),
       owner: "oppi",
@@ -820,12 +878,87 @@ export class SessionLifecycleService {
     }
   }
 
+  /**
+   * Recreate a subagent's removed worktree at its path. The branch and commit its parent's
+   * `oppi.subagents` recorded for it, when it is a `subagent spawn` child, tell git what to
+   * make it from; any other child's worktree only git describes.
+   */
+  private async restoreChildWorktree(
+    session: Session,
+    workspace: Workspace,
+    worktreeId: string,
+  ): Promise<void> {
+    let record: { branch?: string; head?: string } | undefined;
+    try {
+      record = await this.deps.sessions.durableAccess.subagentWorktreeRecord(session.id);
+    } catch (error) {
+      // The record only refines the restore; git alone still names an existing branch.
+      log.warn("sessions.worktree_restore.record_unavailable", {
+        sessionId: session.id,
+        error: safeErrorMessage(error),
+      });
+    }
+    let restored: RestoredWorkspaceWorktree;
+    try {
+      restored = await restoreWorkspaceWorktree(
+        workspace,
+        {
+          worktreeId,
+          ...(record?.branch ? { branch: record.branch } : {}),
+          ...(record?.head ? { commit: record.head } : {}),
+        },
+        { dataDir: this.deps.storage.getDataDir() },
+      );
+    } catch (error) {
+      if (!(error instanceof WorkspaceWorktreeError)) throw error;
+      throw new SessionWorktreeGoneError(
+        `This subagent's worktree was removed and could not be restored: ${error.message}`,
+      );
+    }
+    log.info("sessions.worktree_restored", {
+      sessionId: session.id,
+      worktreeId: restored.worktree.id,
+      branch: restored.branch,
+      from: restored.from,
+    });
+    pendingWorktreeRestoreNotes.set(session.id, {
+      // A durable conversation writes a note id once, however often it is handed over.
+      id: `${DURABLE_WORKTREE_RESTORED_REQUEST_ID_PREFIX}${session.id}:${Date.now()}`,
+      text: worktreeRestoredNote(restored),
+    });
+  }
+
+  /**
+   * Put a restore's note into the agent's context. One that cannot be written now stays for
+   * the next resume or open; it never fails the resume, whose worktree is already back.
+   */
+  private async deliverWorktreeRestoreNote(sessionId: string): Promise<void> {
+    const note = pendingWorktreeRestoreNotes.get(sessionId);
+    if (!note) return;
+    // Taken before the write, so a resume racing this one cannot write it a second time.
+    pendingWorktreeRestoreNotes.delete(sessionId);
+    let written = false;
+    try {
+      written = await this.deps.sessions.appendContextNote(sessionId, note);
+    } catch (error) {
+      log.warn("sessions.worktree_restore.note_failed", {
+        sessionId,
+        error: safeErrorMessage(error),
+      });
+    }
+    if (!written && !pendingWorktreeRestoreNotes.has(sessionId))
+      pendingWorktreeRestoreNotes.set(sessionId, note);
+  }
+
   private async ensureManagedWorktreeBinding(
     session: Session,
     workspace?: Workspace,
+    options: { restoreChildWorktree?: boolean } = {},
   ): Promise<{ session: Session; rebound: boolean }> {
     const binding = await this.inspectWorktreeBinding(session, workspace);
-    if (binding === "main" || binding === "available") {
+    const worktreeId = session.worktreeId?.trim();
+    // No worktree id is the main checkout, as `inspectWorktreeBinding` reads it.
+    if (!worktreeId || binding === "main" || binding === "available") {
       return { session, rebound: false };
     }
     if (binding === "pending-removal") {
@@ -837,18 +970,36 @@ export class SessionLifecycleService {
     if (session.runtime === "pi-tui") {
       throw new SessionLifecycleError("Session worktree is no longer available", 409);
     }
-    if (binding === "main-missing" || !workspace) {
+    // A delegated child was launched into its worktree's source; moving it to the main checkout
+    // would run work somewhere nobody asked for. It stays bound to its worktree, which only
+    // the owner's Resume puts back.
+    const child = session.launch?.parentSessionId !== undefined;
+    if (!workspace) {
+      if (child) {
+        throw new SessionWorktreeGoneError(
+          "This subagent's worktree was removed and cannot be restored: its workspace no longer exists",
+        );
+      }
       throw new SessionLifecycleError("Workspace main checkout is unavailable", 409);
     }
-    // A delegated child was launched into its worktree's source; moving it to the main checkout
-    // would run work somewhere nobody asked for, so it fails closed instead.
-    if (session.launch?.parentSessionId !== undefined) {
-      throw new SessionLifecycleError(
-        "This subagent's worktree is no longer available; it cannot continue in the main checkout",
-        409,
+    // A main checkout that cannot be read can come back (an unmounted volume, a git timeout),
+    // so this is not the terminal error, for a child either: the next attempt may find it.
+    if (binding === "main-missing") {
+      throw new SessionLifecycleError("Workspace main checkout is unavailable", 409);
+    }
+    if (!child) return this.persistMainCheckoutRebind({ session, workspace });
+    if (!options.restoreChildWorktree) {
+      throw new SessionWorktreeGoneError(
+        "This subagent's worktree was removed. Resume the session to restore it at the same path.",
       );
     }
-    return this.persistMainCheckoutRebind({ session, workspace });
+    // One restore of a worktree at a time: a second resume (a double tap, or another session
+    // bound to the same worktree) waits, finds it back, and restores nothing.
+    await worktreeRestores.withLock(`${workspace.id}\0${worktreeId}`, async () => {
+      if ((await this.inspectWorktreeBinding(session, workspace)) === "available") return;
+      await this.restoreChildWorktree(session, workspace, worktreeId);
+    });
+    return { session, rebound: false };
   }
 
   private prepareMirrorSessionForOpen(session: Session): { owner: OpenSessionOwner } {

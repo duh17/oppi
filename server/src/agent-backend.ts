@@ -108,6 +108,13 @@ export interface AgentBackend {
     items: readonly PromptContextItem[],
   ): void;
 
+  /**
+   * Append a note from the server to the session's context without starting a turn: the model
+   * reads it with its next request. Durable conversations take it through their store instead
+   * (`DurableSessionAccess.appendContextNote`), also while the session is stopped.
+   */
+  appendContextNote?(text: string): Promise<void>;
+
   prompt(
     message: string,
     options?: {

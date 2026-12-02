@@ -1020,7 +1020,7 @@ const HELP_TOPICS: HelpTopic[] = [
     ],
     notes: [
       "Remove keeps session history, but refuses the main checkout, project-local .pi/worktrees entries, and worktrees with active sessions.",
-      "A worktree id stays reserved only while sessions are still bound to it. Idle sessions continue on Main after their worktree is gone.",
+      "A worktree id stays reserved only while sessions are still bound to it. Idle sessions continue on Main after their worktree is gone; a subagent stays bound to its worktree, and oppi session resume recreates it at the same path.",
     ],
     examples: [{ command: "oppi worktree remove wt_feature-foo-abc12345 --workspace ws_123" }],
   },
@@ -1695,6 +1695,9 @@ const HELP_TOPICS: HelpTopic[] = [
     usage: "oppi session resume <id> [--json]",
     arguments: [{ name: "<id>", summary: "session id or unique prefix" }],
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
+    notes: [
+      "When the session's worktree was removed: a subagent's worktree is recreated at the same path, on its branch when that still exists, else on a new branch of that name from the commit it landed as or from the main checkout's HEAD, and the agent is told. Any other session continues on the main checkout (rebound: true).",
+    ],
     examples: [{ command: "oppi session resume 11111111-1111-4111-8111-111111111111 --json" }],
   },
   {

@@ -912,6 +912,9 @@ export function forkPiSessionFrom(
  */
 export const PENDING_WAKE_CHANNEL = "oppi:pending-wake:v1";
 
+/** Pi custom message type of a note from the server in a classic session's context. */
+const CONTEXT_NOTE_CUSTOM_TYPE = "oppi-context-note";
+
 export interface PendingWakeTracker {
   pending(): boolean;
   lostOnRestart(): boolean;
@@ -1881,6 +1884,14 @@ export class SdkBackend implements AgentBackend {
 
   setSessionName(name: string): void {
     this.piSession.setSessionName(name);
+  }
+
+  /** Context only: appended at once when idle, after the current turn otherwise; no turn starts. */
+  appendContextNote(text: string): Promise<void> {
+    return this.piSession.sendCustomMessage(
+      { customType: CONTEXT_NOTE_CUSTOM_TYPE, content: text, display: false },
+      { triggerTurn: false },
+    );
   }
 
   navigateTree(

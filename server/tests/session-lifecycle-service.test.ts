@@ -1,5 +1,14 @@
 import { execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
@@ -22,12 +31,14 @@ import { RuntimeDisconnectedError } from "../src/agent-runtime-transport.js";
 import {
   SessionLifecycleError,
   SessionLifecycleService,
+  SessionWorktreeGoneError,
   type SessionLifecycleServiceDeps,
 } from "../src/session-lifecycle-service.js";
 import { getPiSessionsRoot } from "../src/local-sessions.js";
 import type { Session, Workspace } from "../src/types.js";
 import {
   createWorkspaceWorktree,
+  listWorkspaceWorktrees,
   removeWorkspaceWorktree,
   WorkspaceWorktreeError,
 } from "../src/worktrees.js";
@@ -118,8 +129,13 @@ function makeService(
     onStartSession?: () => void;
     saveSessionErrorAtCall?: number;
     sendPromptHandler?: () => Promise<void>;
+    /** What a spawning parent recorded of the session's worktree. */
+    worktreeRecord?: { branch?: string; head?: string };
+    /** Whether each `appendContextNote` call writes the note; all do when omitted. */
+    noteWritten?: boolean[];
   } = {},
 ): {
+  appendContextNote: ReturnType<typeof vi.fn>;
   service: SessionLifecycleService;
   createSession: ReturnType<typeof vi.fn>;
   deleteSession: ReturnType<typeof vi.fn>;
@@ -216,6 +232,10 @@ function makeService(
     if (options.runCommandError) throw options.runCommandError;
   });
   const forkServerDurableConversation = vi.fn(async () => options.durableForkConversationId);
+  const noteWritten = [...(options.noteWritten ?? [])];
+  const appendContextNote = vi.fn(
+    async (_sessionId: string, _note: { id: string; text: string }) => noteWritten.shift() ?? true,
+  );
   const sendPrompt = vi.fn(async () => {
     if (options.sendPromptHandler) await options.sendPromptHandler();
     if (options.sendPromptError) throw options.sendPromptError;
@@ -255,7 +275,9 @@ function makeService(
         forkServerDurableConversation,
         deleteUnusedServerDurableStore: vi.fn(async () => false),
         abortServerDurableWork: vi.fn(async () => {}),
+        subagentWorktreeRecord: vi.fn(async () => options.worktreeRecord),
       },
+      appendContextNote,
       sendPrompt,
       startSession,
       stopSession,
@@ -278,6 +300,7 @@ function makeService(
 
   return {
     service: new SessionLifecycleService(deps),
+    appendContextNote,
     createSession,
     deleteSession,
     deleteSearchIndexSession,
@@ -647,37 +670,293 @@ describe("SessionLifecycleService", () => {
       }
     });
 
-    it("refuses to move a removed-worktree subagent child onto main", async () => {
-      const root = makeTempDir("oppi-lifecycle-child-worktree-");
-      const dataDir = makeTempDir("oppi-lifecycle-child-data-");
-      try {
+    describe("a subagent child whose worktree was removed", () => {
+      /** A child session in a worktree of `branch` that held one commit and was then removed. */
+      async function removedChildWorktree(branch: string) {
+        const root = makeTempDir("oppi-lifecycle-child-worktree-");
+        const dataDir = makeTempDir("oppi-lifecycle-child-data-");
         const workspace = makeGitWorkspace(root);
+        const created = await createWorkspaceWorktree(workspace, { branch }, { dataDir });
+        writeFileSync(join(created.path, "work.txt"), "child work\n");
+        git(created.path, ["add", "work.txt"]);
+        git(created.path, ["commit", "-m", "child work"]);
+        const tip = git(created.path, ["rev-parse", "HEAD"]);
+        writeFileSync(join(created.path, "scratch.txt"), "never committed\n");
+        await removeWorkspaceWorktree(workspace, { dataDir, worktreeId: created.id, force: true });
         const session = makeSession({
           runtime: "oppi",
           status: "stopped",
-          worktreeId: "wt_removed",
+          worktreeId: created.id,
           launch: {
             status: "accepted",
             requestedAt: 1,
             parentSessionId: "parent-1",
-            target: { workspaceId: "ws-1", worktreeId: "wt_removed", runtime: "host" },
+            target: { workspaceId: "ws-1", worktreeId: created.id, runtime: "host" },
           },
         });
-        const { service, startSession, saveSession } = makeService({
+        const restored = async () =>
+          (await listWorkspaceWorktrees(workspace, { dataDir })).find(
+            (worktree) => worktree.id === created.id,
+          );
+        return { root, dataDir, workspace, created, tip, session, restored };
+      }
+
+      it("fails an open and an unasked resume without starting, moving, or restoring it", async () => {
+        const f = await removedChildWorktree("feature/kept");
+        const { service, startSession, saveSession, appendContextNote } = makeService({
           // Attaching in the main checkout is exactly what must not happen.
-          started: makeSession({ ...session, status: "ready", worktreeId: "main" }),
-          dataDir,
+          started: makeSession({ ...f.session, status: "ready", worktreeId: "main" }),
+          dataDir: f.dataDir,
         });
 
-        await expect(service.resumeWorkspaceSession({ session, workspace })).rejects.toThrow(
-          "cannot continue in the main checkout",
-        );
+        // The error class is what tells a session stream to end instead of reconnecting.
+        await expect(
+          service.openFocusedSession({ session: f.session, workspace: f.workspace }),
+        ).rejects.toBeInstanceOf(SessionWorktreeGoneError);
+        // A restart's resume: nobody asked for the worktree back.
+        await expect(
+          service.resumeWorkspaceSession({ session: f.session, workspace: f.workspace }),
+        ).rejects.toBeInstanceOf(SessionWorktreeGoneError);
         expect(saveSession).not.toHaveBeenCalled();
         expect(startSession).not.toHaveBeenCalled();
-      } finally {
-        rmSync(root, { recursive: true, force: true });
-        rmSync(dataDir, { recursive: true, force: true });
-      }
+        expect(appendContextNote).not.toHaveBeenCalled();
+        expect(await f.restored()).toBeUndefined();
+        expect(existsSync(f.created.path)).toBe(false);
+      });
+
+      it("is restored by the owner's resume at the same path on its branch, with one note", async () => {
+        const f = await removedChildWorktree("feature/kept");
+        const { service, startSession, saveSession, appendContextNote } = makeService({
+          started: makeSession({ ...f.session, status: "ready" }),
+          dataDir: f.dataDir,
+        });
+
+        const result = await service.resumeWorkspaceSession({
+          session: f.session,
+          workspace: f.workspace,
+          restoreChildWorktree: true,
+        });
+
+        // The same id at the same path, so the session's working directory does not change.
+        expect(await f.restored()).toMatchObject({ path: f.created.path, branch: "feature/kept" });
+        expect(git(f.created.path, ["rev-parse", "HEAD"])).toBe(f.tip);
+        expect(existsSync(join(f.created.path, "work.txt"))).toBe(true);
+        expect(existsSync(join(f.created.path, "scratch.txt"))).toBe(false);
+        // Still bound to its worktree: nothing moved it to the main checkout.
+        expect(saveSession).not.toHaveBeenCalled();
+        expect(result).toMatchObject({
+          startedSession: true,
+          rebound: false,
+          session: { worktreeId: f.created.id },
+        });
+        expect(startSession).toHaveBeenCalledTimes(1);
+        expect(appendContextNote).toHaveBeenCalledTimes(1);
+        // The note names where the agent now works and what it was restored from.
+        const note = appendContextNote.mock.calls[0]?.[1].text;
+        expect(note).toContain(f.created.path);
+        expect(note).toContain("feature/kept");
+
+        // The worktree is back, so a later resume restores nothing and adds no second note.
+        await service.resumeWorkspaceSession({
+          session: f.session,
+          workspace: f.workspace,
+          restoreChildWorktree: true,
+        });
+        expect(appendContextNote).toHaveBeenCalledTimes(1);
+      });
+
+      it("restores once when two resumes of it race", async () => {
+        const f = await removedChildWorktree("feature/kept");
+        const { service, appendContextNote } = makeService({
+          started: makeSession({ ...f.session, status: "ready" }),
+          dataDir: f.dataDir,
+        });
+        const resume = () =>
+          service.resumeWorkspaceSession({
+            session: f.session,
+            workspace: f.workspace,
+            restoreChildWorktree: true,
+          });
+
+        // A double tap: the second waits for the first's worktree instead of failing on it.
+        const results = await Promise.all([resume(), resume()]);
+
+        expect(results.map((result) => result.startedSession)).toEqual([true, true]);
+        expect(await f.restored()).toMatchObject({ path: f.created.path, branch: "feature/kept" });
+        expect(appendContextNote).toHaveBeenCalledTimes(1);
+      });
+
+      it("recreates a deleted branch under its name from the commit it landed as", async () => {
+        const f = await removedChildWorktree("subagent/worker");
+        // The branch landed by fast-forward, main moved on, and cleanup deleted the branch.
+        git(f.root, ["merge", "--ff-only", "subagent/worker"]);
+        git(f.root, ["commit", "--allow-empty", "-m", "later work on main"]);
+        git(f.root, ["branch", "-D", "subagent/worker"]);
+        const { service, appendContextNote } = makeService({
+          started: makeSession({ ...f.session, status: "ready" }),
+          dataDir: f.dataDir,
+          worktreeRecord: { branch: "subagent/worker", head: f.tip },
+        });
+
+        await service.resumeWorkspaceSession({
+          session: f.session,
+          workspace: f.workspace,
+          restoreChildWorktree: true,
+        });
+
+        expect(await f.restored()).toMatchObject({
+          path: f.created.path,
+          branch: "subagent/worker",
+        });
+        // At the landed commit, not at main's newer HEAD, and the note names that commit.
+        expect(git(f.created.path, ["rev-parse", "HEAD"])).toBe(f.tip);
+        expect(git(f.root, ["rev-parse", "HEAD"])).not.toBe(f.tip);
+        const note = appendContextNote.mock.calls[0]?.[1].text;
+        expect(note).toContain("subagent/worker");
+        expect(note).toContain(f.tip.slice(0, 12));
+      });
+
+      it("recreates a deleted branch from the main checkout's HEAD when it landed as another commit", async () => {
+        const f = await removedChildWorktree("fix/squashed-away");
+        // A squash landing: main holds the work as a commit of its own, and the branch is gone.
+        git(f.root, ["merge", "--squash", "fix/squashed-away"]);
+        git(f.root, ["commit", "-m", "squashed child work"]);
+        git(f.root, ["branch", "-D", "fix/squashed-away"]);
+        const mainHead = git(f.root, ["rev-parse", "HEAD"]);
+        // No record names the branch (a child `oppi session create --worktree` made): the
+        // worktree id still spells it.
+        const { service, appendContextNote } = makeService({
+          started: makeSession({ ...f.session, status: "ready" }),
+          dataDir: f.dataDir,
+        });
+
+        await service.resumeWorkspaceSession({
+          session: f.session,
+          workspace: f.workspace,
+          restoreChildWorktree: true,
+        });
+
+        expect(await f.restored()).toMatchObject({
+          path: f.created.path,
+          branch: "fix/squashed-away",
+        });
+        expect(git(f.created.path, ["rev-parse", "HEAD"])).toBe(mainHead);
+        const note = appendContextNote.mock.calls[0]?.[1].text;
+        expect(note).toContain("fix/squashed-away");
+        expect(note).toContain(mainHead.slice(0, 12));
+      });
+
+      it("keeps a note it could not write for the next resume", async () => {
+        const f = await removedChildWorktree("feature/kept");
+        // A classic session takes the note only while it runs, and this start fails.
+        const { service, appendContextNote } = makeService({
+          dataDir: f.dataDir,
+          noteWritten: [false, true],
+          startSessionError: new Error("model auth expired"),
+        });
+        const resume = () =>
+          service.resumeWorkspaceSession({
+            session: f.session,
+            workspace: f.workspace,
+            restoreChildWorktree: true,
+          });
+
+        await expect(resume()).rejects.toThrow("model auth expired");
+        expect(appendContextNote).toHaveBeenCalledTimes(1);
+        await expect(resume()).rejects.toThrow("model auth expired");
+        // The second resume restored nothing, and still handed over the first one's note.
+        expect(appendContextNote).toHaveBeenCalledTimes(2);
+        expect(appendContextNote.mock.calls[1]?.[1]).toEqual(appendContextNote.mock.calls[0]?.[1]);
+        await expect(resume()).rejects.toThrow("model auth expired");
+        expect(appendContextNote).toHaveBeenCalledTimes(2);
+      });
+
+      it("fails a resume as retryable while its repository cannot be read, and never moves it to main", async () => {
+        const f = await removedChildWorktree("feature/kept");
+        // The checkout is unreadable for now, as on an unmounted volume: it can come back.
+        const away = `${f.root}-unmounted`;
+        renameSync(f.root, away);
+        const { service, startSession, saveSession, appendContextNote } = makeService({
+          dataDir: f.dataDir,
+        });
+        const resume = () =>
+          service.resumeWorkspaceSession({
+            session: f.session,
+            workspace: f.workspace,
+            restoreChildWorktree: true,
+          });
+
+        try {
+          const failed = await resume().catch((error: unknown) => error);
+          // Not the terminal error: a stream keeps retrying and a restart keeps what it held.
+          expect(failed).toBeInstanceOf(SessionLifecycleError);
+          expect(failed).not.toBeInstanceOf(SessionWorktreeGoneError);
+          expect(failed).toMatchObject({ status: 409 });
+          expect(startSession).not.toHaveBeenCalled();
+          expect(saveSession).not.toHaveBeenCalled();
+          expect(appendContextNote).not.toHaveBeenCalled();
+        } finally {
+          renameSync(away, f.root);
+        }
+
+        // Once the repository is back, the same resume restores the worktree.
+        await resume();
+        expect(await f.restored()).toMatchObject({ path: f.created.path, branch: "feature/kept" });
+        expect(startSession).toHaveBeenCalledTimes(1);
+      });
+
+      it("fails an open once, with the terminal error, when its workspace no longer exists", async () => {
+        const f = await removedChildWorktree("feature/kept");
+        const { service, startSession, saveSession } = makeService({ dataDir: f.dataDir });
+
+        await expect(service.openFocusedSession({ session: f.session })).rejects.toBeInstanceOf(
+          SessionWorktreeGoneError,
+        );
+        expect(startSession).not.toHaveBeenCalled();
+        expect(saveSession).not.toHaveBeenCalled();
+      });
+
+      it("refuses a path that holds files without leaving a branch behind", async () => {
+        const f = await removedChildWorktree("feature/taken");
+        git(f.root, ["branch", "-D", "feature/taken"]);
+        // Something else put files where the worktree was.
+        mkdirSync(f.created.path, { recursive: true });
+        writeFileSync(join(f.created.path, "stray.txt"), "not a checkout\n");
+        const { service, startSession } = makeService({ dataDir: f.dataDir });
+
+        await expect(
+          service.resumeWorkspaceSession({
+            session: f.session,
+            workspace: f.workspace,
+            restoreChildWorktree: true,
+          }),
+        ).rejects.toBeInstanceOf(SessionWorktreeGoneError);
+
+        // `git worktree add -b` would have made the branch before failing on the path.
+        expect(git(f.root, ["branch", "--list", "feature/taken"])).toBe("");
+        expect(readdirSync(f.created.path)).toEqual(["stray.txt"]);
+        expect(startSession).not.toHaveBeenCalled();
+      });
+
+      it("fails a resume with git's reason when the branch is checked out elsewhere", async () => {
+        const f = await removedChildWorktree("feature/kept");
+        git(f.root, ["checkout", "feature/kept"]);
+        const { service, startSession } = makeService({ dataDir: f.dataDir });
+
+        const failed = await service
+          .resumeWorkspaceSession({
+            session: f.session,
+            workspace: f.workspace,
+            restoreChildWorktree: true,
+          })
+          .catch((error: unknown) => error);
+
+        expect(failed).toBeInstanceOf(SessionWorktreeGoneError);
+        // Git's refusal names the branch; the error carries it to whoever resumed.
+        expect((failed as Error).message).toContain("feature/kept");
+        expect(startSession).not.toHaveBeenCalled();
+        expect(existsSync(f.created.path)).toBe(false);
+      });
     });
 
     it("does not notice a second resume after the session is already on main", async () => {

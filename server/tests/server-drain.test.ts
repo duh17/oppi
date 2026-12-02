@@ -17,6 +17,7 @@ import {
   recordLiveSessionsForRestart,
   resumeSessionsAfterRestart,
 } from "../src/session-restart-resume.js";
+import { SessionWorktreeGoneError } from "../src/session-lifecycle-service.js";
 import { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";
 import type { Session, Workspace } from "../src/types.js";
@@ -332,6 +333,29 @@ describe("server drain admission", () => {
     expect(prompts.map((prompt) => [prompt.sessionId, prompt.text])).toEqual([
       ["stopped", "held before"],
     ]);
+    expect(storage.listHeldInputs()).toEqual([]);
+  });
+
+  it("drops what was held for a subagent whose worktree was removed instead of retrying it every start", async () => {
+    const { storage, workspace } = makeStorage();
+    saveSession(storage, "child", { workspaceId: workspace.id });
+    storage.holdInput({ sessionId: "child", message: "held before", heldAt: 1 });
+    const resumeWorkspaceSession = vi.fn(async () => {
+      throw new SessionWorktreeGoneError("This subagent's worktree was removed.");
+    });
+    const delivery = {
+      storage,
+      lifecycle: { resumeWorkspaceSession },
+      isActive: () => false,
+      deliver: async () => 0,
+    };
+
+    // Each server start runs a pass. Only the owner's Resume brings this session back, so the
+    // first pass is the last attempt.
+    await deliverHeldInputs(delivery);
+    await deliverHeldInputs(delivery);
+
+    expect(resumeWorkspaceSession).toHaveBeenCalledTimes(1);
     expect(storage.listHeldInputs()).toEqual([]);
   });
 });

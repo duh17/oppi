@@ -391,7 +391,7 @@ function worktreeRequest(
  * Where a child's worktree stands: the one line it adds to `list` and to its answers, and the
  * progress its pill row shows (`noteProgress`).
  */
-type WorktreeReport = { line: string; progress?: { ahead: number; dirty: boolean } };
+type WorktreeReport = { line: string; progress?: NonNullable<Child["progress"]> };
 
 async function worktreeReport(
   sessions: DurableSessionsHost,
@@ -401,7 +401,7 @@ async function worktreeReport(
   const state = await sessions.worktreeState(worktree);
   const where = `worktree: ${worktree.branch ?? "detached"} \u00b7 ${worktree.id}`;
   if (state.gone) return { line: `${where} \u00b7 gone` };
-  const { ahead, dirty } = state;
+  const { ahead, dirty, head } = state;
   return {
     line: [
       where,
@@ -409,7 +409,7 @@ async function worktreeReport(
       ahead === 1 ? "1 commit ahead" : `${ahead} commits ahead`,
       dirty ? "dirty" : "clean",
     ].join(" \u00b7 "),
-    progress: { ahead, dirty },
+    progress: { ahead, dirty, ...(head ? { head } : {}) },
   };
 }
 

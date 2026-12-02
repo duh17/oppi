@@ -25,6 +25,7 @@ import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import type { DictationManager } from "./dictation-manager.js";
 import {
   SessionLifecycleError,
+  SessionWorktreeGoneError,
   SessionLifecycleService,
   takePendingWorktreeRebindNotice,
   WORKTREE_REBIND_NOTICE,
@@ -1129,16 +1130,27 @@ export class BoundSessionStreamMux {
       const terminalAgentConfigurationFailure =
         err instanceof AgentConfigurationError ||
         (err instanceof SessionLifecycleError && err.status === 422);
+      // A subagent's removed worktree stays removed until the owner resumes the session, so
+      // every reconnect would write this error again. One fatal row, then the same policy
+      // close: the app shows it and stops reconnecting.
+      const worktreeGone = err instanceof SessionWorktreeGoneError;
       if (!terminalAgentConfigurationFailure) {
-        send({ type: "error", error: message, sessionId });
+        send({
+          type: "error",
+          error: message,
+          sessionId,
+          ...(worktreeGone ? { fatal: true } : {}),
+        });
       }
-      const closeCode = terminalAgentConfigurationFailure ? 1008 : 1011;
+      const closeCode = terminalAgentConfigurationFailure || worktreeGone ? 1008 : 1011;
       cleanupBoundConnection(closeCode);
       ws.close(
         closeCode,
         terminalAgentConfigurationFailure
           ? "Agent configuration unavailable"
-          : "Session stream setup failed",
+          : worktreeGone
+            ? "Session worktree removed"
+            : "Session stream setup failed",
       );
       log.warn("ws.bound_session_stream_setup_failed", {
         connId,

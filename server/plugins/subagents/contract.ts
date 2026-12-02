@@ -44,12 +44,20 @@ export type Child = {
    * names it). Absent: its parent's.
    */
   workspace?: { id: string; name: string };
-  /** Where `worktree` stood at the child's newest report: commits ahead of its base, and dirty. */
-  progress?: { ahead: number; dirty: boolean };
+  /**
+   * Where `worktree` stood at the child's newest report: commits ahead of its base, dirty, and
+   * the commit it had checked out. A resume that must recreate the branch starts it at `head`
+   * when that commit landed.
+   */
+  progress?: { ahead: number; dirty: boolean; head?: string };
 };
 
-/** Where a child's worktree stands: gone, or its commits ahead of its base and whether it is dirty. */
-export type SubagentWorktreeState = { gone: true } | { gone: false; ahead: number; dirty: boolean };
+/**
+ * Where a child's worktree stands: gone, or its commits ahead of its base, whether it is dirty,
+ * and the commit it has checked out.
+ */
+export type SubagentWorktreeState =
+  { gone: true } | { gone: false; ahead: number; dirty: boolean; head?: string };
 
 /** A child's worktree, as its spawn bound it and as `list` and its answers report it. */
 export type SubagentWorktree = {

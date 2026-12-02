@@ -746,11 +746,15 @@ export class DurableThreads {
     throw new Error(`No free branch name for ${start}`);
   }
 
-  /** Where a child's worktree stands: gone, or its commits ahead of its base and dirty or clean. */
+  /**
+   * Where a child's worktree stands: gone, or its commits ahead of its base, dirty or clean, and
+   * the commit it has checked out.
+   */
   private async worktreeState(worktree: SubagentWorktree): Promise<SubagentWorktreeState> {
     if (!existsSync(worktree.path)) return { gone: true };
     const { ahead, dirty } = await worktreeProgress(worktree.path, worktree.base || undefined);
-    return { gone: false, ahead, dirty };
+    const head = await headCommit(worktree.path);
+    return { gone: false, ahead, dirty, ...(head ? { head } : {}) };
   }
 
   /** The Session bound to `child`, a conversation of `storeId`; created and attached on first use. */

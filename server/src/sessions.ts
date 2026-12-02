@@ -642,6 +642,19 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     return this.stateCoordinator.refreshSessionState(key, active as SessionStateActiveSession);
   }
 
+  /**
+   * Put a note from the server into the session's context for its next turn, starting none.
+   * A durable conversation takes it stopped or running; a classic session only while it runs.
+   * Resolves whether it was written.
+   */
+  async appendContextNote(sessionId: string, note: { id: string; text: string }): Promise<boolean> {
+    if (await this.durableAccess.appendContextNote(sessionId, note)) return true;
+    const backend = this.active.get(this.sessionKey(sessionId))?.sdkBackend;
+    if (!backend?.appendContextNote) return false;
+    await backend.appendContextNote(note.text);
+    return true;
+  }
+
   /** The owner's Stop of a durable session (`recordOwnerStop`); auto-stop does not call it. */
   async recordOwnerStop(sessionId: string): Promise<void> {
     await this.durableAccess.withDurableConversation(sessionId, recordOwnerStop);

@@ -697,6 +697,165 @@ export async function ensureWorkspaceWorktree(
   }
 }
 
+export interface RestoreWorkspaceWorktreeRequest {
+  worktreeId: string;
+  /** The branch a record of the worktree names. Git's own record of the worktree wins. */
+  branch?: string;
+  /** The commit a record holds for that branch, for when the branch is gone. */
+  commit?: string;
+}
+
+export interface RestoredWorkspaceWorktree {
+  worktree: WorkspaceWorktree;
+  branch: string;
+  /**
+   * What the checkout was made from: its branch, which still existed; the commit the branch
+   * landed as; or the main checkout's HEAD.
+   */
+  from: "branch" | "landed-commit" | "main-head";
+  /** The commit a recreated branch starts at; absent when the branch still existed. */
+  startSha?: string;
+}
+
+/**
+ * Whether `id` is `worktreeIdForPath`'s: a checkout under the project's `.pi/worktrees`, named
+ * by its path. Its directory is not under the managed root, so a restore cannot put it back.
+ */
+function isProjectWorktreeId(workspaceRoot: string, id: string): boolean {
+  if (!id.startsWith("wt_")) return false;
+  const decoded = Buffer.from(id.slice(3), "base64url").toString("utf8");
+  return decoded.startsWith(`${projectManagedWorktreesRoot(workspaceRoot)}${sep}`);
+}
+
+/**
+ * The branch a managed worktree id was made from (`worktreeIdForBranch`), when a record no longer
+ * says: an existing branch that makes this id, else, for a deleted branch, the name the id spells.
+ * The id is the branch with each `/` written as `-`, then a hash of the branch, so every way of
+ * putting the slashes back is tried and the hash says which one is the branch. Undefined for an
+ * id made any other way (a custom path, a name with other characters, or one cut at 48).
+ */
+async function branchOfManagedWorktreeId(
+  workspaceRoot: string,
+  id: string,
+): Promise<string | undefined> {
+  const refs = await runGit(workspaceRoot, ["for-each-ref", "--format=%(refname)", "refs/heads"]);
+  const existing = (refs ?? "")
+    .split("\n")
+    .map((ref) => branchName(ref.trim()))
+    .find((branch) => branch && worktreeIdForBranch(branch) === id);
+  if (existing) return existing;
+  if (!id.startsWith("wt_") || id.at(-9) !== "-") return undefined;
+  const parts = id.slice(3, -9).split("-");
+  const [first = "", ...rest] = parts;
+  if (rest.length > 12) return undefined;
+  for (let slashes = 0; slashes < 1 << rest.length; slashes += 1) {
+    const candidate = rest.reduce(
+      (name, part, index) => `${name}${(slashes >> index) & 1 ? "/" : "-"}${part}`,
+      first,
+    );
+    if (worktreeIdForBranch(candidate) === id) return candidate;
+  }
+  return undefined;
+}
+
+/** Whether `path` exists as anything but an empty directory. */
+function pathHoldsFiles(path: string): boolean {
+  try {
+    return readdirSync(path).length > 0;
+  } catch (error) {
+    return !(error instanceof Error && "code" in error && error.code === "ENOENT");
+  }
+}
+
+/**
+ * Put a removed Oppi-managed worktree back at the path its id names, so a session bound to it
+ * runs where it ran before. Its branch is checked out when it still exists. Otherwise a branch of
+ * the same name is created from the commit the old branch landed as (the commit the caller's
+ * record holds for it, when the main checkout's HEAD contains it), else from that HEAD.
+ * Uncommitted files of the removed checkout are not recoverable.
+ */
+export async function restoreWorkspaceWorktree(
+  workspace: Workspace,
+  request: RestoreWorkspaceWorktreeRequest,
+  options: Pick<WorkspaceWorktreeLifecycleOptions, "dataDir">,
+): Promise<RestoredWorkspaceWorktree> {
+  const workspaceRoot = await requireWorkspaceGitRoot(workspace);
+  const id = request.worktreeId.trim();
+  if (id === MAIN_WORKTREE_ID || isProjectWorktreeId(workspaceRoot, id)) {
+    throw new WorkspaceWorktreeError(409, "Only an Oppi-managed worktree can be restored");
+  }
+
+  // A checkout deleted without `git worktree remove` is still registered: git knows its branch,
+  // and refuses the path until the registration goes.
+  const listed = await runGitResult(workspaceRoot, ["worktree", "list", "--porcelain"]);
+  if (listed.status !== 0) throw new WorkspaceWorktreeError(409, "Worktree inspection failed");
+  const registered = parseWorktreePorcelain(listed.stdout).find(
+    (record) => dataDirManagedWorktreeId(options.dataDir, workspace.id, record.path) === id,
+  );
+  // Refused before git runs: `git worktree add -b` creates the branch first and only then fails
+  // on a path that holds files, which would leave a branch nobody asked for. An empty directory
+  // is fine, git checks out into it.
+  const root = managedWorktreesRoot(options.dataDir, workspace.id);
+  const path = join(root, id);
+  if (pathHoldsFiles(path)) {
+    throw new WorkspaceWorktreeError(409, `The worktree's path is in use: ${path}`);
+  }
+
+  const branch =
+    registered?.branch ||
+    request.branch?.trim() ||
+    (await branchOfManagedWorktreeId(workspaceRoot, id));
+  if (!branch) {
+    throw new WorkspaceWorktreeError(409, `The branch of worktree ${id} is not known`);
+  }
+
+  let from: RestoredWorkspaceWorktree["from"] = "branch";
+  let startSha: string | undefined;
+  if (!(await branchExists(workspaceRoot, branch))) {
+    const mainHead = await headCommit(workspaceRoot);
+    if (!mainHead) {
+      throw new WorkspaceWorktreeError(409, "The main checkout has no commit to restore from");
+    }
+    // The recorded commit only when it landed: one that main does not contain would bring
+    // back commits that were dropped, or that landed as another commit (a squash).
+    const recorded = request.commit
+      ? (
+          await runGit(workspaceRoot, [
+            "rev-parse",
+            "--verify",
+            "--quiet",
+            `${request.commit}^{commit}`,
+          ])
+        )?.trim()
+      : undefined;
+    const landed = recorded ? await isAncestor(workspaceRoot, recorded, mainHead) : false;
+    from = landed ? "landed-commit" : "main-head";
+    startSha = landed ? recorded : mainHead;
+  }
+
+  if (registered) {
+    const unregistered = await withWorktreeMetadataLock(workspaceRoot, () =>
+      runGitResult(workspaceRoot, ["worktree", "remove", "--force", registered.path]),
+    );
+    if (unregistered.status !== 0) {
+      throw new WorkspaceWorktreeError(
+        409,
+        unregistered.stderr.trim() || "git could not drop the removed worktree's record",
+      );
+    }
+  }
+
+  // The id is the directory name under the managed root, so naming the path keeps the id. The
+  // root is resolved once it exists: the create compares real paths.
+  mkdirSync(root, { recursive: true, mode: 0o700 });
+  const worktree = await ensureWorkspaceWorktree(
+    workspace,
+    { branch, ...(startSha ? { base: startSha } : {}), path: join(safeRealpath(root), id) },
+    { dataDir: options.dataDir },
+  );
+  return { worktree, branch, from, ...(startSha ? { startSha } : {}) };
+}
+
 /** The host path of the workspace's git repository; refuses a sandbox or non-git workspace. */
 export function workspaceGitRoot(workspace: Workspace): Promise<string> {
   return requireWorkspaceGitRoot(workspace);

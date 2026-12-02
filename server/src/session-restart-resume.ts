@@ -33,6 +33,7 @@ import { createLogger } from "./logger.js";
 import { syncProgramStatus } from "./program-status.js";
 import {
   canResumeAfterServerRestart as canResumeAfterRestart,
+  SessionWorktreeGoneError,
   type SessionLifecycleService,
 } from "./session-lifecycle-service.js";
 import { applyLifecycle, lifecyclePhase, type LifecyclePhase } from "./session-lifecycle-state.js";
@@ -224,6 +225,10 @@ async function resumeStoredSession(
       resumed: (await deps.lifecycle.resumeWorkspaceSession({ session, workspace })).session,
     };
   } catch (error: unknown) {
+    // A subagent whose worktree was removed comes back only when the owner resumes it. It is
+    // not tried again: what was held for it is dropped, as for a session whose workspace is gone.
+    if (error instanceof SessionWorktreeGoneError)
+      return { outcome: "skipped", reason: safeErrorMessage(error) };
     return { outcome: "failed", reason: safeErrorMessage(error) };
   }
 }

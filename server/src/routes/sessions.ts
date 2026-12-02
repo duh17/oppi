@@ -415,7 +415,12 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     }
 
     try {
-      const result = await lifecycle.resumeWorkspaceSession({ session, workspace });
+      // The owner asked: a subagent whose worktree was removed gets it back at its path.
+      const result = await lifecycle.resumeWorkspaceSession({
+        session,
+        workspace,
+        restoreChildWorktree: true,
+      });
       helpers.json(res, {
         session: result.session,
         ...(result.rebound ? { rebound: true } : {}),

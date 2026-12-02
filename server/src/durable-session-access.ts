@@ -5,7 +5,10 @@
  * running one. The live state it reads (renderers, notices) comes in as narrow functions; it
  * never holds the SessionManager.
  */
+import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import type { ConversationId, EntryId, Harness } from "@earendil-works/pi-durable";
+
+import { Subagents } from "../plugins/subagents/contract.js";
 
 import { trustedSessionAttachmentSourceRoots } from "./chat-attachments.js";
 import type { DurableToolRows } from "./durable-classic-events.js";
@@ -42,6 +45,12 @@ export interface DurableSessionAccessDeps {
   /** A running session's notices; undefined when it is not running. */
   notices: (sessionId: string) => NoticeSource | undefined;
 }
+
+/**
+ * A note from the server in a conversation's context. Its message is user-role, as the model
+ * reads it, but it is not `pi.user`: it starts no turn and is nobody's input.
+ */
+export const CONTEXT_NOTE_ENTRY_KIND = "oppi.context-note";
 
 export class DurableSessionAccess {
   constructor(private readonly deps: DurableSessionAccessDeps) {}
@@ -246,6 +255,59 @@ export class DurableSessionAccess {
       beforeEntryId: request.beforeEntryId,
       ...(request.limit !== undefined ? { limit: request.limit } : {}),
     });
+  }
+
+  /**
+   * What its parent's `oppi.subagents` recorded of the worktree a `subagent spawn` child runs
+   * in: the branch its spawn bound, and the commit it had checked out at its newest report.
+   * Undefined for any other session, whose worktree only git describes.
+   */
+  async subagentWorktreeRecord(
+    sessionId: string,
+  ): Promise<{ branch?: string; head?: string } | undefined> {
+    const record = await this.withDurableConversation(sessionId, async (harness, id) => {
+      const owner = (await harness.commit((tx) => tx.conversation(id), BACKGROUND_CONTEXT))?.owner
+        ?.conversationId;
+      if (owner === undefined) return undefined;
+      const children = (await harness.snapshot(Subagents, owner, BACKGROUND_CONTEXT))?.children;
+      const child = Object.values(children ?? {}).find((entry) => entry.conversationId === id);
+      if (!child?.worktree) return undefined;
+      const { branch } = child.worktree;
+      const head = child.progress?.head;
+      return { ...(branch ? { branch } : {}), ...(head ? { head } : {}) };
+    });
+    return record ?? undefined;
+  }
+
+  /**
+   * Append `text` to the session's durable conversation as context for its next turn: a passive
+   * entry that starts no run, with a user-role message the model reads and the chat shows.
+   * `id` names the note, so a second call with it writes nothing. False without a conversation.
+   */
+  async appendContextNote(sessionId: string, note: { id: string; text: string }): Promise<boolean> {
+    const wrote = await this.withDurableConversation(sessionId, async (harness, id) => {
+      const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
+      if (!conversation) return false;
+      await conversation.submit(
+        {
+          type: "write",
+          requestId: note.id,
+          entry: {
+            kind: CONTEXT_NOTE_ENTRY_KIND,
+            model: [
+              {
+                role: "user",
+                content: [{ type: "text", text: note.text }],
+                timestamp: Date.now(),
+              },
+            ],
+          },
+        },
+        BACKGROUND_CONTEXT,
+      );
+      return true;
+    });
+    return wrote === true;
   }
 
   durableSearchSource(): DurableSearchSource {

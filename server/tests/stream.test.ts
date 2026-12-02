@@ -527,6 +527,59 @@ describe("BoundSessionStreamMux", () => {
     }
   });
 
+  it("tells a subagent's removed worktree once and ends the stream instead of inviting a retry", async () => {
+    const root = mkdtempSync(join(tmpdir(), "oppi-stream-child-worktree-"));
+    const dataDir = mkdtempSync(join(tmpdir(), "oppi-stream-child-worktree-data-"));
+    execFileSync("git", ["init", "--initial-branch=main"], { cwd: root });
+    execFileSync("git", ["config", "user.email", "oppi-test@example.invalid"], { cwd: root });
+    execFileSync("git", ["config", "user.name", "Oppi Test"], { cwd: root });
+    writeFileSync(join(root, "README.md"), "main\n");
+    execFileSync("git", ["add", "README.md"], { cwd: root });
+    execFileSync("git", ["commit", "-m", "initial"], { cwd: root });
+    const workspace: Workspace = {
+      id: "w1",
+      name: "Workspace",
+      hostMount: root,
+      systemPromptMode: "append",
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+    };
+    const session = {
+      ...makeSession("sess-child-removed", "w1"),
+      runtime: "oppi" as const,
+      worktreeId: "wt_removed",
+      status: "stopped" as const,
+      launch: { status: "accepted" as const, requestedAt: 1, parentSessionId: "parent-1" },
+    };
+    const { ctx, sessionMap } = createMockContext([session]);
+    ctx.storage.getDataDir = () => dataDir;
+    ctx.resolveWorkspaceForSession = () => workspace;
+
+    try {
+      const ws = new FakeWebSocket();
+      await new BoundSessionStreamMux(ctx).handleWebSocket(
+        "w1",
+        session.id,
+        ws as unknown as WebSocket,
+      );
+      await drain();
+
+      // One row, marked fatal so the app does not reconnect, and a close code no client
+      // retries: 1011 made every reconnect write the same error again.
+      const errors = ws.sentOfType("error");
+      expect(errors).toHaveLength(1);
+      expect(errors[0]).toMatchObject({ sessionId: session.id, fatal: true });
+      expect(ws.closeCode).toBe(1008);
+      expect(ws.sentOfType("connected")).toHaveLength(0);
+      // Neither started nor moved to the main checkout.
+      expect(ctx.sessions.startSession).not.toHaveBeenCalled();
+      expect(sessionMap.get(session.id)?.worktreeId).toBe("wt_removed");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("emits the live notice after HTTP resume already rebound the session", async () => {
     const root = mkdtempSync(join(tmpdir(), "oppi-stream-resume-then-open-"));
     const dataDir = mkdtempSync(join(tmpdir(), "oppi-stream-resume-then-open-data-"));

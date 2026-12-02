@@ -25,6 +25,8 @@ import {
   previewWorkspaceWorktree,
   removeWorkspaceWorktree,
   resolveWorkspaceWorktree,
+  restoreWorkspaceWorktree,
+  WorkspaceWorktreeError,
 } from "../src/worktrees.js";
 import type { CreateWorkspaceWorktreeRequest, Workspace } from "../src/types.js";
 
@@ -530,6 +532,84 @@ describe("workspace worktrees", async () => {
         (worktree) => worktree.id === created.id,
       ),
     ).toBe(false);
+  });
+
+  it("restores a worktree whose directory was deleted from what git still records of it", async () => {
+    const { root, workspace } = makeGitWorkspace();
+    const dataDir = mkdtempSync(join(tmpdir(), "oppi-worktrees-restore-"));
+    roots.push(dataDir);
+    const managedRoot = managedWorktreesRoot(dataDir, workspace.id);
+    mkdirSync(managedRoot, { recursive: true });
+    // A custom directory name, so the id says nothing about the branch.
+    const created = await createWorkspaceWorktree(
+      workspace,
+      { branch: "feature/deleted-dir", path: join(realpathSync(managedRoot), "wt_custom") },
+      { dataDir },
+    );
+    git(created.path, ["commit", "--allow-empty", "-m", "landed work"]);
+    const tip = git(created.path, ["rev-parse", "HEAD"]);
+    // Landed by fast-forward, then cleaned up without git: the directory and the branch ref
+    // go, the registration stays. Main moves on afterwards.
+    git(root, ["merge", "--ff-only", "feature/deleted-dir"]);
+    rmSync(created.path, { recursive: true, force: true });
+    git(root, ["update-ref", "-d", "refs/heads/feature/deleted-dir"]);
+    git(root, ["commit", "--allow-empty", "-m", "later work on main"]);
+
+    // Git still names the branch; the commit comes from the caller's record of it.
+    const restored = await restoreWorkspaceWorktree(
+      workspace,
+      { worktreeId: "wt_custom", commit: tip },
+      { dataDir },
+    );
+
+    expect(restored).toMatchObject({
+      branch: "feature/deleted-dir",
+      from: "landed-commit",
+      startSha: tip,
+      worktree: { id: "wt_custom", path: created.path, branch: "feature/deleted-dir" },
+    });
+    expect(git(created.path, ["rev-parse", "HEAD"])).toBe(tip);
+  });
+
+  it("refuses to restore a worktree whose branch nothing names", async () => {
+    const { root, workspace } = makeGitWorkspace();
+    const dataDir = mkdtempSync(join(tmpdir(), "oppi-worktrees-restore-unknown-"));
+    roots.push(dataDir);
+    const managedRoot = managedWorktreesRoot(dataDir, workspace.id);
+    mkdirSync(managedRoot, { recursive: true });
+    const created = await createWorkspaceWorktree(
+      workspace,
+      { branch: "feature/forgotten", path: join(realpathSync(managedRoot), "wt_custom") },
+      { dataDir },
+    );
+    await removeWorkspaceWorktree(workspace, { dataDir, worktreeId: created.id });
+    git(root, ["branch", "-D", "feature/forgotten"]);
+
+    await expect(
+      restoreWorkspaceWorktree(workspace, { worktreeId: "wt_custom" }, { dataDir }),
+    ).rejects.toBeInstanceOf(WorkspaceWorktreeError);
+    // Nothing was guessed: no directory, and no branch made from the id.
+    expect(existsSync(created.path)).toBe(false);
+    expect(git(root, ["branch", "--list"])).not.toContain("custom");
+  });
+
+  it("refuses to restore a project-local worktree under the managed root", async () => {
+    const { root, linkedPath, workspace } = makeGitWorkspace();
+    const dataDir = mkdtempSync(join(tmpdir(), "oppi-worktrees-restore-project-"));
+    roots.push(dataDir);
+    const projectLinked = (await listWorkspaceWorktrees(workspace)).find(
+      (candidate) => !candidate.isMain,
+    )!;
+    git(root, ["worktree", "remove", linkedPath]);
+
+    // Its path is not under the managed root: a checkout there would be another directory.
+    await expect(
+      restoreWorkspaceWorktree(workspace, { worktreeId: projectLinked.id }, { dataDir }),
+    ).rejects.toBeInstanceOf(WorkspaceWorktreeError);
+    expect(existsSync(linkedPath)).toBe(false);
+    expect(existsSync(join(managedWorktreesRoot(dataDir, workspace.id), projectLinked.id))).toBe(
+      false,
+    );
   });
 
   it("still requires force to remove dirty managed worktrees", async () => {
