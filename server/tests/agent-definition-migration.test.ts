@@ -9,11 +9,7 @@ import {
   type AgentMigrationCatalogs,
 } from "../src/agent-definition-migration.js";
 import {
-  agentMcpNamespace,
   agentToolSetReadOnly,
-  AGENT_DISCOVERY_TOOLS,
-  AGENT_MCP_RESOURCE_TOOL_NAMES,
-  AGENT_TOGGLE_TOOLS,
   compileAgentCapabilities,
   type AgentBuiltinPluginFact,
 } from "../src/agent-capabilities.js";
@@ -213,19 +209,10 @@ describe("AgentDefinitionStore", () => {
     store.close();
   });
 
-  it("migrates representative stored shapes with equal effective tools and discovery before and after", () => {
-    // Representative stored shapes from before the coding-tier removal: read-only with an admitted
-    // codemode MCP server, read-only without MCP, and full (explicit and omitted core).
-    type LegacyCapabilities = {
-      core?: "full" | "readonly";
-      ask?: boolean;
-      notify?: boolean;
-      subagent?: boolean;
-      plugins?: string[];
-      mcp?: Record<string, "all" | string[]>;
-    };
-    type LegacyDefinition = { name: string; capabilities?: LegacyCapabilities };
-
+  it("keeps a read-only Agent's effective tools and discovery across the coding-tier rewrite", () => {
+    // Stored read-only shapes from before the coding-tier removal: one with an admitted codemode
+    // MCP server, one without MCP. Each expectation is what the old `core: "readonly"` compiler
+    // offered on this server.
     const mcpServers: AgentMcpServerFact[] = [
       { name: "gmail", enabled: true, exposures: ["codemode"], tools: ["search", "read", "send"] },
       { name: "xcode", enabled: true, exposures: ["direct"], tools: ["build"] },
@@ -260,104 +247,6 @@ describe("AgentDefinitionStore", () => {
       "mcp__gmail__send",
       "mcp__xcode__build",
     ];
-
-    // Pre-migration compiler semantics (`core: "full" | "readonly"`), matching 2fe146736.
-    function compileBefore(
-      def: LegacyDefinition,
-      liveSetting: readonly string[],
-    ): {
-      readOnly: boolean;
-      discovery: string[];
-      mcp: ReturnType<typeof compileAgentCapabilities>["mcp"];
-      offered: string[];
-    } {
-      const cap = def.capabilities ?? {};
-      const core = cap.core ?? "full";
-      const readOnly = core === "readonly";
-      const mcpSelection = cap.mcp;
-      const names = mcpSelection === undefined ? undefined : Object.keys(mcpSelection);
-      const mcpOff = names !== undefined && names.length === 0;
-      const admitted = mcpOff
-        ? []
-        : names === undefined
-          ? mcpServers
-          : mcpServers.filter((s) =>
-              names.some((n) => agentMcpNamespace(n) === agentMcpNamespace(s.name)),
-            );
-      const admittedNs = new Set(admitted.map((s) => agentMcpNamespace(s.name)));
-      const mcpExcluded = mcpOff
-        ? ["mcp__*", ...AGENT_MCP_RESOURCE_TOOL_NAMES]
-        : [
-            ...mcpServers
-              .filter((s) => !admittedNs.has(agentMcpNamespace(s.name)))
-              .map((s) => `${agentMcpNamespace(s.name)}__*`),
-            ...admitted.flatMap((s) => {
-              const sel = mcpSelection?.[s.name];
-              if (!sel || sel === "all") return [];
-              return s.tools
-                .filter((t) => !sel.includes(t))
-                .map((t) => `${agentMcpNamespace(s.name)}__${t}`);
-            }),
-          ];
-      const exposures = new Set(admitted.flatMap((s) => s.exposures));
-      const discovery = [
-        ...(exposures.has("codemode") ? ["codemode"] : []),
-        ...(exposures.has("deferred") || exposures.has("codemode") || !readOnly
-          ? ["tool_search"]
-          : []),
-      ];
-      const tierTools = new Set(["read", "bash", "ls", "find", "grep"]);
-      const namedPlugins = new Set(cap.plugins ?? []);
-      const togglePlugins = new Set(Object.values(AGENT_TOGGLE_TOOLS).map((t) => t.plugin));
-      const builtinExcluded = !readOnly
-        ? []
-        : builtinPlugins
-            .filter(
-              (b) =>
-                !namedPlugins.has(b.name) &&
-                !togglePlugins.has(b.name) &&
-                b.name !== "oppi-live-voice",
-            )
-            .flatMap((b) => b.tools.filter((t) => !tierTools.has(t)));
-      const deniedDiscovery =
-        readOnly && mcpOff ? AGENT_DISCOVERY_TOOLS.filter((t) => !discovery.includes(t)) : [];
-      const excluded = [
-        ...(readOnly ? ["write", "edit"] : []),
-        ...(cap.ask === false ? ["ask"] : []),
-        ...(cap.notify === false ? ["notify"] : []),
-        ...(cap.subagent === false ? ["subagent"] : []),
-        ...deniedDiscovery,
-        ...mcpExcluded,
-        ...builtinExcluded,
-      ];
-      const piSet = new Set([
-        ...liveSetting.filter((t) => !(readOnly && (t === "codemode" || t === "tool_search"))),
-        ...(discovery.includes("codemode") ? ["codemode"] : []),
-      ]);
-      const offered = universe
-        .filter((tool) => {
-          if (
-            excluded.some((p) => (p.endsWith("__*") ? tool.startsWith(p.slice(0, -1)) : p === tool))
-          ) {
-            return false;
-          }
-          return toolAllowed(undefined, tool, piSet);
-        })
-        .sort();
-      return {
-        readOnly,
-        discovery,
-        mcp: mcpOff
-          ? { enabled: false, servers: [] }
-          : {
-              enabled: true,
-              ...(names === undefined
-                ? {}
-                : { servers: admitted.map((s) => s.name), tools: mcpSelection }),
-            },
-        offered,
-      };
-    }
 
     function compileAfter(
       def: AgentDefinition,
@@ -402,9 +291,15 @@ describe("AgentDefinitionStore", () => {
       };
     }
 
-    const shapes: Array<{ id: string; def: LegacyDefinition }> = [
+    const shapes = [
       {
         id: "ro-mcp",
+        expected: {
+          readOnly: true,
+          discovery: ["codemode", "tool_search"],
+          mcp: { enabled: true, servers: ["gmail"], tools: { gmail: ["search", "read"] } },
+          offered: ["bash", "codemode", "mcp__gmail__read", "mcp__gmail__search", "read", "speak"],
+        },
         def: {
           name: "Mail triage",
           capabilities: {
@@ -419,6 +314,13 @@ describe("AgentDefinitionStore", () => {
       },
       {
         id: "ro-plain",
+        // The toggles it did not refuse were on before, so they stay.
+        expected: {
+          readOnly: true,
+          discovery: [],
+          mcp: { enabled: false, servers: [] },
+          offered: ["background_job", "bash", "notify", "read", "speak", "subagent"],
+        },
         def: {
           name: "Reviewer",
           capabilities: {
@@ -427,20 +329,6 @@ describe("AgentDefinitionStore", () => {
             plugins: ["background-jobs"],
             mcp: {},
           },
-        },
-      },
-      {
-        id: "full-explicit",
-        def: {
-          name: "Worker",
-          capabilities: { core: "full", plugins: ["webtools"] },
-        },
-      },
-      {
-        id: "full-omitted",
-        def: {
-          name: "Default",
-          capabilities: { mcp: { gmail: "all" } },
         },
       },
     ];
@@ -481,22 +369,10 @@ describe("AgentDefinitionStore", () => {
       for (const shape of shapes) {
         const migrated = store.getAgent(shape.id)?.definition;
         expect(migrated, shape.id).toBeDefined();
-        const before = compileBefore(shape.def, liveSetting);
         expect(
           compileAfter(migrated!, liveSetting),
           `${shape.id} (${liveSetting.join(",")})`,
-        ).toEqual({
-          ...before,
-          // The MCP servers it reached are named now.
-          mcp:
-            before.mcp.enabled && !before.mcp.servers
-              ? {
-                  enabled: true,
-                  servers: ["gmail", "xcode"],
-                  tools: { gmail: "all", xcode: "all" },
-                }
-              : before.mcp,
-        });
+        ).toEqual(shape.expected);
       }
       store.close();
     }

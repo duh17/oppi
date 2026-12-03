@@ -270,6 +270,53 @@ struct AgentEditorScreensTests {
         ])
     }
 
+    /// Plugins and MCP have no "All" to fall back to: a list is what the Agent names, so a
+    /// read-only Agent that gains edit and loses it again keeps both lists.
+    @Test("a read-only Agent keeps its plugin and MCP lists when edit is turned on and off")
+    func readOnlyAgentTogglingEditKeepsPluginsAndMcp() async throws {
+        let screen = try Screen(makeEditor(
+            agent: makeAgent(capabilities: AgentCapabilities(
+                tools: ["read", "bash"],
+                plugins: ["webtools"],
+                mcp: [
+                    "gmail": .tools(["search_emails", "read_email"]),
+                    "coros": .all,
+                ]
+            ))
+        ))
+        defer { screen.hide() }
+
+        let toolsRow = try #require(await screen.waitForButton("agent.nativeEdit.tools"))
+        toolsRow.sendActions(for: .touchUpInside)
+        let tools = try #require(await screen.waitForPushedPage(AgentToolSelectionViewController.self))
+        let edit = try #require(await screen.waitForButton("agent.nativeEdit.tool.edit", in: tools.view))
+        #expect(edit.accessibilityValue == "Not selected")
+        for value in ["Selected", "Not selected"] {
+            try #require(screen.button("agent.nativeEdit.tool.edit", in: tools.view))
+                .sendActions(for: .touchUpInside)
+            #expect(await screen.waitFor {
+                screen.button("agent.nativeEdit.tool.edit", in: tools.view)?.accessibilityValue == value
+            })
+        }
+
+        screen.navigation.popViewController(animated: false)
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.tools")?.accessibilityValue == "read, bash"
+        })
+        #expect(screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "1 selected")
+        #expect(screen.button("agent.nativeEdit.mcpServers")?.accessibilityValue == "2 selected")
+
+        try await screen.saveAndWait()
+
+        let capabilities = try #require(AgentEditorURLProtocol.savedAgent?.definition.capabilities)
+        #expect(capabilities.tools == ["read", "bash"])
+        #expect(capabilities.plugins == ["webtools"])
+        #expect(capabilities.mcp == [
+            "gmail": .tools(["search_emails", "read_email"]),
+            "coros": .all,
+        ])
+    }
+
     @Test("choosing exact tools before the catalog loads does not produce an empty set or wipe plugins and MCP")
     func choosingExactBeforeCatalogLoadsDoesNotProduceEmptySetOrWipe() async throws {
         let draft = AgentNativeEditDraft(

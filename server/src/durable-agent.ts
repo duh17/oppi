@@ -463,12 +463,18 @@ export function resolveDurableAgent(input: DurableAgentInput): {
       !(saved && featureExtensions.has(extension.name)) &&
       !(saved && extension.name === input.ask?.name),
   );
-  // An Agent with its own tool set keeps codemode only when it names it or an admitted MCP
-  // server is reached through it; one that follows the Pi Tools setting keeps the setting's.
+  // An Agent with its own tool set gets codemode exactly when it names it or an admitted MCP
+  // server is reached through it, even when the parent a child copies its base from dropped it;
+  // one that follows the Pi Tools setting keeps the setting's.
+  const hasCodemode = kept.some((extension) => extension.name === input.codemode.name);
   const base =
-    compiled?.tools !== undefined && !compiled.discovery.includes("codemode")
-      ? kept.filter((extension) => extension.name !== input.codemode.name)
-      : kept;
+    compiled?.tools === undefined
+      ? kept
+      : !compiled.discovery.includes("codemode")
+        ? kept.filter((extension) => extension.name !== input.codemode.name)
+        : hasCodemode
+          ? kept
+          : [...kept, input.codemode];
   const optedIn = [
     ...(input.hostExtensionIds ?? []),
     ...(input.agentOptsIn && compiled ? compiled.plugins : []),

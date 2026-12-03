@@ -92,7 +92,8 @@ describe("a child Agent spawned as a subagent", () => {
   });
 
   it("runs a child Agent with its own Pi tools (and discovery codemode), not the parent's", () => {
-    // Parent offers only read/bash/edit/write (no grep, no codemode).
+    // Parent offers only read/bash/edit/write (no grep, no codemode): its own Agent dropped
+    // codemode, so the extensions a child copies do not hold it either.
     const parentTools: ReadonlySet<string> = new Set(["read", "bash", "edit", "write"]);
     const codemode = defineExtension({
       name: "codemode",
@@ -126,7 +127,7 @@ describe("a child Agent spawned as a subagent", () => {
         saved: { id: "child-agent", version: 1, definition },
         compiled,
         runtime: "host",
-        base: [CodingTools, fileTools, codemode],
+        base: [CodingTools, fileTools],
         loaded: [],
         enabled: () => true,
         piTools: sessionPiTools(compiled, parentTools),

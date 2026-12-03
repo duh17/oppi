@@ -1,0 +1,1 @@
+- **Server:** A subagent started as a saved Agent whose tools name `codemode` now gets codemode even when its parent session runs without it, as `oppi session create --agent` does.
