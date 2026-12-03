@@ -33,7 +33,7 @@ extension ComposerBarController {
             text: content.sendProgressText,
             isSending: content.isSending,
             colors: colors,
-            fraction: activeUploads?.fraction,
+            isUploading: activeUploads != nil,
             isPaused: activeUploads?.isPaused == true
         )
         if let failure = ComposerShared.captureFailure(content.voiceInputManager, owner: .inlineComposer) {

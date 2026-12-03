@@ -59,19 +59,27 @@ final class ComposerAttachmentStripView: UIView {
                 if let pill = pillViews[attachment.id] {
                     configure(pill, name: attachment.displayName, id: attachment.id)
                 } else if let overlay = overlayViews[attachment.id], let display = uploadDisplay(for: attachment.id) {
-                    overlay.apply(display, colors: colors)
+                    overlay.apply(display, canRetry: retryAction(for: attachment.id) != nil, colors: colors)
                 }
             }
         } else {
             builtStructure = structure
+            // A photo's rebuilt tile picks up its ring where the old tile left it,
+            // so a finished upload still fills and fades.
+            let previousUploads = overlayViews.compactMapValues(\.shown)
             pillViews = [:]
             overlayViews = [:]
             tileViews = [:]
             stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
             for attachment in attachments {
-                let tile = makeTile(for: attachment)
+                let tile = makeTile(for: attachment, previousUpload: previousUploads[attachment.id])
                 tileViews[attachment.id] = tile
                 stack.addArrangedSubview(tile)
+            }
+            for (id, overlay) in overlayViews {
+                guard let display = uploadDisplay(for: id) else { continue }
+                overlay.apply(display, canRetry: retryAction(for: id) != nil, colors: colors)
+                if previousUploads[id] == nil { overlay.fadeIn() }
             }
             isHidden = attachments.isEmpty
         }
@@ -121,9 +129,12 @@ final class ComposerAttachmentStripView: UIView {
         )
     }
 
-    private func makeTile(for attachment: PendingAttachment) -> UIView {
+    private func makeTile(
+        for attachment: PendingAttachment,
+        previousUpload: ComposerAttachmentFilePillView.UploadDisplay?
+    ) -> UIView {
         if attachment.source == .image, let thumbnail = attachment.thumbnail {
-            return makeImageTile(attachment: attachment, thumbnail: thumbnail)
+            return makeImageTile(attachment: attachment, thumbnail: thumbnail, previousUpload: previousUpload)
         }
         return makeFilePill(name: attachment.displayName, id: attachment.id)
     }
@@ -153,7 +164,11 @@ final class ComposerAttachmentStripView: UIView {
         return .init(state: item.state, fraction: item.fraction, isPaused: batch.isPaused, badge: badge)
     }
 
-    private func makeImageTile(attachment: PendingAttachment, thumbnail: UIImage) -> UIView {
+    private func makeImageTile(
+        attachment: PendingAttachment,
+        thumbnail: UIImage,
+        previousUpload: ComposerAttachmentFilePillView.UploadDisplay?
+    ) -> UIView {
         let tile = UIView()
         tile.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
@@ -187,7 +202,13 @@ final class ComposerAttachmentStripView: UIView {
 
         if let display = uploadDisplay(for: attachment.id) {
             let overlay = ComposerAttachmentUploadOverlay()
-            overlay.apply(display, colors: colors)
+            // Off screen this only sets the starting state; the strip applies
+            // the current one once the tile is in the window.
+            overlay.apply(
+                previousUpload ?? display,
+                canRetry: retryAction(for: attachment.id) != nil,
+                colors: colors
+            )
             overlayViews[attachment.id] = overlay
             overlay.accessibilityIdentifier = "chat.attachment.upload.\(attachment.id)"
             overlay.translatesAutoresizingMaskIntoConstraints = false
@@ -195,13 +216,15 @@ final class ComposerAttachmentStripView: UIView {
             NSLayoutConstraint.activate([
                 overlay.leadingAnchor.constraint(equalTo: imageButton.leadingAnchor),
                 overlay.trailingAnchor.constraint(equalTo: imageButton.trailingAnchor),
+                overlay.topAnchor.constraint(equalTo: imageButton.topAnchor),
                 overlay.bottomAnchor.constraint(equalTo: imageButton.bottomAnchor),
             ])
         }
         if let onRetry = retryAction(for: attachment.id) {
             let retry = UIButton(type: .system)
+            // Red: with the tile's words gone, the button itself says the upload failed.
             let config = UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
-                .applying(UIImage.SymbolConfiguration(paletteColors: [colors.fg, colors.scrim]))
+                .applying(UIImage.SymbolConfiguration(paletteColors: [colors.fg, colors.red]))
             retry.setImage(UIImage(systemName: "arrow.clockwise.circle.fill", withConfiguration: config), for: .normal)
             retry.accessibilityLabel = "Retry upload"
             retry.accessibilityIdentifier = "chat.attachment.retry.\(attachment.id)"
@@ -210,7 +233,7 @@ final class ComposerAttachmentStripView: UIView {
             imageButton.addSubview(retry)
             NSLayoutConstraint.activate([
                 retry.centerXAnchor.constraint(equalTo: imageButton.centerXAnchor),
-                retry.centerYAnchor.constraint(equalTo: imageButton.centerYAnchor, constant: -6),
+                retry.centerYAnchor.constraint(equalTo: imageButton.centerYAnchor),
             ])
         }
 
@@ -458,7 +481,8 @@ final class ComposerAttachmentFilePillView: UIView {
             let generation = finishGeneration
             ring.apply(track: track, arc: colors.blue, fraction: 1)
             show(.ring)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
+            let delay = ProgressRingGlyph.sweepDuration + ComposerAttachmentUploadOverlay.finishHold
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
                 guard let self, self.finishGeneration == generation else { return }
                 self.isFinishing = false
                 UIView.transition(with: self, duration: 0.2, options: .transitionCrossDissolve) {
@@ -485,40 +509,132 @@ final class ComposerAttachmentFilePillView: UIView {
     }
 }
 
-/// The upload state along the bottom of a photo tile: badge and progress.
+/// A photo tile's upload state over its thumbnail: a dimmed photo with one ring
+/// in the middle while it uploads, the way the file pill shows it. The ring is
+/// dashed while the photo waits its turn (orange while it starts over) and fills
+/// with its share sent (grey while paused). A photo that just arrived fills the
+/// ring, then the dimming fades away. A failed or cancelled one keeps the dimming
+/// with a red mark, unless the tile's Retry button sits there.
 final class ComposerAttachmentUploadOverlay: UIView {
-    private let badgeLabel = UILabel()
-    private let bar = UIProgressView(progressViewStyle: .bar)
+    private let ring = ProgressRingGlyph(lineWidth: 3)
+    private let failedMark = UIImageView()
+    /// The display last applied; a rebuilt tile starts from its old tile's.
+    private(set) var shown: ComposerAttachmentFilePillView.UploadDisplay?
+    /// Bumped by every apply; a pending fade runs only if nothing came after it.
+    private var generation = 0
+    private var isFinishing = false
+    /// The dimming faded or was taken away because the photo arrived.
+    private var isDismissed = false
+
+    /// How long a full ring stays before the dimming fades away.
+    static let finishHold: TimeInterval = 0.25
+    static let fadeDuration: TimeInterval = 0.3
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
-        badgeLabel.font = UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .semibold)
-        badgeLabel.textAlignment = .center
-        let stack = UIStackView(arrangedSubviews: [badgeLabel, bar])
-        stack.axis = .vertical
-        stack.spacing = 2
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        addSubview(stack)
+        failedMark.contentMode = .center
+        for view in [ring, failedMark] as [UIView] {
+            view.translatesAutoresizingMaskIntoConstraints = false
+            addSubview(view)
+        }
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -4),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -3),
-            bar.heightAnchor.constraint(equalToConstant: 2),
+            ring.centerXAnchor.constraint(equalTo: centerXAnchor),
+            ring.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ring.widthAnchor.constraint(equalToConstant: 28),
+            ring.heightAnchor.constraint(equalToConstant: 28),
+            failedMark.centerXAnchor.constraint(equalTo: centerXAnchor),
+            failedMark.centerYAnchor.constraint(equalTo: centerYAnchor),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    func apply(_ display: ComposerAttachmentFilePillView.UploadDisplay, colors: ComposerThemeColors) {
-        backgroundColor = colors.scrim.withAlphaComponent(0.7)
-        badgeLabel.text = display.badge
-        badgeLabel.textColor = display.isProblem ? colors.red : colors.fg
-        bar.isHidden = !display.isInFlight
-        bar.progress = Float(display.fraction)
-        bar.progressTintColor = colors.blue
-        bar.trackTintColor = colors.comment.withAlphaComponent(0.3)
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        superview?.accessibilityValue = shown?.spokenValue
+    }
+
+    func apply(
+        _ display: ComposerAttachmentFilePillView.UploadDisplay,
+        canRetry: Bool,
+        colors: ComposerThemeColors
+    ) {
+        let wasInFlight = shown?.isInFlight == true
+        shown = display
+        // The ring is paint. VoiceOver reads the photo's button as one item, so
+        // the state goes there in words, as the file pill's name carries it.
+        superview?.accessibilityValue = display.spokenValue
+        backgroundColor = colors.scrim.withAlphaComponent(0.55)
+        let track = colors.fg.withAlphaComponent(0.25)
+        if display.state != .uploaded {
+            generation += 1
+            if isFinishing || isDismissed {
+                layer.removeAllAnimations()
+                alpha = 1
+            }
+            isFinishing = false
+            isDismissed = false
+        }
+        switch display.state {
+        case .waiting:
+            ring.apply(track: track, arc: colors.fgDim, fraction: nil)
+            show(ring: true, failed: nil)
+        case .uploading:
+            ring.apply(track: track, arc: display.isPaused ? colors.fgDim : colors.blue, fraction: display.fraction)
+            show(ring: true, failed: nil)
+        case .retrying:
+            ring.apply(track: track, arc: colors.orange, fraction: nil)
+            show(ring: true, failed: nil)
+        case .uploaded:
+            // Progress for the next photo refreshes this tile too; a finish under
+            // way keeps going.
+            guard !isFinishing, !isDismissed else { return }
+            guard wasInFlight, window != nil, !UIAccessibility.isReduceMotionEnabled else {
+                alpha = 0
+                isDismissed = true
+                return
+            }
+            isFinishing = true
+            let current = generation
+            ring.apply(track: track, arc: colors.blue, fraction: 1)
+            show(ring: true, failed: nil)
+            let delay = ProgressRingGlyph.sweepDuration + Self.finishHold
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                guard let self, self.generation == current else { return }
+                self.isDismissed = true
+                UIView.animate(
+                    withDuration: Self.fadeDuration,
+                    delay: 0,
+                    options: [.curveEaseOut, .beginFromCurrentState]
+                ) {
+                    self.alpha = 0
+                }
+            }
+        case .failed, .cancelled:
+            // The tile's Retry button already marks the failure in the middle.
+            show(ring: false, failed: canRetry ? nil : colors.red)
+        }
+    }
+
+    /// A tile that starts showing an upload brings its dimming in gently.
+    func fadeIn() {
+        guard window != nil, !UIAccessibility.isReduceMotionEnabled, !isDismissed else { return }
+        alpha = 0
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.curveEaseOut, .beginFromCurrentState]) {
+            self.alpha = 1
+        }
+    }
+
+    private func show(ring showsRing: Bool, failed: UIColor?) {
+        ring.setHiddenIfChanged(!showsRing)
+        failedMark.setHiddenIfChanged(failed == nil)
+        if let failed {
+            failedMark.image = UIImage(
+                systemName: "exclamationmark.circle.fill",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .semibold)
+            )?.withTintColor(failed, renderingMode: .alwaysOriginal)
+        }
     }
 }

@@ -15,6 +15,18 @@ struct ComposerAttachmentStripUploadTests {
         )
     }
 
+    private func photo(_ id: String) -> PendingAttachment {
+        PendingAttachment(
+            id: id,
+            source: .image,
+            displayName: "\(id).jpg",
+            thumbnail: UIGraphicsImageRenderer(size: CGSize(width: 8, height: 8)).image { _ in },
+            imageAttachment: nil,
+            localFileData: nil,
+            localMimeType: "image/jpeg"
+        )
+    }
+
     private func button(_ identifier: String, in view: UIView) -> UIButton? {
         if let button = view as? UIButton, button.accessibilityIdentifier == identifier, !button.isHidden {
             return button
@@ -52,6 +64,27 @@ struct ComposerAttachmentStripUploadTests {
         #expect(after === before)
         after?.sendActions(for: .touchUpInside)
         #expect(cancelled == 1)
+    }
+
+    /// VoiceOver reads a photo tile as its one button, so the button speaks the upload.
+    @Test func aPhotoTileSpeaksItsUploadState() {
+        var uploads = AttachmentUploadBatch([(id: "a", name: "a.jpg", totalBytes: 1_000)])
+        let strip = ComposerAttachmentStripView()
+        let apply = {
+            strip.apply(
+                attachments: [self.photo("a")],
+                colors: .placeholder,
+                allowsMutation: false,
+                uploads: ComposerAttachmentUploads(batch: uploads, onCancel: {}, onRetry: {})
+            )
+        }
+        apply()
+        let photoButton = { self.button("chat.attachment.image.annotate.a", in: strip) }
+        #expect(photoButton()?.accessibilityValue == "Waiting")
+
+        uploads.apply(AttachmentUploadProgress(attachmentId: "a", name: "a.jpg", sentBytes: 500, totalBytes: 1_000, phase: .uploading))
+        apply()
+        #expect(photoButton()?.accessibilityValue == "50%")
     }
 
     @Test func aFileInFlightOffersCancelEvenMidSendAndAFailedOneRetryAndRemove() {

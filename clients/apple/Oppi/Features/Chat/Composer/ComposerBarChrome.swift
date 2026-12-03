@@ -889,10 +889,6 @@ final class ComposerSendProgressView: UIView {
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let checkView = UIImageView()
     private let label = UILabel()
-    /// The batch's share sent while a send uploads its attachments, in the
-    /// spinner's place: each attachment shows its own ring, so the batch needs no
-    /// full-width bar, only its words.
-    private let ring = ProgressRingGlyph(lineWidth: 2)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -904,8 +900,7 @@ final class ComposerSendProgressView: UIView {
         )
         label.lineBreakMode = .byTruncatingTail
         label.accessibilityIdentifier = "chat.sendProgress"
-        ring.isHidden = true
-        let stack = UIStackView(arrangedSubviews: [spinner, checkView, ring, label])
+        let stack = UIStackView(arrangedSubviews: [spinner, checkView, label])
         stack.axis = .horizontal
         stack.alignment = .center
         stack.spacing = 6
@@ -918,20 +913,20 @@ final class ComposerSendProgressView: UIView {
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
             checkView.widthAnchor.constraint(equalToConstant: 12),
             checkView.heightAnchor.constraint(equalToConstant: 12),
-            ring.widthAnchor.constraint(equalToConstant: 12),
-            ring.heightAnchor.constraint(equalToConstant: 12),
         ])
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// `fraction` swaps the spinner for the batch's ring; `isPaused` for a pause glyph.
+    /// While a send uploads its attachments the line is words alone: each
+    /// attachment shows its own progress, so the line adds no second indicator.
+    /// `isPaused` shows a pause glyph.
     func apply(
         text: String?,
         isSending: Bool,
         colors: ComposerThemeColors,
-        fraction: Double? = nil,
+        isUploading: Bool = false,
         isPaused: Bool = false
     ) {
         guard let text else {
@@ -944,18 +939,16 @@ final class ComposerSendProgressView: UIView {
         label.textColor = colors.comment
         spinner.color = colors.comment
         let config = UIImage.SymbolConfiguration(pointSize: 11, weight: .regular)
-        ring.setHiddenIfChanged(isPaused || fraction == nil)
         if isPaused {
             spinner.stopAnimating()
             spinner.setHiddenIfChanged(true)
             checkView.setHiddenIfChanged(false)
             checkView.image = UIImage(systemName: "pause.circle", withConfiguration: config)
             checkView.tintColor = colors.comment
-        } else if let fraction {
+        } else if isUploading {
             spinner.stopAnimating()
             spinner.setHiddenIfChanged(true)
             checkView.setHiddenIfChanged(true)
-            ring.apply(track: colors.comment.withAlphaComponent(0.3), arc: colors.blue, fraction: fraction)
         } else if isSending {
             spinner.startAnimating()
             checkView.setHiddenIfChanged(true)
