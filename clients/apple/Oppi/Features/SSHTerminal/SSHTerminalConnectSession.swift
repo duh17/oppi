@@ -193,6 +193,11 @@ final class SSHTerminalConnectSession {
                     connecting = false
                     return
                 }
+                // The terminal this session showed last (a reconnect's) has the
+                // screen's size: the PTY opens at it, so the host lays out its
+                // first output for that screen. A first connect has no screen
+                // yet and opens at the default, sized at the screen's first layout.
+                let geometry = channel?.requestedGeometry
                 // A Rex pane's program got its query answers from Rex's own terminal.
                 let owner = try SSHTerminalChannel(answersTerminalQueries: rexPane == nil)
                 channel = owner
@@ -239,18 +244,24 @@ final class SSHTerminalConnectSession {
                     owner.opened(pane)
                 } else {
                     let session: SSHPTYSession
+                    if let geometry { owner.resize(geometry) }
                     do {
                         session = try await SSHPTYSession.connect(
                             username: value.username, savedHostKey: savedKey,
                             inboundFlow: queue.flow,
                             command: command,
+                            window: geometry.map {
+                                SSHPTYWindow(
+                                    columns: $0.columns, rows: $0.rows, pixelWidth: $0.pixelWidth, pixelHeight: $0.pixelHeight
+                                )
+                            } ?? SSHPTYWindow(),
                             prepareAuthentication: authenticate,
                             dial: dial,
                             sink: { queue.push($0) }
                         )
                     } catch { queue.finish(); throw error }
                     guard !Task.isCancelled, runID == self.runID else { queue.finish(); await session.cancel(); return }
-                    owner.opened(session, command: command)
+                    owner.opened(session, command: command, geometry: geometry)
                 }
                 // Sign-in's task (and its password capture) ends here. The
                 // registry's byte consumer owns no authentication material.

@@ -6,22 +6,81 @@ import UIKit
 
 /// The terminal grid uses `AppFont.monoMedium` (13pt at 100% Code Text Size),
 /// with Nerd Font symbols as a fallback once they are installed.
+///
+/// A cell is the font's advance and line height rounded to whole pixels of
+/// `scale`, as Ghostty sizes its cells (`font/Metrics.zig`), so the pitch is
+/// never more than half a pixel from the font's own: SF Mono 13 draws 8.04 pt
+/// glyphs in 8 pt cells. Glyph ink past the cell is clipped at its edge.
 struct SSHTerminalCellMetrics {
     let cellSize: CGSize
     let font: UIFont
     let boldFont: UIFont
+    /// The display scale `cellSize` is whole pixels of.
+    let scale: CGFloat
 
-    init(font: UIFont, boldFont: UIFont) {
+    init(font: UIFont, boldFont: UIFont, scale: CGFloat) {
         self.font = font
         self.boldFont = boldFont
+        let scale = max(scale, 1)
+        self.scale = scale
+        func pixels(_ points: CGFloat) -> CGFloat { max(1, (points * scale).rounded()) / scale }
         cellSize = CGSize(
-            width: ceil(("M" as NSString).size(withAttributes: [.font: font]).width),
-            height: ceil(font.lineHeight)
+            width: pixels(("M" as NSString).size(withAttributes: [.font: font]).width),
+            height: pixels(font.lineHeight)
         )
     }
 
-    static func codeFont() -> Self {
-        Self(font: AppFont.monoMedium, boldFont: AppFont.monoMediumBold)
+    /// The same fonts in whole pixels of another display scale.
+    func snapped(to scale: CGFloat) -> Self {
+        max(scale, 1) == self.scale ? self : Self(font: font, boldFont: boldFont, scale: scale)
+    }
+
+    /// The code font's cells at `scale`. A renderer snaps the metrics it is
+    /// given to its own scale, so a caller that does not lay out cells itself
+    /// may leave the default.
+    static func codeFont(scale: CGFloat = 1) -> Self {
+        Self(font: AppFont.monoMedium, boldFont: AppFont.monoMediumBold, scale: scale)
+    }
+}
+
+/// Where the grid's columns sit across a view: at least `side` clear of each
+/// edge, with the width left over from whole columns split between the two
+/// sides (Ghostty's `window-padding-balance`). The renderer and the grid's
+/// touch mapping both place column 0 here, in whole pixels.
+enum SSHTerminalGridInset {
+    static let side: CGFloat = 8
+
+    /// Whole columns that fit `width` points with `side` clear at each edge.
+    static func columns(width: CGFloat, cellWidth: CGFloat, scale: CGFloat) -> Int {
+        let cell = Int((cellWidth * scale).rounded())
+        let usable = Int(((width - 2 * side) * scale).rounded(.down))
+        return max(1, usable / cell)
+    }
+
+    /// Pixels from the view's left edge to column 0. Zero when the columns
+    /// fill the view or overflow it.
+    static func leftPixels(viewPixels: Int, columns: Int, cellPixels: Int) -> Int {
+        max(0, viewPixels - columns * cellPixels) / 2
+    }
+
+    /// Points from the left edge of a view `width` points wide to column 0,
+    /// where the renderer draws it into that view's drawable.
+    static func originX(width: CGFloat, columns: Int, cellWidth: CGFloat, scale: CGFloat) -> CGFloat {
+        CGFloat(leftPixels(
+            viewPixels: Int(width * scale), columns: columns, cellPixels: Int((cellWidth * scale).rounded())
+        )) / scale
+    }
+
+    /// The grid that fits `size` points with `cell`-point cells (whole pixels
+    /// of `scale`), `side` clear of each side.
+    static func geometry(size: CGSize, cell: CGSize, scale: CGFloat) -> SSHTerminalGeometry {
+        let cellWidth = Int((cell.width * scale).rounded())
+        let cellHeight = max(1, Int((cell.height * scale).rounded()))
+        return SSHTerminalGeometry(
+            columns: min(500, columns(width: size.width, cellWidth: cell.width, scale: scale)),
+            rows: min(300, max(1, Int((size.height * scale).rounded(.down)) / cellHeight)),
+            cellWidth: cellWidth, cellHeight: cellHeight
+        )
     }
 }
 
@@ -459,8 +518,10 @@ final class SSHTerminalGlyphAtlas {
                 loose.draw(at: CGPoint(x: -ink.minX, y: -ink.minY))
                 return
             }
-            let fits = ink.minX >= -0.5 && ink.minY >= -0.5
-                && ink.maxX <= area.width + 0.5 && ink.maxY <= area.height + 0.5
+            // Half a device pixel of clipping at most, as the cell itself.
+            let slack = 0.5 / max(scale, 1)
+            let fits = ink.minX >= -slack && ink.minY >= -slack
+                && ink.maxX <= area.width + slack && ink.maxY <= area.height + slack
             if fits {
                 loose.draw(at: .zero)
                 return
@@ -853,8 +914,14 @@ final class SSHTerminalMetalRenderer: @unchecked Sendable {
         var viewportY: Float
         /// Whole pixels the grid moves up: a history scroll between rows.
         var shiftY: Float = 0
-        var pad: Float = 0
+        /// Whole pixels from the target's left edge to column 0
+        /// (`SSHTerminalGridInset`).
+        var originX: Float = 0
     }
+
+    /// Faint (SGR 2) text's alpha over its background. Ghostty's default is
+    /// 0.5; 0.65 keeps faint default text above 5:1 on the dark themes.
+    static let faintAlpha: Float = 0.65
 
     let device: MTLDevice
     private let queue: MTLCommandQueue
@@ -909,7 +976,7 @@ final class SSHTerminalMetalRenderer: @unchecked Sendable {
         self.overlay = pipeline.overlay
         self.glyph = pipeline.glyph
         self.imagePipeline = pipeline.image
-        self.metrics = metrics
+        self.metrics = metrics.snapped(to: scale)
         self.scale = max(scale, 1)
         self.kittyTextures = SSHTerminalKittyTextureCache(limit: kittyTextureLimit)
         guard let atlas = SSHTerminalGlyphAtlas(device: pipeline.device, side: atlasSide) else {
@@ -931,7 +998,7 @@ final class SSHTerminalMetalRenderer: @unchecked Sendable {
         }
         self.slots = built
         // Last, so the background draws do not compete with this allocation.
-        SSHTerminalGlyphRasterCache.shared.prewarm(metrics: metrics, scale: self.scale)
+        SSHTerminalGlyphRasterCache.shared.prewarm(metrics: self.metrics, scale: self.scale)
     }
 
     var inFlightCount: Int {
@@ -957,6 +1024,7 @@ final class SSHTerminalMetalRenderer: @unchecked Sendable {
 
     func setMetrics(_ metrics: SSHTerminalCellMetrics, scale: CGFloat) {
         let scale = max(scale, 1)
+        let metrics = metrics.snapped(to: scale)
         guard metrics.cellSize != self.metrics.cellSize
             || metrics.font.fontName != self.metrics.font.fontName
             || metrics.font.pointSize != self.metrics.font.pointSize
@@ -1143,8 +1211,13 @@ final class SSHTerminalMetalRenderer: @unchecked Sendable {
                 miss: .transient, reason: "makeRenderCommandEncoder returned nil"
             )
         }
+        let originX = SSHTerminalGridInset.leftPixels(
+            viewPixels: target.width, columns: frame.rows.first?.count ?? 0,
+            cellPixels: Int((metrics.cellSize.width * scale).rounded())
+        )
         let uniforms = Uniforms(
-            viewportX: Float(target.width), viewportY: Float(target.height), shiftY: Float(shiftPixels)
+            viewportX: Float(target.width), viewportY: Float(target.height), shiftY: Float(shiftPixels),
+            originX: Float(originX)
         )
         let backgrounds = packed.backgrounds
         let glyphs = packed.glyphs
@@ -1466,7 +1539,7 @@ final class SSHTerminalMetalRenderer: @unchecked Sendable {
             // matching the old painter's early return.
             guard !item.style.invisible else { continue }
             var fg = colors.fg
-            if item.style.faint { fg = Self.premultiply(fg, alpha: 0.5) }
+            if item.style.faint { fg = Self.premultiply(fg, alpha: Self.faintAlpha) }
             if item.style.underline {
                 let yOff = underlineY(scale: scale)
                 packed.overlays.append(CellInstance(

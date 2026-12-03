@@ -92,8 +92,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// Back on the keyboard bar.
     var goBack: () -> Void = {}
     var paintedChangeCount = -1
-    /// Rebuilt when `AppFont` rebuilds (Code Font or Code Text Size change);
-    /// a new cell size resizes the remote terminal on the next layout.
+    /// Rebuilt when `AppFont` rebuilds (Code Font or Code Text Size change)
+    /// and snapped to the display scale on layout; a new cell size resizes the
+    /// remote terminal on the next layout.
     private var metrics = SSHTerminalCellMetrics.codeFont()
     var cellSize: CGSize { metrics.cellSize }
     private var renderer: SSHTerminalMetalRenderer?
@@ -314,7 +315,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
 
     /// Posted on the main thread after `AppFont` rebuilds.
     @objc private func fontPreferencesChanged() {
-        metrics = SSHTerminalCellMetrics.codeFont()
+        metrics = SSHTerminalCellMetrics.codeFont(scale: traitCollection.displayScale)
         renderer?.setMetrics(metrics, scale: max(traitCollection.displayScale, 1))
         panePreview.fontPreferencesChanged()
         needsFullPaint = true
@@ -490,6 +491,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         // the grid at zero pixels. didMoveToWindow queues another layout pass.
         let scale = traitCollection.displayScale
         guard scale > 0 else { return }
+        metrics = metrics.snapped(to: scale)
         if let metalLayer {
             metalLayer.contentsScale = scale
             let drawable = CGSize(width: bounds.width * scale, height: bounds.height * scale)
@@ -516,10 +518,15 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     func geometry(for size: CGSize) -> SSHTerminalGeometry? {
         let scale = traitCollection.displayScale
         guard size.width > 0, size.height > 0, scale > 0 else { return nil }
-        return SSHTerminalGeometry(
-            columns: min(500, max(1, Int(size.width / cellSize.width))),
-            rows: min(300, max(1, Int(size.height / cellSize.height))),
-            cellWidth: Int(cellSize.width * scale), cellHeight: Int(cellSize.height * scale))
+        return SSHTerminalGridInset.geometry(size: size, cell: metrics.snapped(to: scale).cellSize, scale: scale)
+    }
+
+    /// Where the renderer draws column 0 in this view.
+    private var columnOriginX: CGFloat {
+        SSHTerminalGridInset.originX(
+            width: bounds.width, columns: channel.engine.geometry.columns,
+            cellWidth: cellSize.width, scale: max(traitCollection.displayScale, 1)
+        )
     }
 
     func holdResize() {
@@ -555,7 +562,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         let dark = SSHTerminalColorTheme.isDark(background: colors?.background, fallback: themeID.preferredColorScheme != .light)
         channel.setColors(SSHTerminalEngine.Colors(
             foreground: foreground.terminalRGB, background: background.terminalRGB, dark: dark,
-            palette: (colors?.palette ?? [:]).mapValues { GhosttyColorRgb(r: $0.r, g: $0.g, b: $0.b) },
+            palette: SSHTerminalColorTheme.paletteEntries(themeID, colors: colors),
             cursor: colors?.cursor.map { GhosttyColorRgb(r: $0.r, g: $0.g, b: $0.b) }
         ))
         historyScroll.indicatorStyle = dark ? .white : .black
@@ -888,7 +895,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// stopped between rows.
     private func cell(at point: CGPoint) -> (column: Int, row: Int) {
         let shift = CGFloat(historyShiftPixels) / max(traitCollection.displayScale, 1)
-        return (Int(point.x / cellSize.width), Int((point.y + shift) / cellSize.height))
+        let column = Int(((point.x - columnOriginX) / cellSize.width).rounded(.down))
+        let lastColumn = max(0, channel.engine.geometry.columns - 1)
+        return (min(max(0, column), lastColumn), Int((point.y + shift) / cellSize.height))
     }
     /// The edit menu's Paste. iOS grants that read without the Allow Paste alert.
     /// Text wins over an image when the clipboard holds both.
@@ -1198,7 +1207,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         let location = gesture.location(in: self)
         let cell = self.cell(at: location)
         let scale = max(traitCollection.displayScale, 1)
-        let surface = CGPoint(x: location.x * scale, y: location.y * scale + CGFloat(historyShiftPixels))
+        let surface = CGPoint(x: (location.x - columnOriginX) * scale, y: location.y * scale + CGFloat(historyShiftPixels))
         switch gesture.state {
         case .began:
             tapIgnore.arm()
@@ -1332,7 +1341,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     private func beginHoldDrag(at start: CGPoint) {
         let cell = self.cell(at: start)
         let scale = max(traitCollection.displayScale, 1)
-        let surface = CGPoint(x: start.x * scale, y: start.y * scale + CGFloat(historyShiftPixels))
+        let surface = CGPoint(x: (start.x - columnOriginX) * scale, y: start.y * scale + CGFloat(historyShiftPixels))
         let target = SSHTerminalDragTarget.resolve(mouseReporting: channel.engine.mouseTracking, selectsText: selectsTextOnce)
         selectsTextOnce = false
         dragTarget = target
@@ -1909,9 +1918,10 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
 
     private func showHighlight(_ snapshot: SSHTerminalSelectionSnapshot, lingering: Bool) {
         shownSelection = snapshot
+        let originX = columnOriginX
         selectionOverlay.spans = snapshot.spans.compactMap { span in
             guard span.row >= 0 else { return nil }
-            let x = CGFloat(span.startColumn) * cellSize.width
+            let x = originX + CGFloat(span.startColumn) * cellSize.width
             let width = CGFloat(span.endColumn - span.startColumn + 1) * cellSize.width
             return CGRect(
                 x: x,
@@ -2296,10 +2306,5 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
 private extension UIColor {
     convenience init(_ rgb: GhosttyColorRgb) {
         self.init(red: CGFloat(rgb.r) / 255, green: CGFloat(rgb.g) / 255, blue: CGFloat(rgb.b) / 255, alpha: 1)
-    }
-    var terminalRGB: GhosttyColorRgb {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        getRed(&r, green: &g, blue: &b, alpha: &a)
-        return .init(r: UInt8(max(0, min(255, r * 255))), g: UInt8(max(0, min(255, g * 255))), b: UInt8(max(0, min(255, b * 255))))
     }
 }

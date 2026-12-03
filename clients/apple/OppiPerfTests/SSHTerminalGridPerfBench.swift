@@ -17,7 +17,7 @@ struct SSHTerminalGridPerfBench {
 
     @Test func fullScreenChangeFrameAndEncode() throws {
         let pipeline = try SSHTerminalMetalPipeline.shared()
-        let metrics = SSHTerminalCellMetrics.codeFont()
+        let metrics = SSHTerminalCellMetrics.codeFont(scale: 2)
         let width = max(1, Int((metrics.cellSize.width * CGFloat(Self.columns) * 2).rounded()))
         let height = max(1, Int((metrics.cellSize.height * CGFloat(Self.rows) * 2).rounded()))
 
@@ -148,8 +148,8 @@ struct SSHTerminalGridPerfBench {
     /// show up here as a failure, not just as a slower number.
     @Test func kittyImagesOnScreen() throws {
         let pipeline = try SSHTerminalMetalPipeline.shared()
-        let metrics = SSHTerminalCellMetrics.codeFont()
         let scale: CGFloat = 2
+        let metrics = SSHTerminalCellMetrics.codeFont(scale: scale)
         let cellWidth = max(1, Int(metrics.cellSize.width * scale))
         let cellHeight = max(1, Int(metrics.cellSize.height * scale))
         let width = max(1, Int(metrics.cellSize.width * CGFloat(Self.columns) * scale))
@@ -242,8 +242,8 @@ struct SSHTerminalGridPerfBench {
     /// set of draws, no texture per placement, and no re-upload in the steady state.
     @Test func manySmallKittyImages() throws {
         let pipeline = try SSHTerminalMetalPipeline.shared()
-        let metrics = SSHTerminalCellMetrics.codeFont()
         let scale: CGFloat = 2
+        let metrics = SSHTerminalCellMetrics.codeFont(scale: scale)
         let cellWidth = max(1, Int(metrics.cellSize.width * scale))
         let cellHeight = max(1, Int(metrics.cellSize.height * scale))
         let width = max(1, Int(metrics.cellSize.width * CGFloat(Self.columns) * scale))

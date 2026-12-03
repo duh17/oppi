@@ -215,8 +215,8 @@ struct SSHTerminalKittyGraphicsTests {
 
     @Test func textureIsUploadedOncePerImageGenerationAndEvicted() throws {
         let pipeline = try SSHTerminalMetalPipeline.shared()
-        let metrics = SSHTerminalCellMetrics.codeFont()
         let scale: CGFloat = 2
+        let metrics = SSHTerminalCellMetrics.codeFont(scale: scale)
         let renderer = try SSHTerminalMetalRenderer(pipeline: pipeline, metrics: metrics, scale: scale)
         let width = max(1, Int(metrics.cellSize.width * CGFloat(Self.geometry.columns) * scale))
         let height = max(1, Int(metrics.cellSize.height * CGFloat(Self.geometry.rows) * scale))
@@ -493,8 +493,8 @@ struct SSHTerminalKittyGraphicsTests {
     /// writing a full-size copy. The rows still have to land in the right place:
     /// each band of the picture keeps its own colour.
     @Test func rgbRowsExpandIntoTheRightTextureRows() throws {
-        let metrics = SSHTerminalCellMetrics.codeFont()
         let scale: CGFloat = 1
+        let metrics = SSHTerminalCellMetrics.codeFont(scale: scale)
         let cellWidth = Int(metrics.cellSize.width * scale)
         let cellHeight = Int(metrics.cellSize.height * scale)
         let renderer = try SSHTerminalMetalRenderer(
@@ -628,8 +628,8 @@ struct SSHTerminalKittyGraphicsTests {
         columns: Int, rows: Int, kittyTextureLimit: Int = SSHTerminalKittyTextureCache.limitBytes
     ) throws -> RenderHarness {
         let pipeline = try SSHTerminalMetalPipeline.shared()
-        let metrics = SSHTerminalCellMetrics.codeFont()
         let scale: CGFloat = 2
+        let metrics = SSHTerminalCellMetrics.codeFont(scale: scale)
         let renderer = try SSHTerminalMetalRenderer(
             pipeline: pipeline, metrics: metrics, scale: scale, kittyTextureLimit: kittyTextureLimit
         )
@@ -647,8 +647,8 @@ struct SSHTerminalKittyGraphicsTests {
     // MARK: - Drawn pixels
 
     @Test func imagePixelsReachTheGridInTheirLayer() throws {
-        let metrics = SSHTerminalCellMetrics.codeFont()
         let scale: CGFloat = 2
+        let metrics = SSHTerminalCellMetrics.codeFont(scale: scale)
         let cellWidth = Int(metrics.cellSize.width * scale)
         let cellHeight = Int(metrics.cellSize.height * scale)
         let engine = try SSHTerminalEngine(geometry: .init(
@@ -906,11 +906,11 @@ struct SSHTerminalKittyGraphicsTests {
         // a cache miss against a store that may already be gone.
         let fresh = try SSHTerminalMetalRenderer(
             pipeline: try SSHTerminalMetalPipeline.shared(),
-            metrics: SSHTerminalCellMetrics.codeFont(), scale: 2
+            metrics: SSHTerminalCellMetrics.codeFont(scale: 2), scale: 2
         )
         let freshTexture = try #require(fresh.makeOffscreenTexture(
-            width: max(1, Int(SSHTerminalCellMetrics.codeFont().cellSize.width * 16)),
-            height: max(1, Int(SSHTerminalCellMetrics.codeFont().cellSize.height * 8))
+            width: max(1, Int(fresh.metrics.cellSize.width * 16)),
+            height: max(1, Int(fresh.metrics.cellSize.height * 8))
         ))
         let held = harness.encode(fullRebuild: true, with: fresh, texture: freshTexture)
         #expect(held.completed)

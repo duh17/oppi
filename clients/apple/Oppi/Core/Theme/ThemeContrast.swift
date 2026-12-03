@@ -35,6 +35,44 @@ enum ThemeContrast {
         static let text: Double = 4.5
         /// Glyphs and indicators (WCAG non-text).
         static let glyph: Double = 3.0
+        /// A terminal's bright black (zsh autosuggestions, test runners'
+        /// greys) against `bg`: text, with room for 8-bit rounding.
+        static let terminalGrey: Double = 4.6
+        /// A terminal's background-side neutral (black in dark themes, bright
+        /// white in light ones) against `bg`: a tint that shows as a
+        /// background without passing for text.
+        static let terminalTint: Double = 1.6
+    }
+
+    /// OKLCH lightness between a terminal color and its bright variant.
+    static let terminalBrightStep: Double = 0.08
+
+    /// The 16 ANSI colors in a terminal that paints with `palette`, in index
+    /// order. Accents are the palette's own; brights move toward the ink by
+    /// `terminalBrightStep`. The neutrals are solved against `bg`: bright
+    /// black lands just past `Level.terminalGrey`, and the background-side
+    /// neutral (black in a dark theme, bright white in a light one) on
+    /// `Level.terminalTint`. In a light theme black is the text color and
+    /// white a glyph-level grey, as light terminal themes do.
+    static func terminalANSI(_ palette: ThemePalette, isDark: Bool) -> [ThemeColor] {
+        let ink: Direction = isDark ? .lighter : .darker
+        let bg = SRGB(palette.bg)
+        let grey = SRGB(palette.comment)
+        let tint = solve(SRGB(palette.bgHighlight), on: [bg], level: Level.terminalTint, toward: ink).color
+        let brightBlack = solve(grey, on: [bg], level: Level.terminalGrey, toward: ink).color
+        let accents = [palette.red, palette.green, palette.yellow, palette.blue, palette.purple, palette.cyan]
+        let brights = accents.map { brighter($0, toward: ink) }
+        let black = isDark ? tint : palette.fg
+        let white = isDark ? palette.fg : solve(grey, on: [bg], level: Level.glyph, toward: ink).color
+        let brightWhite = isDark ? brighter(palette.fg, toward: ink) : tint
+        return [black] + accents + [white, brightBlack] + brights + [brightWhite]
+    }
+
+    /// `color` one `terminalBrightStep` of lightness toward `direction`.
+    private static func brighter(_ color: ThemeColor, toward direction: Direction) -> ThemeColor {
+        let lch = SRGB(color).oklch
+        let step = direction == .lighter ? terminalBrightStep : -terminalBrightStep
+        return SRGB(oklchLightness: min(1, max(0, lch.l + step)), chroma: lch.c, hue: lch.h).color
     }
 
     struct Resolved: Sendable {

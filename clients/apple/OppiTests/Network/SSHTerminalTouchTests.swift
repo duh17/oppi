@@ -286,6 +286,29 @@ struct SSHTerminalTouchTests {
         #expect(!hidden, "tap 2 must not let tap 1 hide the keyboard")
     }
 
+    /// A hold dragged from the middle of `b` to the middle of the space after
+    /// "beta" selects "beta" past the grid's side padding. libghostty keeps an
+    /// end cell by where in that cell the finger is, so it must get the point
+    /// measured from column 0, not from the view's edge.
+    @Test func aHoldDragBetweenCellMiddlesSelectsThoseCells() async throws {
+        let channel = try SSHTerminalChannel()
+        UIPasteboard.general.string = ""
+        let grid = SSHTerminalGridView(channel: channel, paste: { _ in }, followChanged: { _ in })
+        let mounted = try MountedTouchGrid(grid)
+        defer { mounted.dismiss(); channel.close(reason: "done") }
+        try await mounted.sized()
+        channel.engine.receive(Data("alpha beta gamma".utf8))
+        try mounted.holdDrag(from: mounted.point(column: 6, row: 0), to: mounted.point(column: 10, row: 0))
+        let menu = try #require(grid.editMenuInteraction(
+            UIEditMenuInteraction(delegate: nil),
+            menuFor: UIEditMenuConfiguration(identifier: nil, sourcePoint: .zero),
+            suggestedActions: []
+        ))
+        let copy = try #require(menu.children.compactMap { $0 as? UIAction }.first { $0.title == "Copy" })
+        copy.performWithSender(nil, target: nil)
+        #expect(UIPasteboard.general.string == "beta")
+    }
+
     @Test func followChromeHidesTheButtonWithoutWritingFollowOutsideHistory() {
         #expect(SSHTerminalFollowChrome.showsBackToLive(scrollAction: .history, following: false))
         #expect(!SSHTerminalFollowChrome.showsBackToLive(scrollAction: .history, following: true))
@@ -357,7 +380,7 @@ struct SSHTerminalTouchTests {
         grid.layoutIfNeeded()
         let scroll = try #require(grid.subviews.compactMap { $0 as? UIScrollView }.first)
         let bar = channel.engine.scrollbar
-        let cellHeight = SSHTerminalCellMetrics.codeFont().cellSize.height
+        let cellHeight = grid.cellSize.height
         let extra = CGFloat(max(0, Int(bar.total) - Int(bar.len)))
         #expect(extra > 0)
         #expect(scroll.contentSize.height > 0)
@@ -380,7 +403,7 @@ struct SSHTerminalTouchTests {
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
         let scroll = try #require(grid.subviews.compactMap { $0 as? UIScrollView }.first)
-        let cell = SSHTerminalCellMetrics.codeFont().cellSize.height
+        let cell = grid.cellSize.height
 
         // A fling that came to rest 5 pt into row 120.
         engine.scrollToRow(120)
@@ -413,7 +436,7 @@ struct SSHTerminalTouchTests {
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
         let scroll = try #require(grid.subviews.compactMap { $0 as? UIScrollView }.first)
-        let cell = SSHTerminalCellMetrics.codeFont().cellSize
+        let cell = grid.cellSize
         let live = scroll.contentOffset.y
 
         // A nudge just past the pan threshold, lifted at once.
@@ -459,7 +482,7 @@ struct SSHTerminalTouchTests {
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
         let scroll = try #require(grid.subviews.compactMap { $0 as? UIScrollView }.first)
-        let cell = SSHTerminalCellMetrics.codeFont().cellSize.height
+        let cell = grid.cellSize.height
         let live = scroll.contentOffset.y
 
         // A flick whose next event after the pan starts is the lift.
@@ -513,7 +536,7 @@ struct SSHTerminalTouchTests {
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
         let scroll = try #require(grid.subviews.compactMap { $0 as? UIScrollView }.first)
-        let cell = SSHTerminalCellMetrics.codeFont().cellSize.height
+        let cell = grid.cellSize.height
         let live = scroll.contentOffset.y
 
         grid.leadHistory(fingerTravel: SSHTerminalHistoryFingerLead.deadZone + cell / 2 - 1)
@@ -534,7 +557,7 @@ struct SSHTerminalTouchTests {
         grid.setNeedsLayout()
         grid.layoutIfNeeded()
         let scroll = try #require(grid.subviews.compactMap { $0 as? UIScrollView }.first)
-        let cell = SSHTerminalCellMetrics.codeFont().cellSize
+        let cell = grid.cellSize
 
         // History resting 5 pt into the row whose top line is "line 121".
         engine.scrollToRow(120)
@@ -859,13 +882,52 @@ private final class MountedTouchGrid {
         host.view.layoutIfNeeded()
     }
 
+    /// The middle of the cell the grid draws at `column`, `row`: columns sit
+    /// past `SSHTerminalGridInset`'s side padding.
     func point(column: Int, row: Int) throws -> CGPoint {
-        let cell = SSHTerminalCellMetrics.codeFont().cellSize
+        let cell = grid.cellSize
         #expect(cell.width > 0 && cell.height > 0)
+        let originX = SSHTerminalGridInset.originX(
+            width: grid.bounds.width, columns: grid.channel.engine.geometry.columns,
+            cellWidth: cell.width, scale: grid.traitCollection.displayScale
+        )
         return CGPoint(
-            x: cell.width * CGFloat(column) + cell.width / 2,
+            x: originX + cell.width * CGFloat(column) + cell.width / 2,
             y: cell.height * CGFloat(row) + cell.height / 2
         )
+    }
+
+    /// Waits for the engine to take the size the grid laid out: the channel
+    /// applies it after its resize coalescing, and until then the engine's
+    /// default 80 columns overflow the view and leave no side padding.
+    func sized() async throws {
+        let laidOut = try #require(grid.geometry(for: grid.bounds.size))
+        for _ in 0..<100 where grid.channel.engine.geometry != laidOut {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(grid.channel.engine.geometry == laidOut)
+    }
+
+    /// A hold at `start` dragged to `end` and lifted, through the grid's own
+    /// long-press handler.
+    func holdDrag(from start: CGPoint, to end: CGPoint) {
+        let press = ScriptedPress()
+        for (state, point) in [(UIGestureRecognizer.State.began, start), (.changed, end), (.ended, end)] {
+            press.scriptedState = state
+            press.scriptedLocation = point
+            _ = grid.perform(NSSelectorFromString("longPressed:"), with: press)
+        }
+    }
+
+    private final class ScriptedPress: UILongPressGestureRecognizer {
+        var scriptedState = UIGestureRecognizer.State.possible
+        var scriptedLocation = CGPoint.zero
+        override var state: UIGestureRecognizer.State {
+            get { scriptedState }
+            set { scriptedState = newValue }
+        }
+
+        override func location(in view: UIView?) -> CGPoint { scriptedLocation }
     }
 
     func dismiss() {

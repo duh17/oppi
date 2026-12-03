@@ -1,4 +1,5 @@
 import Foundation
+import GhosttyVt
 import Testing
 @testable import Oppi
 
@@ -349,5 +350,26 @@ struct SSHTerminalGhosttyThemeTests {
         #expect(SSHTerminalColorTheme.chromeTheme(.oled, colors: darkTerminal) == .oled, "a matching theme stays")
         #expect(SSHTerminalColorTheme.chromeTheme(.light, colors: nil) == .light)
         #expect(SSHTerminalColorTheme.chromeTheme(.night, colors: SSHTerminalColorTheme(foreground: rgb("#ffffff"))) == .night)
+    }
+
+    // MARK: - ANSI palette
+
+    /// The host's palette wins whole; a host background without a palette
+    /// keeps libghostty's built-in one; anything less paints the app theme's
+    /// 16 colors.
+    @Test func theAppThemeColorsTheANSIPaletteOnlyWhenTheHostLeavesItTheBackground() {
+        func hex(_ entries: [UInt8: GhosttyColorRgb]) -> [UInt8: String] {
+            entries.mapValues { String(format: "%02x%02x%02x", $0.r, $0.g, $0.b) }
+        }
+        let oppi = hex(SSHTerminalColorTheme.paletteEntries(.dark, colors: nil))
+        #expect(oppi.keys.sorted() == Array(0...15))
+        #expect(oppi[1] == hex([0: ThemeID.dark.palette.red.terminalRGB])[0], "red is the theme's red")
+        #expect(hex(SSHTerminalColorTheme.paletteEntries(.dark, colors: SSHTerminalColorTheme(foreground: rgb("#ffffff")))) == oppi)
+
+        let host = SSHTerminalColorTheme(palette: [1: rgb("#f7768e")], background: rgb("#1a1b26"))
+        #expect(hex(SSHTerminalColorTheme.paletteEntries(.dark, colors: host)) == [1: "f7768e"])
+        let paletteOnly = SSHTerminalColorTheme(palette: [4: rgb("#7aa2f7")])
+        #expect(hex(SSHTerminalColorTheme.paletteEntries(.dark, colors: paletteOnly)) == [4: "7aa2f7"])
+        #expect(SSHTerminalColorTheme.paletteEntries(.dark, colors: SSHTerminalColorTheme(background: rgb("#000000"))).isEmpty)
     }
 }

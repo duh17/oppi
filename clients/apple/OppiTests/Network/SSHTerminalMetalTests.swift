@@ -74,10 +74,123 @@ struct SSHTerminalMetalTests {
         #expect(shot.hasInk(column: 0, row: 0), "Nerd Font symbol has ink")
     }
 
+    /// Cells are the font's advance and line height rounded to whole device
+    /// pixels, Ghostty's rule: SF Mono 13 gets 8 pt cells, and none of its
+    /// printable ASCII glyphs, regular or bold, inks more than half a pixel
+    /// past its cell, where it is clipped.
+    @Test func sfMonoCellsHoldItsGlyphsToHalfAPixel() throws {
+        let ascii = (0x21...0x7E).map { UniChar($0) }
+        let font = FontPreferenceStore.CodeFontFamily.system.font(size: 13, weight: .regular)
+        let bold = FontPreferenceStore.CodeFontFamily.system.font(size: 13, weight: .bold)
+        for scale: CGFloat in [2, 3] {
+            let cell = SSHTerminalCellMetrics(font: font, boldFont: bold, scale: scale).cellSize
+            for face in [font, bold] {
+                var glyphs = [CGGlyph](repeating: 0, count: ascii.count)
+                #expect(CTFontGetGlyphsForCharacters(face as CTFont, ascii, &glyphs, ascii.count))
+                var boxes = [CGRect](repeating: .zero, count: glyphs.count)
+                CTFontGetBoundingRectsForGlyphs(face as CTFont, .default, glyphs, &boxes, glyphs.count)
+                let widest = zip(ascii, boxes).max { $0.1.maxX < $1.1.maxX }
+                let overflow = ((widest?.1.maxX ?? 0) - cell.width) * scale
+                #expect(overflow <= 0.5, "@\(Int(scale))x \(face.fontName) '\(widest.map { String(UnicodeScalar(UInt8($0.0))) } ?? "")' inks \(overflow) px past its cell")
+            }
+        }
+        let sfMono = SSHTerminalCellMetrics(
+            font: .monospacedSystemFont(ofSize: 13, weight: .regular),
+            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold), scale: 3
+        )
+        #expect(sfMono.cellSize.width == 8, "SF Mono 13 draws its 8.04 pt glyphs in 8 pt cells")
+    }
+
+    /// In a drawable wider than its columns, the renderer draws column 0 at the
+    /// pixel where the grid's touch mapping puts it, so a touch lands on the
+    /// cell that is drawn under it.
+    @Test func aWiderTargetDrawsColumnZeroWhereTouchPutsIt() throws {
+        let scale: CGFloat = 3
+        let harness = try Harness(columns: 4, rows: 1, scale: scale)
+        harness.engine.setColors(
+            foreground: .init(r: 255, g: 255, b: 255),
+            background: .init(r: 0, g: 0, b: 16),
+            dark: true
+        )
+        harness.engine.receive(Data("\u{1b}[?25l\u{1b}[2J\u{1b}[H\u{1b}[48;2;200;10;10m \u{1b}[0m".utf8))
+        let cell = harness.metrics.cellSize.width
+        let width = cell * 4 + 2 * SSHTerminalGridInset.side + 5
+        let shot = try harness.render(width: Int(width * scale))
+        let touchOrigin = Int((SSHTerminalGridInset.originX(width: width, columns: 4, cellWidth: cell, scale: scale) * scale).rounded())
+        let y = shot.height / 2
+        let firstRed = (0..<shot.width).first { shot.bytes[(y * shot.width + $0) * 4 + 2] > 150 }
+        #expect(touchOrigin > 0)
+        #expect(firstRed == touchOrigin, "column 0 drawn at \(String(describing: firstRed)) px, touched at \(touchOrigin) px")
+    }
+
+    /// Column 0 sits at least `side` from the left edge, the last column ends
+    /// at least `side` from the right, the width left over from whole columns
+    /// is split between the two sides to the pixel, and no further column fits.
+    @Test func columnsKeepTheSidePaddingAndSplitTheRemainder() {
+        var failures: [String] = []
+        for scale in [2, 3] {
+            let side = Int(SSHTerminalGridInset.side) * scale
+            for cellPixels in 14...30 {
+                for width in 200...1400 {
+                    let viewPixels = width * scale
+                    let columns = SSHTerminalGridInset.columns(
+                        width: CGFloat(width), cellWidth: CGFloat(cellPixels) / CGFloat(scale), scale: CGFloat(scale)
+                    )
+                    let left = SSHTerminalGridInset.leftPixels(
+                        viewPixels: viewPixels, columns: columns, cellPixels: cellPixels
+                    )
+                    let right = viewPixels - left - columns * cellPixels
+                    if left < side || right < side || abs(left - right) > 1
+                        || (columns + 1) * cellPixels <= viewPixels - 2 * side {
+                        failures.append("\(width)pt @\(scale)x cell \(cellPixels)px: \(columns) columns, left \(left) right \(right)")
+                    }
+                }
+            }
+        }
+        #expect(failures.isEmpty, "\(failures.prefix(5))")
+    }
+
+    /// With no host palette the 16 ANSI colors are the app theme's. On every
+    /// built-in theme the grey (bright black) is drawn at 4.5:1 or better on the
+    /// theme's background, and on the dark ones faint default text at 5:1 or
+    /// better: WCAG 2 contrast of the pixels the renderer draws.
+    @Test func themeGreyAndFaintTextMeetTheirContrastTargets() throws {
+        func luminance(_ r: UInt8, _ g: UInt8, _ b: UInt8) -> Double {
+            func linear(_ value: UInt8) -> Double {
+                let v = Double(value) / 255
+                return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(r) + 0.7152 * linear(g) + 0.0722 * linear(b)
+        }
+        func contrast(_ pixel: BGRAPixel, _ background: GhosttyColorRgb) -> Double {
+            let a = luminance(pixel.r, pixel.g, pixel.b)
+            let b = luminance(background.r, background.g, background.b)
+            return (max(a, b) + 0.05) / (min(a, b) + 0.05)
+        }
+        for theme in ThemeID.builtins {
+            let harness = try Harness(columns: 2, rows: 1, scale: 2)
+            let palette = theme.palette
+            let background = palette.bg.terminalRGB
+            harness.engine.setColors(.init(
+                foreground: palette.fg.terminalRGB, background: background,
+                dark: theme.preferredColorScheme == .dark,
+                palette: SSHTerminalColorTheme.paletteEntries(theme, colors: nil)
+            ))
+            harness.engine.receive(Data("\u{1b}[?25l\u{1b}[90m\u{2588}\u{1b}[0m\u{1b}[2m\u{2588}\u{1b}[0m".utf8))
+            let shot = try harness.render()
+            let grey = contrast(shot.pixel(column: 0, row: 0), background)
+            #expect(grey >= 4.5, "\(theme.displayName) grey \(grey):1")
+            guard theme.preferredColorScheme == .dark else { continue }
+            let faint = contrast(shot.pixel(column: 1, row: 0), background)
+            #expect(faint >= 5, "\(theme.displayName) faint \(faint):1")
+        }
+    }
+
     @Test func fallbackGlyphsFitInsideTheirCellWithoutMovingCoveredGlyphs() throws {
         let metrics = SSHTerminalCellMetrics(
             font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold)
+            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold),
+            scale: 2
         )
         let scale: CGFloat = 2
         let font = metrics.font
@@ -134,7 +247,10 @@ struct SSHTerminalMetalTests {
         // swiftlint:disable:next empty_count - AtlasInk.count is a pixel tally, not a collection
         #expect(ink.count > 0, "U+23FA must have ink")
         #expect(ink.minX > 0, "U+23FA ink must not sit on the left clip edge (\(ink))")
-        #expect(ink.maxX < recordBytes.width - 1, "U+23FA ink must not sit on the right clip edge (\(ink))")
+        #expect(
+            edgeCoverage(recordBytes, column: recordBytes.width - 1) < 128,
+            "U+23FA ink must not be cut at the right clip edge (\(ink))"
+        )
         #expect(ink.minY > 0, "U+23FA ink must not sit on the top clip edge (\(ink))")
         #expect(ink.maxY < recordBytes.height - 1, "U+23FA ink must not sit on the bottom clip edge (\(ink))")
         #expect(
@@ -196,7 +312,8 @@ struct SSHTerminalMetalTests {
     @Test func emojiPresentationSelectorKeepsColorAndTextFallbackFits() throws {
         let metrics = SSHTerminalCellMetrics(
             font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold)
+            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold),
+            scale: 2
         )
         let scale: CGFloat = 2
         let font = metrics.font
@@ -213,7 +330,8 @@ struct SSHTerminalMetalTests {
             "bare U+23FA must not be the origin-clipped Apple Color Emoji overflow"
         )
         let recordInk = try #require(atlasInk(recordBytes.bytes, width: recordBytes.width, height: recordBytes.height))
-        #expect(recordInk.minX > 0 && recordInk.maxX < recordBytes.width - 1)
+        #expect(recordInk.minX > 0)
+        #expect(edgeCoverage(recordBytes, column: recordBytes.width - 1) < 128)
         #expect(recordInk.minY > 0 && recordInk.maxY < recordBytes.height - 1)
 
         let selectedInk = try #require(atlasInk(selectedBytes.bytes, width: selectedBytes.width, height: selectedBytes.height))
@@ -277,7 +395,8 @@ struct SSHTerminalMetalTests {
     @Test func atlasOverflowResetsAndRepacksOrRefuses() throws {
         let metrics = SSHTerminalCellMetrics(
             font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold)
+            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold),
+            scale: 1
         )
         let cellW = Int(metrics.cellSize.width.rounded(.up))
         let cellH = Int(metrics.cellSize.height.rounded(.up))
@@ -317,7 +436,8 @@ struct SSHTerminalMetalTests {
     @Test func missedPackDoesNotCacheBlankGlyphsForALaterFrame() throws {
         let metrics = SSHTerminalCellMetrics(
             font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold)
+            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold),
+            scale: 1
         )
         let scale: CGFloat = 1
         let glyphW = max(1, Int(ceil(metrics.cellSize.width * scale)))
@@ -390,7 +510,8 @@ struct SSHTerminalMetalTests {
     @Test func coldFrameWithHundredsOfNewGlyphsStillPresentsInk() throws {
         let metrics = SSHTerminalCellMetrics(
             font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold)
+            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold),
+            scale: 3
         )
         let scale: CGFloat = 3
         let glyphH = max(1, Int(ceil(metrics.cellSize.height * scale)))
@@ -484,7 +605,8 @@ struct SSHTerminalMetalTests {
     @Test func dirtyRowReusesCachedInstancesUntilResizeScrollThemeOrFont() throws {
         let metrics = SSHTerminalCellMetrics(
             font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold)
+            boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold),
+            scale: 1
         )
         let pipeline = try SSHTerminalMetalPipeline.shared()
         let renderer = try SSHTerminalMetalRenderer(pipeline: pipeline, metrics: metrics, scale: 1)
@@ -522,7 +644,8 @@ struct SSHTerminalMetalTests {
         renderer.setMetrics(
             SSHTerminalCellMetrics(
                 font: .monospacedSystemFont(ofSize: 17, weight: .regular),
-                boldFont: .monospacedSystemFont(ofSize: 17, weight: .bold)
+                boldFont: .monospacedSystemFont(ofSize: 17, weight: .bold),
+                scale: 1
             ),
             scale: 1
         )
@@ -642,7 +765,8 @@ struct SSHTerminalMetalTests {
             engine = try SSHTerminalEngine(geometry: .init(columns: columns, rows: rows, cellWidth: 8, cellHeight: 17)) { _ in }
             metrics = SSHTerminalCellMetrics(
                 font: .monospacedSystemFont(ofSize: 13, weight: .regular),
-                boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold)
+                boldFont: .monospacedSystemFont(ofSize: 13, weight: .bold),
+                scale: scale
             )
             self.scale = max(scale, 1)
             let pipeline = try SSHTerminalMetalPipeline.shared()
@@ -651,13 +775,15 @@ struct SSHTerminalMetalTests {
 
         func finish() {}
 
-        func render() throws -> Shot {
+        /// The frame drawn into a target exactly its columns wide, or `width`
+        /// pixels wide.
+        func render(width: Int? = nil) throws -> Shot {
             let frame = engine.frame()
             let cell = CGSize(
                 width: metrics.cellSize.width * scale,
                 height: metrics.cellSize.height * scale
             )
-            let width = max(1, Int((cell.width * CGFloat(max(1, frame.rows.first?.count ?? 1))).rounded()))
+            let width = width ?? max(1, Int((cell.width * CGFloat(max(1, frame.rows.first?.count ?? 1))).rounded()))
             let height = max(1, Int((cell.height * CGFloat(max(1, frame.rows.count))).rounded()))
             guard let texture = renderer.makeOffscreenTexture(width: width, height: height) else {
                 throw TestError.noTexture
@@ -718,6 +844,13 @@ struct SSHTerminalMetalTests {
             }
         }
         return (bytes, width, height)
+    }
+
+    /// The strongest coverage in one pixel column. A glyph the clip cuts has
+    /// solid ink on the edge; one that only reaches it (U+23FA is as wide as
+    /// an 8 pt cell) leaves its antialiased fringe there.
+    private func edgeCoverage(_ atlas: (bytes: [UInt8], width: Int, height: Int), column: Int) -> UInt8 {
+        (0..<atlas.height).map { atlas.bytes[($0 * atlas.width + column) * 4 + 3] }.max() ?? 0
     }
 
     private func originDrawInk(

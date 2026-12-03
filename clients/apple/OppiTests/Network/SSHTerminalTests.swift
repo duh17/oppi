@@ -197,6 +197,23 @@ struct SSHTerminalTests {
         channel.close(reason: "done")
     }
 
+    /// A PTY that opened at the screen's size gets no window change for it,
+    /// so the shell does not redraw a prompt it just laid out; a size the
+    /// screen laid out since still goes.
+    @Test func aPTYOpenedAtTheScreensSizeIsNotSentItAgain() async throws {
+        let fixture = TerminalConnectionFixture()
+        let channel = try SSHTerminalChannel()
+        let opened = SSHTerminalGeometry(columns: 44, rows: 45, cellWidth: 18, cellHeight: 34)
+        let later = SSHTerminalGeometry(columns: 44, rows: 28, cellWidth: 18, cellHeight: 34)
+        var resizes = fixture.resizes.makeAsyncIterator()
+        channel.resize(opened)
+        channel.opened(fixture, geometry: opened)
+        try await Task.sleep(for: .milliseconds(200))
+        channel.resize(later)
+        #expect(await resizes.next() == later, "the PTY opened at \(opened)")
+        channel.close(reason: "done")
+    }
+
     /// A keyboard transition holds layout resizes and reports the settled size again
     /// when it releases. A repeat is not a change: resizing the engine on one forces a
     /// full rebuild and bumps `changeCount`, so the grid repaints and every reader of

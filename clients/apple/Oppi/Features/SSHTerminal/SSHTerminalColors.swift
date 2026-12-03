@@ -1,4 +1,5 @@
 import Foundation
+import GhosttyVt
 import Observation
 import UIKit
 
@@ -97,6 +98,30 @@ final class SSHTerminalColorLoader {
 extension UIColor {
     convenience init(_ rgb: SSHTerminalRGB) {
         self.init(red: CGFloat(rgb.r) / 255, green: CGFloat(rgb.g) / 255, blue: CGFloat(rgb.b) / 255, alpha: 1)
+    }
+
+    /// The color in the 8-bit sRGB the terminal engine takes.
+    var terminalRGB: GhosttyColorRgb {
+        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        getRed(&r, green: &g, blue: &b, alpha: &a)
+        func byte(_ value: CGFloat) -> UInt8 { UInt8(max(0, min(255, (value * 255).rounded()))) }
+        return .init(r: byte(r), g: byte(g), b: byte(b))
+    }
+}
+
+extension SSHTerminalColorTheme {
+    /// The palette entries a terminal sets over libghostty's built-in palette.
+    /// The host's palette when its colors set one. With no host palette and
+    /// no host background, the terminal paints on the app theme, so the 16
+    /// ANSI colors are the app theme's (`ThemeContrast.terminalANSI`). A host
+    /// that sets its own background without a palette keeps the built-in
+    /// one: the app theme's colors were not solved for that background.
+    static func paletteEntries(_ themeID: ThemeID, colors: Self?) -> [UInt8: GhosttyColorRgb] {
+        if let colors, !colors.palette.isEmpty || colors.background != nil {
+            return colors.palette.mapValues { GhosttyColorRgb(r: $0.r, g: $0.g, b: $0.b) }
+        }
+        let ansi = ThemeContrast.terminalANSI(themeID.palette, isDark: themeID.preferredColorScheme != .light)
+        return Dictionary(uniqueKeysWithValues: ansi.enumerated().map { (UInt8($0.offset), $0.element.terminalRGB) })
     }
 }
 

@@ -108,6 +108,7 @@ A password prompt on the cursor's line (`sudo`, `su`, `ssh`) turns on the keyboa
 
 - The terminal uses **Settings → Text → Code Font** and **Code Text Size**.
 - Colors come from the host's [Ghostty](https://ghostty.org) theme when it has one: `theme`, `palette`, `background`, `foreground`, `cursor-color`, and `selection-background` from its Ghostty config. **Terminal Colors** in the host form chooses **Host's Ghostty theme**, **Oppi theme**, or one named theme.
+- With no host palette or background, the 16 ANSI colors are the Oppi theme's: grey text such as shell autosuggestions stays readable, and faint text draws at 65%.
 - Images sent with the Kitty graphics protocol (`kitten icat`, chafa, timg, Yazi) draw in the grid, but not inside tmux.
 - The terminal sets `LC_TERMINAL=Oppi` so the host's shell can detect it.
 

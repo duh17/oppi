@@ -485,7 +485,7 @@ final class SSHTerminalChannel {
     private var appliedGeometry: SSHTerminalGeometry?
     /// Latest size a terminal screen laid out. Nil until one has: the PTY
     /// opened at its own default, and the screen's first layout sends the size.
-    private var requestedGeometry: SSHTerminalGeometry?
+    private(set) var requestedGeometry: SSHTerminalGeometry?
     static let maximumQueuedBytes = 128 * 1024
 
     /// `answersTerminalQueries` false drops the engine's replies to queries
@@ -609,7 +609,10 @@ final class SSHTerminalChannel {
         for engine in engines.values { engine.setColors(colors) }
     }
 
-    func opened(_ connection: any SSHTerminalConnection, command: String? = nil) {
+    /// `geometry` is the size the connection's PTY opened at, if it opened at
+    /// one of this terminal's: a screen that still has that size sends no
+    /// window change for it.
+    func opened(_ connection: any SSHTerminalConnection, command: String? = nil, geometry: SSHTerminalGeometry? = nil) {
         self.connection = connection
         self.command = command
         sideCommandsUnavailable = connection.sideCommandsUnavailable
@@ -619,7 +622,7 @@ final class SSHTerminalChannel {
         connected = true
         connecting = false
         reason = "Connected"
-        remoteGeometry = nil
+        remoteGeometry = geometry
         if let requestedGeometry { resize(requestedGeometry) }
     }
 

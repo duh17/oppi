@@ -58,10 +58,8 @@ struct SSHPTYConfiguration: Sendable {
     }
 
     var term = "xterm-256color"
-    var columns = 80
-    var rows = 24
-    var pixelWidth = 0
-    var pixelHeight = 0
+    /// The size the PTY opens at, before any window change.
+    var window = SSHPTYWindow()
     /// Optional consumer backpressure. Without it output is read as it arrives.
     var inboundFlow: SSHPTYInboundFlow?
     /// Runs this command on the PTY instead of the login shell, the same
@@ -84,6 +82,14 @@ struct SSHPTYConfiguration: Sendable {
             SSHEnvironmentVariable(name: "LC_TERMINAL_VERSION", value: version),
         ]
     }
+}
+
+/// A PTY's size in cells and pixels, as an SSH `pty-req` carries it.
+struct SSHPTYWindow: Sendable, Equatable {
+    var columns = 80
+    var rows = 24
+    var pixelWidth = 0
+    var pixelHeight = 0
 }
 
 struct SSHEnvironmentVariable: Sendable, Equatable {
@@ -120,6 +126,7 @@ final class SSHPTYSession: @unchecked Sendable {
         savedHostKey: SSHHostKey?,
         inboundFlow: SSHPTYInboundFlow? = nil,
         command: String? = nil,
+        window: SSHPTYWindow = SSHPTYWindow(),
         signInTimeout: TimeAmount = SSHConnection.signInTimeout,
         prepareAuthentication: @Sendable () async throws -> SSHAuthentication,
         dial: @Sendable () async throws -> Int32,
@@ -135,6 +142,7 @@ final class SSHPTYSession: @unchecked Sendable {
             savedHostKey: savedHostKey, inboundFlow: inboundFlow
         )
         configuration.command = command
+        configuration.window = window
         configuration.signInTimeout = signInTimeout
         return try await connect(configuration: configuration, socket: socket, sink: sink)
     }
@@ -383,8 +391,8 @@ final class SSHPTYSession: @unchecked Sendable {
 extension SSHPTYChannelHandler.Options {
     init(_ configuration: SSHPTYConfiguration) {
         self.init(
-            term: configuration.term, columns: configuration.columns, rows: configuration.rows,
-            pixelWidth: configuration.pixelWidth, pixelHeight: configuration.pixelHeight,
+            term: configuration.term, columns: configuration.window.columns, rows: configuration.window.rows,
+            pixelWidth: configuration.window.pixelWidth, pixelHeight: configuration.window.pixelHeight,
             inboundFlow: configuration.inboundFlow, command: configuration.command,
             requestsPTY: true, environment: configuration.environment
         )

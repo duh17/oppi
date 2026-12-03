@@ -378,6 +378,22 @@ struct SSHPTYSessionTests {
         await session.cancel()
     }
 
+    /// A terminal whose screen already has a size asks for its PTY at that
+    /// size, so the host lays out its first prompt and MOTD for the screen.
+    @Test func thePTYOpensAtTheRequestedWindow() async throws {
+        let fixture = try await SSHFixture.start()
+        defer { fixture.close() }
+        let session = try await SSHPTYSession.connect(
+            username: "fixture-user", savedHostKey: fixture.savedHostKey,
+            window: SSHPTYWindow(columns: 46, rows: 53, pixelWidth: 1104, pixelHeight: 2491),
+            prepareAuthentication: { .deviceKey(SSHIdentity(privateKey: fixture.userKey, isHardwareBacked: false)) },
+            dial: { fixture.clientSocket },
+            sink: { _ in }
+        )
+        #expect(fixture.ptyWindow == .init(columns: 46, rows: 53, pixelWidth: 1104, pixelHeight: 2491))
+        await session.cancel()
+    }
+
     @Test func presenceEvaluationPrecedesDialAndSignInDeadline() async throws {
         let context = ControlledPresenceContext()
         let fixture = try await SSHFixture.start(auth: .passwordOnly)
@@ -880,6 +896,8 @@ private final class SSHFixture: @unchecked Sendable {
     var authKinds: [String] { state.authKinds.withLock { $0 } }
     var channelRequests: [String] { state.channelRequests.withLock { $0 } }
     var lastWindow: Window? { state.lastWindow.withLock { $0 } }
+    /// The size the client's `pty-req` asked for.
+    var ptyWindow: Window? { state.ptyWindow.withLock { $0 } }
     var inputBytes: Int { state.inputBytes.withLock { $0 } }
     var windowChanged: EventLoopPromise<Void> { state.windowChanged }
     var inputReceived: EventLoopPromise<Void> { state.inputReceived }
@@ -1051,6 +1069,7 @@ private final class SSHFixture: @unchecked Sendable {
         let authKinds = Mutex<[String]>([])
         let channelRequests = Mutex<[String]>([])
         let lastWindow = Mutex<Window?>(nil)
+        let ptyWindow = Mutex<Window?>(nil)
         let inputBytes = Mutex(0)
         let terminal = Mutex<Channel?>(nil)
         let windowChanged: EventLoopPromise<Void>
@@ -1196,8 +1215,16 @@ private final class FixtureTerminalHandler: ChannelInboundHandler {
 
     func userInboundEventTriggered(context: ChannelHandlerContext, event: Any) {
         switch event {
-        case is SSHChannelRequestEvent.PseudoTerminalRequest:
+        case let pty as SSHChannelRequestEvent.PseudoTerminalRequest:
             state.channelRequests.withLock { $0.append("pty") }
+            state.ptyWindow.withLock {
+                $0 = .init(
+                    columns: pty.terminalCharacterWidth,
+                    rows: pty.terminalRowHeight,
+                    pixelWidth: pty.terminalPixelWidth,
+                    pixelHeight: pty.terminalPixelHeight
+                )
+            }
             if state.rejectPTY {
                 context.triggerUserOutboundEvent(ChannelFailureEvent(), promise: nil)
             } else {
