@@ -1594,6 +1594,9 @@ describe("SearchIndex background sync", () => {
 
       let yieldCount = 0;
       const result = await index.startBackgroundSync(sessions, {
+        // A turn's time budget that a busy machine cannot use up: the batch may end only
+        // because a skip ended it.
+        budgetMs: 60_000,
         yieldToEventLoop: async () => {
           yieldCount++;
         },

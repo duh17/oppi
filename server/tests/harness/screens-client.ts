@@ -4,7 +4,10 @@ import { expect, vi } from "vitest";
 import type { ScreensStreamMux } from "../../src/screens-stream.js";
 import type { ScreensClientMessage, ScreensServerMessage } from "../../src/types.js";
 
-/** A `WS /screens/stream` socket as the mux sees one: it records every frame the server sends. */
+/**
+ * A `WS /screens/stream` socket as the mux sees one: it records every frame the server sends,
+ * and emits `sent` after each.
+ */
 export class FakeScreensSocket extends EventEmitter {
   readonly OPEN = 1;
   readyState = 1;
@@ -14,6 +17,7 @@ export class FakeScreensSocket extends EventEmitter {
   pings = 0;
   send(text: string): void {
     this.sent.push(JSON.parse(text) as ScreensServerMessage);
+    this.emit("sent");
   }
   ping(): void {
     this.pings += 1;
@@ -33,6 +37,26 @@ export function screensClient(mux: ScreensStreamMux) {
   const send = (message: ScreensClientMessage): void => {
     ws.emit("message", Buffer.from(JSON.stringify(message)), false);
   };
+  /**
+   * Resolves with what `check` returns once it stops throwing: checked now, and again after each
+   * frame the server sends, the only thing that changes what the app holds. It keeps no clock of
+   * its own; the test's timeout bounds it.
+   */
+  const until = <T>(check: () => T): Promise<T> =>
+    new Promise((resolve) => {
+      const attempt = (): void => {
+        let value: T;
+        try {
+          value = check();
+        } catch {
+          return;
+        }
+        ws.off("sent", attempt);
+        resolve(value);
+      };
+      ws.on("sent", attempt);
+      attempt();
+    });
   /** The next frame of `type` after the `seen` first ones. */
   const frame = async <T extends ScreensServerMessage["type"]>(
     type: T,
@@ -62,5 +86,5 @@ export function screensClient(mux: ScreensStreamMux) {
       if (!found) throw new Error(`watch ${id} has not ended`);
       return found;
     });
-  return { ws, send, frame, replica, settled, ended };
+  return { ws, send, frame, replica, until, settled, ended };
 }

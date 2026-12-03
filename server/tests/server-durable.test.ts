@@ -6263,7 +6263,12 @@ describe("server durable managed runtime", () => {
     const gate = new Promise<void>((resolve) => {
       releaseGate = resolve;
     });
-    const create = vi.spyOn(DurableBackend, "create").mockImplementation(async (config) => {
+    let createCalled!: () => void;
+    const creating = new Promise<void>((resolve) => {
+      createCalled = resolve;
+    });
+    vi.spyOn(DurableBackend, "create").mockImplementation(async (config) => {
+      createCalled();
       await gate;
       return realCreate(config);
     });
@@ -6275,7 +6280,7 @@ describe("server durable managed runtime", () => {
     });
 
     const start = f.manager.startSession(f.session.id, f.workspace);
-    await vi.waitFor(() => expect(create).toHaveBeenCalled());
+    await creating;
     const stop = f.manager.stopSession(f.session.id);
     releaseGate();
     const [startedSession] = await Promise.all([start, stop]);

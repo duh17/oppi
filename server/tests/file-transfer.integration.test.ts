@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { request, type IncomingMessage } from "node:http";
 import {
   closeSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   openSync,
@@ -13,11 +14,13 @@ import {
   writeFileSync,
   writeSync,
 } from "node:fs";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { DIRECTORY_PAGE_SIZE } from "../src/directory-listing.js";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
 import type { Workspace } from "../src/types.js";
@@ -36,9 +39,9 @@ describe("file transfer through the running server", () => {
   let bigPath = "";
   const BIG_SIZE = 800 * 1024 * 1024;
   const MARK = randomBytes(1024 * 1024);
-  /** The 10k-entry folder's names, in the order a listing pages them. */
+  /** A folder of one full listing page and 50 more: its names, in the order a listing pages them. */
   const MANY: string[] = [];
-  for (let i = 0; i < 10_000; i++) MANY.push(`file-${String(i).padStart(5, "0")}.txt`);
+  for (let i = 0; i < DIRECTORY_PAGE_SIZE; i++) MANY.push(`file-${String(i).padStart(5, "0")}.txt`);
   for (let i = 0; i < 50; i++) MANY.push(`folder-${String(i).padStart(2, "0")}`);
 
   beforeAll(async () => {
@@ -65,15 +68,15 @@ describe("file transfer through the running server", () => {
     symlinkSync(outside, join(sandboxRoot, "escape-dir"));
     symlinkSync(join(outside, "secret.txt"), join(sandboxRoot, "escape.txt"));
 
-    // Made before the server starts: it shares this process, and seconds of synchronous
-    // writes while it runs outlast its keep-alive timeout, so the next request goes out on a
-    // pooled socket the server is closing ("socket hang up").
+    // Made before the server starts, and all at once: each create can wait milliseconds on a
+    // busy disk, so one after another they took minutes.
     const many = join(hostRoot, "many");
     mkdirSync(many);
-    for (const name of MANY) {
-      if (name.startsWith("folder-")) mkdirSync(join(many, name));
-      else writeFileSync(join(many, name), "x");
-    }
+    await Promise.all(
+      MANY.map((name) =>
+        name.startsWith("folder-") ? mkdir(join(many, name)) : writeFile(join(many, name), "x"),
+      ),
+    );
 
     const storage = new Storage(join(dataDir, "data"));
     token = storage.ensurePaired();
@@ -92,11 +95,17 @@ describe("file transfer through the running server", () => {
     } finally {
       process.env.PATH = originalPath;
     }
-    // The 10k-entry folder takes seconds on a busy machine.
   }, 60_000);
 
   afterAll(async () => {
     await server?.stop().catch(() => {});
+    // The big folder's entries all at once, as they were made; then the rest.
+    const many = join(dataDir, "host-ws", "many");
+    await Promise.all(
+      (existsSync(many) ? readdirSync(many) : []).map((name) =>
+        rm(join(many, name), { recursive: true, force: true }),
+      ),
+    );
     rmSync(dataDir, { recursive: true, force: true });
   });
 
@@ -304,43 +313,39 @@ describe("file transfer through the running server", () => {
   });
 
   describe("listings", () => {
-    it(
-      "pages a 10k-entry folder: every entry once, in name order",
-      { timeout: 60_000 },
-      async () => {
-        const names: string[] = [];
-        const pageSizes: number[] = [];
-        let after: string | null = null;
-        do {
-          const query: string = after === null ? "" : `?after=${encodeURIComponent(after)}`;
-          const res = await get(`/workspaces/${hostWorkspace.id}/contents/many/${query}`);
-          expect(res.status).toBe(200);
-          const page = JSON.parse(res.body) as {
-            path: string;
-            entries: Array<{ name: string; type: string }>;
-            truncated: boolean;
-            next: string | null;
-          };
-          expect(page.path).toBe("many/");
-          expect(page.truncated).toBe(page.next !== null);
-          pageSizes.push(page.entries.length);
-          names.push(...page.entries.map((entry) => entry.name));
-          after = page.next;
-        } while (after !== null);
+    it("pages a folder of more than a page: every entry once, in name order", async () => {
+      const names: string[] = [];
+      const pageSizes: number[] = [];
+      let after: string | null = null;
+      do {
+        const query: string = after === null ? "" : `?after=${encodeURIComponent(after)}`;
+        const res = await get(`/workspaces/${hostWorkspace.id}/contents/many/${query}`);
+        expect(res.status).toBe(200);
+        const page = JSON.parse(res.body) as {
+          path: string;
+          entries: Array<{ name: string; type: string }>;
+          truncated: boolean;
+          next: string | null;
+        };
+        expect(page.path).toBe("many/");
+        expect(page.truncated).toBe(page.next !== null);
+        pageSizes.push(page.entries.length);
+        names.push(...page.entries.map((entry) => entry.name));
+        after = page.next;
+      } while (after !== null);
 
-        expect(pageSizes).toEqual([...Array<number>(10).fill(1000), 50]);
-        expect(names).toEqual(MANY);
-        // The cursor travels as an ordinary query value whatever the name holds.
-        const odd = "a&b=c d#e";
-        writeFileSync(join(dataDir, "host-ws", "many", odd), "");
-        const res = await get(
-          `/workspaces/${hostWorkspace.id}/contents/many/?after=${encodeURIComponent("a")}`,
-        );
-        expect(
-          (JSON.parse(res.body) as { entries: Array<{ name: string }> }).entries[0]?.name,
-        ).toBe(odd);
-      },
-    );
+      expect(pageSizes).toEqual([DIRECTORY_PAGE_SIZE, 50]);
+      expect(names).toEqual(MANY);
+      // The cursor travels as an ordinary query value whatever the name holds.
+      const odd = "a&b=c d#e";
+      writeFileSync(join(dataDir, "host-ws", "many", odd), "");
+      const res = await get(
+        `/workspaces/${hostWorkspace.id}/contents/many/?after=${encodeURIComponent("a")}`,
+      );
+      expect((JSON.parse(res.body) as { entries: Array<{ name: string }> }).entries[0]?.name).toBe(
+        odd,
+      );
+    });
   });
 
   describe("path containment", () => {

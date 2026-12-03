@@ -338,6 +338,13 @@ const conversationOf = (storage: Storage, session: Session | string) =>
   storage.getSession(typeof session === "string" ? session : session.id)!.serverDurable!
     .conversationId as ConversationId;
 
+/**
+ * For a test that boots many sessions: each start opens a durable conversation and a Pi agent, and
+ * the worktree ones run git as well. That boot is the test's cost, not a wait it could skip: about
+ * a second idle, and 6 to 10 times that while other suites load the host.
+ */
+const MANY_SESSIONS_TIMEOUT_MS = 30_000;
+
 async function until(check: () => boolean | Promise<boolean>, what: string): Promise<void> {
   for (let tries = 0; tries < 500; tries += 1) {
     if (await check()) return;
@@ -691,74 +698,78 @@ describe("durable-native threads", () => {
     await until(async () => !pillShown(await rows()), "done again");
   });
 
-  it("counts every child in the pill, keeps an old working child in its rows, lists the finished ones under Recent and Earlier, and moves one that starts again to Working", async () => {
-    const slowGate = gate();
-    const againGate = gate();
-    const names = Array.from({ length: 10 }, (_, index) => `C${index}`);
-    const f = await fixture(
-      model(async ({ last, text, signal }) => {
-        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
-        if (last.role === "toolResult") return fauxAssistantMessage("STARTED");
-        if (text.includes("Delegate many"))
-          return fauxAssistantMessage(
-            names.map((name) =>
-              fauxToolCall("subagent", { action: "spawn", name, task: `CHILD_TASK ${name}` }),
-            ),
-            { stopReason: "toolUse" },
-          );
-        if (text.includes("CHILD_TASK C0")) await slowGate.wait(signal);
-        if (text.includes("AGAIN please")) await againGate.wait(signal);
-        return fauxAssistantMessage("CHILD_OK");
-      }),
-    );
-    await f.manager.startSession(f.parent.id, f.workspace);
-    await f.manager.sendPrompt(f.parent.id, "Delegate many");
-    const harness = await f.harness();
-    const parentConversation = conversationOf(f.storage, f.parent);
-    const rows = async () => pillRowsOf(harness, parentConversation);
-    const byName = (name: string) =>
-      f.storage.listSessions().find((session) => session.name === name)!;
-    const finished = async () => (await rows()).filter((row) => row.state === "success").length;
-
-    // The oldest child is still working; nine others finished, newest first under Recent. Every
-    // child has a row, so none links the thread.
-    await until(
-      async () => widgetChrome(await rows()).subtitle === "1 working" && (await finished()) === 9,
-      "nine children done",
-    );
-    expect(drawnHeadings(await rows())).toEqual(["Working", "Recent"]);
-    let shown = drawnRows(await rows());
-    expect(shown).toHaveLength(10);
-    expect(shown[0]).toBe(byName("C0").id);
-    expect(JSON.stringify(drawnPage(await rows()))).not.toContain("oppi://thread");
-    // A finished row discloses its answer.
-    expect(JSON.stringify(drawnPage(await rows()))).toContain("CHILD_OK");
-
-    // An older finished child starts again: it moves to Working, and the count stays whole.
-    const recent = shown.slice(1, 4);
-    const hidden = names.slice(1).find((name) => !recent.includes(byName(name).id))!;
-    const again = byName(hidden);
-    // Its row's Done follows its run and its auto-stop comes later, as in the test above: a
-    // resume that overtakes the stop finds it still busy, so wait for the stop itself.
-    await until(() => f.storage.getSession(again.id)?.status === "stopped", "the child to stop");
-    await f.manager.startSession(again.id, f.workspace);
-    await f.manager.sendPrompt(again.id, "AGAIN please");
-    // Two working, that one among them: a child that ends late can count as working a moment.
-    await until(async () => {
-      const now = await rows();
-      return (
-        widgetChrome(now).subtitle === "2 working" &&
-        now.find((row) => row.id === again.id)?.state === "running"
+  it(
+    "counts every child in the pill, keeps an old working child in its rows, lists the finished ones under Recent and Earlier, and moves one that starts again to Working",
+    async () => {
+      const slowGate = gate();
+      const againGate = gate();
+      const names = Array.from({ length: 10 }, (_, index) => `C${index}`);
+      const f = await fixture(
+        model(async ({ last, text, signal }) => {
+          if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+          if (last.role === "toolResult") return fauxAssistantMessage("STARTED");
+          if (text.includes("Delegate many"))
+            return fauxAssistantMessage(
+              names.map((name) =>
+                fauxToolCall("subagent", { action: "spawn", name, task: `CHILD_TASK ${name}` }),
+              ),
+              { stopReason: "toolUse" },
+            );
+          if (text.includes("CHILD_TASK C0")) await slowGate.wait(signal);
+          if (text.includes("AGAIN please")) await againGate.wait(signal);
+          return fauxAssistantMessage("CHILD_OK");
+        }),
       );
-    }, "two working");
-    shown = drawnRows(await rows());
-    // The oldest run first: C0, then the one that started again.
-    expect(shown.slice(0, 2)).toEqual([byName("C0").id, again.id]);
+      await f.manager.startSession(f.parent.id, f.workspace);
+      await f.manager.sendPrompt(f.parent.id, "Delegate many");
+      const harness = await f.harness();
+      const parentConversation = conversationOf(f.storage, f.parent);
+      const rows = async () => pillRowsOf(harness, parentConversation);
+      const byName = (name: string) =>
+        f.storage.listSessions().find((session) => session.name === name)!;
+      const finished = async () => (await rows()).filter((row) => row.state === "success").length;
 
-    slowGate.open();
-    againGate.open();
-    await until(async () => !pillShown(await rows()), "all done: the pill goes away");
-  });
+      // The oldest child is still working; nine others finished, newest first under Recent. Every
+      // child has a row, so none links the thread.
+      await until(
+        async () => widgetChrome(await rows()).subtitle === "1 working" && (await finished()) === 9,
+        "nine children done",
+      );
+      expect(drawnHeadings(await rows())).toEqual(["Working", "Recent"]);
+      let shown = drawnRows(await rows());
+      expect(shown).toHaveLength(10);
+      expect(shown[0]).toBe(byName("C0").id);
+      expect(JSON.stringify(drawnPage(await rows()))).not.toContain("oppi://thread");
+      // A finished row discloses its answer.
+      expect(JSON.stringify(drawnPage(await rows()))).toContain("CHILD_OK");
+
+      // An older finished child starts again: it moves to Working, and the count stays whole.
+      const recent = shown.slice(1, 4);
+      const hidden = names.slice(1).find((name) => !recent.includes(byName(name).id))!;
+      const again = byName(hidden);
+      // Its row's Done follows its run and its auto-stop comes later, as in the test above: a
+      // resume that overtakes the stop finds it still busy, so wait for the stop itself.
+      await until(() => f.storage.getSession(again.id)?.status === "stopped", "the child to stop");
+      await f.manager.startSession(again.id, f.workspace);
+      await f.manager.sendPrompt(again.id, "AGAIN please");
+      // Two working, that one among them: a child that ends late can count as working a moment.
+      await until(async () => {
+        const now = await rows();
+        return (
+          widgetChrome(now).subtitle === "2 working" &&
+          now.find((row) => row.id === again.id)?.state === "running"
+        );
+      }, "two working");
+      shown = drawnRows(await rows());
+      // The oldest run first: C0, then the one that started again.
+      expect(shown.slice(0, 2)).toEqual([byName("C0").id, again.id]);
+
+      slowGate.open();
+      againGate.open();
+      await until(async () => !pillShown(await rows()), "all done: the pill goes away");
+    },
+    MANY_SESSIONS_TIMEOUT_MS,
+  );
 
   it("restarts its watch invocation without scanning the children's answers again", async () => {
     const names = Array.from({ length: 6 }, (_, index) => `D${index}`);
@@ -2297,169 +2308,176 @@ describe("durable-native threads", () => {
     expect(gitIn(f.repo, ["status", "--porcelain"])).toBe("");
   });
 
-  it("tells a wake of a child whose worktree was removed once, and the owner's resume puts the worktree back where it was", async () => {
-    // Every request, so the child's system prompt and context can be read as the model got them.
-    const requests: Array<{ system: string; users: string[] }> = [];
-    const route = ({ last, text }: { last: Message; text: string }) => {
-      const toolName = (last as { toolName?: string }).toolName;
-      if (toolName === "bash") return fauxAssistantMessage("WORKER_DONE");
-      if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
-      if (text.includes("Delegate"))
-        return spawnCall({ name: "Worker", task: "WORK_COMMIT", worktree: "new", wait: true });
-      if (text.includes("Again"))
-        return subagentCall("send", { name: "Worker", message: "MORE_WORK" });
-      if (text.includes("WORK_COMMIT"))
-        return toolCall("bash", {
-          command:
-            "printf 'work\\n' > work.txt && git add work.txt && git commit -qm work && " +
-            "printf 'scratch\\n' > scratch.txt",
-        });
-      if (text.includes("WHERE")) return toolCall("bash", { command: "pwd" });
-      return fauxAssistantMessage("PARENT_DONE");
-    };
-    const f = await fixture(
-      Array.from({ length: 60 }, (): FauxResponseFactory => (transcript) => {
-        const last = transcript.messages.findLast((message) => message.role !== "system")!;
-        requests.push({
-          // The prompt as the provider gets it: each system message's text and named sections.
-          system: JSON.stringify(
-            transcript.messages.flatMap((message) =>
-              message.role === "system" ? [[message.content, message.sections]] : [],
+  it(
+    "tells a wake of a child whose worktree was removed once, and the owner's resume puts the worktree back where it was",
+    async () => {
+      // Every request, so the child's system prompt and context can be read as the model got them.
+      const requests: Array<{ system: string; users: string[] }> = [];
+      const route = ({ last, text }: { last: Message; text: string }) => {
+        const toolName = (last as { toolName?: string }).toolName;
+        if (toolName === "bash") return fauxAssistantMessage("WORKER_DONE");
+        if (toolName === "subagent") return fauxAssistantMessage("PARENT_DONE");
+        if (text.includes("Delegate"))
+          return spawnCall({ name: "Worker", task: "WORK_COMMIT", worktree: "new", wait: true });
+        if (text.includes("Again"))
+          return subagentCall("send", { name: "Worker", message: "MORE_WORK" });
+        if (text.includes("WORK_COMMIT"))
+          return toolCall("bash", {
+            command:
+              "printf 'work\\n' > work.txt && git add work.txt && git commit -qm work && " +
+              "printf 'scratch\\n' > scratch.txt",
+          });
+        if (text.includes("WHERE")) return toolCall("bash", { command: "pwd" });
+        return fauxAssistantMessage("PARENT_DONE");
+      };
+      const f = await fixture(
+        Array.from({ length: 60 }, (): FauxResponseFactory => (transcript) => {
+          const last = transcript.messages.findLast((message) => message.role !== "system")!;
+          requests.push({
+            // The prompt as the provider gets it: each system message's text and named sections.
+            system: JSON.stringify(
+              transcript.messages.flatMap((message) =>
+                message.role === "system" ? [[message.content, message.sections]] : [],
+              ),
             ),
-          ),
-          users: transcript.messages
-            .filter((message) => message.role === "user")
-            .map((message) => textOf(message)),
-        });
-        return route({ last, text: textOf(last) });
-      }),
-      { git: true },
-    );
-    const childRequests = () =>
-      requests.filter((request) => request.users[0]?.includes("WORK_COMMIT"));
-    await f.manager.startSession(f.parent.id, f.workspace);
-    await f.manager.sendPrompt(f.parent.id, "Delegate it");
-    const harness = await f.harness();
-    const parentConversation = conversationOf(f.storage, f.parent);
-    await until(async () => (await toolResults(harness, parentConversation)).length === 1, "spawn");
-    const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
-    const childConversation = conversationOf(f.storage, child);
-    const worktree = (await listWorkspaceWorktrees(f.workspace, { dataDir: f.dir })).find(
-      (candidate) => candidate.id === child.worktreeId,
-    )!;
-    const tip = gitIn(worktree.path, ["rev-parse", "HEAD"]);
-    // Its parent's record holds the commit the child had at its answer: what a restore starts
-    // a deleted branch from, once that commit landed.
-    expect(
-      (await harness.snapshot(Subagents, parentConversation, context))?.children.Worker?.progress,
-    ).toMatchObject({ ahead: 1, head: tip });
-    await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
-    await until(() => !f.manager.isActive(child.id), "the child to stop");
-    const agentBefore = await harness.snapshot(AgentDoc, childConversation, context);
-    const [firstChildRequest] = childRequests();
-
-    // The branch lands by fast-forward, main moves on, and cleanup takes the worktree and the
-    // branch.
-    gitIn(f.repo, ["merge", "--ff-only", "subagent/worker"]);
-    gitIn(f.repo, ["commit", "--allow-empty", "-m", "later work on main"]);
-    gitIn(f.repo, ["worktree", "remove", "--force", worktree.path]);
-    gitIn(f.repo, ["branch", "-D", "subagent/worker"]);
-
-    // A message from its parent cannot start it. The parent hears why once, nothing tries
-    // again, and the child's conversation is untouched.
-    const starts = vi.spyOn(f.manager, "startSession");
-    await f.manager.sendPrompt(f.parent.id, "Again please");
-    const failures = async () =>
-      (await userTexts(harness, parentConversation)).filter((text) =>
-        text.includes("could not start:"),
+            users: transcript.messages
+              .filter((message) => message.role === "user")
+              .map((message) => textOf(message)),
+          });
+          return route({ last, text: textOf(last) });
+        }),
+        { git: true },
       );
-    await until(async () => (await failures()).length === 1, "the failed wake's report");
-    await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
-    expect(await failures()).toHaveLength(1);
-    expect(starts.mock.calls.filter(([id]) => id === child.id)).toHaveLength(1);
-    expect(f.manager.isActive(child.id)).toBe(false);
-    expect(existsSync(worktree.path)).toBe(false);
-    expect(await userTexts(harness, childConversation)).toHaveLength(1);
+      const childRequests = () =>
+        requests.filter((request) => request.users[0]?.includes("WORK_COMMIT"));
+      await f.manager.startSession(f.parent.id, f.workspace);
+      await f.manager.sendPrompt(f.parent.id, "Delegate it");
+      const harness = await f.harness();
+      const parentConversation = conversationOf(f.storage, f.parent);
+      await until(
+        async () => (await toolResults(harness, parentConversation)).length === 1,
+        "spawn",
+      );
+      const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
+      const childConversation = conversationOf(f.storage, child);
+      const worktree = (await listWorkspaceWorktrees(f.workspace, { dataDir: f.dir })).find(
+        (candidate) => candidate.id === child.worktreeId,
+      )!;
+      const tip = gitIn(worktree.path, ["rev-parse", "HEAD"]);
+      // Its parent's record holds the commit the child had at its answer: what a restore starts
+      // a deleted branch from, once that commit landed.
+      expect(
+        (await harness.snapshot(Subagents, parentConversation, context))?.children.Worker?.progress,
+      ).toMatchObject({ ahead: 1, head: tip });
+      await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+      await until(() => !f.manager.isActive(child.id), "the child to stop");
+      const agentBefore = await harness.snapshot(AgentDoc, childConversation, context);
+      const [firstChildRequest] = childRequests();
 
-    // The owner's Resume, as the app and `oppi session resume` send it.
-    const dispatch = createSessionRoutes(
-      {
-        storage: f.storage,
-        sessions: f.manager,
-        sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
-        ensureSessionContextWindow: (session: Session) => session,
-      } as unknown as RouteContext,
-      createRouteHelpers(),
-    );
-    const resume = async () => {
-      const path = `/workspaces/${f.workspace.id}/sessions/${child.id}/resume`;
-      const res = makeResponse();
-      await dispatch({
-        method: "POST",
-        path,
-        url: new URL(path, "http://localhost"),
-        req: makeRequest() as never,
-        res: res as never,
-      });
-      return res;
-    };
-    expect((await resume()).statusCode).toBe(200);
+      // The branch lands by fast-forward, main moves on, and cleanup takes the worktree and the
+      // branch.
+      gitIn(f.repo, ["merge", "--ff-only", "subagent/worker"]);
+      gitIn(f.repo, ["commit", "--allow-empty", "-m", "later work on main"]);
+      gitIn(f.repo, ["worktree", "remove", "--force", worktree.path]);
+      gitIn(f.repo, ["branch", "-D", "subagent/worker"]);
 
-    // The same worktree id at the same path, on a branch of the old name, at the commit the
-    // branch landed as (not at main's newer HEAD). Only the uncommitted file is gone.
-    const restored = (await listWorkspaceWorktrees(f.workspace, { dataDir: f.dir })).find(
-      (candidate) => candidate.id === child.worktreeId,
-    )!;
-    expect(restored).toMatchObject({ path: worktree.path, branch: "subagent/worker" });
-    expect(gitIn(worktree.path, ["rev-parse", "HEAD"])).toBe(tip);
-    expect(gitIn(f.repo, ["rev-parse", "HEAD"])).not.toBe(tip);
-    expect(existsSync(join(worktree.path, "work.txt"))).toBe(true);
-    expect(existsSync(join(worktree.path, "scratch.txt"))).toBe(false);
-    expect(f.storage.getSession(child.id)?.worktreeId).toBe(child.worktreeId);
-    // Its agent is as it was: same working directory, same instructions.
-    expect(await harness.snapshot(AgentDoc, childConversation, context)).toEqual(agentBefore);
-    // One note in its context, and no turn of its own: the child still waits for input.
-    const notes = async () =>
-      (
-        await (await harness.conversation(childConversation, context))!.entries(
-          {},
-          200,
-          undefined,
-          context,
-        )
-      ).items
-        .filter((entry) => entry.kind === CONTEXT_NOTE_ENTRY_KIND)
-        .map((entry) => textOf(entry.model?.[0]));
-    const [note, ...moreNotes] = await notes();
-    expect(moreNotes).toEqual([]);
-    // It names where the child works and the commit its branch was created again from.
-    expect(note).toContain(worktree.path);
-    expect(note).toContain("subagent/worker");
-    expect(note).toContain(tip.slice(0, 12));
-    expect(childRequests()).toHaveLength(2);
+      // A message from its parent cannot start it. The parent hears why once, nothing tries
+      // again, and the child's conversation is untouched.
+      const starts = vi.spyOn(f.manager, "startSession");
+      await f.manager.sendPrompt(f.parent.id, "Again please");
+      const failures = async () =>
+        (await userTexts(harness, parentConversation)).filter((text) =>
+          text.includes("could not start:"),
+        );
+      await until(async () => (await failures()).length === 1, "the failed wake's report");
+      await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+      expect(await failures()).toHaveLength(1);
+      expect(starts.mock.calls.filter(([id]) => id === child.id)).toHaveLength(1);
+      expect(f.manager.isActive(child.id)).toBe(false);
+      expect(existsSync(worktree.path)).toBe(false);
+      expect(await userTexts(harness, childConversation)).toHaveLength(1);
 
-    // A second resume finds the worktree there and says nothing more. Nor does handing the
-    // same note over again (a write that was stored but whose answer was lost).
-    expect((await resume()).statusCode).toBe(200);
-    const [noteId] = requestIds(f.storage, f.dir, child, "oppi-worktree-restored:");
-    expect(await f.manager.appendContextNote(child.id, { id: noteId!, text: note! })).toBe(true);
-    expect(await notes()).toEqual([note]);
+      // The owner's Resume, as the app and `oppi session resume` send it.
+      const dispatch = createSessionRoutes(
+        {
+          storage: f.storage,
+          sessions: f.manager,
+          sessionRuntimes: new SessionRuntimes(f.storage, f.manager, {} as never),
+          ensureSessionContextWindow: (session: Session) => session,
+        } as unknown as RouteContext,
+        createRouteHelpers(),
+      );
+      const resume = async () => {
+        const path = `/workspaces/${f.workspace.id}/sessions/${child.id}/resume`;
+        const res = makeResponse();
+        await dispatch({
+          method: "POST",
+          path,
+          url: new URL(path, "http://localhost"),
+          req: makeRequest() as never,
+          res: res as never,
+        });
+        return res;
+      };
+      expect((await resume()).statusCode).toBe(200);
 
-    // Its next turn runs in the recreated checkout, with the note before the new message and
-    // the system prompt it always had.
-    await f.manager.sendPrompt(child.id, "WHERE are you");
-    await until(
-      async () => (await toolResults(harness, childConversation)).length === 2,
-      "the resumed child's bash",
-    );
-    expect((await toolResults(harness, childConversation))[1]!.text.trim()).toBe(worktree.path);
-    const resumedRequest = childRequests().find((request) =>
-      request.users.at(-1)?.includes("WHERE"),
-    )!;
-    expect(resumedRequest.users.slice(-2)).toEqual([note, expect.stringContaining("WHERE")]);
-    expect(resumedRequest.system).toBe(firstChildRequest!.system);
-    expect(resumedRequest.system).toContain(worktree.path);
-  });
+      // The same worktree id at the same path, on a branch of the old name, at the commit the
+      // branch landed as (not at main's newer HEAD). Only the uncommitted file is gone.
+      const restored = (await listWorkspaceWorktrees(f.workspace, { dataDir: f.dir })).find(
+        (candidate) => candidate.id === child.worktreeId,
+      )!;
+      expect(restored).toMatchObject({ path: worktree.path, branch: "subagent/worker" });
+      expect(gitIn(worktree.path, ["rev-parse", "HEAD"])).toBe(tip);
+      expect(gitIn(f.repo, ["rev-parse", "HEAD"])).not.toBe(tip);
+      expect(existsSync(join(worktree.path, "work.txt"))).toBe(true);
+      expect(existsSync(join(worktree.path, "scratch.txt"))).toBe(false);
+      expect(f.storage.getSession(child.id)?.worktreeId).toBe(child.worktreeId);
+      // Its agent is as it was: same working directory, same instructions.
+      expect(await harness.snapshot(AgentDoc, childConversation, context)).toEqual(agentBefore);
+      // One note in its context, and no turn of its own: the child still waits for input.
+      const notes = async () =>
+        (
+          await (await harness.conversation(childConversation, context))!.entries(
+            {},
+            200,
+            undefined,
+            context,
+          )
+        ).items
+          .filter((entry) => entry.kind === CONTEXT_NOTE_ENTRY_KIND)
+          .map((entry) => textOf(entry.model?.[0]));
+      const [note, ...moreNotes] = await notes();
+      expect(moreNotes).toEqual([]);
+      // It names where the child works and the commit its branch was created again from.
+      expect(note).toContain(worktree.path);
+      expect(note).toContain("subagent/worker");
+      expect(note).toContain(tip.slice(0, 12));
+      expect(childRequests()).toHaveLength(2);
+
+      // A second resume finds the worktree there and says nothing more. Nor does handing the
+      // same note over again (a write that was stored but whose answer was lost).
+      expect((await resume()).statusCode).toBe(200);
+      const [noteId] = requestIds(f.storage, f.dir, child, "oppi-worktree-restored:");
+      expect(await f.manager.appendContextNote(child.id, { id: noteId!, text: note! })).toBe(true);
+      expect(await notes()).toEqual([note]);
+
+      // Its next turn runs in the recreated checkout, with the note before the new message and
+      // the system prompt it always had.
+      await f.manager.sendPrompt(child.id, "WHERE are you");
+      await until(
+        async () => (await toolResults(harness, childConversation)).length === 2,
+        "the resumed child's bash",
+      );
+      expect((await toolResults(harness, childConversation))[1]!.text.trim()).toBe(worktree.path);
+      const resumedRequest = childRequests().find((request) =>
+        request.users.at(-1)?.includes("WHERE"),
+      )!;
+      expect(resumedRequest.users.slice(-2)).toEqual([note, expect.stringContaining("WHERE")]);
+      expect(resumedRequest.system).toBe(firstChildRequest!.system);
+      expect(resumedRequest.system).toContain(worktree.path);
+    },
+    MANY_SESSIONS_TIMEOUT_MS,
+  );
 
   it("gives concurrent spawns of one name distinct worktrees", async () => {
     const f = await fixture(

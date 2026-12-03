@@ -574,8 +574,8 @@ describe("example plugins", () => {
     index("i1", chat);
     index("i2", other);
     // No items, no board: neither chat has a pill.
-    await vi.waitFor(() => expect(app.replica("i1")).toMatchObject({ title: "Chat" }));
-    await vi.waitFor(() => expect(app.replica("i2")).toMatchObject({ title: "Chat" }));
+    await app.until(() => expect(app.replica("i1")).toMatchObject({ title: "Chat" }));
+    await app.until(() => expect(app.replica("i2")).toMatchObject({ title: "Chat" }));
     expect(pills(app.replica("i1"))).toEqual([]);
 
     expect(await f.call(chat, "example_board_add", { title: "Write the notes" })).toEqual({
@@ -587,8 +587,8 @@ describe("example plugins", () => {
     // The tool's `board.changed(api)` draws its own chat's pill, opening the board there.
     const pill = (session: Session, open: number) =>
       `Board · ${open} open · oppi://panel?session=${session.id}&id=example-board`;
-    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill(chat, 2)]));
-    await vi.waitFor(() => expect(pills(app.replica("i2"))).toEqual([pill(other, 1)]));
+    await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill(chat, 2)]));
+    await app.until(() => expect(pills(app.replica("i2"))).toEqual([pill(other, 1)]));
 
     app.send({
       type: "watch",
@@ -598,23 +598,23 @@ describe("example plugins", () => {
       page: "list",
       v: 1,
     });
-    await vi.waitFor(() =>
+    await app.until(() =>
       expect(boardRows(app.replica("w1"))).toEqual(["Write the notes: open", "Ship it: open"]),
     );
     // Done on the first item: committed to the chat's conversation, then the board and its pill
     // are drawn again. The other chat's board is its own.
     app.send({ type: "act", watch: "w1", call: "c1", action: "done", row: "item-1" });
     expect(await app.frame("result")).toEqual({ type: "result", call: "c1", ok: true });
-    await vi.waitFor(() =>
+    await app.until(() =>
       expect(boardRows(app.replica("w1"))).toEqual(["Write the notes: done", "Ship it: open"]),
     );
-    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill(chat, 1)]));
+    await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill(chat, 1)]));
     expect(pills(app.replica("i2"))).toEqual([pill(other, 1)]);
 
     // Chat views need a durable session: a Classic chat's index answers, with no pill.
     const classic = f.classic("Classic");
     index("i3", classic);
-    await vi.waitFor(() => expect(app.replica("i3")).toMatchObject({ title: "Chat" }));
+    await app.until(() => expect(app.replica("i3")).toMatchObject({ title: "Chat" }));
     expect(pills(app.replica("i3"))).toEqual([]);
 
     // After a restart, with the chat stopped, both are drawn from the saved board.
@@ -637,10 +637,10 @@ describe("example plugins", () => {
       page: "list",
       v: 1,
     });
-    await vi.waitFor(() =>
+    await after.until(() =>
       expect(boardRows(after.replica("w1"))).toEqual(["Write the notes: done", "Ship it: open"]),
     );
-    await vi.waitFor(() => expect(pills(after.replica("i1"))).toEqual([pill(chat, 1)]));
+    await after.until(() => expect(pills(after.replica("i1"))).toEqual([pill(chat, 1)]));
 
     // Done on the stopped chat's board. Nothing else holds its store, which closes once idle, so
     // the commit must hold it throughout: a conversation that takes a moment to open (here 20 ms)
@@ -652,10 +652,10 @@ describe("example plugins", () => {
     const seen = after.ws.sent.length;
     after.send({ type: "act", watch: "w1", call: "c2", action: "done", row: "item-2" });
     expect(await after.frame("result", seen)).toEqual({ type: "result", call: "c2", ok: true });
-    await vi.waitFor(() =>
+    await after.until(() =>
       expect(boardRows(after.replica("w1"))).toEqual(["Write the notes: done", "Ship it: done"]),
     );
-    await vi.waitFor(() => expect(pills(after.replica("i1"))).toEqual([pill(chat, 0)]));
+    await after.until(() => expect(pills(after.replica("i1"))).toEqual([pill(chat, 0)]));
   });
 
   it("shelf: a chat view of the chat's files and subagents, drawn again after its tools, following its switch", async () => {
@@ -677,8 +677,8 @@ describe("example plugins", () => {
     watch("w1", "example-shelf", chat);
     const pill = (places: string) =>
       `Shelf · ${places} · oppi://panel?session=${chat.id}&id=example-shelf`;
-    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("1 place")]));
-    await vi.waitFor(() =>
+    await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill("1 place")]));
+    await app.until(() =>
       expect(shelfTiles(app.replica("w1"))).toEqual([
         `files: oppi://file?session=${chat.id}&path=notes/plan.md`,
       ]),
@@ -691,18 +691,18 @@ describe("example plugins", () => {
     child.launch = { source: "agent", parentSessionId: chat.id };
     f.storage.saveSession(child);
     await f.call(chat, "write", { path: join(f.dir, "out", "report.pdf"), content: "%PDF-1.4" });
-    await vi.waitFor(() =>
+    await app.until(() =>
       expect(shelfTiles(app.replica("w1"))).toEqual([
         `files: oppi://file?session=${chat.id}&path=out/report.pdf`,
         `files: oppi://file?session=${chat.id}&path=notes/plan.md`,
         `subagents: oppi://session/${child.id} Review the plan`,
       ]),
     );
-    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("3 places")]));
+    await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill("3 places")]));
 
     // Switched off: no pill, and the open shelf ends in words.
     expect(await f.switchRow("oppi-example-shelf", false)).toMatchObject({ status: 200 });
-    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([]));
+    await app.until(() => expect(pills(app.replica("i1"))).toEqual([]));
     expect(await app.ended("w1")).toMatchObject({
       reason: "off",
       message: expect.stringContaining("example-shelf"),
@@ -807,11 +807,11 @@ describe("example plugins", () => {
       watch("i1", CHAT_INDEX_ID, chat);
       watch("i2", CHAT_INDEX_ID, other);
       watch("w1", "rex-panes", chat);
-      await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("2 open")]));
-      await vi.waitFor(() => expect(app.replica("i2")).toMatchObject({ title: "Chat" }));
+      await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill("2 open")]));
+      await app.until(() => expect(app.replica("i2")).toMatchObject({ title: "Chat" }));
       expect(pills(app.replica("i2"))).toEqual([]);
       // Newest first, each opening its pane, with what it runs now.
-      await vi.waitFor(() =>
+      await app.until(() =>
         expect(paneRows(app.replica("w1"))).toEqual([
           `bash · Running · bash · ${link("block:fake-3")}`,
           `Reviewer · Running · claude · ${link("block:fake-2")}`,
@@ -830,10 +830,10 @@ describe("example plugins", () => {
       // tool call between.
       rex.report("block:fake-2", { state: "blocked", kind: "permission" });
       rex.report("block:fake-3", { state: "working" });
-      await vi.waitFor(() =>
+      await app.until(() =>
         expect(pills(app.replica("i1"))).toEqual([pill("1 needs you · 1 working")]),
       );
-      await vi.waitFor(() =>
+      await app.until(() =>
         expect(paneRows(app.replica("w1"))).toEqual([
           `bash · Working · ${link("block:fake-3")}`,
           `Reviewer · Needs you · permission · ${link("block:fake-2")}`,
@@ -845,8 +845,8 @@ describe("example plugins", () => {
       // now; bash has ended with its exit code and nothing to open, not an error.
       rex.moveTo("block:fake-2", "session:elsewhere");
       rex.end("block:fake-3", 0);
-      await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("1 needs you")]));
-      await vi.waitFor(() =>
+      await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill("1 needs you")]));
+      await app.until(() =>
         expect(paneRows(app.replica("w1"))).toEqual([
           "bash · Ended · exit 0 · -",
           `Reviewer · Needs you · permission · ${link("block:fake-2", "session:elsewhere")}`,
@@ -860,8 +860,8 @@ describe("example plugins", () => {
       // The last open pane exits 3 in its new session: the pill goes, and the open drawer still
       // lists both, ended, with their exit codes.
       rex.end("block:fake-2", 3);
-      await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([]));
-      await vi.waitFor(() =>
+      await app.until(() => expect(pills(app.replica("i1"))).toEqual([]));
+      await app.until(() =>
         expect(paneRows(app.replica("w1"))).toEqual([
           "bash · Ended · exit 0 · -",
           "Reviewer · Ended · exit 3 · -",
@@ -880,7 +880,7 @@ describe("example plugins", () => {
         page: "list",
         v: 1,
       });
-      await vi.waitFor(() =>
+      await after.until(() =>
         expect(paneRows(after.replica("w1"))).toEqual(["bash · Ended · -", "Reviewer · Ended · -"]),
       );
     } finally {

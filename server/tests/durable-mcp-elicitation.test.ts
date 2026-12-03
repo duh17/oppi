@@ -376,25 +376,37 @@ describe("MCP elicitation in durable sessions", () => {
 
   it("keeps a call open past its timeout while the person answers, and cancels at the card's deadline", async () => {
     const marker = join(agentDir, "demo.marker");
-    // A 1 s tool timeout, and 0.7 s of work before each question: without renewal every call
-    // would time out 0.3 s into its question.
+    // A 1 s tool timeout, and 0.5 s of work before each question: the question comes up half
+    // way to the call's timeout, and without renewal the call times out half way to the card's.
+    const TIMEOUT_MS = 1_000;
+    const WORK_MS = 500;
     writeMcpJson({
-      demo: demoServer(marker, { ...ASKS, timeout: 1, env: { MCP_ELICIT_DELAY_MS: "700" } }),
+      demo: demoServer(marker, {
+        ...ASKS,
+        timeout: TIMEOUT_MS / 1_000,
+        env: { MCP_ELICIT_DELAY_MS: String(WORK_MS) },
+      }),
     });
     const f = await fixture([
       call("mcp__demo__choose_color"),
       call("mcp__demo__confirm_send"),
       fauxAssistantMessage("DONE"),
     ]);
+    const prompted = Date.now();
     await f.prompt("Paint the banner, then send the report");
     await waitFor(() => f.cards.length === 1, "the color card");
-    expect(f.cards[0]!.timeout).toBeGreaterThan(500);
-    expect(f.cards[0]!.timeout).toBeLessThanOrEqual(1000);
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    await f.answer(f.cards[0]!.id, { value: JSON.stringify({ color: "#36c" }) });
+    const card = f.cards[0]!;
+    // Its deadline is the tool timeout from when the server asked, after its work.
+    expect(card.timeout).toBeLessThanOrEqual(TIMEOUT_MS);
+    expect(card.timeoutAt).toBeGreaterThanOrEqual(prompted + WORK_MS + TIMEOUT_MS);
+    // The call went out at least WORK_MS before the question, so its own timeout fell due by
+    // `timeoutAt - WORK_MS`: answer just past that, the earliest moment that proves renewal.
+    const callTimedOut = card.timeoutAt! - WORK_MS;
+    await new Promise((resolve) => setTimeout(resolve, Math.max(0, callTimedOut - Date.now() + 1)));
+    await f.answer(card.id, { value: JSON.stringify({ color: "#36c" }) });
     // The second question is never answered: its card goes down at its deadline.
     await waitFor(() => f.cards.length === 2, "the send card");
-    await waitFor(() => f.settled.includes(f.cards[1]!.id), "the deadline", 5_000);
+    await waitFor(() => f.settled.includes(f.cards[1]!.id), "the deadline");
     await waitFor(() => f.ended() > 0, "agent_end");
 
     const results = await f.results();
