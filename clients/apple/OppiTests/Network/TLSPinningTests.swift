@@ -75,14 +75,54 @@ struct TLSPinningTests {
         #expect(!otherPin.hasCredential)
     }
 
-    /// Runs one server-trust challenge from a LAN address through the delegate.
+    @Test(
+        "without a pin, a server name that is not a Tailscale name is refused",
+        arguments: ["origin.example.com", "evil-ts.net.example.com", "", "  "]
+    )
+    func unpinnedUnusableServerNameIsRejected(serverName: String) throws {
+        let outcome = Self.serverTrustOutcome(
+            pin: nil,
+            host: "192.168.1.20",
+            expectedServerName: serverName,
+            trust: try Self.ecdsaSelfSignedLeafTrust()
+        )
+        #expect(outcome.disposition == .cancelAuthenticationChallenge)
+        #expect(!outcome.hasCredential)
+    }
+
+    @Test(
+        "without a pin or a server name, the system checks the certificate",
+        arguments: ["origin.example.com", "mac-studio.tail123.ts.net"]
+    )
+    func unpinnedWithoutServerNameUsesDefaultHandling(host: String) throws {
+        let outcome = Self.serverTrustOutcome(
+            pin: nil,
+            host: host,
+            expectedServerName: nil,
+            trust: try Self.ecdsaSelfSignedLeafTrust()
+        )
+        #expect(outcome.disposition == .performDefaultHandling)
+        #expect(!outcome.hasCredential)
+    }
+
+    private static func ecdsaSelfSignedLeafTrust() throws -> SecTrust {
+        let der = try #require(Data(base64Encoded: ecdsaSelfSignedLeafDER))
+        let certificate = try #require(SecCertificateCreateWithData(nil, der as CFData))
+        var trust: SecTrust?
+        #expect(SecTrustCreateWithCertificates(certificate, SecPolicyCreateSSL(true, nil), &trust) == errSecSuccess)
+        return try #require(trust)
+    }
+
+    /// Runs one server-trust challenge through the delegate; the default host is a LAN address.
     private static func serverTrustOutcome(
-        pin: String,
+        pin: String?,
+        host: String = "192.168.1.20",
+        expectedServerName: String? = nil,
         trust: SecTrust
     ) -> (disposition: URLSession.AuthChallengeDisposition?, hasCredential: Bool) {
-        let delegate = PinnedServerTrustDelegate(pinnedLeafFingerprint: pin)
+        let delegate = PinnedServerTrustDelegate(pinnedLeafFingerprint: pin, expectedServerName: expectedServerName)
         let challenge = URLAuthenticationChallenge(
-            protectionSpace: ServerTrustProtectionSpace(host: "192.168.1.20", trust: trust),
+            protectionSpace: ServerTrustProtectionSpace(host: host, trust: trust),
             proposedCredential: nil,
             previousFailureCount: 0,
             failureResponse: nil,
