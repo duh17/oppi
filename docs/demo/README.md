@@ -51,3 +51,11 @@ Each clip is one completed action. Mirror clips put the terminal on the left and
 ## HTML and markdown rendering
 
 ![Rendering](rendering-combined.png)
+
+## Rex Panes: agents in terminal panes, with live status
+
+![Rex Panes](rex-panes-combined.png)
+
+## Native charts: a training dashboard
+
+![Training dashboard](charts-combined.png)
