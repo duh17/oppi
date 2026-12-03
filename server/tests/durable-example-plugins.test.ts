@@ -75,8 +75,14 @@ function shelfTiles(page: unknown): string[] {
 
 /** The Rex panes drawer's rows as `title · status · link`, `-` for a row with no link. */
 function paneRows(page: unknown): string[] {
-  return ((page as Page | undefined)?.sections[0]?.rows ?? []).map((row) =>
-    [row.title, (row.status as { text: string }).text, row.link ?? "-"].join(" · "),
+  return ((page as Page | undefined)?.sections ?? []).flatMap((section) =>
+    section.rows
+      .filter((row) => row.kind === "item")
+      .map(
+        (row) =>
+          (section.id === "ended" ? "Ended: " : "") +
+          [row.title, (row.status as { text: string }).text, row.link ?? "-"].join(" · "),
+      ),
   );
 }
 
@@ -842,14 +848,14 @@ describe("example plugins", () => {
 
       // The person moves Reviewer's tab to another Rex session, and bash exits 0, so Rex closes
       // its pane. Reviewer still needs the person, found by its block id, and opens where it is
-      // now; bash has ended with its exit code and nothing to open, not an error.
+      // now; bash has ended with its exit code and nothing to open, not an error, under Ended.
       rex.moveTo("block:fake-2", "session:elsewhere");
       rex.end("block:fake-3", 0);
       await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill("1 needs you")]));
       await app.until(() =>
         expect(paneRows(app.replica("w1"))).toEqual([
-          "bash · Ended · exit 0 · -",
           `Reviewer · Needs you · permission · ${link("block:fake-2", "session:elsewhere")}`,
+          "Ended: bash · Ended · exit 0 · -",
         ]),
       );
       expect(await f.call(chat, "rex_read", { pane: "pane-2" })).toEqual({
@@ -858,13 +864,13 @@ describe("example plugins", () => {
       });
 
       // The last open pane exits 3 in its new session: the pill goes, and the open drawer still
-      // lists both, ended, with their exit codes.
+      // lists both under Ended, the last to end first, with their exit codes.
       rex.end("block:fake-2", 3);
       await app.until(() => expect(pills(app.replica("i1"))).toEqual([]));
       await app.until(() =>
         expect(paneRows(app.replica("w1"))).toEqual([
-          "bash · Ended · exit 0 · -",
-          "Reviewer · Ended · exit 3 · -",
+          "Ended: Reviewer · Ended · exit 3 · -",
+          "Ended: bash · Ended · exit 0 · -",
         ]),
       );
 
@@ -881,7 +887,25 @@ describe("example plugins", () => {
         v: 1,
       });
       await after.until(() =>
-        expect(paneRows(after.replica("w1"))).toEqual(["bash · Ended · -", "Reviewer · Ended · -"]),
+        expect(paneRows(after.replica("w1"))).toEqual([
+          "Ended: Reviewer · Ended · -",
+          "Ended: bash · Ended · -",
+        ]),
+      );
+
+      // Clear Ended takes both off the chat's list; the next pane still gets a new id.
+      const seen = after.ws.sent.length;
+      after.send({
+        type: "act",
+        watch: "w1",
+        call: "c1",
+        action: "clear-ended",
+        row: "clear-ended",
+      });
+      expect(await after.frame("result", seen)).toEqual({ type: "result", call: "c1", ok: true });
+      await f.manager.startSession(chat.id, f.workspace);
+      expect((await f.call(chat, "rex_start", { command: ["bash"] })).text).toContain(
+        'Started "bash" as pane-3.',
       );
     } finally {
       // The plugin's shared monitor: end its `rex events` children with the test.

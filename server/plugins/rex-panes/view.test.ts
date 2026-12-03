@@ -5,7 +5,17 @@ import { join } from "node:path";
 
 import { BACKGROUND_CONTEXT, type ViewAt, type ViewConversation } from "oppi/v1";
 
-import { paneRow, panesView, start, type PaneState, type PanesState } from "./server.ts";
+import {
+  ENDED_KEPT,
+  ENDED_KEPT_MS,
+  paneRow,
+  panesPage,
+  panesView,
+  start,
+  tidy,
+  type PaneState,
+  type PanesState,
+} from "./server.ts";
 import type { BlockStatus } from "./status.ts";
 
 // A fake `rex` on PATH: `block close <block>` appends the block to `closed`, answers "not found"
@@ -67,7 +77,7 @@ function chatAt(doc: Doc): ViewAt {
 }
 
 function run(
-  name: "close" | "remove",
+  name: "close" | "remove" | "clear-ended",
   paneId: string,
   state: PanesState,
   at: ViewAt,
@@ -160,5 +170,133 @@ describe("a pane row's swipe action", () => {
     };
     await start.execute({ command: ["claude"] }, api as never, BACKGROUND_CONTEXT);
     expect(doc.panes.map((kept) => kept.id)).toEqual(["pane-1", "pane-2", "pane-4"]);
+  });
+
+  test("Clear Ended takes every ended pane the page showed off the list, and keeps open ones", async () => {
+    const doc: Doc = { panes: [pane("pane-1"), pane("pane-2"), pane("pane-3"), pane("pane-4")] };
+    const state = {
+      panes: [
+        { pane: { ...pane("pane-1"), endedAt: 1 } },
+        { pane: pane("pane-2"), status: OPEN },
+        { pane: pane("pane-3") },
+        { pane: pane("pane-4"), status: ENDED },
+      ],
+    };
+    await run("clear-ended", "", state, chatAt(doc));
+    expect(doc.panes.map((kept) => kept.id)).toEqual(["pane-2", "pane-3"]);
+    expect(doc.lastPane).toBe(4);
+  });
+});
+
+const HOUR = ENDED_KEPT_MS;
+const NOW = 10 * HOUR;
+
+describe("tidy", () => {
+  test("stamps panes seen ended, and keeps them until an hour after they ended", () => {
+    const doc: Doc = { panes: [pane("pane-1"), pane("pane-2")] };
+    expect(tidy(doc, new Set(["pane-1"]), NOW)).toBe(true);
+    expect(doc.panes[0]?.endedAt).toBe(NOW);
+    // Seen ended again later: its first sighting stands.
+    expect(tidy(doc, new Set(["pane-1"]), NOW + HOUR - 1)).toBe(false);
+    expect(doc.panes.map((kept) => kept.id)).toEqual(["pane-1", "pane-2"]);
+    expect(tidy(doc, new Set(), NOW + HOUR)).toBe(true);
+    expect(doc.panes.map((kept) => kept.id)).toEqual(["pane-2"]);
+  });
+
+  test("keeps only the most recently ended few, and never hands out a dropped pane's id", () => {
+    // The newest pane ended first: dropping it must not lower the counter.
+    const panes = Array.from({ length: ENDED_KEPT + 2 }, (_, at) => ({
+      ...pane(`pane-${at + 1}`),
+      endedAt: NOW - at * 1000,
+    }));
+    const doc: Doc = { panes: [...panes, pane("pane-8")] };
+    expect(tidy(doc, new Set(), NOW)).toBe(true);
+    expect(doc.panes.map((kept) => kept.id)).toEqual([
+      "pane-1",
+      "pane-2",
+      "pane-3",
+      "pane-4",
+      "pane-5",
+      "pane-8",
+    ]);
+    // Every pane goes, the newest last: the counter still stands at it.
+    for (const kept of doc.panes) kept.endedAt = NOW - 2 * HOUR;
+    tidy(doc, new Set(), NOW);
+    expect(doc.panes).toEqual([]);
+    expect(doc.lastPane).toBe(8);
+  });
+});
+
+describe("the drawer", () => {
+  const working: BlockStatus = { open: true, running: true, records: { "": { state: "working" } } };
+  const page = panesPage({
+    panes: [
+      { pane: { ...pane("pane-1"), name: "agy-neon", endedAt: NOW - 5000 } },
+      { pane: pane("pane-2"), status: working },
+      { pane: { ...pane("pane-3"), endedAt: NOW - 1000 }, status: ENDED },
+      { pane: pane("pane-4"), status: ENDED },
+      { pane: pane("pane-5"), status: OPEN },
+    ],
+  });
+
+  test("lists open panes newest first, then a folded Ended section, most recently ended first", () => {
+    const ids = (rows: { id: string }[]): string[] => rows.map((row) => row.id);
+    expect(page.sections.map(({ id, header, collapsed }) => ({ id, header, collapsed }))).toEqual([
+      { id: "panes", header: undefined, collapsed: undefined },
+      { id: "ended", header: "Ended", collapsed: true },
+    ]);
+    expect(ids(page.sections[0]!.rows)).toEqual(["pane-5", "pane-2"]);
+    // pane-4 ended just now and is not stamped yet.
+    expect(ids(page.sections[1]!.rows)).toEqual(["pane-4", "pane-3", "pane-1", "clear-ended"]);
+    expect(page.sections[1]!.rows.at(-1)).toEqual({
+      kind: "button",
+      id: "clear-ended",
+      action: "clear-ended",
+    });
+  });
+
+  test("counts only open panes in its summary, and shows a saved ended pane as Ended", () => {
+    expect(page.summary?.subtitle).toBe("2 panes");
+    expect(page.summary?.status).toEqual({ text: "1 working · 1 open", tone: "accent" });
+    const neon = page.sections[1]!.rows.find((row) => row.id === "pane-1") as Record<
+      string,
+      unknown
+    >;
+    expect(neon.status).toEqual({ text: "Ended", tone: "secondary" });
+    expect(neon.link).toBeUndefined();
+    expect(neon.actions).toEqual([{ id: "remove", values: { pane: "pane-1" } }]);
+    // Ended panes alone, whatever Rex says of them, count none.
+    const gone = panesPage({ panes: [{ pane: { ...pane("pane-1"), endedAt: 1 } }] });
+    expect(gone.summary?.status).toEqual({ text: "Ended", tone: "secondary" });
+    expect(gone.summary?.subtitle).toBe("No open panes");
+  });
+
+  test("subtitles a wrapped command with its program and directory, the command in its detail", () => {
+    const command = ["bash", "-lc", 'cd ~/workspace/oppi && agy --model m -i "$(cat /tmp/b)"'];
+    const row = paneRow({
+      pane: { ...pane("pane-1"), name: "agy-neon", command, cwd: "/tmp" },
+      status: OPEN,
+    }) as Record<string, unknown>;
+    expect(row.subtitle).toBe("agy · ~/workspace/oppi");
+    expect(row.detail).toEqual([
+      {
+        kind: "text",
+        id: "pane-1.command",
+        text: `bash -lc 'cd ~/workspace/oppi && agy --model m -i "$(cat /tmp/b)"'`,
+        mono: true,
+        selectable: true,
+        style: "footnote",
+      },
+      {
+        kind: "value",
+        id: "pane-1.cwd",
+        label: "Directory",
+        value: "~/workspace/oppi",
+        mono: true,
+      },
+    ]);
+    // A title that already names the program leaves it out.
+    const plain = paneRow({ pane: { ...pane("claude"), cwd: "/srv/app" }, status: OPEN });
+    expect((plain as Record<string, unknown>).subtitle).toBe("/srv/app");
   });
 });

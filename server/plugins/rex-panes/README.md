@@ -4,7 +4,7 @@ A built-in Oppi plugin, off by default because it needs Rex. It lets a durable c
 
 - three tools: `rex_start` runs a command in a new Rex pane (`rex run --label <name> --focus=false`) and records it for the chat, `rex_send` types text into a recorded pane and presses Return (with `wait: true` it also waits for the turn that text starts, see [Waiting for a turn](#waiting-for-a-turn)), and `rex_read` returns the last lines of a recorded pane's screen;
 - the chat's panes kept in a pi-durable document (`defineDoc`), so they are listed after a server restart;
-- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. A row leads with the mark of the harness in the pane (see [Row icons](#row-icons)), shows the pane's status and, once its program exits, the exit code (**Ended · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)). Swiping a row (on a Mac, right-clicking it) offers **Close** while the pane is open, which asks first and then closes the pane in Rex (`rex block close`), ending its program, and **Remove** once it ended, which takes the row off the chat's list.
+- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. Open panes come first, newest first; ended ones wait in a folded **Ended** section (see [Ended panes](#ended-panes)). A row leads with the mark of the harness in the pane (see [Row icons](#row-icons)), says what runs and where (see [Row subtitles](#row-subtitles)), shows the pane's status and, once its program exits, the exit code (**Ended · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)). Swiping a row (on a Mac, right-clicking it) offers **Close** while the pane is open, which asks first and then closes the pane in Rex (`rex block close`), ending its program, and **Remove** once it ended, which takes the row off the chat's list.
 
 The tools pass every argument to `rex` as a list, so no shell reads the agent's text. The first pane of a chat opens a new Rex session named after the chat; later panes are tabs in it that do not take the Mac's focus.
 
@@ -26,11 +26,29 @@ After each connection it asks Rex once what every pane is doing, so a pane's sta
 
 Program status is what the program running in a pane reports through the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status). Any program can claim any status, so the plugin only shows it: it never approves, sends, or types anything because of a status. Unknown event types, states and kinds are ignored. Exit codes are kept in memory only.
 
+## Ended panes
+
+A pane has ended once Rex closes it or its program exits. The first time the drawer or the pill loads after that, the plugin saves the time in the chat's document, so an ended pane stays ended after a server restart, even while Rex cannot be asked (its row then reads **Ended** without a code).
+
+- Ended panes are listed in the **Ended** section, folded until you open it, the most recently ended first. The pill counts open panes only.
+- An ended pane leaves the chat's list an hour after it ended, and the chat keeps the 5 most recently ended at most. There is no timer: a pane past its hour goes the next time the drawer or pill loads.
+- **Clear Ended**, at the end of the section, takes every ended pane off the list at once; **Remove** on a row takes one.
+
+A pane taken off the list, by hand or by age, is gone for `rex_send` and `rex_read` too. Its id is never handed out again: the next pane gets the next number.
+
+## Row subtitles
+
+A row's subtitle is the program and the directory it runs in, such as **agy · ~/workspace/oppi**, not the command the agent wrote. `command.ts` reads the words `rex_start` was given, without running them, and looks through the wrappers agents put around a program: `bash -lc '…'`, `sh -c`, `zsh -lic` and other shells' `-c` scripts, `cd <dir> &&` and `;` before the program, `env`, `exec` and `NAME=value` in front of it. The program is the harness's name when [Row icons](#row-icons) finds one, else the program's own; the title leaves it out when it already names it. The directory is the last `cd` before the program, else the directory the pane started in, with your home as `~` and a long one cut to its last parts (`~/…/Features/Rex/UI`). A script that starts with the shell's own syntax (`while …`) shows the shell.
+
+The row's detail, under its disclosure, has the whole command, quoted as a shell would need it, and the whole directory. The same unwrapped program names a pane that `rex_start` gives no name.
+
+## Limits
+
 A chat keeps at most 16 panes open at once, a soft cap: `rex_start` refuses another and says why, but calls made in parallel at 15 panes can each pass the check. Rex.app's server allows 64 sessions, 64 windows and 1024 blocks for the whole Mac, shared with every chat and your own panes.
 
 ## Row icons
 
-`harness.ts` names the coding-agent harness a pane runs from what Rex reports, never from the screen or a title: the foreground process and the processes above it (an interpreter's script path first, then the invoked and resolved paths, then the name), then the command `rex_start` ran. The program's OSC 7501 `app` counts only until Rex reports a process, because Rex keeps a program's status record after the program exits. An ended pane keeps the last processes Rex reported.
+`harness.ts` names the coding-agent harness a pane runs from what Rex reports, never from the screen or a title: the foreground process and the processes above it (an interpreter's script path first, then the invoked and resolved paths, then the name), then the program inside the command `rex_start` ran (see [Row subtitles](#row-subtitles)), so an ended `bash -lc 'cd … && agy'` pane keeps Antigravity's mark. The program's OSC 7501 `app` counts only until Rex reports a process, because Rex keeps a program's status record after the program exits. An ended pane keeps the last processes Rex reported.
 
 The row then leads with, in order:
 

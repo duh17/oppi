@@ -6,7 +6,8 @@
  * the turn that starts ends (`turn.ts`); `rex_read` reads its screen. The chat shows a pill by
  * the composer while a pane is open ("Rex Panes · 1 needs you · 2 working"); tapping it opens a
  * drawer with one row per pane: what it is doing, its exit code once it ended, and a link that
- * opens it in the app's terminal through `oppi://terminal/rex?session=…&block=…`.
+ * opens it in the app's terminal through `oppi://terminal/rex?session=…&block=…`. Ended panes
+ * wait in a folded Ended section and leave the chat's list an hour after they end.
  *
  * The panes are a document of the chat's conversation, so the drawer is there after a server
  * restart. What each pane is doing comes from Rex's events (`status.ts`), not from asking on a
@@ -31,11 +32,14 @@ import {
   type Context,
   type ScreenStatus,
   type ViewItemRow,
+  type ViewPage,
   type ViewRow,
+  type ViewSection,
   type ViewSessionTarget,
 } from "oppi/v1";
 import { arr, bool, num, obj, opt, str } from "oppi/v1/schema";
 
+import { shellText, shortDir, shortWord, tilde, unwrap } from "./command.js";
 import { harnessOf } from "./harness.js";
 import { MARKS, paneIcon } from "./marks.js";
 import { failure, gone, label, parsed, rex } from "./rex.js";
@@ -51,6 +55,10 @@ type Pane = {
   name: string;
   /** What runs in it, as a list of words. Empty: the login shell. */
   command: string[];
+  /** The directory it started in; a pane saved before it was kept has none. */
+  cwd?: string;
+  /** When the drawer first saw it ended (epoch ms): it leaves the list `ENDED_KEPT_MS` after. */
+  endedAt?: number;
   /** Rex's ids, as `rex new --json` and `rex run --json` print them. */
   session: string;
   block: string;
@@ -61,7 +69,9 @@ type Pane = {
  * a tab per pane. A fork is a new chat and starts with none. `lastPane` is the number of the last
  * pane started, so a pane removed from the drawer never lends its id to the next.
  */
-const PanesDoc = defineDoc<{ rexSession?: string; lastPane?: number; panes: Pane[] }>({
+type PanesDocument = { rexSession?: string; lastPane?: number; panes: Pane[] };
+
+const PanesDoc = defineDoc<PanesDocument>({
   kind: "oppi.rex-panes",
   version: 1,
   scope: "conversation",
@@ -72,8 +82,12 @@ const PanesDoc = defineDoc<{ rexSession?: string; lastPane?: number; panes: Pane
 });
 
 /** The number of the last pane `doc` handed out; a document saved before `lastPane` has only its list. */
-function lastPaneOf(doc: { lastPane?: number; panes: Pane[] }): number {
-  return Math.max(doc.lastPane ?? 0, ...doc.panes.map((p) => Number(p.id.slice("pane-".length))));
+function lastPaneOf(doc: PanesDocument): number {
+  return Math.max(doc.lastPane ?? 0, ...doc.panes.map(paneNumber));
+}
+
+function paneNumber(pane: Pane): number {
+  return Number(pane.id.slice("pane-".length));
 }
 
 /**
@@ -203,7 +217,8 @@ export const start = defineTool({
   async execute(args, api, context) {
     if (!api.env) throw new Error("No execution environment is available.");
     const command = args.command ?? [];
-    const name = label(args.name ?? (command[0] ? basename(command[0]) : ""), "Shell");
+    const program = unwrap(command).argv[0];
+    const name = label(args.name ?? (program ? basename(program) : ""), "Shell");
     const run = command.length > 0 ? command : [process.env.SHELL || "/bin/zsh"];
     const cwd = api.env.cwd;
 
@@ -245,7 +260,7 @@ export const start = defineTool({
       doc.rexSession = where.session;
       const next = lastPaneOf(doc) + 1;
       doc.lastPane = next;
-      const added: Pane = { id: `pane-${next}`, name, command, ...where };
+      const added: Pane = { id: `pane-${next}`, name, command, cwd, ...where };
       doc.panes.push(added);
       return added;
     }, context);
@@ -418,6 +433,49 @@ function finished(status: BlockStatus): boolean {
   return status.open === false || (status.running === false && status.exitCode !== undefined);
 }
 
+/** A pane the drawer lists under Ended: saved as ended, or Rex says it ran its course. */
+export function ended({ pane, status }: PaneState): boolean {
+  return pane.endedAt !== undefined || (status !== undefined && finished(status));
+}
+
+/** How long an ended pane stays on the chat's list, and how many ended panes it keeps at most. */
+export const ENDED_KEPT_MS = 60 * 60 * 1000;
+export const ENDED_KEPT = 5;
+
+/** Most recently ended first; one not stamped yet ended now. */
+function newestEnded(a: Pane, b: Pane): number {
+  const end = (pane: Pane): number => pane.endedAt ?? Number.MAX_SAFE_INTEGER;
+  return end(b) - end(a) || paneNumber(b) - paneNumber(a);
+}
+
+/**
+ * Stamps the panes `endedNow` names as ended at `now`, then drops the ended panes older than
+ * `ENDED_KEPT_MS` and all but the newest `ENDED_KEPT`. Ids stay spent: `lastPane` is saved before
+ * a pane goes. Returns whether `doc` changed.
+ */
+export function tidy(doc: PanesDocument, endedNow: ReadonlySet<string>, now: number): boolean {
+  let changed = false;
+  for (const pane of doc.panes) {
+    if (pane.endedAt === undefined && endedNow.has(pane.id)) {
+      pane.endedAt = now;
+      changed = true;
+    }
+  }
+  const old = doc.panes
+    .filter((pane) => pane.endedAt !== undefined)
+    .sort(newestEnded)
+    .filter((pane, rank) => rank >= ENDED_KEPT || now - (pane.endedAt ?? now) >= ENDED_KEPT_MS);
+  if (old.length === 0) return changed;
+  drop(doc, new Set(old.map((pane) => pane.id)));
+  return true;
+}
+
+/** Takes `ids` off the list; the next pane still gets a new number. */
+function drop(doc: PanesDocument, ids: ReadonlySet<string>): void {
+  doc.lastPane = lastPaneOf(doc);
+  doc.panes = doc.panes.filter((pane) => !ids.has(pane.id));
+}
+
 /**
  * A row's status: the program's own word while it runs, its outcome and exit code after. A pane
  * Rex closed reads Ended: its program's last report (a "done" before `rex kill`) is no longer true.
@@ -462,9 +520,11 @@ export function panesSummary(panes: PaneState[]): ScreenStatus {
   let working = 0;
   let open = 0;
   let unknown = 0;
-  for (const { status } of panes) {
+  for (const shown of panes) {
+    if (ended(shown)) continue;
+    const { status } = shown;
     if (!status || status.open === undefined) unknown += 1;
-    else if (!finished(status)) {
+    else {
       const state = headline(status)?.state;
       if (state === "blocked") needs += 1;
       else if (state === "working") working += 1;
@@ -485,7 +545,9 @@ export function panesSummary(panes: PaneState[]): ScreenStatus {
 /**
  * The pill (`summary`) shows while at least one of the chat's panes is still open, as the
  * Subagents pill goes once no child is live; ended panes alone, or a Rex that cannot be asked,
- * keep no pill. The drawer lists every pane, ended ones too, while the chat has any.
+ * keep no pill. The drawer lists every pane while the chat has any, ended ones in their own
+ * section. Each load saves when a pane was first seen ended and drops the ended panes `tidy`
+ * no longer keeps: there is no timer, so an expired pane goes on the next drawing.
  */
 async function load(
   target: ViewSessionTarget,
@@ -493,20 +555,35 @@ async function load(
   context: Context,
 ): Promise<PanesState | undefined> {
   const { conversation, sessionId } = target;
-  const saved = await conversation.snapshot(PanesDoc, conversation.conversationId, context);
+  let saved = await conversation.snapshot(PanesDoc, conversation.conversationId, context);
+  const rex = monitor();
+  const endedNow = new Set<string>();
+  // An ended pane is still followed until Rex closes it: a program that exited closes its pane
+  // after. Following a block known closed does nothing.
+  for (const pane of saved?.panes.slice(-SHOWN) ?? []) {
+    rex.follow(pane.session, pane.block);
+    if (pane.endedAt !== undefined) continue;
+    const status = rex.status(pane.block);
+    if (status && finished(status)) endedNow.add(pane.id);
+  }
+  const now = Date.now();
+  // Asked of a copy first: most loads change nothing and commit nothing.
+  const copy = saved && { ...saved, panes: saved.panes.map((pane) => ({ ...pane })) };
+  if (copy && tidy(copy, endedNow, now)) {
+    await conversation.commit(async (tx) => {
+      tidy(await tx.doc(PanesDoc, conversation.conversationId), endedNow, now);
+    }, context);
+    saved = await conversation.snapshot(PanesDoc, conversation.conversationId, context);
+  }
   const panes = saved?.panes.slice(-SHOWN) ?? [];
   if (panes.length > 0) listed.set(sessionId, new Set(panes.map((pane) => pane.block)));
   else listed.delete(sessionId);
-  const rex = monitor();
-  for (const pane of panes) rex.follow(pane.session, pane.block);
   const states = panes.map((pane): PaneState => {
     const status = rex.status(pane.block);
     const session = rex.sessionOf(pane.block);
     return { pane, ...(status ? { status } : {}), ...(session ? { session } : {}) };
   });
-  if (summary && !states.some(({ status }) => status && status.open && !finished(status))) {
-    return undefined;
-  }
+  if (summary && !states.some((state) => state.status?.open && !ended(state))) return undefined;
   return states.length > 0 ? { panes: states } : undefined;
 }
 
@@ -514,37 +591,123 @@ async function load(
 const CLOSE = "close";
 /** Takes an ended pane off the chat's list. Values: `pane`. */
 const REMOVE = "remove";
+/** Takes every ended pane the page showed off the chat's list. */
+const CLEAR_ENDED = "clear-ended";
 
 /**
  * A row's swipe action: Close while Rex has the pane open, Remove once it ended; none while Rex
- * cannot be asked.
+ * cannot be asked about a pane not known to have ended.
  */
-function paneActions({ pane, status }: PaneState): Pick<ViewItemRow, "actions"> {
-  if (status?.open === undefined) return {};
-  return { actions: [{ id: finished(status) ? REMOVE : CLOSE, values: { pane: pane.id } }] };
+function paneActions(state: PaneState): Pick<ViewItemRow, "actions"> {
+  const values = { pane: state.pane.id };
+  if (ended(state)) return { actions: [{ id: REMOVE, values }] };
+  return state.status?.open === undefined ? {} : { actions: [{ id: CLOSE, values }] };
 }
 
-export function paneRow({ pane, status, session }: PaneState): ViewRow {
-  const shown = pane.command.join(" ");
-  const subtitle = shown && shown !== pane.name ? shown : undefined;
+/**
+ * What runs in a pane and where, as its subtitle shows it ("agy · ~/workspace/oppi"), and its
+ * whole command and directory for the row's detail. The program is the harness's name or the
+ * program inside the command's wrappers; one the title already names is left out.
+ */
+function described(state: PaneState): { subtitle?: string; detail: ViewRow[]; harness?: string } {
+  const { pane, status } = state;
+  const run = unwrap(pane.command, pane.cwd);
+  const harness = harnessOf({
+    ...(status?.processes ? { processes: status.processes } : {}),
+    ...(status?.app ? { app: status.app } : {}),
+    command: run.argv,
+  });
+  const word = run.argv[0];
+  const program = harness && harness !== "shell" ? harness : word ? basename(word) : undefined;
+  const dir = run.cwd === undefined ? undefined : tilde(run.cwd);
+  const parts = [
+    ...(program && program.toLowerCase() !== pane.name.toLowerCase() ? [shortWord(program)] : []),
+    ...(dir ? [shortDir(dir)] : []),
+  ];
+  const detail: ViewRow[] = [
+    ...(pane.command.length > 0
+      ? [
+          {
+            kind: "text" as const,
+            id: `${pane.id}.command`,
+            text: shellText(pane.command),
+            mono: true,
+            selectable: true,
+            style: "footnote" as const,
+          },
+        ]
+      : []),
+    ...(dir
+      ? [
+          {
+            kind: "value" as const,
+            id: `${pane.id}.cwd`,
+            label: "Directory",
+            value: dir,
+            mono: true,
+          },
+        ]
+      : []),
+  ];
+  return {
+    ...(parts.length > 0 ? { subtitle: parts.join(" · ") } : {}),
+    detail,
+    ...(harness ? { harness } : {}),
+  };
+}
+
+export function paneRow(state: PaneState): ViewRow {
+  const { pane, status, session } = state;
+  const done = ended(state);
+  const { subtitle, detail, harness } = described(state);
   const progress = status && headline(status)?.progress;
+  // Rex has the pane open: an ended pane saved before the server restarted is not.
+  const openable = status?.open === true || (!done && status?.open === undefined);
   return {
     kind: "item",
     id: pane.id,
     title: pane.name,
-    ...paneIcon(
-      harnessOf({
-        ...(status?.processes ? { processes: status.processes } : {}),
-        ...(status?.app ? { app: status.app } : {}),
-        command: pane.command,
-      }),
-    ),
+    ...paneIcon(harness),
     ...(subtitle ? { subtitle } : {}),
-    status: paneStatus(status),
-    ...(progress !== undefined && status && !finished(status) ? { progress: progress / 100 } : {}),
+    status:
+      done && status?.open === undefined
+        ? { text: "Ended", tone: "secondary" }
+        : paneStatus(status),
+    ...(progress !== undefined && !done ? { progress: progress / 100 } : {}),
     // A pane Rex no longer has has nothing to open; a moved one opens in the session it is in now.
-    ...(status?.open === false ? {} : { link: terminalLink(session ?? pane.session, pane.block) }),
-    ...paneActions({ pane, status }),
+    ...(openable ? { link: terminalLink(session ?? pane.session, pane.block) } : {}),
+    ...paneActions(state),
+    ...(detail.length > 0 ? { detail } : {}),
+  };
+}
+
+/**
+ * The drawer: open panes newest first, then a folded Ended section, most recently ended first,
+ * with Clear Ended. The summary counts open panes only.
+ */
+export function panesPage({ panes }: PanesState): ViewPage {
+  const live = panes.filter((state) => !ended(state)).reverse();
+  const done = panes.filter(ended).sort((a, b) => newestEnded(a.pane, b.pane));
+  const sections: ViewSection[] = [];
+  if (live.length > 0) sections.push({ id: "panes", rows: live.map(paneRow) });
+  if (done.length > 0) {
+    sections.push({
+      id: "ended",
+      header: "Ended",
+      collapsed: true,
+      rows: [...done.map(paneRow), { kind: "button", id: CLEAR_ENDED, action: CLEAR_ENDED }],
+    });
+  }
+  return {
+    title: "Rex Panes",
+    summary: {
+      title: "Rex Panes",
+      symbol: "terminal",
+      subtitle:
+        live.length === 0 ? "No open panes" : live.length === 1 ? "1 pane" : `${live.length} panes`,
+      status: panesSummary(panes),
+    },
+    sections,
   };
 }
 
@@ -562,16 +725,7 @@ export const panesView = defineView<PanesState>({
   placement: chat({ size: "regular" }),
   load: ({ target, summary }, _previous, context) =>
     target.scope === "session" ? load(target, summary === true, context) : undefined,
-  page: ({ panes }) => ({
-    title: "Rex Panes",
-    summary: {
-      title: "Rex Panes",
-      symbol: "terminal",
-      subtitle: panes.length === 1 ? "1 pane" : `${panes.length} panes`,
-      status: panesSummary(panes),
-    },
-    sections: [{ id: "panes", rows: [...panes].reverse().map(paneRow) }],
-  }),
+  page: panesPage,
   actions: {
     [CLOSE]: {
       title: "Close",
@@ -595,15 +749,24 @@ export const panesView = defineView<PanesState>({
       symbol: "trash",
       role: "destructive",
       run: async ({ values }, { at, state }, context) => {
-        const { pane, status } = shownPane(state, values);
-        if (!status || !finished(status))
-          throw new ViewError("That pane is still open: close it first.");
+        const shown = shownPane(state, values);
+        if (!ended(shown)) throw new ViewError("That pane is still open: close it first.");
         if (at.target.scope !== "session") return;
         const { conversation } = at.target;
         await conversation.commit(async (tx) => {
-          const doc = await tx.doc(PanesDoc, conversation.conversationId);
-          doc.lastPane = lastPaneOf(doc);
-          doc.panes = doc.panes.filter((kept) => kept.id !== pane.id);
+          drop(await tx.doc(PanesDoc, conversation.conversationId), new Set([shown.pane.id]));
+        }, context);
+      },
+    },
+    [CLEAR_ENDED]: {
+      title: "Clear Ended",
+      pending: "Clearing\u2026",
+      run: async (_input, { at, state }, context) => {
+        const ids = new Set(state.panes.filter(ended).map(({ pane }) => pane.id));
+        if (ids.size === 0 || at.target.scope !== "session") return;
+        const { conversation } = at.target;
+        await conversation.commit(async (tx) => {
+          drop(await tx.doc(PanesDoc, conversation.conversationId), ids);
         }, context);
       },
     },
