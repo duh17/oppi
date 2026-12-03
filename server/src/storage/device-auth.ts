@@ -372,9 +372,11 @@ export class DeviceAuthStore {
     if (!state || state.deviceId !== input.deviceId) return { ok: false, code: "unknown_nonce" };
     if (state.used) return { ok: false, code: "nonce_reused" };
     if (Date.now() - CLOCK_SKEW_MS > state.expiresAt) return { ok: false, code: "nonce_expired" };
-    if (typeof input.signature !== "string") return { ok: false, code: "bad_signature" };
-    const signature = Buffer.from(input.signature, "base64url");
+    // A failed signature uses up the nonce, so each challenge allows one verification attempt.
+    const signature =
+      typeof input.signature === "string" ? Buffer.from(input.signature, "base64url") : null;
     if (
+      !signature ||
       signature.length !== 64 ||
       !verifyDeviceSignature(
         device.publicKey,
@@ -382,6 +384,7 @@ export class DeviceAuthStore {
         signature,
       )
     ) {
+      this.challenges.set(input.nonce, { ...state, used: true });
       return { ok: false, code: "bad_signature" };
     }
     const now = Date.now();

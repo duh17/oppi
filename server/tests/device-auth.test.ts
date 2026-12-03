@@ -157,19 +157,62 @@ describe("device-auth refresh", () => {
     expect(replay).toEqual({ ok: false, code: "nonce_reused" });
   });
 
-  it("rejects a bad signature", () => {
+  it.each([
+    ["a signature from another key", (nonce: string) => signChallenge(makeDeviceKey(), nonce)],
+    ["a wrong-length signature", () => Buffer.alloc(32).toString("base64url")],
+    ["a non-string signature", () => 42],
+  ])("uses up the nonce after %s so a valid signature cannot follow", (_label, badSignature) => {
     const key = makeDeviceKey();
     const enrolled = enroll(key);
     const challenge = storage.issueChallenge(enrolled.deviceId);
     if (!challenge) throw new Error("no challenge");
+    const tokensBefore = storage.getConfig().authAccessTokens?.length;
 
-    const otherKey = makeDeviceKey();
-    const result = storage.refresh({
+    const failed = storage.refresh({
       deviceId: enrolled.deviceId,
       nonce: challenge.nonce,
-      signature: signChallenge(otherKey, challenge.nonce),
+      signature: badSignature(challenge.nonce),
     });
-    expect(result).toEqual({ ok: false, code: "bad_signature" });
+    expect(failed).toEqual({ ok: false, code: "bad_signature" });
+
+    const retry = storage.refresh({
+      deviceId: enrolled.deviceId,
+      nonce: challenge.nonce,
+      signature: signChallenge(key, challenge.nonce),
+    });
+    expect(retry).toEqual({ ok: false, code: "nonce_reused" });
+    expect(storage.getConfig().authAccessTokens?.length).toBe(tokensBefore);
+
+    const fresh = storage.issueChallenge(enrolled.deviceId);
+    if (!fresh) throw new Error("no challenge");
+    const recovered = storage.refresh({
+      deviceId: enrolled.deviceId,
+      nonce: fresh.nonce,
+      signature: signChallenge(key, fresh.nonce),
+    });
+    expect(recovered.ok).toBe(true);
+  });
+
+  it("keeps a nonce usable when another device presents it", () => {
+    const key = makeDeviceKey();
+    const enrolled = enroll(key);
+    const other = enroll();
+    const challenge = storage.issueChallenge(enrolled.deviceId);
+    if (!challenge) throw new Error("no challenge");
+
+    const foreign = storage.refresh({
+      deviceId: other.deviceId,
+      nonce: challenge.nonce,
+      signature: "not-a-signature",
+    });
+    expect(foreign).toEqual({ ok: false, code: "unknown_nonce" });
+
+    const owner = storage.refresh({
+      deviceId: enrolled.deviceId,
+      nonce: challenge.nonce,
+      signature: signChallenge(key, challenge.nonce),
+    });
+    expect(owner.ok).toBe(true);
   });
 
   it("rejects an unknown or expired nonce (server restart clears nonces)", () => {
