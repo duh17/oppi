@@ -43,6 +43,8 @@ A sandbox workspace offers no Terminal.
 The **bottom bar** holds the buttons you chose. **Settings → Terminal → Bottom Bar** (also **Edit** in the bar's **…** menu) turns each on or off and sets their order; what does not fit moves into **…**.
 
 - **Type in Terminal** opens the terminal keyboard: Esc, Ctrl, Alt, Tab, arrows, Paste, and the program's keys. **Tap in Terminal** decides whether a tap on the terminal also raises it.
+  - Tap **Ctrl** or **Alt** for the next key only; double-tap to lock it on until you tap it again.
+  - Swipe up on **Esc**, **Ctrl**, or **Tab** for Esc Esc, Ctrl-C, or Shift-Tab. Touch and hold **Esc**, **Ctrl**, **Alt**, or **Tab** for a row of more keys, then slide up onto one and lift to send it: Ctrl offers Ctrl-C, Ctrl-D, and the program's own Ctrl keys, Alt its Alt keys. Lifting on the key is a plain tap; dragging down sends nothing. VoiceOver offers each key, and Lock, as actions.
 - **Dictate** types what you say at the cursor, without Return. Words are typed once the recognizer stops changing them and are never deleted afterwards.
 - **Attach** offers **Photo Library**, **Camera**, **Choose File**, and **Canvas**. The file is saved on the host in an owner-only `oppi-ssh-<uid>` folder under `$TMPDIR` (or `/tmp`), and its path is typed without Return. Each file is limited to 32 MB. Oppi never deletes these files.
 - **Program Shortcuts** adds buttons for the program in front. A coding agent that reports its status (pi, Claude Code, Codex) gets its own keys, such as Thinking and Model, read from its keybinding file. A shell gets History and Clear.

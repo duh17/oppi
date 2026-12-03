@@ -37,7 +37,9 @@ final class SSHTerminalKeyStripView: UIView {
         var sendKey: (GhosttyKey) -> Void = { _ in }
         var sendArrow: (GhosttyKey) -> Bool = { _ in false }
         var toggleModifier: (GhosttyMods) -> Void = { _ in }
-        var modifierArmed: (GhosttyMods) -> Bool = { _ in false }
+        var lockModifier: (GhosttyMods) -> Void = { _ in }
+        /// The Ctrl/Alt latch the keys draw: which are on, which locked.
+        var latch: () -> SSHTerminalModifierLatch = { .init() }
         var pasteTarget: UIPasteConfigurationSupporting?
         var hideKeyboard: () -> Void = {}
         var fillPassword: () -> Void = {}
@@ -82,6 +84,11 @@ final class SSHTerminalKeyStripView: UIView {
     private(set) var barContent = BarContent()
     private var modifierButtons: [(button: UIButton, modifier: GhosttyMods, label: String)] = []
     private var arrowButtons: [SSHTerminalArrowButton] = []
+    /// The swipe-up and hold rows of Esc, Ctrl, Alt, and Tab.
+    private var arcs: [SSHTerminalKeyArcControl] = []
+    /// The last tap on Ctrl or Alt, so a second one soon after locks it.
+    private var lastModifierTap: (modifier: GhosttyMods, time: CFTimeInterval)?
+    static let doubleTapInterval: CFTimeInterval = 0.3
     private var pasteControl: UIPasteControl?
     /// Lock and "Secure Input" while the keyboard's secure entry is on.
     private var secureCue: UIView?
@@ -225,17 +232,35 @@ final class SSHTerminalKeyStripView: UIView {
 
     func showModifiers() {
         for entry in modifierButtons {
-            let armed = handlers.modifierArmed(entry.modifier)
+            let latch = handlers.latch()
+            let armed = latch.isArmed(entry.modifier)
+            let locked = armed && latch.isLocked(entry.modifier)
             entry.button.isSelected = armed
-            entry.button.accessibilityValue = armed ? "On" : "Off"
+            entry.button.accessibilityValue = locked ? "Locked" : armed ? "On" : "Off"
             if let key = entry.button as? SSHTerminalKeyButton {
-                key.apply(title: entry.label, colors: colors, selected: armed)
+                key.apply(title: entry.label, colors: colors, selected: armed, locked: locked)
             }
         }
     }
 
     func stopRepeating() {
         arrowButtons.forEach { $0.stopRepeating() }
+        arcs.forEach { $0.close() }
+    }
+
+    /// A tap on Ctrl or Alt: on for the next key, off, or locked when it
+    /// follows a tap that turned it on.
+    func tapModifier(_ modifier: GhosttyMods, at time: CFTimeInterval = CACurrentMediaTime()) {
+        if let last = lastModifierTap, last.modifier == modifier,
+           time - last.time < Self.doubleTapInterval,
+           handlers.latch().isArmed(modifier), !handlers.latch().isLocked(modifier) {
+            handlers.lockModifier(modifier)
+            lastModifierTap = nil
+        } else {
+            handlers.toggleModifier(modifier)
+            lastModifierTap = (modifier, time)
+        }
+        showModifiers()
     }
 
     // MARK: - Build
@@ -248,7 +273,8 @@ final class SSHTerminalKeyStripView: UIView {
         scroll.keyboardDismissMode = .none
         scroll.delaysContentTouches = false
         scroll.blocksScrolling = { [weak self] in
-            self?.arrowButtons.contains(where: \.isHolding) ?? false
+            guard let self else { return false }
+            return self.arrowButtons.contains(where: \.isHolding) || self.arcs.contains(where: \.isOpen)
         }
         rows.axis = .vertical
         rows.alignment = .leading
@@ -356,6 +382,8 @@ final class SSHTerminalKeyStripView: UIView {
         trailing.arrangedSubviews.forEach { $0.removeFromSuperview() }
         modifierButtons = []
         arrowButtons = []
+        arcs.forEach { $0.close() }
+        arcs = []
         pasteControl = nil
         secureCue = nil
         fillKey = nil
@@ -372,16 +400,24 @@ final class SSHTerminalKeyStripView: UIView {
                     accessibilityLabel: "\(fixed.label) modifier",
                     hint: nil
                 ) { [weak self] in
-                    guard let self else { return }
-                    self.handlers.toggleModifier(modifier)
-                    self.showModifiers()
+                    self?.tapModifier(modifier)
                 }
                 modifierButtons.append((button, modifier, fixed.label))
+                addArc(to: button, key: fixed.id) { [weak self] in self?.tapModifier(modifier) }
+                // VoiceOver cannot double-tap fast enough to lock.
+                button.accessibilityCustomActions = (button.accessibilityCustomActions ?? []) + [
+                    UIAccessibilityCustomAction(name: "Lock \(fixed.label)") { [weak self] _ in
+                        guard let self else { return false }
+                        self.handlers.lockModifier(modifier)
+                        self.showModifiers()
+                        return true
+                    },
+                ]
             } else if let stroke = fixed.stroke {
                 if SSHTerminalArrowRepeat.isArrow(stroke.key) {
                     addArrow(label: fixed.label, key: stroke.key, id: "sshTerminal.\(fixed.id)")
                 } else {
-                    addKey(
+                    let button = addKey(
                         title: fixed.label,
                         id: "sshTerminal.\(fixed.id)",
                         accessibilityLabel: fixed.label,
@@ -389,6 +425,7 @@ final class SSHTerminalKeyStripView: UIView {
                     ) { [weak self] in
                         self?.handlers.sendKey(stroke.key)
                     }
+                    addArc(to: button, key: fixed.id) { [weak self] in self?.handlers.sendKey(stroke.key) }
                 }
             }
         }
@@ -422,6 +459,19 @@ final class SSHTerminalKeyStripView: UIView {
             self?.handlers.hideKeyboard()
         }
         scroll.contentOffset = .zero
+    }
+
+    /// Swipe up and hold on `button` for the keys behind fixed key `key`, if
+    /// any; `tap` is the key's own action, for a hold lifted on the key. Alt's
+    /// keys are the program's, so it opens them on a hold only.
+    private func addArc(to button: SSHTerminalKeyButton, key: String, tap: @escaping () -> Void) {
+        let items = SSHTerminalKeyArc.items(for: key, actions: programActions)
+        guard !items.isEmpty else { return }
+        arcs.append(SSHTerminalKeyArcControl(
+            key: button, items: items, swipes: key != "alt", colors: colors, tap: tap
+        ) { [weak self] strokes in
+            self?.handlers.sendStrokes(strokes)
+        })
     }
 
     /// "Fill Password", the key a password prompt offers. Created with the
@@ -577,7 +627,12 @@ final class SSHTerminalKeyScrollView: UIScrollView {
     override func touchesShouldCancel(in view: UIView) -> Bool { true }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        if gestureRecognizer === panGestureRecognizer, blocksScrolling() { return false }
+        if gestureRecognizer === panGestureRecognizer {
+            if blocksScrolling() { return false }
+            // An upward swipe on a key is the key's (`SSHTerminalKeyArcControl`).
+            let velocity = panGestureRecognizer.velocity(in: self)
+            if abs(velocity.y) > abs(velocity.x) { return false }
+        }
         return super.gestureRecognizerShouldBegin(gestureRecognizer)
     }
 }
@@ -609,14 +664,15 @@ final class SSHTerminalKeyButton: UIButton {
         systemImage: String? = nil,
         colors: ComposerThemeColors,
         selected: Bool = false,
+        locked: Bool = false,
         compactTitle: Bool = false
     ) {
         var config = UIButton.Configuration.plain()
         config.cornerStyle = .capsule
         config.baseForegroundColor = colors.fg
-        config.background.backgroundColor = selected
-            ? colors.fg.withAlphaComponent(0.18)
-            : .clear
+        config.background.backgroundColor = locked
+            ? colors.fg.withAlphaComponent(0.4)
+            : selected ? colors.fg.withAlphaComponent(0.18) : .clear
         let horizontal: CGFloat = compactTitle ? 6 : 10
         config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: horizontal, bottom: 6, trailing: horizontal)
         config.titleLineBreakMode = compactTitle ? .byClipping : .byTruncatingTail

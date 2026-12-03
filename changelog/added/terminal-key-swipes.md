@@ -1,0 +1,1 @@
+- **Client:** On the terminal keyboard, swipe up on Esc, Ctrl, or Tab for Esc Esc, Ctrl-C, or Shift-Tab, or touch and hold Esc, Ctrl, Alt, or Tab to pick from Ctrl-D and the program's own keys. Double-tap Ctrl or Alt to lock it on. See [Terminal](docs/terminal.md#type-and-touch).

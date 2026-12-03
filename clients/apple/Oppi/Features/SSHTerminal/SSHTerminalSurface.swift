@@ -1954,9 +1954,8 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
                     self.channel.modifierLatch.toggle(modifier)
                     self.showModifiers()
                 },
-                modifierArmed: { [weak self] modifier in
-                    self?.channel.modifierLatch.isArmed(modifier) ?? false
-                },
+                lockModifier: { [weak self] modifier in self?.channel.modifierLatch.lock(modifier) },
+                latch: { [weak self] in self?.channel.modifierLatch ?? .init() },
                 pasteTarget: self,
                 hideKeyboard: { [weak self] in
                     guard let self else { return }

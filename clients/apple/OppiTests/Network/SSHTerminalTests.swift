@@ -1043,6 +1043,20 @@ struct SSHTerminalTests {
         channel.close(reason: "done")
     }
 
+    @Test func keyArcItemsSendTheKeysTheyName() async throws {
+        let fixture = TerminalConnectionFixture()
+        let channel = try SSHTerminalChannel()
+        channel.opened(fixture)
+        var bytes = fixture.bytes.makeAsyncIterator()
+        for (key, expected) in [("control", "\u{3}"), ("escape", "\u{1b}\u{1b}"), ("tab", "\u{1b}[Z")] {
+            channel.keys(try #require(SSHTerminalKeyArc.items(for: key, actions: []).first).strokes)
+            #expect(await bytes.next() == Data(expected.utf8), "\(key)")
+        }
+        channel.keys(try #require(SSHTerminalKeyArc.items(for: "control", actions: []).dropFirst().first).strokes)
+        #expect(await bytes.next() == Data([4]))
+        channel.close(reason: "done")
+    }
+
     @Test func eofStopsInputThenExitStatusBecomesTheReason() async throws {
         let fixture = TerminalConnectionFixture()
         let channel = try SSHTerminalChannel()

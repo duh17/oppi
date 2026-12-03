@@ -1756,14 +1756,25 @@ final class SSHTerminalKeyRepeater {
 
 /// Shared by both terminal bars: modifiers affect one key, not a paste or
 /// the whole chord. Switching keyboards does not lose the pending modifier.
+/// A locked modifier (a double tap) stays on for every key until a tap turns it off.
 struct SSHTerminalModifierLatch {
     private(set) var modifiers: GhosttyMods = 0
+    private(set) var locked: GhosttyMods = 0
 
     func isArmed(_ modifier: GhosttyMods) -> Bool { modifiers & modifier != 0 }
-    mutating func toggle(_ modifier: GhosttyMods) { modifiers ^= modifier }
+    func isLocked(_ modifier: GhosttyMods) -> Bool { locked & modifier != 0 }
+    /// Turns `modifier` on for one key, or off (lock included).
+    mutating func toggle(_ modifier: GhosttyMods) {
+        modifiers ^= modifier
+        locked &= ~modifier
+    }
+    mutating func lock(_ modifier: GhosttyMods) {
+        modifiers |= modifier
+        locked |= modifier
+    }
 
     mutating func take() -> GhosttyMods {
-        defer { modifiers = 0 }
+        defer { modifiers = locked }
         return modifiers
     }
 }
