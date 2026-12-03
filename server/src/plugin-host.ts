@@ -1277,6 +1277,9 @@ function contributionOf(facet: Facet<chord.Principal>): {
       value: [],
       watch: () => Promise.reject(new Error("Not available while recording")),
     }),
+    principalKey: () => {
+      throw new Error("Not available while recording");
+    },
   };
   const self: FacetSelf = {
     contribute: (registry, value) => {

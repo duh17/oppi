@@ -1,0 +1,1 @@
+- **Compatibility:** pi-durable 1.8.0 migrates each durable session store to schema version 3 the first time it opens it. An `oppi-server` on Pi 1.7.0 (0.57.0 and earlier) cannot open a migrated store, so a downgrade leaves those durable sessions unreadable. Back up `$OPPI_DATA_DIR/durable/sessions/` before updating. Classic sessions are unaffected.

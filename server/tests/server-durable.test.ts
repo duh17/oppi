@@ -2744,7 +2744,7 @@ describe("server durable managed runtime", () => {
       try {
         const receipts = db
           .prepare(
-            "SELECT json_extract(request_id, '$') AS request_id, status FROM submissions WHERE json_extract(request_id, '$') LIKE 'background-job:%'",
+            "SELECT request_id, status FROM submissions WHERE request_id LIKE 'background-job:%'",
           )
           .all();
         expect(receipts).toEqual(
@@ -5777,7 +5777,7 @@ describe("server durable managed runtime", () => {
         return (
           db
             .prepare(
-              "SELECT coalesce(sum(length(r.content)), 0) AS bytes FROM document_revisions r JOIN documents d ON d.id = r.document_id WHERE json_extract(d.kind, '$') = 'oppi.request-content'",
+              "SELECT coalesce(sum(length(r.content)), 0) AS bytes FROM document_revisions r JOIN documents d ON d.id = r.document_id WHERE d.kind = 'oppi.request-content'",
             )
             .get() as { bytes: number }
         ).bytes;

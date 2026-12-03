@@ -1,4 +1,4 @@
-import { defineRegistry, defineState, local, method, str as param } from "@earendil-works/chord";
+import { defineDocument, defineRegistry, local, method, str as param } from "@earendil-works/chord";
 import type { FacetHost, Host } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
@@ -839,7 +839,7 @@ const ViewObject = local("oppi.view", {
 });
 
 /** A watched page's document: a projection of the view's `load` and `page`, never persisted. */
-const ViewDocument = defineState("oppi.view.page", {
+const ViewDocument = defineDocument("oppi.view.page", {
   schema: obj({}, { open: true }),
   version: 1,
   initial: () => ({ ...LOADING }) as unknown as Record<string, never>,
@@ -995,7 +995,7 @@ export function serveViewObjects(
   find: (id: string) => HostedView | undefined,
 ): void {
   host.serve(ViewObject, ({ view, scope, page }, self) => {
-    const doc = self.state(ViewDocument);
+    const doc = self.document(ViewDocument);
     const shown = new LivePage(view, page, scope, find, (value, context) =>
       doc.change((draft) => {
         for (const key of Object.keys(draft)) delete (draft as Record<string, unknown>)[key];

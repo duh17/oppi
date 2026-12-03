@@ -418,6 +418,14 @@ export class GondolinExecutionEnv implements ExecutionEnv {
       this.vm.fs.access(resolved, { signal: context.abortSignal }),
     );
   }
+  flushDir(path: string, context: Context): Promise<Result<void, FileError>> {
+    // VmFs has no fsync: completed writes are its persistence boundary.
+    return this.file(path, context, async (resolved) => {
+      if (!this.vm.fs.stat) throw new FileError("not_supported", "VM filesystem has no stat");
+      const stat = await this.vm.fs.stat(resolved, { signal: context.abortSignal });
+      if (!stat.isDirectory()) throw new FileError("not_directory", "Not a directory", resolved);
+    });
+  }
   renameFile(
     source: string,
     destination: string,

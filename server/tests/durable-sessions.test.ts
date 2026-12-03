@@ -409,7 +409,7 @@ function requestIds(
     return (
       db
         .prepare(
-          "SELECT json_extract(request_id, '$') AS request_id FROM submissions WHERE conversation_id = ? AND json_extract(request_id, '$') LIKE ? ORDER BY id",
+          "SELECT request_id FROM submissions WHERE conversation_id = ? AND request_id LIKE ? ORDER BY id",
         )
         .all(id, `${prefix}%`) as Array<{ request_id: string }>
     ).map((row) => row.request_id);

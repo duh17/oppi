@@ -1,0 +1,1 @@
+- **Server:** Runs on Pi 1.8.0. Sessions now retry Amazon Bedrock "Too many tokens" throttling, Google `MALFORMED_RESPONSE` stops and `upstream SSE stream failed` gateway errors on their own, and Pi's MCP client also talks to servers that only speak the stateless 2026-07-28 revision.

@@ -9,10 +9,10 @@ import { AgentConfigurationError } from "./agent-launch-errors.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { noticeSettings, type NoticeSettings } from "./notices.js";
 import { createLogger } from "./logger.js";
-import { existsSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { basename, join, posix, resolve as resolvePath } from "node:path";
+import { basename, dirname, join, posix, resolve as resolvePath } from "node:path";
 import { isPathWithinRoot } from "./path-utils.js";
 
 import {
@@ -1129,6 +1129,7 @@ export class SdkBackend implements AgentBackend {
 
     const header = manager.getHeader();
     if (header) {
+      mkdirSync(dirname(sessionFile), { recursive: true });
       writeFileSync(sessionFile, `${JSON.stringify(header)}\n`);
     }
     return PiSessionManager.open(sessionFile, undefined, cwdExistsOverride);
