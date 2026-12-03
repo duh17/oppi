@@ -264,6 +264,10 @@ function detectMimeType(header: Buffer, declaredMimeType?: string, name?: string
   return normalizedDeclaredMimeType;
 }
 
+/** The shape `createUploadRecord` mints; ids arrive from clients and name record files. */
+const UPLOAD_ID = /^upl_[0-9a-f]{18}$/;
+const SHA256_HEX = /^[0-9a-f]{64}$/;
+
 function blobPathFor(rootPath: string, sha256: string): string {
   return join(rootPath, "blobs", "sha256", sha256.slice(0, 2), sha256.slice(2, 4), sha256);
 }
@@ -418,13 +422,20 @@ export async function createUploadRecord(args: {
   return record;
 }
 
+/**
+ * The record of a server-minted upload id, or null. Any other id, or a record whose stored
+ * id differs from its file name, is null, so a client id never reaches outside `records/`
+ * and a rewrite of the record lands back in its own file.
+ */
 export async function getUploadRecord(
   config: UploadStoreConfigResolved,
   uploadId: string,
 ): Promise<UploadRecord | null> {
+  if (!UPLOAD_ID.test(uploadId)) return null;
   try {
     const content = await readFile(recordPathFor(config.rootPath, uploadId), "utf8");
-    return JSON.parse(content) as UploadRecord;
+    const record = JSON.parse(content) as UploadRecord;
+    return record.id === uploadId ? record : null;
   } catch {
     return null;
   }
@@ -574,7 +585,7 @@ export async function resolveUploadAttachment(args: {
   workspaceId?: string;
   sessionId?: string;
   ref: ChatAttachmentRef;
-}): Promise<UploadRecord> {
+}): Promise<UploadRecord & { blobPath: string }> {
   if (args.ref.source !== "upload") {
     throw new UploadStoreError(400, `Unsupported attachment source: ${args.ref.source}`);
   }
@@ -582,13 +593,20 @@ export async function resolveUploadAttachment(args: {
   if (!record || record.workspaceId !== args.workspaceId || record.sessionId !== args.sessionId) {
     throw new UploadStoreError(404, "Upload not found");
   }
-  if (record.status !== "complete" || !record.blobPath || !record.sizeBytes || !record.sha256) {
+  if (
+    record.status !== "complete" ||
+    !record.sizeBytes ||
+    !record.sha256 ||
+    !SHA256_HEX.test(record.sha256)
+  ) {
     throw new UploadStoreError(409, "Upload is not complete");
   }
   if (isUploadExpired(record)) {
     throw new UploadStoreError(409, "Upload has expired");
   }
-  const blobStats = await stat(record.blobPath).catch(() => null);
+  // The blob comes from the hash, never from a path stored in the record.
+  const blobPath = blobPathFor(args.config.rootPath, record.sha256);
+  const blobStats = await stat(blobPath).catch(() => null);
   if (!blobStats?.isFile()) {
     throw new UploadStoreError(409, "Upload blob missing");
   }
@@ -606,11 +624,12 @@ export async function resolveUploadAttachment(args: {
   }
 
   if (record.usedAt) {
-    return record;
+    return { ...record, blobPath };
   }
 
   const updated = {
     ...record,
+    blobPath,
     usedAt: Date.now(),
     updatedAt: Date.now(),
   } satisfies UploadRecord;
@@ -651,8 +670,9 @@ export async function garbageCollectUploadStore(
       continue;
     }
 
-    if (record.blobPath) {
-      liveBlobPaths.add(record.blobPath);
+    // The same derivation resolveUploadAttachment copies from, never the stored path.
+    if (record.sha256 && SHA256_HEX.test(record.sha256)) {
+      liveBlobPaths.add(blobPathFor(config.rootPath, record.sha256));
     }
   }
 

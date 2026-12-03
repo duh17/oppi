@@ -1,6 +1,6 @@
 /**
- * Shared path utilities: the single home-expansion and containment rules, plus path
- * normalization for git-status, workspace-review, and session routes.
+ * Shared path utilities: the single home-expansion, containment, and path-segment rules,
+ * plus path normalization for git-status, workspace-review, and session routes.
  */
 
 import { realpathSync } from "node:fs";
@@ -28,6 +28,33 @@ export function isPathWithinRoot(candidate: string, root: string): boolean {
   if (!isAbsolute(candidate) || !isAbsolute(root)) return false;
   const rel = relative(root, candidate);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
+}
+
+const SAFE_PATH_SEGMENT = /^[A-Za-z0-9._-]{1,128}$/;
+
+/**
+ * `value` when it can name one file or directory under a parent without leaving it: a
+ * string of at most 128 ASCII letters, digits, `.`, `_` or `-` that is not `.` or `..`.
+ * Anything else, including a non-string, is null.
+ */
+export function safePathSegment(value: unknown): string | null {
+  if (typeof value !== "string" || value === "." || value === "..") return null;
+  return SAFE_PATH_SEGMENT.test(value) ? value : null;
+}
+
+/**
+ * A percent-encoded URL path segment decoded to one name, or undefined when it does not
+ * decode (a malformed `%` escape) or decodes to something containing `/`, `\` or NUL.
+ */
+export function decodePathSegment(segment: string): string | undefined {
+  try {
+    const decoded = decodeURIComponent(segment);
+    return decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")
+      ? undefined
+      : decoded;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

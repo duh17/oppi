@@ -1,0 +1,1 @@
+- **Server:** Security: a crafted turn id, upload id, or theme name can no longer make the server read or write files outside the chat's attachment folder, the upload store, or the theme folders. A theme name that does not decode now answers 404 instead of a server error.

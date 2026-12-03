@@ -21,6 +21,7 @@ import { asRecord } from "../json-shape.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { hasToolMediaDetails } from "../session-agent-event-media.js";
 import { splitCanonicalModelId } from "../model-resolution.js";
+import { safePathSegment } from "../path-utils.js";
 import { materializeToolMediaDetails } from "../session-attachments.js";
 import { applyLifecycle } from "../session-lifecycle-state.js";
 import type { AskQuestion, IconChoice, ServerMessage, Session, StyledSegment } from "../types.js";
@@ -588,12 +589,6 @@ function runFixtureGit(cwd: string, args: string[]): string {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 10_000,
   });
-}
-
-function safePathSegment(value: string | undefined): string | null {
-  if (!value || value === "." || value === ".." || value.includes("\0")) return null;
-  if (!/^[A-Za-z0-9._-]+$/.test(value)) return null;
-  return value;
 }
 
 function safeBranchName(value: string | undefined): string | null {

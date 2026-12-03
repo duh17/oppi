@@ -8,6 +8,7 @@ import { isRevision } from "../settings/revision.js";
 import { SettingValidationError, validateSetting, type SettingKey } from "../settings/registry.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import { isRecord } from "../json-shape.js";
+import { decodePathSegment } from "../path-utils.js";
 import {
   isOppiPromptTextName,
   OPPI_PROMPT_TEXT_NAMES,
@@ -68,17 +69,6 @@ function hasExactQuery(url: URL, key: string): string | undefined {
   }
   const value = url.searchParams.get(key);
   return value && value.length > 0 ? value : undefined;
-}
-
-function decodeSegment(segment: string): string | undefined {
-  try {
-    const decoded = decodeURIComponent(segment);
-    return decoded.includes("/") || decoded.includes("\\") || decoded.includes("\0")
-      ? undefined
-      : decoded;
-  } catch {
-    return undefined;
-  }
 }
 
 function acceptsJson(req: IncomingMessage): boolean {
@@ -608,7 +598,7 @@ export function createServerResourceRoutes(
     }
     const promptTextMatch = path.match(/^\/server\/prompt-texts\/([^/]+)$/);
     if (promptTextMatch && method === "DELETE") {
-      const name = decodeSegment(promptTextMatch[1]);
+      const name = decodePathSegment(promptTextMatch[1]);
       if (!name || !isOppiPromptTextName(name)) helpers.error(res, 404, "Prompt text not found");
       else helpers.json(res, resetOppiPromptText(ctx.storage.getDataDir(), name));
       return true;
@@ -622,21 +612,21 @@ export function createServerResourceRoutes(
 
     const skillFileMatch = path.match(/^\/server\/resources\/skills\/([^/]+)\/file$/);
     if (skillFileMatch && method === "GET") {
-      const id = decodeSegment(skillFileMatch[1]);
+      const id = decodePathSegment(skillFileMatch[1]);
       if (!id || !SKILL_ID.test(id)) error(res, helpers, "Invalid skill identifier");
       else await skillFile(id, url, res);
       return true;
     }
     const skillEnabledMatch = path.match(/^\/server\/resources\/skills\/([^/]+)\/enabled$/);
     if (skillEnabledMatch && method === "PUT") {
-      const id = decodeSegment(skillEnabledMatch[1]);
+      const id = decodePathSegment(skillEnabledMatch[1]);
       if (!id || !SKILL_ID.test(id)) error(res, helpers, "Invalid skill identifier");
       else await setSkillEnabled(id, req, res);
       return true;
     }
     const skillDetailMatch = path.match(/^\/server\/resources\/skills\/([^/]+)$/);
     if (skillDetailMatch && method === "GET") {
-      const id = decodeSegment(skillDetailMatch[1]);
+      const id = decodePathSegment(skillDetailMatch[1]);
       if (!id || !SKILL_ID.test(id)) error(res, helpers, "Invalid skill identifier");
       else await skillDetail(id, url, res);
       return true;
@@ -644,7 +634,7 @@ export function createServerResourceRoutes(
 
     const extensionEnabledMatch = path.match(/^\/server\/resources\/extensions\/([^/]+)\/enabled$/);
     if (extensionEnabledMatch && method === "PUT") {
-      const id = decodeSegment(extensionEnabledMatch[1]);
+      const id = decodePathSegment(extensionEnabledMatch[1]);
       if (!id || !EXTENSION_ID.test(id)) {
         error(res, helpers, "Invalid extension identifier");
       } else {
@@ -654,14 +644,14 @@ export function createServerResourceRoutes(
     }
     const extensionRemovedMatch = path.match(/^\/server\/resources\/extensions\/([^/]+)\/removed$/);
     if (extensionRemovedMatch && method === "PUT") {
-      const id = decodeSegment(extensionRemovedMatch[1]);
+      const id = decodePathSegment(extensionRemovedMatch[1]);
       if (!id || !EXTENSION_ID.test(id)) error(res, helpers, "Invalid extension identifier");
       else await setExtensionRemoved(id, req, res);
       return true;
     }
     const extensionDetailMatch = path.match(/^\/server\/resources\/extensions\/([^/]+)$/);
     if (extensionDetailMatch && method === "GET") {
-      const id = decodeSegment(extensionDetailMatch[1]);
+      const id = decodePathSegment(extensionDetailMatch[1]);
       if (!id || !EXTENSION_ID.test(id)) {
         error(res, helpers, "Invalid extension identifier");
       } else {

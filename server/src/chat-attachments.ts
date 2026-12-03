@@ -4,7 +4,7 @@ import { copyFile, mkdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, extname, join, relative, resolve } from "node:path";
 
-import { isPathWithinRoot } from "./path-utils.js";
+import { isPathWithinRoot, safePathSegment } from "./path-utils.js";
 import type { ChatAttachmentRef } from "./types.js";
 import {
   resolveUploadAttachment,
@@ -99,8 +99,18 @@ export async function materializeChatAttachments(
   }
 
   const workspaceRootReal = await realpath(options.workspaceRoot);
-  const turnId = options.turnId?.trim() || randomUUID();
-  const targetDir = join(workspaceRootReal, ".pi", "attachments", options.sessionId, turnId);
+  // The session id is server-minted; the turn id comes from the client and only names the
+  // folder, so one that is not a single safe segment gets a fresh name instead.
+  const sessionId = safePathSegment(options.sessionId);
+  if (!sessionId) {
+    throw new Error("Session id cannot name an attachment directory");
+  }
+  const turnId = safePathSegment(options.turnId) ?? randomUUID();
+  const attachmentsRoot = join(workspaceRootReal, ".pi", "attachments");
+  const targetDir = join(attachmentsRoot, sessionId, turnId);
+  if (!isPathWithinRoot(targetDir, attachmentsRoot)) {
+    throw new Error("Refusing to write attachments outside the workspace attachment root");
+  }
   await mkdir(targetDir, { recursive: true });
 
   const usedNames = new Set<string>();
@@ -175,9 +185,6 @@ export async function materializeChatAttachments(
       }
       const safeName = dedupeFileName(normalizeFileName(record.safeName), usedNames);
       const destination = join(targetDir, safeName);
-      if (!record.blobPath) {
-        throw new Error(`Upload blob missing for ${ref.id}`);
-      }
       // A clone where the volume supports it (APFS, Btrfs): a multi-gigabyte upload
       // lands in the workspace instantly and without a second copy's disk space.
       await copyFile(record.blobPath, destination, fsConstants.COPYFILE_FICLONE);

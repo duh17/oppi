@@ -70,6 +70,41 @@ describe("themes module", () => {
     }
   });
 
+  it("answers 404 for theme names that leave the theme directories or do not decode", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "oppi-theme-routes-"));
+    try {
+      mkdirSync(join(dataDir, "themes"));
+      writeFileSync(join(dataDir, "themes", "My Theme.json"), JSON.stringify({ name: "Mine" }));
+      writeFileSync(join(dataDir, "secret.json"), JSON.stringify({ token: "outside" }));
+      const ctx = { storage: { getDataDir: () => dataDir } } as unknown as RouteContext;
+      const dispatch = createThemeRoutes(ctx, createRouteHelpers());
+      const get = async (name: string) => {
+        const res = makeResponse();
+        const handled = await dispatch({
+          method: "GET",
+          path: `/themes/${name}`,
+          url: new URL(`http://localhost/themes/${name}`),
+          req: {} as never,
+          res: res as never,
+        });
+        return { handled, status: res.statusCode, body: res.body };
+      };
+
+      for (const name of ["..%2Fsecret", "..%5Csecret", "x%00y", "%E0%A4%A", "%"]) {
+        const result = await get(name);
+        expect(result.handled).toBe(true);
+        expect(result.status).toBe(404);
+        expect(result.body).not.toContain("outside");
+      }
+
+      const mine = await get("My%20Theme");
+      expect(mine.status).toBe(200);
+      expect(JSON.parse(mine.body)).toEqual({ theme: { name: "Mine" } });
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("does not handle theme writes", async () => {
     const ctx = {
       storage: {

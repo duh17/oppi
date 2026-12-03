@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 
 import { readdirSyncSorted } from "../dir-order.js";
+import { decodePathSegment } from "../path-utils.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import { convertPiTheme } from "./theme-convert.js";
 
@@ -135,12 +136,14 @@ export function createThemeRoutes(ctx: RouteContext, helpers: RouteHelpers): Rou
     }
 
     const themeMatch = path.match(/^\/themes\/([^/]+)$/);
-    if (themeMatch) {
-      const themeName = decodeURIComponent(themeMatch[1]);
-      if (method === "GET") {
+    if (themeMatch && method === "GET") {
+      const themeName = decodePathSegment(themeMatch[1]);
+      if (themeName === undefined) {
+        helpers.error(res, 404, "Theme not found");
+      } else {
         handleGetTheme(themeName, res);
-        return true;
       }
+      return true;
     }
 
     return false;

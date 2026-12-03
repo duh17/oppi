@@ -468,7 +468,8 @@ describe("local upload store", () => {
     mkdirSync(join(root, "blobs", "sha256", "bb", "22"), { recursive: true });
     mkdirSync(join(root, "blobs", "sha256", "cc", "33"), { recursive: true });
 
-    const keepBlob = join(root, "blobs", "sha256", "aa", "11", "aa11keep");
+    const keepSha256 = `aa11${"0".repeat(60)}`;
+    const keepBlob = join(root, "blobs", "sha256", "aa", "11", keepSha256);
     const dropBlob = join(root, "blobs", "sha256", "bb", "22", "bb22drop");
     const orphanBlob = join(root, "blobs", "sha256", "cc", "33", "cc33orphan");
     writeFileSync(keepBlob, "keep", "utf8");
@@ -479,6 +480,7 @@ describe("local upload store", () => {
 
     const now = 1_700_000_000_000;
     const oldEnoughForBlobGc = new Date(now - 10 * 60_000);
+    utimesSync(keepBlob, oldEnoughForBlobGc, oldEnoughForBlobGc);
     utimesSync(dropBlob, oldEnoughForBlobGc, oldEnoughForBlobGc);
     utimesSync(orphanBlob, oldEnoughForBlobGc, oldEnoughForBlobGc);
 
@@ -530,8 +532,7 @@ describe("local upload store", () => {
         kind: "image",
         declaredSizeBytes: 4,
         sizeBytes: 4,
-        sha256: "aa11keep",
-        blobPath: keepBlob,
+        sha256: keepSha256,
         purpose: "chat_attachment",
         createdAt: now - 20_000,
         updatedAt: now - 5_000,
@@ -627,6 +628,91 @@ describe("local upload store", () => {
 
     expect(result.removedBlobs).toBe(0);
     expect(existsSync(recentBlob)).toBe(true);
+  });
+
+  it("finds an upload only by a server-minted id whose record lives in records/", async () => {
+    root = mkdtempSync(join(tmpdir(), "oppi-upload-store-ids-"));
+    const config: UploadStoreConfigResolved = {
+      rootPath: join(root, "uploads"),
+      maxFileBytes: 1024,
+      maxTurnBytes: 2048,
+      unusedTtlMs: 60_000,
+      retainedTtlMs: 120_000,
+      allowedMimeTypes: [],
+    };
+    const body = Buffer.from("hello", "utf8");
+    const created = await createUploadRecord({
+      config,
+      workspaceId: "ws-1",
+      sessionId: "sess-1",
+      name: "note.txt",
+      mimeType: "text/plain",
+      sizeBytes: body.length,
+      purpose: "chat_attachment",
+    });
+    const completed = await writeUploadContent({
+      config,
+      workspaceId: "ws-1",
+      sessionId: "sess-1",
+      uploadId: created.id,
+      req: makeRequest(body),
+    });
+    const writeJson = (path: string, value: unknown) =>
+      writeFileSync(path, JSON.stringify(value), "utf8");
+    const refFor = (id: string) => ({
+      type: "attachment" as const,
+      id,
+      source: "upload" as const,
+      name: "note.txt",
+      mimeType: "text/plain",
+      sizeBytes: body.length,
+    });
+
+    // A record outside records/, reachable only through a traversing id.
+    writeJson(join(config.rootPath, "escaped.json"), { ...completed, id: "../escaped" });
+    await expect(
+      resolveUploadAttachment({
+        config,
+        workspaceId: "ws-1",
+        sessionId: "sess-1",
+        ref: refFor("../escaped"),
+      }),
+    ).rejects.toMatchObject({ status: 404, message: "Upload not found" });
+
+    writeJson(join(config.rootPath, "pending.json"), { ...created, id: "../pending" });
+    await expect(
+      writeUploadContent({
+        config,
+        workspaceId: "ws-1",
+        sessionId: "sess-1",
+        uploadId: "../pending",
+        req: makeRequest(body),
+      }),
+    ).rejects.toMatchObject({ status: 404, message: "Upload not found" });
+
+    // A record in records/ whose stored id would redirect the rewrite elsewhere.
+    const otherId = "upl_0123456789abcdef01";
+    writeJson(join(config.rootPath, "records", `${otherId}.json`), {
+      ...completed,
+      id: "../../rewritten",
+    });
+    await expect(
+      resolveUploadAttachment({
+        config,
+        workspaceId: "ws-1",
+        sessionId: "sess-1",
+        ref: refFor(otherId),
+      }),
+    ).rejects.toMatchObject({ status: 404, message: "Upload not found" });
+    expect(existsSync(join(root, "rewritten.json"))).toBe(false);
+
+    const resolved = await resolveUploadAttachment({
+      config,
+      workspaceId: "ws-1",
+      sessionId: "sess-1",
+      ref: refFor(created.id),
+    });
+    expect(readFileSync(resolved.blobPath ?? "", "utf8")).toBe("hello");
   });
 
   it("surfaces upload store validation errors as typed errors", async () => {
