@@ -57,6 +57,8 @@ const FFMPEG_ARGS = [
 
 interface Running {
   name: string;
+  /** Which start this is: a stream name comes back at the next start. */
+  generation: number;
   publisher: OppiLiveStreamPublisher;
   ffmpeg: ChildProcess;
   repeat: NodeJS.Timeout;
@@ -74,6 +76,7 @@ export type LiveViewStart = { name: string; started: boolean } | { unavailable: 
 
 export class LiveView {
   private running: Running | undefined;
+  private starts = 0;
   private starting: Promise<LiveViewStart> | undefined;
   private source: Source | undefined;
   /** Source switches, one at a time. */
@@ -90,6 +93,11 @@ export class LiveView {
   /** The stream it publishes to while live. */
   get name(): string | undefined {
     return this.running?.name;
+  }
+
+  /** Which start is live: it differs from every earlier one, whatever stream it publishes to. */
+  get generation(): number | undefined {
+    return this.running?.generation;
   }
 
   /** The tab it streams now. */
@@ -210,7 +218,14 @@ export class LiveView {
       this.repeated = true;
       feed(last);
     }, 100);
-    this.running = { name: publisher.name, publisher, ffmpeg, repeat, feed };
+    this.running = {
+      name: publisher.name,
+      generation: ++this.starts,
+      publisher,
+      ffmpeg,
+      repeat,
+      feed,
+    };
     return { name: publisher.name, started: true };
   }
 }

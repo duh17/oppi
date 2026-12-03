@@ -20,10 +20,14 @@ import {
   defineExtension,
   definePlugin,
   defineTool,
+  DurableSessionDoc,
   GenerationTask,
   hook,
   oppiHost,
   ToolTask,
+  type Context,
+  type ConversationId,
+  type DocumentReader,
   type ExecutionEnv,
   type JsonValue,
   type OppiLiveStreams,
@@ -54,6 +58,18 @@ const controller = ((globalThis as { [CONTROLLER]?: LiveBrowserController })[CON
     process.once("exit", () => created.view.kill());
     return created;
   })());
+
+/**
+ * The Oppi Session a hook's or tool's conversation belongs to: the controller's key. A
+ * conversation id is unique only within its store, and every Session has a store of its own, so
+ * most Sessions share one. Undefined until the server binds the conversation to a Session.
+ */
+async function sessionOf(
+  api: DocumentReader & { readonly conversationId: ConversationId },
+  context: Context,
+): Promise<string | undefined> {
+  return (await api.snapshot(DurableSessionDoc, api.conversationId, context))?.sessionId;
+}
 
 /** The server's live streams; undefined on an Oppi server from before `liveStreams`. */
 function liveStreams(env: ExecutionEnv | undefined): OppiLiveStreams | undefined {
@@ -86,9 +102,14 @@ const liveView = defineTool({
   callers: ["model"],
   executionMode: "sequential",
   async execute(args, api, context) {
-    const conversation = String(api.conversationId);
+    const session = await sessionOf(api, context);
+    if (!session)
+      return {
+        output: [{ type: "text", text: "No live view: this chat is not an Oppi session." }],
+        isError: true,
+      };
     if (args.action === "stop") {
-      const stopped = await controller.stopByHand(conversation);
+      const stopped = await controller.stopByHand(session);
       return {
         output: [
           {
@@ -98,7 +119,7 @@ const liveView = defineTool({
         ],
       };
     }
-    const live = await controller.startByHand(conversation, liveStreams(api.env), args.tab);
+    const live = await controller.startByHand(session, liveStreams(api.env), args.tab);
     if ("unavailable" in live)
       return {
         output: [{ type: "text", text: `No live view: ${live.unavailable}.` }],
@@ -125,11 +146,12 @@ export const LiveBrowserExtension = defineExtension({
   hooks: [
     hook(ToolTask, {
       async beforeTool(call, api, context) {
-        const conversation = String(api.conversationId);
+        const session = await sessionOf(api, context);
+        if (!session) return undefined;
         // A model-issued call's row is where activity shows: find the Session's streams for it.
         const streams = call.parent ? undefined : await sessionLiveStreams(api, context);
         controller.callStarted(
-          conversation,
+          session,
           {
             id: call.id,
             name: call.name,
@@ -140,8 +162,10 @@ export const LiveBrowserExtension = defineExtension({
         );
         return undefined;
       },
-      afterTool(call, result, api) {
-        const shown = controller.callEnded(String(api.conversationId), {
+      async afterTool(call, result, api, context) {
+        const session = await sessionOf(api, context);
+        if (!session) return undefined;
+        const shown = controller.callEnded(session, {
           id: call.id,
           name: call.name,
           arguments: call.arguments,
@@ -163,8 +187,9 @@ export const LiveBrowserExtension = defineExtension({
     // The final answer ends the turn: stop streaming now instead of 20 s later. Not `afterRun`: a
     // selected `afterRun` hook holds every run open after its answer.
     hook(GenerationTask, {
-      onYield(_answer, api) {
-        controller.turnEnded(String(api.conversationId));
+      async onYield(_answer, api, context) {
+        const session = await sessionOf(api, context);
+        if (session) controller.turnEnded(session);
         return undefined;
       },
     }),

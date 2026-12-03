@@ -4,20 +4,23 @@
  * - **Watching.** While any tool call runs in a session (code mode, bash, an MCP tool, anything),
  *   the configured browsers are watched (`watch.ts`); 20 s after the last call ends with nothing
  *   live, the connections close. Nothing is watched while no session runs a tool.
- * - **Activity.** The live view starts at the agent's activity in a watched browser (a tab
- *   created, navigated, or brought to the front), and at the start and end of a call that is
- *   browser work by the configuration (`config.ts`), nested calls of a code mode script included.
- *   Activity counts only while a session runs a tool call: the browser on its own never starts it.
+ * - **Activity.** The live view starts at the start and end of a call that is browser work by the
+ *   configuration (`config.ts`), nested calls of a code mode script included, and at activity in
+ *   a watched browser (a tab created, navigated, or brought to the front) while such a call runs.
+ *   A watched browser is shared with other sessions, other programs, and the user, so its events
+ *   count only for a session running browser work, else for the one that started the view by
+ *   hand or whose running call shows the view already: another session's plain call never shows
+ *   it.
  * - **Which tab.** The tab of the newest activity: the page created, navigated, or brought to the
  *   front last, and for an agent-browser call, that agent-browser session's tab. When that tab
  *   closes, the tab in front.
  * - **Which row.** Each activity names the stream on the row of the call running then
- *   (`showOnRunningCall`), the code mode row for a script's work: in the sessions running a
- *   browser-work call, else every session running a call. Screencast frames are not activity: a
- *   blinking caret or an animated page would hold the view open with no agent at work.
- * - **Stop.** 20 s after the last activity, or when the turn of the last session running a tool
- *   ends. `browser_live_view` starts it by hand (it then stays until stopped or the turn ends) and
- *   stops it (no automatic start again in that session until its turn ends).
+ *   (`showOnRunningCall`), the code mode row for a script's work, in the sessions it counts for.
+ *   Screencast frames are not activity: a blinking caret or an animated page would hold the view
+ *   open with no agent at work.
+ * - **Stop.** 20 s after the last activity, or when a turn ends while no session runs a tool.
+ *   `browser_live_view` starts it by hand (it then stays until stopped or that session's turn
+ *   ends) and stops it (no automatic start again in that session until its turn ends).
  */
 import type { OppiLiveStreams, OppiSessionLiveStreams, OppiToolLiveStream } from "oppi/v1";
 import type { AgentBrowserSession } from "./agent-browser.ts";
@@ -43,8 +46,11 @@ interface Conversation {
   readonly running: Set<string>;
   /** Calls that are browser work running now, by call id. */
   readonly browserWork: Set<string>;
-  /** Rows this view named, for the stored result (`callEnded`). */
-  readonly shown: Map<string, OppiToolLiveStream>;
+  /**
+   * Rows the view named, for the stored result (`callEnded`), with the view's `generation` then: a
+   * view stopped and started again (by another session, say) is not this row's any more.
+   */
+  readonly shown: Map<string, { stream: OppiToolLiveStream; generation: number | undefined }>;
   streams?: OppiSessionLiveStreams;
   /** `browser_live_view stop`: no automatic start until the turn ends. */
   off: boolean;
@@ -60,12 +66,16 @@ export interface ControllerOptions {
 
 export class LiveBrowserController {
   readonly view: LiveView;
+  /**
+   * By Oppi Session id. Never by conversation id: that is unique only within a store, and every
+   * Session has a store of its own.
+   */
   private readonly conversations = new Map<string, Conversation>();
   /** Watched browsers by `http://host:port`, connecting or connected. */
   private readonly watches = new Map<string, Promise<BrowserWatch | undefined>>();
   private idle: NodeJS.Timeout | undefined;
   private closeWatches: NodeJS.Timeout | undefined;
-  /** The conversation that started the view by hand; it then has no idle stop. */
+  /** The Session that started the view by hand; it then has no idle stop. */
   private pinnedBy: string | undefined;
   private readonly idleStopMs: number;
 
@@ -79,8 +89,8 @@ export class LiveBrowserController {
   }
 
   /** A tool call starts (`beforeTool`), with the session's streams when the hook found them. */
-  callStarted(conversationId: string, call: Call, streams?: OppiSessionLiveStreams): void {
-    const conversation = this.conversation(conversationId);
+  callStarted(sessionId: string, call: Call, streams?: OppiSessionLiveStreams): void {
+    const conversation = this.conversation(sessionId);
     if (streams) conversation.streams = streams;
     if (call.parentCallId === undefined) conversation.running.add(call.id);
     clearTimeout(this.closeWatches);
@@ -95,8 +105,8 @@ export class LiveBrowserController {
    * A tool call ends (`afterTool`). Returns the stream this view named on its row, which the
    * stored result keeps.
    */
-  callEnded(conversationId: string, call: Call): OppiToolLiveStream | undefined {
-    const conversation = this.conversations.get(conversationId);
+  callEnded(sessionId: string, call: Call): OppiToolLiveStream | undefined {
+    const conversation = this.conversations.get(sessionId);
     if (!conversation) return undefined;
     const work = conversation.browserWork.has(call.id)
       ? browserCall(this.options.config(), call)
@@ -111,17 +121,25 @@ export class LiveBrowserController {
     conversation.running.delete(call.id);
     const shown = conversation.shown.get(call.id);
     conversation.shown.delete(call.id);
+    // Nothing left to keep, unless `browser_live_view stop` holds until the turn ends. An aborted
+    // turn may not reach `turnEnded`.
+    if (
+      conversation.running.size === 0 &&
+      conversation.browserWork.size === 0 &&
+      conversation.shown.size === 0 &&
+      !conversation.off
+    )
+      this.conversations.delete(sessionId);
     if (!this.anyRunning()) this.scheduleClose();
-    return shown;
+    return shown?.stream;
   }
 
   /** The session's turn ended: its calls are over, and its `browser_live_view stop` with it. */
-  turnEnded(conversationId: string): void {
-    const conversation = this.conversations.get(conversationId);
-    if (!conversation) return;
-    this.conversations.delete(conversationId);
-    if (this.pinnedBy === conversationId) this.pinnedBy = undefined;
-    if (!this.anyRunning()) void this.view.stop();
+  turnEnded(sessionId: string): void {
+    // Its entry is gone already when its last call ended (`callEnded`).
+    this.conversations.delete(sessionId);
+    if (this.pinnedBy === sessionId) this.pinnedBy = undefined;
+    if (!this.anyRunning() && this.pinnedBy === undefined) void this.view.stop();
   }
 
   /**
@@ -129,11 +147,11 @@ export class LiveBrowserController {
    * the tab of the newest activity, else the tab in front, until stopped or the turn ends.
    */
   async startByHand(
-    conversationId: string,
+    sessionId: string,
     streams: OppiLiveStreams | undefined,
     tab?: string,
   ): Promise<LiveViewStart & { tab?: string }> {
-    const conversation = this.conversation(conversationId);
+    const conversation = this.conversation(sessionId);
     conversation.off = false;
     const watches = (await this.watchAllSettled()).filter(
       (watch): watch is BrowserWatch => watch !== undefined,
@@ -146,7 +164,7 @@ export class LiveBrowserController {
     if (!target) return { unavailable: `no tab matches ${JSON.stringify(tab)}` };
     const live = await this.view.start(streams ?? conversation.streams);
     if ("unavailable" in live) return live;
-    this.pinnedBy = conversationId;
+    this.pinnedBy = sessionId;
     clearTimeout(this.idle);
     await this.view.follow(target.watch, target.targetId);
     const page = target.watch.pages.get(target.targetId);
@@ -154,8 +172,8 @@ export class LiveBrowserController {
   }
 
   /** `browser_live_view stop`: stops now, and no automatic start in this session this turn. */
-  async stopByHand(conversationId: string): Promise<boolean> {
-    this.conversation(conversationId).off = true;
+  async stopByHand(sessionId: string): Promise<boolean> {
+    this.conversation(sessionId).off = true;
     const live = this.view.name !== undefined;
     await this.view.stop();
     return live;
@@ -267,8 +285,10 @@ export class LiveBrowserController {
   /**
    * The agent did something in `watch`: start or keep the view, follow the tab, name the rows of
    * the calls running in `from` (a browser-work call's session), else in the sessions running a
-   * browser-work call, else in every session running a call. Activity nobody's call explains while
-   * no session runs a call is ignored; a browser-work call that just ended keeps a live view going.
+   * browser-work call, else in the one that started the view by hand or whose running call shows
+   * it. A watched browser is shared (other sessions, other programs, the user, pages that navigate
+   * by themselves), so its own events explain no other session's call; with no such session they
+   * are ignored. A browser-work call that just ended keeps a live view going.
    */
   private async activity(
     watch: BrowserWatch,
@@ -281,11 +301,25 @@ export class LiveBrowserController {
     if (from && candidates.length === 0) return;
     const running = candidates.filter((conversation) => conversation.running.size > 0);
     const working = running.filter((conversation) => conversation.browserWork.size > 0);
-    const audience = !from && working.length > 0 ? working : running;
-    if (audience.length === 0 && (!from || this.view.name === undefined)) return;
+    const pinned = this.pinnedBy === undefined ? undefined : this.conversations.get(this.pinnedBy);
+    const showing = this.view.name !== undefined;
+    const generation = this.view.generation;
+    const audience = from
+      ? running
+      : working.length > 0
+        ? working
+        : running.filter(
+            // This view shows on its running call already: a page still loading after the
+            // browser-work call returned, or a script between its browser calls.
+            (conversation) =>
+              conversation === pinned ||
+              (generation !== undefined &&
+                [...conversation.shown.values()].some((shown) => shown.generation === generation)),
+          );
+    if (audience.length === 0 && (!from || !showing)) return;
     clearTimeout(this.closeWatches);
     const live = await this.view.start(
-      [...audience, ...candidates].find((conversation) => conversation.streams)?.streams,
+      audience.find((conversation) => conversation.streams)?.streams,
     );
     if ("unavailable" in live) {
       process.stderr.write(`[live-browser] no live view: ${live.unavailable}\n`);
@@ -298,7 +332,7 @@ export class LiveBrowserController {
     let named = false;
     for (const conversation of audience) {
       const callId = conversation.streams?.showOnRunningCall(stream);
-      if (callId) conversation.shown.set(callId, stream);
+      if (callId) conversation.shown.set(callId, { stream, generation: this.view.generation });
       named ||= callId !== undefined;
     }
     // The server knows of no running call (a call this plugin missed the end of): no row would

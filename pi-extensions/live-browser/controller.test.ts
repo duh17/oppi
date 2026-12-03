@@ -92,30 +92,26 @@ async function setup() {
 }
 
 describe("LiveBrowserController", () => {
-  it("starts at browser activity during any call, names that row, and stops when the browser goes quiet", async () => {
+  it("starts at browser work, follows the tab it opens, names that row, and stops when the browser goes quiet", async () => {
     const { agent, browser, streams, controller, chat, viewer, run } = await setup();
     const pagesBefore = (await browser.pages()).length;
+    const call = { id: "bash-1", name: "bash", arguments: { command: "agent-browser open x" } };
 
-    // A code mode script runs: no browser activity yet, so no live view.
-    run("code-1");
-    controller.callStarted("chat", { id: "code-1", name: "code" }, chat.api);
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    expect(controller.view.name).toBeUndefined();
-
-    // The script opens a page (its tool calls are not named in the config): the view starts on
-    // that tab, under the code mode row.
+    run("bash-1");
+    controller.callStarted("chat", call, chat.api);
+    // The call opens a page: the view follows that tab, under the call's row.
     const tab = await agent.open("<title>Work</title><h1>work</h1>");
     await until(() => controller.view.following?.targetId === tab, "the view on the new tab");
     expect(controller.view.name).toBe("browser");
     expect(chat.named).toContainEqual({
-      callId: "code-1",
+      callId: "bash-1",
       stream: { name: "browser", label: "Browser" },
     });
     streams.relay.watch("browser", viewer);
     await until(() => viewer.log().includes("K"), "a keyframe");
 
     // The call ends: its stored result keeps the stream.
-    expect(controller.callEnded("chat", { id: "code-1", name: "code" })).toEqual({
+    expect(controller.callEnded("chat", call)).toEqual({
       name: "browser",
       label: "Browser",
     });
@@ -143,6 +139,72 @@ describe("LiveBrowserController", () => {
     await new Promise((resolve) => setTimeout(resolve, 600));
     expect(controller.view.name).toBeUndefined();
     expect(chat.named).toEqual([]);
+  });
+
+  it("never shows a session the browser that another session or program drives", async () => {
+    const { agent, streams, controller, chat, run } = await setup();
+    // The browser is shared: another session's browser work, a search tool, or the user.
+    let otherRunning: string | undefined;
+    const other = session(streams, () => otherRunning);
+    run("bash-1");
+    controller.callStarted(
+      "chat",
+      { id: "bash-1", name: "bash", arguments: { command: "oppi session list" } },
+      chat.api,
+    );
+    // Let the watch connect, so the new tab and its load are events it sees.
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const search = await agent.open("<title>Search</title>results");
+    await agent.navigate(search, "<title>Search</title>more results");
+    await new Promise((resolve) => setTimeout(resolve, 1_200));
+    expect(controller.view.name).toBeUndefined();
+    expect(chat.named).toEqual([]);
+
+    // Another session works in the browser: only its row shows it.
+    otherRunning = "bash-9";
+    controller.callStarted(
+      "other",
+      { id: "bash-9", name: "bash", arguments: { command: "agent-browser open x" } },
+      other.api,
+    );
+    const tab = await agent.open("<title>Theirs</title>theirs");
+    await until(() => controller.view.following?.targetId === tab, "the other session's tab");
+    expect(other.named.map((entry) => entry.callId)).toContain("bash-9");
+    expect(chat.named).toEqual([]);
+  });
+
+  it("does not name a restarted view on the row of a call that showed an earlier view", async () => {
+    const { agent, streams, controller, chat, run } = await setup();
+    await agent.open("<title>First</title>first");
+    // This session's long-running script shows the view, then the view stops while idle.
+    run("code-1");
+    controller.callStarted("chat", { id: "code-1", name: "code" }, chat.api);
+    const nested = {
+      id: "n1",
+      name: "mcp__chrome_devtools__take_snapshot",
+      parentCallId: "code-1",
+    };
+    controller.callStarted("chat", nested);
+    await until(() => chat.named.length === 1, "the script's row named");
+    controller.callEnded("chat", nested);
+    await until(() => controller.view.name === undefined, "the idle stop", IDLE + 5_000);
+    const namedBefore = chat.named.length;
+
+    // Another session's browser work starts the view again, and its call ends.
+    let otherRunning: string | undefined = "bash-9";
+    const other = session(streams, () => otherRunning);
+    const work = { id: "bash-9", name: "bash", arguments: { command: "agent-browser open x" } };
+    controller.callStarted("other", work, other.api);
+    const tab = await agent.open("<title>Theirs</title>theirs");
+    await until(() => controller.view.following?.targetId === tab, "the other session's tab");
+    controller.callEnded("other", work);
+    otherRunning = undefined;
+
+    // Its page keeps loading: the script still runs, but this view is not its.
+    await agent.open("<title>Late</title>late");
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(controller.view.name).toBeDefined();
+    expect(chat.named).toHaveLength(namedBefore);
   });
 
   it("starts for a configured browser tool a script calls, and follows the agent to another tab", async () => {
@@ -194,9 +256,12 @@ describe("LiveBrowserController", () => {
     expect(controller.view.name).toBeUndefined();
 
     controller.turnEnded("chat");
-    run("code-2");
-    controller.callStarted("chat", { id: "code-2", name: "code" }, chat.api);
-    await agent.open("<title>Fourth</title>fourth");
+    run("bash-2");
+    controller.callStarted(
+      "chat",
+      { id: "bash-2", name: "bash", arguments: { command: "agent-browser open x" } },
+      chat.api,
+    );
     await until(() => controller.view.name === "browser", "the view in the next turn");
   });
 });

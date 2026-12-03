@@ -4,7 +4,7 @@ An example Oppi [plugin](../../docs/extensions/plugins.md): while an agent works
 
 ## What you see
 
-When the agent does something in a watched browser while one of its tool calls runs, the chat shows that browser live under the row of the call running then, with **Open** for the full viewer (beside the chat on iPad). A code mode script that drives the browser shows it under the code mode row. It stops 20 seconds after the browser goes quiet, and the view keeps the last picture, marked **Paused · waiting for the agent**, until the agent's next step in the browser starts it again; it goes as soon as the turn ends.
+When the agent works in a watched browser with a browser tool (by the [configuration](#configuration)), the chat shows that browser live under the row of the call running then, with **Open** for the full viewer (beside the chat on iPad). A code mode script that drives the browser with those tools shows it under the code mode row. It stops 20 seconds after the browser goes quiet, and the view keeps the last picture, marked **Paused · waiting for the agent**, until the agent's next step in the browser starts it again; it goes as soon as the turn ends.
 
 The stream is `browser` (`browser-2` to `browser-4` while another program publishes to the first); `oppi stream list` shows it, and **Live Streams** must be on (Server Settings). The plugin adds the stream each time it starts; the server keeps it in memory and drops it about 10 minutes after it was last live or watched.
 
@@ -12,11 +12,11 @@ The stream is `browser` (`browser-2` to `browser-4` while another program publis
 
 While any tool call runs in a session (code mode, bash, an MCP tool, anything), the plugin watches the configured browsers over CDP. These start the live view, or keep it on:
 
-- a tab is created, or its address changes (a load, a link, a form, a history change);
-- a tab comes to the front: CDP has no event for that, so the tab order (`/json/list`, newest activated first) is read every second while the browser is watched;
-- a call that is browser work by the configuration below starts or ends, including the calls a code mode script makes. These cover what a page shows no sign of, such as reading a snapshot or typing into a field.
+- a call that is browser work by the configuration below starts or ends, including the calls a code mode script makes. These cover what a page shows no sign of, such as reading a snapshot or typing into a field;
+- while such a call runs, a tab is created, or its address changes (a load, a link, a form, a history change);
+- while such a call runs, a tab comes to the front: CDP has no event for that, so the tab order (`/json/list`, newest activated first) is read every second while the browser is watched.
 
-Changes on screen alone (screencast frames) do not keep it on: a blinking caret or an animated page would hold it open with no agent at work. Browser activity while no session runs a tool call never starts it. With two sessions running tools at once, activity goes to the sessions running a browser-work call, else to every session running a call.
+A watched browser is shared: other sessions, other programs such as a search tool, you, and pages that reload or redirect by themselves all change its tabs. So a browser's own changes count only for the sessions running a browser-work call, else for the session that started the view by hand or whose running call shows it already (a page that finishes loading after the call that clicked); a session running only other calls (bash, a search, a file read) never shows it. A program that drives the browser outside the configured tools and commands shows nothing until you add it to `tools` or `commands`. Changes on screen alone (screencast frames) do not keep it on: a blinking caret or an animated page would hold it open with no agent at work.
 
 ## Which tab
 
@@ -53,7 +53,7 @@ An empty list turns that kind of match off. `LIVE_BROWSER_FFMPEG` in the server'
 ## Privacy
 
 - It shows your **signed-in** browser, with whatever its tabs hold, to your own paired devices only, through your server's live streams. The stream counts as started by the session it streams for: the server pill's menu lists it under **Live Now** with that session, and the first stream of each session sends **Live Stream Started** to devices with push on ([Who started a stream](../../docs/live-streams.md#who-started-a-stream)).
-- It streams only while a session runs a tool call and the agent works in the browser, and for at most 20 seconds after; never in the background, and never after the turn ends. It cannot tell your own clicks in that browser from the agent's while a call runs: switching tabs there then shows your tab.
+- It streams only while a session runs a browser-work call (or one that started the view by hand), and for at most 20 seconds after; never in the background, and never after the turn ends. It cannot tell your own clicks in that browser from the agent's while such a call runs: switching tabs there then shows your tab.
 - It watches the configured browsers' tab addresses while any tool call runs, and closes the connections 20 seconds after the last call ends.
 - It only observes. Its CDP client sends target discovery and a tab's screencast (`Target.setDiscoverTargets`, `getTargets`, `attachToTarget`, `detachFromTarget`, `Page.startScreencast`, `stopScreencast`, `screencastFrameAck`) and refuses anything else, so it never launches, closes, focuses, or navigates a browser or tab, and never runs script in a page.
 
@@ -74,7 +74,7 @@ An Agent gets a plugin it names even while the plugin is off for other sessions.
 
 | File | Does |
 |---|---|
-| `server.ts` | `ToolTask` hooks report every call's start and end, a code mode script's nested calls included (`call.parent`), to the controller; an `afterTool` hook keeps the stream in the result of a call whose row showed it; `onYield` ends the turn |
+| `server.ts` | `ToolTask` hooks report every call's start and end, a code mode script's nested calls included (`call.parent`), to the controller, by the Oppi Session they run in (`DurableSessionDoc`: a conversation id is unique only within its Session's store); an `afterTool` hook keeps the stream in the result of a call whose row showed it; `onYield` ends the turn |
 | `controller.ts` | When the view runs, which tab it shows, and which row shows it: names the stream on the running call's row with `oppiHost().sessionLiveStreams(api, context).showOnRunningCall()` |
 | `watch.ts` | One watched browser: tab creation, address changes, and the front tab |
 | `cdp.ts` | The observe-only CDP client |
