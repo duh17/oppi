@@ -99,8 +99,8 @@ const REQUIRED_PLUGINS: ReadonlySet<string> = new Set(["oppi-file-tools", "oppi-
 /**
  * Built-in plugins that ship off, by plugin name: a bare session is plain Pi, so every feature that
  * adds a tool or prompt text is opted into: `ask`, background jobs (without it `bash` is Pi's),
- * `subagent`, the SQL explorer, the examples plugin authors copy, and `cached-compaction`, which
- * changes how compactions are summarized. Without a saved Agent a session selects one only while
+ * `subagent`, the SQL explorer, `rex-panes` (it needs Rex), the examples plugin authors copy, and
+ * `cached-compaction`, which changes how compactions are summarized. Without a saved Agent a session selects one only while
  * `experimental.durableExtensions.enabled` lists its extension; `disabled` is for every other
  * plugin. A saved Agent selects the feature plugins it names (`agentBuiltIns`). `oppi-notify` is not
  * one: it follows push, on for a top-level session while a device takes agent messages. A
@@ -116,8 +116,8 @@ const OFF_BY_DEFAULT_PLUGINS: ReadonlySet<string> = new Set([
   "oppi-example-bookmarks",
   "oppi-example-datasource",
   "oppi-example-release-notes",
-  "oppi-example-rex-panes",
   "oppi-example-shelf",
+  "rex-panes",
 ]);
 
 /** Offers `subagent`; a session selects it only when it may spawn. */

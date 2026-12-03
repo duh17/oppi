@@ -109,6 +109,7 @@ Switchable built-in plugins (in addition to always-on core file/context tools an
 | `oppi-sql-explorer` | SQL explorer tools | Off |
 | `cached-compaction` | Durable compaction reusing a warm prompt cache when cheaper | Off |
 | `auto-name` | Names unnamed sessions from their first message (`~/.pi/agent/auto-name.json`: `{ "model": "provider/model-id" }`; required for OpenAI Codex subscriptions) | Off |
+| `rex-panes` | `rex_start`, `rex_send`, `rex_read` tools running commands in [Rex](terminal.md#rex) panes, and a chat **Rex Panes** pill with each pane's live status ([README](https://github.com/duh17/oppi/tree/main/server/plugins/rex-panes)); needs Rex on the server's Mac | Off |
 | `example-*` | Five [example plugins](extensions/plugins.md#examples) | Off |
 
 A saved [Agent](agents.md) receives every plugin it names even if disabled here.

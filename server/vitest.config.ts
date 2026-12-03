@@ -43,7 +43,7 @@ export default defineConfig({
       // Plugins' own tests, written for `bun test` (run it in the plugin's folder).
       "plugins/background-jobs/*.test.ts",
       "plugins/subagents/*.test.ts",
-      "plugins/example-rex-panes/*.test.ts",
+      "plugins/rex-panes/*.test.ts",
     ],
     coverage: {
       provider: "v8",

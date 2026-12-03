@@ -30,7 +30,7 @@ Tools, tasks, hooks, and documents come from [pi-durable](https://github.com/ear
 
 ## Examples
 
-Oppi ships six example plugins, off by default (`oppi extensions enable <name>`):
+Oppi ships five example plugins, off by default (`oppi extensions enable <name>`):
 
 | Plugin | Demonstrates |
 |---|---|
@@ -39,7 +39,8 @@ Oppi ships six example plugins, off by default (`oppi extensions enable <name>`)
 | [`example-board`](https://github.com/duh17/oppi/tree/main/server/plugins/example-board) | [Chat view](views.md#chat-views) with a pill, drawer, and Done action backed by a document |
 | [`example-shelf`](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf) | [Chat view](views.md#chat-views) of tiles updated by a hook |
 | [`example-datasource`](https://github.com/duh17/oppi/tree/main/server/plugins/example-datasource) | Three [data sources](data-sources.md): table rows, map, and audio track |
-| [`example-rex-panes`](https://github.com/duh17/oppi/tree/main/server/plugins/example-rex-panes) | Tools running other harnesses in Rex panes as jobs, and a [chat view](views.md#chat-views) redrawn from a long-lived `rex events` child (`view.changed` / `watch`, no timer) whose rows show each pane's status and exit code and open it by [terminal link](../deeplinks.md#terminal-links) |
+
+The built-in [`rex-panes`](https://github.com/duh17/oppi/tree/main/server/plugins/rex-panes) plugin ([Settings](../settings.md#extensions)) is a larger one to read: tools running other harnesses in Rex panes as jobs, and a [chat view](views.md#chat-views) redrawn from a long-lived `rex events` child (`view.changed` / `watch`, no timer) whose rows show each pane's status and exit code and open it by [terminal link](../deeplinks.md#terminal-links).
 
 Two live-stream plugins live in [`pi-extensions/`](https://github.com/duh17/oppi/tree/main/pi-extensions) (link into `~/.pi/agent/plugins/`):
 

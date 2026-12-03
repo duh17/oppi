@@ -471,15 +471,9 @@ describe("example plugins", () => {
         source: "built-in",
         state: "off",
       }),
-      expect.objectContaining({
-        name: "oppi-example-rex-panes",
-        source: "built-in",
-        state: "off",
-      }),
       expect.objectContaining({ name: "oppi-example-shelf", source: "built-in", state: "off" }),
     ]);
     expect(examples.map((row) => row.plugin)).toEqual([
-      expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
       expect.objectContaining({ required: false, enabled: false }),
@@ -710,13 +704,13 @@ describe("example plugins", () => {
     process.env.PATH = `${rex.dir}${delimiter}${path}`;
     try {
       const f = await fixture();
-      await f.manager.setPluginEnabled("example-rex-panes", true);
+      await f.manager.setPluginEnabled("rex-panes", true);
       const chat = await f.session("Rex panes");
       const other = await f.session("Another chat");
 
       // Each word reaches Rex as one argument, after `--`: nothing reads `$(…)` or `;`.
       const tricky = ["claude", "--append-system-prompt", "$(touch pwned); echo hi"];
-      const first = await f.call(chat, "example_rex_start", { command: tricky, name: "Reviewer" });
+      const first = await f.call(chat, "rex_start", { command: tricky, name: "Reviewer" });
       expect(first).toEqual({
         isError: false,
         text: [
@@ -727,13 +721,14 @@ describe("example plugins", () => {
         ].join("\n"),
       });
       // The chat's second pane is a tab in its Rex session, named after its program.
-      expect((await f.call(chat, "example_rex_start", { command: ["bash"] })).text).toContain(
+      expect((await f.call(chat, "rex_start", { command: ["bash"] })).text).toContain(
         'Started "bash" as pane-2.',
       );
-      expect(
-        await f.call(chat, "example_rex_send", { pane: "pane-1", text: "-h; echo $HOME" }),
-      ).toEqual({ isError: false, text: "Sent to pane-1 and pressed Return." });
-      expect(await f.call(chat, "example_rex_read", { pane: "pane-1" })).toEqual({
+      expect(await f.call(chat, "rex_send", { pane: "pane-1", text: "-h; echo $HOME" })).toEqual({
+        isError: false,
+        text: "Sent to pane-1 and pressed Return.",
+      });
+      expect(await f.call(chat, "rex_read", { pane: "pane-1" })).toEqual({
         isError: false,
         text: `pane-1 (Reviewer), its last 60 lines at most:\n$ ${tricky.join(" ")}\n-h; echo $HOME\n<enter>`,
       });
@@ -773,11 +768,11 @@ describe("example plugins", () => {
       ]);
 
       // Another chat has panes of its own: none.
-      expect(await f.call(other, "example_rex_read", { pane: "pane-1" })).toEqual({
+      expect(await f.call(other, "rex_read", { pane: "pane-1" })).toEqual({
         isError: true,
         text: expect.stringContaining("This chat has started no Rex panes."),
       });
-      expect(await f.call(chat, "example_rex_send", { pane: "pane-9", text: "hi" })).toEqual({
+      expect(await f.call(chat, "rex_send", { pane: "pane-9", text: "hi" })).toEqual({
         isError: true,
         text: expect.stringContaining(
           'This chat has no pane "pane-9". Its panes: pane-1 (Reviewer), pane-2 (bash).',
@@ -795,12 +790,12 @@ describe("example plugins", () => {
           v: 1,
         });
       const pill = (open: string) =>
-        `Rex Panes · ${open} · oppi://panel?session=${chat.id}&id=example-rex-panes`;
+        `Rex Panes · ${open} · oppi://panel?session=${chat.id}&id=rex-panes`;
       const link = (block: string, session = "session:fake-1") =>
         `oppi://terminal/rex?session=${session}&block=${block}`;
       watch("i1", CHAT_INDEX_ID, chat);
       watch("i2", CHAT_INDEX_ID, other);
-      watch("w1", "example-rex-panes", chat);
+      watch("w1", "rex-panes", chat);
       await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("2 open")]));
       await vi.waitFor(() => expect(app.replica("i2")).toMatchObject({ title: "Chat" }));
       expect(pills(app.replica("i2"))).toEqual([]);
@@ -838,7 +833,7 @@ describe("example plugins", () => {
           `Reviewer · Needs you · permission · ${link("block:fake-2", "session:elsewhere")}`,
         ]),
       );
-      expect(await f.call(chat, "example_rex_read", { pane: "pane-2" })).toEqual({
+      expect(await f.call(chat, "rex_read", { pane: "pane-2" })).toEqual({
         isError: false,
         text: "pane-2 has ended: Rex no longer has its pane.",
       });
@@ -861,7 +856,7 @@ describe("example plugins", () => {
       after.send({
         type: "watch",
         watch: "w1",
-        entry: "example-rex-panes",
+        entry: "rex-panes",
         scope: `session:${chat.id}`,
         page: "list",
         v: 1,
@@ -872,7 +867,7 @@ describe("example plugins", () => {
     } finally {
       // The plugin's shared monitor: end its `rex events` children with the test.
       (globalThis as { [key: symbol]: { stop(): void } | undefined })[
-        Symbol.for("oppi.example-rex-panes.monitor")
+        Symbol.for("oppi.rex-panes.monitor")
       ]?.stop();
       process.env.PATH = path;
     }

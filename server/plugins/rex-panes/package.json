@@ -1,0 +1,7 @@
+{
+  "name": "rex-panes",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Oppi plugin (off by default; needs Rex): tools that start and drive commands in Rex terminal panes, and a chat view that shows each pane's live status from Rex's events and opens it.",
+  "type": "module"
+}
