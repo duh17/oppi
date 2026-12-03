@@ -71,7 +71,7 @@ export interface PromptSection extends PromptSectionSnapshot {
 }
 
 /** A piece of a section that joins several texts, as `splitJoined` matches it. */
-interface PromptPart {
+export interface PromptPart {
   name: string;
   text: string;
   source: PromptSectionSource;
@@ -396,14 +396,18 @@ export function providerPromptRows(
 
 /**
  * A durable session's rows: its replayed `pi.system` sections, each attributed to the extension
- * that declares its key. The `project-context` plugin's sections are Oppi's appends (one row
- * each), the AGENTS files and the Skills; `instructions` is the Agent's, or Pi's base prompt.
+ * that declares its key. The `project-context` plugin's sections are Pi's base prompt (or a
+ * `replace` Agent's), the AGENTS files, the `addendum` (Pi's `APPEND_SYSTEM.md`, then the Agent's
+ * text; one row each), the Skills, and Oppi's appends (one row each); `instructions` name the
+ * working directory.
  */
 export function durablePromptSections(input: {
   /** The replayed sections, in prompt order; Pi's replay holds no `null` (removed) ones. */
   sections: Readonly<Record<string, string | null>>;
   extensions: readonly { name: string; sections?: readonly { key: string }[] }[];
   appends: readonly OppiAppend[];
+  /** What the `addendum` joins, in order (`addendumParts`, without Oppi's appends). */
+  addendum: readonly PromptPart[];
   agentName?: string;
   replacePrompt?: boolean;
 }): PromptSection[] {
@@ -427,16 +431,19 @@ export function durablePromptSections(input: {
       case "tools":
       case "rules":
       case "docs":
-      case "cwd":
-        return [row(key, text, { kind: "pi", name: "" })];
       case "instructions":
-        return [
-          row(
-            key,
-            text,
-            input.agentName ? { kind: "agent", name: input.agentName } : { kind: "pi", name: "" },
-          ),
-        ];
+        return [row(key, text, { kind: "pi", name: "" })];
+      case "addendum":
+        // Sent before its parts last changed, it stays one row: the Agent's when it appends text.
+        return splitJoined(
+          key,
+          text,
+          input.addendum,
+          input.addendum.find((part) => part.source.kind === "agent")?.source ?? {
+            kind: "pi",
+            name: "APPEND_SYSTEM.md",
+          },
+        );
       case "oppi_append":
         return splitJoined(key, text, input.appends.map(oppiAppendPart), {
           kind: "oppi",
@@ -499,8 +506,13 @@ export function classicPromptSections(input: {
   ];
 }
 
-/** The parts of a classic session's `addendum`, as `classicPromptSections` takes them. */
-export function classicAppendParts(input: {
+/**
+ * The parts of a session's `addendum`, in the order they join: `APPEND_SYSTEM.md`, the saved
+ * Agent's text, then Oppi's appends. Pi places a classic session's whole `addendum` itself, after
+ * `docs` and before `project_context`; a durable session's holds no Oppi appends, which follow it
+ * as `oppi_append`.
+ */
+export function addendumParts(input: {
   /** Pi's discovered `APPEND_SYSTEM.md` texts. */
   base: readonly string[];
   oppi: readonly OppiAppend[];
@@ -513,7 +525,6 @@ export function classicAppendParts(input: {
       text,
       source: { kind: "pi" as const, name: "APPEND_SYSTEM.md" },
     })),
-    ...input.oppi.map(oppiAppendPart),
     ...(input.agent
       ? [
           {
@@ -523,5 +534,6 @@ export function classicAppendParts(input: {
           },
         ]
       : []),
+    ...input.oppi.map(oppiAppendPart),
   ];
 }

@@ -1262,7 +1262,7 @@ export default function (pi) {
       ((await backend.getSessionStats()) as { contextComposition: { promptSections: Rows } })
         .contextComposition.promptSections;
 
-    // What Pi builds, the addendum split into its appends: the workspace's and the Agent's,
+    // What Pi builds, the addendum split into its appends: the Agent's, then the workspace's,
     // which carry the addendum's tag lines, as Pi's other sections carry theirs.
     const agent = await create({
       systemPrompt: "Answer in haiku.",
@@ -1275,19 +1275,19 @@ export default function (pi) {
     expect(before.find((row) => row.key === "preamble")?.source).toEqual({ kind: "pi", name: "" });
     expect(before.filter((row) => row.key.startsWith("addendum/"))).toEqual([
       {
-        key: "addendum/workspace",
-        chars: "<addendum>\nAnswer in haiku.".length,
-        source: { kind: "workspace", name: "" },
+        key: "addendum/agent",
+        chars: "<addendum>\nBe terse.".length,
+        source: { kind: "agent", name: "Reviewer" },
       },
       {
-        key: "addendum/agent",
-        chars: "Be terse.\n</addendum>".length,
-        source: { kind: "agent", name: "Reviewer" },
+        key: "addendum/workspace",
+        chars: "Answer in haiku.\n</addendum>".length,
+        source: { kind: "workspace", name: "" },
       },
     ]);
     expect(agent.promptSection("addendum/agent")).toEqual({
       key: "addendum/agent",
-      text: "Be terse.\n</addendum>",
+      text: "<addendum>\nBe terse.",
     });
 
     // A session without an Agent loads the hook. Before its first request nothing is recorded,
@@ -1380,7 +1380,7 @@ export default function (pi) {
 
   it("shows as Whole prompt exactly the prompt sent when no extension edits it", async () => {
     // Nothing edits this Agent's prompt, so Whole prompt joins Pi's sections, the addendum split
-    // into the workspace's and the Agent's appends.
+    // into the Agent's and the workspace's appends.
     const backend = await create({
       systemPrompt: "Answer in haiku.",
       agentDefinition: { name: "Reviewer", instructions: { mode: "append", text: "Be terse." } },
@@ -1393,8 +1393,8 @@ export default function (pi) {
     const rows = stats.contextComposition.promptSections;
     expect(rows.some((row) => row.source.kind === "extensions")).toBe(false);
     expect(rows.filter((row) => row.key.startsWith("addendum/")).map((row) => row.key)).toEqual([
-      "addendum/workspace",
       "addendum/agent",
+      "addendum/workspace",
     ]);
     expect(await panelWholePrompt(rows, (key) => backend.promptSection(key).text)).toBe(system);
     expect(stats.contextComposition.piSystemPromptChars).toBe(system.length);

@@ -34,6 +34,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { DurableJobs } from "../plugins/background-jobs/contract.js";
+import { BasePromptDoc } from "../plugins/project-context/contract.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
 import {
   SESSION_REPORTER_TASK,
@@ -1036,16 +1037,17 @@ export class SessionHost {
     // `oppi.agent` as it is now): the runtime, which forks as its initial value. A fork at the
     // first message has no entry to branch from, so the new conversation also takes those copies
     // here. One place, so both shapes launch as their source: its Extensions, MCP, Skills, AGENTS
-    // files, instructions, and delegation.
+    // files, base prompt, instructions, and delegation.
     const carried = {
       runtime: await harness.snapshot(DurableRuntime, sourceId, BACKGROUND_CONTEXT),
       agent: await harness.snapshot(AgentDoc, sourceId, BACKGROUND_CONTEXT),
       launch: await harness.snapshot(OppiAgentDoc, sourceId, BACKGROUND_CONTEXT),
+      basePrompt: await harness.snapshot(BasePromptDoc, sourceId, BACKGROUND_CONTEXT),
     };
     const carry =
       (copyEngineDocs: boolean) =>
       async (tx: Tx, id: ConversationId): Promise<void> => {
-        const { runtime, agent, launch } = carried;
+        const { runtime, agent, launch, basePrompt } = carried;
         await also?.(tx, id);
         if (runtime) {
           const doc = await tx.doc(DurableRuntime, id);
@@ -1058,6 +1060,7 @@ export class SessionHost {
         // (such as MCP) is not attached yet.
         if (agent) Object.assign(await tx.doc(AgentDoc, id), structuredClone(agent));
         if (launch) Object.assign(await tx.doc(OppiAgentDoc, id), structuredClone(launch));
+        if (basePrompt) Object.assign(await tx.doc(BasePromptDoc, id), structuredClone(basePrompt));
       };
     const ownership = { kind: "ownerless" } as const;
     if (branchPoint !== undefined) {

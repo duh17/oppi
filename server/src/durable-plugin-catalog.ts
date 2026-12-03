@@ -168,8 +168,9 @@ export class DurablePluginCatalog {
   }
 
   /**
-   * Installed built-in plugins, in install order, with `project-context` first so the base prompt,
-   * AGENTS files, and Skills open every durable session before tool and plugin guidelines.
+   * Installed built-in plugins, in install order, with `project-context` first: pi-durable lays
+   * out sections in extension order, so the base prompt, AGENTS files, Agent text, Skills, and
+   * Oppi's appends open every durable session before other extensions' guidelines.
    */
   private get bundled(): readonly LoadedPlugin[] {
     const all = (this.host?.plugins ?? []).filter((plugin) => plugin.source === "built-in");

@@ -64,6 +64,8 @@ A session's prompt is built from these parts. A chat's **Context** panel shows w
 
 Oppi adds the last three only when you turn them on. **Server Settings → Prompt Texts** shows each text as sessions get it. You can edit one or **Reset to Oppi's Default**. A new session, or a running one after `/reload`, uses the current settings.
 
+A durable session sends these parts in one order: Pi's system prompt, project context, `APPEND_SYSTEM.md` and the Agent's instructions, Skills, the workspace instructions and Oppi's texts, plugin guidance, then the working directory. A classic session keeps Pi's order: `APPEND_SYSTEM.md`, the Agent's instructions, the workspace instructions, and Oppi's texts follow Pi's system prompt, ahead of project context.
+
 A sandbox session starts from Oppi's sandbox prompt instead of `SYSTEM.md` and never gets the two hints ([Sandbox](sandbox.md)).
 
 ## Schedules

@@ -3847,10 +3847,15 @@ describe("server durable managed runtime", () => {
       chars: sent.oppi_append!.length,
       source: { kind: "workspace", name: "" },
     });
-    // No Agent: Pi's base prompt opens the prompt, before Oppi's appends and plugin guidelines.
+    // No Agent: Pi's base prompt opens the prompt, before Oppi's appends and plugin guidelines,
+    // and the working directory closes it.
     expect(rows[0]?.key).toBe("preamble");
     expect(byKey.get("preamble")?.source).toEqual({ kind: "pi", name: "" });
-    expect(byKey.get("cwd")?.source).toEqual({ kind: "pi", name: "" });
+    expect(rows.at(-1)).toEqual({
+      key: "instructions",
+      chars: sent.instructions!.length,
+      source: { kind: "pi", name: "" },
+    });
     expect(byKey.get("ask-guidelines")?.source).toEqual({ kind: "plugin", name: DurableAsk.name });
     // The text is read on demand and is exactly what the model got.
     expect(
@@ -4950,7 +4955,7 @@ describe("server durable managed runtime", () => {
     expect(data.entries.map((entry) => entry.message?.role)).toEqual(["user", "assistant"]);
     expect(data.entries[1]).toMatchObject({ parentId: data.entries[0]!.id });
     expect(data.leafId).toBe(data.entries[1]!.id);
-    expect(data.systemPrompt).toContain("<cwd>");
+    expect(data.systemPrompt).toContain("<instructions>\nWorking directory: ");
     expect(data.tools.map((tool) => tool.name)).toContain("bash");
 
     // The phone's Share reaches the same exporter; a durable session has no Pi session file.

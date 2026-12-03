@@ -36,11 +36,13 @@ import {
 import { getSystemMessageText } from "@earendil-works/pi-ai";
 import { computeCacheWaste } from "./cache-miss.js";
 import {
+  addendumParts,
   durablePromptSections,
   promptSectionSnapshots,
   promptSectionText,
   providerPromptRows,
   providerPromptSections,
+  type PromptPart,
   type PromptSection,
 } from "./prompt-sections.js";
 import {
@@ -72,7 +74,7 @@ import {
   toolAllowed,
   type OppiAgentState,
 } from "./durable-agent.js";
-import { piBaseSystemPrompt, piToolNames } from "./pi-global-config.js";
+import { piBaseSystemPrompt, piToolNames, type DurableBasePrompt } from "./pi-global-config.js";
 import { readOppiPromptText } from "./oppi-prompt-texts.js";
 import type { AgentBackend, BackendRunState } from "./agent-backend.js";
 import { readRequestDisplay, type DurableAgentController } from "./durable-agent-controller.js";
@@ -111,7 +113,7 @@ import {
   type RevisionedEnabled,
 } from "./settings/config-settings.js";
 import {
-  dropInstructionsWorkspacePrompt,
+  convergePromptLayout,
   syncProjectContext,
   type PresentedResources,
 } from "./durable-prompt-sections.js";
@@ -358,6 +360,8 @@ export class DurableBackend implements AgentBackend {
     /** The session's effective Pi settings, the same manager its Pi Tools setting came from. */
     private readonly piSettings: SettingsManager,
     private readonly navigation: DurableNavigation | undefined,
+    /** What the `addendum` joins as the session's Agent and `APPEND_SYSTEM.md` make it now. */
+    private readonly addendumParts: () => readonly PromptPart[],
   ) {
     this.registry = new ModelRegistry(modelRuntime);
   }
@@ -430,6 +434,16 @@ export class DurableBackend implements AgentBackend {
         })
       : undefined;
     const resolvedPiTools = sessionPiTools(compiled, piTools);
+    // Pi's base prompt for this session, read where a conversation is created or laid out again.
+    const basePrompt = (): DurableBasePrompt =>
+      piBaseSystemPrompt({
+        cwd: hostCwd,
+        agentDir,
+        // A sandbox's `.pi/` is in its guest-writable workspace: only the global files count.
+        projectTrusted: projectTrusted && !sandbox,
+        sandbox,
+        tools: resolvedPiTools,
+      });
     // A plugin or Skill the Agent names that this engine cannot load is skipped: say so, rather
     // than start a session that quietly does less than its definition says.
     const warnings = durableAgentWarnings({
@@ -449,7 +463,7 @@ export class DurableBackend implements AgentBackend {
       hostCwd,
       cwd,
       sandbox,
-      projectTrusted,
+      basePrompt,
       piTools: resolvedPiTools,
       hostExtensionIds,
       ...(compiled ? { compiled } : {}),
@@ -563,6 +577,7 @@ export class DurableBackend implements AgentBackend {
         sandboxEnv,
         resources,
         loadResources,
+        basePrompt,
       });
     } catch (error) {
       await host.closeMcp(session.id);
@@ -602,7 +617,7 @@ export class DurableBackend implements AgentBackend {
       hostCwd: string;
       cwd: string;
       sandbox: boolean;
-      projectTrusted: boolean;
+      basePrompt: () => DurableBasePrompt;
       piTools: ReadonlySet<string>;
       hostExtensionIds: readonly string[];
       compiled?: CompiledAgentCapabilities;
@@ -652,17 +667,7 @@ export class DurableBackend implements AgentBackend {
       grant,
       notify: host.runtime.notifyExtension,
       notifies: host.runtime.offersNotify(session.id),
-      instructions: {
-        cwd: target.cwd,
-        base: piBaseSystemPrompt({
-          cwd: target.hostCwd,
-          agentDir: getAgentDir(),
-          // A sandbox's `.pi/` is in its guest-writable workspace: only the global files count.
-          projectTrusted: target.projectTrusted && !target.sandbox,
-          sandbox: target.sandbox,
-          tools: target.piTools,
-        }),
-      },
+      instructions: { cwd: target.cwd, base: target.basePrompt() },
     });
     return { doc: created.doc, spawn, created };
   }
@@ -682,6 +687,7 @@ export class DurableBackend implements AgentBackend {
       sandboxEnv: GondolinExecutionEnv | undefined;
       resources: PresentedResources;
       loadResources: () => Promise<PresentedResources>;
+      basePrompt: () => DurableBasePrompt;
     },
   ): Promise<DurableBackend> {
     const { harness, models, session, host } = options;
@@ -715,7 +721,6 @@ export class DurableBackend implements AgentBackend {
           "A bound server durable session cannot switch execution runtime or sandbox workspace",
         );
       conversation = existing;
-      await dropInstructionsWorkspacePrompt(existing, workspace?.systemPrompt);
       // The Session this conversation belongs to, for hooks and tasks of durable extensions. A
       // conversation bound before the document existed gets it here.
       if (
@@ -736,6 +741,13 @@ export class DurableBackend implements AgentBackend {
             (await tx.doc(AgentDoc, existing.id)).cwd = cwd;
           }, BACKGROUND_CONTEXT);
       }
+      // After the cwd: its `instructions` name it.
+      await convergePromptLayout(existing, {
+        stored: await harness.snapshot(BasePromptDoc, existing.id, BACKGROUND_CONTEXT),
+        cwd,
+        base: target.basePrompt,
+        workspacePrompt: workspace?.systemPrompt,
+      });
       // Bound conversations store exact extension/tool names. Enroll the native
       // UI ports and this attachment's MCP extension too, without overriding
       // their launch tool policy.
@@ -863,6 +875,17 @@ export class DurableBackend implements AgentBackend {
         readInView,
         target.piSettings,
         options.navigation,
+        () => {
+          const append = target.basePrompt().append;
+          const definition = options.agentDefinition;
+          return addendumParts({
+            base: append === undefined ? [] : [append],
+            oppi: [],
+            ...(definition?.instructions?.mode === "append"
+              ? { agent: { name: definition.name, text: definition.instructions.text } }
+              : {}),
+          });
+        },
       );
       backend.ui = await DurableUIProjection.create(harness, conversation, options.onEvent);
       // Last, so nothing after it can fail with the toggle registered. The attach's `{ add }`
@@ -1625,6 +1648,7 @@ export class DurableBackend implements AgentBackend {
           sections: system?.sections ?? {},
           extensions: agent.extensions,
           appends: this.resources.appends,
+          addendum: this.addendumParts(),
           ...(launched?.agent ? { agentName: launched.agent.name } : {}),
           ...(launched?.replacePrompt ? { replacePrompt: true } : {}),
         }),

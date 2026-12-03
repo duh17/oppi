@@ -178,11 +178,18 @@ export interface DurableBasePromptSections {
   readonly docs?: string;
 }
 
+/** A durable session's base prompt and its `APPEND_SYSTEM.md`, as `piBaseSystemPrompt` reads them. */
+export interface DurableBasePrompt {
+  readonly sections: DurableBasePromptSections;
+  readonly append?: string;
+}
+
 /**
  * A durable session's base prompt, as Pi's resource loader makes a classic session's: the trusted
  * project's `.pi/SYSTEM.md`, else `~/.pi/agent/SYSTEM.md`, else Pi's own preamble, tool list,
  * rules and docs for the Pi tools the session starts with (`SANDBOX_SYSTEM_PROMPT` in a sandbox);
- * and `APPEND_SYSTEM.md` found the same way. Read once, when the session's agent is configured.
+ * and `APPEND_SYSTEM.md` found the same way. Read once: when the session's agent is configured, or
+ * when a conversation from an older layout is laid out again (`convergePromptLayout`).
  */
 export function piBaseSystemPrompt(options: {
   /** The host folder a project's `.pi/` is in. */
@@ -192,7 +199,7 @@ export function piBaseSystemPrompt(options: {
   sandbox: boolean;
   /** The session's tool names; Pi's own among them are the ones its default prompt lists. */
   tools: Iterable<string>;
-}): { system: string; sections: DurableBasePromptSections; append?: string } {
+}): DurableBasePrompt {
   const found = (name: string): string | undefined => {
     const project = join(options.cwd, ".pi", name);
     if (options.projectTrusted && existsSync(project)) return project;
@@ -208,11 +215,8 @@ export function piBaseSystemPrompt(options: {
       : buildPiDefaultSystemPromptSections(
           [...options.tools].filter((name) => SETTING_TOOL_NAMES.has(name)),
         );
-  const system = [sections.preamble, sections.tools, sections.rules, sections.docs]
-    .filter((section) => section !== undefined)
-    .join("\n\n");
   const append = read(found("APPEND_SYSTEM.md"));
-  return append === undefined ? { system, sections } : { system, sections, append };
+  return append === undefined ? { sections } : { sections, append };
 }
 
 /** Pi's ordered system prompt sections for `options`, as Pi builds them for a classic session. */

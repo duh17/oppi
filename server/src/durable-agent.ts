@@ -16,11 +16,13 @@ import {
   PI_BUILTIN_TOOL_NAMES,
   PI_DEFAULT_TOOL_NAMES,
   piToolListError,
+  type DurableBasePrompt,
 } from "./pi-global-config.js";
 import { piToolNameMatcher } from "./pi-mcp-internals.js";
 import type { ThinkingLevel } from "./thinking-levels.js";
 import type { Session } from "./types.js";
 import { LIVE_VOICE_EXTENSION } from "../plugins/live-voice/contract.js";
+import type { BasePrompt } from "../plugins/project-context/contract.js";
 
 type DurableToolPolicy = NonNullable<NonNullable<Session["launch"]>["tools"]>;
 
@@ -105,45 +107,29 @@ export interface SavedAgent {
   definition: AgentDefinition;
 }
 
-/** A durable session's base prompt, as `piBaseSystemPrompt` reads it. */
-export type DurableBasePrompt = {
-  system: string;
-  sections?: {
-    readonly preamble: string;
-    readonly tools?: string;
-    readonly rules?: string;
-    readonly docs?: string;
-  };
-  append?: string;
-};
-
-/** The base prompt sections written to `ProjectContextDoc` when a durable conversation starts. */
-export type DurableBasePromptDoc = {
-  readonly preamble: string;
-  readonly tools?: string;
-  readonly rules?: string;
-  readonly docs?: string;
-};
-
 /**
- * Split a durable session's prompt into its top-of-prompt base sections (`preamble`, `tools`,
- * `rules`, `docs`, rendered by `project-context` first) and its tail `instructions`
- * (`APPEND_SYSTEM.md` and the Agent's `append` text, rendered last by pi-durable). A `replace`
- * Agent's text becomes `preamble` with no `APPEND_SYSTEM.md` or default Pi sections.
+ * A durable session's `BasePromptDoc`: Pi's base prompt sections, then the `addendum` of
+ * `APPEND_SYSTEM.md` and the Agent's `append` text. A `replace` Agent's text is the whole base
+ * prompt (`preamble`), with no `APPEND_SYSTEM.md` or default Pi sections.
  */
-function durablePromptParts(options: {
-  base: DurableBasePrompt;
-  instructions?: AgentDefinition["instructions"];
-}): { basePrompt: DurableBasePromptDoc; instructions?: string } {
-  const { base, instructions } = options;
-  if (instructions?.mode === "replace") {
-    return { basePrompt: { preamble: instructions.text } };
-  }
-  const basePrompt: DurableBasePromptDoc = base.sections ?? { preamble: base.system };
-  const tail = [base.append, instructions?.mode === "append" ? instructions.text : undefined]
+function durableBasePrompt(
+  base: DurableBasePrompt,
+  instructions: AgentDefinition["instructions"] | undefined,
+): BasePrompt {
+  if (instructions?.mode === "replace") return { preamble: instructions.text };
+  const addendum = [base.append, instructions?.mode === "append" ? instructions.text : undefined]
     .filter(Boolean)
     .join("\n\n");
-  return tail ? { basePrompt, instructions: tail } : { basePrompt };
+  return addendum ? { ...base.sections, addendum } : { ...base.sections };
+}
+
+/**
+ * A durable conversation's `instructions`: its runtime facts, the working directory. pi-durable
+ * renders `instructions` after every extension's sections, so they close the prompt; the base
+ * prompt, AGENTS files, Agent text, and Skills open it (`PROMPT_SECTIONS`).
+ */
+export function runtimeInstructions(cwd: string): string {
+  return `Working directory: ${cwd}`;
 }
 
 /**
@@ -340,8 +326,9 @@ function narrowTools(
 }
 
 /**
- * `instructions` with its `Working directory` line pointing at `cwd`, for legacy conversations
- * created before `cwd` moved to the `project-context` extension's `<cwd>` section.
+ * `instructions` with its `Working directory` line pointing at `cwd`: `runtimeInstructions(cwd)`
+ * for a conversation in the current layout, and the same edit for one an attach has yet to lay
+ * out again (`convergePromptLayout`), whose other text must survive until then.
  */
 export function retargetInstructions(
   instructions: string | undefined,
@@ -350,7 +337,7 @@ export function retargetInstructions(
   if (instructions === undefined) return undefined;
   const line = /^Working directory: .*$/m;
   return line.test(instructions)
-    ? instructions.replace(line, `Working directory: ${cwd}`)
+    ? instructions.replace(line, runtimeInstructions(cwd))
     : instructions;
 }
 
@@ -417,8 +404,8 @@ interface DurableAgentInput {
   notifies: boolean;
   grant: boolean;
   /**
-   * Where the instructions come from and the base prompt they start from; unset keeps the base
-   * agent's (a child without an Agent).
+   * The working directory `instructions` name and the base prompt `BasePromptDoc` starts from;
+   * unset keeps the base agent's (a child without an Agent copies its parent's).
    */
   instructions?: { cwd: string; base: DurableBasePrompt };
 }
@@ -434,7 +421,7 @@ interface DurableAgentInput {
 export function resolveDurableAgent(input: DurableAgentInput): {
   change: DurableAgentChange;
   doc: OppiAgentState;
-  basePrompt?: DurableBasePromptDoc;
+  basePrompt?: BasePrompt;
 } {
   const { saved, runtime, loaded, compiled } = input;
   const definition = saved?.definition;
@@ -531,22 +518,12 @@ export function resolveDurableAgent(input: DurableAgentInput): {
 
   const preset = definition?.sessionDefaults;
   const thinkingLevel = input.thinkingLevel ?? preset?.thinkingLevel;
-  const promptParts = input.instructions
-    ? durablePromptParts({
-        base: input.instructions.base,
-        ...(definition?.instructions ? { instructions: definition.instructions } : {}),
-      })
-    : undefined;
   const change: DurableAgentChange = {
     ...(input.model ? { model: input.model } : {}),
     ...(thinkingLevel ? { thinkingLevel } : {}),
     extensions,
     tools,
-    ...(promptParts
-      ? {
-          instructions: promptParts.instructions ?? null,
-        }
-      : {}),
+    ...(input.instructions ? { instructions: runtimeInstructions(input.instructions.cwd) } : {}),
   };
 
   const doc: OppiAgentState = saved
@@ -602,7 +579,9 @@ export function resolveDurableAgent(input: DurableAgentInput): {
   return {
     change,
     doc,
-    ...(promptParts ? { basePrompt: promptParts.basePrompt } : {}),
+    ...(input.instructions
+      ? { basePrompt: durableBasePrompt(input.instructions.base, definition?.instructions) }
+      : {}),
   };
 }
 

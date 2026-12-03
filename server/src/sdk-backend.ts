@@ -120,7 +120,7 @@ import {
 import { piDefaultTools } from "./durable-agent.js";
 import { piSystemPromptSections, piToolNames, SANDBOX_SYSTEM_PROMPT } from "./pi-global-config.js";
 import {
-  classicAppendParts,
+  addendumParts,
   classicPromptSections,
   promptSectionSnapshots,
   promptSectionText,
@@ -1393,11 +1393,12 @@ export class SdkBackend implements AgentBackend {
         });
         // A saved-Agent replacement remains authoritative: Oppi's appends, when there are
         // any, stand in for Pi's discovered APPEND_SYSTEM.md. Otherwise Pi's discovered
-        // APPEND_SYSTEM.md comes first, then Oppi's appends. A global SYSTEM.md replacement
-        // remains the base system prompt and does not suppress them.
+        // APPEND_SYSTEM.md comes first, then the Agent's append, then Oppi's appends
+        // (`addendumParts`). A global SYSTEM.md replacement remains the base system prompt
+        // and does not suppress them.
         promptSources.appends = replace
-          ? classicAppendParts(oppi.length > 0 ? { base: [], oppi } : { base, oppi: [] })
-          : classicAppendParts({
+          ? addendumParts(oppi.length > 0 ? { base: [], oppi } : { base, oppi: [] })
+          : addendumParts({
               base,
               oppi,
               ...(agentDefinition?.instructions?.mode === "append"

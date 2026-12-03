@@ -21,7 +21,7 @@ import type {
 } from "./durable-extension-api.js";
 import { childDelegationGrant } from "./agent-launch-service.js";
 import type { AgentDefinition, AgentMcpServerFact } from "./agent-definition.js";
-import { BASE_PROMPT_SECTIONS, BasePromptDoc } from "../plugins/project-context/contract.js";
+import { BASE_PROMPT_FIELDS, BasePromptDoc } from "../plugins/project-context/contract.js";
 import {
   OppiAgentDoc,
   resolveDurableAgent,
@@ -412,7 +412,7 @@ export class DurableThreads {
         : {}),
       // A saved Agent's child starts from Pi's base prompt as its own session would; the project's
       // `.pi/` files count only for a top-level launch, which resolves the project's trust. So
-      // does every child in another workspace: its parent's instructions may hold the parent
+      // does every child in another workspace: its parent's base prompt may hold the parent
       // project's trusted `.pi/SYSTEM.md` and `APPEND_SYSTEM.md`, which are not that workspace's.
       ...(saved || other
         ? {
@@ -444,16 +444,13 @@ export class DurableThreads {
         if (workspaceId !== undefined) to.workspaceId = workspaceId;
         if (worktree) to.worktreeId = worktree.id;
         Object.assign(await tx.doc(OppiAgentDoc, child), structuredClone(doc));
+        // Its own base prompt and addendum, or a copy of its parent's.
+        const ownBasePrompt = basePrompt ?? (await tx.doc(BasePromptDoc, parentId));
         const childBasePrompt = await tx.doc(BasePromptDoc, child);
-        if (basePrompt) {
-          for (const { field } of BASE_PROMPT_SECTIONS) delete childBasePrompt[field];
-          Object.assign(childBasePrompt, basePrompt);
-        } else {
-          const parentBasePrompt = await tx.doc(BasePromptDoc, parentId);
-          for (const { field } of BASE_PROMPT_SECTIONS) {
-            if (parentBasePrompt[field] !== undefined)
-              childBasePrompt[field] = parentBasePrompt[field];
-          }
+        for (const field of BASE_PROMPT_FIELDS) {
+          const value = ownBasePrompt[field];
+          if (value === undefined) delete childBasePrompt[field];
+          else childBasePrompt[field] = value;
         }
         const cwd = worktree?.path ?? elsewhere;
         if (cwd === undefined) return;

@@ -10,6 +10,11 @@ import {
   type FauxResponseStep,
 } from "@earendil-works/pi-ai/providers/faux";
 import type { NotifyInput } from "../plugins/notify/contract.js";
+import {
+  BASE_PROMPT_FIELDS,
+  BasePromptDoc,
+  type BasePrompt,
+} from "../plugins/project-context/contract.js";
 import { AgentDoc, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import { SessionHost } from "../src/durable-harness.js";
 import { OppiAgentDoc } from "../src/durable-agent.js";
@@ -40,8 +45,20 @@ import { DurableLiveVoice } from "../plugins/live-voice/server.js";
  * ls, find, grep, nor codemode is offered. Note the reattached sessions: their `{ add }` edit
  * applies to the Harness default selection.
  */
-/** The `project-context` sections: AGENTS files, Skills, then Oppi's appends. */
-const PROMPT_SECTIONS = ["project_context", "skills", "oppi_append"];
+/**
+ * The `project-context` sections: Pi's base prompt, AGENTS files, the addendum, Skills, then
+ * Oppi's appends.
+ */
+const PROMPT_SECTIONS = [
+  "preamble",
+  "tools",
+  "rules",
+  "docs",
+  "project_context",
+  "addendum",
+  "skills",
+  "oppi_append",
+];
 
 /**
  * A bare session is plain Pi: Pi's tools, the core built-ins (file tools, project context), the
@@ -64,16 +81,8 @@ const PLAIN_PI = [
 ];
 const PLAIN_PI_TOOLS = ["read", "write", "edit", "bash"];
 /** `internal-urls` is selected but renders nothing for a bare session (`describe`). */
-const PLAIN_PI_SECTIONS = [
-  "preamble",
-  "tools",
-  "rules",
-  "docs",
-  ...PROMPT_SECTIONS,
-  "cwd",
-  "internal-urls",
-  "codemode",
-];
+/** The conversation's `instructions`, its working directory, close the prompt. */
+const PLAIN_PI_SECTIONS = [...PROMPT_SECTIONS, "internal-urls", "codemode", "instructions"];
 
 const PINNED = {
   host: {
@@ -772,11 +781,41 @@ describe("durable prompt appends", () => {
     expect(order.every((index) => index >= 0)).toBe(true);
     expect([...order].sort((a, b) => a - b)).toEqual(order);
     expect(prompts[0]).not.toContain(GUIDE);
-    // The prompt opens with the Agent's replacement prompt and includes `<cwd>` (no Pi default sections).
+    // The prompt opens with the Agent's replacement prompt (no Pi default sections) and closes
+    // with the working directory.
     expect(prompts[0]!.startsWith("REPLACEMENT_MARKER\n\n")).toBe(true);
-    expect(prompts[0]).toMatch(/<cwd>\n[^\n]+\n<\/cwd>/);
+    expect(prompts[0]).toMatch(/\n\n<instructions>\nWorking directory: [^\n]+\n<\/instructions>$/);
     expect(prompts[0]).not.toContain("<tools>");
     expect(prompts[0]).not.toContain("<rules>");
+  });
+
+  it("keeps a saved Agent's replacement prompt in a branch from the first message", async () => {
+    const { prompts, steps } = capturing(2);
+    const f = await fixture(steps);
+    const agent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Replacer",
+      instructions: { mode: "replace", text: "REPLACEMENT_MARKER" },
+    });
+    const { session, workspace } = workspaceSession(f, "host", {
+      status: "launching",
+      requestedAt: 1,
+      agentId: agent.id,
+      agentVersion: 1,
+    } as Session["launch"]);
+    await f.manager.startSession(session.id, workspace);
+    await turn(f, session.id);
+    // The first message has no entry to branch from: the branch is a new conversation.
+    const { nodes } = (await f.manager.runCommand(session.id, {
+      type: "get_session_tree",
+      filterMode: "no-tools",
+    })) as { nodes: { id: string; textPreview?: string }[] };
+    const first = nodes.find((node) => node.textPreview === "hello")!;
+    await f.manager.runCommand(session.id, { type: "navigate_tree", targetId: first.id });
+    await turn(f, session.id);
+    await f.manager.stopSession(session.id);
+
+    expect(prompts[1]).toBe(prompts[0]);
+    expect(prompts[1]!.startsWith("REPLACEMENT_MARKER\n\n")).toBe(true);
   });
 
   it("keeps a saved Agent's appended text that starts with the workspace prompt", async () => {
@@ -802,30 +841,155 @@ describe("durable prompt appends", () => {
     await turn(f, created.session.id);
     await f.manager.stopSession(created.session.id);
 
-    expect(prompts[0]).toContain(`<instructions>\n${own}\n</instructions>`);
+    expect(prompts[0]).toContain(`<addendum>\n${own}\n</addendum>`);
   });
 
-  it("renders the workspace prompt once for a conversation whose instructions still carry it", async () => {
-    const { prompts, steps } = capturing(1);
-    const f = await fixture(steps);
-    const { session, workspace } = withWorkspacePrompt(f, "host");
-    await f.manager.startSession(session.id, workspace);
-    // As a legacy conversation created before the base prompt and workspace prompt moved out of its instructions.
-    const harness: Harness = (await f.opening.mock.results.at(-1)!.value).harness;
-    const id = f.storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
-    const conversation = (await harness.conversation(id, context))!;
-    await conversation.commit(async (tx) => {
-      const agent = await tx.doc(AgentDoc, id);
-      agent.instructions = `Legacy base\n\nWorking directory: ${workspace.id}\n\n${WORKSPACE_PROMPT}`;
-    }, context);
-    await f.manager.stopSession(session.id);
+  // Pi's base prompt as an older server build stored it, naming that build's folder.
+  const STALE_PI_BASE = [
+    "You are a coding assistant running inside pi, a coding agent harness. Stale wording.",
+    "<docs>\n- Main documentation: /srv/oppi/server/dist/.builds/20261202-010937/node_modules/@earendil-works/pi-coding-agent/README.md\n</docs>",
+  ].join("\n\n");
+  const OWN = "AGENT_APPEND_MARKER";
+  const REPLACEMENT = "AGENT_REPLACEMENT_MARKER";
 
-    await f.manager.startSession(session.id, workspace);
-    await turn(f, session.id);
-    await f.manager.stopSession(session.id);
+  // Each stored layout an older release left, from a conversation's new-layout state: its
+  // `BasePromptDoc` and its `instructions` (the working directory line).
+  const OLDER_LAYOUTS: {
+    name: string;
+    instructions: { mode: "append" | "replace"; text: string };
+    rewrite: (base: BasePrompt, runtime: string) => { base: BasePrompt; instructions: string };
+  }[] = [
+    {
+      name: "the whole prompt in instructions, with Pi's base from an older build",
+      instructions: { mode: "append", text: OWN },
+      rewrite: (_base, runtime) => ({
+        base: {},
+        instructions: `${STALE_PI_BASE}\n\n${runtime}\n\n${WORKSPACE_PROMPT}\n\n${OWN}`,
+      }),
+    },
+    {
+      name: "a replacing Agent's prompt in instructions",
+      instructions: { mode: "replace", text: REPLACEMENT },
+      rewrite: (_base, runtime) => ({ base: {}, instructions: `${REPLACEMENT}\n\n${runtime}` }),
+    },
+    {
+      name: "the base prompt stored, the Agent's text still in instructions",
+      instructions: { mode: "append", text: OWN },
+      rewrite: ({ addendum: _moved, ...base }) => ({ base, instructions: OWN }),
+    },
+  ];
 
-    expect(prompts[0]!.split(WORKSPACE_PROMPT)).toHaveLength(2);
-  });
+  it.each(OLDER_LAYOUTS)(
+    "lays out a conversation stored with $name as a new one, once",
+    async ({ instructions, rewrite }) => {
+      const { prompts, steps } = capturing(5);
+      const f = await fixture(steps, undefined, HINTS_ON);
+      const agent = f.storage.getAgentDefinitionStore().createAgent({
+        name: "Layout",
+        instructions,
+      });
+      const { session, workspace } = workspaceSession(f, "host", {
+        status: "launching",
+        requestedAt: 1,
+        agentId: agent.id,
+        agentVersion: 1,
+      } as Session["launch"]);
+      workspace.systemPrompt = WORKSPACE_PROMPT;
+      f.storage.updateWorkspace(workspace.id, { systemPrompt: WORKSPACE_PROMPT });
+      await f.manager.startSession(session.id, workspace);
+      await turn(f, session.id);
+
+      // Stored as the older release left it, and sent so once in this attach.
+      const harness: Harness = (await f.opening.mock.results.at(-1)!.value).harness;
+      const id = f.storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
+      const stored = async () => ({
+        base: await harness.snapshot(BasePromptDoc, id, context),
+        instructions: (await harness.snapshot(AgentDoc, id, context))?.instructions,
+      });
+      const fresh = await stored();
+      const older = rewrite(fresh.base!, fresh.instructions!);
+      await (await harness.conversation(id, context))!.commit(async (tx) => {
+        const base = await tx.doc(BasePromptDoc, id);
+        for (const field of BASE_PROMPT_FIELDS) delete base[field];
+        Object.assign(base, older.base);
+        (await tx.doc(AgentDoc, id)).instructions = older.instructions;
+      }, context);
+      await turn(f, session.id);
+      await f.manager.stopSession(session.id);
+
+      // Each later attach sends the new conversation's prompt, byte for byte, and writes nothing.
+      for (let attach = 0; attach < 3; attach++) {
+        await f.manager.startSession(session.id, workspace);
+        await turn(f, session.id);
+        await f.manager.stopSession(session.id);
+        expect(await stored()).toEqual(fresh);
+      }
+      expect(prompts[1]).not.toBe(prompts[0]);
+      expect(prompts.slice(2)).toEqual([prompts[0], prompts[0], prompts[0]]);
+      expect(prompts[0]).not.toContain(".builds/");
+      expect(prompts[0]!.split(instructions.text)).toHaveLength(2);
+      expect(prompts[0]!.split(WORKSPACE_PROMPT)).toHaveLength(2);
+    },
+  );
+
+  // A branch forks `pi.agent` as of its entry but `BasePromptDoc` as it is now: one from before
+  // the conversion gets the older `instructions` beside the layout they were moved into.
+  it.each(OLDER_LAYOUTS)(
+    "sends the new prompt in a branch from before a conversation stored with $name was laid out",
+    async ({ instructions, rewrite }) => {
+      const { prompts, steps } = capturing(4);
+      const f = await fixture(steps, undefined, HINTS_ON);
+      const agent = f.storage.getAgentDefinitionStore().createAgent({
+        name: "Layout",
+        instructions,
+      });
+      const { session, workspace } = workspaceSession(f, "host", {
+        status: "launching",
+        requestedAt: 1,
+        agentId: agent.id,
+        agentVersion: 1,
+      } as Session["launch"]);
+      workspace.systemPrompt = WORKSPACE_PROMPT;
+      f.storage.updateWorkspace(workspace.id, { systemPrompt: WORKSPACE_PROMPT });
+      await f.manager.startSession(session.id, workspace);
+      await turn(f, session.id);
+
+      const harness: Harness = (await f.opening.mock.results.at(-1)!.value).harness;
+      const id = f.storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
+      const fresh = {
+        base: (await harness.snapshot(BasePromptDoc, id, context))!,
+        instructions: (await harness.snapshot(AgentDoc, id, context))!.instructions!,
+      };
+      const older = rewrite(fresh.base, fresh.instructions);
+      await (await harness.conversation(id, context))!.commit(async (tx) => {
+        const base = await tx.doc(BasePromptDoc, id);
+        for (const field of BASE_PROMPT_FIELDS) delete base[field];
+        Object.assign(base, older.base);
+        (await tx.doc(AgentDoc, id)).instructions = older.instructions;
+      }, context);
+      await turn(f, session.id);
+      await f.manager.stopSession(session.id);
+      // Attached again: laid out as a new conversation.
+      await f.manager.startSession(session.id, workspace);
+      await turn(f, session.id);
+
+      const { nodes } = (await f.manager.runCommand(session.id, {
+        type: "get_session_tree",
+        filterMode: "no-tools",
+      })) as { nodes: { id: string; textPreview?: string }[] };
+      // Branching at the first message after the conversion continues from the reply before it.
+      const afterConversion = nodes.filter((node) => node.textPreview === "hello")[2]!;
+      await f.manager.runCommand(session.id, {
+        type: "navigate_tree",
+        targetId: afterConversion.id,
+      });
+      await turn(f, session.id);
+      await f.manager.stopSession(session.id);
+
+      expect(prompts[2]).toBe(prompts[0]);
+      expect(prompts[3]).toBe(prompts[0]);
+    },
+  );
 
   it("leaves out the docs and CLI hints while oppiDocsPrompt and oppiCliPrompt are off, and the guide while its setting is off", async () => {
     const { prompts, steps } = capturing(1);

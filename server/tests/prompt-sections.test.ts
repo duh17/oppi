@@ -4,7 +4,7 @@ import { createEventBus } from "@earendil-works/pi-coding-agent";
 
 import { DURABLE_MCP_EXTENSION_PREFIX } from "../src/durable-mcp.js";
 import {
-  classicAppendParts,
+  addendumParts,
   classicPromptSections,
   declareProviderPromptReporter,
   dropProviderPromptSource,
@@ -29,14 +29,14 @@ describe("durable prompt sections", () => {
 
   it("keeps prompt order and attributes each key to what controls it", () => {
     const sections = {
-      "background-jobs": "<background-jobs>\nproc\n</background-jobs>",
-      oppi_append: "Answer in haiku.\n\nGuide text",
       project_context: "<project_context>\nfiles\n</project_context>",
       skills: "<skills>\nlist\n</skills>",
+      oppi_append: "Answer in haiku.\n\nGuide text",
+      "background-jobs": "<background-jobs>\nproc\n</background-jobs>",
       codemode: "<codemode>\ntools\n</codemode>",
       notebook: "<notebook>\nindex\n</notebook>",
       mcp_servers: "<mcp_servers>\nservers\n</mcp_servers>",
-      instructions: "Base prompt",
+      instructions: "<instructions>\nWorking directory: /work\n</instructions>",
     };
     const rows = durablePromptSections({
       sections,
@@ -45,30 +45,24 @@ describe("durable prompt sections", () => {
         { part: "workspace", text: "Answer in haiku." },
         { part: "output-guide", text: "Guide text" },
       ],
+      addendum: [],
       agentName: "Worker",
     });
     expect(rows.map(({ key, source }) => ({ key, source }))).toEqual([
-      { key: "background-jobs", source: { kind: "plugin", name: "oppi.background-jobs" } },
-      { key: "oppi_append/workspace", source: { kind: "workspace", name: "" } },
-      { key: "oppi_append/output-guide", source: { kind: "oppi", name: "Mobile Output Guide" } },
       { key: "project_context", source: { kind: "agents", name: "" } },
       { key: "skills", source: { kind: "skills", name: "" } },
+      { key: "oppi_append/workspace", source: { kind: "workspace", name: "" } },
+      { key: "oppi_append/output-guide", source: { kind: "oppi", name: "Mobile Output Guide" } },
+      { key: "background-jobs", source: { kind: "plugin", name: "oppi.background-jobs" } },
       { key: "codemode", source: { kind: "pi", name: "codemode" } },
       { key: "notebook", source: { kind: "plugin", name: "notebook" } },
       { key: "mcp_servers", source: { kind: "mcp", name: "" } },
-      { key: "instructions", source: { kind: "agent", name: "Worker" } },
+      { key: "instructions", source: { kind: "pi", name: "" } },
     ]);
     // Each row is sized by the text it reads; Oppi's appends by their own part.
     for (const row of rows) expect(row.chars).toBe(promptSectionText(rows, row.key).text.length);
     expect(promptSectionText(rows, "oppi_append/workspace").text).toBe("Answer in haiku.");
     expect(promptSectionText(rows, "codemode").text).toBe(sections.codemode);
-    // A session without an Agent got Pi's base prompt, not a default Agent's.
-    const plain = durablePromptSections({
-      sections: { instructions: "Base prompt" },
-      extensions,
-      appends: [],
-    });
-    expect(plain[0]?.source).toEqual({ kind: "pi", name: "" });
   });
 
   it("keeps Oppi's appends whole when the sent section no longer matches the current settings", () => {
@@ -79,6 +73,7 @@ describe("durable prompt sections", () => {
         { part: "workspace", text: "New workspace prompt" },
         { part: "output-guide", text: "Guide text" },
       ],
+      addendum: [],
     });
     expect(promptSectionSnapshots(rows)).toEqual([
       { key: "oppi_append", chars: 32, source: { kind: "oppi", name: "" } },
@@ -86,18 +81,26 @@ describe("durable prompt sections", () => {
     expect(promptSectionText(rows, "oppi_append").text).toBe("Old workspace prompt\n\nGuide text");
   });
 
-  it("attributes durable base prompt sections to Pi, or to the Agent when replacePrompt is set", () => {
+  it("attributes the base prompt to Pi, or to a replacing Agent, the addendum to APPEND_SYSTEM.md then the Agent, and the working directory to Pi", () => {
+    const instructions = "<instructions>\nWorking directory: /work\n</instructions>";
     const baseSections = {
       preamble: "You are a coding assistant.",
       tools: "<tools>\n- read\n</tools>",
       rules: "<rules>\n- Be concise\n</rules>",
       docs: "<docs>\nPi docs\n</docs>",
-      cwd: "<cwd>\n/work\n</cwd>",
+      addendum: "<addendum>\nGlobal append\n\nBe terse.\n</addendum>",
+      instructions,
     };
+    const both = addendumParts({
+      base: ["Global append"],
+      oppi: [],
+      agent: { name: "Worker", text: "Be terse." },
+    });
     const plain = durablePromptSections({
       sections: baseSections,
       extensions,
       appends: [],
+      addendum: both,
       agentName: "Worker",
     });
     expect(plain.map(({ key, source }) => ({ key, source }))).toEqual([
@@ -105,18 +108,52 @@ describe("durable prompt sections", () => {
       { key: "tools", source: { kind: "pi", name: "" } },
       { key: "rules", source: { kind: "pi", name: "" } },
       { key: "docs", source: { kind: "pi", name: "" } },
-      { key: "cwd", source: { kind: "pi", name: "" } },
+      { key: "addendum/APPEND_SYSTEM.md", source: { kind: "pi", name: "APPEND_SYSTEM.md" } },
+      { key: "addendum/agent", source: { kind: "agent", name: "Worker" } },
+      { key: "instructions", source: { kind: "pi", name: "" } },
     ]);
-    const replaced = durablePromptSections({
-      sections: { preamble: "Agent prompt", cwd: "<cwd>\n/work\n</cwd>" },
+    expect(plain.map((row) => row.text).join("\n\n")).toBe(
+      Object.values(baseSections).join("\n\n"),
+    );
+
+    // An Agent that appends nothing: the addendum is all APPEND_SYSTEM.md.
+    const globalOnly = durablePromptSections({
+      sections: { addendum: "<addendum>\nGlobal append\n</addendum>" },
       extensions,
       appends: [],
+      addendum: addendumParts({ base: ["Global append"], oppi: [] }),
+      agentName: "Worker",
+    });
+    expect(promptSectionSnapshots(globalOnly)).toEqual([
+      {
+        key: "addendum/APPEND_SYSTEM.md",
+        chars: "<addendum>\nGlobal append\n</addendum>".length,
+        source: { kind: "pi", name: "APPEND_SYSTEM.md" },
+      },
+    ]);
+
+    // Sent before APPEND_SYSTEM.md changed: one row, the Agent's when it appends text.
+    const stale = { addendum: "<addendum>\nOld global append\n\nBe terse.\n</addendum>" };
+    const whole = (addendum: Parameters<typeof durablePromptSections>[0]["addendum"]) =>
+      promptSectionSnapshots(
+        durablePromptSections({ sections: stale, extensions, appends: [], addendum }),
+      ).map(({ key, source }) => ({ key, source }));
+    expect(whole(both)).toEqual([{ key: "addendum", source: { kind: "agent", name: "Worker" } }]);
+    expect(whole([])).toEqual([
+      { key: "addendum", source: { kind: "pi", name: "APPEND_SYSTEM.md" } },
+    ]);
+
+    const replaced = durablePromptSections({
+      sections: { preamble: "Agent prompt", instructions },
+      extensions,
+      appends: [],
+      addendum: [],
       agentName: "Reviewer",
       replacePrompt: true,
     });
     expect(replaced.map(({ key, source }) => ({ key, source }))).toEqual([
       { key: "preamble", source: { kind: "agent", name: "Reviewer" } },
-      { key: "cwd", source: { kind: "pi", name: "" } },
+      { key: "instructions", source: { kind: "pi", name: "" } },
     ]);
   });
 });
@@ -125,17 +162,17 @@ describe("classic prompt sections", () => {
   const sections = {
     preamble: "You are a coding assistant.",
     tools: "<tools>\n- read\n</tools>",
-    addendum: "<addendum>\nGlobal append\n\nAnswer in haiku.\n\nBe terse.\n</addendum>",
+    addendum: "<addendum>\nGlobal append\n\nBe terse.\n\nAnswer in haiku.\n</addendum>",
     cwd: "<cwd>\n/work\n</cwd>",
   };
   const text = Object.values(sections).join("\n\n");
-  const appends = classicAppendParts({
+  const appends = addendumParts({
     base: ["Global append"],
     oppi: [{ part: "workspace", text: "Answer in haiku." }],
     agent: { name: "Reviewer", text: "Be terse." },
   });
 
-  it("splits the addendum into Pi's, the workspace's and the Agent's appends, which join back to the prompt", () => {
+  it("splits the addendum into Pi's, the Agent's, and the workspace's appends, which join back to the prompt", () => {
     const rows = classicPromptSections({
       sections,
       text,
@@ -152,11 +189,11 @@ describe("classic prompt sections", () => {
         chars: "<addendum>\nGlobal append".length,
         source: { kind: "pi", name: "APPEND_SYSTEM.md" },
       },
-      { key: "addendum/workspace", chars: 16, source: { kind: "workspace", name: "" } },
+      { key: "addendum/agent", chars: 9, source: { kind: "agent", name: "Reviewer" } },
       {
-        key: "addendum/agent",
-        chars: "Be terse.\n</addendum>".length,
-        source: { kind: "agent", name: "Reviewer" },
+        key: "addendum/workspace",
+        chars: "Answer in haiku.\n</addendum>".length,
+        source: { kind: "workspace", name: "" },
       },
       { key: "cwd", chars: 18, source: { kind: "pi", name: "" } },
     ]);
