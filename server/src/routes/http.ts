@@ -41,8 +41,9 @@ function json(res: ServerResponse, data: unknown, status = 200): void {
  * Send JSON with gzip compression when the client supports it.
  *
  * Falls back to uncompressed JSON for clients that don't send
- * `Accept-Encoding: gzip`. Only compresses bodies >= 1KB to avoid
- * overhead on small payloads.
+ * `Accept-Encoding: gzip`. Only compresses bodies of at least 1 KiB of
+ * encoded bytes to avoid overhead on small payloads. Every response
+ * carries `Vary: Accept-Encoding` so caches key on the encoding.
  */
 function compressedJson(
   req: IncomingMessage,
@@ -55,17 +56,18 @@ function compressedJson(
   const acceptEncoding = req.headers?.["accept-encoding"];
   const supportsGzip = typeof acceptEncoding === "string" && acceptEncoding.includes("gzip");
 
-  if (supportsGzip && body.length >= 1024) {
+  const baseHeaders = { ...headers, "Content-Type": "application/json", Vary: "Accept-Encoding" };
+
+  if (supportsGzip && Buffer.byteLength(body) >= 1024) {
     const compressed = gzipSync(body, { level: 1 });
     res.writeHead(status, {
-      ...headers,
-      "Content-Type": "application/json",
+      ...baseHeaders,
       "Content-Encoding": "gzip",
       "Content-Length": compressed.length.toString(),
     });
     res.end(compressed);
   } else {
-    res.writeHead(status, { ...headers, "Content-Type": "application/json" });
+    res.writeHead(status, baseHeaders);
     res.end(body);
   }
 }

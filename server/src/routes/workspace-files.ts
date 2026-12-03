@@ -389,7 +389,11 @@ export function createWorkspaceFileRoutes(
     }
 
     const { etag, ...index } = await getFileIndex(mappedRoot, gitTrustForWorkspace(workspace));
-    const headers = { ETag: etag, "Cache-Control": "private, no-cache" };
+    const headers = {
+      ETag: etag,
+      "Cache-Control": "private, no-cache",
+      Vary: "Accept-Encoding",
+    };
     if (isNotModified(req.headers, etag)) {
       sendNotModified(res, headers);
       return;

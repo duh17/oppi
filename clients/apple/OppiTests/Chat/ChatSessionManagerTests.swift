@@ -2795,11 +2795,7 @@ struct ChatSessionManagerTests {
             parseMs: 0,
             selectMs: 0,
             formatMs: 0,
-            previewMs: 0,
-            jsonBytes: nil,
-            gzipBytes: nil,
-            stringifyMs: nil,
-            gzipMs: nil
+            previewMs: 0
         )
         struct TracePagePayload: Encodable {
             let session: Session

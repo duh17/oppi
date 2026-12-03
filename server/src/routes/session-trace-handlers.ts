@@ -1,6 +1,4 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { performance } from "node:perf_hooks";
-import { gzipSync } from "node:zlib";
 import {
   SessionTraceService,
   type SessionOverallDiffResult,
@@ -399,27 +397,6 @@ export function createSessionTraceRouteHandlers(
     return { value };
   }
 
-  function attachTracePageResponseMetrics<T extends { metrics: object }>(
-    result: T,
-  ): T & { metrics: T["metrics"] & Record<string, number> } {
-    const stringifyStart = performance.now();
-    const json = JSON.stringify(result);
-    const stringifyMs = Math.round((performance.now() - stringifyStart) * 100) / 100;
-    const gzipStart = performance.now();
-    const gzipped = gzipSync(json, { level: 1 });
-    const gzipMs = Math.round((performance.now() - gzipStart) * 100) / 100;
-    return {
-      ...result,
-      metrics: {
-        ...result.metrics,
-        jsonBytes: Buffer.byteLength(json),
-        stringifyMs,
-        gzipBytes: gzipped.byteLength,
-        gzipMs,
-      },
-    };
-  }
-
   async function handleGetSessionTracePageForSession(
     req: IncomingMessage,
     session: Session,
@@ -459,9 +436,7 @@ export function createSessionTraceRouteHandlers(
     helpers.compressedJson(
       req,
       res,
-      attachTracePageResponseMetrics(
-        layoutProposals.length > 0 ? { ...result, layoutProposals } : result,
-      ),
+      layoutProposals.length > 0 ? { ...result, layoutProposals } : result,
     );
   }
 
@@ -471,7 +446,7 @@ export function createSessionTraceRouteHandlers(
     res: ServerResponse,
   ): Promise<void> {
     const result = await traceService.getSessionTraceOutline({ session });
-    helpers.compressedJson(req, res, attachTracePageResponseMetrics(result));
+    helpers.compressedJson(req, res, result);
   }
 
   async function handleGenericGetSession(sessionId: string, res: ServerResponse): Promise<void> {

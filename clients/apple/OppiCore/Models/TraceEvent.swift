@@ -273,10 +273,6 @@ struct TracePageMetrics: Codable, Equatable, Sendable {
     let selectMs: Double
     let formatMs: Double
     let previewMs: Double
-    let jsonBytes: Int?
-    let gzipBytes: Int?
-    let stringifyMs: Double?
-    let gzipMs: Double?
 }
 
 struct TraceEventPresentation: Codable, Equatable, Sendable {

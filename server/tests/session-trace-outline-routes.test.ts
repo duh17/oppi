@@ -127,14 +127,11 @@ describe("workspace session trace outline route", () => {
         itemCount: number;
         entries: Array<{ id: string; kind: string; summary: string }>;
       };
-      metrics: { jsonBytes: number; gzipBytes: number };
     };
     expect(body.session.id).toBe("s1");
     expect(body.outline.itemCount).toBe(3);
     expect(body.outline.entries.map((entry) => entry.id)).toEqual(["u1", "a1-text-0", "tc-1"]);
     expect(body.outline.entries[2]).toMatchObject({ kind: "tool", summary: "read server/src/trace.ts" });
     expect(JSON.stringify(body.outline)).not.toContain("large output");
-    expect(body.metrics.jsonBytes).toBeGreaterThan(0);
-    expect(body.metrics.gzipBytes).toBeGreaterThan(0);
   });
 });

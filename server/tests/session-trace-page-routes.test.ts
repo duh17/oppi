@@ -372,10 +372,6 @@ describe("workspace session trace page route", () => {
       metrics: {
         traceEventCount: number;
         selectedRawEntryCount: number;
-        jsonBytes: number;
-        gzipBytes: number;
-        stringifyMs: number;
-        gzipMs: number;
       };
     };
     expect(body.session.id).toBe("s1");
@@ -384,9 +380,5 @@ describe("workspace session trace page route", () => {
     expect(body.trace[1]?.outputTruncated).toBe(true);
     expect(body.page.previewBytes).toBe(8);
     expect(body.metrics.traceEventCount).toBe(2);
-    expect(body.metrics.jsonBytes).toBeGreaterThan(0);
-    expect(body.metrics.gzipBytes).toBeGreaterThan(0);
-    expect(body.metrics.stringifyMs).toBeGreaterThanOrEqual(0);
-    expect(body.metrics.gzipMs).toBeGreaterThanOrEqual(0);
   });
 });
