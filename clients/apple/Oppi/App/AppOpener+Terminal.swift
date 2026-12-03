@@ -63,14 +63,13 @@ enum TerminalLinkPresenter {
             // to Rex, so saving it makes the same link work.
             Router.push(SSHTerminalSetupViewController(profileID: nil, host: serverHost, presetsRex: true), from: screen)
         case .openPane(let profile, let pane):
-            // This host's pane list is already on top: open the pane there, with no second list.
+            // This host's pane list is already on top: open the pane there, over
+            // the connection the list has. Anywhere else the pane opens straight
+            // in its terminal, with no list to pass through or go Back to.
             if let list = screen as? SSHTerminalRexSessionsViewController, list.profileID == profile.id {
                 list.openLinkedPane(pane)
             } else {
-                // The host's Rex list beside `screen`'s pane, else over `screen`.
-                let list = TerminalNavTarget { rexScreen(profile: profile, opening: pane) }
-                let content = PaneOpenContent(terminal: list, serverId: serverId ?? "")
-                PaneHostController.openBeside(content, kind: .rex, from: screen)
+                openPane(.saved(profile), pane, from: screen, serverId: serverId)
             }
         case .openHostPane(let profile, let pane):
             openPane(.saved(profile), pane, from: screen, serverId: serverId)
@@ -81,9 +80,8 @@ enum TerminalLinkPresenter {
 
     /// One Rex pane in a terminal of its own beside `screen`'s pane, else over
     /// `screen`: `SSHTerminalRexPaneViewController` opens it where that Rex
-    /// answers, without reading its session list first, so a saved host whose
-    /// Multiplexer is not Rex and a Rex reached over Tailscale alone both open
-    /// with no setting to change.
+    /// answers, without reading its session list first, so every saved host
+    /// and a Rex reached over Tailscale alone open it with no setting to change.
     private static func openPane(
         _ source: SSHTerminalRexPaneViewController.Source,
         _ link: TerminalDeepLink,
@@ -98,18 +96,7 @@ enum TerminalLinkPresenter {
         PaneHostController.openBeside(content, kind: .rex, from: screen)
     }
 
-    /// A saved Rex host's own screen for `pane`: the pane list, which opens the
-    /// pane once Rex lists it.
-    private static func rexScreen(profile: SSHTerminalProfile, opening pane: TerminalDeepLink) -> UIViewController {
-        #if DEBUG
-        if let made = linkedPaneScreenForTesting?(profile, pane) { return made }
-        #endif
-        return SSHTerminalRexSessionsViewController(profile: profile, opening: pane)
-    }
-
-    /// The screen that opens `target` where its Rex answers, for the routes that
-    /// need no pane list first (a host whose Multiplexer is not Rex, and a Rex
-    /// listed over Tailscale alone).
+    /// The screen that opens `target` where its Rex answers.
     private static func rexPaneScreen(
         _ source: SSHTerminalRexPaneViewController.Source,
         _ target: RexPaneTarget
@@ -121,11 +108,9 @@ enum TerminalLinkPresenter {
     }
 
     #if DEBUG
-    /// The debug harness's screens for a link's pane, over a Rex the simulator
+    /// The debug harness's screen for a link's pane, over a Rex the simulator
     /// can reach: the same routes, with no host to dial
-    /// (`PaneRestorePreviewController`). A route that has no stand-in here
-    /// opens its own screen.
-    @MainActor static var linkedPaneScreenForTesting: ((SSHTerminalProfile, TerminalDeepLink) -> UIViewController)?
+    /// (`PaneRestorePreviewController`).
     @MainActor static var linkedRexPaneScreenForTesting: (
         (SSHTerminalRexPaneViewController.Source, RexPaneTarget) -> UIViewController
     )?

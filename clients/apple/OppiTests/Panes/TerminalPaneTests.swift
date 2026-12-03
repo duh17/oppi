@@ -242,7 +242,129 @@ struct TerminalPaneTests {
         }
     }
 
-    /// The window's shell on the iPad mini, in landscape until `rotate` turns it.
+    /// An `oppi://terminal/rex` link for a saved Rex host opens the pane's own
+    /// screen straight away, beside the opener on a wide window and in the main
+    /// pane on a compact one: never the host's Rex list with the pane over it.
+    @Test(arguments: [false, true])
+    func aRexLinkOpensItsPaneWithNoRexListFirst(compact: Bool) throws {
+        let host = PaneTestHost(width: compact ? 402 : 1133, height: compact ? 874 : 744, inNavigation: true)
+        defer {
+            TerminalLinkPresenter.linkedRexPaneScreenForTesting = nil
+            host.hide()
+        }
+        if compact {
+            host.act {
+                host.window.traitOverrides.horizontalSizeClass = .compact
+                host.panes.updatePropertiesIfNeeded()
+            }
+        }
+        let profile = SSHTerminalProfile(host: "mac-studio.invalid", username: "alex", opensRexSessions: true).normalized()
+        let link = TerminalDeepLink(sessionID: "session:1", blockID: "block:2")
+        let paneScreen = UIViewController()
+        var opened: [(host: UUID?, target: RexPaneTarget)] = []
+        TerminalLinkPresenter.linkedRexPaneScreenForTesting = { source, target in
+            if case .saved(let saved) = source { opened.append((saved.id, target)) } else { opened.append((nil, target)) }
+            return paneScreen
+        }
+        func shownRoute() -> WorkspaceStackRouteElement? {
+            host.scenePanes.stack(of: host.scenePanes.cellLayout.focus)?.top ?? host.root.navigation.mainPaneRoute.top
+        }
+        host.act {
+            TerminalLinkPresenter.show(.openPane(profile, link), from: host.screen, serverId: "s") { Issue.record("toast: \($0)") }
+        }
+        guard case .terminal(let terminal)? = shownRoute() else {
+            Issue.record("the link opened no terminal route, saw \(String(describing: shownRoute()))")
+            return
+        }
+        #expect(terminal.screen === paneScreen, "the link's route is the pane's own screen, not the host's Rex list")
+        #expect(opened.count == 1)
+        #expect(opened.first?.host == profile.id, "the pane opens on the saved Rex host")
+        #expect(opened.first?.target.sessionID == link.sessionID && opened.first?.target.blockID == link.blockID)
+        if compact {
+            #expect(host.scenePanes.splitLeaves.isEmpty, "a compact window keeps one pane")
+        } else {
+            #expect(paneScreen.view.window != nil, "the pane beside shows the pane's screen")
+        }
+    }
+
+    /// A link for a saved Rex host whose Rex list is already on top opens the
+    /// pane from that list, over the connection it has, with no screen of its own.
+    @Test func aRexLinkWithItsHostListOnTopOpensThePaneThere() async throws {
+        let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
+        let profile = SSHTerminalProfile(host: "mac-studio.invalid", username: "alex", opensRexSessions: true).normalized()
+        let follower = SSHTerminalRexFollower(profile: profile, promptsAutomatically: false, standIn: RexPreviewStreamHost())
+        defer {
+            TerminalLinkPresenter.linkedRexPaneScreenForTesting = nil
+            follower.close()
+            host.hide()
+        }
+        var linkScreens = 0
+        TerminalLinkPresenter.linkedRexPaneScreenForTesting = { _, _ in
+            linkScreens += 1
+            return UIViewController()
+        }
+        var listOpened: [RexPaneTarget] = []
+        follower.monitor.openPane = { listOpened.append($0) }
+        let list = SSHTerminalRexSessionsViewController(profile: profile, follower: follower)
+        let chat = try #require(host.screen.navigationController)
+        host.act { chat.pushViewController(list, animated: false) }
+        let link = TerminalDeepLink(sessionID: RexFakeWorld.oppiSession, blockID: RexFakeWorld.piBlock)
+
+        host.act {
+            TerminalLinkPresenter.show(.openPane(profile, link), from: list, serverId: "s") { Issue.record("toast: \($0)") }
+        }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !listOpened.isEmpty },
+                "the list opened the linked pane once Rex was read")
+        #expect(listOpened.map(\.sessionID) == [link.sessionID] && listOpened.map(\.blockID) == [link.blockID])
+        #expect(linkScreens == 0, "no screen of the link's own")
+        #expect(chat.topViewController === list)
+    }
+
+    /// Back from a Rex link's terminal on a compact window (iPhone) returns to
+    /// where the link was tapped, past the pane's connecting page, and keeps
+    /// the terminal to return to, as Back from a folder terminal does.
+    @Test func backFromALinkedRexPaneOnACompactWindow() async throws {
+        let profile = SSHTerminalProfile(host: "mac-studio.invalid", username: "alex", opensRexSessions: true).normalized()
+        let link = TerminalDeepLink(sessionID: "session:1", blockID: "block:2")
+        let channel = try SSHTerminalChannel()
+        channel.opened(QuietConnection())
+        // Live already, so the pane's screen shows it without dialing.
+        SSHTerminalRegistry.shared.adopt(
+            channel, profile: profile,
+            rexPane: RexPaneTarget(sessionID: link.sessionID, blockID: link.blockID, label: "pi"),
+            queue: SSHTerminalEventQueue()
+        )
+        let shell = try ShellWindow(compact: true)
+        defer {
+            shell.hide()
+            SSHTerminalRegistry.shared.close(channel, reason: "done")
+        }
+        shell.navigation.open(.place(.utility(.sshTerminal)))
+        #expect(await shell.settles { shell.stack?.topViewController is SSHTerminalHostListViewController })
+        let tapped = try #require(shell.stack?.topViewController)
+
+        TerminalLinkPresenter.show(.openPane(profile, link), from: tapped, serverId: "s") { Issue.record("toast: \($0)") }
+        var terminal: SSHTerminalViewController?
+        try #require(await shell.settles {
+            terminal = shell.stack?.topViewController as? SSHTerminalViewController
+            return terminal?.channel === channel
+        }, "the link showed its pane's terminal: \(String(describing: shell.stack?.viewControllers))")
+        #expect(shell.stack?.viewControllers.contains { $0 is SSHTerminalRexPaneViewController } == true,
+                "through the pane's own connecting page")
+        let shown = try #require(terminal)
+
+        _ = shown.accessibilityPerformEscape()
+
+        #expect(await shell.settles { shell.stack?.topViewController === tapped },
+                "Back returned to where the link was tapped, past the connecting page: \(String(describing: shell.stack?.viewControllers))")
+        #expect(shell.navigation.mainPaneRoute.stack.isEmpty)
+        #expect(SSHTerminalRegistry.shared.holds(channel), "the terminal stays to return to")
+        #expect(channel.connected)
+    }
+
+    /// The window's shell on the iPad mini, in landscape until `rotate` turns it;
+    /// `compact`: on an iPhone instead.
     @MainActor
     private final class ShellWindow {
         let root = makeTestAppRoot()
@@ -250,11 +372,11 @@ struct TerminalPaneTests {
         let shell: WorkspaceShellController
         var navigation: SceneNavigation { root.navigation }
 
-        init() throws {
+        init(compact: Bool = false) throws {
             let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
             window = UIWindow(windowScene: scene)
-            window.frame = CGRect(x: 0, y: 0, width: 1133, height: 744)
-            window.traitOverrides.horizontalSizeClass = .regular
+            window.frame = compact ? CGRect(x: 0, y: 0, width: 402, height: 874) : CGRect(x: 0, y: 0, width: 1133, height: 744)
+            window.traitOverrides.horizontalSizeClass = compact ? .compact : .regular
             window.traitOverrides.verticalSizeClass = .regular
             shell = WorkspaceShellController(root: root)
             window.rootViewController = shell

@@ -85,8 +85,8 @@ enum TerminalLinkRoute: Equatable {
     /// No route to the server's Rex at all: Add Host, with the server's host
     /// filled in.
     case addHost(serverHost: String)
-    /// A saved host with Multiplexer set to Rex shows its pane list, which opens
-    /// the pane once Rex is read.
+    /// A saved host with Multiplexer set to Rex: the pane opens straight in its
+    /// terminal, or in that host's pane list when the list is already on top.
     case openPane(SSHTerminalProfile, TerminalDeepLink)
     /// A saved host whose Multiplexer is not Rex still reaches its Rex, over
     /// Tailscale where that Rex serves there and over the SSH bridge otherwise,

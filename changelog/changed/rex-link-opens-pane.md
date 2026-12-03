@@ -1,0 +1,1 @@
+- **Client:** An `oppi://terminal/rex` link, such as a row in the **Rex Panes** drawer, opens that pane's terminal directly. The host's Rex screen no longer opens first, and Back from the terminal returns to where you tapped the link.

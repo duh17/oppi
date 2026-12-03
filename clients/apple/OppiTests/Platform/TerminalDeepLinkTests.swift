@@ -89,7 +89,7 @@ struct TerminalDeepLinkTests {
         #expect(decide(host: "mac-studio", profiles: [], tailnetRex: [tailnetHost()]) == .openTailnetPane(tailnetHost(), pane))
         // A Rex on another machine is no route to this server's panes.
         #expect(decide(profiles: [], tailnetRex: [tailnetHost("mac-mini.tail1234.ts.net")]) == .addHost(serverHost: "mac-studio.tail1234.ts.net"))
-        // A saved Rex host still shows its own pane list, which opens the pane too.
+        // A saved Rex host for the same machine comes first.
         let savedRex = profile("mac-studio.tail1234.ts.net", rex: true)
         #expect(decide(profiles: [savedRex], tailnetRex: [tailnetHost()]) == .openPane(savedRex, pane))
     }

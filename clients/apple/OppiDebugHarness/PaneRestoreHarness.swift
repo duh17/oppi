@@ -44,9 +44,8 @@ import UIKit
 /// to dial, at the root of a pane beside the main pane once the shell is up,
 /// as the chat's Terminal button opens a connected one (`openBeside`).
 /// `PANE_RESTORE_TERMINAL_LINK=oppi://terminal/rex?session=…&block=…` opens that
-/// pane the way an Ask card's link does, through `AppOpener`: the link's own Rex
-/// screen beside the chat, over a stand-in Rex whose pane opens a fake session
-/// terminal.
+/// pane the way an Ask card's link does, through `AppOpener`: the pane's own
+/// screen beside the chat, a stand-in that opens a fake Rex session terminal.
 final class PaneRestorePreviewController: PreviewRootController {
     static let serverId = "sha256:pane-restore"
     static let offlineServerId = "sha256:pane-restore-mini"
@@ -79,16 +78,12 @@ final class PaneRestorePreviewController: PreviewRootController {
             }
         }
         if Self.launchTerminalLink != nil {
-            // The host the link's server is, saved as the Rex host, and the link's
-            // own Rex screen over the stand-in, in place of the real host's.
-            // `PANE_RESTORE_TERMINAL_LINK_HOST=plain` saves it with no
-            // multiplexer instead, so the link takes the route that opens one
-            // pane without the pane list first.
-            let plain = ProcessInfo.processInfo.environment["PANE_RESTORE_TERMINAL_LINK_HOST"] == "plain"
-            SSHTerminalRexListPreviewController.applyCatalog([Self.linkedPaneHost(plain: plain)])
-            TerminalLinkPresenter.linkedPaneScreenForTesting = { profile, pane in
-                SSHTerminalRexListPreviewController.linkedPaneScreen(profile: profile, opening: pane)
-            }
+            // The host the link's server is, saved as the Rex host, and the
+            // pane's screen a stand-in, in place of the real host's.
+            SSHTerminalRexListPreviewController.applyCatalog([SSHTerminalProfile(
+                id: SSHTerminalRexListPreviewController.rexHostID, host: "chat-routes.oppi", username: "alex",
+                opensRexSessions: true
+            )])
             TerminalLinkPresenter.linkedRexPaneScreenForTesting = { _, _ in RexPaneStandInController() }
         }
         let root = AppRootEnvironment.preview(coordinator: Self.makeCoordinator())
@@ -151,15 +146,6 @@ final class PaneRestorePreviewController: PreviewRootController {
         ProcessInfo.processInfo.environment["PANE_RESTORE_TERMINAL_LINK"]
             .flatMap { URL(string: $0) }
             .flatMap { TerminalOpen(url: $0, sourceServerID: Self.serverId) }
-    }
-
-    /// The saved host an `oppi://terminal/rex` link opens on: this preview
-    /// server's host, as a saved Rex host, or as a plain host when `plain`.
-    static func linkedPaneHost(plain: Bool) -> SSHTerminalProfile {
-        SSHTerminalProfile(
-            id: SSHTerminalRexListPreviewController.rexHostID, host: "chat-routes.oppi", username: "alex",
-            opensRexSessions: !plain
-        )
     }
 
     private func openTerminalBesideTheMainPane() {

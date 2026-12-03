@@ -22,8 +22,9 @@ final class SSHTerminalRexSessionsViewController: UIViewController {
     /// Edit Host from a pane or the shell: that host's form opens once the
     /// terminal has closed over this screen.
     private var editAfterTerminal: UUID?
-    /// A pane an `oppi://terminal` link asked for, opened once Rex has been read.
-    /// Dropped when Rex answers (the pane opens, or is said to be gone) or cannot be reached.
+    /// A pane an `oppi://terminal` link asked for while this screen was on top,
+    /// opened once Rex has been read. Dropped when Rex answers (the pane opens,
+    /// or is said to be gone) or cannot be reached.
     private var linkedPane: TerminalDeepLink?
 
     /// `follower` reads the host's Rex: the screen's own, unless a caller
@@ -31,10 +32,8 @@ final class SSHTerminalRexSessionsViewController: UIViewController {
     init(
         profile: SSHTerminalProfile,
         suppliedPassword: String? = nil,
-        opening linkedPane: TerminalDeepLink? = nil,
         follower: SSHTerminalRexFollower? = nil
     ) {
-        self.linkedPane = linkedPane
         self.follower = follower
             ?? SSHTerminalRexFollower(profile: profile, suppliedPassword: suppliedPassword, promptsAutomatically: true)
         super.init(nibName: nil, bundle: nil)

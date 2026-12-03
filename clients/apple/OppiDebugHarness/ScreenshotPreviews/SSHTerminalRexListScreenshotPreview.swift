@@ -109,46 +109,13 @@ final class SSHTerminalRexListPreviewController: PreviewRootController {
         ScreenshotVolatileDefaults.apply(values)
     }
 
-    /// One host's own screen, as an `oppi://terminal/rex` link opens it: the real
-    /// screen opens the linked pane once its Rex has been read, and the pane's
-    /// terminal is a fake Rex session, pushed the way the connect flow pushes one.
-    static func linkedPaneScreen(profile: SSHTerminalProfile, opening pane: TerminalDeepLink) -> UIViewController {
-        let consumers = Consumers()
-        let follower = SSHTerminalRexFollower(
-            profile: profile, promptsAutomatically: false, standIn: RexPreviewStreamHost()
-        )
-        let list = SSHTerminalRexSessionsViewController(profile: profile, opening: pane, follower: follower)
-        follower.monitor.openPane = { target in
-            Task { @MainActor in
-                guard let channel = try? SSHTerminalChannel() else { return }
-                if let task = await SSHTerminalPreviewController.playRexSession(on: channel) { consumers.tasks.append(task) }
-                // As the connect flow opens one: a route in the main pane, pushed in a side pane.
-                TerminalNavTarget {
-                    SSHTerminalViewController(
-                        channel: channel, reconnect: {}, editHost: {}, hostLabel: "alex@mac-studio \u{00B7} \(target.label)"
-                    )
-                }.show(from: list)
-                // `PANE_RESTORE_TERMINAL_LINK_END=<seconds>`: Rex closes the pane that
-                // long after its terminal opened, which ends the terminal.
-                if let seconds = ProcessInfo.processInfo.environment["PANE_RESTORE_TERMINAL_LINK_END"]
-                    .flatMap(Double.init) {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + seconds) {
-                        channel.close(reason: "The pane ended.", ended: true)
-                    }
-                }
-            }
-        }
-        return list
-    }
-
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 }
 
-/// The screen a link's pane opens in for the routes that need no pane list first
-/// (a host whose Multiplexer is not Rex, a Rex listed over Tailscale alone): the
-/// same fake Rex session terminal, pushed over a blank screen of its own, as
-/// `SSHTerminalRexPaneViewController` pushes the real one.
+/// The screen a link's pane opens in: a fake Rex session terminal, pushed over a
+/// blank screen of its own, as `SSHTerminalRexPaneViewController` pushes the
+/// real one.
 final class RexPaneStandInController: UIViewController {
     private var consumers: [Task<Void, Never>] = []
     private var opened = false

@@ -1,10 +1,10 @@
 import XCTest
 
 /// The terminal an `oppi://terminal/rex` link opens, in the production shell
-/// over the chat-routes fixtures (`SCREENSHOT_SCREEN=pane-restore`): the link's
-/// Rex screen beside the chat (`PANE_RESTORE_TERMINAL_LINK`), its pane opened
-/// once Rex has been read, over a fake Rex (`RexFakeWorld`). A link's terminal
-/// must sit where the same pane opened from Rex sits: below the status bar.
+/// over the chat-routes fixtures (`SCREENSHOT_SCREEN=pane-restore`): the pane's
+/// own screen beside the chat (`PANE_RESTORE_TERMINAL_LINK`), a stand-in that
+/// opens a fake Rex session terminal. A link's terminal must sit where the same
+/// pane opened from Rex sits: below the status bar.
 @MainActor
 final class TerminalDeepLinkUITests: XCTestCase, PreviewUITestCase {
     var app: XCUIApplication!
@@ -71,22 +71,6 @@ final class TerminalDeepLinkUITests: XCTestCase, PreviewUITestCase {
             "The link's terminal starts where the Rex screen's does: \(linked) vs \(listed)"
         )
         capture("terminal-from-link")
-
-        // The route that opens one pane without the pane list first (a saved
-        // host whose Multiplexer is not Rex): the same terminal, in the same place.
-        launchPreview(
-            screen: "pane-restore",
-            environment: ["PANE_RESTORE_TERMINAL_LINK": link, "PANE_RESTORE_TERMINAL_LINK_HOST": "plain"],
-            colorScheme: "dark",
-            ready: nil
-        )
-        let direct = gridFrame(waiting: 25)
-        print("terminal rows: link without a pane list \(direct.minY), safe top \(safeTop)")
-        XCTAssertGreaterThanOrEqual(
-            direct.minY, safeTop - 1,
-            "The link's pane without its list draws below the status bar too: \(direct) under \(safeTop)"
-        )
-        capture("terminal-from-link-without-list")
     }
 
     /// The grid's frame once the terminal is up.
@@ -141,24 +125,21 @@ final class TerminalDeepLinkUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(grid.exists, "The session's next pane is still on screen")
     }
 
-    /// The pane the host closes ends its terminal, and the link's terminal
-    /// screen leaves with it, back to the Rex screen it covered.
-    func testALinkedPaneThatEndsClosesItsScreen() throws {
+    /// A link to a saved Rex host's pane opens straight in that pane's terminal:
+    /// the host's Rex screen never shows. Back with the real pane screen is
+    /// `TerminalPaneTests.backFromALinkedRexPaneOnACompactWindow`.
+    func testALinkedPaneOpensWithNoRexScreenUnderIt() throws {
         launchPreview(
             screen: "pane-restore",
-            environment: ["PANE_RESTORE_TERMINAL_LINK": link, "PANE_RESTORE_TERMINAL_LINK_END": "6"],
+            environment: ["PANE_RESTORE_TERMINAL_LINK": link],
             colorScheme: "dark",
             ready: nil
         )
         let grid = app.descendants(matching: .any)["sshTerminal.grid"]
         XCTAssertTrue(grid.waitUntilExists(timeout: 20), "The link's pane terminal did not open")
-        capture("terminal-from-link-before-its-pane-ended")
-        XCTAssertTrue(grid.waitUntilGone(timeout: 20), "The ended pane's terminal must leave its screen")
-        XCTAssertTrue(
-            app.navigationBars["alex@chat-routes.oppi"].waitUntilExists(timeout: 10),
-            "The Rex screen the terminal covered is back"
-        )
-        capture("terminal-after-pane-ended")
+        hold()
+        XCTAssertFalse(app.buttons["sshTerminal.rex.shell"].exists, "The link opened the host's Rex screen")
+        capture("terminal-from-link-direct")
     }
 
     /// The sidebar's Rex, the way the phone opens the Rex screen: the drawer,
