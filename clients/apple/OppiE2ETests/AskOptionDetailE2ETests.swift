@@ -4,7 +4,7 @@ import XCTest
 
 /// An Ask whose question explains itself and whose options each carry a detail
 /// page, against the real server: the card shows the context and marks the
-/// options with details; tapping one opens its page in the reader with the
+/// options with details; their "View details" link opens the page in the reader with the
 /// workspace screenshot it embeds; the reader pages between the options; its
 /// HTML mockup link opens the file as the visible screen, from a page opened on
 /// the card or over the expanded sheet; and Choose answers with that option's
@@ -139,8 +139,8 @@ final class AskOptionDetailE2ETests: E2ETestCase {
         Thread.sleep(forTimeInterval: 1.5)
         try saveLabScreenshot(name: "ask-previews-card-\(device)")
 
-        // A tap opens the option's page instead of answering.
-        compact.tap()
+        // "View details" opens the option's page without answering.
+        tapViewDetails(of: compact)
         let choose = app.buttons["ask.detail.choose"]
         XCTAssertTrue(choose.waitForExistence(timeout: 10), "The option's detail page did not open")
         XCTAssertTrue(app.staticTexts["Compact rows"].exists, "The detail page does not name its option")
@@ -171,7 +171,8 @@ final class AskOptionDetailE2ETests: E2ETestCase {
         openSessionDeepLink(id: sessionId)
         tap(app.descendants(matching: .any)["ask.expand"], named: "expand", timeout: 10)
         let sheetOption = app.scrollViews["ask.approval.scroll"].buttons["ask.option.cards"]
-        tap(sheetOption, named: "cards option in the sheet", timeout: 10)
+        XCTAssertTrue(sheetOption.waitForExistence(timeout: 10), "The cards option is not in the sheet")
+        tapViewDetails(of: sheetOption, in: app.scrollViews["ask.approval.scroll"], leadingInset: 16)
         XCTAssertTrue(choose.waitForExistence(timeout: 10), "The detail did not open over the sheet")
         Thread.sleep(forTimeInterval: 1)
         try saveLabScreenshot(name: "ask-previews-detail-over-sheet-\(device)")
@@ -179,7 +180,9 @@ final class AskOptionDetailE2ETests: E2ETestCase {
 
         // Choose answers with the shown option, as a tap on its row would.
         openSessionDeepLink(id: sessionId)
-        tap(cardOption("grouped"), named: "grouped option", timeout: 10)
+        let grouped = cardOption("grouped")
+        XCTAssertTrue(grouped.waitForExistence(timeout: 10), "The grouped option is not on the card")
+        tapViewDetails(of: grouped)
         XCTAssertTrue(app.staticTexts["Option 3 of 3"].waitForExistence(timeout: 10))
         XCTAssertTrue(
             try harnessResponses().isEmpty,
@@ -201,6 +204,26 @@ final class AskOptionDetailE2ETests: E2ETestCase {
     /// An option row on the inline card; the expanded sheet draws rows with the same ids.
     private func cardOption(_ value: String) -> XCUIElement {
         app.scrollViews["chat.ask.scroll"].buttons["ask.option.\(value)"]
+    }
+
+    /// Taps a row's "View details ›" link, the last line at the row's leading
+    /// inset (12 pt on the card, 16 pt in the sheet). The row is one VoiceOver
+    /// element, so the link is reached by position. A row cut off at the
+    /// bottom of its scroll view scrolls fully into view first.
+    private func tapViewDetails(
+        of row: XCUIElement,
+        in scroll: XCUIElement? = nil,
+        leadingInset: CGFloat = 12
+    ) {
+        let scroll = scroll ?? app.scrollViews["chat.ask.scroll"]
+        var swipes = 0
+        while row.frame.maxY > scroll.frame.maxY, swipes < 3 {
+            scroll.swipeUp()
+            swipes += 1
+        }
+        row.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1))
+            .withOffset(CGVector(dx: leadingInset + 28, dy: -14))
+            .tap()
     }
 
     /// Taps the open detail page's mockup link and requires the file to be the

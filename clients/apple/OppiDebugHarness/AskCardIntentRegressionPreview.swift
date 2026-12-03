@@ -260,6 +260,105 @@ final class AskCardTallScrollPreviewController: UIViewController {
     }
 }
 
+/// One single-choice question on the chat composer whose context is too long
+/// for the card (it is cut off with a fade) and whose options each have a
+/// detail page, as an agent comparing designs sends it. The status line names
+/// what was sent.
+final class AskCardOptionDetailPreviewController: UIViewController {
+    static let request = AskRequest(
+        id: "ask-option-detail-preview",
+        sessionId: "preview-session",
+        questions: [
+            AskQuestion(
+                id: "layout",
+                question: "Which layout should the session list use on iPhone?",
+                options: [
+                    AskOption(
+                        value: "compact",
+                        label: "Compact rows",
+                        description: "One line per session, most rows on screen",
+                        detail: "## Compact rows\n\nOne line per session with a status dot."
+                    ),
+                    AskOption(
+                        value: "cards",
+                        label: "Cards with a preview",
+                        description: "Two lines of the latest message under each title",
+                        detail: "## Cards with a preview\n\nEach session is a card with its latest message."
+                    ),
+                    AskOption(
+                        value: "grouped",
+                        label: "Grouped by status",
+                        description: "Needs you, Working, Done today, Earlier",
+                        detail: "## Grouped by status\n\nSessions sort into four groups."
+                    ),
+                ],
+                multiSelect: false,
+                context: (1...8).map { index in
+                    "Point \(index): some workspaces now hold **60+ sessions**, and finding the one that needs you takes scrolling. "
+                        + "All three layouts keep today's swipe actions and search."
+                }.joined(separator: "\n\n")
+            ),
+        ],
+        allowCustom: true,
+        timeout: nil
+    )
+
+    private let statusLabel = UILabel()
+    private let composer: PreviewComposerController
+
+    init() {
+        composer = PreviewComposerController(values: .init(
+            isBusy: true,
+            askRequest: Self.request,
+            colors: ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+        ))
+        super.init(nibName: nil, bundle: nil)
+        overrideUserInterfaceStyle = .dark
+        composer.onAskSubmit = { [weak self] _, answers in
+            let value: String
+            switch answers["layout"] {
+            case .single(let choice): value = choice
+            case .multi(let choices): value = choices.sorted().joined(separator: ",")
+            case .custom(let text): value = text
+            case nil: value = "none"
+            }
+            self?.statusLabel.text = "Submitted \(value)"
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let colors = composer.values.colors
+        view.backgroundColor = colors.bg
+        view.accessibilityIdentifier = "screenshot.ready"
+        FeatureEducationTips.markPromptAnswered()
+
+        statusLabel.text = "Waiting"
+        statusLabel.font = .preferredFont(forTextStyle: .caption1)
+        statusLabel.textColor = colors.comment
+        statusLabel.accessibilityIdentifier = "ask.detail.status"
+        statusLabel.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(statusLabel)
+
+        addChild(composer)
+        composer.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(composer.view)
+        composer.didMove(toParent: self)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            statusLabel.topAnchor.constraint(equalTo: safe.topAnchor, constant: 24),
+            statusLabel.leadingAnchor.constraint(equalTo: safe.leadingAnchor, constant: 24),
+            composer.view.topAnchor.constraint(greaterThanOrEqualTo: statusLabel.bottomAnchor, constant: 12),
+            composer.view.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
+            composer.view.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
+            composer.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
+        ])
+    }
+}
+
 /// A scrollable transcript over the chat composer with a pending multi-select
 /// Ask, to fold the card and read the transcript above it. The transcript ends
 /// where the composer begins, as the chat's timeline does, so the room the

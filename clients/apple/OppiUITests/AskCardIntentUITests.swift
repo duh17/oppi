@@ -234,6 +234,46 @@ final class AskCardIntentUITests: XCTestCase, PreviewUITestCase {
         saveScreenshot(name: "ask-collapse-4-header-tap")
     }
 
+    /// A single-choice question whose context is cut off and whose options
+    /// have detail pages: a tap on the option's title answers with it at once,
+    /// with no detail page and no full-screen sheet in between.
+    func testOptionTapChoosesItWhenContextIsLongAndOptionHasDetails() {
+        launchPreview(screen: "ask-card-option-detail", readyTimeout: 8)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let cards = app.descendants(matching: .any)["ask.option.cards"]
+        XCTAssertTrue(cards.waitUntilExists(timeout: 5), "The option row should be on the card")
+        saveScreenshot(name: "ask-option-detail-1-before-\(device)")
+
+        cards.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2)).tap()
+
+        XCTAssertTrue(
+            app.staticTexts["Submitted cards"].waitUntilExists(timeout: 3),
+            "One tap on the option must answer with it"
+        )
+        XCTAssertFalse(app.buttons["ask.detail.choose"].exists, "The tap must not open the option's detail page")
+        XCTAssertFalse(app.descendants(matching: .any)["ask.approval.scroll"].exists, "The tap must not open the full sheet")
+        XCTAssertEqual(cards.value as? String, "Selected")
+        saveScreenshot(name: "ask-option-detail-2-chosen-\(device)")
+    }
+
+    /// "View details ›" on a row opens that option's page and answers nothing.
+    func testViewDetailsOpensTheOptionPageWithoutAnswering() {
+        launchPreview(screen: "ask-card-option-detail", readyTimeout: 8)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let compact = app.descendants(matching: .any)["ask.option.compact"]
+        XCTAssertTrue(compact.waitUntilExists(timeout: 5), "The option row should be on the card")
+
+        // The link sits at the row's leading inset, its last line of text.
+        compact.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 1))
+            .withOffset(CGVector(dx: 40, dy: -14))
+            .tap()
+
+        XCTAssertTrue(app.buttons["ask.detail.choose"].waitUntilExists(timeout: 5), "View details must open the page")
+        XCTAssertTrue(app.staticTexts["Option 1 of 3"].exists, "The page should be the tapped option's")
+        XCTAssertTrue(app.staticTexts["Waiting"].exists, "Opening details must not answer")
+        saveScreenshot(name: "ask-option-detail-3-view-details-\(device)")
+    }
+
     private var inCardIgnoreStaysReachable: Bool {
         app.buttons["ask.ignore"].waitUntilExists(timeout: 2)
     }

@@ -1,0 +1,1 @@
+- **Client:** Tapping an option on an Ask card now chooses it in one tap, even when the option has a detail page or the question's context is cut off. Only **View details** opens the option's page, and only the expand icon opens the full sheet.

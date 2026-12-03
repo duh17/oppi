@@ -592,7 +592,8 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         if !usesPinnedConfirmationActions {
             for option in question.options {
                 let row = AskOptionChoiceRowView(density: .expanded)
-                row.onTap = { [weak self] in self?.openOrSelect(option, question: question) }
+                row.onTap = { [weak self] in self?.selectOption(option, question: question) }
+                row.onDetail = { [weak self] in self?.presentDetail(option, question: question) }
                 optionsStack.addArrangedSubview(row)
                 optionRows.append(row)
             }
@@ -764,13 +765,9 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
 
     // MARK: - Actions
 
-    /// An option with a detail page opens it over the sheet; the person picks
-    /// from there. Any other option answers on tap.
-    private func openOrSelect(_ option: AskOption, question: AskQuestion) {
-        guard option.detailMarkdown != nil else {
-            selectOption(option, question: question)
-            return
-        }
+    /// Opens an option's detail page over the sheet, where the person may
+    /// also choose it.
+    private func presentDetail(_ option: AskOption, question: AskQuestion) {
         guard optionDetail == nil else { return }
         optionDetail = AskOptionDetailViewController.present(
             option: option,

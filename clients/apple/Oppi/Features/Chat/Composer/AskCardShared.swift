@@ -121,8 +121,10 @@ final class AskSelectionModePillView: UIView {
 /// description, so long multi-line options never clip. Multi-select rows lead
 /// with a checkbox; a selected single-select row shows a trailing checkmark.
 /// Selection also tints the fill and stroke, so the state does not rest on
-/// the glyph alone. An option with a detail page says so under its text; the
-/// owner opens the page on tap instead of answering.
+/// the glyph alone. An option with a detail page shows "View details ›"
+/// under its text: that link alone opens the page (`onDetail`), and a tap
+/// anywhere else on the row chooses the option (`onTap`), as a list row with
+/// an inline control does.
 final class AskOptionChoiceRowView: UIControl {
     enum Density {
         /// Inside the composer's Ask card.
@@ -168,12 +170,19 @@ final class AskOptionChoiceRowView: UIControl {
     }
 
     var onTap: (() -> Void)?
+    /// "View details ›" was tapped, or its VoiceOver action chosen.
+    var onDetail: (() -> Void)?
 
     private let density: Density
     private let checkbox = AskMultiSelectCheckboxView()
     private let titleLabel = UILabel()
     private let descriptionLabel = UILabel()
     private let detailLabel = UILabel()
+    /// Holds `detailLabel` at its text width, so the link's touch area hugs the words.
+    private let detailRow = UIView()
+    /// The link's touch area, over the label. The row's content does not take
+    /// touches, so this sits on the row itself.
+    private let detailButton = UIButton(type: .custom)
     private let checkView = UIImageView()
     private let checkboxSlot = UIView()
     private let checkSlot = UIView()
@@ -207,7 +216,15 @@ final class AskOptionChoiceRowView: UIControl {
         detailLabel.adjustsFontForContentSizeCategory = true
         detailLabel.numberOfLines = 0
         detailLabel.setContentCompressionResistancePriority(.required, for: .vertical)
-        let textStack = UIStackView(arrangedSubviews: [titleLabel, descriptionLabel, detailLabel])
+        detailLabel.translatesAutoresizingMaskIntoConstraints = false
+        detailRow.addSubview(detailLabel)
+        NSLayoutConstraint.activate([
+            detailLabel.leadingAnchor.constraint(equalTo: detailRow.leadingAnchor),
+            detailLabel.trailingAnchor.constraint(lessThanOrEqualTo: detailRow.trailingAnchor),
+            detailLabel.topAnchor.constraint(equalTo: detailRow.topAnchor),
+            detailLabel.bottomAnchor.constraint(equalTo: detailRow.bottomAnchor),
+        ])
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, descriptionLabel, detailRow])
         textStack.axis = .vertical
         textStack.alignment = .fill
         textStack.spacing = 3
@@ -231,6 +248,13 @@ final class AskOptionChoiceRowView: UIControl {
         rowStack.directionalLayoutMargins = density.insets
         rowStack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(rowStack)
+        detailButton.isAccessibilityElement = false
+        detailButton.configurationUpdateHandler = { [weak self] button in
+            self?.detailLabel.alpha = button.isHighlighted ? 0.5 : 1
+        }
+        detailButton.addAction(UIAction { [weak self] _ in self?.onDetail?() }, for: .touchUpInside)
+        detailButton.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(detailButton)
         let minimumHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: density.minimumHeight)
         NSLayoutConstraint.activate([
             rowStack.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -240,6 +264,12 @@ final class AskOptionChoiceRowView: UIControl {
             minimumHeight,
             checkbox.widthAnchor.constraint(equalToConstant: AskMultiSelectCheckboxView.side),
             checkbox.heightAnchor.constraint(equalToConstant: AskMultiSelectCheckboxView.side),
+            // From just above the link to the row's bottom edge, a little wider
+            // than its words; the title and description above stay the row's.
+            detailButton.leadingAnchor.constraint(equalTo: detailLabel.leadingAnchor, constant: -8),
+            detailButton.trailingAnchor.constraint(equalTo: detailLabel.trailingAnchor, constant: 8),
+            detailButton.topAnchor.constraint(equalTo: detailLabel.topAnchor, constant: -6),
+            detailButton.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         slotHeights = [checkboxSlot, checkSlot].map { $0.heightAnchor.constraint(equalToConstant: 20) }
         NSLayoutConstraint.activate(slotHeights)
@@ -289,7 +319,10 @@ final class AskOptionChoiceRowView: UIControl {
     }
 
     override var isEnabled: Bool {
-        didSet { alpha = isEnabled ? 1 : 0.5 }
+        didSet {
+            alpha = isEnabled ? 1 : 0.5
+            detailButton.isEnabled = isEnabled
+        }
     }
 
     func apply(
@@ -308,7 +341,11 @@ final class AskOptionChoiceRowView: UIControl {
         descriptionLabel.setHiddenIfChanged(description.isEmpty)
         descriptionLabel.textColor = colors.comment
         let hasDetail = option.detailMarkdown != nil
+        // The label hides with its row: a hidden stack row is squeezed to zero
+        // height, and a visible label pinned inside it would hang out of the row.
+        detailRow.setHiddenIfChanged(!hasDetail)
         detailLabel.setHiddenIfChanged(!hasDetail)
+        detailButton.setHiddenIfChanged(!hasDetail)
         if hasDetail {
             detailLabel.attributedText = Self.detailAffordance(font: UIFont.scaled(density.detailStyle, .semibold), color: colors.blue)
         }
@@ -327,7 +364,13 @@ final class AskOptionChoiceRowView: UIControl {
 
         accessibilityIdentifier = "ask.option.\(option.value)"
         accessibilityLabel = description.isEmpty ? option.label : "\(option.label). \(description)"
-        accessibilityHint = hasDetail ? "Opens its details, where you can choose it" : nil
+        accessibilityHint = nil
+        accessibilityCustomActions = hasDetail
+            ? [UIAccessibilityCustomAction(name: "View details") { [weak self] _ in
+                self?.onDetail?()
+                return true
+            }]
+            : nil
         accessibilityValue = isMultiSelect
             ? (isSelected ? "Selected, multi-select" : "Not selected, multi-select")
             : (isSelected ? "Selected" : "Not selected")

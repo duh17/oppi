@@ -57,6 +57,8 @@ struct AskCardViewState {
 @MainActor
 final class AskCardView: UIView, UIScrollViewDelegate {
     var onOptionTap: ((AskOption, AskQuestion) -> Void)?
+    /// An option's "View details ›" asked for its detail page.
+    var onOptionDetail: ((AskOption, AskQuestion) -> Void)?
     var onIgnore: (() -> Void)?
     var onSend: (() -> Void)?
     var onDone: (() -> Void)?
@@ -503,6 +505,7 @@ final class AskCardView: UIView, UIScrollViewDelegate {
             for option in question.options {
                 let row = AskOptionChoiceRowView(density: .inline)
                 row.onTap = { [weak self] in self?.onOptionTap?(option, question) }
+                row.onDetail = { [weak self] in self?.onOptionDetail?(option, question) }
                 optionsStack.addArrangedSubview(row)
                 optionRows.append(row)
             }
@@ -884,7 +887,8 @@ final class AskCardViewController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        card.onOptionTap = { [weak self] option, question in self?.openOrSelect(option, question: question) }
+        card.onOptionTap = { [weak self] option, question in self?.handleOptionTap(option, question: question) }
+        card.onOptionDetail = { [weak self] option, question in self?.presentDetail(option, question: question) }
         card.onIgnore = { [weak self] in self?.handleIgnore() }
         card.onSend = { [weak self] in
             guard let self else { return }
@@ -1071,13 +1075,8 @@ final class AskCardViewController: UIViewController {
         onHeightChange?(preferredHeight(for: width))
     }
 
-    /// An option with a detail page opens it; the person picks from there.
-    /// Any other option answers on tap.
-    private func openOrSelect(_ option: AskOption, question: AskQuestion) {
-        guard option.detailMarkdown != nil else {
-            handleOptionTap(option, question: question)
-            return
-        }
+    /// Opens an option's detail page, where the person may also choose it.
+    private func presentDetail(_ option: AskOption, question: AskQuestion) {
         guard !isAskSubmitted, optionDetail == nil else { return }
         pageAdvance.invalidate()
         optionDetail = AskOptionDetailViewController.present(

@@ -20,7 +20,7 @@ Native UI needs explicit structure. Oppi never infers it from terminal output, a
 | `confirm` with `url` | A card that shows the host and the whole address, with one **Open in Browser** action |
 | `editor` | An editor sheet |
 
-`ask` is Oppi-defined, because Pi's dialog API has no multi-question or multi-select form. It takes `questions`, each with `options`, `multiSelect`, and `allowCustom`. A question can carry `context` and an option `detail`, both optional Markdown: the card shows the context under the question, and an option's detail opens in the reader. The reference package [`server/plugins/ask`](https://github.com/duh17/oppi/tree/main/server/plugins/ask) uses `ctx.ui.ask()` when it exists and falls back to `ctx.ui.custom()`, `select()`, and `input()` in plain Pi.
+`ask` is Oppi-defined, because Pi's dialog API has no multi-question or multi-select form. It takes `questions`, each with `options`, `multiSelect`, and `allowCustom`. A question can carry `context` and an option `detail`, both optional Markdown: the card shows the context under the question, and an option's detail opens in the reader from the option's **View details** link, while a tap on the option itself chooses it. The reference package [`server/plugins/ask`](https://github.com/duh17/oppi/tree/main/server/plugins/ask) uses `ctx.ui.ask()` when it exists and falls back to `ctx.ui.custom()`, `select()`, and `input()` in plain Pi.
 
 Rules:
 
