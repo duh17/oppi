@@ -3107,7 +3107,7 @@ describe("durable-native threads", () => {
     expect(existsSync(join(f.repo, "work.txt"))).toBe(false);
   });
 
-  it("steers a busy child or queues after its answer, and reports each answer once", async () => {
+  it("steers a busy child or queues after its answer, and reports both answers once it settles", async () => {
     const childGate = gate();
     const f = await fixture(
       model(async ({ last, text, signal }) => {
@@ -3157,9 +3157,10 @@ describe("durable-native threads", () => {
     ]);
 
     childGate.open();
+    await until(async () => (await reports(harness, parentConversation)).length > 0, "the report");
     await until(
-      async () => (await reports(harness, parentConversation)).length === 2,
-      "the reports",
+      async () => !(await (await f.owner()).hasPendingWake(parentConversation)),
+      "the parent's reporters to end",
     );
     await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
     expect(await userTexts(harness, childConversation)).toEqual([
@@ -3167,11 +3168,11 @@ describe("durable-native threads", () => {
       "STEER_MSG",
       "QUEUE_MSG",
     ]);
-    // The task and the steer end in one answer, reported once; the queued message has its own.
-    const header = `[session Busy (${child.id}) finished, no reply needed] `;
+    // The task and the steer end in one answer; the queued message's run starts as it ends, so
+    // the child settles after that one: one report carries both, each once.
     expect(await reports(harness, parentConversation)).toEqual([
-      `${header}ANSWER STEER_MSG`,
-      `${header}ANSWER QUEUE_MSG`,
+      `[session Busy (${child.id}) finished, no reply needed; 2 answers, oldest first] ` +
+        "ANSWER STEER_MSG\n\n---\n\nANSWER QUEUE_MSG",
     ]);
   });
 
@@ -3393,6 +3394,65 @@ describe("durable-native threads", () => {
     ).toEqual(["SECOND_Q"]);
   });
 
+  it("does not send again what a foreground spawn of a server before returned", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("DONE");
+        if (text.includes("Spawn it"))
+          return spawnCall({ name: "Fg", task: "FG_TASK", wait: true });
+        if (text.includes("Ask it"))
+          return subagentCall("send", { name: "Fg", message: "LATER_QUESTION" });
+        if (text.includes("Wait for it")) return subagentCall("wait", { names: ["Fg"] });
+        return fauxAssistantMessage(`ANSWER ${text}`);
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    const settle = async (what: string, done: () => Promise<boolean>) => {
+      await until(done, what);
+      await until(
+        async () => !(await (await f.owner()).hasPendingWake(parentConversation)),
+        `${what}: the reporters to end`,
+      );
+      await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+    };
+    // A server before recorded nothing of what a foreground spawn returned.
+    const asBefore = () =>
+      harness.commit(async (tx) => {
+        delete (await tx.doc(Subagents, parentConversation)).children.Fg!.reported;
+      }, context);
+    await f.manager.sendPrompt(f.parent.id, "Spawn it");
+    await settle("the spawn", async () =>
+      (await toolResults(harness, parentConversation)).some(
+        (result) => result.text === "ANSWER FG_TASK",
+      ),
+    );
+    const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
+    await asBefore();
+
+    await f.manager.sendPrompt(f.parent.id, "Ask it");
+    await settle(
+      "the send's report",
+      async () => (await reports(harness, parentConversation)).length > 0,
+    );
+    expect(await reports(harness, parentConversation)).toEqual([
+      `[session Fg (${child.id}) finished, no reply needed] ANSWER LATER_QUESTION`,
+    ]);
+
+    await asBefore();
+    await f.manager.sendPrompt(f.parent.id, "Wait for it");
+    await settle("the wait", async () =>
+      (await toolResults(harness, parentConversation)).some((result) =>
+        result.text.startsWith("Fg: "),
+      ),
+    );
+    expect(
+      (await toolResults(harness, parentConversation)).map((result) => result.text).at(-1),
+    ).toBe("Fg: ANSWER LATER_QUESTION");
+  });
+
   it("keeps an answer of a multi-child wait that is aborted while another child works", async () => {
     const held = gate();
     let bStarted!: () => void;
@@ -3528,29 +3588,33 @@ describe("durable-native threads", () => {
       ),
     ).toEqual([]);
 
-    // Grand's answer wakes Lead, whose answer then reaches the parent as its one report.
+    // Grand's answer wakes Lead, whose answers then reach the parent as its one report.
     held.open();
     await until(
       async () => (await reports(harness, parentConversation)).length === 1,
       "Lead's report after Grand",
     );
     expect(await reports(harness, parentConversation)).toEqual([
-      `[session Lead (${lead.id}) finished, no reply needed] LEAD_DONE\n\n` +
-        "[1 earlier answer was held while its background work ran]",
+      `[session Lead (${lead.id}) finished, no reply needed; 2 answers, oldest first] ` +
+        "LEAD_WAITING\n\n---\n\nLEAD_DONE",
     ]);
   });
 
   describe("a child that answers while its background job runs", () => {
     /**
      * Builder's model: on its task it starts `command()` as a job (with `start`'s extra
-     * arguments), ends that turn (once `turn` resolves), then answers on its receipt.
+     * arguments), ends that turn (once `turn` resolves), then answers on its receipt (`receipt`).
+     * The parent calls `wait` once `beforeWait` resolves.
      */
     const jobModel = (
       command: () => string,
       turn?: Promise<void>,
       start: Record<string, unknown> = {},
+      receipt = () => fauxAssistantMessage("BUILD_DONE"),
+      beforeWait?: Promise<void>,
     ) =>
       model(async ({ last, text }) => {
+        if (text.includes("DIRECT_QUESTION")) return fauxAssistantMessage("DIRECT_ANSWER");
         if (text.includes("[session")) return fauxAssistantMessage("NOTED");
         if (text.includes("Break Builder"))
           return subagentCall("send", { name: "Builder", message: "FAIL_ME" });
@@ -3564,12 +3628,15 @@ describe("durable-native threads", () => {
         if (text.includes("Delegate")) return spawnCall({ name: "Builder", task: "BUILD_TASK" });
         if (text.includes("Build in the foreground"))
           return spawnCall({ name: "Builder", task: "BUILD_TASK", wait: true });
-        if (text.includes("Wait for Builder")) return subagentCall("wait", { names: ["Builder"] });
+        if (text.includes("Wait for Builder")) {
+          await beforeWait;
+          return subagentCall("wait", { names: ["Builder"] });
+        }
         if (text.includes("List them")) return subagentCall("list");
         if (text.includes("BUILD_TASK"))
           return toolCall("background_job", { action: "start", command: command(), ...start });
         // The job's receipt, finished or interrupted.
-        if (text.includes("Background job bash-1")) return fauxAssistantMessage("BUILD_DONE");
+        if (text.includes("Background job bash-1")) return receipt();
         return fauxAssistantMessage("OTHER");
       });
     /** A job command that runs until the gate file exists. */
@@ -3985,10 +4052,19 @@ describe("durable-native threads", () => {
     });
 
     describe("with a job that ends on its own", () => {
-      /** Builder starts a gated job with a timeout and ends its turn, idle while it runs. */
-      async function timedJobFixture() {
+      /**
+       * Builder starts a gated job with a timeout and ends its turn, idle while it runs; it
+       * answers the job's receipt with `receipt`. The parent calls `wait` once `beforeWait`
+       * resolves.
+       */
+      async function timedJobFixture(
+        receipt?: () => ReturnType<typeof fauxAssistantMessage>,
+        beforeWait?: Promise<void>,
+      ) {
         let command = "";
-        const f = await fixture(jobModel(() => command, undefined, { timeout: 600 }));
+        const f = await fixture(
+          jobModel(() => command, undefined, { timeout: 600 }, receipt, beforeWait),
+        );
         const gatePath = join(f.dir, "job-gate");
         command = gated(gatePath);
         await f.manager.startSession(f.parent.id, f.workspace);
@@ -4017,7 +4093,7 @@ describe("durable-native threads", () => {
         return { f, harness, child, parentConversation, childConversation, gatePath };
       }
 
-      it("holds the answer it gives while the job runs and reports only its answer after, noting the held one", async () => {
+      it("holds the answer it gives while the job runs and reports it in full with its answer after", async () => {
         const { f, harness, child, parentConversation, childConversation, gatePath } =
           await timedJobFixture();
         // Idle with its job running: its answer is held.
@@ -4033,11 +4109,162 @@ describe("durable-native threads", () => {
           "the parent's reporter to end",
         );
         await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+        // The held answer may be the child's final one: its text is in the one report.
         expect(await reports(harness, parentConversation)).toEqual([
-          `[session Builder (${child.id}) finished, no reply needed] BUILD_DONE\n\n` +
-            "[1 earlier answer was held while its background work ran]",
+          `[session Builder (${child.id}) finished, no reply needed; 2 answers, oldest first] ` +
+            "WAITING_ON_JOB\n\n---\n\nBUILD_DONE",
         ]);
         expect(requestIds(f.storage, f.dir, f.parent.id, "oppi-report:")).toHaveLength(1);
+      });
+
+      it("reports once after the run its job's result starts as its answering run ends", async () => {
+        const turn = gate();
+        const f = await fixture(jobModel(() => "echo JOB_OUTPUT", turn.wait(), { timeout: 600 }));
+        await f.manager.startSession(f.parent.id, f.workspace);
+        await f.manager.sendPrompt(f.parent.id, "Delegate the build");
+        const harness = await f.harness();
+        const parentConversation = conversationOf(f.storage, f.parent);
+        await until(() => f.storage.listSessions().length === 2, "the child session");
+        const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
+        const childConversation = conversationOf(f.storage, child);
+        // The job ends while the child is still in the turn that started it: its result waits in
+        // the child's inbox and starts the next run as that turn's answer ends it.
+        await until(
+          async () =>
+            ((await harness.snapshot(InboxDoc, childConversation, context))?.items.length ?? 0) > 0,
+          "the job's result queued",
+        );
+        turn.open();
+        await until(
+          async () => (await reports(harness, parentConversation)).length > 0,
+          "the report",
+        );
+        await until(
+          async () => !(await (await f.owner()).hasPendingWake(parentConversation)),
+          "the parent's reporter to end",
+        );
+        await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+        expect(await reports(harness, parentConversation)).toEqual([
+          `[session Builder (${child.id}) finished, no reply needed; 2 answers, oldest first] ` +
+            "WAITING_ON_JOB\n\n---\n\nBUILD_DONE",
+        ]);
+      });
+
+      it("reports the held answer with the failure of the run on the job's receipt", async () => {
+        const { f, harness, child, parentConversation, gatePath } = await timedJobFixture(() =>
+          fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" }),
+        );
+        writeFileSync(gatePath, "");
+        await until(
+          async () => (await reports(harness, parentConversation)).length === 1,
+          "the report after the failed receipt run",
+        );
+        await until(
+          async () => !(await (await f.owner()).hasPendingWake(parentConversation)),
+          "the parent's reporter to end",
+        );
+        expect(await reports(harness, parentConversation)).toEqual([
+          `[session Builder (${child.id}) finished, no reply needed] WAITING_ON_JOB\n\n` +
+            `[session Builder (${child.id}) failed: provider down]`,
+        ]);
+      });
+
+      it("returns that failure from a wait that withdraws its report", async () => {
+        const parentTurn = gate();
+        const { f, harness, child, parentConversation, gatePath } = await timedJobFixture(
+          () => fauxAssistantMessage("", { stopReason: "error", errorMessage: "provider down" }),
+          parentTurn.wait(),
+        );
+        // The parent is busy deciding to wait while the child's report queues behind it.
+        await f.manager.sendPrompt(f.parent.id, "Wait for Builder");
+        writeFileSync(gatePath, "");
+        await until(
+          async () =>
+            ((await harness.snapshot(InboxDoc, parentConversation, context))?.items.length ?? 0) >
+            0,
+          "the report queued in the parent",
+        );
+        parentTurn.open();
+        await until(
+          async () => (await toolResults(harness, parentConversation)).length === 2,
+          "the wait result",
+        );
+        expect((await toolResults(harness, parentConversation))[1]!.text).toBe(
+          `Builder: WAITING_ON_JOB\n\n[session Builder (${child.id}) failed: provider down]`,
+        );
+        await until(
+          async () => !(await (await f.owner()).hasPendingWake(parentConversation)),
+          "the parent's reporter to end",
+        );
+        await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+        expect(await reports(harness, parentConversation)).toEqual([]);
+      });
+
+      it("keeps a worktree line a child without a worktree ends its withdrawn answer with", async () => {
+        const parentTurn = gate();
+        const { f, harness, parentConversation, gatePath } = await timedJobFixture(
+          () => fauxAssistantMessage("BUILD_DONE\n\n[worktree: x]"),
+          parentTurn.wait(),
+        );
+        await f.manager.sendPrompt(f.parent.id, "Wait for Builder");
+        writeFileSync(gatePath, "");
+        await until(
+          async () =>
+            ((await harness.snapshot(InboxDoc, parentConversation, context))?.items.length ?? 0) >
+            0,
+          "the report queued in the parent",
+        );
+        parentTurn.open();
+        await until(
+          async () => (await toolResults(harness, parentConversation)).length === 2,
+          "the wait result",
+        );
+        expect((await toolResults(harness, parentConversation))[1]!.text).toBe(
+          "Builder: WAITING_ON_JOB\n\n---\n\nBUILD_DONE\n\n[worktree: x]",
+        );
+        await until(
+          async () => !(await (await f.owner()).hasPendingWake(parentConversation)),
+          "the parent's reporter to end",
+        );
+        await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+        expect(await reports(harness, parentConversation)).toEqual([]);
+      });
+
+      it("returns every answer the parent has not read from wait, oldest first", async () => {
+        const { f, harness, child, parentConversation, childConversation, gatePath } =
+          await timedJobFixture();
+        // A second answer while the job still runs, to a message the parent did not send.
+        await f.manager.sendPrompt(child.id, "DIRECT_QUESTION");
+        await until(
+          async () =>
+            (await harness.snapshot(LiveDoc, childConversation, context))?.run === undefined &&
+            (await userTexts(harness, childConversation)).includes("DIRECT_QUESTION"),
+          "the child's direct answer",
+        );
+        expect(await reports(harness, parentConversation)).toEqual([]);
+
+        await f.manager.sendPrompt(f.parent.id, "Wait for Builder");
+        await until(
+          async () => (await toolResults(harness, parentConversation)).length === 2,
+          "the wait result",
+        );
+        await expectAnswerNamingRunningJob(
+          f,
+          child,
+          (await toolResults(harness, parentConversation))[1]!.text,
+          "Builder: WAITING_ON_JOB\n\n---\n\nDIRECT_ANSWER",
+        );
+        await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
+
+        // wait took both, so the report after the job carries only the answer after it.
+        writeFileSync(gatePath, "");
+        await until(
+          async () => !(await (await f.owner()).hasPendingWake(parentConversation)),
+          "the parent's reporter to end",
+        );
+        expect(await reports(harness, parentConversation)).toEqual([
+          `[session Builder (${child.id}) finished, no reply needed] BUILD_DONE`,
+        ]);
       });
 
       it("still returns the held answer from wait at once, with its note, and reports only the answer after", async () => {
@@ -4073,13 +4300,17 @@ describe("durable-native threads", () => {
         const failed = `[session Builder (${child.id}) failed: `;
         await until(
           async () =>
-            (await userTexts(harness, parentConversation)).some((text) => text.startsWith(failed)),
+            (await userTexts(harness, parentConversation)).some((text) => text.includes(failed)),
           "the failure report",
         );
         expect(
           (await harness.snapshot(DurableJobs, childConversation, context))?.jobs[0]?.status,
         ).toBe("running");
-        expect(await reports(harness, parentConversation)).toEqual([]);
+        // The answer held before the failure goes with it.
+        const [report, ...more] = await reports(harness, parentConversation);
+        expect(more).toEqual([]);
+        const start = `[session Builder (${child.id}) finished, no reply needed] WAITING_ON_JOB\n\n${failed}`;
+        expect(report?.slice(0, start.length)).toBe(start);
         writeFileSync(gatePath, "");
       });
     });

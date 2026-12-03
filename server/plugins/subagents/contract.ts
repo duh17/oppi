@@ -28,8 +28,11 @@ export type Child = {
   /** Hands a background child its task and reports the answer: the task of its first input. */
   reporter?: TaskId;
   /**
-   * Answers already reported to the parent, or returned by `wait`: several messages can end in
-   * one answer, reported once. The commit that decides a report records its answer.
+   * The newest answer reported to the parent, or returned by `wait` or `spawn`: each take takes
+   * every answer after the one before it, so every answer up to this one is taken. The commit that
+   * decides a report records it. Servers before kept every answer they took here: the newest
+   * counts. A spawn starts it empty; a record without it comes from a server before, whose
+   * `spawn` with `wait: true` recorded nothing.
    */
   reported?: EntryId[];
   /** The reporter that reports this child's later answers, which no parent message caused. */
@@ -89,8 +92,8 @@ export const Subagents = defineDoc<{
   // A fork of the parent starts without its children.
   fork: "initial",
   initial: () => ({ children: {}, calls: {} }),
-  // Written by every spawn, send, and report for the conversation's lifetime, and `reported`
-  // and `reporters` only grow; a base bounds its replay.
+  // Written by every spawn, send, and report for the conversation's lifetime, and `reporters`
+  // only grows; a base bounds its replay.
   checkpointWhen: (_value, _ops, { deltasSinceBase }) => deltasSinceBase >= 64,
 });
 

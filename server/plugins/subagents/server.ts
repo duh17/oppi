@@ -1,7 +1,6 @@
 import { arr, bool, lit, obj, oneOf, opt, str, union } from "oppi/v1/schema";
 import {
   AgentDoc,
-  AssistantEntry,
   InboxDoc,
   LiveDoc,
   SESSION_REPORTER_TASK,
@@ -34,7 +33,7 @@ import {
   type SubagentWorktreeRequest,
 } from "oppi/v1";
 import { DurableJobs, endsOnItsOwn } from "../background-jobs/contract.js";
-import { agentMessageEntry, type MessageOrigin } from "./agent-message.js";
+import { agentMessageEntry, agentMessageOrigin, type MessageOrigin } from "./agent-message.js";
 import { Subagents, ensureSubagentWidget, type Child, type SubagentWorktree } from "./contract.js";
 import { ChildChanged, childState, isLive, liveTasks, type ChildOutside } from "./wakers.js";
 import { subagentsView } from "./view.js";
@@ -92,7 +91,7 @@ type ReporterState =
       textOffset?: number;
       /** Follow the child afterwards, for its answers after this entry; absent: end. */
       after?: EntryId;
-      /** The child's answer this report carries; its request id is `reportRequestId`. */
+      /** The newest child answer this report carries; its request id is `reportRequestId`. */
       answer?: EntryId;
     }
   | {
@@ -101,15 +100,37 @@ type ReporterState =
       /** Rounds parked so far after `after`; with it, names the next round's key. */
       round?: number;
     };
+type ReportCheckpoint = Extract<ReporterState, { phase: "report" }>;
 
-/** Model-only header of a finished child's report; the transcript shows the text after it. */
-function reportHeader(name: string, sessionId: string): string {
-  return `[session ${name} (${sessionId}) finished, no reply needed] `;
+/**
+ * Model-only header of a finished child's report of `count` answers; the transcript shows the
+ * text after it.
+ */
+function reportHeader(name: string, sessionId: string, count = 1): string {
+  const many = count > 1 ? `; ${count} answers, oldest first` : "";
+  return `[session ${name} (${sessionId}) finished, no reply needed${many}] `;
+}
+
+/** What a report or `wait` puts between a child's answers. */
+const ANSWER_SEPARATOR = "\n\n---\n\n";
+
+/** A child's final answer and its text. */
+type Answer = { id: EntryId; text: string };
+
+/** The texts of `answers` a report or `wait` shows, oldest first: those that say something. */
+function shownTexts(answers: readonly Answer[]): string[] {
+  return answers.map(({ text }) => text).filter((text) => text !== "");
+}
+
+/** What `report` says after its header (`offset`), less a `worktree` child's worktree line. */
+function reportBody(report: string, offset = 0, worktree?: SubagentWorktree): string {
+  const body = report.slice(offset);
+  return worktree ? body.replace(/\n\n\[worktree: [^\n]*\]$/, "") : body;
 }
 
 /**
- * The request id of the report of `child`'s answer `answer` in its parent: one per answer,
- * whichever reporter posts it, so `wait` can withdraw a report of the answer it returns.
+ * The request id of a report in `child`'s parent, named by `answer`, the newest answer it
+ * carries: one per answer, whichever reporter posts it, so `wait` can withdraw it.
  */
 function reportRequestId(child: ConversationId, answer: EntryId): string {
   return `oppi-report:${child}:${answer}`;
@@ -127,27 +148,46 @@ async function newestEntry(tx: Tx, conversationId: ConversationId): Promise<Entr
 }
 
 /**
- * A conversation's newest final answer: its newest assistant entry, unless that one calls tools
- * (a run in progress) or failed.
+ * The newest answer of `record`'s child a report, `wait` or `spawn` took (`reported`). A record
+ * from a server before has none, though its `spawn` may have returned answers: `floor` stands in.
  */
-async function newestAnswer(
+function takenUpTo(record: Child | undefined, floor: EntryId): EntryId {
+  const reported = record?.reported;
+  if (reported === undefined) return floor;
+  return reported.reduce((newest, id) => (id > newest ? id : newest), 0 as EntryId);
+}
+
+/**
+ * What child `conversationId` said that its parent has not read: its final answers after
+ * `taken` (`takenUpTo`), oldest first, and `ended` when its newest assistant entry after them
+ * failed (`failure`, its error) or was stopped (no `failure`).
+ */
+async function untaken(
   tx: Tx,
   conversationId: ConversationId,
-): Promise<{ id: EntryId; message: AssistantMessage } | undefined> {
+  taken: EntryId,
+): Promise<{ answers: Answer[]; ended?: { id: EntryId; failure?: string } }> {
+  const answers: Answer[] = [];
+  let ended: { id: EntryId; failure?: string } | undefined;
+  let newest = true;
   let cursor;
   do {
     const page = await tx.scanEntries({ conversationId }, 50, cursor);
     for (const entry of page.items) {
+      if (entry.id <= taken) return { answers: answers.reverse(), ...(ended ? { ended } : {}) };
       const message = entry.model?.[0];
       if (message?.role !== "assistant") continue;
-      const { stopReason } = message as AssistantMessage;
-      if (stopReason === "toolUse" || stopReason === "error" || stopReason === "aborted")
-        return undefined;
-      return { id: entry.id, message: message as AssistantMessage };
+      const { stopReason, errorMessage } = message as AssistantMessage;
+      if (newest && stopReason === "error")
+        ended = { id: entry.id, failure: errorMessage || "the model returned an error" };
+      else if (newest && stopReason === "aborted") ended = { id: entry.id };
+      newest = false;
+      if (stopReason !== "toolUse" && stopReason !== "error" && stopReason !== "aborted")
+        answers.push({ id: entry.id, text: textOf(message as AssistantMessage) });
     }
     cursor = page.next;
   } while (cursor);
-  return undefined;
+  return { answers: answers.reverse(), ...(ended ? { ended } : {}) };
 }
 
 /**
@@ -249,70 +289,34 @@ async function holds(
   return running.every((job) => job.endsOnItsOwn);
 }
 
-/** The child's final answers after `after` and before `answer` that no report or `wait` took. */
-async function heldAnswers(
-  tx: Tx,
-  conversationId: ConversationId,
-  after: EntryId,
-  answer: EntryId,
-  reported: readonly EntryId[],
-): Promise<number> {
-  let held = 0;
-  let cursor;
-  do {
-    const page = await tx.scanEntries({ conversationId }, 50, cursor);
-    for (const entry of page.items) {
-      if (entry.id <= after) return held;
-      const message = entry.model?.[0];
-      if (entry.id >= answer || message?.role !== "assistant") continue;
-      const { stopReason } = message as AssistantMessage;
-      if (
-        stopReason !== "toolUse" &&
-        stopReason !== "error" &&
-        stopReason !== "aborted" &&
-        !reported.includes(entry.id)
-      )
-        held++;
-    }
-    cursor = page.next;
-  } while (cursor);
-  return held;
-}
-
 /**
- * The report checkpoint for the child's answer `answer`, recorded in `record`'s `reported`. It
- * counts the answers after `after` a follower held, and adds the worktree line `state`.
+ * The report checkpoint for the child's `answers` (oldest first, the newest recorded in
+ * `record`'s `reported`) and, when its run after them failed, its `failure`; then follow the
+ * child after `after`. A report with answers adds the worktree line `state`.
  */
-async function answerReport(
-  tx: Tx,
-  { conversationId, name, sessionId }: ReporterInput,
+function answerReport(
+  { name, sessionId }: ReporterInput,
   record: Child | undefined,
-  answer: { id: EntryId; message: AssistantMessage | undefined },
+  answers: readonly Answer[],
   after: EntryId,
+  failure: string | undefined,
   state: string | undefined,
-): Promise<{ status: "running"; checkpoint: ReporterState }> {
-  // Read back from the draft: `??=` yields the plain value, not the stored draft.
-  if (record) {
-    record.reported ??= [];
-    record.reported.push(answer.id);
-  }
-  const held = await heldAnswers(tx, conversationId, after, answer.id, record?.reported ?? []);
-  const header = reportHeader(name, sessionId);
+): { status: "running"; checkpoint: ReporterState } {
+  const failed = failure === undefined ? "" : `[session ${name} (${sessionId}) failed: ${failure}]`;
+  const answer = answers.at(-1)?.id;
+  if (answer === undefined)
+    return { status: "running", checkpoint: { phase: "report", report: failed, after } };
+  if (record) record.reported = [answer];
+  const texts = shownTexts(answers);
+  const header = reportHeader(name, sessionId, texts.length);
   const report =
-    `${header}${textOf(answer.message)}` +
-    (held === 0
-      ? ""
-      : `\n\n[${held === 1 ? "1 earlier answer was" : `${held} earlier answers were`} held while its background work ran]`) +
+    header +
+    texts.join(ANSWER_SEPARATOR) +
+    (failed ? `\n\n${failed}` : "") +
     (state ? `\n\n[${state}]` : "");
   return {
     status: "running",
-    checkpoint: {
-      phase: "report",
-      report,
-      textOffset: header.length,
-      after: answer.id,
-      answer: answer.id,
-    },
+    checkpoint: { phase: "report", report, textOffset: header.length, after, answer },
   };
 }
 
@@ -334,16 +338,16 @@ function stillRunning(name: string, jobs: readonly RunningJob[], followed: boole
 }
 
 /**
- * The answer `wait` or `spawn` returns for a child: its newest `latest`, with `note` when that is
- * still the answer the note was made for. A newer answer came after the child's turn on its job
- * (the job ended), so the note would be wrong.
+ * What `wait` or `spawn` returns for a child: what it `took` (`takeAnswers`), with `note` when
+ * the newest answer it took is still the answer the note was made for. A newer answer came after
+ * the child's turn on its job (the job ended), so the note would be wrong.
  */
 function answerWithNote(
-  latest: { id: EntryId; text: string } | undefined,
+  took: Answer | undefined,
   note: { text: string; answer?: EntryId } | undefined,
 ): string {
-  const text = latest?.text ?? "(no answer yet)";
-  return note !== undefined && latest?.id === note.answer ? `${text}\n\n${note.text}` : text;
+  const text = took?.text ?? "(no answer yet)";
+  return note !== undefined && took?.id === note.answer ? `${text}\n\n${note.text}` : text;
 }
 
 /**
@@ -525,18 +529,20 @@ async function undelivered(
  * each report once; the registry's `reported` list makes several messages that end in one
  * answer report it once.
  *
- * A failure to start or to answer is reported at once, and so is the answer, unless it is
- * interim (`holds`): given idle while the child's pending wakers (`pendingWakers`: undelivered
- * jobs, its own reporters; never tickers, which do not end) will wake it to answer again, none
- * of them a running job that may never end on its own.
+ * A failure to start or to answer is reported at once, with the answers not reported yet; a Stop
+ * reports nothing. An answer is reported only once the child has settled: idle, and not waiting
+ * on pending wakers (`pendingWakers`: undelivered jobs, its own reporters; never tickers, which
+ * do not end) that will wake it to answer again (`holds`). A running job that may never end on
+ * its own does not hold it. One report carries every answer the parent has not read
+ * (`untaken`), oldest first.
  *
  * Then it follows the child, so held answers and answers no parent message caused come back: a
- * child that ends its turn waiting on a background job of its own answers again when the job's
- * receipt wakes it. While the child has pending wakers, the reporter waits for one to end or for
- * the child to run, then reports the child's newest unreported answer that is not interim, with
- * a count of the answers it held. One reporter per child follows (`follower`); it ends once the
- * child is idle with no pending wakers, so it never keeps the store open longer than the child's
- * own work does.
+ * child busy again at once (a job's result queued during its run starts the next) or one that
+ * ends its turn waiting on a background job of its own answers again later. While the child is
+ * busy or holds, the reporter waits for it to change, then reports its untaken answers, with the
+ * failure of its newest run when that failed. One reporter per child follows (`follower`); it
+ * ends once the child is idle with no pending wakers, so it never keeps the store open longer
+ * than the child's own work does.
  */
 function defineReporter(
   host: (env: ExecutionEnv | undefined) => DurableSessionsHost,
@@ -608,40 +614,40 @@ function defineReporter(
           (await runtime.snapshot(Subagents, runtime.conversationId, context))?.children[name]
             ?.worktree,
         );
-        // One commit decides the report and records the answer, so a restart does not decide again.
+        // One commit decides the report and records the answers, so a restart does not decide
+        // again.
         await runtime.commit(async (tx) => {
           const follow = (after: EntryId) =>
             ({ status: "running", checkpoint: { phase: "follow", after } }) as const;
-          // A failure is reported at once. Aborted: stopped or withdrawn; whoever stopped it
-          // knows, so nothing to report.
-          if (settled.status === "unanswered")
-            return {
-              status: "running",
-              checkpoint: {
-                phase: "report",
-                after: await newestEntry(tx, conversationId),
-                ...(settled.reason === "aborted"
-                  ? {}
-                  : { report: `[session ${name} (${sessionId}) failed: ${settled.reason}]` }),
-              },
-            };
+          if (settled.status === "unanswered") {
+            const after = await newestEntry(tx, conversationId);
+            // Aborted: stopped or withdrawn; whoever stopped it knows, so nothing to report.
+            if (settled.reason === "aborted")
+              return { status: "running", checkpoint: { phase: "report", after } };
+            // A failure is reported at once, with the answers before it the parent has not read.
+            const record = (await tx.doc(Subagents, runtime.conversationId)).children[name];
+            const taken = takenUpTo(record, settled.entry ?? after);
+            const { answers } = await untaken(tx, conversationId, taken);
+            return answerReport(reporter.input, record, answers, after, settled.reason, undefined);
+          }
           if (settled.type !== "input") return follow(await newestEntry(tx, conversationId));
-          // An answer given idle while the child's own work that ends on its own runs is
-          // interim: the follower, after the message's entry, reports it or a newer one.
+          // An answer given while the child is busy again, or idle while its own work that ends
+          // on its own runs, is interim: the follower reports it with the answers after it.
           const busy = (await tx.doc(LiveDoc, conversationId)).run !== undefined;
-          if (!busy && (await holds(tx, conversationId, await liveTasks(tx, wakers))))
+          if (busy || (await holds(tx, conversationId, await liveTasks(tx, wakers))))
             return follow(settled.entry);
           const record = (await tx.doc(Subagents, runtime.conversationId)).children[name];
           noteProgress(record, worktree);
-          if (record?.reported?.includes(settled.answer)) return follow(settled.answer);
-          const message = (await tx.entry(AssistantEntry, settled.answer))?.model?.[0] as
-            AssistantMessage | undefined;
+          const taken = takenUpTo(record, settled.entry);
+          const { answers } = await untaken(tx, conversationId, taken);
+          const newest = answers.at(-1);
+          if (!newest) return follow(settled.answer);
           return answerReport(
-            tx,
             reporter.input,
             record,
-            { id: settled.answer, message },
-            settled.entry,
+            answers,
+            newest.id,
+            undefined,
             worktree?.line,
           );
         }, context);
@@ -684,7 +690,7 @@ function defineReporter(
         const { after, round = 0 } = reporter.state.checkpoint;
         const sessions = host(await runtime.env(context));
         // Round by round: one that finds the child idle with a newer entry than it marked goes
-        // round at once; otherwise its commit reports the child's newest answer, ends the
+        // round at once; otherwise its commit reports the child's untaken answers, ends the
         // reporter (no wakers left), or parks it until the child changes.
         for (;;) {
           let mark = 0 as EntryId;
@@ -724,14 +730,24 @@ function defineReporter(
                 return undefined;
               }
               const live = await liveTasks(tx, outside.wakers);
-              const answer = await newestAnswer(tx, conversationId);
-              if (
-                answer &&
-                answer.id > after &&
-                !record.reported?.includes(answer.id) &&
-                !(await holds(tx, conversationId, live))
-              )
-                return answerReport(tx, reporter.input, record, answer, after, worktree?.line);
+              if (!(await holds(tx, conversationId, live))) {
+                const taken = takenUpTo(record, after);
+                const { answers, ended } = await untaken(tx, conversationId, taken);
+                const newest = answers.at(-1);
+                // A Stop reports nothing. A failed newest run goes with the answers before it,
+                // named unless the delivery already reported it (at or before `after`).
+                if (newest && (ended === undefined || ended.failure !== undefined)) {
+                  const failure = ended && ended.id > after ? ended.failure : undefined;
+                  return answerReport(
+                    reporter.input,
+                    record,
+                    answers,
+                    ended?.id ?? newest.id,
+                    failure,
+                    worktree?.line,
+                  );
+                }
+              }
               if (live.length === 0) return COMPLETED;
             }
             // Busy, or idle with wakers that will wake it. `after` grows with each report, so
@@ -759,11 +775,14 @@ function defineReporter(
 // The tool's description and parameters say what each action does; this adds only how answers
 // arrive, which neither says.
 const GUIDANCE =
-  "A child's answers arrive as follow-up messages: do not poll for them. An answer that wait " +
-  "returns does not arrive again. While a child's own background work that ends by itself " +
-  "still runs (its subagents, or jobs started with a timeout or in the foreground), its answer " +
-  "is held until that work ends, and then notes how many it held. For work in another " +
-  "workspace, spawn with workspace instead of oppi session create.";
+  "A child's answers arrive as follow-up messages: do not poll for them. A child reports once " +
+  "it is idle and its own background work that ends by itself has ended (its subagents, or " +
+  "jobs started with a timeout or in the foreground); that one message carries every answer it " +
+  "gave since its last report, oldest first. When it fails to answer your message, that " +
+  "failure arrives at once, with any answers not reported yet; a failed run you did not cause " +
+  "(on a job's result, say) arrives only with answers it held, once it settles. An answer " +
+  "that wait returns does not arrive again. For work in another workspace, spawn with " +
+  "workspace instead of oppi session create.";
 
 type ReplyDetails = Record<string, JsonValue>;
 
@@ -912,7 +931,8 @@ export function createDurableSessions(
       "Manage child sessions by name. spawn (name, task; optional agent, model, thinking, wait, " +
       "allowNestedDelegation, workspace, worktree, tools, excludeTools, readOnly) starts one: in the " +
       "background by default, its answer arrives later as a follow-up message; wait: true " +
-      "returns its final answer instead, once it has no background work of its own pending. " +
+      "instead returns every answer it gave, oldest first, once it has no background work of " +
+      "its own pending. " +
       'worktree runs the child in a checkout of its own: "new" for a branch named after it, a ' +
       "{ branch } to create or adopt that branch, or an existing worktree id to adopt; work " +
       "that may land should use worktree, so the parent's checkout stays untouched. Those " +
@@ -924,12 +944,13 @@ export function createDurableSessions(
       "and bash is not a sandbox), while excludeTools only removes the tools it names. " +
       "send (name, message; " +
       "followUp: true queues after its current answer instead of steering) messages one; its " +
-      "answer arrives later as a follow-up message too, as do a child's later answers after " +
-      "background work of its own. wait (names) blocks until they answered your messages and " +
-      "are idle with no background work of their own pending, and returns their latest " +
-      "answers. Neither waits for a child's own background jobs that still run once it is " +
-      "idle: its answer then ends with a note naming them. stop (name) aborts its current " +
-      "work; it stays usable. list shows every child.",
+      "answer arrives later as a follow-up message too, once the child is idle and its own " +
+      "background work that ends by itself has ended, together with its other answers since " +
+      "its last report. wait (names) blocks until they answered your messages and are idle with no " +
+      "background work of their own pending, and returns every answer of theirs not reported " +
+      "yet, oldest first, or else their latest. Neither waits for a child's own background " +
+      "jobs that still run once it is idle: its answer then ends with a note naming them. stop " +
+      "(name) aborts its current work; it stays usable. list shows every child.",
     parameters: obj({
       action: oneOf(["spawn", "send", "wait", "stop", "list"]),
       name: opt(str({ description: "The child, for spawn, send, and stop." })),
@@ -1069,7 +1090,7 @@ export function createDurableSessions(
           // Only once every child is done: an answer taken (and its report withdrawn) is in
           // this call's result, so no abort or other child's error can lose it.
           const idle = waited.filter((result) => result.error === undefined);
-          const answers = await takeLatestAnswers(
+          const answers = await takeAnswers(
             api,
             idle.map(({ name, ids }) => ({ name, conversationId: ids.conversationId })),
             context,
@@ -1239,6 +1260,7 @@ export function createDurableSessions(
       state.children[name] = {
         conversationId: child.id,
         background: !foreground,
+        reported: [],
         ...(resolved.agent ? { agent: resolved.agent } : {}),
         ...(resolved.icon ? { icon: resolved.icon } : {}),
         ...(elsewhere ? { workspace: elsewhere } : {}),
@@ -1327,14 +1349,14 @@ export function createDurableSessions(
     if (followed.park) return parkOn([followed.park], { round });
     const { error, note } = followed;
     if (error !== undefined) throw new Error(`Subagent ${name} (${sessionId}): ${error}`);
-    const latest = await api.commit((tx) => latestText(tx, conversationId), context);
+    const [took] = await takeAnswers(api, [{ name, conversationId }], context);
     const report = await worktreeReport(
       sessions,
       (await api.snapshot(Subagents, api.conversationId, context))?.children[name]?.worktree,
     );
     await recordProgress(api, name, report, context);
     const state = report?.line;
-    const answer = answerWithNote(latest, note);
+    const answer = answerWithNote(took, note);
     return reply(state ? `${answer}\n\n[${state}]` : answer, {
       name,
       conversationId,
@@ -1370,64 +1392,85 @@ async function latestText(
   return undefined;
 }
 
-/** Whether a live reporter of `parent` decided to report `child`'s `answer` and has not yet. */
-async function reportDecided(
+/** The report of `child`'s `answer` a live reporter of `parent` decided on and has not posted. */
+async function decidedReport(
   tx: Tx,
   parent: ConversationId,
   child: ConversationId,
   answer: EntryId,
-): Promise<boolean> {
-  return (await liveReporters(tx, parent, child)).some((task) => {
-    const checkpoint = task.state.checkpoint as { phase?: string; answer?: EntryId };
-    return checkpoint.phase === "report" && checkpoint.answer === answer;
-  });
+): Promise<{ report: string; textOffset?: number } | undefined> {
+  for (const task of await liveReporters(tx, parent, child)) {
+    const checkpoint = task.state.checkpoint as Partial<ReportCheckpoint>;
+    if (checkpoint.phase === "report" && checkpoint.answer === answer)
+      return { report: checkpoint.report ?? "", textOffset: checkpoint.textOffset };
+  }
+  return undefined;
 }
 
 /**
- * The newest answers of the idle `children`, which `wait` returns, taken in one commit just
- * before it returns: each is recorded as reported, so no reporter decides to post it afterwards,
- * and the report of a reporter that already decided is withdrawn. While `wait` runs the parent is
- * busy, so a submitted report is still queued: it is settled `withdrawn` and leaves the inbox, as
- * `Harness.abortSubmission` does. A report not submitted yet has its request id taken by a record
- * already settled `withdrawn`, so the reporter's submit returns that one. The parent reads each
- * answer once: as the `wait` result, or as the report when `wait` ends before this commit.
+ * What `wait` and `spawn` return for each of the idle `children`, taken in one commit just before
+ * they return: everything of it the parent has not read, oldest first, and its newest answer.
+ * That is the text of its newest report when that has not reached the parent, which is withdrawn,
+ * then its untaken answers (`untaken`), the newest recorded as reported so no reporter decides to
+ * post them afterwards. While `wait` runs the parent is busy, so a submitted report is still
+ * queued: it is settled `withdrawn` and leaves the inbox, as `Harness.abortSubmission` does. A
+ * report not submitted yet has its request id taken by a record already settled `withdrawn`, so
+ * the reporter's submit returns that one. The parent reads each answer once: as the `wait`
+ * result, or as the report when `wait` ends before this commit. With none of those, or for a
+ * record from a server before (`takenUpTo`), the child's latest answer.
  */
-async function takeLatestAnswers(
+async function takeAnswers(
   api: ToolExecutionApi,
   children: Array<{ name: string; conversationId: ConversationId }>,
   context: Context,
-): Promise<Array<{ id: EntryId; text: string } | undefined>> {
+): Promise<Array<Answer | undefined>> {
   return api.commit(async (tx) => {
     // pi-durable refuses a table read after a table write in one commit: read everything first.
     const state = await tx.doc(Subagents, api.conversationId);
     const plans = [];
     for (const { name, conversationId } of children) {
-      const latest = await latestText(tx, conversationId);
       const record = state.children[name];
-      if (!latest || !record) {
-        plans.push({ latest, record });
+      if (record?.reported === undefined) {
+        const took = await latestText(tx, conversationId);
+        plans.push({ record, took, mark: took ? [took.id] : [] });
         continue;
       }
-      const requestId = reportRequestId(conversationId, latest.id);
-      const recorded = record.reported?.includes(latest.id) === true;
-      const report = recorded
-        ? await tx.submissionByRequest(api.conversationId, requestId)
-        : undefined;
+      const newest = takenUpTo(record, 0 as EntryId);
+      const { answers } = await untaken(tx, conversationId, newest);
+      // The newest take, when a report made it: withdrawn unless it reached the parent.
+      const requestId = newest === 0 ? undefined : reportRequestId(conversationId, newest);
+      const report =
+        requestId === undefined
+          ? undefined
+          : await tx.submissionByRequest(api.conversationId, requestId);
+      let withdrawn: string | undefined;
+      if (report?.status === "queued") {
+        const item = (await tx.doc(InboxDoc, api.conversationId)).items.find(
+          (candidate) => candidate.id === report.id,
+        );
+        if (item && item.mode !== "write" && typeof item.content === "string")
+          withdrawn = reportBody(
+            item.content,
+            agentMessageOrigin(item.entry?.kind, item.entry?.data)?.textOffset,
+            record.worktree,
+          );
+      }
       // Recorded by an earlier `wait` and no reporter decided it: nothing to withdraw.
       const decided =
-        recorded &&
-        report === undefined &&
-        (await reportDecided(tx, api.conversationId, conversationId, latest.id));
-      plans.push({ latest, record, recorded, requestId, report, decided });
+        requestId !== undefined && report === undefined
+          ? await decidedReport(tx, api.conversationId, conversationId, newest)
+          : undefined;
+      if (decided) withdrawn = reportBody(decided.report, decided.textOffset, record.worktree);
+      const text = [withdrawn, ...shownTexts(answers)].filter(Boolean).join(ANSWER_SEPARATOR);
+      const last = answers.at(-1);
+      const took = text ? { id: last?.id ?? newest, text } : await latestText(tx, conversationId);
+      plans.push({ record, took, mark: last && [last.id], requestId, report, decided });
     }
-    const taken: Array<{ id: EntryId; text: string } | undefined> = [];
-    for (const { latest, record, recorded, requestId, report, decided } of plans) {
-      taken.push(latest);
-      if (!latest || !record) continue;
-      if (!recorded) {
-        record.reported ??= [];
-        if (!record.reported.includes(latest.id)) record.reported.push(latest.id);
-      }
+    const results: Array<Answer | undefined> = [];
+    for (const { record, took, mark, requestId, report, decided } of plans) {
+      results.push(took);
+      if (!record) continue;
+      if (mark) record.reported = mark;
       if (report?.status === "queued") {
         tx.settleSubmission(report.id, { status: "unanswered", reason: "withdrawn" });
         const items = (await tx.doc(InboxDoc, api.conversationId)).items;
@@ -1442,7 +1485,7 @@ async function takeLatestAnswers(
           reason: "withdrawn",
         });
     }
-    return taken;
+    return results;
   }, context);
 }
 
