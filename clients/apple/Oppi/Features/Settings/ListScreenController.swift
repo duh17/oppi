@@ -1,3 +1,4 @@
+import Observation
 import UIKit
 
 /// An action on a list row, offered both as the row's trailing swipe and in its
@@ -473,6 +474,11 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// Counts `updateProperties()` passes: the default `inputs(of:)` key differs
     /// on every one, so a row a page does not key is drawn again each pass.
     private var pass = 0
+    /// What the last `updateProperties()` pass built, for the list to take after the pass
+    /// (`applyPendingSnapshot`).
+    private var pendingSnapshot: (sections: [ListSection<Section, Item>], themeID: ThemeID)?
+    /// Which apply's store registration is current (`applyPendingSnapshot`).
+    private let storeWatch = ListStoreWatch()
 
     /// - Parameters:
     ///   - listIdentifier: the list's accessibility identifier,
@@ -897,6 +903,19 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             }, for: .valueChanged)
         }
         installDataSource()
+        // Rows are configured after the pass (`applyPendingSnapshot`), where UIKit does not run the
+        // pass again for the traits they read: a new text size, bold text, or size class (a schedule
+        // card's wide layout) runs one here and applies it at once, while the rows still have their
+        // old traits. Left to the next layout, the rows already have the new ones, so each grows as
+        // the apply reconfigures it, and a row pushed past the shown ones before its turn is never
+        // reconfigured and keeps its old height when it shows again.
+        registerForTraitChanges(
+            [UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self, UITraitHorizontalSizeClass.self]
+        ) { (self: Self, _) in
+            self.setNeedsUpdateProperties()
+            self.updatePropertiesIfNeeded()
+            self.applyPendingSnapshot()
+        }
         NotificationCenter.default.addObserver(self, selector: #selector(redrawRows), name: .oppiThemeDidChange, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(redrawRows), name: .oppiEntityIconDidLoad, object: nil)
         setNeedsUpdateProperties()
@@ -1010,9 +1029,47 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             applyTheme(themeID)
         }
         let sections = stateSections()
-        applySnapshot(sections, themeID: themeID)
+        // The list takes the rows after the pass, in the layout that follows it in the same
+        // commit: applied inside the pass, a shown row that changed height had UIKit lay out the
+        // visible cells again and again from within the apply until it stopped the app (iOS 27.3,
+        // a running job's live row in the Jobs drawer). A list out of the window has no shown
+        // cells, so it takes them now, and whoever loaded it reads them at once.
+        pendingSnapshot = (sections, themeID)
+        if view.window == nil { applyPendingSnapshot() } else { view.setNeedsLayout() }
         // A page with nothing to list is its state: no rows, one screen.
         showWholeScreenState(hasRows(sections) ? nil : wholeScreenState(), themeID: themeID)
+    }
+
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        applyPendingSnapshot()
+    }
+
+    /// Runs after the list took a pass's rows: for a page that reads what the list shows.
+    func snapshotDidApply() {}
+
+    /// Applies what the last pass built. The rows' configurations run here, out of the pass, so a
+    /// store one of them reads asks for another pass when it changes, as it did inside the pass.
+    /// Each apply's store registration replaces the last one, as UIKit's own tracking does for
+    /// a pass. A registration stays until a store it watches changes, so a page that applies
+    /// every 2 s (the Jobs drawer) would otherwise gather one per apply on a store that never does.
+    private func applyPendingSnapshot() {
+        guard let pending = pendingSnapshot else { return }
+        pendingSnapshot = nil
+        // Bumping the generation fires the last registration, which lets go of every store it
+        // watched; its pass is skipped as stale.
+        storeWatch.generation &+= 1
+        let generation = storeWatch.generation
+        withObservationTracking {
+            _ = self.storeWatch.generation
+            self.applySnapshot(pending.sections, themeID: pending.themeID)
+        } onChange: { [weak self] in
+            Task { @MainActor in
+                guard let self, self.storeWatch.generation == generation else { return }
+                self.setNeedsUpdateProperties()
+            }
+        }
+        snapshotDidApply()
     }
 
     /// The page's sections with the base's own state row in the section that
@@ -1322,4 +1379,12 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         let item = proposedIndexPath.section < originalIndexPath.section ? 0 : max(0, count - 1)
         return IndexPath(item: item, section: originalIndexPath.section)
     }
+}
+
+/// A list page's store registration generation: every registration reads it, so bumping it ends the
+/// one before (`ListScreenController.applyPendingSnapshot`).
+@MainActor
+@Observable
+private final class ListStoreWatch {
+    var generation = 0
 }

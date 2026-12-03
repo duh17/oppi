@@ -1,3 +1,4 @@
+import Observation
 import Testing
 import SwiftUI
 import UIKit
@@ -572,6 +573,138 @@ private final class HeaderPage: ListScreenController<HeaderPage.Section, Int> {
     override func showsHeader(for section: Section) -> Bool {
         if case .titled = section { return true }
         return false
+    }
+}
+
+// MARK: - Live updates
+
+extension SettingsKitTests {
+    /// A shown row that changes height on every update (a running job's live status) is drawn after
+    /// the page's `updateProperties()` pass, never inside it: on iOS 27.3 a list that applied such a
+    /// change inside the pass laid its visible cells out again and again until UIKit stopped the app.
+    @Test("A shown row's live updates are drawn after the properties pass, resizing the row in place")
+    func liveRowUpdatesApplyAfterThePropertiesPass() async throws {
+        let page = LiveRowPage()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = page
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window); window.rootViewController = nil }
+
+        func shownCell() -> UICollectionViewCell? {
+            page.view.layoutIfNeeded()
+            return page.indexPath(for: 1).flatMap { page.collectionView.cellForItem(at: $0) }
+        }
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { shownCell() != nil }, "the row never showed")
+        let cell = try #require(shownCell())
+        let short = cell.bounds.height
+
+        for update in 1...20 {
+            let lines = update.isMultiple(of: 2) ? 1 : 6
+            page.lines = lines
+            let drawn = await waitForMainActorCondition(timeout: .seconds(5)) {
+                guard shownCell() === cell, page.drawnLines == lines else { return false }
+                return lines == 1 ? abs(cell.bounds.height - short) < 0.5 : cell.bounds.height > short + 40
+            }
+            #expect(drawn, "update \(update): \(lines) lines drawn as \(page.drawnLines) in \(cell.bounds.height) pt, the cell replaced \(shownCell() !== cell)")
+        }
+        #expect(page.configuredInsidePass == 0, "\(page.configuredInsidePass) of \(page.configures) row configurations ran inside updateProperties")
+    }
+}
+
+extension SettingsKitTests {
+    /// A row draws from a store the page never names in `sections()`: the list still redraws it when
+    /// the store changes, however many times the page applied its rows before.
+    @Test("A row that reads a store is drawn again when the store changes, after many applies")
+    func rowsFollowTheStoreTheyRead() async throws {
+        let store = RowStore()
+        let page = StoreRowPage(store: store)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+        window.rootViewController = page
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window); window.rootViewController = nil }
+
+        func shownText() -> String? {
+            page.view.layoutIfNeeded()
+            let cell = page.indexPath(for: 1).flatMap { page.collectionView.cellForItem(at: $0) as? UICollectionViewListCell }
+            return (cell?.contentConfiguration as? UIListContentConfiguration)?.text
+        }
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { shownText() == "Status 0" }, "the row showed \(shownText() ?? "nothing")")
+        // Passes for other reasons, as a live page has every 2 s.
+        for _ in 0..<5 {
+            page.setNeedsUpdateProperties()
+            page.view.layoutIfNeeded()
+        }
+        for value in 1...3 {
+            store.value = value
+            let drawn = await waitForMainActorCondition(timeout: .seconds(5)) { shownText() == "Status \(value)" }
+            #expect(drawn, "the row shows \(shownText() ?? "nothing") after the store changed to \(value)")
+        }
+    }
+}
+
+@Observable
+@MainActor
+private final class RowStore {
+    var value = 0
+}
+
+/// One row that reads `store` only where the list configures it.
+private final class StoreRowPage: ListScreenController<StoreRowPage.Section, Int> {
+    enum Section: Hashable, Sendable { case only }
+
+    private let store: RowStore
+
+    init(store: RowStore) {
+        self.store = store
+        super.init(title: "Store", listIdentifier: "test.store.list")
+    }
+
+    override func sections() -> [ListSection<Section, Int>] { [ListSection(.only, items: [1])] }
+
+    override func configure(_ cell: UICollectionViewListCell, item: Int) {
+        var content = content(.plain)
+        content.text = "Status \(store.value)"
+        cell.contentConfiguration = content
+    }
+}
+
+/// One row whose text is `lines` lines long, which records whether the list configured it inside
+/// the page's `updateProperties()` pass.
+private final class LiveRowPage: ListScreenController<LiveRowPage.Section, Int> {
+    enum Section: Hashable, Sendable { case only }
+
+    var lines = 1 { didSet { setNeedsUpdateProperties() } }
+    private(set) var drawnLines = 0
+    private(set) var configures = 0
+    private(set) var configuredInsidePass = 0
+    private var inPass = false
+
+    init() {
+        super.init(title: "Live", listIdentifier: "test.live.list")
+    }
+
+    override func sections() -> [ListSection<Section, Int>] { [ListSection(.only, items: [1])] }
+
+    override func inputs(of item: Int) -> AnyHashable { AnyHashable(lines) }
+
+    override func updateProperties() {
+        inPass = true
+        defer { inPass = false }
+        super.updateProperties()
+    }
+
+    override func configure(_ cell: UICollectionViewListCell, item: Int) {
+        configures += 1
+        if inPass { configuredInsidePass += 1 }
+        drawnLines = lines
+        var content = content(.plain)
+        content.text = (1...lines).map { "Running · \($0)% CPU · \($0 * 100) MB" }.joined(separator: "\n")
+        content.textProperties.numberOfLines = 0
+        cell.contentConfiguration = content
     }
 }
 

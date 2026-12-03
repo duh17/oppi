@@ -399,7 +399,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if let prompt = content?.search?.prompt { installSearch(prompt) }
         title = content.map { $0.title.isEmpty ? fallbackTitle : $0.title } ?? fallbackTitle
         super.updateProperties()
-        updateClock()
         if let submit = content?.submit {
             submitItem.title = submit.title
             submitItem.accessibilityIdentifier = "screen.\(entry).\(page).submit"
@@ -793,6 +792,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     // MARK: - Clock
+
+    /// The clock follows the rows the list shows now.
+    override func snapshotDidApply() {
+        updateClock()
+    }
 
     /// Runs the page's one clock while the page is on screen and shows a running item's count, and
     /// stops it otherwise. A count changes once a second, so a tolerant timer, not a display link.
