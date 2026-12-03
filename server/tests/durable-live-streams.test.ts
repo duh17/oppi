@@ -1,6 +1,7 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { applyImmutable, type Op } from "@earendil-works/chord/delta";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import {
   fauxAssistantMessage,
@@ -88,17 +89,31 @@ class Viewer implements ViewerSocket {
   }
 }
 
+/** A `pi.live` tool slot, as far as the app's row reads it. */
+interface LiveSlot {
+  callId: string;
+  status: string;
+  details?: { liveStream?: unknown };
+}
+
+/** What the watch plugin shares with the test: the calls it named, and the gate its tool waits on. */
+interface WatchProbe {
+  shown: string[];
+  seen(): void;
+}
+
 /**
  * A plugin that watches other tools' work instead of doing its own, as a browser live view does:
  * a hook sees a call start and, from outside any tool, names a stream on whatever call runs then.
- * Its `slow_work` tool, the call being watched, waits until the stream is shown. Test data.
+ * Its `slow_work` tool, the call being watched, runs until the test's client has seen the stream
+ * on its row (`globalThis.__watchProbe.seen()`). Test data.
  */
 const WATCH_PLUGIN = [
   'import { obj } from "oppi/v1/schema";',
   'import { ToolTask, defineExtension, definePlugin, defineTool, hook, oppiHost } from "oppi/v1";',
-  "const probe = (globalThis.__watchProbe = { shown: [] });",
-  "let release;",
-  "const watched = new Promise((resolve) => (release = resolve));",
+  "let seen;",
+  "const watched = new Promise((resolve) => (seen = resolve));",
+  "const probe = (globalThis.__watchProbe = { shown: [], seen: () => seen() });",
   "const extension = defineExtension({",
   '  name: "watch-probe",',
   '  runtimes: ["host"],',
@@ -109,8 +124,6 @@ const WATCH_PLUGIN = [
   "      parameters: obj({}),",
   "      async execute() {",
   "        await watched;",
-  "        // Long enough for a stream frame (at most every 100 ms) to carry the running row.",
-  "        await new Promise((resolve) => setTimeout(resolve, 400));",
   '        return { output: [{ type: "text", text: "worked" }] };',
   "      },",
   "    }),",
@@ -124,7 +137,6 @@ const WATCH_PLUGIN = [
   '            const id = streams?.showOnRunningCall({ name: "watched", label: "Watched" });',
   "            if (id) {",
   "              probe.shown.push(id);",
-  "              release();",
   "              return;",
   "            }",
   "            await new Promise((resolve) => setTimeout(resolve, 10));",
@@ -239,40 +251,50 @@ describe("oppiHost().sessionLiveStreams(api, context)", () => {
         if (message.type === "tool_end") resolve();
       }),
     );
-    // The app's view of the conversation: the stream of its entries and documents.
-    const frames: string[] = [];
+    // The app's view of the conversation: its `pi.live` replica, with frames applied as the app
+    // applies them (an update sends document ops, so a row's stream can come as a path op alone),
+    // and what it saw, in order.
+    const probe = () => (globalThis as { __watchProbe?: WatchProbe }).__watchProbe;
+    let live: { tools?: LiveSlot[] } | undefined;
+    const seen: string[] = [];
+    let resulted!: () => void;
+    const result = new Promise<void>((resolve) => (resulted = resolve));
     const session = f.storage.getSession(f.session.id)!;
     const attach = { type: "attach" } as const;
     const stop = await f.manager.durableAccess.attachConversationStream(
       session,
       await f.manager.durableAccess.conversationStreamTarget(session, attach),
       attach,
-      (frame) => frames.push(JSON.stringify(frame)),
+      (frame) => {
+        if (frame.type === "older") return;
+        const ops = frame.docs?.["pi.live"];
+        if (frame.type === "snapshot") live = ops as typeof live;
+        else if (ops === null) live = undefined;
+        else if (ops) live = applyImmutable(live, ops as Op[]);
+        const row = live?.tools?.find((slot) => slot.details?.liveStream);
+        if (row && !seen.length) {
+          seen.push(`${row.callId} ${row.status}: ${JSON.stringify(row.details?.liveStream)}`);
+          // The app showed the stream under the running call; the call may now finish.
+          probe()?.seen();
+        }
+        if (JSON.stringify(frame.entries ?? []).includes('"worked"')) {
+          seen.push("result");
+          resulted();
+        }
+      },
     );
 
     await f.manager.sendPrompt(f.session.id, "Work while I watch");
-    await ended;
-    // The stream sends at most every 100 ms: wait for the result entry.
-    const deadline = Date.now() + 5_000;
-    while (Date.now() < deadline && !frames.some((frame) => frame.includes('"worked"')))
-      await new Promise((resolve) => setTimeout(resolve, 25));
+    await Promise.all([ended, result]);
     stop();
 
     // It names the call that was running.
-    const probe = (globalThis as { __watchProbe?: { shown: string[] } }).__watchProbe;
     const start = messages.find((message) => message.type === "tool_start");
     expect(start).toMatchObject({ tool: "slow_work" });
     const callId = (start as { toolCallId?: string }).toolCallId!;
-    expect(probe?.shown).toEqual([callId]);
-    // While the call runs, its `pi.live` slot carries the stream, before its result arrives.
-    const shown = frames.findIndex(
-      (frame) =>
-        frame.includes(callId) &&
-        frame.includes('"liveStream":{"name":"watched","label":"Watched"}'),
-    );
-    const result = frames.findIndex((frame) => frame.includes('"worked"'));
-    expect(shown).toBeGreaterThanOrEqual(0);
-    expect(result).toBeGreaterThan(shown);
+    expect(probe()?.shown).toEqual([callId]);
+    // While the call runs, its `pi.live` slot carries the stream; its result follows.
+    expect(seen).toEqual([`${callId} running: {"name":"watched","label":"Watched"}`, "result"]);
   });
 });
 
