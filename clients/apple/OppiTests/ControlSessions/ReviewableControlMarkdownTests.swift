@@ -497,8 +497,7 @@ struct ReviewableControlMarkdownTests {
             model: nil,
             thinking: .high,
             requestId: "request-1",
-            comments: comments,
-            capabilities: nil
+            comments: comments
         )
     }
 

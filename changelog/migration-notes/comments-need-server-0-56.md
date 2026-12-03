@@ -1,0 +1,1 @@
+- **Compatibility:** Staged comments need `oppi-server@0.56.0` or later. With an older server the app no longer folds them into the message text; it keeps them staged and asks you to update the server.

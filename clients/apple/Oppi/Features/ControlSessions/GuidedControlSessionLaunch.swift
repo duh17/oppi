@@ -65,8 +65,7 @@ struct GuidedControlSessionAtomicLaunch {
         model: String?,
         thinking: ThinkingLevel,
         requestId: String,
-        comments: ChatReviewCommentsController?,
-        capabilities: ServerInfo.Capabilities?
+        comments: ChatReviewCommentsController?
     ) -> Self {
         let initialPrompt = GuidedControlSessionInitialPrompt.make(
             domain: domain,
@@ -79,20 +78,14 @@ struct GuidedControlSessionAtomicLaunch {
             userRequest: cleanRequest,
             comments: comments
         )
-        // As the chat sends them: an older server gets the comments as text.
-        let (text, context) = ReviewCommentsTextFallback.prompt(
-            text: initialPrompt.message,
-            context: initialPrompt.context,
-            capabilities: capabilities
-        )
         return Self(
             request: EditWithSession.Request(
                 workspaceId: sessionWorkspaceId,
                 name: sessionName,
                 model: model,
                 thinking: thinking,
-                text: text,
-                context: context,
+                text: initialPrompt.message,
+                context: initialPrompt.context,
                 key: requestId
             ),
             sourceDraftText: sourceDraftText,

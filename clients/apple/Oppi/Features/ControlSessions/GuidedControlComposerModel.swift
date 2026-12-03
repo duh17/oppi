@@ -465,8 +465,7 @@ final class GuidedControlComposerModel {
             model: effectiveModelId,
             thinking: thinkingLevel,
             requestId: requestId,
-            comments: configuration.stagedComments,
-            capabilities: connection.serverCapabilities
+            comments: configuration.stagedComments
         )
     }
 

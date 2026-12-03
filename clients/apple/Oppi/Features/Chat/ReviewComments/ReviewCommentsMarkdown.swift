@@ -2,9 +2,7 @@ import Foundation
 
 /// Staged review comments as one Markdown block, in the layout the server gives a model
 /// (`renderPromptContext` in `server/src/prompt-context.ts`) under a `## Review comments`
-/// heading. The app's one renderer of that block: the chat folds it into the message for a
-/// server that takes no context items (`ReviewCommentsTextFallback`), and the terminal pastes
-/// it into the program in front.
+/// heading. The terminal pastes it into the program in front.
 enum ReviewCommentsMarkdown {
     static func block(_ items: [PromptContextItem]) -> String {
         var lines = ["## Review comments", "", "Please address these review comments.", ""]
