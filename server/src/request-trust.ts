@@ -141,7 +141,12 @@ export function resolveRequestProvenance(
   };
 }
 
-export function isAllowedWebSocketOrigin(
+/**
+ * Whether a browser `Origin`, if the request carries one, is this server's own origin:
+ * `publicUrl` when set, else the request's `Host` on the listener's scheme. Native clients send
+ * no `Origin` and pass. WebSocket upgrades and the unauthenticated HTTP bootstrap routes use it.
+ */
+export function isAllowedRequestOrigin(
   req: IncomingMessage,
   transportScheme: "http" | "https",
   config: RequestTrustConfig = { trustedPeers: [] },

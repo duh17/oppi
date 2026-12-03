@@ -2,7 +2,7 @@ import { Socket } from "node:net";
 import type { IncomingMessage } from "node:http";
 import { describe, expect, it } from "vitest";
 import {
-  isAllowedWebSocketOrigin,
+  isAllowedRequestOrigin,
   isLoopbackHostname,
   isSecureNetworkRequest,
   markLocalRequest,
@@ -169,7 +169,7 @@ describe("request provenance", () => {
   });
 });
 
-describe("WebSocket Origin", () => {
+describe("request Origin", () => {
   it("uses publicUrl as the origin authority, not Host", () => {
     const req = request({
       headers: {
@@ -177,9 +177,9 @@ describe("WebSocket Origin", () => {
         host: "127.0.0.1:7750",
       },
     });
-    expect(isAllowedWebSocketOrigin(req, "http", trusted)).toBe(true);
+    expect(isAllowedRequestOrigin(req, "http", trusted)).toBe(true);
     expect(
-      isAllowedWebSocketOrigin(
+      isAllowedRequestOrigin(
         request({ headers: { origin: "https://evil.example", host: "oppi.example.com" } }),
         "http",
         trusted,
@@ -191,7 +191,7 @@ describe("WebSocket Origin", () => {
     const req = request({
       headers: { origin: "https://127.0.0.1:7749", host: "127.0.0.1:7749" },
     });
-    expect(isAllowedWebSocketOrigin(req, "https")).toBe(true);
-    expect(isAllowedWebSocketOrigin(req, "http")).toBe(false);
+    expect(isAllowedRequestOrigin(req, "https")).toBe(true);
+    expect(isAllowedRequestOrigin(req, "http")).toBe(false);
   });
 });

@@ -193,9 +193,20 @@ describe("health", () => {
     expect(unauthorized.headers.get("x-oppi-protocol")).toBe("2");
   });
 
+  it("answers HEAD without a body", async () => {
+    const head = await fetch(`${baseUrl}/health`, { method: "HEAD" });
+    expect(head.status).toBe(200);
+    expect(await head.text()).toBe("");
+  });
+
+  it("leaves methods other than GET and HEAD to authentication and the routes", async () => {
+    expect((await post("/health", {}, false)).status).toBe(401);
+    expect((await post("/health", {})).status).toBe(405);
+  });
+
   it("treats unauthenticated OPTIONS like other methods", async () => {
     const health = await fetch(`${baseUrl}/health`, { method: "OPTIONS" });
-    expect(health.status).toBe(200);
+    expect(health.status).toBe(401);
     expectNoCorsHeaders(health);
 
     const unauthorized = await fetch(`${baseUrl}/me`, { method: "OPTIONS" });

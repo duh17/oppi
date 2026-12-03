@@ -122,7 +122,7 @@ import {
 import { isDeviceAccessPrincipal } from "./request-principal.js";
 import { allowsTrustedPrivateHttpBind, trustConfigFromServerConfig } from "./proxy-config.js";
 import {
-  isAllowedWebSocketOrigin,
+  isAllowedRequestOrigin,
   isLoopbackHostname,
   markLocalRequest,
   parseHttpRequestTarget,
@@ -1758,9 +1758,9 @@ export class Server {
   private async handleHttp(
     req: IncomingMessage,
     res: ServerResponse,
-    _scheme: "http" | "https",
+    scheme: "http" | "https",
   ): Promise<void> {
-    const admitted = await this.httpGate.admit(req, res);
+    const admitted = await this.httpGate.admit(req, res, scheme);
     if (!admitted) return;
     const { method, path, url } = admitted;
 
@@ -1935,7 +1935,7 @@ export class Server {
     }
 
     if (
-      !isAllowedWebSocketOrigin(
+      !isAllowedRequestOrigin(
         req,
         originScheme,
         trustConfigFromServerConfig(this.storage.getConfig()),

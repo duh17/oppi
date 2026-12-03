@@ -16,6 +16,7 @@ import { createLogger } from "./logger.js";
 import { trustConfigFromServerConfig } from "./proxy-config.js";
 import type { RequestPrincipal } from "./request-principal.js";
 import {
+  isAllowedRequestOrigin,
   isLocalRequest,
   isSecureNetworkRequest,
   parseHttpRequestTarget,
@@ -162,8 +163,16 @@ export class HttpRequestGate {
     };
   }
 
-  /** Answer the request here, or return what the routes should dispatch. */
-  async admit(req: IncomingMessage, res: ServerResponse): Promise<HttpAdmission | undefined> {
+  /**
+   * Answer the request here, or return what the routes should dispatch. `scheme` is the scheme
+   * of the listener that accepted the request; a browser `Origin` must match it when no
+   * `publicUrl` is set.
+   */
+  async admit(
+    req: IncomingMessage,
+    res: ServerResponse,
+    scheme: "http" | "https",
+  ): Promise<HttpAdmission | undefined> {
     const startTime = Date.now();
     const url = parseHttpRequestTarget(req.url);
     if (!url) {
@@ -214,9 +223,9 @@ export class HttpRequestGate {
       }
     }
 
-    if (path === "/health") {
+    if (path === "/health" && (method === "GET" || method === "HEAD")) {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(JSON.stringify({ ok: true, protocol: 2 }));
+      res.end(method === "HEAD" ? undefined : JSON.stringify({ ok: true, protocol: 2 }));
       return undefined;
     }
 
@@ -234,14 +243,26 @@ export class HttpRequestGate {
       isTailscalePairInvite ||
       (path === "/auth/challenge" && method === "POST") ||
       (path === "/auth/refresh" && method === "POST");
-    if (
-      isDeviceAuthBootstrap &&
-      !isSecureNetworkRequest(req, trustConfigFromServerConfig(this.deps.storage.getConfig()))
-    ) {
-      writeJsonError(res, 403, "HTTPS required");
-      return undefined;
+    if (isDeviceAuthBootstrap) {
+      const trust = trustConfigFromServerConfig(this.deps.storage.getConfig());
+      if (!isSecureNetworkRequest(req, trust)) {
+        writeJsonError(res, 403, "HTTPS required");
+        return undefined;
+      }
+      // These routes carry no credential, so a browser page on another site could otherwise
+      // post to them. Native clients send no Origin.
+      if (!isAllowedRequestOrigin(req, scheme, trust)) {
+        log.warn("http.bootstrap_rejected_origin_mismatch", {
+          method,
+          path,
+          origin: req.headers.origin,
+          host: req.headers.host,
+        });
+        writeJsonError(res, 403, "Forbidden");
+        return undefined;
+      }
+      return { kind: "bootstrap", method, path, url };
     }
-    if (isDeviceAuthBootstrap) return { kind: "bootstrap", method, path, url };
 
     const authResult = this.authenticate(req);
     if (!authResult.ok) {

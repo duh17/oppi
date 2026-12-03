@@ -179,3 +179,55 @@ describe("trusted private HTTP proxy", () => {
     expect(victim.status).toBe(200);
   });
 });
+
+describe("browser Origin on the bootstrap routes", () => {
+  const forwarded = { "X-Forwarded-Proto": "https", "X-Forwarded-For": "203.0.113.30" };
+
+  it("refuses a foreign or opaque Origin before any bootstrap route runs", async () => {
+    const pairingToken = storage.issuePairingToken();
+    const devicesBefore = storage.listDevices().length;
+    const routes: Array<[string, unknown]> = [
+      ["/pair", { pairingToken, devicePublicKey: devicePublicKey(), deviceName: "Browser" }],
+      ["/pair/approval-status", { pairingToken }],
+      ["/pair/tailscale", undefined],
+      ["/auth/challenge", { deviceId: "dev_unknown" }],
+      ["/auth/refresh", { deviceId: "dev_unknown", nonce: "n", signature: "s" }],
+    ];
+    // publicUrl is the origin authority: an Origin that only matches Host is still foreign.
+    const origins = ["https://evil.example", "null", baseUrl];
+    for (const origin of origins) {
+      for (const [path, body] of routes) {
+        const response = await networkRequest(path, {
+          method: "POST",
+          headers: { ...forwarded, Origin: origin },
+          body,
+        });
+        expect({ origin, path, status: response.status, body: response.body }).toEqual({
+          origin,
+          path,
+          status: 403,
+          body: { error: "Forbidden" },
+        });
+      }
+    }
+    expect(storage.getConfig().pairingToken).toBe(pairingToken);
+    expect(storage.listDevices()).toHaveLength(devicesBefore);
+  });
+
+  it("admits the publicUrl Origin and native requests without one", async () => {
+    const enrolled = storage.enrollViaPairing(storage.issuePairingToken(), {
+      publicKey: devicePublicKey(),
+      name: "Origin test",
+    });
+    if (!enrolled) throw new Error("enrollment failed");
+    for (const headers of [forwarded, { ...forwarded, Origin: "https://oppi.example.com" }]) {
+      const challenge = await networkRequest("/auth/challenge", {
+        method: "POST",
+        headers,
+        body: { deviceId: enrolled.deviceId },
+      });
+      expect(challenge.status).toBe(200);
+      expect(challenge.body).toMatchObject({ nonce: expect.any(String) });
+    }
+  });
+});

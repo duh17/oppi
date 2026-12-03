@@ -251,6 +251,28 @@ describe("POST /pair/tailscale", () => {
         expect(certLogContents(certLog)).toBe(certBefore);
       });
 
+      it("refuses a cross-site browser Origin without replacing the pending invite", async () => {
+        const storage = await startServer("tailscale");
+        const pending = storage.issuePairingToken();
+        const url = `https://127.0.0.1:${server!.port}/pair/tailscale`;
+        const crossSite = await httpsJSON(url, {
+          method: "POST",
+          headers: { Origin: "https://evil.example", "Content-Type": "text/plain" },
+        });
+        expect(crossSite.status).toBe(403);
+        expect(storage.getConfig().pairingToken).toBe(pending);
+
+        // Without publicUrl, the server's own origin is this listener's scheme and Host.
+        const sameOrigin = await httpsJSON(url, {
+          method: "POST",
+          headers: { Origin: `https://127.0.0.1:${server!.port}` },
+        });
+        expect(sameOrigin.status).toBe(200);
+        const minted = JSON.parse(sameOrigin.body) as { pairingToken?: string };
+        expect(storage.getConfig().pairingToken).toBe(minted.pairingToken);
+        expect(minted.pairingToken).not.toBe(pending);
+      });
+
       it("holds a Tailscale pairing for approval once another device is paired", async () => {
         const storage = await startServer("tailscale");
         const existingKey = generateKeyPairSync("ec", { namedCurve: "P-256" }).publicKey.export({
