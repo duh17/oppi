@@ -38,6 +38,7 @@ function selfTest(): number {
     "./clients/apple/scripts/sim-slim.test.ts",
     "./clients/apple/scripts/xcode-toolchain.test.ts",
     "./clients/apple/scripts/generate-project.test.ts",
+    "./clients/apple/scripts/hot-reload-commands.test.ts",
   ];
   for (const path of files) {
     if (!existsSync(join(repoRoot, path))) {

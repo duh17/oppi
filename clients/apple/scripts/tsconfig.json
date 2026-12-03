@@ -23,6 +23,8 @@
     "xcode-toolchain.ts",
     "sim-pool-ffi.d.ts",
     "qa-verify.ts",
-    "qa-verify-lib.ts"
+    "qa-verify-lib.ts",
+    "hot-reload.ts",
+    "hot-reload-commands.ts"
   ]
 }

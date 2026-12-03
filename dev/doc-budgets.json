@@ -97,6 +97,10 @@
       "words": 490,
       "reason": "QA verification owner, journeys, oracles, commands, and refusals (~380 words; headroom max(15%, 100 words))."
     },
+    "dev/testing/hot-reload.md": {
+      "words": 926,
+      "reason": "Simulator Swift hot reload for agents: when to use it, commands and exit codes, the refusal table (object-file and engine refusals), what reloaded means, and its cost (~805 words; headroom max(15%, 100 words))."
+    },
     "dev/vega-lite-views.md": {
       "words": 840,
       "reason": "Chart block contract, Vega engine invariants, data/live-document owners, column linking, authoring rules, oppi render checker, and tests (~730 words; headroom max(15%, 100 words))."

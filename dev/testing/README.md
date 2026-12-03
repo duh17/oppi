@@ -8,6 +8,7 @@
 | Wire protocol | Both sides' protocol tests and `protocol/*.json` snapshots | [Protocol checks](#protocol-checks) |
 | iOS code, unit-level | `clients/apple/scripts/sim-pool.sh run -- xcodebuild -project Oppi.xcodeproj -scheme OppiUnitTests test -only-testing:OppiTests` (add `--root <worktree>` for a worktree) | [iOS unit tests](apple.md#ios-unit-tests), [Swift Testing filters](apple.md#swift-testing-filters) |
 | iOS build only | `sim-pool.sh run -- xcodebuild -project Oppi.xcodeproj -scheme Oppi build` | [Simulator build](apple.md#simulator-build) |
+| A Swift body you want to see at once (not proof) | `clients/apple/scripts/hot-reload.ts` | [Swift hot reload](hot-reload.md) |
 | iOS user journey | The E2E lane | [iOS E2E tests](apple.md#ios-e2e-tests) |
 | Coverage, privacy manifest, project file | Coverage gate, archive report, `clients/apple/scripts/generate-project.sh` | [Apple](apple.md) |
 | `dev/**/*.md` | `bun scripts/dev-docs-guard.ts` | [dev/README.md](../README.md#what-belongs-in-dev) |
