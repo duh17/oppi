@@ -108,6 +108,25 @@ describe("owner-socket WebSocket upgrades", () => {
     await expect(waitForClose(wrongWorkspace)).resolves.toMatchObject({ code: 1008 });
   });
 
+  it("closes plugin screen streams with Going Away on stop, like the other streams", async () => {
+    const ctx = await startLocalServer();
+    const open = (path: string): WebSocket =>
+      connectUnixWebSocket({
+        socketPath: ctx.socketPath,
+        path,
+        headers: { Authorization: `Bearer ${ctx.token}` },
+      });
+    const screens = open("/screens/stream");
+    const events = open("/app/events/stream");
+    await Promise.all([waitForOpen(screens), waitForOpen(events)]);
+    const closed = Promise.all([waitForClose(screens), waitForClose(events)]);
+
+    await server?.stop();
+
+    // An untracked socket outlives the close and is cut at the grace deadline (1006).
+    await expect(closed).resolves.toEqual([{ code: 1001 }, { code: 1001 }]);
+  });
+
   it("rejects owner sk_ on the network live listener", async () => {
     const ctx = await startNetworkedServer();
     const ws = new WebSocket(`${ctx.baseUrl.replace(/^https:/, "wss:")}/app/events/stream`, {

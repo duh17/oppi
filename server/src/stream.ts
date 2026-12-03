@@ -9,7 +9,6 @@ import { WebSocket, type RawData } from "ws";
 import { AgentConfigurationError } from "./agent-launch-errors.js";
 import type { SessionManager } from "./sessions.js";
 import type { Storage } from "./storage.js";
-import { PANE_LAYOUTS_CLIENT_CAPABILITY } from "./extension-ui-contract.js";
 import type {
   ClientMessage,
   ConversationStreamAttach,
@@ -616,17 +615,8 @@ export class BoundSessionStreamMux {
         (error: unknown) => send({ type: "error", error: safeErrorMessage(error), sessionId }),
       );
     };
-    /**
-     * Whether this socket said it draws layout cards (`pane-layouts:v1`). A later declaration
-     * without it never takes it back.
-     */
-    let drawsLayoutCards = false;
-    const declare = (capabilities: readonly string[]): void => {
-      if (capabilities.includes(PANE_LAYOUTS_CLIENT_CAPABILITY)) drawsLayoutCards = true;
-    };
     const broadcastForSession = (msg: ServerMessage): void => {
       if (this.ctx.isLiveVoiceCallConnection?.(connId)) return;
-      if (msg.type === "layout_proposal" && !drawsLayoutCards) return;
       if (durable && restatedByConversationStream(msg)) return;
       sendForSession(msg);
       if (msg.type === "state") followBoundConversation(msg.session);
@@ -696,27 +686,6 @@ export class BoundSessionStreamMux {
           .catch((error: unknown) => {
             sendForSession({ type: "error", error: safeErrorMessage(error) });
           });
-        return;
-      }
-      // What this socket draws decides which frames the bootstrap below sends it, so it is read
-      // now rather than queued behind it. A declaration that asked for an answer gets one now,
-      // because the command queue is not reached until the replay has run.
-      if (
-        parsed?.ok &&
-        parsed.message.type === "client_capabilities" &&
-        (parsed.message.sessionId ?? sessionId) === sessionId
-      ) {
-        msgRecv += 1;
-        declare(parsed.message.capabilities);
-        const { requestId } = parsed.message;
-        if (requestId !== undefined) {
-          sendForSession({
-            type: "command_result",
-            command: "client_capabilities",
-            requestId,
-            success: true,
-          });
-        }
         return;
       }
       if (startupMessages.length >= 100) {
@@ -1074,7 +1043,6 @@ export class BoundSessionStreamMux {
                   return;
                 }
 
-                if (msg.type === "client_capabilities") declare(msg.capabilities);
                 const targetSession = this.ctx.storage.getSession(sessionId);
                 if (!targetSession) {
                   // Deleted under the stream: terminal for chat and for a call riding it.

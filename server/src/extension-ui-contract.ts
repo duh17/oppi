@@ -57,11 +57,6 @@ export const EXTENSION_NATIVE_UI_PROMPT_NATIVE_CAPABILITY = "extension-native-ui
 export const EXTENSION_NATIVE_UI_SURFACE_NATIVE_CAPABILITY =
   "extension-native-ui:v1:surface-native";
 export const EXTENSION_NATIVE_UI_OSC8_LINKS_CAPABILITY = "extension-native-ui:v1:osc8-links";
-/**
- * Pane layouts: the client draws a `layout_proposal` as a card. Declared in the same
- * `client_capabilities` list; a socket that has not named it is never sent one.
- */
-export const PANE_LAYOUTS_CLIENT_CAPABILITY = "pane-layouts:v1";
 export const EXTENSION_NATIVE_UI_SERVER_CAPABILITIES = [
   EXTENSION_NATIVE_UI_TEXT_FALLBACK_CAPABILITY,
   EXTENSION_NATIVE_UI_PROMPT_NATIVE_CAPABILITY,

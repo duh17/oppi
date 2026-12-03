@@ -168,8 +168,7 @@ struct LayoutFileState: Codable, Sendable, Equatable {
     var title: String?
 }
 
-/// A layouts file a session's tracked `write` or `edit` left (`layout_proposal`). Sent only to a
-/// client that declares `pane-layouts:v1`.
+/// A layouts file a session's tracked `write` or `edit` left (`layout_proposal`).
 struct LayoutProposal: Codable, Sendable, Equatable {
     let toolCallId: String
     let workspaceId: String

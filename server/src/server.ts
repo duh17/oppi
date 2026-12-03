@@ -1955,7 +1955,11 @@ export class Server {
     const upgradeReceivedAt = Date.now();
     wss.handleUpgrade(req, socket, head, (ws) => {
       this.sockets.admit(ws, principal, gateRequest);
-      if (screensStreamMatch) return this.screensStreamMux.handleWebSocket(ws);
+      if (screensStreamMatch) {
+        this.sockets.track(ws);
+        ws.on("close", () => this.sockets.untrack(ws));
+        return this.screensStreamMux.handleWebSocket(ws);
+      }
       if (liveStreamName !== undefined) {
         this.sockets.track(ws);
         ws.on("close", () => this.sockets.untrack(ws));

@@ -175,21 +175,6 @@ export class WsMessageHandler {
         return;
       }
 
-      // ── What this client draws ──
-      // The session stream reads the declaration itself (`stream.ts`); a caller that asked for an
-      // answer gets one.
-      case "client_capabilities": {
-        if (msg.requestId !== undefined) {
-          send({
-            type: "command_result",
-            command: "client_capabilities",
-            requestId: msg.requestId,
-            success: true,
-          });
-        }
-        return;
-      }
-
       case "voice_call_start":
       case "voice_call_attach":
       case "voice_call_keepalive":

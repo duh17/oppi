@@ -548,7 +548,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // v2: `attach { mode: "live" }` streams the live tails of its subagents, and `detach`.
         conversationStream: { version: 2 },
         // Pane layout files: `GET /workspaces/{id}/layouts[/{name}]`, `workspace_layouts_changed`,
-        // `layout_proposal` cards to sockets that declare `pane-layouts:v1`, and Save Layout…
+        // `layout_proposal` cards on every session stream, and Save Layout…
         // creating `.oppi/layouts/<name>.json` through the file editor.
         paneLayouts: { version: 1 },
         // `prompt`/`steer`/`follow_up` take `context` items

@@ -301,10 +301,6 @@ export type ClientMessage =
         cancelled?: boolean;
         requestId?: string;
       }
-    /**
-     * What this client draws, sent once on subscribe (`pane-layouts:v1`: it shows layout cards).
-     */
-    | { type: "client_capabilities"; capabilities: string[]; requestId?: string }
     // ── Continuous voice control (focused session stream) ──
     | {
         type: "voice_call_start";
@@ -873,7 +869,7 @@ export type ServerMessage =
         worktreeId?: string;
         status: GitStatus;
       }
-    // ── Pane layouts (only to sockets that declared `pane-layouts:v1`) ──
+    // ── Pane layouts ──
     /** A tracked `write`/`edit` of this session left a file in a layouts folder. */
     | ({ type: "layout_proposal" } & LayoutProposal)
     // ── Continuous voice control ──
