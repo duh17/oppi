@@ -501,11 +501,110 @@ struct MermaidTimelineConformanceTests {
         #expect(model.sections[0].bandFrame.minX >= model.sections[1].bandFrame.minX - 0.5)
     }
 
+    /// The connector between stacked event boxes joins the boxes it links,
+    /// wherever the caller places the diagram, and draws nothing outside it.
+    @Test(arguments: ["timeline", "timeline TD"])
+    func stackedEventConnectorsSitOnTheirBoxesAtNonZeroOrigin(header: String) throws {
+        let diagram = Self.parse("""
+        \(header)
+        2002 : LinkedIn
+        2004 : Facebook : Google : YouTube
+        """)
+        let configuration = RenderConfiguration.default(maxWidth: 360)
+        let model = MermaidTimelineRenderer.buildLayout(diagram, configuration: configuration)
+        let layout = MermaidTimelineRenderer.layout(diagram, configuration: configuration)
+        let draw = try #require(layout.customDraw)
+        let isTD = model.direction == .TD
+        #expect(isTD == (header == "timeline TD"))
+
+        // An origin as large as the diagram itself, so a connector that adds
+        // the origin twice lands outside the diagram's frame.
+        let origin = CGPoint(x: ceil(model.size.width), y: ceil(model.size.height))
+        let frame = CGRect(origin: origin, size: model.size)
+        let bitmap = try #require(TimelineBitmap.paint(
+            draw,
+            origin: origin,
+            canvas: CGSize(width: origin.x * 3, height: origin.y * 3)
+        ))
+
+        let stacked = try #require(model.sections.flatMap(\.periods).first { $0.eventBoxes.count == 3 })
+        for (previous, next) in zip(stacked.eventBoxes, stacked.eventBoxes.dropFirst()) {
+            let x = origin.x + (isTD ? next.frame.midX : stacked.centerX)
+            let gapTop = origin.y + previous.frame.maxY
+            let gapBottom = origin.y + next.frame.minY
+            #expect(gapBottom - gapTop > 4)
+            // Ink at both ends of the gap: the line leaves the upper box
+            // and arrives on the lower one.
+            #expect(bitmap.hasInk(nearX: x, y: gapTop + 1.5), "connector leaves \(previous.text)")
+            #expect(bitmap.hasInk(nearX: x, y: gapBottom - 1.5), "connector reaches \(next.text)")
+        }
+
+        let stray = bitmap.firstInk(outside: frame.insetBy(dx: -2, dy: -2))
+        #expect(stray == nil, "ink outside the diagram frame at \(String(describing: stray))")
+    }
+
     @Test func emptyTimelineIsPlaceholder() {
         let layout = MermaidTimelineRenderer.layout(
             TimelineDiagram.empty,
             configuration: .default()
         )
         #expect(layout.isPlaceholder)
+    }
+}
+
+/// Transparent top-down RGBA canvas for probing where the renderer inks.
+private struct TimelineBitmap {
+    let width: Int
+    let height: Int
+    let bytes: [UInt8]
+
+    static func paint(
+        _ draw: (CGContext, CGPoint) -> Void,
+        origin: CGPoint,
+        canvas: CGSize
+    ) -> Self? {
+        let width = max(Int(ceil(canvas.width)), 1)
+        let height = max(Int(ceil(canvas.height)), 1)
+        var bytes = [UInt8](repeating: 0, count: width * height * 4)
+        let ok = bytes.withUnsafeMutableBytes { raw -> Bool in
+            guard let ctx = CGContext(
+                data: raw.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: width * 4,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            ) else { return false }
+            ctx.translateBy(x: 0, y: CGFloat(height))
+            ctx.scaleBy(x: 1, y: -1)
+            draw(ctx, origin)
+            return true
+        }
+        return ok ? Self(width: width, height: height, bytes: bytes) : nil
+    }
+
+    private func alpha(_ x: Int, _ y: Int) -> UInt8 {
+        guard x >= 0, x < width, y >= 0, y < height else { return 0 }
+        return bytes[(y * width + x) * 4 + 3]
+    }
+
+    /// A 1 pt line may straddle two pixel columns, so probe either side.
+    func hasInk(nearX x: CGFloat, y: CGFloat) -> Bool {
+        let row = Int(y.rounded(.down))
+        let column = Int(x.rounded(.down))
+        return (column - 1...column + 1).contains { alpha($0, row) > 8 }
+    }
+
+    func firstInk(outside frame: CGRect) -> CGPoint? {
+        bytes.withUnsafeBufferPointer { pixels in
+            for y in 0..<height {
+                for x in 0..<width where pixels[(y * width + x) * 4 + 3] > 0 {
+                    let point = CGPoint(x: CGFloat(x) + 0.5, y: CGFloat(y) + 0.5)
+                    if !frame.contains(point) { return point }
+                }
+            }
+            return nil
+        }
     }
 }

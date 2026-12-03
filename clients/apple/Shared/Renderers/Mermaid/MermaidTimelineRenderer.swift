@@ -722,12 +722,12 @@ enum MermaidTimelineRenderer {
 
                     // Connector from the previous box.
                     if i > 0 {
-                        let previous = period.eventBoxes[i - 1].frame
+                        let previous = period.eventBoxes[i - 1].frame.offsetBy(dx: ox, dy: oy)
                         ctx.saveGState()
                         ctx.setStrokeColor(color.copy(alpha: 0.35) ?? color)
                         ctx.setLineWidth(1)
-                        ctx.move(to: CGPoint(x: ox + (isTD ? previous.midX : period.centerX), y: oy + previous.maxY))
-                        ctx.addLine(to: CGPoint(x: ox + (isTD ? rect.midX : period.centerX), y: oy + rect.minY))
+                        ctx.move(to: CGPoint(x: isTD ? previous.midX : ox + period.centerX, y: previous.maxY))
+                        ctx.addLine(to: CGPoint(x: isTD ? rect.midX : ox + period.centerX, y: rect.minY))
                         ctx.strokePath()
                         ctx.restoreGState()
                     }
