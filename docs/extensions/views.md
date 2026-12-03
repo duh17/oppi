@@ -71,10 +71,43 @@ Views can display live work (jobs, builds, subagents), embedded documents, and t
 | `action` | item | `{ id, values }` — inline row button running `actions[id]`. The server reads `values` from the page it sent, never from the client; once an item claims an action on a page, that action only runs for items naming it until the page closes. |
 | `detail` | item | Collapsible child rows (one level deep; count toward the section's 200-row limit) |
 | `link` | item | `oppi://` link (an item opens one of `push`, `url`, `file`, or `link`) |
-| `icon` | item | Saved Agent icon (`emoji`, `symbol`, Genmoji, or image); also set `symbol` as a fallback |
+| `icon` | item | Saved Agent icon (`emoji`, `symbol`, Genmoji, or image) or an [image the plugin ships](#images); also set `symbol` as a fallback |
 | `collapsed` | section | Opens folded; the app remembers toggles while open |
 | `markdown` | row kind | Renders Markdown (including `![label](stream:name)` live streams, which connect only while on screen) |
 | `tiles` | row kind | `items: { id, link, title?, subtitle? }[]` drawn like the **Pinned** screen (links without `server=`) |
+
+## Images
+
+A plugin can ship its own row icons as PNG or WebP files (at most 1 MiB each) beside its code. `defineImage` reads one; list them in `definePlugin({ images })` and put an image's `icon` in a row:
+
+```ts
+import { defineImage, definePlugin, defineView, sidebar } from "oppi/v1";
+
+const logo = defineImage(new URL("./logo.png", import.meta.url));
+
+const tools = defineView({
+  id: "my.tools",
+  title: "Tools",
+  icon: "hammer",
+  placement: sidebar({ order: 60 }),
+  load: ({ page }) => (page === "list" ? 1 : undefined),
+  page: () => ({
+    title: "Tools",
+    sections: [
+      {
+        id: "tools",
+        rows: [{ kind: "item" as const, id: "logo", title: "Logo", symbol: "hammer", icon: logo.icon }],
+      },
+    ],
+  }),
+});
+
+export default definePlugin({ views: [tools], images: [logo] });
+```
+
+- **Storage:** Loading the plugin stores its images in the server's icon store, where the app fetches them like an Agent's image icon (`{ kind: "image", assetId }`). They stay while the plugin is loaded; the cleanup that drops unused icons after a day skips them.
+- **Changes:** An image's id is the hash of its bytes. Edit the file and run `oppi extensions reload`: rows show the new image, and the old one is cleaned up like any unused icon, as are a removed plugin's images.
+- **Errors:** A missing file, or one that is not PNG or WebP, fails the plugin's load, which names the file. Include the images in the plugin's `package.json` `files` when you publish it.
 
 ## Chat views
 

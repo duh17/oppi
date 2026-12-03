@@ -57,6 +57,7 @@ import {
 } from "./plugin-views.js";
 import { isPathWithinRoot } from "./path-utils.js";
 import { facetImportProblem } from "./plugin-facet-imports.js";
+import { imageProblem, Images, type PluginImage } from "./plugin-images.js";
 import {
   serveSources,
   sourceProblem,
@@ -267,6 +268,11 @@ export interface PluginHostOptions {
     readonly first: readonly Extension[];
     readonly afterBuiltIns: readonly Extension[];
   };
+  /**
+   * Takes every loaded plugin's images after each load and reload, each asset once: what the icon
+   * store keeps for them from then on. A throw is logged; the plugins stay loaded.
+   */
+  readonly images?: (images: readonly PluginImage[]) => void;
 }
 
 /** What Oppi knows of the classic extensions saved Agents select by ID. */
@@ -333,6 +339,8 @@ export class PluginHost {
   private composedViews?: { readonly value: readonly HostedView[] };
   /** The composed sources, each with its plugin's extension name. */
   private composedSources?: { readonly value: readonly HostedSource[] };
+  /** The composed images: every loaded plugin's, each asset once. */
+  private composedImages?: { readonly value: readonly PluginImage[] };
   /** The host's own extensions outside plugins: per-session MCP. */
   private readonly overlay: Registry = createRegistry();
   private readonly coreNames: ReadonlySet<string>;
@@ -563,6 +571,27 @@ export class PluginHost {
           }
         }
         return sources;
+      },
+    });
+    // Any plugin may ship images; two plugins may ship the same file, kept once.
+    host.serve(Images, {
+      compose: (table, { report }) => {
+        const images = new Map<string, PluginImage>();
+        for (const { plugin, value } of table) {
+          if (!Array.isArray(value)) {
+            report({
+              message: "Images: a plugin contributes its images as one list",
+              plugins: [plugin],
+            });
+            continue;
+          }
+          for (const image of value as readonly unknown[]) {
+            const problem = imageProblem(image);
+            if (problem) report({ message: `Image: ${problem}`, plugins: [plugin] });
+            else images.set((image as PluginImage).icon.assetId, image as PluginImage);
+          }
+        }
+        return [...images.values()];
       },
     });
   });
@@ -856,6 +885,7 @@ export class PluginHost {
         this.reader = withOverlay(registryReader(value, BACKGROUND_CONTEXT), this.overlay);
         this.composedViews = await host.registry(Views, BACKGROUND_CONTEXT);
         this.composedSources = await host.registry(DataSources, BACKGROUND_CONTEXT);
+        this.composedImages = await host.registry(Images, BACKGROUND_CONTEXT);
         serveSources(() => this.sources());
         serveViews(this.views());
       } else {
@@ -894,6 +924,11 @@ export class PluginHost {
     this.unloaded = unloaded;
     // Watched pages run their view's new code, or end when it is gone.
     if (!first) viewsReloaded();
+    try {
+      this.options.images?.(this.composedImages?.value ?? []);
+    } catch (error) {
+      log.error("plugins.images_failed", { message: safeErrorMessage(error) });
+    }
 
     const extensionName = (entry: Entry): string[] =>
       entry.loaded.extension ? [entry.loaded.extension.name] : [];

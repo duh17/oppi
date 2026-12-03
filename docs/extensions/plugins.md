@@ -25,8 +25,9 @@ my-feature/
 - `extension` — tools, prompt sections, hooks, and tasks from `defineExtension`. Its `name` is the enable/disable switch (`oppi extensions disable <name>`).
 - `dataSources` *(optional)* — read-only [data sources](data-sources.md) for documents (`defineDataSource`). Follows `extension`'s switch.
 - `views` *(optional)* — native app pages and chat drawers (`defineView`, see [Views](views.md)). A view-only plugin may omit `extension` and stays always on.
+- `images` *(optional)* — PNG or WebP files its views' rows show as icons (`defineImage`, see [Images](views.md#images)). The server keeps them while the plugin is loaded.
 
-Tools, tasks, hooks, and documents come from [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable#readme). `oppi/v1` re-exports that API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `definePlugin`, data sources, views, and `oppiHost()`. `oppi/v1/schema` holds schema builders. If your plugin needs startup code on load, use `defineFacet` instead of `definePlugin`.
+Tools, tasks, hooks, and documents come from [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable#readme). `oppi/v1` re-exports that API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `definePlugin`, data sources, views, images, and `oppiHost()`. `oppi/v1/schema` holds schema builders. If your plugin needs startup code on load, use `defineFacet` instead of `definePlugin`.
 
 ## Examples
 
@@ -40,7 +41,7 @@ Oppi ships five example plugins, off by default (`oppi extensions enable <name>`
 | [`example-shelf`](https://github.com/duh17/oppi/tree/main/server/plugins/example-shelf) | [Chat view](views.md#chat-views) of tiles updated by a hook |
 | [`example-datasource`](https://github.com/duh17/oppi/tree/main/server/plugins/example-datasource) | Three [data sources](data-sources.md): table rows, map, and audio track |
 
-The built-in [`rex-panes`](https://github.com/duh17/oppi/tree/main/server/plugins/rex-panes) plugin ([Settings](../settings.md#extensions)) is a larger one to read: tools running other harnesses in Rex panes as jobs, one of which can wait on Rex's events for a pane's turn to end, and a [chat view](views.md#chat-views) redrawn from a long-lived `rex events` child (`view.changed` / `watch`, no timer) whose rows show each pane's status and exit code and open it by [terminal link](../deeplinks.md#terminal-links).
+The built-in [`rex-panes`](https://github.com/duh17/oppi/tree/main/server/plugins/rex-panes) plugin ([Settings](../settings.md#extensions)) is a larger one to read: tools running other harnesses in Rex panes as jobs, one of which can wait on Rex's events for a pane's turn to end, and a [chat view](views.md#chat-views) redrawn from a long-lived `rex events` child (`view.changed` / `watch`, no timer) whose rows show each pane's harness mark ([images](views.md#images)), status and exit code and open it by [terminal link](../deeplinks.md#terminal-links).
 
 Two live-stream plugins live in [`pi-extensions/`](https://github.com/duh17/oppi/tree/main/pi-extensions) (link into `~/.pi/agent/plugins/`):
 

@@ -70,7 +70,7 @@ import {
 } from "./durable-store.js";
 import { cancelAllUI } from "./durable-ui.js";
 import { RunningToolCalls } from "./durable-running-calls.js";
-import type { PluginRuntime } from "./oppi-v1.js";
+import type { PluginImage, PluginRuntime } from "./oppi-v1.js";
 import type { LoadedPlugin, PluginCatalog } from "./plugin-host.js";
 import type { DurableMcp } from "./durable-mcp.js";
 import { DurableAgentController } from "./durable-agent-controller.js";
@@ -1277,6 +1277,8 @@ export interface DurableHarnessBindings {
   sessionNaming?: DurableSessionNaming;
   /** Session records for `oppiHost().sessionActivity`, process-wide too. */
   sessionRecords?: DurableSessionRecords;
+  /** Keeps the loaded plugins' images in the icon store, after each plugin load and reload. */
+  pluginImages?: (images: readonly PluginImage[]) => void;
 }
 
 /** Process-owned durable runtime. A disabled server never creates this owner. */
@@ -1345,6 +1347,7 @@ export class DurableHarness {
   private readonly plugins = new DurablePluginCatalog(
     () => this.bindings.extensionSwitches?.() ?? {},
     this.codemode,
+    (images) => this.bindings.pluginImages?.(images),
   );
 
   /**

@@ -18,6 +18,7 @@ import {
 } from "../src/server-resource-service.js";
 import { SessionManager } from "../src/sessions.js";
 import { Storage } from "../src/storage.js";
+import { iconAssetIdOf } from "../src/storage/icon-asset-store.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createServerResourceRoutes } from "../src/routes/server-resources.js";
 import type { RouteContext } from "../src/routes/types.js";
@@ -77,6 +78,16 @@ function paneRows(page: unknown): string[] {
   return ((page as Page | undefined)?.sections[0]?.rows ?? []).map((row) =>
     [row.title, (row.status as { text: string }).text, row.link ?? "-"].join(" · "),
   );
+}
+
+/** What each Rex panes row leads with: the mark file its image icon is, a symbol tile, or none. */
+function paneIcons(page: unknown, marks: Record<string, string>): string[] {
+  type Icon = { kind: string; assetId?: string; name?: string };
+  return ((page as Page | undefined)?.sections[0]?.rows ?? []).map((row) => {
+    const icon = row.icon as Icon | undefined;
+    if (!icon) return `symbol ${row.symbol as string}`;
+    return icon.kind === "image" ? (marks[icon.assetId!] ?? icon.assetId!) : `tile ${icon.name}`;
+  });
 }
 
 /** Where the stand-in `rex` keeps a Rex session's events, one JSON line each. */
@@ -806,6 +817,14 @@ describe("example plugins", () => {
           `Reviewer · Running · claude · ${link("block:fake-2")}`,
         ]),
       );
+      // Claude Code's row leads with its mark, which the server serves from its icon store; the
+      // shell's with a terminal tile.
+      const claude = readFileSync(
+        new URL("../plugins/rex-panes/marks/harness/claude-code.png", import.meta.url),
+      );
+      const marks = { [iconAssetIdOf(claude)]: "claude-code.png" };
+      expect(paneIcons(app.replica("w1"), marks)).toEqual(["tile terminal", "claude-code.png"]);
+      expect(f.storage.getIconAssetStore().read(iconAssetIdOf(claude)).bytes).toEqual(claude);
 
       // The programs report their status: the pill and the drawer follow Rex's events, with no
       // tool call between.

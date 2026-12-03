@@ -4,7 +4,7 @@ A built-in Oppi plugin, off by default because it needs Rex. It lets a durable c
 
 - three tools: `rex_start` runs a command in a new Rex pane (`rex run --label <name> --focus=false`) and records it for the chat, `rex_send` types text into a recorded pane and presses Return (with `wait: true` it also waits for the turn that text starts, see [Waiting for a turn](#waiting-for-a-turn)), and `rex_read` returns the last lines of a recorded pane's screen;
 - the chat's panes kept in a pi-durable document (`defineDoc`), so they are listed after a server restart;
-- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. A row shows the pane's status and, once its program exits, the exit code (**Ended · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)).
+- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. A row leads with the mark of the harness in the pane (see [Row icons](#row-icons)), shows the pane's status and, once its program exits, the exit code (**Ended · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)).
 
 The tools pass every argument to `rex` as a list, so no shell reads the agent's text. The first pane of a chat opens a new Rex session named after the chat; later panes are tabs in it that do not take the Mac's focus.
 
@@ -27,6 +27,19 @@ After each connection it asks Rex once what every pane is doing, so a pane's sta
 Program status is what the program running in a pane reports through the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status). Any program can claim any status, so the plugin only shows it: it never approves, sends, or types anything because of a status. Unknown event types, states and kinds are ignored. Exit codes are kept in memory only.
 
 A chat keeps at most 16 panes open at once, a soft cap: `rex_start` refuses another and says why, but calls made in parallel at 15 panes can each pass the check. Rex.app's server allows 64 sessions, 64 windows and 1024 blocks for the whole Mac, shared with every chat and your own panes.
+
+## Row icons
+
+`harness.ts` names the coding-agent harness a pane runs from what Rex reports, never from the screen or a title: the foreground process and the processes above it (an interpreter's script path first, then the invoked and resolved paths, then the name), then the command `rex_start` ran. The program's OSC 7501 `app` counts only until Rex reports a process, because Rex keeps a program's status record after the program exits. An ended pane keeps the last processes Rex reported.
+
+The row then leads with, in order:
+
+1. the harness's own mark from `marks/harness/` (Claude Code's Claude icon, pi, Antigravity, Cursor, Gemini, OpenCode, Amp, Droid, Copilot, Qwen Code, Crush, herdr);
+2. for a harness without a published mark of its own, its provider's icon from `marks/providers/` (OpenAI for Codex, Kimi, xAI for Grok, Mistral for Vibe), kept apart from the marks;
+3. a terminal tile for a plain shell;
+4. the terminal symbol for any other program (Aider, Goose and unknown ones).
+
+The images ship with the plugin and reach the app through `defineImage` ([Images](../../../docs/extensions/views.md#images)). Every image comes from a file its owner publishes; `NOTICE.txt` lists each file's source, what was changed and whose mark it is.
 
 ## Waiting for a turn
 

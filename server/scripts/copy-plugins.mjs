@@ -1,13 +1,22 @@
 #!/usr/bin/env node
 // Complete Oppi's plugins in the build. tsc emits each plugin's JavaScript under dist/plugins/;
 // this copies what tsc does not: the built-in root's package.json (its `chord.plugins` list is the
-// built-ins' order), every plugin's package.json, and the TypeScript of each Pi package (one whose
+// built-ins' order), every plugin's package.json, the images it ships (`defineImage` reads PNG and
+// WebP files beside its code) with its NOTICE.txt, and the TypeScript of each Pi package (one whose
 // package.json declares `pi.extensions`), because Pi loads a classic entry's TypeScript itself.
 // A facet file (`server.ts`) is never copied: tsc emits `server.js`, and a folder with both would
 // have two facets. The build fails when a listed built-in has no `server.js` afterwards, a Pi
 // package misses a declared entry, or a built-in fails to load (check-built-plugins.mjs).
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import {
+  cpSync,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -19,10 +28,18 @@ const source = join(serverRoot, "plugins");
 const target = join(buildRoot, "plugins");
 
 const FACET = /^server\.(ts|tsx|js|mjs)$/;
+const SHIPPED = /^(package\.json|NOTICE\.txt)$|\.(png|webp)$/;
 const SKIPPED = (name) =>
   name === "node_modules" || name.startsWith(".") || name.endsWith(".test.ts");
 
 const readJson = (path) => JSON.parse(readFileSync(path, "utf8"));
+// cpSync makes every folder it walks, shipped file or not: drop the ones left empty.
+const pruneEmpty = (dir) => {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.isDirectory()) pruneEmpty(join(dir, entry.name));
+  }
+  if (readdirSync(dir).length === 0) rmSync(dir, { recursive: true });
+};
 const problems = [];
 
 cpSync(join(source, "package.json"), join(target, "package.json"));
@@ -44,15 +61,16 @@ for (const name of readdirSync(source)) {
   cpSync(dir, join(target, name), {
     recursive: true,
     dereference: true,
-    // A Pi package ships its sources; any other plugin only its manifest.
+    // A Pi package ships its sources; any other plugin its manifest, images and notice.
     filter: (path) => {
       const file = path.slice(dir.length + 1);
       if (file === "") return true;
       const base = file.split("/").at(-1);
       if (SKIPPED(base) || (!file.includes("/") && FACET.test(base))) return false;
-      return pi !== undefined || file === "package.json";
+      return pi !== undefined || statSync(path).isDirectory() || SHIPPED.test(base);
     },
   });
+  pruneEmpty(join(target, name));
   for (const entry of pi ?? []) {
     if (!existsSync(join(target, name, entry))) problems.push(`${name}: missing ${entry}`);
   }

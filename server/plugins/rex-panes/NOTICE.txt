@@ -1,0 +1,82 @@
+The Rex Panes view leads each pane's row with the mark of the coding-agent harness
+running in it. The files in marks/ are other companies' trademarks and artwork, each
+made from a file its owner publishes, listed below. They are here only to name the
+program a row shows; their owners do not endorse Oppi, and no rights to them pass with
+this plugin's code, whatever the licence of the program they name. Each file is a
+120x120 PNG made from its source: the mark scaled and centred, on its own ground colour
+where it has one, and otherwise unchanged except where noted.
+
+Two sets, kept apart:
+- marks/harness/: a harness's own mark.
+- marks/providers/: a provider's icon, shown only for a harness that publishes no mark
+  of its own (the rows marked "fallback" below).
+
+# Harness marks
+
+harness/claude-code.png (Claude Code): the Claude icon (ClaudeIcon-Square.svg) from
+Anthropic's press kit, https://www.anthropic.com/press-kit, whole. Claude and Claude
+Code are Anthropic's marks.
+
+harness/pi.png (pi): https://pi.dev/logo.svg (press kit: https://pi.dev/press-kit).
+The pi logo is a trademark of Earendil Works; pi's code is MIT.
+
+harness/antigravity.png (Google Antigravity, `agy`):
+https://antigravity.google/assets/image/antigravity-logo.png. Antigravity and Google
+are Google's marks.
+
+harness/cursor.png (Cursor CLI, `cursor-agent`):
+https://cursor.com/marketing-static/favicon-light.svg, the cube on that icon's ground.
+Cursor is a mark of Anysphere.
+
+harness/herdr.png (herdr): https://github.com/herdrdev/herdr/blob/master/assets/logo.svg,
+cropped to the head and horn. Herdr is Apache-2.0, which grants no rights to its
+marks; the logo is its owner's.
+
+harness/gemini.png (Gemini CLI): https://geminicli.com/icon.png, the chevron on that
+tile's ground without its gradient border. Gemini is Google's mark; the CLI is
+Apache-2.0.
+
+harness/opencode.png (OpenCode): https://opencode.ai/favicon-v3.svg. The opencode mark
+is its owner's; the code is MIT.
+
+harness/amp.png (Amp): https://ampcode.com/app-icon.png, whole. Amp is a mark of
+Sourcegraph.
+
+harness/droid.png (Factory Droid): https://factory.ai/favicon.svg. Factory is its
+owner's mark.
+
+harness/copilot.png (GitHub Copilot CLI): the copilot-24 icon of GitHub's Primer
+Octicons, https://github.com/primer/octicons/blob/main/icons/copilot-24.svg, in white
+on GitHub's dark (#0d1117). Copilot and GitHub are marks of GitHub, Inc.; Octicons'
+MIT licence grants no rights to them.
+
+harness/qwen-code.png (Qwen Code):
+https://raw.githubusercontent.com/QwenLM/qwen-code/main/packages/desktop/bootstrap/qwen-code-logo.svg,
+on white. Qwen is Alibaba Cloud's mark; Qwen Code is Apache-2.0.
+
+harness/crush.png (Crush):
+https://raw.githubusercontent.com/charmbracelet/crush/main/internal/ui/notification/crush-icon.png.
+Crush and Charm are Charmbracelet's marks; Crush is FSL-1.1-MIT.
+
+# Provider icons (fallback)
+
+providers/openai.png, for OpenAI Codex CLI (fallback: OpenAI publishes no Codex mark):
+the Blossom from OpenAI's logo kit, https://openai.com/brand/
+(https://cdn.openai.com/brand/openai-logos.zip, OAI_OpenAI-Blossom_White.svg), white on
+black. OpenAI and Codex are OpenAI's marks.
+
+providers/kimi.png, for Kimi CLI (fallback): https://kimi.com/pwa-512.png, Kimi's app
+icon. Kimi is a mark of Moonshot AI.
+
+providers/xai.png, for Grok CLI (fallback): the 512 px site icon of xAI's docs,
+https://docs.x.ai/ (its rel="icon" PNG), inverted to white on black. Grok and xAI are
+xAI's marks.
+
+providers/mistral.png, for Mistral Vibe (fallback): https://mistral.ai/favicon.ico,
+its colours unchanged. Mistral is Mistral AI's mark.
+
+# Left out
+
+Aider (its mark is a wordmark that does not read at a row's size), Goose (no mark of
+its own was found: the file the scout found is the Docusaurus site template's logo),
+and Kilo (no mark) show the terminal symbol.

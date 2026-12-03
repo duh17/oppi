@@ -131,7 +131,7 @@ export class IconAssetStore {
     }
 
     const sha256 = createHash("sha256").update(bytes).digest("hex");
-    const assetId = `ia_${Buffer.from(sha256, "hex").toString("base64url")}`;
+    const assetId = assetIdOfSha256(sha256);
     const blobPath = this.blobPath(assetId);
     const metadataPath = this.metadataPath(assetId);
     const hadBlob = existsSync(blobPath);
@@ -343,6 +343,15 @@ export class IconAssetStore {
   private metadataPath(assetId: string): string {
     return join(this.metadataDir, `${assetId}.json`);
   }
+}
+
+/** The id an icon asset of these bytes is stored under: their SHA-256, base64url. */
+export function iconAssetIdOf(bytes: Buffer): string {
+  return assetIdOfSha256(createHash("sha256").update(bytes).digest("hex"));
+}
+
+function assetIdOfSha256(sha256: string): string {
+  return `ia_${Buffer.from(sha256, "hex").toString("base64url")}`;
 }
 
 /**

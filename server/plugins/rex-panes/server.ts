@@ -34,6 +34,8 @@ import {
 } from "oppi/v1";
 import { arr, bool, num, obj, opt, str } from "oppi/v1/schema";
 
+import { harnessOf } from "./harness.js";
+import { MARKS, paneIcon } from "./marks.js";
 import { gone, label, parsed, rex } from "./rex.js";
 import { headline, RexMonitor, type BlockStatus } from "./status.js";
 import { capture, sendTurn, typeText, type Turn } from "./turn.js";
@@ -507,7 +509,13 @@ function paneRow({ pane, status, session }: PaneState): ViewRow {
     kind: "item",
     id: pane.id,
     title: pane.name,
-    symbol: "terminal",
+    ...paneIcon(
+      harnessOf({
+        ...(status?.processes ? { processes: status.processes } : {}),
+        ...(status?.app ? { app: status.app } : {}),
+        command: pane.command,
+      }),
+    ),
     ...(subtitle ? { subtitle } : {}),
     status: paneStatus(status),
     ...(progress !== undefined && status && !finished(status) ? { progress: progress / 100 } : {}),
@@ -569,4 +577,5 @@ export default definePlugin({
     tools: [start, send, read],
   }),
   views: [panesView],
+  images: MARKS,
 });

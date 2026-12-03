@@ -1,5 +1,6 @@
 import { defineFacet, defineRegistry, type Facet, type Principal } from "@earendil-works/chord";
 import type { Extension, RegistrySnapshot, ToolRegistration } from "@earendil-works/pi-durable";
+import { Images, type PluginImage } from "./plugin-images.js";
 import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
 import { Views, type View } from "./plugin-views.js";
 import { DataSources, type DataSourceDefinition } from "./sources.js";
@@ -458,6 +459,8 @@ export {
   type TimeWindow,
 } from "./sources.js";
 export type { DataSourceKind } from "./types/sources.js";
+/** Images a plugin ships, which its view rows show as their `icon`. */
+export { defineImage, Images, type PluginImage } from "./plugin-images.js";
 /** A message's typed text without the context block the server puts before it for the model. */
 export { stripPromptContext } from "./prompt-context.js";
 
@@ -489,9 +492,9 @@ export const Extensions = defineRegistry<Extension, RegistrySnapshot>("oppi.exte
 });
 
 /**
- * What a plugin offers: one extension for sessions, sources for documents, and views for people.
- * A plugin that offers only views may leave its extension out: it then has no switch, and the
- * extension lists do not show it.
+ * What a plugin offers: one extension for sessions, sources for documents, views for people, and
+ * the images its views show. A plugin that offers only views may leave its extension out: it then
+ * has no switch, and the extension lists do not show it.
  */
 export type PluginDefinition =
   | {
@@ -504,11 +507,14 @@ export type PluginDefinition =
       readonly dataSources?: readonly DataSourceDefinition[];
       /** Pages the app lists at their placement (`defineView`). */
       readonly views?: readonly View[];
+      /** Images the views' rows show as their `icon` (`defineImage`), kept while it is loaded. */
+      readonly images?: readonly PluginImage[];
     }
   | {
       readonly extension?: undefined;
       readonly dataSources?: undefined;
       readonly views: readonly View[];
+      readonly images?: readonly PluginImage[];
     };
 
 /**
@@ -522,5 +528,6 @@ export function definePlugin(plugin: PluginDefinition): Facet<Principal> {
     if (plugin.extension) self.contribute(Extensions, plugin.extension);
     if (plugin.dataSources) self.contribute(DataSources, plugin.dataSources);
     if (plugin.views) self.contribute(Views, plugin.views);
+    if (plugin.images) self.contribute(Images, plugin.images);
   });
 }

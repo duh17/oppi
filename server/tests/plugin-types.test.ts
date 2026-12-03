@@ -49,6 +49,8 @@ function installedPackage(): string {
 function typecheck(root: string, files: Record<string, string>): string {
   const plugin = join(root, "my-plugin");
   mkdirSync(plugin, { recursive: true });
+  // An ES module, as a plugin's package.json declares (`"type": "module"`).
+  writeFileSync(join(plugin, "package.json"), JSON.stringify({ type: "module" }));
   for (const [name, source] of Object.entries(files)) {
     mkdirSync(dirname(join(plugin, name)), { recursive: true });
     writeFileSync(join(plugin, name), source);
@@ -87,10 +89,11 @@ describe("oppi/v1 published types", () => {
           files[`${example}/${name}`] = readFileSync(join(folder, name), "utf8");
       }
     }
-    // The views guide's sidebar page and chat view (docs/extensions/views.md).
+    // The views guide's sidebar page, chat view and images (docs/extensions/views.md).
     const guide = readFileSync(join(serverRoot, "..", "docs", "extensions", "views.md"), "utf8");
     files["guide-view.ts"] = /## A sidebar page\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
     files["guide-chat-view.ts"] = /## Chat views\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
+    files["guide-images.ts"] = /## Images\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;
     // Real types, not `any`: each misuse below must be an error for its expectation to hold.
     files["misuse.ts"] = [
       'import { chat, defineView, definePlugin, serverMenu } from "oppi/v1";',

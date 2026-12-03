@@ -83,6 +83,7 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
     owner.activeSession(sessionId) ?? storage.getSession(sessionId);
   runtime.bind({
     extensionSwitches: () => storage.getConfig().experimental?.durableExtensions ?? {},
+    pluginImages: (images) => storage.holdPluginIconAssets(images.map((image) => image.bytes)),
     threads: new DurableThreads({ runtime, storage, ...owner.threads }),
     sessions: {
       sessionIdOf: (storeId, conversationId) =>

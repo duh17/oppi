@@ -1,0 +1,1 @@
+- **Server:** Plugins can ship PNG or WebP images with `defineImage` and show them as icons on their view rows. The server keeps them while the plugin is loaded. See [Views](docs/extensions/views.md#images).

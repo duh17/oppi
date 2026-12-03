@@ -66,6 +66,8 @@ export class Storage {
   private readonly deviceAuthStore: DeviceAuthStore;
   private readonly sessionStore: SessionSqliteStore;
   private readonly iconAssetStore: IconAssetStore;
+  /** The loaded plugins' images: kept like referenced icons (`holdPluginIconAssets`). */
+  private pluginIconAssetIds: ReadonlySet<string> = new Set();
   private readonly agentDefinitionStore: AgentDefinitionStore;
   private readonly scheduleStore: AgentScheduleStore;
   private readonly workspaceStore: WorkspaceStore;
@@ -588,11 +590,30 @@ export class Storage {
     return this.iconAssetStore.put(bytes);
   }
 
+  /**
+   * Stores the loaded plugins' images and keeps exactly them from cleanup, replacing the set the
+   * last call held: an image no loaded plugin ships any more is collected like any unused icon.
+   * Throws once every image was tried when one could not be stored (the quota).
+   */
+  holdPluginIconAssets(images: readonly Buffer[]): void {
+    const held = new Set<string>();
+    const failures: string[] = [];
+    for (const bytes of images) {
+      try {
+        held.add(this.iconAssetStore.put(bytes).assetId);
+      } catch (error) {
+        failures.push(error instanceof Error ? error.message : String(error));
+      }
+    }
+    this.pluginIconAssetIds = held;
+    if (failures.length > 0) throw new Error(`Plugin images not stored: ${failures.join("; ")}`);
+  }
+
   cleanupUnreferencedIconAssets(
     candidateAssetIds?: ReadonlySet<string>,
     options: { now?: number; graceMs?: number } = {},
   ): string[] {
-    const referenced = new Set<string>();
+    const referenced = new Set<string>(this.pluginIconAssetIds);
     const add = (assetId: string | undefined): void => {
       if (assetId) referenced.add(assetId);
     };

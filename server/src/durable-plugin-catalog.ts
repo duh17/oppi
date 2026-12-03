@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import type { AnyTask, Extension, RegistryReader } from "@earendil-works/pi-durable";
 import { CodingTools, FitImages } from "./coding-tools.js";
 import { pluginAllowedIn } from "./durable-agent.js";
-import type { PluginRuntime } from "./oppi-v1.js";
+import type { PluginImage, PluginRuntime } from "./oppi-v1.js";
 import {
   PluginHost,
   type LoadedPlugin,
@@ -137,10 +137,12 @@ export class DurablePluginCatalog {
   /**
    * @param switches The server config's durable extension switches, read at each use.
    * @param codemode The one `codemode` extension every default selection ends with.
+   * @param images Takes the loaded plugins' images after each load and reload.
    */
   constructor(
     private readonly switches: () => DurableExtensionSwitches,
     private readonly codemode: Extension,
+    private readonly images: (images: readonly PluginImage[]) => void,
   ) {}
 
   /** Load every plugin, built-ins first; the catalog serves them once this resolves. */
@@ -155,6 +157,7 @@ export class DurablePluginCatalog {
       // Built-ins may offer a tool CodingTools has, as background-jobs does with `bash`.
       // `fit-images` goes first, so a later extension's `afterTool` hook would see fitted images.
       core: { first: [FitImages, CodingTools], afterBuiltIns: [this.codemode] },
+      images: this.images,
     });
     await plugins.load();
     this.host = plugins;

@@ -9,6 +9,7 @@
  */
 import type { ChildProcess } from "node:child_process";
 
+import type { ProcessFacts } from "./harness.js";
 import { gone, rex, rexEvents } from "./rex.js";
 
 export type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
@@ -28,6 +29,10 @@ export type BlockStatus = {
    * false while the child itself does. Undefined until known.
    */
   busy?: boolean;
+  /** The foreground process, then the processes above it, as Rex last reported them. */
+  processes?: readonly ProcessFacts[];
+  /** The program's own name in its last OSC 7501 report (`effective_app`). */
+  app?: string;
   /** The child's exit code, once it exited. */
   exitCode?: number;
   /** The block's program status records, by record id. */
@@ -63,6 +68,36 @@ function record(value: unknown): ProgramRecord | undefined {
       ? { progress }
       : {}),
   };
+}
+
+/** A process Rex described, kept to the facts that tell a harness apart. */
+function processFacts(value: unknown): ProcessFacts | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const out: ProcessFacts = {};
+  for (const key of ["name", "path", "invoked_path", "argv0", "script"] as const) {
+    const field = (value as Record<string, unknown>)[key];
+    if (typeof field === "string") out[key] = field;
+  }
+  return out;
+}
+
+/** `foreground`, its `ancestors`, then the terminal's own program: the processes worth matching. */
+function chain(...groups: unknown[]): ProcessFacts[] {
+  return groups
+    .flatMap((group) => (Array.isArray(group) ? group : [group]))
+    .map(processFacts)
+    .filter((process): process is ProcessFacts => process !== undefined);
+}
+
+/** The `app` a status record names, as Rex resolved it from the record or its parents. */
+function appOf(value: unknown): string | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { effective_app: effective, app } = value as Record<string, unknown>;
+  return typeof effective === "string" && effective
+    ? effective
+    : typeof app === "string" && app
+      ? app
+      : undefined;
 }
 
 function records(list: unknown): Record<string, ProgramRecord> {
@@ -325,7 +360,13 @@ export class RexMonitor {
         const changed = record(data.record);
         if (!changed) return;
         const id = typeof data.id === "string" ? data.id : "";
-        next = { ...current, open: true, records: { ...current.records, [id]: changed } };
+        const app = appOf(data.record);
+        next = {
+          ...current,
+          open: true,
+          ...(app ? { app } : {}),
+          records: { ...current.records, [id]: changed },
+        };
         break;
       }
       case "program_status_removed": {
@@ -348,15 +389,19 @@ export class RexMonitor {
       }
       case "process_changed": {
         const name = (data.foreground as { name?: unknown } | null | undefined)?.name;
+        if (typeof name !== "string") return;
         // Rex lists the foreground's ancestors only when it is not the block's own child.
         const busy = Array.isArray(data.ancestors) && data.ancestors.length > 0;
+        const processes = chain(data.foreground, data.ancestors);
         if (
-          typeof name !== "string" ||
-          (current.running === true && current.program === name && current.busy === busy)
+          current.running === true &&
+          current.program === name &&
+          current.busy === busy &&
+          JSON.stringify(current.processes) === JSON.stringify(processes)
         ) {
           return;
         }
-        next = { ...current, open: true, running: true, program: name, busy };
+        next = { ...current, open: true, running: true, program: name, busy, processes };
         break;
       }
       default:
@@ -446,11 +491,18 @@ export class RexMonitor {
         ? json<{
             child?: { name?: string; pid?: number } | null;
             foreground?: { name?: string; pid?: number } | null;
+            ancestors?: unknown;
             last_exit?: { exit_code?: number } | null;
           }>(process.stdout)
         : undefined;
     const status = program.code === 0 ? json<{ records?: unknown }>(program.stdout) : undefined;
     const name = facts?.foreground?.name ?? facts?.child?.name;
+    const processes = facts
+      ? chain(facts.foreground, facts.ancestors, facts.child)
+      : (current.processes ?? []);
+    const app = Array.isArray(status?.records)
+      ? status.records.map(appOf).find(Boolean)
+      : current.app;
     const exitCode = facts?.last_exit?.exit_code;
     const busy =
       facts?.child && facts.foreground ? facts.foreground.pid !== facts.child.pid : undefined;
@@ -459,6 +511,13 @@ export class RexMonitor {
       ...(facts ? { running: Boolean(facts.child) } : { running: current.running }),
       ...(busy !== undefined ? { busy } : {}),
       ...(name ? { program: name } : current.program ? { program: current.program } : {}),
+      // A program that exited leaves no process: the pane keeps the one it last ran.
+      ...(processes.length > 0
+        ? { processes }
+        : current.processes
+          ? { processes: current.processes }
+          : {}),
+      ...(app ? { app } : current.app ? { app: current.app } : {}),
       ...(typeof exitCode === "number"
         ? { exitCode }
         : current.exitCode !== undefined
