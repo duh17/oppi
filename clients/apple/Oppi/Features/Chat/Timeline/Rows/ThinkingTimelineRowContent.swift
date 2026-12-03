@@ -215,8 +215,8 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        updateBubbleHeight(forWidth: bounds.width)
-        followStreamingTailIfNeeded()
+        let textHeight = updateBubbleHeight(forWidth: bounds.width)
+        followStreamingTailIfNeeded(textHeight: textHeight)
         syncFadeMaskFrame()
     }
 
@@ -421,8 +421,8 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
                 if needsTextUpdate {
                     setStreamingText(text, palette: palette, signature: signature)
                 }
-                updateBubbleHeight(forWidth: bounds.width)
-                followStreamingTailIfNeeded()
+                let textHeight = updateBubbleHeight(forWidth: bounds.width)
+                followStreamingTailIfNeeded(textHeight: textHeight)
             }
         }
 
@@ -568,14 +568,17 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
         return currentConfiguration.maxBubbleHeight
     }
 
-    private func updateBubbleHeight(forWidth width: CGFloat) {
+    /// Sizes the bubble and returns the text height it measured, or nil when
+    /// the bubble is hidden or has no width (then nothing is truncated).
+    @discardableResult
+    private func updateBubbleHeight(forWidth width: CGFloat) -> CGFloat? {
         guard !bubbleView.isHidden, width > 0 else {
             bubbleHeightConstraint?.constant = 0
             contentIsTruncated = false
             removeFadeMask()
             configureScrollBehavior()
             updateReviewCommentSelectionPolicy()
-            return
+            return nil
         }
 
         let isDone = currentConfiguration.isDone
@@ -639,6 +642,7 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
 
         configureScrollBehavior()
         updateReviewCommentSelectionPolicy()
+        return textHeight
     }
 
     private func measureText(width: CGFloat) -> CGFloat {
@@ -650,9 +654,14 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
         if measuredTextHeight?.key == measurementKey, let cachedHeight = measuredTextHeight?.height {
             return cachedHeight
         }
-        let textHeight = textLabel.sizeThatFits(
-            CGSize(width: width, height: .greatestFiniteMagnitude)
-        ).height
+        // A live row measures its plain text as its tail follow scrolls by,
+        // with Core Text, and that follow reuses this height: each tick lays
+        // the text out once less. `sizeThatFits` would also throw away the
+        // text view's own TextKit 2 layout. Finished rows keep `sizeThatFits`
+        // for their Markdown.
+        let textHeight = currentConfiguration.isDone
+            ? textLabel.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height
+            : ToolTimelineRowUIHelpers.wrappedTextViewContentHeight(textLabel, width: width)
         measuredTextHeight = (measurementKey, textHeight)
         #if DEBUG
         measurementPassCountForTesting += 1
@@ -662,17 +671,20 @@ final class ThinkingTimelineRowContentView: UIView, UIContentView, TimelineRowIn
 
     // MARK: - Scroll Behavior
 
-    private func followStreamingTailIfNeeded() {
+    /// `textHeight` is what `updateBubbleHeight` just measured for the current
+    /// text at `bounds.width`.
+    private func followStreamingTailIfNeeded(textHeight: CGFloat?) {
         guard needsStreamingTailFollow, !currentConfiguration.isDone else { return }
         guard bounds.width > 0, scrollView.bounds.height > 0 else { return }
         needsStreamingTailFollow = false
-        guard contentIsTruncated,
+        guard contentIsTruncated, let textHeight,
               liveStreamingFollow.handle(.requestFollowTail) == .followTail else {
             return
         }
         ToolTimelineRowUIHelpers.followTail(
             in: scrollView,
-            contentLabel: textLabel
+            textView: textLabel,
+            measuredContentHeight: textHeight
         )
     }
 

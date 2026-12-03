@@ -868,20 +868,40 @@ enum ToolTimelineRowUIHelpers {
         contentLabel.invalidateIntrinsicContentSize()
         if let textView = contentLabel as? UITextView,
            let height = estimatedTextViewContentHeight(textView, in: scrollView) {
-            var size = scrollView.contentSize
-            if size.width < 1 {
-                size.width = max(scrollView.bounds.width, textView.bounds.width, 1)
-            }
-            size.height = height
-            if abs(scrollView.contentSize.width - size.width) > 0.5
-                || abs(scrollView.contentSize.height - size.height) > 0.5 {
-                scrollView.contentSize = size
-            }
-            scrollToBottom(scrollView, animated: false)
+            settleTail(in: scrollView, textView: textView, contentHeight: height)
             return
         }
         scrollView.setNeedsLayout()
         scrollView.layoutIfNeeded()
+        scrollToBottom(scrollView, animated: false)
+    }
+
+    /// `followTail` for a text view whose content height the caller already
+    /// measured with `wrappedTextViewContentHeight` at its width, so the text
+    /// is not measured twice in one tick.
+    static func followTail(
+        in scrollView: UIScrollView,
+        textView: UITextView,
+        measuredContentHeight: CGFloat
+    ) {
+        textView.invalidateIntrinsicContentSize()
+        settleTail(in: scrollView, textView: textView, contentHeight: measuredContentHeight)
+    }
+
+    private static func settleTail(
+        in scrollView: UIScrollView,
+        textView: UITextView,
+        contentHeight: CGFloat
+    ) {
+        var size = scrollView.contentSize
+        if size.width < 1 {
+            size.width = max(scrollView.bounds.width, textView.bounds.width, 1)
+        }
+        size.height = contentHeight
+        if abs(scrollView.contentSize.width - size.width) > 0.5
+            || abs(scrollView.contentSize.height - size.height) > 0.5 {
+            scrollView.contentSize = size
+        }
         scrollToBottom(scrollView, animated: false)
     }
 
@@ -926,6 +946,32 @@ enum ToolTimelineRowUIHelpers {
         } else {
             return nil
         }
+        return wrappedTextHeight(text, width: width, inset: inset)
+    }
+
+    /// Core Text height of a wrapping text view's text laid out `width` wide
+    /// (inside its insets and line fragment padding): the height `followTail`
+    /// scrolls by. Unlike `sizeThatFits`, it leaves the view's TextKit 2
+    /// layout alone.
+    static func wrappedTextViewContentHeight(_ textView: UITextView, width: CGFloat) -> CGFloat {
+        let inset = textView.textContainerInset
+        let text = textView.attributedText ?? NSAttributedString()
+        guard text.length > 0 else {
+            return max(1, inset.top + inset.bottom)
+        }
+        let padding = textView.textContainer.lineFragmentPadding
+        return wrappedTextHeight(
+            text,
+            width: max(1, width - inset.left - inset.right - padding * 2),
+            inset: inset
+        )
+    }
+
+    private static func wrappedTextHeight(
+        _ text: NSAttributedString,
+        width: CGFloat,
+        inset: UIEdgeInsets
+    ) -> CGFloat {
         let rect = text.boundingRect(
             with: CGSize(width: width, height: .greatestFiniteMagnitude),
             options: [.usesLineFragmentOrigin, .usesFontLeading],
