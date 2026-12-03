@@ -1312,19 +1312,21 @@ struct RexSessionTerminalTests {
     /// `ended` panes' programs already exited, as a pane kept open after its
     /// program ended answers `process`.
     /// `detached` panes are in no window (`session.list_blocks` lists them).
+    /// `themes` gives the `theme` a pane's stream sends (the message's fields).
     /// `reopen`: how the terminal opens Rex again after a lost connection, by
     /// `policy`; none ends the terminal instead. `keepalive`: the control
     /// connections' pings.
     func open(
         _ names: [String], first: String? = nil, reporting: [String: String] = [:], folders: [String: String] = [:],
-        ended: [String: RexFakeSession.Pane.Exit] = [:], detached: Set<String> = [],
+        ended: [String: RexFakeSession.Pane.Exit] = [:], detached: Set<String> = [], themes: [String: String] = [:],
         holding: Set<String> = [], reopen: ((RexFakeSession) -> RexSessionConnection.Reopen)? = nil,
         policy: RexSessionConnection.ReconnectPolicy = .standard, keepalive: RexKeepalive = .standard
     ) async throws -> Rig {
         let fake = RexFakeSession(sessionID: Self.session, panes: names.map {
             .init(
                 block: Self.block($0), label: "shell", title: "title \($0)", screen: "screen of \($0)\r\n$ ",
-                records: reporting[$0] ?? "[]", pwd: folders[$0], ended: ended[$0], detached: detached.contains($0)
+                records: reporting[$0] ?? "[]", pwd: folders[$0], ended: ended[$0], detached: detached.contains($0),
+                theme: themes[$0]
             )
         }, keepalive: keepalive)
         let (transport, control) = try await fake.connect()
@@ -2054,6 +2056,35 @@ struct RexSessionTerminalTests {
             rig.model.state.shownExit == RexPaneExit(code: 7, error: nil)
         }, "the screen reads the exit of the pane it shows")
         #expect(rig.model.state.shownExit?.label == String(localized: "Finished · exit 7"))
+        await rig.stop()
+    }
+
+    /// A pane takes the colors its stream reports, the ones Rex answers the
+    /// pane's program's color queries with, and a later `theme` replaces them.
+    /// A pane whose colors are all built in reports none, which Rex tells its
+    /// program is dark.
+    @Test func aPaneTakesTheColorsRexReportsToItsProgram() async throws {
+        let tokyo = ##""foreground":"#c0caf5","background":"1a1b26","palette":["0=#15161e","4=7aa2f7","300=#ffffff"]"##
+        let rig = try await open(["a", "b"], themes: ["a": tokyo])
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
+            rig.model.state.shownTheme.colors.background == SSHTerminalRGB(hex: "1a1b26")
+        }, "the shown pane has the colors its stream reported")
+        let first = rig.model.state.shownTheme
+        #expect(first.colors.foreground == SSHTerminalRGB(hex: "c0caf5"))
+        #expect(first.colors.palette == [0: SSHTerminalRGB(hex: "15161e")!, 4: SSHTerminalRGB(hex: "7aa2f7")!])
+        #expect(first.dark == nil && first.isDark, "no scheme: dark by its background")
+
+        let host = try #require(rig.fake.dataHosts.first { $0.block == Self.block("a") })
+        host.emitTheme(##""background":"#fafafa","scheme":"light""##)
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
+            rig.model.state.shownTheme == RexPaneTheme(colors: SSHTerminalColorTheme(background: SSHTerminalRGB(hex: "fafafa")), dark: false)
+        }, "a later theme replaces the one before")
+        #expect(!rig.model.state.shownTheme.isDark)
+
+        #expect(rig.model.show(Self.block("b")))
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.shows("screen of b") })
+        #expect(rig.model.state.shownTheme == .builtIn, "a pane with built-in colors reports none")
+        #expect(rig.model.state.shownTheme.isDark, "Rex reports no background as dark")
         await rig.stop()
     }
 

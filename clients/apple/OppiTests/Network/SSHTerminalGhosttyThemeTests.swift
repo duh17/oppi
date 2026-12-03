@@ -352,6 +352,31 @@ struct SSHTerminalGhosttyThemeTests {
         #expect(SSHTerminalColorTheme.chromeTheme(.night, colors: SSHTerminalColorTheme(foreground: rgb("#ffffff"))) == .night)
     }
 
+    /// A Rex pane draws what Rex tells its program, whatever the app theme or
+    /// the host's Ghostty config says: Rex's colors, and with none the dark
+    /// side Rex reports. A theme chosen for the host stays as chosen, and a
+    /// shell keeps the host's Ghostty colors.
+    @Test func aRexPaneDrawsWhatRexReportsToItsProgram() {
+        let tokyo = SSHTerminalColorTheme(palette: [4: rgb("#7aa2f7")], background: rgb("#1a1b26"))
+        let ghostty = SSHTerminalColorTheme(background: rgb("#fafafa"))
+        let rexDark = RexPaneTheme(colors: tokyo)
+        let pane = SSHTerminalDrawnColors(app: .light, choice: .host, hostColors: ghostty, rex: rexDark)
+        #expect(pane.colors == tokyo, "Rex's colors, not the Ghostty config's")
+        #expect(SSHTerminalColorTheme.chromeTheme(pane.themeID, colors: pane.colors).preferredColorScheme == .dark)
+
+        let builtIn = SSHTerminalDrawnColors(app: .light, choice: .host, hostColors: ghostty, rex: .builtIn)
+        #expect(builtIn.colors == nil && builtIn.themeID.preferredColorScheme == .dark, "no Rex colors: Oppi's dark side")
+        let lightScheme = SSHTerminalDrawnColors(app: .dark, choice: .host, hostColors: nil, rex: RexPaneTheme(dark: false))
+        #expect(lightScheme.colors == nil && lightScheme.themeID.preferredColorScheme == .light, "Rex's scheme picks the side")
+        #expect(SSHTerminalDrawnColors(app: .oled, choice: .host, hostColors: nil, rex: .builtIn).themeID == .oled,
+                "an app theme already on that side stays")
+
+        let chosen = SSHTerminalDrawnColors(app: .light, choice: .oppi, hostColors: nil, rex: rexDark)
+        #expect(chosen == SSHTerminalDrawnColors(app: .light, choice: .oppi, hostColors: nil, rex: nil), "a chosen theme stays")
+        let shell = SSHTerminalDrawnColors(app: .light, choice: .host, hostColors: ghostty, rex: nil)
+        #expect(shell.colors == ghostty && shell.themeID == .light)
+    }
+
     // MARK: - ANSI palette
 
     /// The host's palette wins whole; a host background without a palette

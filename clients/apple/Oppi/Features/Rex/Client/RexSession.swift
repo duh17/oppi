@@ -140,6 +140,28 @@ struct RexPaneExit: Equatable, Sendable {
     }
 }
 
+/// A Rex pane's default colors, as its stream reports them (`theme`). Rex's
+/// terminal answers a program's color queries from these: OSC 10 and 11 with
+/// the foreground and background, and the light/dark report with `isDark`.
+/// The pane's owner sets them; a client that sets none, as this one, leaves
+/// the last owner's in place when it takes the pane.
+struct RexPaneTheme: Equatable, Sendable {
+    /// Colors left out are Rex's built-in ones; with none, Rex answers no
+    /// OSC 10 or 11 query at all.
+    var colors = SSHTerminalColorTheme()
+    /// Rex's `scheme`; nil when Rex decides it from the background.
+    var dark: Bool?
+
+    /// Every color built in: no `theme` came, or the last one set none.
+    static let builtIn = Self()
+
+    /// What Rex tells a program that asks whether the terminal is dark: its
+    /// scheme, else how bright the background is, and dark with no background.
+    var isDark: Bool {
+        dark ?? SSHTerminalColorTheme.isDark(background: colors.background, fallback: true)
+    }
+}
+
 /// What a Rex session terminal shows of its session: the pane switcher, the
 /// minimap, and which pane is on screen.
 struct RexSessionState: Equatable, Sendable {
@@ -160,6 +182,8 @@ struct RexSessionState: Equatable, Sendable {
         /// How the pane's program ended, when it has: the pane stayed after it
         /// (`--keep-open`), so its screen says so and can close it.
         var exit: RexPaneExit? = nil
+        /// The pane's default colors, as its stream last reported them.
+        var theme = RexPaneTheme.builtIn
 
         /// The pane's program status, rolled up from `records`.
         var status: SessionStatusKind? { SSHTerminalPaneRecord.headline(of: records) }
@@ -198,6 +222,8 @@ struct RexSessionState: Equatable, Sendable {
     var shownName: String { panes.first { $0.blockID == shown }?.name ?? "Terminal" }
     /// How the shown pane's program ended, when it has and the pane stayed.
     var shownExit: RexPaneExit? { panes.first { $0.blockID == shown }?.exit }
+    /// The shown pane's default colors: what its program is told it draws on.
+    var shownTheme: RexPaneTheme { panes.first { $0.blockID == shown }?.theme ?? .builtIn }
 
     var showsMinimap: Bool { minimap.count > 1 }
     /// Where the shown pane is in strip order.

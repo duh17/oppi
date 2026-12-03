@@ -158,6 +158,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var colorTask: Task<Void, Never>?
     private var colorToken: String?
     private var lastTerminalColors: SSHTerminalColorTheme?
+    /// The theme the chrome over the grid last took (`chromeTheme`).
+    private var lastChromeID: ThemeID?
     /// The registry closed this terminal while this screen was showing.
     private var sawClosedForBackground = false
     private var isOnScreen = false
@@ -464,12 +466,16 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         let themeID = AppRootEnvironment.near(self)?.themeStore.activeThemeID ?? ThemeRuntimeState.currentThemeID()
         _ = AppRootEnvironment.near(self)?.themeStore.appTheme
 
-        let terminalColors = colorLoader.theme
+        let drawn = SSHTerminalDrawnColors(
+            app: themeID, choice: colorChoice, hostColors: colorLoader.theme, rex: channel.rex?.state.shownTheme
+        )
+        let terminalColors = drawn.colors
         // One palette for everything drawn over the grid: Oppi's theme when
         // it is on the terminal's light/dark side, else the built-in that is.
-        let chromeID = SSHTerminalColorTheme.chromeTheme(themeID, colors: terminalColors)
-        if lastThemeID != themeID || lastTerminalColors != terminalColors {
-            lastThemeID = themeID
+        let chromeID = SSHTerminalColorTheme.chromeTheme(drawn.themeID, colors: terminalColors)
+        lastThemeID = themeID
+        if lastChromeID != chromeID || lastTerminalColors != terminalColors {
+            lastChromeID = chromeID
             lastTerminalColors = terminalColors
             applyTheme(chromeID, colors: terminalColors)
         }
@@ -870,7 +876,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     /// The theme for chrome over the grid; see `updateProperties`.
     private var chromeTheme: ThemeID {
-        SSHTerminalColorTheme.chromeTheme(lastThemeID ?? ThemeRuntimeState.currentThemeID(), colors: lastTerminalColors)
+        lastChromeID ?? ThemeRuntimeState.currentThemeID()
     }
 
     private func colorChoiceChanged() {

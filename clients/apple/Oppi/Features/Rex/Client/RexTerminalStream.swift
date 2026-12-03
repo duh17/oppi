@@ -84,7 +84,9 @@ struct RexTerminalStream {
     enum Message: Equatable, Sendable {
         case resize(columns: Int, rows: Int)
         case childExited(RexPaneExit)
-        /// A `theme`, or a type a newer Rex adds.
+        /// The pane's default colors, replacing the ones before.
+        case theme(RexPaneTheme)
+        /// A type a newer Rex adds.
         case other(type: String)
     }
 
@@ -226,9 +228,33 @@ struct RexTerminalStream {
             return .childExited(RexPaneExit(
                 code: object["exit_code"] as? Int ?? 0, error: object["error"] as? String
             ))
+        case "theme":
+            return .theme(theme(object))
         default:
             return .other(type: type)
         }
+    }
+
+    /// `foreground`, `background`, and `cursor` as `RRGGBB` or `#RRGGBB`,
+    /// `palette` as `index=RRGGBB` changes, and `scheme`. A value that does not
+    /// read is left out, as a built-in color is.
+    private static func theme(_ object: [String: Any]) -> RexPaneTheme {
+        func color(_ key: String) -> SSHTerminalRGB? { (object[key] as? String).flatMap { SSHTerminalRGB(hex: $0) } }
+        var colors = SSHTerminalColorTheme()
+        colors.foreground = color("foreground")
+        colors.background = color("background")
+        colors.cursor = color("cursor")
+        for entry in object["palette"] as? [String] ?? [] {
+            let parts = entry.split(separator: "=", maxSplits: 1)
+            guard parts.count == 2, let index = UInt8(parts[0]), let rgb = SSHTerminalRGB(hex: String(parts[1])) else { continue }
+            colors.palette[index] = rgb
+        }
+        let dark: Bool? = switch object["scheme"] as? String {
+        case "dark": true
+        case "light": false
+        default: nil
+        }
+        return RexPaneTheme(colors: colors, dark: dark)
     }
 }
 
@@ -245,6 +271,8 @@ struct RexDataStream {
         case snapshotRecords(Data)
         case output(Data)
         case exited(RexPaneExit)
+        /// The pane's default colors changed (`RexTerminalStream.Message.theme`).
+        case theme(RexPaneTheme)
         /// Rex closed the pane (close code 4000). Nothing follows it.
         case paneClosed
         /// The stream is over, and why. Nothing follows it.
@@ -327,8 +355,9 @@ struct RexDataStream {
                 case .snapshotRecords(let records): .snapshotRecords(records)
                 case .output(let output): .output(output)
                 case .message(.childExited(let exit)): .exited(exit)
-                // Resize and theme: who sizes the pane is followed by its owner
-                // (`block_owner_changed`), and this client keeps its own colors.
+                case .message(.theme(let theme)): .theme(theme)
+                // Resize: who sizes the pane is followed by its owner
+                // (`block_owner_changed`).
                 case .message: nil
                 }
             }

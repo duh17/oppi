@@ -151,6 +151,8 @@ enum DebugHarnessLaunch {
         case "ssh-terminal-rex-scrollback": return SSHTerminalPreviewController(status: .rexScrollback)
         case "ssh-terminal-rex-busy": return SSHTerminalPreviewController(status: .rexBusy)
         case "ssh-terminal-rex-list": return SSHTerminalRexListPreviewController()
+        // A Rex pane whose Rex reports a dark theme, with pi drawn for it.
+        case "ssh-terminal-rex-theme": return SSHTerminalPreviewController(status: .rexTheme)
         case "audio-script-reader": return AudioScriptReaderPreviewController(themeStore: root.themeStore)
         default: return nil
         }

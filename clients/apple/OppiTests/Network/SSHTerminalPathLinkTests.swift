@@ -452,8 +452,10 @@ struct SSHTerminalHoldMenuTitleTests {
     }
 
     /// A held word can be commented on: the mic and Comment come after Open and
-    /// Copy Link and before Copy; in a program that takes the mouse, Select Text
-    /// ends the menu, even on a blank cell.
+    /// Copy Link and before Copy. In a program that takes the mouse (pi's full
+    /// screen view), a drag goes to the program, so Select Text is the way to a
+    /// range to comment on: it leads the menu, where a phone's edit menu shows
+    /// it without the overflow arrow, even on a blank cell.
     @Test func aHeldWordOffersCommentBeforeCopyAndAMouseProgramOffersSelectText() throws {
         let comment: [UIMenuElement] = [UIAction(title: "") { _ in }, UIAction(title: "Comment") { _ in }]
         let word = SSHTerminalHeldCell(text: "build.log", spans: [], hyperlink: "https://example.com/build.log")
@@ -466,7 +468,7 @@ struct SSHTerminalHoldMenuTitleTests {
             selectText: {}
         ))
         #expect(menu.children.map(\.title) == [
-            "Open example.com", "Copy Link to example.com", "", "Comment", "Copy", "Paste", "Select Text",
+            "Select Text", "Open example.com", "Copy Link to example.com", "", "Comment", "Copy", "Paste",
         ])
 
         // Nothing to comment on in a blank cell; Select Text still shows.
@@ -475,7 +477,7 @@ struct SSHTerminalHoldMenuTitleTests {
             target: nil, comment: comment, canPaste: true,
             open: { _ in }, copy: {}, copyLink: {}, paste: {}, selectText: {}
         ))
-        #expect(blank.children.map(\.title) == ["Paste", "Select Text"])
+        #expect(blank.children.map(\.title) == ["Select Text", "Paste"])
 
         // A dragged selection: the mic and Comment, then Copy. Nothing else.
         #expect(SSHTerminalGridView.selectionMenu(comment: comment, copy: {}).children.map(\.title) == ["", "Comment", "Copy"])

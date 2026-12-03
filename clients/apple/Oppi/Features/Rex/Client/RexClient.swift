@@ -280,9 +280,11 @@ extension RexTransport {
 /// read at a time, again if another came meanwhile, an older answer dropped).
 ///
 /// Typing goes to the pane as `com.superlogical.terminal.write`, one call at a
-/// time (the channel waits for each), so keys keep their order. Side commands
-/// (uploads, the Ghostty theme, keybindings) run on the same SSH connection as
-/// for a shell, since the pane is on the same host.
+/// time (the channel waits for each), so keys keep their order. A pane's colors
+/// are the ones its stream reports (`RexPaneTheme`), which Rex also answers its
+/// program's color queries with; this client sets none, so a take keeps them.
+/// Side commands (uploads, keybindings) run on the same SSH connection as for
+/// a shell, since the pane is on the same host.
 final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// A screen that never sizes the terminal still gets its pane.
     static let firstResizeWait: Duration = .milliseconds(1500)
@@ -399,6 +401,8 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         var exit: [String: RexPaneExit] = [:]
         /// Panes an event already gave the exit of: a read that comes later is older.
         var exitTouched: Set<String> = []
+        /// Each pane's default colors, as its stream last reported them.
+        var themes: [String: RexPaneTheme] = [:]
         /// When a pane's stream was asked for, until its snapshot came.
         var snapshotAsked: [String: ContinuousClock.Instant] = [:]
         /// The connection to Rex was lost and is being opened again (`lost`):
@@ -1393,6 +1397,12 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
                         state.exitTouched.insert(block)
                         publish(state)
                     }
+                case .theme(let theme):
+                    core.withLock { state in
+                        guard state.themes[block, default: .builtIn] != theme else { return }
+                        state.themes[block] = theme
+                        publish(state)
+                    }
                 case .paneClosed:
                     // The socket's end follows this frame; it is not a failure.
                     core.withLock { _ = $0.retired.insert(mine) }
@@ -1921,11 +1931,12 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
             .init(
                 blockID: $0.blockID, name: name(of: $0.blockID, in: state), windowID: $0.windowID, windowName: $0.windowName,
                 program: program(of: $0.blockID, in: state), records: state.records[$0.blockID] ?? [],
-                exit: state.exit[$0.blockID]
+                exit: state.exit[$0.blockID], theme: state.themes[$0.blockID] ?? .builtIn
             )
         } ?? [.init(
             blockID: state.requested, name: name(of: state.requested, in: state), program: program(of: state.requested, in: state),
-            records: state.records[state.requested] ?? [], exit: state.exit[state.requested]
+            records: state.records[state.requested] ?? [], exit: state.exit[state.requested],
+            theme: state.themes[state.requested] ?? .builtIn
         )]
         return RexSessionState(
             panes: panes,

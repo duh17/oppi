@@ -22,8 +22,14 @@ enum SSHTerminalScreenshotStatus: String {
     /// Dictate whose recogniser plays a script (`PreviewScriptedVoiceSession`):
     /// the live take's words reaching the shell as the person speaks.
     case dictation
+    /// A Rex pane whose Rex streams a dark theme (Tokyo Night), with pi drawn
+    /// for it full screen and taking the mouse: what the pane looks like on
+    /// the light app theme.
+    case rexTheme
 
-    var isRex: Bool { self == .rexPanes || self == .rexScrollback || self == .rexBusy || self == .rexReconnect }
+    var isRex: Bool {
+        self == .rexPanes || self == .rexScrollback || self == .rexBusy || self == .rexReconnect || self == .rexTheme
+    }
     /// Prints the latest scroll gesture's measurement (`SSHTerminalPreviewReadout.scrolled`).
     var measuresScroll: Bool { self == .scrollback || self == .rexScrollback || self == .rexBusy }
 }
@@ -115,7 +121,8 @@ final class SSHTerminalPreviewController: PreviewRootController {
         playback = Task { @MainActor [weak self, drops] in
             if status.isRex {
                 self?.consumption = await Self.playRexSession(
-                    on: channel, workload: status.measuresScroll ? Self.scrollWorkload(status) : nil, drops: drops
+                    on: channel, workload: status.measuresScroll ? Self.scrollWorkload(status) : nil, drops: drops,
+                    panes: status == .rexTheme ? [Self.darkThemedPiPane()] : nil
                 )
             } else {
                 self?.play(on: channel)
@@ -161,7 +168,7 @@ final class SSHTerminalPreviewController: PreviewRootController {
         let screen = switch status {
         case .none: herdrScreen(esc)
         case .scrollback: scrollbackScreen(esc, lines: Self.historyLines)
-        case .blocked, .working, .rexPanes, .rexScrollback, .rexBusy, .rexReconnect, .dictation: statusScreen(esc)
+        case .blocked, .working, .rexPanes, .rexScrollback, .rexBusy, .rexReconnect, .dictation, .rexTheme: statusScreen(esc)
         }
         var bytes = Data(screen.utf8)
         bytes.append(statusReports(status))
@@ -176,14 +183,15 @@ final class SSHTerminalPreviewController: PreviewRootController {
     /// `drops`: the connection is lost and comes back (`rexReconnect`), and
     /// this runs once the pane has printed after it.
     static func playRexSession(
-        on channel: SSHTerminalChannel, workload: RexScrollWorkload? = nil, drops: (@MainActor () -> Void)? = nil
+        on channel: SSHTerminalChannel, workload: RexScrollWorkload? = nil, drops: (@MainActor () -> Void)? = nil,
+        panes given: [RexFakeSession.Pane]? = nil
     ) async -> Task<Void, Never>? {
         guard !channel.connected else { return nil }
         let esc = "\u{1b}["
         // Three icons for the bar's switcher: programs that report status put
         // their own mark first in the title (π, ✳), a plain shell has the
         // terminal glyph.
-        let panes = [
+        let panes = given ?? [
             RexFakeSession.Pane(block: "block:preview-pi", label: "shell", title: "\u{03C0} - oppi", screen: (1...(workload?.historyLines ?? 80)).map { "\(esc)2mbuild log line \($0)\(esc)0m\r\n" }.joined() + "\(esc)1m\u{03C0}\(esc)0m in ~/oppi\r\n\(esc)32m>\(esc)0m refactor the connection\r\n\r\nThe terminal stands for the session.\r\nSwipe sideways to move between its panes.\r\n", records: #"[{"state":"working","app":"pi"}]"#),
             RexFakeSession.Pane(block: "block:preview-logs", label: "shell", title: "tail -f server.log", screen: "\(esc)2m12:01:09\(esc)0m listening on :7749\r\n\(esc)2m12:01:11\(esc)0m GET /health 200\r\n", records: #"[{"state":"blocked","kind":"permission"}]"#),
             RexFakeSession.Pane(block: "block:preview-claude", label: "shell", title: "\u{2733} Fixing the build", screen: "\(esc)1mclaude\(esc)0m in ~/dotfiles\r\n\(esc)32m>\(esc)0m fix the build\r\n\r\nReading the failing target.\r\n", records: #"[{"state":"idle","app":"claude"}]"#),
@@ -223,6 +231,34 @@ final class SSHTerminalPreviewController: PreviewRootController {
                 drive?.cancel()
             }
         }
+    }
+
+    /// pi full screen in a Rex pane, drawn for the dark theme its Rex reports
+    /// (Tokyo Night, as Rex.app sets it from the Mac's Ghostty config): pi's
+    /// navy prompt bar and dark green tool box, with the rest in the
+    /// terminal's own foreground. It takes the mouse, as pi's full-screen view does.
+    nonisolated static func darkThemedPiPane() -> RexFakeSession.Pane {
+        let esc = "\u{1b}["
+        func bar(_ rgb: String, _ lines: [String]) -> String {
+            lines.map { "\(esc)48;2;\(rgb)m \($0)\(esc)K\(esc)0m\r\n" }.joined()
+        }
+        let text = "\(esc)38;2;225;226;230m"
+        let blue = "\(esc)38;2;140;158;230m"
+        let muted = "\(esc)38;2;166;168;176m"
+        let screen = "\(esc)?1049h\(esc)?1000h\(esc)?1002h\(esc)?1006h\(esc)H\(esc)2J"
+            + bar("43;49;80", ["\(text)List the last five commits."])
+            + "\r\n"
+            + bar("31;61;48", ["\(blue)$ git log main -5 --oneline", "", "Agent-Model: anthropic/claude", "Agent-Reasoning: high", "", "\(muted)Took 0.0s"])
+            + "\r\n"
+            + "The last five commits on \(blue)main\(esc)39m,\r\nnewest first.\r\n\r\n"
+            + "\(blue)1.\(esc)39m \(blue)658463483\(esc)39m: a Pushing busy\r\n   animation in Settings > Chat.\r\n"
+            + "\(blue)2.\(esc)39m \(blue)07507e635\(esc)39m: the now-playing\r\n   drawer stays as tall as its content.\r\n\r\n"
+            + "\(muted)oppi (main) | claude-opus-5-5\(esc)0m\r\n"
+        return RexFakeSession.Pane(
+            block: "block:preview-pi", label: "shell", title: "\u{03C0} - oppi", screen: screen,
+            records: #"[{"state":"idle","app":"pi"}]"#,
+            theme: ##""foreground":"#c0caf5","background":"#1a1b26","cursor":"#c0caf5","palette":["0=#15161e","1=#f7768e","2=#9ece6a","3=#e0af68","4=#7aa2f7","5=#bb9af7","6=#7dcfff","7=#a9b1d6","8=#414868"]"##
+        )
     }
 
     /// The world a Rex panel over `playRexSession`'s terminal reads: the usual
@@ -335,7 +371,7 @@ final class SSHTerminalPreviewController: PreviewRootController {
 
     private func statusReports(_ status: SSHTerminalScreenshotStatus) -> Data {
         switch status {
-        case .none, .rexPanes, .scrollback, .rexScrollback, .rexBusy, .rexReconnect, .dictation:
+        case .none, .rexPanes, .scrollback, .rexScrollback, .rexBusy, .rexReconnect, .dictation, .rexTheme:
             return Data()
         case .blocked:
             return osc("state=blocked:kind=permission:app=pi:msg=\(b64("Allow running rg in the repo?"))")

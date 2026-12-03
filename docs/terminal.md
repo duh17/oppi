@@ -54,7 +54,7 @@ While a coding agent reports its status, the bar's Return key shows as **Send**,
 |---|---|
 | Tap a link, URL, or path | Opens it ([Links and files](#links-and-files)) |
 | Double-tap a word | Copies it |
-| Touch and hold, then lift | Marks the word and opens a menu with **Open**, **Copy Link**, **Comment**, **Copy**, and **Paste**. In a program that takes the mouse it adds **Select Text**. |
+| Touch and hold, then lift | Marks the word and opens a menu with **Open**, **Copy Link**, **Comment**, **Copy**, and **Paste**. In a program that takes the mouse, such as pi's full-screen view, the menu starts with **Select Text**. |
 | Touch and hold, then drag | Selects a range and opens a menu with **Comment** and **Copy** on release. In a program that takes the mouse, the drag goes to the program unless you chose **Select Text** first. |
 | Drag | Scrolls history. In a program that takes the mouse, it sends wheel steps; in a pager, arrow keys. |
 | Hold the space bar and slide | Moves the cursor |
@@ -67,7 +67,7 @@ A tap, a scroll, or closing the menu clears the selection.
 
 You can comment on terminal output the way you comment on chat text, and send all the comments to the program in one tap.
 
-1. Select text: touch and hold a word, or hold and drag over a range.
+1. Select text: touch and hold a word, or hold and drag over a range. In a program that takes the mouse, such as pi's full-screen view, a drag goes to the program: touch and hold, choose **Select Text**, then hold and drag.
 2. Choose **Comment**, or the microphone to dictate it. A comment box opens at the selection, with your quick comments. Tap the arrow to stage the comment.
 3. While comments are staged, the bar shows the comment count and a **Send** button. Tap the count to see, edit, or remove the comments.
 4. Tap **Send**. When a coding agent in front reports that it is idle, done, or working, and it takes bracketed paste, the comments are pasted as one message and Return is pressed. Otherwise the button reads **Paste**: the comments are pasted after you confirm, and Return is not pressed. That includes an agent waiting on a question, where Return would pick an answer. In a program without bracketed paste, each pasted line may run, as the confirmation says.
@@ -154,10 +154,11 @@ A Rex terminal stands for the whole session. It has the same keyboard, Dictate, 
 - **The Rex control** at the bottom right shows the pane's icon and status. Tap it for the Rex panel: **This pane** (program status, or what is running where when nothing reports any), **Panes in this session**, and **Sessions**. Touch and hold it for a quick list of panes.
 - **In the Rex panel** each pane row shows its running program and folder. Tap a pane to switch to it, swipe left to close a pane or session, or touch and hold a pane for **Interrupt** (Ctrl-C), **New Pane to the Right/Below**, **Close Other Panes**, and **Close Pane** (or hold a session for **Rename** / **Close**). Closing a running program asks first.
 - Only the pane on screen takes this screen's size. Showing a pane never moves focus on the host.
+- A pane draws with the colors Rex gives its programs, as the Rex app or another client showing the pane set them, so a program that picked dark or light colors reads on what Oppi draws. When Rex sets none, Oppi draws its own theme's dark side, which is what Rex tells programs. **Oppi theme** or a named theme in the host's **Terminal Colors** still applies as chosen.
 - If the connection drops, or Rex stops answering, the terminal says **Reconnecting** and comes back by itself where it left off, at once when the network changes or you return to it. It tries for about a minute while it is on screen, then shows **Disconnected** with **Reconnect**. The panes keep running in Rex whatever this device does.
 - An error names the Rex it came from, such as `Rex 0.1.0-preview.25, API 24`. Oppi works with Rex API revisions 7 to 24; a Rex outside them says which side to update.
 
-Without SSH, Oppi cannot run commands on that computer: a Rex reached only over Tailscale has no Herdr button, no host colors or keybinding files, and no **Edit Host**, and paths can only be copied.
+Without SSH, Oppi cannot run commands on that computer: a Rex reached only over Tailscale has no Herdr button, no keybinding files, and no **Edit Host**, and paths can only be copied.
 
 A link `oppi://terminal/rex?session=<id>&block=<id>` opens a pane ([Deep links](deeplinks.md#terminal-links)).
 

@@ -1032,13 +1032,12 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         UIMenu(children: comment + [UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in copy() }])
     }
 
-    /// The items a hold menu shows, in order: Open when the cell can open
-    /// something, then the pane choices, Copy Link for an OSC 8 link's
-    /// address, the mic and Comment (`comment`, for the word the cell shows),
-    /// Copy for that word (not repeated when the text is the address), Paste,
-    /// and Select Text while a program takes the mouse (`selectText`). A cell
-    /// with nothing to open and nothing to copy keeps the system's menu,
-    /// unless it offers Select Text.
+    /// The items a hold menu shows, in order: Select Text while a program takes
+    /// the mouse (`selectText`), first since a phone's menu shows only its first
+    /// few and a drag goes to that program; Open, the pane choices, Copy Link,
+    /// the mic and Comment (`comment`, on the held word), Copy (not repeated
+    /// when the text is the address), and Paste. A cell with nothing to open
+    /// or copy keeps the system's menu, unless it offers Select Text.
     static func holdMenu(
         held: SSHTerminalHeldCell?,
         target: SSHTerminalOpenTarget?,
@@ -1052,6 +1051,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         selectText: (() -> Void)? = nil
     ) -> UIMenu? {
         var items: [UIMenuElement] = []
+        if let selectText {
+            items.append(UIAction(title: "Select Text", image: UIImage(systemName: "selection.pin.in.out")) { _ in selectText() })
+        }
         if let target {
             items.append(UIAction(
                 title: openTitle(for: target),
@@ -1066,12 +1068,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         if let held, let text = copyText(for: held), text != held.hyperlink {
             items.append(UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in copy() })
         }
-        guard !items.isEmpty || selectText != nil else { return nil }
+        guard !items.isEmpty else { return nil }
         if canPaste {
             items.append(UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { _ in paste() })
-        }
-        if let selectText {
-            items.append(UIAction(title: "Select Text", image: UIImage(systemName: "selection.pin.in.out")) { _ in selectText() })
         }
         return UIMenu(children: items)
     }

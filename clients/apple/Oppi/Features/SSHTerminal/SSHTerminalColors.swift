@@ -125,6 +125,30 @@ extension SSHTerminalColorTheme {
     }
 }
 
+/// What a terminal screen draws with: the app theme under it and the colors
+/// over that theme.
+struct SSHTerminalDrawnColors: Equatable {
+    let themeID: ThemeID
+    let colors: SSHTerminalColorTheme?
+
+    /// A Rex pane (`rex`, the shown pane's colors) under the host's own colors
+    /// (`.host`) draws what Rex reports to its program, so what the program
+    /// drew for reads on what is drawn: Rex's colors, and with every color
+    /// built in (Rex then answers no OSC 10/11 and reports dark) the app
+    /// theme's dark side. Otherwise the host's Ghostty colors read over SSH
+    /// (`hostColors`), else the app theme. A theme chosen for the host (Oppi's,
+    /// or one by name) stays as chosen.
+    init(app themeID: ThemeID, choice: SSHTerminalColorChoice, hostColors: SSHTerminalColorTheme?, rex: RexPaneTheme?) {
+        guard choice == .host, let rex else {
+            self.themeID = themeID
+            colors = hostColors
+            return
+        }
+        self.themeID = themeID.matching(scheme: rex.isDark ? .dark : .light)
+        colors = rex.colors.isEmpty ? nil : rex.colors
+    }
+}
+
 /// Chrome over the grid (composer, banners, pills, notices) takes one palette:
 /// the one that reads on the terminal's background, not on Oppi's.
 extension SSHTerminalColorTheme {

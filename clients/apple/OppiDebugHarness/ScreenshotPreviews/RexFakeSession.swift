@@ -109,10 +109,18 @@ final class RexFakeDataHost: Sendable {
     var isStreaming: Bool { state.withLock { $0.snapshotted } }
 
     /// The pane's screen as Ghostty's snapshot, then Rex's `resize` message,
-    /// which ends it.
-    func emitSnapshot(_ snapshot: Data, columns: Int = 80, rows: Int = 24) {
+    /// which ends it, and the `theme` that follows it when the pane's colors
+    /// are not all built in (`theme`: the message's fields, as Rex's JSON).
+    func emitSnapshot(_ snapshot: Data, columns: Int = 80, rows: Int = 24, theme: String? = nil) {
         state.withLock { $0.snapshotted = true }
-        stream(snapshot + message(#"{"type":"resize","cols":\#(columns),"rows":\#(rows)}"#))
+        var bytes = snapshot + message(#"{"type":"resize","cols":\#(columns),"rows":\#(rows)}"#)
+        if let theme { bytes += message(#"{"type":"theme",\#(theme)}"#) }
+        stream(bytes)
+    }
+
+    /// The pane's default colors changed (another client took it, or set its own).
+    func emitTheme(_ fields: String) {
+        stream(message(#"{"type":"theme",\#(fields)}"#))
     }
 
     /// The program's output.
@@ -268,6 +276,10 @@ final class RexFakeSession: Sendable {
         /// In no window: the view leaves it out, and `session.list_blocks` lists
         /// it as detached.
         var detached = false
+        /// The `theme` the pane's stream sends after its first `resize`, as the
+        /// message's fields in Rex's JSON (`"background":"#1a1b26",…`); none
+        /// while every color is built in.
+        var theme: String?
 
         struct Exit: Sendable {
             let code: Int
@@ -658,7 +670,7 @@ final class RexFakeSession: Sendable {
                   let snapshot = try? Self.snapshot(of: pane.screen) else { return }
             // The `resize` after the snapshot is the pane's size now.
             let size = self.size(of: block) ?? Size(columns: 80, rows: 24)
-            data.emitSnapshot(snapshot, columns: size.columns, rows: size.rows)
+            data.emitSnapshot(snapshot, columns: size.columns, rows: size.rows, theme: pane.theme)
         }
     }
 
