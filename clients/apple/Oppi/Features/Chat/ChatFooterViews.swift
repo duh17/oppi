@@ -455,7 +455,12 @@ final class ChatNowPlayingDrawerView: ExtensionDrawerPanelView {
         let doubleTap = UITapGestureRecognizer(target: self, action: #selector(open))
         doubleTap.numberOfTapsRequired = 2
         header.addGestureRecognizer(doubleTap)
+        // The header hugs its titles, centred in at least 44pt. A control has no height of its own,
+        // so without the hug nothing bounds it and the drawer could take the room up to the bar.
+        let hug = titles.topAnchor.constraint(equalTo: header.topAnchor)
+        hug.priority = .defaultHigh
         NSLayoutConstraint.activate([
+            hug,
             titles.topAnchor.constraint(greaterThanOrEqualTo: header.topAnchor),
             titles.centerYAnchor.constraint(equalTo: header.centerYAnchor),
             titles.leadingAnchor.constraint(equalTo: header.leadingAnchor),
