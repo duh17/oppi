@@ -2,9 +2,9 @@
 
 A built-in Oppi plugin, off by default because it needs Rex. It lets a durable chat run other programs, such as another coding agent (`claude`, `agy`, `pi`) or a shell, as jobs in [Rex](https://www.superlogical.com/rex/docs) terminal panes on the server's Mac, and shows what each one is doing:
 
-- three tools: `rex_start` runs a command in a new Rex pane (`rex run --label <name> --focus=false`) and records it for the chat, `rex_send` types text into a recorded pane and presses Return, and `rex_read` returns the last lines of a recorded pane's screen;
+- three tools: `rex_start` runs a command in a new Rex pane (`rex run --label <name> --focus=false`) and records it for the chat, `rex_send` types text into a recorded pane and presses Return (with `wait: true` it also waits for the turn that text starts, see [Waiting for a turn](#waiting-for-a-turn)), and `rex_read` returns the last lines of a recorded pane's screen;
 - the chat's panes kept in a pi-durable document (`defineDoc`), so they are listed after a server restart;
-- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. A row shows the pane's status and, once its program exits, the exit code (**Done · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)).
+- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. A row shows the pane's status and, once its program exits, the exit code (**Ended · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)).
 
 The tools pass every argument to `rex` as a list, so no shell reads the agent's text. The first pane of a chat opens a new Rex session named after the chat; later panes are tabs in it that do not take the Mac's focus.
 
@@ -20,12 +20,26 @@ After each connection it asks Rex once what every pane is doing, so a pane's sta
 | program status `working`                                           | **Working**                                               | **N working**             |
 | `idle`, `done`, `error` while the program runs                     | **Idle**, **Done**, **Error**                             | **N open**                |
 | no program status                                                  | **Running · `<program>`** from the process                | **N open**                |
-| the program exited                                                 | **Done · exit 0**, **Error · exit 1**, **Ended · exit 3** | none once no pane is open |
+| the program exited in a pane kept open                             | **Done · exit 0**, **Error · exit 1**, **Ended · exit 3** | none once no pane is open |
+| the pane closed: its program exited, or its Rex session was killed | **Ended · exit 0**, **Ended**                             | none once no pane is open |
 | Rex cannot be asked                                                | **Unknown**                                               | hidden                    |
 
 Program status is what the program running in a pane reports through the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status). Any program can claim any status, so the plugin only shows it: it never approves, sends, or types anything because of a status. Unknown event types, states and kinds are ignored. Exit codes are kept in memory only.
 
 A chat keeps at most 16 panes open at once, a soft cap: `rex_start` refuses another and says why, but calls made in parallel at 15 panes can each pass the check. Rex.app's server allows 64 sessions, 64 windows and 1024 blocks for the whole Mac, shared with every chat and your own panes.
+
+## Waiting for a turn
+
+`rex_send` with `wait: true` drives one turn of the program in a pane, as a subagent call would: it types the text, waits until the program stops working, and returns the status it ended on and the output that appeared since the send (the scrollback's lines from the first one that changed, at most its last 16,000 characters). It waits on the same Rex events as the drawer, never on a timer that asks Rex. It ends on the first of:
+
+| What happens after the send                                                                                                               | It returns                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
+| the program reports `done`, `blocked` (needs you) or `error`; or `idle` once it reported `working`                                        | that status                    |
+| a program that reports no status (a shell) has had its own process in the foreground, with nothing about the pane changing, for 2 seconds | that it went quiet             |
+| the program exits, or its pane closes                                                                                                     | the exit code, when Rex has it |
+| `timeout` seconds pass (default 600, at most 3600)                                                                                        | the status it is still in      |
+
+Only a change after the send ends a turn: the `done` left from the program's last turn does not, so a program that reports `working` a moment after the text arrives is waited for. Text sent while the program already works ends at that work's end, and the reply says so: the program may take up the text after. Rex sends no event for output, so the quiet rule watches processes, not output: a shell command that prints for longer without starting a process may still run when the call returns. A program that reports status but never starts working on the text (a command it answers without working) returns at the timeout. Cancelling the call stops the wait; the program keeps running.
 
 ## Turn it on
 
@@ -51,7 +65,7 @@ It does not install or set up Rex, and it does not close panes: a pane ends when
 cd server/plugins/rex-panes && bun test
 ```
 
-The tests run the plugin against a fake `rex` that replays events recorded from Rex (`testdata/events.ndjson`).
+The tests run the plugin against a fake `rex` that replays events recorded from Rex (`testdata/events.ndjson`), and drive `rex_send`'s wait through it.
 
 ## Copy it
 

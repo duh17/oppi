@@ -35,7 +35,8 @@ function rexCommand(): string {
   );
 }
 
-export type RexResult = { code: number; stdout: string; stderr: string };
+/** `cut`: stdout was longer than this plugin keeps, and is its end. */
+export type RexResult = { code: number; stdout: string; stderr: string; cut: boolean };
 
 /**
  * Runs `rex` with `args` as a list, never through a shell. `autostart` lets Rex start its local
@@ -48,9 +49,13 @@ export function rex(args: string[], options: { autostart?: boolean } = {}): Prom
     const child = spawn(command, [...global, ...args], { stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let cut = false;
     child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       stdout += chunk;
-      if (stdout.length > KEPT_BYTES) stdout = stdout.slice(-KEPT_BYTES);
+      if (stdout.length > KEPT_BYTES) {
+        stdout = stdout.slice(-KEPT_BYTES);
+        cut = true;
+      }
     });
     child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
       stderr = (stderr + chunk).slice(-4096);
@@ -62,7 +67,7 @@ export function rex(args: string[], options: { autostart?: boolean } = {}): Prom
     });
     child.once("close", (code) => {
       clearTimeout(timer);
-      resolve({ code: code ?? -1, stdout, stderr: stderr.trim() });
+      resolve({ code: code ?? -1, stdout, stderr: stderr.trim(), cut });
     });
   });
 }

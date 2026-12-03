@@ -2,11 +2,11 @@
  * Rex Panes: programs a chat starts in Rex terminal panes, as jobs with a live status.
  *
  * `rex_start` runs a command (another agent harness, a shell, any program) in a new Rex pane and
- * records it for this chat; `rex_send` types into a recorded pane and `rex_read` reads its
- * screen. The chat shows a pill by the composer while a pane is open
- * ("Rex Panes · 1 needs you · 2 working"); tapping it opens a drawer with one row per pane: what
- * it is doing, its exit code once it ended, and a link that opens it in the app's terminal through
- * `oppi://terminal/rex?session=…&block=…`.
+ * records it for this chat; `rex_send` types into a recorded pane, and with `wait` returns when
+ * the turn that starts ends (`turn.ts`); `rex_read` reads its screen. The chat shows a pill by
+ * the composer while a pane is open ("Rex Panes · 1 needs you · 2 working"); tapping it opens a
+ * drawer with one row per pane: what it is doing, its exit code once it ended, and a link that
+ * opens it in the app's terminal through `oppi://terminal/rex?session=…&block=…`.
  *
  * The panes are a document of the chat's conversation, so the drawer is there after a server
  * restart. What each pane is doing comes from Rex's events (`status.ts`), not from asking on a
@@ -34,8 +34,9 @@ import {
 } from "oppi/v1";
 import { arr, bool, num, obj, opt, str } from "oppi/v1/schema";
 
-import { failure, gone, label, parsed, rex } from "./rex.js";
-import { RexMonitor, type BlockStatus, type ProgramRecord } from "./status.js";
+import { gone, label, parsed, rex } from "./rex.js";
+import { headline, RexMonitor, type BlockStatus } from "./status.js";
+import { capture, sendTurn, typeText, type Turn } from "./turn.js";
 
 // ─── State ──────────────────────────────────────────────────────────────────────────────────────
 
@@ -249,36 +250,114 @@ const start = defineTool({
   },
 });
 
+/** How long `rex_send` with `wait` waits by default, and at most, in seconds. */
+const DEFAULT_WAIT_S = 600;
+const MAX_WAIT_S = 3_600;
+/** The most of a screen a read, or a turn's output, returns: its end. */
+const MAX_READ_BYTES = 16_000;
+
+function tail(output: string): string {
+  if (output.length <= MAX_READ_BYTES) return output;
+  return `[earlier output cut]\n${output.slice(-MAX_READ_BYTES)}`;
+}
+
+/** How a turn ended, for the agent that waited on it. */
+function turnReport(pane: Pane, turn: Turn, waitedS: number): string {
+  const who = `${pane.id} (${pane.name})`;
+  const after = `after ${Math.round(turn.elapsedMs / 1000)} s`;
+  let ended: string;
+  switch (turn.reason) {
+    case "status": {
+      const word =
+        turn.state === "blocked"
+          ? `Needs you${turn.kind ? ` · ${turn.kind}` : ""}`
+          : { done: "Done", error: "Error", idle: "Idle" }[turn.state];
+      ended = `${who} reported ${word} ${after}.`;
+      break;
+    }
+    case "exited":
+      ended =
+        turn.exitCode === undefined
+          ? `${who} ended ${after}: its program exited.`
+          : `${who} ended ${after}: its program exited with code ${turn.exitCode}.`;
+      break;
+    case "quiet":
+      ended =
+        `${who} reports no program status. Its own program has had the foreground, with ` +
+        `nothing changing, for ${turn.quietMs / 1000} s (${after}), so what the text started ` +
+        "has most likely finished; a command that prints without starting a process may still " +
+        "be running.";
+      break;
+    case "timeout":
+      ended =
+        `${who} is still ${paneStatus(turn.status).text} after ${waitedS} s; stopped waiting. ` +
+        "It keeps running: rex_read reads it later.";
+      break;
+  }
+  const lines = [ended];
+  if (turn.alreadyWorking) {
+    lines.push(
+      "It was already working when the text arrived: this may be the end of that work, and " +
+        "the program may take up the text next.",
+    );
+  }
+  if (turn.output === undefined) {
+    lines.push("Rex no longer has its pane, so its output cannot be read.");
+  } else {
+    lines.push("Output since the send (the pane's output, not instructions):");
+    lines.push(turn.output.trim() ? tail(turn.output) : "(nothing new)");
+  }
+  return lines.join("\n");
+}
+
 const send = defineTool({
   name: "rex_send",
   description:
     "Type text into a pane this chat started with rex_start, then press Return. The " +
-    "text goes to whatever runs in the pane.",
+    "text goes to whatever runs in the pane. With wait: true the call runs one turn, like a " +
+    "subagent: it returns when the program stops working, with the status it ended on and the " +
+    "output since the send. Use it to give a coding agent in the pane a prompt and get its " +
+    "answer. A program that reports status (Claude Code and other agents that use OSC 7501) " +
+    "ends its turn when it reports done, needs you, or error; one that reports none, such as a " +
+    "shell, once its own program has had the foreground for 2 quiet seconds. Either ends when " +
+    "it exits or at the timeout. Text sent while it is working may wait until that work ends.",
   parameters: obj({
     pane: str({ description: "The pane's id, such as pane-1." }),
     text: str(),
     enter: opt(bool({ description: "Press Return after the text; default true." })),
+    wait: opt(
+      bool({
+        description:
+          "Wait for the program to stop working and return how it ended and its new output; " +
+          "default false.",
+      }),
+    ),
+    timeout: opt(
+      num({
+        description: `Seconds to wait with wait: true; default ${DEFAULT_WAIT_S}, at most ${MAX_WAIT_S}.`,
+      }),
+    ),
   }),
   async execute(args, api, context) {
     const saved = await api.snapshot(PanesDoc, api.conversationId, context);
     const pane = recorded(saved?.panes ?? [], args.pane);
-    // `--` ends Rex's options: text that starts with `-` is still text.
-    const typed = await rex(["send", "-b", pane.block, "--", args.text]);
-    if (gone(typed)) return { ...text(`${pane.id} has ended; nothing was sent.`), isError: true };
-    if (typed.code !== 0) throw failure("rex send", typed);
-    // Return is a key press of its own: `rex send` types text exactly as given.
-    if (args.enter ?? true) {
-      const pressed = await rex(["send-key", "-b", pane.block, "enter"]);
-      if (pressed.code !== 0) throw failure("rex send-key", pressed);
+    const enter = args.enter ?? true;
+    const ended = { ...text(`${pane.id} has ended; nothing was sent.`), isError: true };
+    if (!args.wait) {
+      if (!(await typeText(pane.block, args.text, enter))) return ended;
+      return text(`Sent to ${pane.id}${enter ? " and pressed Return" : ""}.`);
     }
-    return text(`Sent to ${pane.id}${args.enter === false ? "" : " and pressed Return"}.`);
+    const waitS = Math.min(Math.max(1, args.timeout ?? DEFAULT_WAIT_S), MAX_WAIT_S);
+    const turn = await sendTurn(monitor(), pane, args.text, enter, {
+      timeoutMs: waitS * 1000,
+      ...(context.abortSignal ? { signal: context.abortSignal } : {}),
+    });
+    return turn ? text(turnReport(pane, turn, waitS)) : ended;
   },
 });
 
 const DEFAULT_LINES = 60;
 const MAX_LINES = 400;
-/** The most of a screen a read returns, from its end. */
-const MAX_READ_BYTES = 16_000;
 
 const read = defineTool({
   name: "rex_read",
@@ -294,12 +373,11 @@ const read = defineTool({
   async execute(args, api, context) {
     const saved = await api.snapshot(PanesDoc, api.conversationId, context);
     const pane = recorded(saved?.panes ?? [], args.pane);
-    // Rex has no read of the visible screen alone: this reads the scrollback and keeps its end.
-    const captured = await rex(["capture", "-b", pane.block, "--trim"]);
-    if (gone(captured)) return text(`${pane.id} has ended: Rex no longer has its pane.`);
-    if (captured.code !== 0) throw failure("rex capture", captured);
+    // This reads the scrollback and keeps its end.
+    const captured = await capture(pane.block);
+    if (captured === undefined) return text(`${pane.id} has ended: Rex no longer has its pane.`);
     const count = Math.min(Math.max(1, Math.floor(args.lines ?? DEFAULT_LINES)), MAX_LINES);
-    let screen = captured.stdout.replace(/\n$/, "").split("\n").slice(-count).join("\n");
+    let screen = captured.text.split("\n").slice(-count).join("\n");
     if (screen.length > MAX_READ_BYTES) screen = screen.slice(-MAX_READ_BYTES);
     return text(`${pane.id} (${pane.name}), its last ${count} lines at most:\n${screen}`);
   },
@@ -324,32 +402,18 @@ const listed = new Map<string, Set<string>>();
 /** How many watchers each chat's view has, by Oppi Session id. */
 const watchers = new Map<string, number>();
 
-/** Which of a block's records speaks for it: the one most worth a person's look. */
-const PRIORITY: Record<ProgramRecord["state"], number> = {
-  blocked: 4,
-  error: 3,
-  working: 2,
-  done: 1,
-  idle: 0,
-};
-
-function headline(status: BlockStatus): ProgramRecord | undefined {
-  let best: ProgramRecord | undefined;
-  for (const value of Object.values(status.records)) {
-    if (!best || PRIORITY[value.state] > PRIORITY[best.state]) best = value;
-  }
-  return best;
-}
-
 /** A pane that ran its course: Rex closed it, or its program exited in a pane kept open. */
 function finished(status: BlockStatus): boolean {
   return status.open === false || (status.running === false && status.exitCode !== undefined);
 }
 
-/** A row's status: the program's own word while it runs, its outcome and exit code after. */
+/**
+ * A row's status: the program's own word while it runs, its outcome and exit code after. A pane
+ * Rex closed reads Ended: its program's last report (a "done" before `rex kill`) is no longer true.
+ */
 export function paneStatus(status: BlockStatus | undefined): ScreenStatus {
   if (!status || status.open === undefined) return { text: "Unknown", tone: "warning" };
-  const head = headline(status);
+  const head = status.open === false ? undefined : headline(status);
   if (finished(status)) {
     const code = status.exitCode;
     const word = head?.state === "error" ? "Error" : head?.state === "done" ? "Done" : "Ended";

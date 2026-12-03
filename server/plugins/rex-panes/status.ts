@@ -23,6 +23,11 @@ export type BlockStatus = {
   running?: boolean;
   /** The foreground program's name, as Rex last reported it. */
   program?: string;
+  /**
+   * A process the block's own child started holds the foreground, such as a command a shell runs;
+   * false while the child itself does. Undefined until known.
+   */
+  busy?: boolean;
   /** The child's exit code, once it exited. */
   exitCode?: number;
   /** The block's program status records, by record id. */
@@ -69,6 +74,24 @@ function records(list: unknown): Record<string, ProgramRecord> {
     if (parsed) out[typeof id === "string" ? id : ""] = parsed;
   }
   return out;
+}
+
+/** Which of a block's records speaks for it: the one most worth a person's look. */
+const PRIORITY: Record<ProgramState, number> = {
+  blocked: 4,
+  error: 3,
+  working: 2,
+  done: 1,
+  idle: 0,
+};
+
+/** The record that speaks for a block; undefined when its program reports no status. */
+export function headline(status: BlockStatus): ProgramRecord | undefined {
+  let best: ProgramRecord | undefined;
+  for (const value of Object.values(status.records)) {
+    if (!best || PRIORITY[value.state] > PRIORITY[best.state]) best = value;
+  }
+  return best;
 }
 
 /** `records` without `ids` and every record beneath them. */
@@ -325,10 +348,15 @@ export class RexMonitor {
       }
       case "process_changed": {
         const name = (data.foreground as { name?: unknown } | null | undefined)?.name;
-        if (typeof name !== "string" || (current.running === true && current.program === name)) {
+        // Rex lists the foreground's ancestors only when it is not the block's own child.
+        const busy = Array.isArray(data.ancestors) && data.ancestors.length > 0;
+        if (
+          typeof name !== "string" ||
+          (current.running === true && current.program === name && current.busy === busy)
+        ) {
           return;
         }
-        next = { ...current, open: true, running: true, program: name };
+        next = { ...current, open: true, running: true, program: name, busy };
         break;
       }
       default:
@@ -416,17 +444,20 @@ export class RexMonitor {
     const facts =
       process.code === 0
         ? json<{
-            child?: { name?: string } | null;
-            foreground?: { name?: string } | null;
+            child?: { name?: string; pid?: number } | null;
+            foreground?: { name?: string; pid?: number } | null;
             last_exit?: { exit_code?: number } | null;
           }>(process.stdout)
         : undefined;
     const status = program.code === 0 ? json<{ records?: unknown }>(program.stdout) : undefined;
     const name = facts?.foreground?.name ?? facts?.child?.name;
     const exitCode = facts?.last_exit?.exit_code;
+    const busy =
+      facts?.child && facts.foreground ? facts.foreground.pid !== facts.child.pid : undefined;
     this.#statuses.set(block, {
       open: true,
       ...(facts ? { running: Boolean(facts.child) } : { running: current.running }),
+      ...(busy !== undefined ? { busy } : {}),
       ...(name ? { program: name } : current.program ? { program: current.program } : {}),
       ...(typeof exitCode === "number"
         ? { exitCode }
