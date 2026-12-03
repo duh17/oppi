@@ -129,7 +129,7 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
                 // Nothing reports status here: say what does run, where, rather
                 // than only that Rex has no record of it.
                 let shown = state.flatMap { state in state.panes.first { $0.blockID == state.shown } }
-                let pane = shown.flatMap { pane in current?.windows.lazy.flatMap(\.panes).first { $0.blockID == pane.blockID } }
+                let pane = shown.flatMap { pane in current?.allPanes.first { $0.blockID == pane.blockID } }
                 let runs = Self.fact(pane?.command, folder: pane?.folderPath)
                 rows.append(.init(
                     id: "thisPane.none",
@@ -154,7 +154,7 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
             var rows = [heading("panes", String(localized: "Panes in this session"), symbol: "rectangle.split.2x1")]
             for (index, pane) in state.panes.enumerated() {
                 // Rex's own report for the pane first (it is live), else the host snapshot.
-                let reported = current?.windows.lazy.flatMap(\.panes).first { $0.blockID == pane.blockID }
+                let reported = current?.allPanes.first { $0.blockID == pane.blockID }
                 let status = pane.status ?? reported?.status
                 let identifier = "\(identifierPrefix).pane.\(pane.blockID)"
                 rows.append(.init(
@@ -235,7 +235,7 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
     /// (`RexSnapshot.Session.openingPane`), which a session with no panes has
     /// none of; its actions still act on it, through `targetSessionID`.
     private static func sessionRow(_ session: RexSnapshot.Session, isCurrent: Bool) -> SSHTerminalOverviewRow {
-        let panes = session.windows.flatMap(\.panes)
+        let panes = session.allPanes
         let identifier = "\(identifierPrefix).session.\(session.sessionID)"
         return .init(
             id: "session|\(session.sessionID)", title: session.displayName,

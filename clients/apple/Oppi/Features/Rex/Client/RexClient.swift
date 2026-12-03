@@ -27,6 +27,12 @@ enum RexClientError: Error, Equatable, LocalizedError {
     /// The server answered a request with an error.
     case refused(code: String, message: String)
     case unreadable(String)
+    /// Rex shares no API revision with this build and closed the hello (1008),
+    /// with its reason, which names the side to update.
+    case incompatible(String)
+    /// An error from a Rex that welcomed this client, with which Rex it is
+    /// (`RexServerIdentity.label`).
+    indirect case at(Self, rex: String)
 
     var errorDescription: String? {
         switch self {
@@ -39,7 +45,61 @@ enum RexClientError: Error, Equatable, LocalizedError {
         case .timedOut: "Rex did not answer in time."
         case .refused(_, let message): "Rex refused: \(message)"
         case .unreadable(let detail): "Rex sent something Oppi cannot read: \(detail)"
+        case .incompatible(let reason):
+            "Oppi works with Rex API revisions \(RexControl.minimumRevision) to \(RexControl.apiRevision), and this Rex speaks none of them. Rex said: \(reason)"
+        case .at(let error, let rex): (error.errorDescription ?? "Rex failed.") + " (\(rex))"
         }
+    }
+}
+
+/// Which Rex a connection talks to: its version and the API revision this
+/// connection uses. A Rex terminal's error and compatibility copy names it,
+/// because Rex's beta changes its wire without notice: the person can tell
+/// a Rex that changed from an Oppi that broke.
+struct RexServerIdentity: Equatable, Sendable {
+    /// `server.version`'s `rex_version`, such as `0.1.0-preview.25`.
+    var version: String?
+    /// The revision the welcome chose for this connection.
+    var revision: Int?
+    /// The newest revision the server speaks, when newer than `revision`.
+    var serverRevision: Int?
+
+    init(version: String? = nil, revision: Int? = nil, serverRevision: Int? = nil) {
+        self.version = version
+        self.revision = revision
+        self.serverRevision = serverRevision
+    }
+
+    /// The revisions a welcomed control connection reports.
+    init(control: RexControl) {
+        self.init(revision: control.negotiatedRevision, serverRevision: control.serverRevision)
+    }
+
+    /// "Rex 0.1.0-preview.25, API 24", with "of 26" when the server speaks a
+    /// newer revision than this build; nil when nothing is known yet.
+    var label: String? {
+        var parts: [String] = []
+        if let version { parts.append("Rex \(version)") }
+        if let revision {
+            let newer = serverRevision.flatMap { $0 > revision ? " of \($0)" : nil } ?? ""
+            parts.append(version == nil ? "Rex API \(revision)\(newer)" : "API \(revision)\(newer)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+
+    /// `reason`, followed by which Rex said it when that is known.
+    func annotate(_ reason: String) -> String {
+        label.map { "\(reason) (\($0))" } ?? reason
+    }
+
+    /// `server.version`'s `rex_version`, or nil when Rex does not say.
+    static func version(over control: RexControl) async -> String? {
+        struct Version: Decodable {
+            let rexVersion: String?
+            enum CodingKeys: String, CodingKey { case rexVersion = "rex_version" }
+        }
+        guard let answer = try? await control.call("server.version", [:]) else { return nil }
+        return (try? JSONDecoder().decode(Version.self, from: answer))?.rexVersion.flatMap { $0.isEmpty ? nil : $0 }
     }
 }
 
@@ -361,7 +421,15 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         var revision: Int?
         /// The highest revision a `session_view_changed` announced.
         var wanted = -1
+        /// A block was created since the last read: a detached one changes no
+        /// view revision, so only the block list shows it.
+        var listStale = false
         var reading = false
+        /// Which Rex this is, for the error copy (`identified`).
+        var identity = RexServerIdentity()
+
+        /// The view or the block list is older than what Rex announced.
+        var viewStale: Bool { listStale || wanted > (revision ?? -1) }
         var labels: [String: String]
         var titles: [String: String] = [:]
         var titlesAsked: Set<String> = []
@@ -525,6 +593,25 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         reopen: Reopen? = nil,
         policy: ReconnectPolicy = .standard
     ) async throws -> RexSessionConnection {
+        do {
+            return try await attach(
+                transport: transport, control: control, target: target, queue: queue, reopen: reopen, policy: policy
+            )
+        } catch let error as RexClientError {
+            // Rex welcomed this client: the failure names which Rex it is.
+            guard let rex = RexServerIdentity(control: control).label else { throw error }
+            throw RexClientError.at(error, rex: rex)
+        }
+    }
+
+    private static func attach(
+        transport: any RexTransport,
+        control: RexControl,
+        target: RexPaneTarget,
+        queue: SSHTerminalEventQueue,
+        reopen: Reopen?,
+        policy: ReconnectPolicy
+    ) async throws -> RexSessionConnection {
         try await withTaskCancellationHandler {
             let connection = RexSessionConnection(
                 transport: transport, control: control, target: target, queue: queue, reopen: reopen, policy: policy
@@ -532,6 +619,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
             control.onEvent { [weak connection] frame in
                 if let event = RexEvent(frame: frame) { connection?.receive(event) }
             }
+            connection.learnIdentity(over: control)
             // Attach, then take, each awaited: Rex does not process one connection's
             // requests in order, so a request sent right behind the attach (a take, a
             // `data.connect`) can be answered as if the stream were not attached.
@@ -541,8 +629,9 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
             struct Viewed: Decodable { let view: RexView? }
             let me = (try? JSONDecoder().decode(Attached.self, from: attached))?.client_id
             connection.core.withLock { $0.me = me }
+            let detached = await RexBlockList.detached(in: target.sessionID, over: control)
             if let view = (try? JSONDecoder().decode(Viewed.self, from: attached))?.view {
-                connection.core.withLock { _ = connection.apply(view: view, to: &$0) }
+                connection.core.withLock { _ = connection.apply(view: view, detached: detached, to: &$0) }
             }
             // Owned before the take is answered: another client's take Rex
             // announces meanwhile must find it (`ownerChanged`).
@@ -701,7 +790,8 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     }
 
     /// Opens a shell in a new split of `anchor` (the pane last asked for by
-    /// default) and returns its block id, once the session's view lists it. The
+    /// default; the last pane in a window when that one is detached, since Rex
+    /// splits only a placed block) and returns its block id, once the session's view lists it. The
     /// view that first lists it makes it the shown pane (`State.created`), so
     /// its lane opens as the shown pane's: taken and sized before
     /// `data.connect`. It starts in the anchor's folder when Rex has one (`pwd`,
@@ -712,7 +802,10 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     func newPane(direction: RexSplitDirection = .right, anchor: String? = nil) async throws -> String {
         let splitAnchor = core.withLock { state in
             state.splitBaseline = Set(state.layout?.panes.map(\.blockID) ?? [state.requested])
-            return anchor ?? state.requested
+            // A detached pane is in no window to split: the new pane goes beside
+            // the last one that is.
+            let base = anchor ?? state.requested
+            return state.layout?.isDetached(base) == true ? state.layout?.lastPlaced ?? base : base
         }
         defer {
             // Done, shown or not: the panes the split added open as any other.
@@ -1391,7 +1484,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// replaced, or one being replaced, is not lost again.
     private func lost(_ lostControl: RexControl, reason: String) {
         guard link.withLock({ $0.control === lostControl }) else { return }
-        guard reopen != nil else { return end(reason) }
+        guard reopen != nil else { return end(identified(reason)) }
         let start = core.withLock { state -> Bool in
             guard !state.ended, !state.reconnecting else { return false }
             state.reconnecting = true
@@ -1445,7 +1538,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
                 let spent = ContinuousClock.now - started
                 guard spent < policy.limit, !SSHApprovalCache.isAuthenticationFailure(error) else {
                     RexRouteLog.reconnected(lostRoute, result: .gaveUp, attempts: failures, since: started)
-                    return end(error.localizedDescription, final: false)
+                    return end(identified(error.localizedDescription), final: false)
                 }
             }
             let delay = policy.delay(after: failures)
@@ -1489,6 +1582,8 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         control.onEvent { [weak self] frame in
             if let event = RexEvent(frame: frame) { self?.receive(event) }
         }
+        // Rex may have been updated while the connection was down.
+        learnIdentity(over: control)
         control.onEnd { [weak self, weak control] error in
             guard let self, let control else { return }
             self.lost(control, reason: error.localizedDescription)
@@ -1510,12 +1605,13 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
                 view = decoded?.view
             }
         } catch RexClientError.refused(_, let message) {
-            end("Rex no longer has this session: \(message)")
+            end(identified("Rex no longer has this session: \(message)"))
             return false
         } catch {
             transport.close()
             throw error
         }
+        let detached = await RexBlockList.detached(in: sessionID, over: control)
         let (installed, gone, start) = core.withLock { state -> (Bool, (String, [String], Set<String>)?, Bool) in
             guard !state.ended else { return (false, nil, false) }
             state.reconnecting = false
@@ -1524,7 +1620,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
             state.attempts = [:]
             for waiter in state.waiting { waiter.resume(returning: true) }
             state.waiting = []
-            let gone = view.flatMap { apply(view: $0, to: &state) }
+            let gone = view.flatMap { apply(view: $0, detached: detached, to: &state) }
             publish(state)
             return (true, gone, startSwitching(&state))
         }
@@ -1535,6 +1631,23 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         if start { Task { await runLanes() } }
         if let gone { leave(gone.0, order: gone.1, surviving: gone.2, reason: "The pane closed in Rex.") }
         return true
+    }
+
+    /// Notes the revision `control`'s welcome chose, then asks its Rex for its
+    /// version, off the path that opens the pane.
+    private func learnIdentity(over control: RexControl) {
+        core.withLock { $0.identity = RexServerIdentity(control: control) }
+        Task { [weak self] in
+            guard let version = await RexServerIdentity.version(over: control), let self,
+                  // A newer connection's Rex is not this one's to name.
+                  link.withLock({ $0.control === control }) else { return }
+            core.withLock { $0.identity.version = version }
+        }
+    }
+
+    /// An error the terminal ends with, followed by which Rex said it.
+    private func identified(_ reason: String) -> String {
+        core.withLock { $0.identity }.annotate(reason)
     }
 
     /// Typing waits here while the connection comes back: true once it is
@@ -1594,6 +1707,12 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     private func closed(_ block: String, reason: String) {
         let order = core.withLock { $0.layout?.panes.map(\.blockID) ?? [block] }
         leave(block, order: order, surviving: Set(order), reason: reason)
+        // A detached block's close changes no view revision, so no view read drops it.
+        core.withLock { state in
+            guard state.layout?.isDetached(block) == true else { return }
+            state.layout?.removeDetached(block)
+            publish(state)
+        }
     }
 
     /// The pane on screen is `block`, and it is gone: show the neighbour it
@@ -1653,6 +1772,13 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         case .childExited(_, let block):
             // The program is gone; so is whatever it reported.
             changeRecords(of: block) { $0 = [] }
+        case .blockCreated:
+            core.withLock { $0.listStale = true }
+            readView()
+        case .dropped:
+            // An event too large to send was dropped: what it changed is read again.
+            core.withLock { $0.listStale = true }
+            readView()
         case .blockClosed(_, let block):
             closed(block, reason: "The pane closed in Rex.")
         case .ownerChanged(_, let block, let owner):
@@ -1678,20 +1804,24 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// applied: one read at a time, again if another event came meanwhile.
     private func readView() {
         let start = core.withLock { state -> Bool in
-            guard !state.ended, !state.reading, state.wanted > (state.revision ?? -1) else { return false }
+            guard !state.ended, !state.reading, state.viewStale else { return false }
             state.reading = true
             return true
         }
         guard start else { return }
         Task { [weak self] in
             while let self {
-                let answer = try? await control.call("session.view", ["session_id": sessionID])
-                let decoded = answer.flatMap { try? JSONDecoder().decode(RexView.self, from: $0) }
+                core.withLock { $0.listStale = false }
+                let control = control, sessionID = sessionID
+                async let answer = try? control.call("session.view", ["session_id": sessionID])
+                async let detached = RexBlockList.detached(in: sessionID, over: control)
+                let decoded = await answer.flatMap { try? JSONDecoder().decode(RexView.self, from: $0) }
+                let listed = await detached
                 let (again, gone, start) = core.withLock { state -> (Bool, (String, [String], Set<String>)?, Bool) in
                     var gone: (String, [String], Set<String>)?
-                    if let decoded { gone = apply(view: decoded, to: &state) }
+                    if let decoded { gone = apply(view: decoded, detached: listed, to: &state) }
                     // A read that failed waits for the next event.
-                    let again = decoded != nil && !state.ended && state.wanted > (state.revision ?? -1)
+                    let again = decoded != nil && !state.ended && state.viewStale
                     if !again { state.reading = false }
                     // A new pane this view lists is shown now: its lane opens.
                     return (again, gone, startSwitching(&state))
@@ -1708,14 +1838,22 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
     /// view without a revision counts as at least the newest one announced.
     /// Returns the pane on screen, with its neighbours, if the view no longer
     /// lists it.
+    /// `detached` is the session's detached terminals as read with the view;
+    /// nil keeps the ones the last layout had.
     @discardableResult
-    private func apply(view: RexView, to state: inout State) -> (String, [String], Set<String>)? {
+    private func apply(view: RexView, detached: [RexBlockList.Block]? = nil, to state: inout State) -> (String, [String], Set<String>)? {
         if let revision = view.revision, let applied = state.revision, revision < applied { return nil }
         state.revision = view.revision ?? max(state.revision ?? -1, state.wanted)
-        let layout = RexSessionLayout(view: view)
+        // A list read before a detached block closed does not bring it back.
+        let closed = state.closedBlocks
+        let listed = (detached ?? state.layout?.detached ?? []).filter { $0.blockID.map { !closed.contains($0) } ?? false }
+        let layout = RexSessionLayout(view: view, detached: listed)
         let before = state.layout?.panes.map(\.blockID)
-        // A pane the new view no longer lists is closed.
-        if let before { state.closedBlocks.formUnion(Set(before).subtracting(layout.panes.map(\.blockID))) }
+        // A placed pane the new view no longer lists is closed. A detached one
+        // the list dropped may have been placed between the two reads (Rex
+        // answers them in either order), so only `block_closed` closes it.
+        let placed = state.layout?.panes.filter { $0.windowID != RexBlockList.detachedID }.map(\.blockID)
+        if let placed { state.closedBlocks.formUnion(Set(placed).subtracting(layout.panes.map(\.blockID))) }
         state.layout = layout
         for pane in layout.panes {
             if let label = pane.label { state.labels[pane.blockID] = label }
@@ -1725,7 +1863,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
         for pane in layout.panes where state.titlesAsked.insert(pane.blockID).inserted {
             readDetails(of: pane.blockID)
         }
-        guard !layout.contains(state.requested), let before, before.contains(state.requested) else { return nil }
+        guard !layout.contains(state.requested), let before, placed?.contains(state.requested) == true else { return nil }
         return (state.requested, before, Set(layout.panes.map(\.blockID)))
     }
 

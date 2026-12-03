@@ -2019,7 +2019,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             let other = rex.snapshot?.sessions.first { $0.sessionID == target.sessionID }
             let question = SSHTerminalRexPanelClose.session(
                 name: other?.displayName ?? String(localized: "Session"),
-                panes: other.map { $0.windows.flatMap(\.panes) }
+                panes: other.map(\.allPanes)
             )
             if let question { guard await askRexPanel(question, action: action.title) else { return false } }
             try await rex.destroy(session: target.sessionID)

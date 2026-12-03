@@ -17,7 +17,9 @@ enum RexSplitDirection: Hashable, Sendable {
 /// A Rex session's terminal panes as the pane switcher and the minimap show them,
 /// derived from `session.view`: the strip's order (windows in view order,
 /// then each window's panes in layout order) and, per window, where each pane
-/// sits in the tiled layer.
+/// sits in the tiled layer. Terminals detached from every window
+/// (`session.list_blocks`) come last, as a group of their own
+/// (`RexBlockList.detachedID`), with no minimap.
 ///
 /// Only terminal blocks count: another kind of block (Rex's walkthrough) has
 /// no stream this client can show.
@@ -37,11 +39,14 @@ struct RexSessionLayout: Equatable, Sendable {
         let rect: CGRect
     }
 
-    let panes: [Pane]
+    private(set) var panes: [Pane]
     /// The tiled layer's places per window.
     private let cells: [String: [Cell]]
+    /// The detached terminals it was made with, kept for a view read that
+    /// comes without a block list.
+    private(set) var detached: [RexBlockList.Block]
 
-    init(view: RexView) {
+    init(view: RexView, detached: [RexBlockList.Block] = []) {
         var panes: [Pane] = []
         var cells: [String: [Cell]] = [:]
         for (windowIndex, window) in (view.windows ?? []).enumerated() {
@@ -70,11 +75,37 @@ struct RexSessionLayout: Equatable, Sendable {
                 return Cell(blockID: leaf.id, rect: CGRect(x: leaf.rect[0], y: leaf.rect[1], width: leaf.rect[2], height: leaf.rect[3]))
             }
         }
+        // A block a view lists is placed, whatever a list read a moment apart says.
+        let placed = Set(panes.map(\.blockID))
+        let kept = detached.filter { $0.blockID.map { !placed.contains($0) } ?? false }
+        panes += kept.compactMap { block in
+            block.blockID.map {
+                Pane(blockID: $0, windowID: RexBlockList.detachedID, windowName: RexBlockList.detachedName, label: block.label)
+            }
+        }
         self.panes = panes
         self.cells = cells
+        self.detached = kept
     }
 
     func contains(_ blockID: String) -> Bool { panes.contains { $0.blockID == blockID } }
+
+    /// The block is in no window: Rex cannot split beside it.
+    func isDetached(_ blockID: String) -> Bool {
+        panes.contains { $0.blockID == blockID && $0.windowID == RexBlockList.detachedID }
+    }
+
+    /// Drops a detached block Rex closed. Its close changes no view revision
+    /// (it is in no view), so no view read would drop it.
+    mutating func removeDetached(_ blockID: String) {
+        guard isDetached(blockID) else { return }
+        panes.removeAll { $0.blockID == blockID }
+        detached.removeAll { $0.blockID == blockID }
+    }
+
+    /// The last pane in a window, in strip order: where a new pane goes when
+    /// the pane it is split from is detached.
+    var lastPlaced: String? { panes.last { $0.windowID != RexBlockList.detachedID }?.blockID }
 
     /// Where the panes of `blockID`'s window sit, for the minimap. Empty when
     /// the window has no tiled layout this build could read.

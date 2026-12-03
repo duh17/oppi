@@ -58,6 +58,20 @@ struct RexSnapshot: Equatable, Sendable {
         let label: String?
         let activeWindowID: String?
         let windows: [Window]
+        /// Terminals that run in no window (`session.list_blocks`).
+        var detached: [Pane] = []
+
+        /// Every pane: the windows' in order, then the detached ones.
+        var allPanes: [Pane] { windows.flatMap(\.panes) + detached }
+
+        /// The windows a Rex list draws, the detached panes last as a group of
+        /// their own (`RexBlockList.detachedID`).
+        var listedWindows: [Window] {
+            guard !detached.isEmpty else { return windows }
+            return windows + [Window(
+                windowID: RexBlockList.detachedID, label: RexBlockList.detachedName, focusedBlockID: nil, panes: detached
+            )]
+        }
 
         /// The pane Rex sends typing to: the focused pane of the active window.
         func isFocused(_ pane: Pane, in window: Window) -> Bool {
@@ -81,12 +95,12 @@ struct RexSnapshot: Equatable, Sendable {
                     return pane
                 }
             }
-            return windows.lazy.flatMap(\.panes).first
+            return allPanes.first
         }
 
         /// Its panes waiting at an approval, question, or sign-in.
         var needsYou: Int {
-            windows.reduce(0) { $0 + $1.panes.filter { $0.status?.isBlocked == true }.count }
+            allPanes.filter { $0.status?.isBlocked == true }.count
         }
     }
 
@@ -105,7 +119,7 @@ struct RexSnapshot: Equatable, Sendable {
     let sessions: [Session]
 
     func pane(session sessionID: String, block blockID: String) -> Pane? {
-        sessions.first { $0.sessionID == sessionID }?.windows.lazy.flatMap(\.panes).first { $0.blockID == blockID }
+        sessions.first { $0.sessionID == sessionID }?.allPanes.first { $0.blockID == blockID }
     }
 
     /// Panes waiting at an approval, question, or sign-in.
@@ -118,7 +132,8 @@ struct RexSnapshot: Equatable, Sendable {
 /// frame Rex sent (`{"type":"event","seq":…,"payload":{"type":…,"payload":…}}`).
 /// Session events nest one level deeper (`session_event`), and a terminal's own
 /// events (`title_changed`, …) one more (`block_event`). Everything else Rex
-/// sends — clients joining, output sizes, bells, progress — is not parsed.
+/// sends — clients joining, output sizes, bells, progress, and any event or
+/// block creator newer than this build — is not parsed.
 enum RexEvent: Sendable, Equatable {
     case sessionCreated(session: String)
     case sessionDestroyed(session: String)
@@ -131,19 +146,27 @@ enum RexEvent: Sendable, Equatable {
     case status(session: String, block: String, SSHTerminalPaneRecord)
     case statusRemoved(session: String, block: String, ids: [String])
     case childExited(session: String, block: String)
+    /// The program in front of a terminal's own shell changed
+    /// (`RexPaneProcess.foregroundProgram`); nil for an idle shell.
+    case process(session: String, block: String, command: String?)
     /// A block's owner, the client whose size its terminal uses, changed:
     /// `owner` is the new one, nil when the block has none.
     case ownerChanged(session: String, block: String, owner: String?)
+    /// Rex dropped an event too large to send (`event_dropped`): whatever it
+    /// changed in `session`, or anywhere when nil, is to be read again.
+    case dropped(session: String?)
 
     static let terminalCreator = "com.superlogical.terminal"
 
-    /// The session the event is about.
-    var session: String {
+    /// The session the event is about; nil for a drop about the whole server.
+    var session: String? {
         switch self {
         case .sessionCreated(let session), .sessionDestroyed(let session), .viewChanged(let session, _),
              .blockCreated(let session, _), .blockClosed(let session, _), .title(let session, _, _),
              .pwd(let session, _, _), .status(let session, _, _), .statusRemoved(let session, _, _),
-             .childExited(let session, _), .ownerChanged(let session, _, _):
+             .childExited(let session, _), .process(let session, _, _), .ownerChanged(let session, _, _):
+            session
+        case .dropped(let session):
             session
         }
     }
@@ -158,6 +181,8 @@ enum RexEvent: Sendable, Equatable {
         case "session_destroyed":
             guard let id = body["session_id"] as? String else { return nil }
             self = .sessionDestroyed(session: id)
+        case "event_dropped":
+            self = .dropped(session: body["session_id"] as? String)
         case "session_event":
             guard let session = body["session_id"] as? String, let inner = body["event"] as? [String: Any],
                   let name = inner["type"] as? String, let payload = inner["payload"] as? [String: Any],
@@ -203,6 +228,10 @@ enum RexEvent: Sendable, Equatable {
                 self = .statusRemoved(session: session, block: block, ids: ids)
             case "child_exited":
                 self = .childExited(session: session, block: block)
+            case "process_changed":
+                guard let data = try? JSONSerialization.data(withJSONObject: body),
+                      let process = try? JSONDecoder().decode(RexPaneProcess.self, from: data) else { return nil }
+                self = .process(session: session, block: block, command: process.foregroundProgram())
             default:
                 return nil
             }
@@ -233,12 +262,12 @@ struct RexMirror {
     /// The three block calls' answers for one terminal block, kept apart from
     /// the view so a new view does not drop them.
     struct Details: Equatable {
-        enum Field { case title, pwd, records }
+        enum Field { case title, pwd, records, command }
         var title: String?
         var pwd: String?
         var records: [SSHTerminalPaneRecord] = []
-        /// What Rex said runs in front of the pane's shell (`process`). No event
-        /// carries one, so a read is never older than it.
+        /// What Rex said runs in front of the pane's shell (`process`, then
+        /// `process_changed`).
         var command: String?
         /// The three block calls have answered once, whatever they said.
         var loaded = false
@@ -252,6 +281,8 @@ struct RexMirror {
         var revision: Int?
         var activeWindowID: String?
         var windows: [Window] = []
+        /// The detached terminals, read with each view (`session.list_blocks`).
+        var detached: [Block] = []
         var viewed = false
         var details: [String: Details] = [:]
         /// The highest revision a `session_view_changed` announced.
@@ -292,7 +323,8 @@ struct RexMirror {
         case .viewChanged(let id, let revision):
             if let wanted = sessions[id]?.wanted { sessions[id]?.wanted = max(wanted, revision) }
         case .blockCreated(let id, _):
-            // The event does not say what the block is; the view does.
+            // The event does not say what the block is, or where; the view and
+            // the block list do.
             sessions[id]?.needsView = true
         case .blockClosed(let id, let block):
             guard var session = sessions[id] else { return }
@@ -301,7 +333,16 @@ struct RexMirror {
                 Window(id: window.id, label: window.label, focusedBlockID: window.focusedBlockID,
                        blocks: window.blocks.filter { $0.id != block })
             }
+            session.detached.removeAll { $0.id == block }
             sessions[id] = session
+        case .process(let id, let block, let command):
+            update(id, block, .command) { $0.command = command }
+        case .dropped(let id):
+            // What the dropped event changed is read again; a drop about the
+            // whole server is the monitor's to read again (`RexMonitor`).
+            guard let id else { return }
+            sessions[id]?.needsView = true
+            sessions[id]?.reloadDetails = true
         case .title(let id, let block, let title):
             update(id, block, .title) { $0.title = title }
         case .pwd(let id, let block, let pwd):
@@ -355,8 +396,9 @@ struct RexMirror {
     mutating func retryView(_ id: String) { sessions[id]?.needsView = true }
 
     /// Applies a view reply, unless a newer one already is: replies can
-    /// overtake each other, and a revision only goes up.
-    mutating func apply(view: RexView, to id: String) {
+    /// overtake each other, and a revision only goes up. `detached`, read with
+    /// it, replaces the detached terminals; nil (Rex did not answer) keeps them.
+    mutating func apply(view: RexView, detached: [RexBlockList.Block]? = nil, to id: String) {
         guard var session = sessions[id] else { return }
         if let revision = view.revision, let applied = session.revision, revision < applied { return }
         // A view without a revision counts as at least the newest one announced,
@@ -372,7 +414,15 @@ struct RexMirror {
                 }
             )
         }
-        let present = Set(session.windows.flatMap { $0.blocks.map(\.id) })
+        let placed = Set(session.windows.flatMap { $0.blocks.map(\.id) })
+        if let detached {
+            session.detached = detached.compactMap { block in
+                block.blockID.map { Block(id: $0, label: block.label, isTerminal: true) }
+            }
+        }
+        // A block a view lists is placed, whatever a list read a moment apart says.
+        session.detached.removeAll { placed.contains($0.id) }
+        let present = placed.union(session.detached.map(\.id))
         session.details = session.details.filter { present.contains($0.key) }
         session.viewed = true
         sessions[id] = session
@@ -382,7 +432,7 @@ struct RexMirror {
     /// of them after a resync.
     func blocksNeedingDetails(_ id: String) -> [String] {
         guard let session = sessions[id], session.viewed else { return [] }
-        return session.windows.flatMap(\.blocks).filter { block in
+        return (session.windows.flatMap(\.blocks) + session.detached).filter { block in
             block.isTerminal && (session.reloadDetails || session.details[block.id]?.loaded != true)
         }.map(\.id)
     }
@@ -399,28 +449,33 @@ struct RexMirror {
         if !details.touched.contains(.title) { details.title = reply.title }
         if !details.touched.contains(.pwd) { details.pwd = reply.pwd }
         if !details.touched.contains(.records) { details.records = reply.records }
-        details.command = reply.command
+        if !details.touched.contains(.command) { details.command = reply.command }
         details.loaded = true
         sessions[id]?.details[block] = details
     }
 
+    /// What the lists show. Only terminal blocks are panes: a block of another
+    /// creator (Rex's walkthrough, one newer than this build) has no screen
+    /// this client can open, so it is left out rather than offered.
     func snapshot() -> RexSnapshot {
         RexSnapshot(sessions: order.compactMap { id in
             guard let session = sessions[id], session.viewed else { return nil }
+            func pane(_ block: Block) -> RexSnapshot.Pane {
+                let details = session.details[block.id]
+                return RexSnapshot.Pane(
+                    blockID: block.id, label: block.label, title: details?.title,
+                    pwd: details?.pwd, records: details?.records ?? [], command: details?.command
+                )
+            }
             return RexSnapshot.Session(
                 sessionID: id, label: session.label, activeWindowID: session.activeWindowID,
                 windows: session.windows.map { window in
                     RexSnapshot.Window(
                         windowID: window.id, label: window.label, focusedBlockID: window.focusedBlockID,
-                        panes: window.blocks.map { block in
-                            let details = session.details[block.id]
-                            return RexSnapshot.Pane(
-                                blockID: block.id, label: block.label, title: details?.title,
-                                pwd: details?.pwd, records: details?.records ?? [], command: details?.command
-                            )
-                        }
+                        panes: window.blocks.filter(\.isTerminal).map(pane)
                     )
-                }
+                },
+                detached: session.detached.map(pane)
             )
         })
     }
@@ -470,6 +525,46 @@ struct RexView: Decodable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case revision, label, activeWindowID = "active_window_id", windows
+    }
+}
+
+/// `session.list_blocks`' answer, read for the blocks no view lists: terminals
+/// that keep running in no window (`rex block detach`, `session.new_block`).
+struct RexBlockList: Decodable, Sendable {
+    struct Block: Decodable, Equatable, Sendable {
+        let blockID: String?
+        let label: String?
+        let creatorName: String?
+        /// `placed` or `detached`.
+        let placement: String?
+        enum CodingKeys: String, CodingKey {
+            case blockID = "block_id", label, creatorName = "creator_name", placement
+        }
+    }
+
+    let blocks: [Block]?
+
+    /// What Rex lists detached blocks under, where a window's ID would be: no
+    /// Rex ID looks like it (they start with `window:`).
+    static let detachedID = "detached"
+    /// What every Rex list calls the detached blocks' group.
+    static var detachedName: String { String(localized: "Detached") }
+
+    /// The detached terminal blocks, in Rex's order. A placement this build does
+    /// not know counts as detached, as Rex says to read it. Another creator's
+    /// block (a file copy's, a port forward's) has no screen and is left out.
+    var detachedTerminals: [Block] {
+        (blocks ?? []).filter { block in
+            block.blockID != nil && block.placement != "placed" && block.creatorName == RexEvent.terminalCreator
+        }
+    }
+
+    /// The session's detached terminals, or nil when Rex did not answer: an
+    /// older Rex without the method, or a read that failed. A caller keeps what
+    /// it had then, so a failed read never closes a pane.
+    static func detached(in session: String, over control: RexControl) async -> [Block]? {
+        guard let answer = try? await control.call("session.list_blocks", ["session_id": session]) else { return nil }
+        return (try? JSONDecoder().decode(Self.self, from: answer))?.detachedTerminals
     }
 }
 
@@ -540,8 +635,9 @@ struct RexBlockDetails: Sendable {
     var command: String?
 }
 
-/// `com.superlogical.terminal.process`, of which a pane row reads one thing:
-/// what runs in front of the shell the terminal started.
+/// `com.superlogical.terminal.process`, and the `process_changed` event that
+/// follows it, of which a pane row reads one thing: what runs in front of the
+/// shell the terminal started.
 struct RexPaneProcess: Decodable, Sendable {
     struct Running: Decodable, Sendable {
         let pid: Int?
@@ -553,14 +649,27 @@ struct RexPaneProcess: Decodable, Sendable {
     }
 
     let foreground: Running?
-    /// The process the terminal started, usually a login shell.
+    /// The process the terminal started: its shell, or on macOS the `login`
+    /// that runs it. The event leaves it out.
     let child: Running?
+    /// The processes between `foreground` and the terminal's program, nearest
+    /// first. Rex leaves it out when `foreground` is that program, and in the
+    /// method's answer also past 16 of them or when one exited.
+    let ancestors: [Running]?
 
     /// The program in front of the pane's own shell, labelled as Rex says to
     /// (its script, then `argv0`, then the executable's name). Nil while
-    /// nothing is in front of the shell: the pane is an idle shell.
+    /// nothing is in front of the shell: the pane is an idle shell. That shell
+    /// is the terminal's program, or on macOS the one `login` runs, so a
+    /// foreground whose only ancestor is `login` is the idle shell too.
     func foregroundProgram() -> String? {
         guard let foreground, foreground.pid != child?.pid else { return nil }
+        if let ancestors {
+            if ancestors.isEmpty || (ancestors.count == 1 && ancestors[0].name == "login") { return nil }
+        } else if child == nil {
+            // The event: no ancestors means the foreground is the program itself.
+            return nil
+        }
         let label = foreground.script.map { ($0 as NSString).lastPathComponent }
             ?? foreground.argv0 ?? foreground.name
         let text = SSHTerminalDisplayText.sanitized(label ?? "", limit: SSHTerminalDisplayText.titleLimit)
@@ -1064,7 +1173,11 @@ final class RexMonitor {
             if readsHostID, let id = await Self.hostID(over: control), id != hostID { hostID = id }
             for await _ in inbox.wake {
                 let events = inbox.drain()
-                for event in events { mirror.apply(event) }
+                for event in events {
+                    // Rex dropped an event about the whole server: read it all again.
+                    if case .dropped(nil) = event { resyncRequested = true }
+                    mirror.apply(event)
+                }
                 startFetchers(control)
                 if !events.isEmpty { schedulePublish() }
                 if let ended = inbox.ended { throw ended }
@@ -1138,13 +1251,16 @@ final class RexMonitor {
             if mirror.needsView(id) {
                 mirror.beginView(id)
                 do {
+                    // The detached terminals, which no view lists, are read beside it.
+                    async let detached = RexBlockList.detached(in: id, over: control)
                     let answer = try await control.call("session.view", ["session_id": id])
+                    let listed = await detached
                     guard generation == mine else { return }
                     guard let view = try? JSONDecoder().decode(RexView.self, from: answer) else {
                         mirror.retryView(id)
                         return
                     }
-                    mirror.apply(view: view, to: id)
+                    mirror.apply(view: view, detached: listed, to: id)
                     schedulePublish()
                 } catch RexClientError.refused(let code, _) where code == "session_not_found" {
                     guard generation == mine else { return }
@@ -1176,11 +1292,10 @@ final class RexMonitor {
     /// leaves its field out.
     nonisolated private static func details(of block: String, in session: String, _ control: RexControl) async -> RexBlockDetails {
         func call(_ method: String) async -> Data? {
-            try? await control.call("com.superlogical.terminal." + method, [
-                "session_id": session, "block_id": block, "args": [String: Any](),
-            ])
+            try? await control.call(method, ["session_id": session, "block_id": block, "args": [String: Any]()])
         }
-        async let title = call("title"), pwd = call("pwd"), status = call("program_status"), process = call("process")
+        async let title = call("com.superlogical.terminal.title"), pwd = call("com.superlogical.terminal.pwd")
+        async let status = call("com.superlogical.terminal.program_status"), process = call("com.superlogical.terminal.process")
         struct Title: Decodable { let title: String? }
         struct Pwd: Decodable { let pwd: String? }
         struct Status: Decodable {

@@ -1,0 +1,361 @@
+{
+ "_about": "Recorded from Rex 0.1.0-preview.25 (API revision 24) over its control socket at revision 24, then sanitized: user, home folder, and host names replaced. event_dropped and client_prompt_requested come from the examples in Rex's own API notes (rex binary), since a live one cannot be raised safely. Re-record with clients/apple/scripts/rex-api-watch.ts (see dev/rex.md).",
+ "responses": {
+  "server.version": {
+   "rex_version": "0.1.0-preview.25",
+   "platform": "darwin_arm64",
+   "commit": "b070aae645f5cbfac65d65d031a8b712b2ebca36",
+   "built_at": "2026-11-25T21:59:11Z",
+   "dirty": false,
+   "api_revision": 24
+  },
+  "session.attach": {
+   "client_id": "client:01a23995-59c2-75b8-845f-86f3991b5484",
+   "view": {
+    "revision": 2,
+    "session_id": "session:01a2398d-f2db-70f6-aadd-112589df6f6f",
+    "label": "oppi-api-probe-detach",
+    "active_window_id": "window:01a2398d-f2f6-7e9e-b752-19fc6bc40e3a",
+    "windows": [
+     {
+      "window_id": "window:01a2398d-f2f6-7e9e-b752-19fc6bc40e3a",
+      "label": "Window 6bc40e3a",
+      "focused_block_id": "block:01a2398d-f2db-7196-b14b-80fbb9a0f5d2",
+      "layers": [
+       {
+        "layer_id": "layer:01a2398d-f2f6-7ea2-b549-07565867ee36",
+        "kind": "tiled",
+        "bounds": [
+         0,
+         0,
+         1,
+         1
+        ],
+        "layout": {
+         "rect": [
+          0,
+          0,
+          1,
+          1
+         ],
+         "block_id": "block:01a2398d-f2db-7196-b14b-80fbb9a0f5d2"
+        },
+        "blocks": [
+         {
+          "block_id": "block:01a2398d-f2db-7196-b14b-80fbb9a0f5d2",
+          "label": "shell",
+          "creator_name": "com.superlogical.terminal",
+          "flavor": "com.superlogical.terminal.shell",
+          "host_id": "0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10"
+         }
+        ]
+       }
+      ]
+     }
+    ]
+   }
+  },
+  "session.list_blocks": {
+   "blocks": [
+    {
+     "block_id": "block:01a2398d-f2db-7196-b14b-80fbb9a0f5d2",
+     "label": "shell",
+     "creator_name": "com.superlogical.terminal",
+     "flavor": "com.superlogical.terminal.shell",
+     "host_id": "0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10",
+     "placement": "placed",
+     "window_id": "window:01a2398d-f2f6-7e9e-b752-19fc6bc40e3a"
+    },
+    {
+     "block_id": "block:01a2398d-f2e9-7850-a314-7718a9302f04",
+     "label": "shell",
+     "creator_name": "com.superlogical.terminal",
+     "flavor": "com.superlogical.terminal.shell",
+     "host_id": "0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10",
+     "placement": "detached"
+    },
+    {
+     "block_id": "block:01a2398d-f2fa-797d-ac53-9b991237c0d8",
+     "label": "shell",
+     "creator_name": "com.superlogical.terminal",
+     "flavor": "com.superlogical.terminal.shell",
+     "host_id": "0e9d6c1f-4a3b-4a52-9c85-2f6d3f6f2f10",
+     "placement": "detached"
+    }
+   ]
+  },
+  "com.superlogical.terminal.process idle": {
+   "last_exit": null,
+   "child": {
+    "pid": 43237,
+    "user_id": 0,
+    "user": "root",
+    "name": "login",
+    "path": "/usr/bin/login"
+   },
+   "foreground": {
+    "pid": 43243,
+    "user_id": 501,
+    "user": "alex",
+    "name": "fish",
+    "path": "/opt/homebrew/Cellar/fish/4.9.3/bin/fish",
+    "invoked_path": "/opt/homebrew/bin/fish",
+    "argv0": "-fish",
+    "cwd": "/Users/alex/work/app"
+   },
+   "ancestors": [
+    {
+     "pid": 43237,
+     "user_id": 0,
+     "user": "root",
+     "name": "login",
+     "path": "/usr/bin/login"
+    }
+   ],
+   "home": "/Users/alex"
+  },
+  "com.superlogical.terminal.process running": {
+   "last_exit": null,
+   "child": {
+    "pid": 43237,
+    "user_id": 0,
+    "user": "root",
+    "name": "login",
+    "path": "/usr/bin/login"
+   },
+   "foreground": {
+    "pid": 51494,
+    "user_id": 501,
+    "user": "alex",
+    "name": "sleep",
+    "path": "/bin/sleep",
+    "invoked_path": "/bin/sleep",
+    "argv0": "sleep",
+    "cwd": "/Users/alex/work/app"
+   },
+   "ancestors": [
+    {
+     "pid": 43243,
+     "user_id": 501,
+     "user": "alex",
+     "name": "fish",
+     "path": "/opt/homebrew/Cellar/fish/4.9.3/bin/fish",
+     "invoked_path": "/opt/homebrew/bin/fish",
+     "argv0": "-fish",
+     "cwd": "/Users/alex/work/app"
+    },
+    {
+     "pid": 43237,
+     "user_id": 0,
+     "user": "root",
+     "name": "login",
+     "path": "/usr/bin/login"
+    }
+   ],
+   "home": "/Users/alex"
+  },
+  "com.superlogical.terminal.program_status": {
+   "records": [
+    {
+     "state": "working",
+     "app": "probe",
+     "effective_app": "probe",
+     "updated_at": "2026-12-02T17:46:58.892076-08:00",
+     "owner": {
+      "pid": 43243,
+      "name": "fish"
+     }
+    }
+   ]
+  }
+ },
+ "events": {
+  "program_status_changed": {
+   "type": "event",
+   "seq": 3,
+   "payload": {
+    "type": "session_event",
+    "payload": {
+     "session_id": "session:01a2398d-f2db-70f6-aadd-112589df6f6f",
+     "event": {
+      "type": "block_event",
+      "payload": {
+       "block_id": "block:01a2398d-f2db-7196-b14b-80fbb9a0f5d2",
+       "creator_name": "com.superlogical.terminal",
+       "name": "program_status_changed",
+       "payload": {
+        "id": "",
+        "record": {
+         "state": "working",
+         "app": "probe",
+         "effective_app": "probe",
+         "updated_at": "2026-12-02T17:46:58.892076-08:00",
+         "owner": {
+          "pid": 43243,
+          "name": "fish"
+         }
+        },
+        "reason": "report"
+       }
+      }
+     }
+    }
+   }
+  },
+  "program_status_removed": {
+   "type": "event",
+   "seq": 7,
+   "payload": {
+    "type": "session_event",
+    "payload": {
+     "session_id": "session:01a2398d-f2db-70f6-aadd-112589df6f6f",
+     "event": {
+      "type": "block_event",
+      "payload": {
+       "block_id": "block:01a2398d-f2db-7196-b14b-80fbb9a0f5d2",
+       "creator_name": "com.superlogical.terminal",
+       "name": "program_status_removed",
+       "payload": {
+        "ids": [
+         ""
+        ],
+        "reason": "prompt"
+       }
+      }
+     }
+    }
+   }
+  },
+  "process_changed running": {
+   "type": "event",
+   "seq": 4,
+   "payload": {
+    "type": "session_event",
+    "payload": {
+     "session_id": "session:01a2398d-f2db-70f6-aadd-112589df6f6f",
+     "event": {
+      "type": "block_event",
+      "payload": {
+       "block_id": "block:01a2398d-f2db-7196-b14b-80fbb9a0f5d2",
+       "creator_name": "com.superlogical.terminal",
+       "name": "process_changed",
+       "payload": {
+        "generation": 4,
+        "foreground": {
+         "pid": 51494,
+         "user_id": 501,
+         "user": "alex",
+         "name": "sleep",
+         "path": "/bin/sleep",
+         "invoked_path": "/bin/sleep",
+         "argv0": "sleep",
+         "cwd": "/Users/alex/work/app"
+        },
+        "ancestors": [
+         {
+          "pid": 43243,
+          "user_id": 501,
+          "user": "alex",
+          "name": "fish",
+          "path": "/opt/homebrew/Cellar/fish/4.9.3/bin/fish",
+          "invoked_path": "/opt/homebrew/bin/fish",
+          "argv0": "-fish",
+          "cwd": "/Users/alex/work/app"
+         },
+         {
+          "pid": 43237,
+          "user_id": 0,
+          "user": "root",
+          "name": "login",
+          "path": "/usr/bin/login"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "process_changed idle": {
+   "type": "event",
+   "seq": 8,
+   "payload": {
+    "type": "session_event",
+    "payload": {
+     "session_id": "session:01a2398d-f2db-70f6-aadd-112589df6f6f",
+     "event": {
+      "type": "block_event",
+      "payload": {
+       "block_id": "block:01a2398d-f2db-7196-b14b-80fbb9a0f5d2",
+       "creator_name": "com.superlogical.terminal",
+       "name": "process_changed",
+       "payload": {
+        "generation": 5,
+        "foreground": {
+         "pid": 43243,
+         "user_id": 501,
+         "user": "alex",
+         "name": "fish",
+         "path": "/opt/homebrew/Cellar/fish/4.9.3/bin/fish",
+         "invoked_path": "/opt/homebrew/bin/fish",
+         "argv0": "-fish",
+         "cwd": "/Users/alex/work/app"
+        },
+        "ancestors": [
+         {
+          "pid": 43237,
+          "user_id": 0,
+          "user": "root",
+          "name": "login",
+          "path": "/usr/bin/login"
+         }
+        ]
+       }
+      }
+     }
+    }
+   }
+  },
+  "event_dropped": {
+   "type": "event",
+   "seq": 12,
+   "payload": {
+    "type": "event_dropped",
+    "payload": {
+     "event_type": "block_event",
+     "session_id": "session:01a1dd86-d847-7937-a561-52e623b1b15b",
+     "block_id": "block:01a1dd86-d847-7937-a561-52e623b1b15c",
+     "creator_name": "com.example.block",
+     "block_event_name": "result",
+     "size": 1572864
+    }
+   }
+  },
+  "client_prompt_requested": {
+   "type": "event",
+   "seq": 13,
+   "payload": {
+    "type": "client_prompt_requested",
+    "payload": {
+     "call_id": "7",
+     "action": "git_stage",
+     "timeout_ms": 300000,
+     "prompt": {
+      "kind": "pick",
+      "title": "Stage files",
+      "confirm": "Stage",
+      "multiple": true,
+      "items": [
+       {
+        "id": "notes.txt",
+        "title": "notes.txt",
+        "icon": "document",
+        "detail": "??"
+       }
+      ]
+     }
+    }
+   }
+  }
+ }
+}

@@ -7,11 +7,14 @@ import Synchronization
 ///
 /// Thread-safe: `receive` runs on the socket's thread, requests on any task.
 final class RexControl: Sendable {
-    /// The newest API revision this client reads, from the server's own API
-    /// history. Rex answers with the newest revision both sides know
-    /// (`negotiatedRevision`), down to `minimumRevision`; every change from 7
-    /// to 13 adds a method or a field, so nothing this client reads changes.
-    static let apiRevision = 13
+    /// The newest API revision this client is written for. Rex answers with
+    /// the newest revision both sides speak (`negotiatedRevision`), down to
+    /// `minimumRevision`, and translates every message to that revision's
+    /// shapes. Every change from 7 to 24 adds a method, a field, or an event,
+    /// so nothing this client reads changes shape across them; what it uses
+    /// from later revisions fails soft on an older Rex (`method_not_found`,
+    /// an event that never comes). `dev/rex.md` says how to check a new Rex.
+    static let apiRevision = 24
     /// The oldest revision this client still works with.
     static let minimumRevision = 7
     /// The revision that added terminal uploads (`upload_begin`).
@@ -34,6 +37,7 @@ final class RexControl: Sendable {
         var reconnectToken: String?
         var resumed = false
         var negotiatedRevision: Int?
+        var serverRevision: Int?
     }
 
     private static let welcomeID = "welcome"
@@ -93,6 +97,18 @@ final class RexControl: Sendable {
     /// The API revision Rex chose for this connection in its welcome; nil
     /// before the welcome, or from a Rex that does not say.
     var negotiatedRevision: Int? { state.withLock { $0.negotiatedRevision } }
+    /// The newest API revision the Rex server speaks, from its welcome
+    /// (`api_server_revision`); nil from a Rex that does not say.
+    var serverRevision: Int? { state.withLock { $0.serverRevision } }
+
+    /// Requests Rex sends to one client to do something for another: show a
+    /// script's question (`rex.ui`, revision 17 and later), perform one of its
+    /// actions, or make a call on another server. Oppi does none of them, and
+    /// says so at once, as Rex asks: unanswered, the asker would wait out its
+    /// timeout, up to an hour for a question.
+    static let declinedRequests: Set<String> = [
+        "client_prompt_requested", "client_perform_requested", "client_call_requested",
+    ]
 
     /// Calls a method and returns its result's JSON.
     func call(_ method: String, _ payload: [String: Any]) async throws -> Data {
@@ -132,6 +148,7 @@ final class RexControl: Sendable {
                     state.reconnectToken = client?["reconnect_token"] as? String
                     state.resumed = client?["resumed"] as? Bool ?? false
                     state.negotiatedRevision = object["api_revision"] as? Int
+                    state.serverRevision = object["api_server_revision"] as? Int
                 }
                 resolve(Self.welcomeID, .success(Data()))
             case "response":
@@ -146,14 +163,37 @@ final class RexControl: Sendable {
                     resolve(id, .success(payload ?? Data("{}".utf8)))
                 }
             case "event":
+                if let event = object["payload"] as? [String: Any], let type = event["type"] as? String,
+                   Self.declinedRequests.contains(type) {
+                    decline(event["payload"] as? [String: Any])
+                    return
+                }
                 state.withLock { $0.onEvent }?(object)
             default:
                 break
             }
-        case .close:
-            end(RexClientError.connectionClosed)
+        case .close(let code, let reason):
+            // Rex closes a hello it shares no revision with by 1008, naming the
+            // side to update.
+            if code == 1008, reason.hasPrefix("no common API revision") {
+                end(RexClientError.incompatible(reason))
+            } else {
+                end(RexClientError.connectionClosed)
+            }
         case .binary:
             break
+        }
+    }
+
+    /// Answers a request in `declinedRequests` with `not_supported`, which takes
+    /// this client out of a question other apps may still show.
+    private func decline(_ request: [String: Any]?) {
+        guard let callID = request?["call_id"] as? String else { return }
+        Task { [weak self] in
+            _ = try? await self?.call("client.reply", [
+                "call_id": callID,
+                "error": ["code": "not_supported", "message": "Oppi does not show Rex prompts or perform Rex actions."],
+            ])
         }
     }
 

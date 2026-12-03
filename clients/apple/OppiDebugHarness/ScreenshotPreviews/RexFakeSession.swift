@@ -265,6 +265,9 @@ final class RexFakeSession: Sendable {
         /// How the program ended, for a pane that stays after it (`--keep-open`):
         /// what `process` answers, as Rex keeps it. None while it runs.
         var ended: Exit?
+        /// In no window: the view leaves it out, and `session.list_blocks` lists
+        /// it as detached.
+        var detached = false
 
         struct Exit: Sendable {
             let code: Int
@@ -333,8 +336,8 @@ final class RexFakeSession: Sendable {
         state.withLock { $0.view = view }
     }
 
-    /// The panes in the window, left to right: the ones the session started
-    /// with and the ones `session.new_split` added.
+    /// The panes, left to right: the ones the session started with and the
+    /// ones `session.new_split` added, detached ones too.
     var panes: [Pane] { state.withLock { $0.panes } }
 
     /// The session's view as Rex answers `session.view`: one window, a tiled
@@ -342,6 +345,7 @@ final class RexFakeSession: Sendable {
     /// the first pane before, the rest after).
     func viewJSON(revision: Int? = nil) -> String {
         let revision = revision ?? state.withLock { $0.revision }
+        let panes = panes.filter { !$0.detached }
         func block(_ pane: Pane) -> String {
             #"{"block_id":"\#(pane.block)","label":"\#(pane.label)","creator_name":"com.superlogical.terminal","flavor":"com.superlogical.terminal.shell"}"#
         }
@@ -364,6 +368,15 @@ final class RexFakeSession: Sendable {
         state.withLock {
             $0.view = json
             $0.revision = revision
+        }
+    }
+
+    /// Puts a detached pane in the window. The view `session.view` answers
+    /// stays as it was until `setView`, as a view read just before the move.
+    func place(_ block: String) {
+        state.withLock { state in
+            guard let index = state.panes.firstIndex(where: { $0.block == block }) else { return }
+            state.panes[index].detached = false
         }
     }
 
@@ -690,7 +703,8 @@ final class RexFakeSession: Sendable {
         }
         let cwd = (shell["options"] as? [String: Any])?["cwd"] as? String
         let made: (block: String, revision: Int)? = state.withLock { state in
-            guard let index = state.panes.firstIndex(where: { $0.block == anchor }) else { return nil }
+            // Rex splits a placed block only.
+            guard let index = state.panes.firstIndex(where: { $0.block == anchor && !$0.detached }) else { return nil }
             state.created += 1
             let block = "block:created-\(state.created)"
             state.panes.insert(
@@ -708,15 +722,20 @@ final class RexFakeSession: Sendable {
     }
 
     /// `block.close`: the pane leaves its window, the window goes when it is
-    /// empty, and the view event follows the answer, as Rex's does.
+    /// empty, and the view event follows the answer, as Rex's does. A detached
+    /// pane is in no view: only `block_closed` follows, and the revision stays.
     private func closeBlock(_ block: String) -> RexFakeHost.Answer {
-        let revision = state.withLock { state -> Int? in
-            guard state.panes.contains(where: { $0.block == block }) else { return nil }
+        let closed = state.withLock { state -> (revision: Int, detached: Bool)? in
+            guard let pane = state.panes.first(where: { $0.block == block }) else { return nil }
             state.panes.removeAll { $0.block == block }
-            state.revision += 1
-            return state.revision
+            if !pane.detached { state.revision += 1 }
+            return (state.revision, pane.detached)
         }
-        guard let revision else { return .refuse(code: "not_found", message: "no such block") }
+        guard let (revision, detached) = closed else { return .refuse(code: "not_found", message: "no such block") }
+        if detached {
+            Task { [weak self] in self?.blockClosed(block) }
+            return .result(#"{"block_id":"\#(block)","revision":\#(revision)}"#)
+        }
         // The view reads the panes, so it is built outside the lock that set them.
         let view = viewJSON(revision: revision)
         state.withLock { $0.view = view }
@@ -740,10 +759,17 @@ final class RexFakeSession: Sendable {
         case "server.status":
             guard let answer = state.withLock({ $0.serverStatus }) else { return .refuse(code: "bad_request", message: "no status") }
             return .result(answer)
+        case "server.version":
+            return .result(#"{"rex_version":"0.1.0-preview.21","api_revision":7}"#)
         case "session.attach":
             return .result(#"{"client_id":"\#(Self.terminalClient)","view":\#(state.withLock { $0.view })}"#)
         case "session.view":
             return .result(state.withLock { $0.view })
+        case "session.list_blocks":
+            let blocks = panes.map {
+                #"{"block_id":"\#($0.block)","label":"\#($0.label)","creator_name":"com.superlogical.terminal","placement":"\#($0.detached ? "detached" : "placed")"}"#
+            }
+            return .result(#"{"blocks":[\#(blocks.joined(separator: ","))]}"#)
         case "session.own_block":
             take(request)
             return .result(#"{"blocks":[]}"#)

@@ -177,6 +177,7 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 
 ### Rex
 
+- Boundary, API revisions, and the upstream watch: [Rex client](rex.md).
 - Code: `Features/Rex/{Client,UI}`; Herdr: `Features/SSHTerminal/Herdr`; entry: `RexListViewController` (`RexListDedupe`, links open `SSHTerminalRexSessionsViewController`).
 - `RexMonitor` subscribes via `session.attach_all`, running one `session.view` per session (dropping stale revisions; no replay, so catch-up is full resync). `RexRoutePlan` (`RexDirect.swift`) prefers direct `RexTLSStream` over Tailscale before falling back to `RexBridge` over SSH, shared per `RexDirectHost`.
 - `RexSessionConnection` holds one control + per-pane data connections (`maximumLivePanes`), sequencing `session.attach` and `session.own_block`. Ownership reclaims only while visible and active, capped at `maximumReclaims` between user actions. `SSHTerminalChannel` keeps one engine per pane; `presentShownPane` alone sets `presented`.

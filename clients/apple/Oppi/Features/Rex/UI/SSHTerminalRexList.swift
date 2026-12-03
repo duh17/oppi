@@ -22,7 +22,7 @@ struct SSHTerminalRexListSession: Hashable, Sendable {
 
     init(_ session: RexSnapshot.Session, collapsed: Bool = false, manages: Bool = false) {
         self.manages = manages
-        let panes = session.windows.flatMap(\.panes)
+        let panes = session.allPanes
         sessionID = session.sessionID
         title = session.displayName
         windowCount = session.windows.count
@@ -266,8 +266,8 @@ extension SSHTerminalRexListRow {
             guard row.isExpanded else { continue }
             var panes: [Self] = []
             // A session with several windows names each window over its panes.
-            let namesWindows = session.windows.count > 1
-            for (index, window) in session.windows.enumerated() {
+            let namesWindows = session.listedWindows.count > 1
+            for (index, window) in session.listedWindows.enumerated() {
                 let windowName = window.label.flatMap { $0.isEmpty ? nil : $0 } ?? "Window \(index + 1)"
                 if namesWindows {
                     panes.append(.init(id: "window|\(session.sessionID)|\(window.windowID)", kind: .window(id: window.windowID, name: windowName)))

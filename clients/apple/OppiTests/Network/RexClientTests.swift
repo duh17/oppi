@@ -699,8 +699,7 @@ struct RexEventTests {
     /// with `event_scope: all`, captured from one (`rex server run`) and cut
     /// only for length. The events the overview follows parse into the
     /// session and block they name, and so do owner changes, which the
-    /// terminal follows; the rest of what Rex sends (clients, processes) is
-    /// not parsed.
+    /// terminal follows; the rest of what Rex sends (clients) is not parsed.
     @Test func theEventsTheOverviewFollowsParseAndTheRestDoNot() throws {
         let session = Self.session, block = Self.block
         let nested = { (inner: String) in
@@ -734,7 +733,7 @@ struct RexEventTests {
             session: session, block: block, .init(id: "bash", state: .working, kind: nil, message: nil, app: "pi")
         ))
 
-        #expect(try parse(terminal("process_changed", #"{"generation":2,"foreground":null}"#)) == nil)
+        #expect(try parse(terminal("process_changed", #"{"generation":2,"foreground":null}"#)) == .process(session: session, block: block, command: nil))
         // Who owns a pane, whose size its terminal uses: the terminal takes back
         // a shown pane another client took. Rex leaves `owner` out when there is none.
         #expect(try parse(nested(#"{"type":"block_owner_changed","payload":{"block_id":"\#(block)","owner":"client:01a198b9-10f1","reason":"create"}}"#))
@@ -1312,19 +1311,20 @@ struct RexSessionTerminalTests {
     /// screen is then not waited for.
     /// `ended` panes' programs already exited, as a pane kept open after its
     /// program ended answers `process`.
+    /// `detached` panes are in no window (`session.list_blocks` lists them).
     /// `reopen`: how the terminal opens Rex again after a lost connection, by
     /// `policy`; none ends the terminal instead. `keepalive`: the control
     /// connections' pings.
     func open(
         _ names: [String], first: String? = nil, reporting: [String: String] = [:], folders: [String: String] = [:],
-        ended: [String: RexFakeSession.Pane.Exit] = [:],
+        ended: [String: RexFakeSession.Pane.Exit] = [:], detached: Set<String> = [],
         holding: Set<String> = [], reopen: ((RexFakeSession) -> RexSessionConnection.Reopen)? = nil,
         policy: RexSessionConnection.ReconnectPolicy = .standard, keepalive: RexKeepalive = .standard
     ) async throws -> Rig {
         let fake = RexFakeSession(sessionID: Self.session, panes: names.map {
             .init(
                 block: Self.block($0), label: "shell", title: "title \($0)", screen: "screen of \($0)\r\n$ ",
-                records: reporting[$0] ?? "[]", pwd: folders[$0], ended: ended[$0]
+                records: reporting[$0] ?? "[]", pwd: folders[$0], ended: ended[$0], detached: detached.contains($0)
             )
         }, keepalive: keepalive)
         let (transport, control) = try await fake.connect()
@@ -1411,6 +1411,38 @@ struct RexSessionTerminalTests {
 
         // The host's own focus never moved.
         #expect(!rig.fake.requests.contains { $0.method.contains("focus") })
+        await rig.stop()
+    }
+
+    /// New Pane beside a detached pane (the Rex panel's Detached rows) splits
+    /// the last pane in a window: Rex splits a placed block only.
+    @Test func aNewPaneBesideADetachedPaneSplitsTheLastPlacedOne() async throws {
+        let rig = try await open(["a", "b", "c"], detached: ["c"])
+        let created = try await rig.connection.newPane(direction: .down, anchor: Self.block("c"))
+        #expect(rig.fake.requests("session.new_split").map { $0.string("anchor_id") } == [Self.block("b")])
+        #expect(rig.connection.state.shown == created)
+        await rig.stop()
+    }
+
+    /// A detached pane placed in a window between the view read and the block
+    /// list read with it (Rex answers them in either order) is in neither, but
+    /// it did not close: the terminal stays on it, and the next view shows it
+    /// in its window.
+    @Test func aDetachedPanePlacedBetweenTheTwoReadsStaysOpen() async throws {
+        let rig = try await open(["a", "b"], first: "b", detached: ["b"])
+        let (a, b) = (Self.block("a"), Self.block("b"))
+        rig.fake.place(b)
+        rig.fake.sessionEvent("block_created", #"{"block_id":"block:elsewhere"}"#)
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { rig.connection.state.panes.map(\.blockID) == [a] })
+
+        rig.fake.setView(rig.fake.viewJSON(revision: 2), revision: 2)
+        rig.fake.viewChanged(revision: 2)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            rig.connection.state.panes.map(\.blockID) == [a, b]
+                && !rig.connection.state.panes.contains { $0.windowID == RexBlockList.detachedID }
+        })
+        #expect(rig.connection.state.shown == b)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.shows("screen of b") })
         await rig.stop()
     }
 
@@ -1560,8 +1592,9 @@ struct RexSessionTerminalTests {
     }
 
     /// After the policy's minute of tries the terminal stops trying and says
-    /// it is disconnected, why, with Reconnect: its connection ended, not the
-    /// terminal, so the screen stays.
+    /// it is disconnected, why, and which Rex (the version `server.version`
+    /// gave, the revision its welcome chose), with Reconnect: its connection
+    /// ended, not the terminal, so the screen stays.
     @Test func aConnectionThatNeverComesBackEndsInDisconnectedAfterTheLastTry() async throws {
         let reopens = Reopens(failing: .max)
         let rig = try await open(["a"], reopen: reopens.reopen, policy: Self.quickPolicy)
@@ -1569,7 +1602,9 @@ struct RexSessionTerminalTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !rig.channel.connected })
         let tries = reopens.tries
         #expect(tries >= 3, "it tries until the limit, not until a count: \(tries) tries")
-        #expect(rig.channel.reason == RexClientError.timedOut.localizedDescription)
+        let cause = RexClientError.timedOut.localizedDescription
+        let which = rig.channel.reason.hasPrefix(cause) ? String(rig.channel.reason.dropFirst(cause.count)) : ""
+        #expect(which.contains("0.1.0-preview.21") && which.contains("7"), "the cause, then which Rex: \(rig.channel.reason)")
         #expect(!rig.channel.ended, "the screen stays, with Reconnect")
         try await Task.sleep(for: .milliseconds(300))
         #expect(reopens.tries == tries, "nothing tries after giving up")

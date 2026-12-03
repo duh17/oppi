@@ -143,6 +143,7 @@ After Oppi has reached a saved host's Rex over SSH once, it uses that Rex's Tail
 - A saved host that needs a password, Face ID, or a trust decision shows **Tap to connect**. The screen never asks by itself.
 - If Rex is installed but not running, the section offers **Start Rex**. Listing sessions never starts it.
 - **New Session** is in a heading's **…**. Swipe a session for **Rename** and **Close**. A session's **⊕** adds a pane.
+- Panes that keep running in no window (`rex block detach`) are listed under **Detached**, after the session's windows, and open like any other pane. A new pane from a detached one opens beside the last pane in a window.
 
 ### In a Rex terminal
 
@@ -153,6 +154,7 @@ A Rex terminal stands for the whole session. It has the same keyboard, Dictate, 
 - **In the Rex panel** each pane row shows its running program and folder. Tap a pane to switch to it, swipe left to close a pane or session, or touch and hold a pane for **Interrupt** (Ctrl-C), **New Pane to the Right/Below**, **Close Other Panes**, and **Close Pane** (or hold a session for **Rename** / **Close**). Closing a running program asks first.
 - Only the pane on screen takes this screen's size. Showing a pane never moves focus on the host.
 - If the connection drops, or Rex stops answering, the terminal says **Reconnecting** and comes back by itself where it left off, at once when the network changes or you return to it. It tries for about a minute while it is on screen, then shows **Disconnected** with **Reconnect**. The panes keep running in Rex whatever this device does.
+- An error names the Rex it came from, such as `Rex 0.1.0-preview.25, API 24`. Oppi works with Rex API revisions 7 to 24; a Rex outside them says which side to update.
 
 Without SSH, Oppi cannot run commands on that computer: a Rex reached only over Tailscale has no Herdr button, no host colors or keybinding files, and no **Edit Host**, and paths can only be copied.
 

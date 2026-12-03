@@ -1,6 +1,10 @@
 {
   "maxParagraphChars": 1200,
   "docs": {
+    "dev/rex.md": {
+      "words": 570,
+      "reason": "Rex client owner and wire boundary, revision and fail-soft rules, and the upstream watch procedure (~470 words; headroom max(15%, 100 words))."
+    },
     "dev/README.md": {
       "words": 400,
       "reason": "Contributor doc index and the dev/ writing standard (~320 words; headroom max(15%, 100 words))."

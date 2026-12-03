@@ -1351,6 +1351,9 @@ struct SSHTerminalTests {
                 default:
                     return .result(#"{"records":[]}"#)
                 }
+            case "session.list_blocks":
+                // Every block is placed: the views list them all.
+                return .result(#"{"blocks":[]}"#)
             case "session.new_split":
                 // Rex splits a placed block only; a session without windows has none.
                 guard request.string("session_id") == SSHTerminalTests.rexSession else {
@@ -1417,8 +1420,9 @@ struct SSHTerminalTests {
     /// that never reported has no status, and only the active window's focused
     /// pane reads as focused. First paint reads the whole server once over one
     /// stream: `session.attach_all` (never `session.attach`, which would put
-    /// this client in every session's client list), a view per session, and
-    /// four block calls per terminal. Cancelling the run closes the stream.
+    /// this client in every session's client list), a view and a block list
+    /// per session, and four block calls per terminal. Cancelling the run
+    /// closes the stream.
     @Test func rexOverviewReadsTheServerOnceOverOneStream() async throws {
         let host = RexWorld().host()
         let rig = try await startRex([host])
@@ -1429,7 +1433,7 @@ struct SSHTerminalTests {
         #expect(await rig.fixture.streamCommands == [RexBridge.commandWithoutAutostart])
         let requests = host.requests
         #expect(requests.map(\.method).sorted() == (
-            ["session.attach_all"] + Array(repeating: "session.view", count: 2)
+            ["session.attach_all"] + Array(repeating: "session.view", count: 2) + Array(repeating: "session.list_blocks", count: 2)
                 + Array(repeating: "com.superlogical.terminal.title", count: 3)
                 + Array(repeating: "com.superlogical.terminal.pwd", count: 3)
                 + Array(repeating: "com.superlogical.terminal.program_status", count: 3)
@@ -1527,7 +1531,7 @@ struct SSHTerminalTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { pane(Self.rexNew)?.title == "htop" })
         #expect(host.requests.dropFirst(painted).map(\.method).sorted() == [
             "com.superlogical.terminal.process", "com.superlogical.terminal.program_status",
-            "com.superlogical.terminal.pwd", "com.superlogical.terminal.title", "session.view",
+            "com.superlogical.terminal.pwd", "com.superlogical.terminal.title", "session.list_blocks", "session.view",
         ])
 
         host.sessionEvent(Self.rexSession, "block_closed", #"{"block_id":"\#(Self.rexNew)"}"#)
@@ -1541,7 +1545,7 @@ struct SSHTerminalTests {
         host.emit("session_created", #"{"session":{"session_id":"\#(Self.rexSession)","label":"shy-cedar"}}"#)
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { pane(Self.rexBlocked)?.title == "claude" })
         #expect(monitor.snapshot?.sessions.map(\.sessionID) == [Self.rexEmpty, Self.rexSession])
-        #expect(host.requests.dropFirst(beforeCreate).count == 1 + 4 * 3)
+        #expect(host.requests.dropFirst(beforeCreate).count == 2 + 4 * 3)
 
         await rig.stop()
     }
@@ -1563,7 +1567,7 @@ struct SSHTerminalTests {
         host.viewChanged(Self.rexSession, revision: 7)
         host.viewChanged(Self.rexSession, revision: 8)
         host.viewChanged(Self.rexSession, revision: 5) // not newer than what is applied
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { host.requests.count == 15 + 1 })
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { host.requests.count == 17 + 2 })
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) { views(host).count == 2 }, "one view in flight")
 
         host.respond(to: views(host)[1], world.view(revision: 6, label: "six"))
@@ -1931,6 +1935,23 @@ struct SSHTerminalTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { grid.paintedPaneName == "title b" },
                 "the screen paints the pane the session shows: \(grid.paintedPaneName ?? "none")")
         #expect(grid.accessibilityValue == "title b", "and says so to VoiceOver")
+        await rig.stop()
+    }
+
+    /// A detached pane Rex closes leaves the terminal's panes (its switcher, its
+    /// Rex panel, Close Other Panes) at once: the close changes no view
+    /// revision, since the pane is in no view, so no view read follows it.
+    @Test func aClosedDetachedPaneLeavesTheTerminalsPanes() async throws {
+        let rig = try await RexSessionTerminalTests().open(["a", "b"], detached: ["b"])
+        let (a, b) = (RexSessionTerminalTests.block("a"), RexSessionTerminalTests.block("b"))
+        try #require(rig.model.latest.panes.map(\.blockID) == [a, b])
+        #expect(rig.model.latest.panes.last?.windowID == RexBlockList.detachedID)
+        let views = rig.fake.requests("session.view").count
+
+        rig.fake.blockClosed(b)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { rig.model.latest.panes.map(\.blockID) == [a] })
+        #expect(rig.fake.requests("session.view").count == views, "no view changed, and none was read")
+        #expect(rig.model.latest.shown == a)
         await rig.stop()
     }
 

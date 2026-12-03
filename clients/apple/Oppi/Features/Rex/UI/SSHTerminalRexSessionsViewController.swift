@@ -264,11 +264,11 @@ final class SSHTerminalRexSessionsContent: SSHTerminalOverviewContent {
         }
         for session in snapshot.sessions {
             let key = "session|\(session.sessionID)"
-            let namesWindows = session.windows.count > 1
+            let namesWindows = session.listedWindows.count > 1
             var rows: [SSHTerminalOverviewRow] = [.init(
                 id: key, title: session.displayName, kind: .group(focused: false), focus: nil
             )]
-            for window in session.windows {
+            for window in session.listedWindows {
                 for pane in window.panes {
                     let name = pane.displayName
                     let title = pane.title.flatMap { $0.isEmpty || $0 == name ? nil : $0 }
