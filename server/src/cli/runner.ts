@@ -7,6 +7,7 @@ import { cmdDataSource } from "./commands/datasource.js";
 import { cmdDictionary } from "./commands/dictionary.js";
 import { cmdExtensions } from "./commands/extensions.js";
 import { cmdMcp } from "./commands/mcp.js";
+import { cmdPin } from "./commands/pin.js";
 import { cmdSchedule } from "./commands/schedule.js";
 import { cmdSession } from "./commands/session.js";
 import { cmdStream } from "./commands/stream.js";
@@ -178,6 +179,15 @@ async function executeCliCommand(args: readonly string[], options: CliRunOptions
       return;
     case "schedule":
       await cmdSchedule(connection, positional[0], positional.slice(1), flags);
+      return;
+    case "pin":
+      await cmdPin(
+        connection,
+        positional[0],
+        positional.slice(1),
+        flags,
+        options.cwd ?? process.cwd(),
+      );
       return;
     case "stream":
       await cmdStream(connection, positional[0], positional.slice(1), flags);

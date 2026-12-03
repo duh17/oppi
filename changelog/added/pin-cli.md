@@ -1,0 +1,1 @@
+- **Server:** `oppi pin` lists, adds, renames, moves, and removes the pins in the app's **Pinned** list from the command line, so an agent can pin a file, folder, web page, session, or `oppi://` link for you. See [Pins](docs/sessions.md#pins).

@@ -81,6 +81,8 @@ Pin sessions, folders, files, web pages, [live streams](live-streams.md), and pi
 
 **Pinned** in the sidebar displays pinned sessions as live status cards, streams with live state, and everything else as preview tiles. Hold a pin to **Unpin** or **Rename…**. Pins sync across paired devices via the server.
 
+On the server's Mac, you or an agent can manage the same list with `oppi pin`: `list` shows each pin's position and status, `add` takes an `oppi://` [link](deeplinks.md), a file or folder in your home folder, a web page URL, or a session id, and `rename`, `move --to <position>`, and `remove` name a pin by its id or label. Run `oppi pin --help` for details.
+
 ## Voice
 
 - **Dictation:** Tap the composer mic (**Settings → Voice & Dictation → Dictation Engine**: **On-device** via Apple speech, or **Server** via your [STT backend](server-admin.md#voice)). Calls or interruptions stop recording and keep your text.

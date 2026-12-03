@@ -1,5 +1,6 @@
 import * as c from "../ansi.js";
 import { isHelpFlag, type ParsedCliArgs } from "./args.js";
+import { PIN_HELP_TOPICS } from "./help-pin-topics.js";
 import { PLUGIN_HELP_TOPICS } from "./help-plugin-topics.js";
 import {
   captureHumanCliOutput,
@@ -95,6 +96,7 @@ const HELP_TOPICS: HelpTopic[] = [
         summary: "list, launch, inspect, message, resume, fork, and stop sessions",
       },
       { name: "schedule", summary: "create and run scheduled agent work" },
+      { name: "pin", summary: "list, add, rename, move, and remove the app's pins" },
       {
         name: "stream",
         summary: "add, list, and remove live streams the app can watch; show one under a tool call",
@@ -123,7 +125,7 @@ const HELP_TOPICS: HelpTopic[] = [
     ],
     notes: [
       "Default output is terminal-friendly for humans and agents; use '--json' for strict machine parsing.",
-      "Help, version, init, serve, pair, status, doctor, config, server, update, uninstall, layout, and render are available during setup; quota, models, workspace, worktree, session, Agent, schedule, stream, datasource, view, devices, and wait commands require local owner credentials and a running server.",
+      "Help, version, init, serve, pair, status, doctor, config, server, update, uninstall, layout, and render are available during setup; quota, models, workspace, worktree, session, Agent, schedule, pin, stream, datasource, view, devices, and wait commands require local owner credentials and a running server.",
       "Use '<noun> help' or '<command> --help' for flags and deeper examples.",
       "Use '--json' with help for an agent-readable description of the same topic.",
     ],
@@ -648,6 +650,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "Server dictation requires a separate default-off iPhone opt-in to send selected phrases to the paired server and its configured ASR provider.",
     ],
   },
+  ...PIN_HELP_TOPICS,
   {
     path: ["stream"],
     title: "Live streams",
@@ -2545,6 +2548,7 @@ const DEFAULT_SUBCOMMANDS: Readonly<Record<string, string>> = {
   config: "show",
   datasource: "list",
   devices: "list",
+  pin: "list",
   schedule: "list",
   server: "status",
   session: "list",

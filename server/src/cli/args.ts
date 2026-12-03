@@ -14,6 +14,7 @@ export const RUNNER_COMMANDS: ReadonlySet<string> = new Set([
   "extensions",
   "mcp",
   "schedule",
+  "pin",
   "stream",
   "datasource",
   "view",
