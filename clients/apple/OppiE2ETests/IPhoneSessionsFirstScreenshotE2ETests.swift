@@ -947,23 +947,27 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
     }
 
     private func replaceText(in element: XCUIElement, with text: String) {
-        let currentValue = element.value as? String ?? ""
         element.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.80)).tap()
-        if !currentValue.isEmpty {
-            // Select all, then delete: a tap can land mid-text, and a Quick Session
-            // composer restores a saved draft that the simulator keeps between
-            // runs, so deleting backward from the caret would leave text behind.
-            // The key goes to the field only once it has keyboard focus, and under
-            // load the system can still drop the select-all, so wait for the field
-            // to empty and select all again if it did not.
+        if !(element.value as? String ?? "").isEmpty {
+            // Type one delete per character on the software keyboard. A Cmd-A
+            // select-all is a hardware key event: the simulator then records a
+            // hardware keyboard and keeps the software keyboard minimized in every
+            // later run on that slot. The tap aims past the end of the text, but
+            // it can land mid-text, and a Quick Session composer restores a saved
+            // draft that the simulator keeps between runs, so deleting backward
+            // from the caret can leave text behind: tap the end again and delete
+            // what is left.
             let focused = XCTNSPredicateExpectation(
                 predicate: NSPredicate(format: "hasKeyboardFocus == true"),
                 object: element
             )
             XCTAssertEqual(XCTWaiter().wait(for: [focused], timeout: 5), .completed, "The field did not take keyboard focus")
             for attempt in 1...2 {
-                element.typeKey("a", modifierFlags: .command)
-                element.typeText(XCUIKeyboardKey.delete.rawValue)
+                if attempt > 1 {
+                    element.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.80)).tap()
+                }
+                let remaining = element.value as? String ?? ""
+                element.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: remaining.count))
                 // An empty text view reports no value, or an empty one.
                 let emptied = XCTNSPredicateExpectation(
                     predicate: NSPredicate { object, _ in
@@ -972,7 +976,7 @@ final class IPhoneSessionsFirstScreenshotE2ETests: E2ETestCase {
                     object: element
                 )
                 if XCTWaiter().wait(for: [emptied], timeout: 3) == .completed { break }
-                XCTAssertLessThan(attempt, 2, "Select all and delete did not clear the field: \(element.value as? String ?? "")")
+                XCTAssertLessThan(attempt, 2, "Typed deletes did not clear the field: \(element.value as? String ?? "")")
             }
         }
         element.typeText(text)
