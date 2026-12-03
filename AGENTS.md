@@ -1,21 +1,21 @@
-# Oppi - Agent Guide
+# Oppi
 
-Oppi brings [Pi](https://github.com/earendil-works/pi) coding sessions to iPhone, iPad, and Mac through a self-hosted server.
+Oppi runs Pi coding sessions on your own computer and brings them to iPhone, iPad, and Mac.
 
-## Project Invariants
+## What We Value
 
-- **Architecture boundaries:** `dev/architecture.md` (`dev/architecture-server.md`, `dev/architecture-client.md`), enforced by `server/scripts/check-architecture-boundaries.ts` and ESLint.
-- **UI framework:** Every iOS view and structure is UIKit. SwiftUI is allowed only where Apple requires it (Charts, `RealityView`, widgets/Live Activities, TipKit), enforced by `scripts/uikit-structure-guard.ts`.
-- **Mac = Catalyst:** There is no separate Mac app; shared iOS/Mac code belongs in `OppiCore`.
-- **Protocol boundary:** Keep server types, Apple models, snapshots, and tests aligned (`dev/architecture-server.md`). Never rewrite tracked fixtures in ordinary tests; regenerate deliberately.
-- **Generic extension UI:** Drive display behavior from protocol metadata; never branch on specific tool, extension, status, widget, or display names.
-- **iOS accessibility:** Keep stable scoped accessibility identifiers, shared touch/accessibility actions, and reuse resets (`dev/testing/ios-accessibility-testability.md`).
-- **`dev/` docs:** Record owners, boundaries, invariants, entry points, and test commands — not feature flows or slice history (`dev/README.md`, checked by `bun scripts/dev-docs-guard.ts`).
-- **Directory layout:** `.internal/` lasting private work · `.pi/` session state, worktrees, temporary caches · `docs/` public docs · `dev/` contributor architecture and testing docs.
+- **Capability, not workflow.** Give users small, composable primitives they can inspect, copy, and customize. Have opinions about composability, not about how people should work.
+- **Generic client.** Drive the iOS and Mac app from server protocol metadata, so a server change works without a new app build. Never branch on a specific tool, plugin, or extension name.
+- **No interest in user data.** Oppi's makers never collect what users do. Code and keys live on the user's own server, and every outside service is one the user picks and can replace with their own. Show what was sent, run, and decided.
+- **The user decides.** Users choose how and when they are notified, which models and services they use, and how they work; Oppi supplies the options, not the policy.
+- **Real security, not theater.** Keep auth, pairing, sandbox VMs, and permission changes hard to bypass. Skip hoops that add friction without isolation, such as file-path blocklists in a host session that already has `bash`.
+- **Keep capability; drop what is superseded.** Remove code only when another capability covers it, and add no compatibility layer nobody asked for. Never trim a capability because the maintainers use it rarely: Oppi is built for more uses than ours.
 
-## Build & Test
+## Repo Basics
 
-- **Build/test/release guides:** `oppi-dev` skill (from a worktree, read `.pi/skills/oppi-dev/SKILL.md` in the main checkout, the first entry of `git worktree list`).
-- **`Oppi.xcodeproj` is generated:** Edit `project.yml` (plist keys under `info.properties`) and run `clients/apple/scripts/generate-project.sh`.
-- **Simulators are shared:** Run Apple builds/tests through `clients/apple/scripts/sim-pool.sh` (bare `xcodebuild` needs a unique `-derivedDataPath`). See `dev/testing/README.md`.
-- **iPad & media:** "iPad" means iPad mini (`iphone`, `ipad`, `duo` profiles); record video only for UI/animation/interaction changes. Save review media under `.pi/review/<branch-or-stage>/` in the main checkout (landing deletes worktrees).
+- **Architecture and protocol:** `dev/architecture.md`. Keep server types, Apple models, and protocol fixtures in sync; regenerate fixtures deliberately, never rewrite them in ordinary tests.
+- **Apple app:** UIKit on iOS; SwiftUI only where Apple requires it (Charts, `RealityView`, widgets, Live Activities, TipKit). The Mac app is Catalyst; shared code goes in `OppiCore`. Keep accessibility identifiers stable and scoped (`dev/testing/ios-accessibility-testability.md`).
+- **Xcode and simulators:** `Oppi.xcodeproj` is generated: edit `project.yml` and run `clients/apple/scripts/generate-project.sh`. Run simulator builds and tests through `clients/apple/scripts/sim-pool.sh`; a bare `xcodebuild` needs its own `-derivedDataPath` (`dev/testing/README.md`).
+- **Build, test and release:** the `oppi-dev` skill. From a worktree, read `.pi/skills/oppi-dev/SKILL.md` in the main checkout (the first entry of `git worktree list`).
+- **Layout:** `.internal/` holds lasting private work; `.pi/` holds session state, worktrees and temporary caches.
+- **Docs:** `docs/` is for users. `dev/` records owners, boundaries, invariants, and commands (`dev/README.md`); run `bun scripts/dev-docs-guard.ts` after editing it. Charts in Markdown are ` ```vega-lite ` blocks (`dev/vega-lite-views.md`).
