@@ -26,9 +26,14 @@ enum SSHTerminalScreenshotStatus: String {
     /// for it full screen and taking the mouse: what the pane looks like on
     /// the light app theme.
     case rexTheme
+    /// A Rex pane running a program like Claude Code's full-screen view: it
+    /// takes the mouse, marks a drag itself, and copies the mark on release
+    /// (`PreviewSelectingProgram`).
+    case rexClaude
 
     var isRex: Bool {
         self == .rexPanes || self == .rexScrollback || self == .rexBusy || self == .rexReconnect || self == .rexTheme
+            || self == .rexClaude
     }
     /// Prints the latest scroll gesture's measurement (`SSHTerminalPreviewReadout.scrolled`).
     var measuresScroll: Bool { self == .scrollback || self == .rexScrollback || self == .rexBusy }
@@ -118,11 +123,16 @@ final class SSHTerminalPreviewController: PreviewRootController {
             drops = { readout.resumed() }
         }
         // The fixture's bytes, once the terminal above is its view controller.
+        let panes: [RexFakeSession.Pane]? = switch status {
+        case .rexTheme: [Self.darkThemedPiPane()]
+        case .rexClaude: [Self.selectingClaudePane()]
+        default: nil
+        }
         playback = Task { @MainActor [weak self, drops] in
             if status.isRex {
                 self?.consumption = await Self.playRexSession(
                     on: channel, workload: status.measuresScroll ? Self.scrollWorkload(status) : nil, drops: drops,
-                    panes: status == .rexTheme ? [Self.darkThemedPiPane()] : nil
+                    panes: panes
                 )
             } else {
                 self?.play(on: channel)
@@ -168,7 +178,8 @@ final class SSHTerminalPreviewController: PreviewRootController {
         let screen = switch status {
         case .none: herdrScreen(esc)
         case .scrollback: scrollbackScreen(esc, lines: Self.historyLines)
-        case .blocked, .working, .rexPanes, .rexScrollback, .rexBusy, .rexReconnect, .dictation, .rexTheme: statusScreen(esc)
+        case .blocked, .working, .rexPanes, .rexScrollback, .rexBusy, .rexReconnect, .dictation, .rexTheme, .rexClaude:
+            statusScreen(esc)
         }
         var bytes = Data(screen.utf8)
         bytes.append(statusReports(status))
@@ -258,6 +269,31 @@ final class SSHTerminalPreviewController: PreviewRootController {
             block: "block:preview-pi", label: "shell", title: "\u{03C0} - oppi", screen: screen,
             records: #"[{"state":"idle","app":"pi"}]"#,
             theme: ##""foreground":"#c0caf5","background":"#1a1b26","cursor":"#c0caf5","palette":["0=#15161e","1=#f7768e","2=#9ece6a","3=#e0af68","4=#7aa2f7","5=#bb9af7","6=#7dcfff","7=#a9b1d6","8=#414868"]"##
+        )
+    }
+
+    /// Claude Code in a Rex pane, answering the user's question, with its
+    /// prompt box and status line under the answer. It selects for itself, so
+    /// a drag the terminal hands it marks and copies its text.
+    nonisolated static func selectingClaudePane() -> RexFakeSession.Pane {
+        let rule = PreviewSelectingProgram.Line(String(repeating: "\u{2500}", count: 38), dim: true)
+        let program = PreviewSelectingProgram(lines: [
+            .init("> which tools read my keybindings file?", dim: true),
+            .init(""),
+            .init("\u{25CF} Oppi is the only one that reads"),
+            .init("  your own keybindings file. Pi and"),
+            .init("  Claude Code keep their own."),
+            .init(""),
+            rule,
+            .init("\u{276F} "),
+            rule,
+            .init("  main                        66k/1M", dim: true),
+            .init("  \u{23F5}\u{23F5} auto mode on (shift+tab to cycle)", dim: true),
+        ])
+        return RexFakeSession.Pane(
+            block: "block:preview-claude", label: "shell", title: "\u{2733} Claude Code",
+            screen: program.screen, records: #"[{"state":"idle","app":"claude"}]"#,
+            program: { program.received($0) }
         )
     }
 
@@ -371,7 +407,7 @@ final class SSHTerminalPreviewController: PreviewRootController {
 
     private func statusReports(_ status: SSHTerminalScreenshotStatus) -> Data {
         switch status {
-        case .none, .rexPanes, .scrollback, .rexScrollback, .rexBusy, .rexReconnect, .dictation, .rexTheme:
+        case .none, .rexPanes, .scrollback, .rexScrollback, .rexBusy, .rexReconnect, .dictation, .rexTheme, .rexClaude:
             return Data()
         case .blocked:
             return osc("state=blocked:kind=permission:app=pi:msg=\(b64("Allow running rg in the repo?"))")
@@ -897,6 +933,111 @@ final class RexFakeHost: Sendable {
     /// pane waiting on a permission.
     static func preview() -> RexFakeHost {
         RexFakeWorld.preview().host()
+    }
+}
+
+/// A full-screen program that selects text itself, as Claude Code 2.1's
+/// default view does: the alternate screen, bracketed paste, focus reports,
+/// and every mouse report (1000, 1002, 1003, SGR 1006), the modes Claude Code
+/// sets. A button-1 drag marks the cells from the press to the finger in
+/// reverse video; the release keeps the mark and copies the marked text with
+/// OSC 52, as Claude Code's Copy on select does.
+final class PreviewSelectingProgram: Sendable {
+    struct Line: Sendable {
+        let text: String
+        let dim: Bool
+
+        init(_ text: String, dim: Bool = false) {
+            self.text = text
+            self.dim = dim
+        }
+    }
+
+    /// A screen cell, 1-based as mouse reports count them.
+    private struct Cell: Equatable, Comparable {
+        let row: Int
+        let column: Int
+
+        static func < (lhs: Self, rhs: Self) -> Bool {
+            (lhs.row, lhs.column) < (rhs.row, rhs.column)
+        }
+    }
+
+    private let lines: [Line]
+    /// Where the drag pressed and where the finger is now.
+    private let mark = Mutex<(anchor: Cell, head: Cell)?>(nil)
+
+    init(lines: [Line]) {
+        self.lines = lines
+    }
+
+    /// What the program prints when it starts: its modes, then its screen.
+    var screen: String {
+        "\u{1b}[?1049h\u{1b}[?2004h\u{1b}[?1004h\u{1b}[?1000h\u{1b}[?1002h\u{1b}[?1003h\u{1b}[?1006h\u{1b}[H\u{1b}[2J"
+            + draw(nil)
+    }
+
+    /// What it prints back for what the terminal wrote: a redraw for each
+    /// press or drag, and the copy on a release that marked something.
+    func received(_ data: String) -> String? {
+        var output = ""
+        for report in data.components(separatedBy: "\u{1b}[<").dropFirst() {
+            guard let end = report.firstIndex(where: { $0 == "M" || $0 == "m" }) else { continue }
+            let fields = report[..<end].split(separator: ";").compactMap { Int($0) }
+            guard fields.count == 3 else { continue }
+            let cell = Cell(row: fields[2], column: fields[1])
+            let released = report[end] == "m"
+            switch (fields[0], released) {
+            case (0, false):
+                mark.withLock { $0 = (cell, cell) }
+                output += draw(nil)
+            case (32, false):
+                guard let marked = mark.withLock({ mark -> (anchor: Cell, head: Cell)? in
+                    mark?.head = cell
+                    return mark
+                }) else { continue }
+                output += draw(marked)
+            case (0, true):
+                guard let marked = mark.withLock({ $0 }), marked.anchor != marked.head else { continue }
+                let text = Data(selectedText(marked).utf8).base64EncodedString()
+                output += draw(marked) + "\u{1b}]52;c;\(text)\u{07}"
+            default:
+                continue
+            }
+        }
+        return output.isEmpty ? nil : output
+    }
+
+    /// The columns of `row` the mark covers, 1-based and inclusive.
+    private func marked(row: Int, in mark: (anchor: Cell, head: Cell)?) -> ClosedRange<Int>? {
+        guard let mark else { return nil }
+        let start = min(mark.anchor, mark.head)
+        let end = max(mark.anchor, mark.head)
+        guard (start.row...end.row).contains(row) else { return nil }
+        return (row == start.row ? start.column : 1)...(row == end.row ? end.column : Int.max)
+    }
+
+    private func draw(_ mark: (anchor: Cell, head: Cell)?) -> String {
+        lines.enumerated().map { index, line in
+            let row = index + 1
+            var drawn = "\u{1b}[\(row);1H\u{1b}[2K" + (line.dim ? "\u{1b}[2m" : "")
+            for (offset, character) in line.text.enumerated() {
+                let reversed = marked(row: row, in: mark)?.contains(offset + 1) == true
+                drawn += reversed ? "\u{1b}[7m\(character)\u{1b}[27m" : String(character)
+            }
+            return drawn + "\u{1b}[0m"
+        }.joined()
+    }
+
+    private func selectedText(_ mark: (anchor: Cell, head: Cell)) -> String {
+        lines.enumerated().compactMap { index, line -> String? in
+            guard let columns = marked(row: index + 1, in: mark) else { return nil }
+            let characters = Array(line.text)
+            let lower = min(columns.lowerBound - 1, characters.count)
+            let upper = min(columns.upperBound == Int.max ? characters.count : columns.upperBound, characters.count)
+            guard lower < upper else { return "" }
+            return String(characters[lower..<upper]).replacingOccurrences(of: #"\s+$"#, with: "", options: .regularExpression)
+        }.joined(separator: "\n")
     }
 }
 #endif

@@ -55,7 +55,7 @@ While a coding agent reports its status, the bar's Return key shows as **Send**,
 | Tap a link, URL, or path | Opens it ([Links and files](#links-and-files)) |
 | Double-tap a word | Copies it |
 | Touch and hold, then lift | Marks the word and opens a menu with **Open**, **Copy Link**, **Comment**, **Copy**, and **Paste**. In a program that takes the mouse, such as pi's full-screen view, the menu starts with **Select Text**. |
-| Touch and hold, then drag | Selects a range and opens a menu with **Comment** and **Copy** on release. In a program that takes the mouse, the drag goes to the program unless you chose **Select Text** first. |
+| Touch and hold, then drag | Selects a range and opens a menu with **Comment** and **Copy** on release. In a program that takes the mouse, the drag goes to the program unless you chose **Select Text** first; when the program marks and copies the text itself, as Claude Code does, the menu opens on what it copied. |
 | Drag | Scrolls history. In a program that takes the mouse, it sends wheel steps; in a pager, arrow keys. |
 | Hold the space bar and slide | Moves the cursor |
 
@@ -67,7 +67,7 @@ A tap, a scroll, or closing the menu clears the selection.
 
 You can comment on terminal output the way you comment on chat text, and send all the comments to the program in one tap.
 
-1. Select text: touch and hold a word, or hold and drag over a range. In a program that takes the mouse, such as pi's full-screen view, a drag goes to the program: touch and hold, choose **Select Text**, then hold and drag.
+1. Select text: touch and hold a word, or hold and drag over a range. In a program that takes the mouse, a drag goes to the program. One that copies what you drag over, such as Claude Code, gets the menu when you lift your finger. In one that does not, such as pi's full-screen view, touch and hold, choose **Select Text**, then hold and drag.
 2. Choose **Comment**, or the microphone to dictate it. A comment box opens at the selection, with your quick comments. Tap the arrow to stage the comment.
 3. While comments are staged, the bar shows the comment count and a **Send** button. Tap the count to see, edit, or remove the comments.
 4. Tap **Send**. When a coding agent in front reports that it is idle, done, or working, and it takes bracketed paste, the comments are pasted as one message and Return is pressed. Otherwise the button reads **Paste**: the comments are pasted after you confirm, and Return is not pressed. That includes an agent waiting on a question, where Return would pick an answer. In a program without bracketed paste, each pasted line may run, as the confirmation says.

@@ -280,6 +280,10 @@ final class RexFakeSession: Sendable {
         /// message's fields in Rex's JSON (`"background":"#1a1b26",…`); none
         /// while every color is built in.
         var theme: String?
+        /// The pane's program: what it prints back for what the terminal
+        /// writes to the pane (`terminal.write`'s `data`), or nil for nothing.
+        /// Without one, writes reach nothing.
+        var program: (@Sendable (String) -> String?)?
 
         struct Exit: Sendable {
             let code: Int
@@ -463,6 +467,15 @@ final class RexFakeSession: Sendable {
 
     /// `com.superlogical.terminal.resize`: at once for a pane no other client
     /// has taken, else when the terminal takes it back.
+    /// Hands a write to the pane's program and streams what it prints back.
+    private func write(_ request: RexFakeHost.Request, to block: String) {
+        guard let program = panes.first(where: { $0.block == block })?.program,
+              let object = try? JSONSerialization.jsonObject(with: Data(request.payload.utf8)) as? [String: Any],
+              let data = (object["args"] as? [String: Any])?["data"] as? String,
+              let output = program(data) else { return }
+        dataHosts.last { $0.block == block && $0.isStreaming }?.emit(output)
+    }
+
     private func resize(_ request: RexFakeHost.Request) {
         guard let block = request.string("block_id"),
               let object = try? JSONSerialization.jsonObject(with: Data(request.payload.utf8)) as? [String: Any],
@@ -808,6 +821,7 @@ final class RexFakeSession: Sendable {
             resize(request)
             return .result("{}")
         case "com.superlogical.terminal.write":
+            write(request, to: block)
             return .result("{}")
         default:
             return .refuse(code: "bad_request", message: "unexpected \(request.method)")

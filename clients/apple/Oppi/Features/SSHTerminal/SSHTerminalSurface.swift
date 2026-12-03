@@ -212,9 +212,16 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// a URL, or a path. Cleared when the menu closes.
     private var heldCell: SSHTerminalHeldCell?
     private var heldOpenTarget: SSHTerminalOpenTarget?
-    /// The dragged selection the edit menu acts on (Comment, Copy); nil while
-    /// the menu is a hold's.
-    private var menuSelection: SSHTerminalSelectionSnapshot?
+    /// The dragged selection the edit menu acts on (Comment, Copy), and where
+    /// it is when the program marked it rather than Oppi (`programCopied`);
+    /// nil while the menu is a hold's.
+    private var menuSelection: (selection: SSHTerminalSelectionSnapshot, area: CGRect?)?
+    /// A hold-drag the program took ended over `area`. Until `until`, a copy
+    /// the program makes is what that drag marked.
+    private var programDrag: (area: CGRect, until: TimeInterval)?
+    /// How long after such a drag its copy may arrive, the round trip to the
+    /// host and back included.
+    private static let programCopyWindow: TimeInterval = 2
     /// Which comment bubble opened from the menu is the grid's: while it is up,
     /// the selection it comments on stays marked.
     private var commentGeneration = 0
@@ -299,6 +306,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         // Every pane's picture change arrives with its block: this grid repaints
         // for the pane it paints, and for the incoming side of a swipe.
         channel.pictureChanged = { [weak self] block in self?.engineChanged(block) }
+        channel.remoteCopied = { [weak self] text in self?.programCopied(text) }
         channel.snapshotRestored = { [weak self] block in
             guard let self else { return }
             self.paneTransition.snapshotRestored(of: block, expecting: self.paneStepping?.shown())
@@ -928,9 +936,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         menuFor configuration: UIEditMenuConfiguration,
         suggestedActions: [UIMenuElement]
     ) -> UIMenu? {
-        if let selection = menuSelection {
+        if let (selection, area) = menuSelection {
             return Self.selectionMenu(
-                comment: commentActions(for: selection),
+                comment: commentActions(for: selection, area: area),
                 copy: { [weak self] in self?.copySelection(selection) }
             )
         }
@@ -966,12 +974,13 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
 
     /// The mic and Comment (`ReviewCommentSelectionMenuBuilder.commentActions`)
     /// for `selection`, which open the comment bubble on it; none while the
-    /// terminal takes no comments or the selection is blank.
-    private func commentActions(for selection: SSHTerminalSelectionSnapshot) -> [UIMenuElement] {
+    /// terminal takes no comments or the selection is blank. `area`: where the
+    /// selection is when no mark of Oppi's shows it.
+    private func commentActions(for selection: SSHTerminalSelectionSnapshot, area: CGRect? = nil) -> [UIMenuElement] {
         let text = ReviewCommentSelectionTextFormatter.normalizedSelectedText(selection.text)
         guard !text.isEmpty, let target = commentTarget() else { return [] }
         return ReviewCommentSelectionMenuBuilder.commentActions(router: target.router) { [weak self] startsDictation in
-            self?.openComment(on: selection, text: text, target: target, startsDictation: startsDictation)
+            self?.openComment(on: selection, area: area, text: text, target: target, startsDictation: startsDictation)
         }
     }
 
@@ -979,6 +988,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// stays marked until the bubble closes.
     private func openComment(
         on selection: SSHTerminalSelectionSnapshot,
+        area: CGRect?,
         text: String,
         target: SSHTerminalCommentTarget,
         startsDictation: Bool
@@ -991,7 +1001,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         commentDraftChanged(true)
         showHighlight(selection, lingering: false)
         needsPaint = true
-        let anchor = highlightBounds ?? CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
+        let anchor = highlightBounds ?? area ?? CGRect(x: bounds.midX, y: bounds.midY, width: 1, height: 1)
         ReviewCommentInlineDraftPresenter.present(
             sourceView: self,
             anchorRect: anchor,
@@ -1024,65 +1034,6 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         let isWebPage = target.hostLabel != nil
         return PaneOpenMenu.section(near: self, includesOpenHere: !isWebPage, offersOtherPanes: !isWebPage) { [weak self] placement in
             self?.open(target, placement)
-        }
-    }
-
-    /// A dragged selection's menu: the mic and Comment, then Copy.
-    static func selectionMenu(comment: [UIMenuElement], copy: @escaping () -> Void) -> UIMenu {
-        UIMenu(children: comment + [UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in copy() }])
-    }
-
-    /// The items a hold menu shows, in order: Select Text while a program takes
-    /// the mouse (`selectText`), first since a phone's menu shows only its first
-    /// few and a drag goes to that program; Open, the pane choices, Copy Link,
-    /// the mic and Comment (`comment`, on the held word), Copy (not repeated
-    /// when the text is the address), and Paste. A cell with nothing to open
-    /// or copy keeps the system's menu, unless it offers Select Text.
-    static func holdMenu(
-        held: SSHTerminalHeldCell?,
-        target: SSHTerminalOpenTarget?,
-        paneItems: UIMenu? = nil,
-        comment: [UIMenuElement] = [],
-        canPaste: Bool,
-        open: @escaping (SSHTerminalOpenTarget) -> Void,
-        copy: @escaping () -> Void,
-        copyLink: @escaping () -> Void,
-        paste: @escaping () -> Void,
-        selectText: (() -> Void)? = nil
-    ) -> UIMenu? {
-        var items: [UIMenuElement] = []
-        if let selectText {
-            items.append(UIAction(title: "Select Text", image: UIImage(systemName: "selection.pin.in.out")) { _ in selectText() })
-        }
-        if let target {
-            items.append(UIAction(
-                title: openTitle(for: target),
-                image: UIImage(systemName: "arrow.up.forward.app")
-            ) { _ in open(target) })
-            if let paneItems { items.append(paneItems) }
-        }
-        if let held, let link = linkText(for: held) {
-            items.append(UIAction(title: copyLinkTitle(for: link), image: UIImage(systemName: "link")) { _ in copyLink() })
-        }
-        if let held, copyText(for: held) != nil { items += comment }
-        if let held, let text = copyText(for: held), text != held.hyperlink {
-            items.append(UIAction(title: "Copy", image: UIImage(systemName: "doc.on.doc")) { _ in copy() })
-        }
-        guard !items.isEmpty else { return nil }
-        if canPaste {
-            items.append(UIAction(title: "Paste", image: UIImage(systemName: "doc.on.clipboard")) { _ in paste() })
-        }
-        return UIMenu(children: items)
-    }
-
-    /// The item names where Open goes: the site for a page, the file for a
-    /// path, so the destination is visible before the tap.
-    static func openTitle(for target: SSHTerminalOpenTarget) -> String {
-        switch target {
-        case .web(_, let host): return host.isEmpty ? "Open Link" : "Open \(host)"
-        case .path(let path, _):
-            let name = path.split(separator: "/").last.map(String.init) ?? ""
-            return name.isEmpty ? "Open" : "Open \(name)"
         }
     }
 
@@ -1240,6 +1191,13 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             switch target {
             case .mouse:
                 channel.mouse(.release, column: cell.column, row: cell.row)
+                if gesture.state == .ended, let start = holdStart {
+                    let area = CGRect(
+                        x: min(start.x, location.x), y: min(start.y, location.y),
+                        width: abs(location.x - start.x), height: abs(location.y - start.y)
+                    ).insetBy(dx: 0, dy: -cellSize.height / 2)
+                    programDrag = (area, CACurrentMediaTime() + Self.programCopyWindow)
+                }
             case .selection:
                 channel.engine.endSelection(column: cell.column, row: cell.row)
                 if gesture.state == .ended, let snapshot = dragSnapshot {
@@ -1284,14 +1242,26 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         editMenu.presentEditMenu(with: UIEditMenuConfiguration(identifier: nil, sourcePoint: point))
     }
 
+    /// A program that took the drag and copied what it marked, as Claude Code,
+    /// tmux, and Herdr copy a mouse selection: that text is the selection, and
+    /// the menu opens on it as on one of Oppi's own. The program draws its
+    /// own mark, so Oppi adds none.
+    private func programCopied(_ text: String) {
+        guard let drag = programDrag else { return }
+        programDrag = nil
+        guard CACurrentMediaTime() <= drag.until, dragTarget == nil else { return }
+        presentSelectionMenu(SSHTerminalSelectionSnapshot(text: text, spans: []), area: drag.area)
+    }
+
     /// A drag that lifts keeps its selection marked and opens the edit menu at
-    /// it: Comment, then Copy. Nothing is copied until Copy is chosen.
-    private func presentSelectionMenu(_ selection: SSHTerminalSelectionSnapshot) {
+    /// it: Comment, then Copy. Nothing is copied until Copy is chosen. `area`:
+    /// where the selection is when the program marked it.
+    private func presentSelectionMenu(_ selection: SSHTerminalSelectionSnapshot, area: CGRect? = nil) {
         heldCell = nil
         heldOpenTarget = nil
-        menuSelection = selection
+        menuSelection = (selection, area)
         showHighlight(selection, lingering: false)
-        let bounds = highlightBounds ?? .zero
+        let bounds = highlightBounds ?? area ?? .zero
         editMenu.presentEditMenu(with: UIEditMenuConfiguration(
             identifier: nil, sourcePoint: CGPoint(x: bounds.midX, y: bounds.minY)
         ))
@@ -1316,23 +1286,6 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     private func copyHeldLink() {
         guard let held = heldCell, let link = Self.linkText(for: held) else { return }
         channel.copyLocalSelection(link)
-    }
-
-    /// What Copy puts on this device's clipboard: the word the cell shows.
-    static func copyText(for held: SSHTerminalHeldCell) -> String? {
-        held.text.isEmpty ? nil : held.text
-    }
-
-    /// What Copy Link puts there: the OSC 8 address the cell carries.
-    static func linkText(for held: SSHTerminalHeldCell) -> String? {
-        guard let hyperlink = held.hyperlink, !hyperlink.isEmpty else { return nil }
-        return hyperlink
-    }
-
-    /// The item names the link's site, like Open, so what is copied is visible.
-    static func copyLinkTitle(for link: String) -> String {
-        guard let host = URL(string: link)?.host, !host.isEmpty else { return "Copy Link" }
-        return "Copy Link to \(host)"
     }
 
     /// Starts the selection, or the mouse press in an app that asked for
@@ -1607,6 +1560,8 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
             guard let self else { return }
             self.tapIgnore.touchBegan()
             self.appScroll.cancelQueuedSteps()
+            // A copy after the next touch is not the last drag's.
+            self.programDrag = nil
         }
         historyScroll.touchMoved = { [weak self] travel in self?.leadHistory(fingerTravel: travel) }
         historyScroll.touchEnded = { [weak self] in self?.endHistoryLead() }

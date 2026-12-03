@@ -405,6 +405,9 @@ final class SSHTerminalChannel {
     private(set) var copies = 0
     /// Characters in the latest remote copy.
     private(set) var lastCopyLength = 0
+    /// A remote program's copy reached this device's clipboard: the grid
+    /// offers Comment on it when it follows a drag the program took.
+    @ObservationIgnored var remoteCopied: ((String) -> Void)?
     /// The registry closed this terminal because Oppi stayed in the background
     /// past the grace period. A terminal on screen reconnects on return.
     private(set) var closedForBackground = false
@@ -636,6 +639,7 @@ final class SSHTerminalChannel {
         UIPasteboard.general.setItems([[UTType.utf8PlainText.identifier: text]], options: [.localOnly: true])
         lastCopyLength = text.count
         copies &+= 1
+        remoteCopied?(text)
     }
 
     /// The user's own copy from a double-tap or long-press on the grid.

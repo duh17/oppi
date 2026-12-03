@@ -154,6 +154,8 @@ enum DebugHarnessLaunch {
         case "ssh-terminal-rex-list": return SSHTerminalRexListPreviewController()
         // A Rex pane whose Rex reports a dark theme, with pi drawn for it.
         case "ssh-terminal-rex-theme": return SSHTerminalPreviewController(status: .rexTheme)
+        // A Rex pane running Claude Code's full-screen view, which marks and copies a drag itself.
+        case "ssh-terminal-rex-claude": return SSHTerminalPreviewController(status: .rexClaude)
         case "audio-script-reader": return AudioScriptReaderPreviewController(themeStore: root.themeStore)
         default: return nil
         }

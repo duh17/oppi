@@ -1,6 +1,7 @@
 import XCTest
 
-/// A Rex terminal's pane swipe puts the pane it moves to on the grid.
+/// A Rex terminal's pane swipe puts the pane it moves to on the grid, and a
+/// drag over a program that selects for itself offers Comment.
 ///
 /// `SCREENSHOT_SCREEN=ssh-terminal-rex-panes` is a real `RexSessionConnection`
 /// against a fake Rex session of three panes (`RexFakeSession`), so a swipe runs
@@ -19,10 +20,10 @@ final class SSHTerminalRexLivePanesUITests: XCTestCase {
         continueAfterFailure = false
     }
 
-    private func launch() {
+    private func launch(screen: String = "ssh-terminal-rex-panes") {
         app = OppiTestLaunch.makeApp()
         app.launchArguments += ["--screenshot-preview"]
-        app.launchEnvironment["SCREENSHOT_SCREEN"] = "ssh-terminal-rex-panes"
+        app.launchEnvironment["SCREENSHOT_SCREEN"] = screen
         app.launchEnvironment["SCREENSHOT_COLOR_SCHEME"] = "dark"
         app.launch()
         XCTAssertEqual(app.wait(for: .runningForeground, timeout: 10), true)
@@ -104,5 +105,36 @@ final class SSHTerminalRexLivePanesUITests: XCTestCase {
         XCTAssertTrue(waitFor(gridPane(grid) == paneName(switcher) && gridPane(grid) != second),
                       "The grid did not follow to the third pane: \(gridPane(grid)) vs \(paneName(switcher))")
         attachScreenshot("rex-pane-3")
+    }
+
+    /// Claude Code's full-screen view takes the mouse, so a touch-and-hold
+    /// drag over its answer goes to Claude Code, which marks the text itself
+    /// and copies it. Lifting the finger still offers Comment on that text, and
+    /// Comment opens the comment box.
+    /// `SCREENSHOT_SCREEN=ssh-terminal-rex-claude` is a fake Rex pane whose
+    /// program sets Claude Code's modes and does what it does with a drag.
+    func testAHoldDragOverAProgramThatSelectsItselfOffersComment() throws {
+        launch(screen: "ssh-terminal-rex-claude")
+        let grid = element("sshTerminal.grid")
+        XCTAssertTrue(grid.waitUntilExists(timeout: 15), "The terminal grid never appeared")
+        XCTAssertTrue(waitFor(!gridPane(grid).isEmpty), "The Claude pane never reached the grid")
+        // Let the pane's screen and size settle before the drag.
+        RunLoop.current.run(until: Date().addingTimeInterval(1))
+
+        // From "Oppi" on the answer's first line to the end of its second (SF Mono 13 rows are about 15.5 pt).
+        let origin = grid.coordinate(withNormalizedOffset: .zero)
+        origin.withOffset(CGVector(dx: 20, dy: 39))
+            .press(forDuration: 0.8, thenDragTo: origin.withOffset(CGVector(dx: 280, dy: 54)))
+        let comment = app.menuItems["Comment"]
+        let offered = comment.waitUntilExists(timeout: 5)
+        attachScreenshot("rex-claude-selection")
+        XCTAssertTrue(offered, "Lifting from a drag the program marked did not offer Comment")
+
+        comment.tap()
+        XCTAssertTrue(
+            app.descendants(matching: .any)["review-comment.inline-composer"].waitUntilExists(timeout: 5),
+            "Comment did not open the comment box"
+        )
+        attachScreenshot("rex-claude-comment")
     }
 }
