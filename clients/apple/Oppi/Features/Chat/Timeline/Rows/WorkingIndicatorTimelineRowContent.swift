@@ -32,7 +32,7 @@ struct WorkingRowWork {
 
 /// Working indicator row: [20x20 spinner][6pt gap][working text][time · steps ›],
 /// starting at the row's leading edge like every other row's content. The
-/// spinner (Metal orbs, braille dots, Game of Life, or the pushed Pi mark via Settings, or an
+/// spinner (Metal orbs, braille dots, Game of Life, or the living π via Settings, or an
 /// extension's frames) is its only moving part. The text sits in its own
 /// column so an extension's working detail can join it later.
 final class WorkingIndicatorTimelineRowContentView: UIView, UIContentView {

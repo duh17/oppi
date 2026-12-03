@@ -40,7 +40,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 - **Full** (default): shows every tool call and thinking block.
 - **Chat**: bubbles for your messages, plain text replies, and collapsed `"Worked"` summaries you tap to expand.
 
-**Animations** is **On**, **Short**, or **Off** (Reduce Motion and Low Power Mode always hold animations still). **Busy Animation** picks what a running turn shows, with a live preview: **Orbiting**, **Searching**, **Solving**, **Pi** (braille dots), **GoL** (Game of Life), or **Pushing** (the Pi mark, its blocks pushed around by a dot in the model's color). **Top Bar** chooses and orders **Files**, **Git**, **Outline**, **Context**, and **Terminal** on the chat bar; the rest stay in **…**.
+**Animations** is **On**, **Short**, or **Off** (Reduce Motion and Low Power Mode always hold animations still). **Busy Animation** picks what a running turn shows, with a live preview: **Orbiting**, **Searching**, **Solving**, **Pi** (braille dots), **GoL** (Game of Life), or **Elves** (the sidebar's π, two elves in the model's color moving its blocks around). **Top Bar** chooses and orders **Files**, **Git**, **Outline**, **Context**, and **Terminal** on the chat bar; the rest stay in **…**.
 
 ## Server Settings
 

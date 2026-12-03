@@ -13,13 +13,20 @@ import UIKit
 /// rest after it. Core Animation plays the motion; there is no
 /// per-frame work in the app.
 ///
+/// The busy spinner runs it busy (`isBusy`): the first job starts as soon as
+/// it may run and each next job follows with no rest, so a turn shows motion
+/// from its start; its elves take the model's colour (`elfColor`).
+///
 /// Long-pressing the mark opens the 3D scene it is a flat drawing of
 /// (`LivingPiSceneViewController`); VoiceOver's activation runs the same
 /// action.
 ///
 /// It runs only while it is in a window, shown, its scene is in the
 /// foreground, Low Power Mode and Reduce Motion are off, and UIKit animations
-/// are on (UI tests turn them off). Otherwise it holds still. Stopping drops
+/// are on (UI tests turn them off). Otherwise it holds still. A hidden
+/// ancestor, such as a chat row's cell waiting for reuse (still in the
+/// window), plans no job either: the mark checks again after a rest, or
+/// after `busyRetry` when busy. Stopping drops
 /// the running animations: the layers already hold the job's end state, which
 /// is where the next job starts.
 final class LivingPiMarkView: UIView {
@@ -36,11 +43,23 @@ final class LivingPiMarkView: UIView {
     private static let cornerFraction: CGFloat = 23.0 / 85.0
     private static let elfFraction: CGFloat = 0.4
     private static let frameRate = CAFrameRateRange(minimum: 10, maximum: 20, preferred: 20)
+    /// A busy mark that may not play now looks again this soon, so motion
+    /// comes back quickly when its row scrolls back into view.
+    private static let busyRetry: TimeInterval = 0.5
 
     /// The theme's foreground: the π's white cells and the elves.
     var inkColor: UIColor = .label {
         didSet { applyColors() }
     }
+
+    /// The elves' colour; nil draws them in `inkColor`.
+    var elfColor: UIColor? {
+        didSet { applyColors() }
+    }
+
+    /// Jobs back to back, the first at once, instead of the 2–6 s rest
+    /// before each. Set it before the mark goes into a window.
+    var isBusy = false
 
     /// The mark's long press: the owner opens the 3D scene the mark is a flat
     /// drawing of. VoiceOver's activation runs the same action
@@ -136,10 +155,10 @@ final class LivingPiMarkView: UIView {
     }
 
     private func applyColors() {
-        let ink = inkColor.resolvedColor(with: traitCollection).cgColor
+        let elf = (elfColor ?? inkColor).resolvedColor(with: traitCollection).cgColor
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        for layer in elfLayers { layer.backgroundColor = ink }
+        for layer in elfLayers { layer.backgroundColor = elf }
         for (layer, block) in zip(blockLayers, planner.blocks) {
             layer.backgroundColor = color(block.tint).resolvedColor(with: traitCollection).cgColor
         }
@@ -181,7 +200,7 @@ final class LivingPiMarkView: UIView {
 
     private func updateRunning() {
         if mayRun {
-            if wakeTimer == nil { wake(after: planner.rest()) }
+            if wakeTimer == nil { wake(after: isBusy ? 0 : planner.rest()) }
         } else {
             wakeTimer?.invalidate()
             wakeTimer = nil
@@ -193,7 +212,8 @@ final class LivingPiMarkView: UIView {
         let timer = Timer(timeInterval: delay, repeats: false) { [weak self] _ in
             MainActor.assumeIsolated { self?.runJob() }
         }
-        timer.tolerance = 0.5
+        // Busy jobs follow each other; a late wake would show as a rest.
+        timer.tolerance = isBusy ? 0.05 : 0.5
         RunLoop.main.add(timer, forMode: .common)
         wakeTimer = timer
     }
@@ -203,12 +223,21 @@ final class LivingPiMarkView: UIView {
         guard mayRun else { return }
         // UI tests launch with UIKit animations off; a mark that keeps
         // animating would hold their idle wait.
-        guard UIView.areAnimationsEnabled, let job = planner.nextJob() else {
-            wake(after: planner.rest())
+        guard UIView.areAnimationsEnabled, !isHiddenByAncestor, let job = planner.nextJob() else {
+            wake(after: isBusy ? Self.busyRetry : planner.rest())
             return
         }
         play(job)
-        wake(after: job.duration + planner.rest())
+        wake(after: job.duration + (isBusy ? 0 : planner.rest()))
+    }
+
+    private var isHiddenByAncestor: Bool {
+        var view = superview
+        while let current = view {
+            if current.isHidden { return true }
+            view = current.superview
+        }
+        return false
     }
 
     @objc nonisolated private func sceneDidEnterBackground(_ note: Notification) {

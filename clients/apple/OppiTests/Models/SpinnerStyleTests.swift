@@ -75,6 +75,14 @@ struct AppearanceStylePreferenceTests {
         #expect(defaults.string(forKey: Store.spinnerStyleKey) == "searching")
     }
 
+    /// The living π took the pushed Pi mark's place: a choice stored before
+    /// keeps a Pi mark rather than falling back to the orbs.
+    @Test func storedPushedPiChoiceReadsAsTheLivingPi() throws {
+        let defaults = try makeDefaults()
+        defaults.set("piPush", forKey: Store.spinnerStyleKey)
+        #expect(Store.spinnerStyle(in: defaults) == .livingPi)
+    }
+
     @Test func unsetDictationDefaultsToRing() throws {
         #expect(Store.dictationIndicatorStyle(in: try makeDefaults()) == .ring)
     }

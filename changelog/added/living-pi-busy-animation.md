@@ -1,0 +1,1 @@
+- **Client:** **Settings → Chat → Busy Animation** has a new **Elves** style: the sidebar's π, with two elves in the model's color moving its blocks around while a turn runs. The page's preview plays it; Reduce Motion holds it still.

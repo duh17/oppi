@@ -36,18 +36,6 @@ enum PiAvatarRenderer {
         ),
     ]
 
-    /// The mark's three blocks (the top bar, the stem, the leg), in that order:
-    /// each one's brand color and its outline on the mark's own 4 × 4 lattice,
-    /// one unit per cell, so (0, 0) is the mark's top-left corner and (4, 4)
-    /// its bottom-right.
-    static let blocks: [(color: UIColor, pathInCells: CGPath)] = parts.map { part in
-        let toCells = CGAffineTransform(scaleX: 4 / markExtent, y: 4 / markExtent)
-            .translatedBy(x: -markOrigin, y: -markOrigin)
-        let path = CGMutablePath()
-        path.addPath(part.path.cgPath, transform: toCells)
-        return (part.color, path)
-    }
-
     /// `style` and `themeID` default to the current preference and theme.
     static func render(size: CGFloat, style: PiIconStyle? = nil, themeID: ThemeID? = nil) -> UIImage {
         let style = style ?? AppPreferences.Appearance.piIconStyle

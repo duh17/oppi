@@ -7,9 +7,11 @@ enum SpinnerStyle: String, CaseIterable, Sendable {
     case solving
     case brailleDots
     case gameOfLife
-    /// The Pi mark from the top of a chat, its blocks pushed around by a dot
-    /// in the model's color.
-    case piPush
+    /// The sidebar's living π (`LivingPiMarkView`): two elves, in the
+    /// model's color, moving the icon's blocks around. Its raw value is the
+    /// earlier pushed Pi mark's, which it replaced, so that stored choice
+    /// lands here.
+    case livingPi = "piPush"
 
     var displayName: String {
         switch self {
@@ -18,7 +20,7 @@ enum SpinnerStyle: String, CaseIterable, Sendable {
         case .solving: return "Solving"
         case .brailleDots: return "Pi"
         case .gameOfLife: return "GoL"
-        case .piPush: return "Pushing"
+        case .livingPi: return "Elves"
         }
     }
 
