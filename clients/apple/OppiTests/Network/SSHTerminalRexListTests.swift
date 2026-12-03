@@ -142,10 +142,12 @@ struct SSHTerminalRexListRowTests {
         return rows(.init(snapshot: RexSnapshot(sessions: sessions), collapsed: all.subtracting(ids)))
     }
 
-    /// A pane's icon is the bar's pane switcher's, by its one rule: a monogram
-    /// of the title's first character while the pane's program reports
-    /// status, else of the app its status names, else of Rex's label; the
-    /// terminal glyph for a shell that never reported.
+    /// A pane whose harness is known leads with its mark and drops the
+    /// program's own mark from its title; any other pane's icon is the bar's
+    /// pane switcher's, by its one rule: a monogram of the title's first
+    /// character while the pane's program reports status, else of the app its
+    /// status names, else of Rex's label; the terminal glyph for a shell that
+    /// never reported.
     @Test func expandedPanesDrawTheBarsIconsAndNameTheirFolder() throws {
         let agents = [
             RexSnapshot.Pane(blockID: "pi", label: "shell", title: "\u{03C0} - oppi", pwd: "file://studio/Users/alex/workspace/oppi", records: [working]),
@@ -161,8 +163,10 @@ struct SSHTerminalRexListRowTests {
         for (pane, source) in zip(panes, agents) {
             #expect(pane.icon == SSHTerminalPaneIcon(program: RexSessionState.program(title: source.title, records: source.records, label: source.label)))
         }
-        // The title when it says more than the name; the folder whole, home as `~`.
-        #expect(panes.map(\.detail) == ["\u{03C0} - oppi", nil, nil, nil])
+        // The record's app names pi; the blocked record names no app.
+        #expect(panes.map(\.harness) == [.pi, nil, .pi, nil])
+        // The title, without the mark the tile draws; else the harness; the folder whole, home as `~`.
+        #expect(panes.map(\.headline) == ["oppi", "\u{2733} Fixing", "pi", "zsh"])
         #expect(panes.map(\.folder) == ["~/workspace/oppi", "~/server", nil, "/"])
         #expect(panes.map(\.isFocused) == [false, true, false, false])
         #expect(panes.map(\.needsYou) == [false, true, false, false])
@@ -193,20 +197,38 @@ struct SSHTerminalRexListRowTests {
         #expect(listed.map(\.id) == ["header", "session|a", "session|b", "pane|b|b1"])
         let flags: [Bool] = listed.compactMap { if case .session(let session) = $0.kind { session.isExpanded } else { nil } }
         #expect(flags == [false, true])
+        // An empty session is its heading alone, which says so.
         let empty = expandedRows([session("e", "e", [])], expanding: ["e"])
-        #expect(empty.map(\.id) == ["header", "session|e", "nopanes|e"])
+        #expect(empty.map(\.id) == ["header", "session|e"])
+        let heading: SSHTerminalRexListSession? = empty.compactMap { if case .session(let session) = $0.kind { session } else { nil } }.first
+        #expect(heading?.isEmpty == true && heading?.summary == "No panes")
+        #expect(heading?.accessibilityLabel == "e, No panes")
     }
 
     /// The screen lays a Rex out as its heading, a card of what it says about its
     /// connection, and each session's heading over the card of its panes.
     @Test func aRexIsItsHeadingThenEachSessionsHeadingOverItsPanesCard() {
-        let sessions = [session("a", "a", [[pane("a1"), pane("a2")]]), session("b", "b", [[pane("b1")]])]
+        // An empty session between two others is its heading alone, with no card.
+        let sessions = [
+            session("a", "a", [[pane("a1"), pane("a2")]]), session("e", "e", [[]]), session("b", "b", [[pane("b1")]]),
+        ]
         let groups = SSHTerminalRexListRow.groups(
             hostName: "studio", state: .init(snapshot: RexSnapshot(sessions: sessions), collapsed: ["b"], manageFailure: "Could not rename.")
         )
-        #expect(groups.map(\.id) == ["heading", "status", "session|a", "panes|a", "session|b"])
-        #expect(groups.map(\.style) == [.heading, .card, .heading, .card, .heading])
+        #expect(groups.map(\.id) == ["heading", "status", "session|a", "panes|a", "session|e", "session|b"])
+        #expect(groups.map(\.style) == [.heading, .card, .heading, .card, .heading, .heading])
         #expect(groups[3].rows.map(\.id) == ["pane|a|a1", "pane|a|a2"])
+    }
+
+    /// A heading titles a host by its machine name, with the account under it;
+    /// an address is a machine's whole name, never its first octet.
+    @Test func aHeadingNamesTheMachineAndTheAccountApart() {
+        let tailnet = SSHTerminalRexListHostName("alex@mac-studio.tail4f2c9a.ts.net")
+        #expect(tailnet.machine == "mac-studio" && tailnet.account == "alex")
+        #expect(SSHTerminalRexListHostName("dev@192.168.1.20").machine == "192.168.1.20")
+        #expect(SSHTerminalRexListHostName("fd7a:115c:a1e0::1").machine == "fd7a:115c:a1e0::1")
+        #expect(SSHTerminalRexListHostName("studio") == SSHTerminalRexListHostName("studio."))
+        #expect(SSHTerminalRexListHostName("studio").account == nil)
     }
 
     @Test func aSessionNamesTheFolderItsFocusedPaneIsIn() {
@@ -1169,16 +1191,15 @@ struct SSHTerminalRexSectionTests {
         let actions = try #require(rowElement(first)?.accessibilityCustomActions)
         #expect(actions.map(\.name) == ["Rename", "Close Session", "New Pane", "Hide Panes"], "VoiceOver reaches the disclosure through the row too")
 
-        // A pane row reads as the pane, with its folder and who waits, and when its
-        // program last moved. The time is relative to now, so only its shape is fixed.
+        // A pane row reads as what its program is doing, with its window, folder,
+        // and who waits; its value is its status and when its program last moved.
+        // The time is relative to now, so only its shape is fixed. This fake Rex says
+        // a bare shell runs in the pane, so its record's app names no harness.
         let pane = try #require(actionCells(in: rig).first { $0.accessibilityIdentifier == prefix + claudeBlock })
-        let label = try #require(pane.accessibilityLabel)
-        #expect(label.hasPrefix("claude, in window agents, Fixing the build, "))
-        #expect(label.hasSuffix("needs you"))
-        #expect(label.contains("ago"), "the record's own time rides in the label: \(label)")
+        #expect(pane.accessibilityLabel == "Fixing the build, in window agents, ~/workspace/oppi, needs you")
         let value = try #require(pane.accessibilityValue)
         #expect(value.hasPrefix("Needs approval"), "the value is \(value)")
-        #expect(value.contains("ago"), "the value is \(value)")
+        #expect(value.contains("ago"), "the record's own time rides in the value: \(value)")
 
         // Fold it: only that session's panes go.
         button.sendActions(for: .touchUpInside)
@@ -1665,7 +1686,6 @@ struct SSHTerminalRexSectionTests {
         let world = RexFakeWorld.preview()
         let rig = try mountTab([rexHost], standIn: { _ in RexPreviewStreamHost(world: world) })
         defer { rig.tearDown() }
-        let prefix = "sshTerminal.rexList.\(rexHost.id.uuidString)."
         try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
             self.pass(rig)
             return self.paneCells(in: rig).count == 4
@@ -1684,11 +1704,12 @@ struct SSHTerminalRexSectionTests {
         try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
             self.pass(rig)
             return self.paneCells(in: rig).count == 3
-                && self.collectionCells(rig.list).contains { $0.accessibilityIdentifier == prefix + "nopanes|" + self.dotfilesSession }
-        }, "the closed pane leaves the card, and the session says it has none")
+                && self.sessionCells(in: rig).last.map { self.rowElement($0)?.accessibilityLabel == "dotfiles, No panes" } == true
+        }, "the closed pane leaves the card, and the session's heading says it has none")
+        let cell = try #require(self.sessionCells(in: rig).last)
+        #expect(disclosure(cell)?.accessibilityIdentifier == nil, "an empty session has nothing to fold")
 
         // The empty session's Close Session asks nothing and closes it.
-        let cell = try #require(self.sessionCells(in: rig).last)
         let action = try customAction("Close Session", of: cell)
         _ = action.actionHandler?(action)
         #expect(rig.list.presentedViewController == nil, "an empty session has nothing to confirm")
@@ -1697,7 +1718,6 @@ struct SSHTerminalRexSectionTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             self.pass(rig)
             return self.sessionCells(in: rig).count == 1
-                && !self.collectionCells(rig.list).contains { $0.accessibilityIdentifier == prefix + "nopanes|" + self.dotfilesSession }
         })
     }
 

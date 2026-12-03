@@ -152,6 +152,8 @@ enum DebugHarnessLaunch {
         case "ssh-terminal-rex-scrollback": return SSHTerminalPreviewController(status: .rexScrollback)
         case "ssh-terminal-rex-busy": return SSHTerminalPreviewController(status: .rexBusy)
         case "ssh-terminal-rex-list": return SSHTerminalRexListPreviewController()
+        // One host's Rex with Claude Code, pi, Codex, a shell, Neovim, and an empty session.
+        case "ssh-terminal-rex-list-agents": return SSHTerminalRexListPreviewController(fixture: .agents)
         // A Rex pane whose Rex reports a dark theme, with pi drawn for it.
         case "ssh-terminal-rex-theme": return SSHTerminalPreviewController(status: .rexTheme)
         // A Rex pane running Claude Code's full-screen view, which marks and copies a drag itself.

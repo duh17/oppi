@@ -130,7 +130,9 @@ In a terminal that Oppi started in Herdr, **Browse Files Here** and relative pat
 
 ### Find your Rex sessions
 
-**Rex** in the sidebar lists every Rex this device reaches, one section each. A section's heading says **Rex via Tailscale** or **Rex via SSH**, and how many panes need you.
+**Rex** in the sidebar lists every Rex this device reaches, one section each. A section's heading names the machine, then the account, **via Tailscale** or **via SSH**, and how many panes need you.
+
+Each pane row starts with the mark of the coding agent running in it, such as Claude Code, pi, or Codex, found from the processes Rex reports; a shell or other program shows a terminal tile. The row shows the pane's title, its folder, and the program's status. A session with no panes is one line that says **No panes**.
 
 Oppi reaches a Rex in two ways:
 

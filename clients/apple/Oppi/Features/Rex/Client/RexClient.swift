@@ -1915,7 +1915,7 @@ final class RexSessionConnection: SSHTerminalConnection, Sendable {
 
     private static func name(of block: String, in state: State) -> String {
         RexSnapshot.Pane(
-            blockID: block, label: state.labels[block], title: state.titles[block], pwd: nil, records: [], command: nil
+            blockID: block, label: state.labels[block], title: state.titles[block], pwd: nil, records: []
         ).displayName
     }
 

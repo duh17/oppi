@@ -149,8 +149,9 @@ enum SSHTerminalRexPaneMenu {
     }
 }
 
-/// The icon a pane has in the bar's switcher. One rule for every pane, with
-/// no knowledge of any program: a pane whose program reports status (OSC
+/// The icon a pane has in the bar's switcher, and on the Rex screen for a pane
+/// whose harness has no mark (`SSHTerminalRexListTile`). One rule for every
+/// pane, with no knowledge of any program: a pane whose program reports status (OSC
 /// 7501) is a monogram tile of the first character of its name, which is the
 /// program's own mark when it puts one first in its title (`π - …`, `✳ …`);
 /// a plain shell, and a program with nothing to start a monogram from, is the

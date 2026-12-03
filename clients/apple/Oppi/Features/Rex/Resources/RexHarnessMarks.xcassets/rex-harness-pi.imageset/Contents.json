@@ -1,0 +1,12 @@
+{
+  "images" : [
+    {
+      "filename" : "rex-harness-pi.png",
+      "idiom" : "universal"
+    }
+  ],
+  "info" : {
+    "author" : "xcode",
+    "version" : 1
+  }
+}

@@ -588,12 +588,15 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
         content.secondaryTextProperties.color = palette.ui.comment
         cell.accessories = []
         cell.accessibilityTraits = []
+        cell.accessibilityLabel = nil
         cell.indentationLevel = 0
         switch row.kind {
         case .header(let name, let needsYou):
             // The Rex as a title over its sessions, with Rex's mark at a title's
-            // symbol size, and how it is reached and who waits under its name.
-            content.text = name
+            // symbol size: the machine's short name, and under it the account, how
+            // it is reached, and who waits. The whole name is VoiceOver's.
+            let host = SSHTerminalRexListHostName(name)
+            content.text = host.machine
             content.textProperties.font = UIFont.scaled(.title3, .semibold)
             content.textProperties.numberOfLines = 1
             content.image = SymbolSizedLogo.image(
@@ -604,10 +607,19 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
             )
             content.imageProperties.tintColor = palette.ui.fg
             content.imageToTextPadding = 12
-            let route = routeLabels[hostID].map { "Rex via \($0)" } ?? "Rex"
-            content.secondaryText = needsYou > 0 ? route + " \u{00B7} " + RexSnapshot.needsYouText(needsYou) : route
-            content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
-            content.secondaryTextProperties.color = needsYou > 0 ? palette.orange : palette.comment
+            let route = routeLabels[hostID].map { "via \($0)" } ?? "Rex"
+            let footnote = UIFont.preferredFont(forTextStyle: .footnote)
+            let place = [host.account, route].compactMap { $0 }.joined(separator: " \u{00B7} ")
+            let secondary = NSMutableAttributedString(string: place, attributes: [.font: footnote, .foregroundColor: palette.ui.comment])
+            if needsYou > 0 {
+                secondary.append(NSAttributedString(
+                    string: " \u{00B7} " + RexSnapshot.needsYouText(needsYou),
+                    attributes: [.font: UIFont.scaled(.footnote, .semibold), .foregroundColor: palette.ui.orange]
+                ))
+            }
+            content.secondaryAttributedText = secondary
+            content.secondaryTextProperties.numberOfLines = 1
+            cell.accessibilityLabel = [name, secondary.string].joined(separator: ", ")
             content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0)
             cell.accessibilityIdentifier = "\(prefix).header"
             cell.accessibilityTraits = .header
@@ -656,30 +668,25 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
         let perform: () -> Void = { [weak self] in self?.activateRexRow(host: hostID, id: id) }
         switch row.kind {
         case .pane(let pane):
-            // The program, then its folder in the quiet colour on the same line, as
-            // a prompt reads; the pane Rex types into is bold, as in the overview.
-            let body = UIFont.preferredFont(forTextStyle: .body)
-            let name = NSMutableAttributedString(string: pane.name, attributes: [
-                .font: pane.isFocused
-                    ? body.fontDescriptor.withSymbolicTraits(.traitBold).map { UIFont(descriptor: $0, size: 0) } ?? body : body,
-                .foregroundColor: palette.ui.fg,
-            ])
-            // A shell that titles itself with its folder already says where it is.
-            if let folder = pane.folder, !pane.name.hasPrefix("~"), !pane.name.hasPrefix("/") {
-                name.append(NSAttributedString(string: "  " + folder, attributes: [.font: body, .foregroundColor: palette.ui.comment]))
-            }
-            content.attributedText = name
+            // The harness's tile, what the program is doing, and under it where and
+            // how long ago; the pane Rex types into is semibold.
+            content.text = pane.headline
+            content.textProperties.font = pane.isFocused ? UIFont.scaled(.body, .semibold) : .preferredFont(forTextStyle: .body)
             content.textProperties.numberOfLines = 1
-            content.textProperties.lineBreakMode = .byTruncatingMiddle
-            content.secondaryText = pane.detail
+            content.textProperties.lineBreakMode = .byTruncatingTail
+            content.secondaryText = pane.subtitle
             content.secondaryTextProperties.font = .preferredFont(forTextStyle: .footnote)
             content.secondaryTextProperties.numberOfLines = 1
-            content.image = pane.icon.image()
-            content.imageProperties.tintColor = palette.ui.comment
-            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
-            // How long ago the pane's program last moved rides in the status label;
-            // the chevron says a tap opens it.
-            cell.accessories = cell.statusAccessories(for: pane.status, themeID: themeID, suffix: pane.activity)
+            content.secondaryTextProperties.lineBreakMode = .byTruncatingHead
+            content.textToSecondaryTextVerticalPadding = 2
+            let side = SSHTerminalRexListTile.side
+            content.image = SSHTerminalRexListTile.image(for: pane, themeID: themeID)
+            content.imageProperties.maximumSize = CGSize(width: side, height: side)
+            content.imageProperties.reservedLayoutSize = CGSize(width: side, height: side)
+            content.imageToTextPadding = 12
+            content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: 9, leading: 0, bottom: 9, trailing: 0)
+            // The status at the row's end; the chevron says a tap opens it.
+            cell.accessories = cell.paneStatusAccessories(for: pane.status, themeID: themeID)
                 + [.disclosureIndicator(options: .init(tintColor: palette.ui.comment))]
             cell.configureAction(
                 identifier: "\(prefix).\(pane.blockID)",

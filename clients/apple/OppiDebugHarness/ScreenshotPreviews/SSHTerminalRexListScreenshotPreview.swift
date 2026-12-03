@@ -30,6 +30,10 @@ final class RexPreviewStreamHost: RexStreamHost {
 /// (`RexFakeHost.preview()`: two sessions, one with a pane waiting on a
 /// permission), and a tap on a session opens a fake Rex session terminal, as
 /// the real screen opens the host's own.
+///
+/// `ssh-terminal-rex-list-agents`: one saved host by its long Tailscale name,
+/// whose Rex runs Claude Code, pi, Codex, a shell, Neovim, and an empty
+/// session (`RexFakeWorld.agents()`), with process facts as Rex reports them.
 final class SSHTerminalRexListPreviewController: PreviewRootController {
     static let rexHostID = UUID(uuid: (0x5E, 0x5E, 0x5E, 0x5E, 0, 0, 0x40, 0, 0x80, 0, 0, 0, 0, 0, 0, 1))
 
@@ -40,7 +44,13 @@ final class SSHTerminalRexListPreviewController: PreviewRootController {
         deinit { tasks.forEach { $0.cancel() } }
     }
 
-    init() {
+    /// The fake Rex every host reads, and the hosts listed.
+    enum Fixture {
+        case twoHosts
+        case agents
+    }
+
+    init(fixture: Fixture = .twoHosts) {
         if ProcessInfo.processInfo.environment["SCREENSHOT_COLOR_SCHEME"] == "light" {
             ScreenshotVolatileDefaults.applyTheme(.light)
         } else {
@@ -51,12 +61,21 @@ final class SSHTerminalRexListPreviewController: PreviewRootController {
             coordinator: ConnectionCoordinator(serverStore: ServerStore()),
             themeStore: themeStore
         )
-        let list = Self.makeList(hosts: [
-            SSHTerminalProfile(
-                id: Self.rexHostID, host: "mac-studio.invalid", username: "alex", opensRexSessions: true
-            ),
-            SSHTerminalProfile(host: "devbox.invalid", port: 2222, username: "dev", authentication: .deviceKey),
-        ])
+        let list = switch fixture {
+        case .twoHosts:
+            Self.makeList(hosts: [
+                SSHTerminalProfile(
+                    id: Self.rexHostID, host: "mac-studio.invalid", username: "alex", opensRexSessions: true
+                ),
+                SSHTerminalProfile(host: "devbox.invalid", port: 2222, username: "dev", authentication: .deviceKey),
+            ])
+        case .agents:
+            Self.makeList(hosts: [
+                SSHTerminalProfile(
+                    id: Self.rexHostID, host: "mac-studio.tail4f2c9a.ts.net", username: "alex", opensRexSessions: true
+                ),
+            ], world: { RexFakeWorld.agents() })
+        }
         super.init(
             root: root,
             themeStore: themeStore,
@@ -68,7 +87,9 @@ final class SSHTerminalRexListPreviewController: PreviewRootController {
     /// persistent defaults and no Keychain are written), each host's Rex the
     /// fake one, off the tailnet. A tapped session opens a fake Rex session
     /// terminal pushed over the list, as the real screen opens the host's own.
-    static func makeList(hosts: [SSHTerminalProfile]) -> RexListViewController {
+    static func makeList(
+        hosts: [SSHTerminalProfile], world: @escaping @MainActor () -> RexFakeWorld = { RexFakeWorld.preview() }
+    ) -> RexListViewController {
         applyCatalog(hosts)
         // The list is made with the factory that opens its sessions, so the
         // factory reaches the list through a reference set once it exists.
@@ -76,7 +97,7 @@ final class SSHTerminalRexListPreviewController: PreviewRootController {
         let consumers = Consumers()
         let list = RexListViewController(makeFollower: { profile in
             let follower = SSHTerminalRexFollower(
-                profile: profile, promptsAutomatically: false, standIn: RexPreviewStreamHost()
+                profile: profile, promptsAutomatically: false, standIn: RexPreviewStreamHost(world: world())
             )
             follower.monitor.openPane = { pane in
                 Task { @MainActor in

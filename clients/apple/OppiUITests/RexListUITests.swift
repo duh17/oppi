@@ -100,16 +100,18 @@ final class RexListUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(waitFor(!app.buttons[prefix + oppi].exists, timeout: 5), "The closed session leaves the list")
         XCTAssertTrue(waitFor(!app.cells[prefix + claude].exists, timeout: 5), "Its panes go with it")
 
-        // dotfiles' only pane closes the same way; the session stays with No panes,
-        // and its ⋯ now closes it with nothing to ask.
+        // dotfiles' only pane closes the same way; the session stays as its heading
+        // saying No panes, with nothing to fold, and its ⋯ now closes it with
+        // nothing to ask.
         let codexRow = app.cells[prefix + codex]
         XCTAssertTrue(codexRow.waitUntilExists(timeout: 5))
         codexRow.swipeLeft()
         let closeLastPane = app.buttons["Close"].firstMatch
         XCTAssertTrue(closeLastPane.waitUntilExists(timeout: 5))
         closeLastPane.tap()
-        let noPanes = app.cells[prefix + "nopanes|" + dotfiles]
-        XCTAssertTrue(waitFor(noPanes.exists, timeout: 5), "An emptied session says it has no panes")
+        let emptied = app.buttons[prefix + dotfiles]
+        XCTAssertTrue(waitFor(emptied.exists && emptied.label == "dotfiles, No panes", timeout: 5), "An emptied session says it has no panes")
+        XCTAssertFalse(app.buttons[prefix + dotfiles + ".disclosure"].exists, "An empty session has nothing to fold")
         attachScreenshot("rex-session-no-panes")
         app.buttons[prefix + dotfiles + ".menu"].tap()
         let closeEmpty = app.buttons["Close Session"].firstMatch

@@ -813,7 +813,7 @@ struct SSHTerminalRexControlTests {
     /// on the pane this terminal shows.
     @Test func aPaneRowTellsItsPlaceTheProgramAndTheFolder() throws {
         func pane(_ block: String, title: String, pwd: String?, command: String? = nil) -> RexSnapshot.Pane {
-            RexSnapshot.Pane(blockID: block, label: nil, title: title, pwd: pwd, records: [], command: command)
+            RexSnapshot.Pane(blockID: block, label: nil, title: title, pwd: pwd, records: [], foreground: command.map { RexPaneForeground(command: $0) })
         }
         // Two shells of one session in one folder, both called the same: the
         // place in the strip and the check tell them apart.
@@ -858,7 +858,7 @@ struct SSHTerminalRexControlTests {
     @Test func thisPaneSaysWhatRunsWhereWhenNothingReportsStatus() throws {
         let pane = RexSnapshot.Pane(
             blockID: "a", label: nil, title: "~/.c/dotfiles", pwd: "file://studio/Users/alex/.c/dotfiles",
-            records: [], command: "pi"
+            records: [], foreground: RexPaneForeground(command: "pi")
         )
         let sections = SSHTerminalRexPanelContent.sections(
             settings: .init(), sessionID: "s1", state: state, snapshot: RexSnapshot(sessions: [session("s1", "oppi", panes: [pane])]),
@@ -878,7 +878,7 @@ struct SSHTerminalRexControlTests {
         func reported(
             _ command: String?, _ records: [SSHTerminalPaneRecord] = [], pwd: String? = nil
         ) -> RexSnapshot.Pane {
-            RexSnapshot.Pane(blockID: "b", label: nil, title: "sh", pwd: pwd, records: records, command: command)
+            RexSnapshot.Pane(blockID: "b", label: nil, title: "sh", pwd: pwd, records: records, foreground: command.map { RexPaneForeground(command: $0) })
         }
         #expect(SSHTerminalRexPanelClose.pane(name: "~/.c/dotfiles", reported: reported(nil), reports: false) == nil)
         #expect(SSHTerminalRexPanelClose.pane(name: "sh", reported: reported("vim"), reports: false) == .init(
@@ -907,7 +907,7 @@ struct SSHTerminalRexControlTests {
         func running(_ title: String, command: String? = nil, reports: Bool = false) -> RexSnapshot.Pane {
             RexSnapshot.Pane(
                 blockID: title, label: nil, title: title, pwd: nil,
-                records: reports ? [record(.working)] : [], command: command
+                records: reports ? [record(.working)] : [], foreground: command.map { RexPaneForeground(command: $0) }
             )
         }
         #expect(SSHTerminalRexPanelClose.session(name: "dotfiles", panes: []) == nil)

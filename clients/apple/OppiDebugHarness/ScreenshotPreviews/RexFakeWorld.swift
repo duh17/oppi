@@ -26,6 +26,10 @@ final class RexFakeWorld: Sendable {
         /// shell with nothing in front of it says neither, as an idle one does.
         var command: String? = nil
         var commandPwd: String? = nil
+        /// The whole `process` answer's `foreground` and `ancestors`, as Rex's
+        /// JSON (`"foreground":{…},"ancestors":[…]`), for a pane whose program
+        /// is spelled out the way Rex reports it; it wins over `command`.
+        var processFacts: String? = nil
     }
 
     struct Window: Sendable {
@@ -123,6 +127,9 @@ final class RexFakeWorld: Sendable {
             // The shell the terminal started (pid 1, the child) is in front
             // until a program replaces it: then it is pid 2.
             let shell = #""child":{"pid":1,"name":"zsh"},"foreground":{"pid":1,"name":"zsh"}"#
+            if let facts = pane(request)?.processFacts {
+                return .result(#"{"last_exit":null,"child":{"pid":1,"name":"login","path":"/usr/bin/login"},\#(facts)}"#)
+            }
             guard let running = pane(request)?.command else { return .result(#"{"last_exit":null,\#(shell)}"#) }
             let cwd = pane(request)?.commandPwd.map { #","cwd":\#(Self.quoted($0))"# } ?? ""
             return .result(#"{"last_exit":null,"child":{"pid":1,"name":"zsh"},"foreground":{"pid":2,"name":\#(Self.quoted(running))\#(cwd)}}"#)
@@ -314,6 +321,70 @@ final class RexFakeWorld: Sendable {
         return RexFakeWorld(sessions: [
             Session(id: oppiSession, label: "oppi", serverLabel: "oppi", windows: [agents, logs], revision: 4),
             Session(id: dotfilesSession, label: "dotfiles", serverLabel: "dotfiles", windows: [main], revision: 2),
+        ], eventDelay: eventDelay)
+    }
+
+    /// A working Mac's Rex as `rex block call process` reports it: Claude Code
+    /// (its native binary, under a version-named file) waiting on a permission,
+    /// pi and Codex (each a `node` script) working and idle, and a plain shell, in
+    /// one session; Neovim in a shell of another; and a session with no panes.
+    static func agents(eventDelay: Duration = .milliseconds(20)) -> RexFakeWorld {
+        func ago(_ seconds: TimeInterval) -> String {
+            Date(timeIntervalSinceNow: -seconds).ISO8601Format()
+        }
+        let home = "/Users/alex"
+        let shell = #"{"pid":40,"name":"zsh","path":"/bin/zsh","argv0":"-zsh"},{"pid":1,"name":"login","path":"/usr/bin/login"}"#
+        func running(_ pid: Int, _ facts: String, cwd: String) -> String {
+            #""foreground":{"pid":\#(pid),\#(facts),"cwd":\#(quoted(cwd))},"ancestors":[\#(shell)]"#
+        }
+        let node = #""name":"node","path":"/opt/homebrew/Cellar/node/25.0.0/bin/node","argv0":"node""#
+        let agents = Window(
+            id: "window:01a18a26-6645-713c-97f1-2f1058c8c840", label: "agents", focused: claudeBlock,
+            panes: [
+                Pane(
+                    block: claudeBlock, title: "\u{2733} Fixing the build", pwd: "file://mac-studio\(home)/workspace/oppi",
+                    records: #"[{"effective_app":"claude-code","state":"working","updated_at":"\#(ago(125))"},{"id":"bash","effective_app":"claude-code","state":"blocked","kind":"permission","msg":"Run rm -rf build?","updated_at":"\#(ago(95))"}]"#,
+                    processFacts: running(
+                        41, #""name":"2.1.335","path":"\#(home)/.local/share/claude/versions/2.1.335","invoked_path":"\#(home)/.local/bin/claude","argv0":"claude""#,
+                        cwd: home + "/workspace/oppi"
+                    )
+                ),
+                Pane(
+                    block: piBlock, title: "\u{03C0} - server", pwd: "file://mac-studio\(home)/workspace/oppi/server",
+                    records: #"[{"effective_app":"pi","state":"working","updated_at":"\#(ago(40))"}]"#,
+                    processFacts: running(
+                        42, node + #","script":"/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js""#,
+                        cwd: home + "/workspace/oppi/server"
+                    )
+                ),
+                Pane(
+                    block: codexBlock, title: "Codex", pwd: "file://mac-studio\(home)/workspace/oppi/clients/apple",
+                    records: #"[{"effective_app":"codex","state":"idle","updated_at":"\#(ago(740))"}]"#,
+                    processFacts: running(
+                        43, node + #","script":"/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js""#,
+                        cwd: home + "/workspace/oppi/clients/apple"
+                    )
+                ),
+                Pane(
+                    block: logsBlock, title: "~/workspace/oppi", pwd: "file://mac-studio\(home)/workspace/oppi",
+                    processFacts: #""foreground":{"pid":40,"name":"zsh","path":"/bin/zsh","argv0":"-zsh","cwd":\#(quoted(home + "/workspace/oppi"))},"ancestors":[{"pid":1,"name":"login","path":"/usr/bin/login"}]"#
+                ),
+            ]
+        )
+        let config = Window(
+            id: "window:01a18a26-6645-713c-97f1-2f1058c8c841", label: "main", focused: nil,
+            panes: [Pane(
+                block: "block:01a18a7e-911a-721b-a50b-14dfc0cc62cd", title: "nvim init.lua", pwd: "file://mac-studio\(home)/dotfiles/nvim",
+                processFacts: running(44, #""name":"nvim","path":"/opt/homebrew/bin/nvim","argv0":"nvim""#, cwd: home + "/dotfiles/nvim")
+            )]
+        )
+        return RexFakeWorld(sessions: [
+            Session(id: oppiSession, label: "oppi", serverLabel: "oppi", windows: [agents], revision: 3),
+            Session(id: dotfilesSession, label: "dotfiles", serverLabel: "dotfiles", windows: [config], revision: 2),
+            Session(
+                id: "session:01a18a26-6620-76be-b529-4d9ad2b36c65", label: "review-agent-harness-config",
+                serverLabel: "review-agent-harness-config", windows: [], revision: 1
+            ),
         ], eventDelay: eventDelay)
     }
 }

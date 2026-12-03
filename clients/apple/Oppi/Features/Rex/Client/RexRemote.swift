@@ -16,21 +16,35 @@ struct RexSnapshot: Equatable, Sendable {
         /// `file://host/path` URL.
         let pwd: String?
         let records: [SSHTerminalPaneRecord]
-        /// The program running in front of the pane's own shell, as Rex's
-        /// `process` reports it (`name`, `argv0`, or the script it runs). Nil
-        /// for an idle shell, and for a Rex that did not say.
-        let command: String?
+        /// What Rex's `process` last said runs in the pane; nil until it has
+        /// said, and from a Rex that did not.
+        let foreground: RexPaneForeground?
+        /// The coding-agent harness running in the pane. Once Rex has said what
+        /// runs there, its processes decide, since Rex keeps a program's status
+        /// record after the program exits; until then, the `app` its status names.
+        let harness: RexHarness?
 
         init(
             blockID: String, label: String?, title: String?, pwd: String?,
-            records: [SSHTerminalPaneRecord], command: String? = nil
+            records: [SSHTerminalPaneRecord], foreground: RexPaneForeground? = nil
         ) {
             self.blockID = blockID
             self.label = label
             self.title = title
             self.pwd = pwd
             self.records = records
-            self.command = command
+            self.foreground = foreground
+            harness = if let foreground { foreground.harness } else { RexHarness(word: Self.app(of: records)) }
+        }
+
+        /// The program running in front of the pane's own shell, as Rex's
+        /// `process` reports it (`name`, `argv0`, or the script it runs). Nil
+        /// for an idle shell, and for a Rex that did not say.
+        var command: String? { foreground?.command }
+
+        /// The `app` the pane's status names: its root record's, else the first's.
+        static func app(of records: [SSHTerminalPaneRecord]) -> String? {
+            records.first { $0.id.isEmpty }?.app ?? records.first?.app
         }
 
         var status: SessionStatusKind? { SSHTerminalPaneRecord.headline(of: records) }
@@ -41,8 +55,7 @@ struct RexSnapshot: Equatable, Sendable {
 
         /// The program that reported, else the terminal's title, else Rex's label.
         var displayName: String {
-            let app = records.first { $0.id.isEmpty }?.app ?? records.first?.app
-            return [app, title, label].compactMap { $0 }.first { !$0.isEmpty } ?? "Terminal"
+            [Self.app(of: records), title, label].compactMap { $0 }.first { !$0.isEmpty } ?? "Terminal"
         }
     }
 
@@ -147,8 +160,8 @@ enum RexEvent: Sendable, Equatable {
     case statusRemoved(session: String, block: String, ids: [String])
     case childExited(session: String, block: String)
     /// The program in front of a terminal's own shell changed
-    /// (`RexPaneProcess.foregroundProgram`); nil for an idle shell.
-    case process(session: String, block: String, command: String?)
+    /// and the harness among its processes (`RexPaneProcess.paneForeground`).
+    case process(session: String, block: String, RexPaneForeground)
     /// A block's owner, the client whose size its terminal uses, changed:
     /// `owner` is the new one, nil when the block has none.
     case ownerChanged(session: String, block: String, owner: String?)
@@ -231,7 +244,7 @@ enum RexEvent: Sendable, Equatable {
             case "process_changed":
                 guard let data = try? JSONSerialization.data(withJSONObject: body),
                       let process = try? JSONDecoder().decode(RexPaneProcess.self, from: data) else { return nil }
-                self = .process(session: session, block: block, command: process.foregroundProgram())
+                self = .process(session: session, block: block, process.paneForeground)
             default:
                 return nil
             }
@@ -262,13 +275,12 @@ struct RexMirror {
     /// The three block calls' answers for one terminal block, kept apart from
     /// the view so a new view does not drop them.
     struct Details: Equatable {
-        enum Field { case title, pwd, records, command }
+        enum Field { case title, pwd, records, foreground }
         var title: String?
         var pwd: String?
         var records: [SSHTerminalPaneRecord] = []
-        /// What Rex said runs in front of the pane's shell (`process`, then
-        /// `process_changed`).
-        var command: String?
+        /// What Rex said runs in the pane (`process`, then `process_changed`).
+        var foreground: RexPaneForeground?
         /// The three block calls have answered once, whatever they said.
         var loaded = false
         /// Fields an event set since the calls were sent; their answers are older.
@@ -335,8 +347,8 @@ struct RexMirror {
             }
             session.detached.removeAll { $0.id == block }
             sessions[id] = session
-        case .process(let id, let block, let command):
-            update(id, block, .command) { $0.command = command }
+        case .process(let id, let block, let foreground):
+            update(id, block, .foreground) { $0.foreground = foreground }
         case .dropped(let id):
             // What the dropped event changed is read again; a drop about the
             // whole server is the monitor's to read again (`RexMonitor`).
@@ -449,7 +461,7 @@ struct RexMirror {
         if !details.touched.contains(.title) { details.title = reply.title }
         if !details.touched.contains(.pwd) { details.pwd = reply.pwd }
         if !details.touched.contains(.records) { details.records = reply.records }
-        if !details.touched.contains(.command) { details.command = reply.command }
+        if !details.touched.contains(.foreground) { details.foreground = reply.foreground }
         details.loaded = true
         sessions[id]?.details[block] = details
     }
@@ -464,7 +476,7 @@ struct RexMirror {
                 let details = session.details[block.id]
                 return RexSnapshot.Pane(
                     blockID: block.id, label: block.label, title: details?.title,
-                    pwd: details?.pwd, records: details?.records ?? [], command: details?.command
+                    pwd: details?.pwd, records: details?.records ?? [], foreground: details?.foreground
                 )
             }
             return RexSnapshot.Session(
@@ -632,20 +644,42 @@ struct RexBlockDetails: Sendable {
     var title: String?
     var pwd: String?
     var records: [SSHTerminalPaneRecord] = []
+    var foreground: RexPaneForeground?
+}
+
+/// What a pane row reads of Rex's process facts: the program in front of the
+/// pane's shell, the coding-agent harness running in the pane, and the
+/// folder its foreground process works in.
+struct RexPaneForeground: Equatable, Sendable {
+    /// `RexPaneProcess.foregroundProgram`: nil for an idle shell.
     var command: String?
+    /// The harness among the foreground process and the programs above it
+    /// (`RexHarness(processes:)`); nil when none of them is one.
+    var harness: RexHarness?
+    /// The foreground process's working folder, a plain path.
+    var cwd: String?
 }
 
 /// `com.superlogical.terminal.process`, and the `process_changed` event that
-/// follows it, of which a pane row reads one thing: what runs in front of the
-/// shell the terminal started.
+/// follows it, of which a pane row reads what runs in front of the shell the
+/// terminal started, and which harness runs in the pane.
 struct RexPaneProcess: Decodable, Sendable {
     struct Running: Decodable, Sendable {
-        let pid: Int?
-        let name: String?
-        let argv0: String?
+        var pid: Int?
+        var name: String?
+        /// The executable, symlinks resolved.
+        var path: String?
+        /// The path it was started through, before symlinks were resolved.
+        var invokedPath: String?
+        var argv0: String?
         /// For an interpreter, the script it runs; Rex says to label a process
         /// with the first of these that is present.
-        let script: String?
+        var script: String?
+        var cwd: String?
+
+        enum CodingKeys: String, CodingKey {
+            case pid, name, path, invokedPath = "invoked_path", argv0, script, cwd
+        }
     }
 
     let foreground: Running?
@@ -674,6 +708,18 @@ struct RexPaneProcess: Decodable, Sendable {
             ?? foreground.argv0 ?? foreground.name
         let text = SSHTerminalDisplayText.sanitized(label ?? "", limit: SSHTerminalDisplayText.titleLimit)
         return text.isEmpty ? nil : text
+    }
+
+    /// What a pane row reads: the program in front of the shell, the harness
+    /// among the foreground, its ancestors, and the terminal's own program
+    /// (the event leaves the last two out when they are the foreground), and
+    /// where the foreground works.
+    var paneForeground: RexPaneForeground {
+        RexPaneForeground(
+            command: foregroundProgram(),
+            harness: RexHarness(processes: [foreground].compactMap { $0 } + (ancestors ?? []) + [child].compactMap { $0 }),
+            cwd: foreground?.cwd
+        )
     }
 }
 
@@ -1306,7 +1352,7 @@ final class RexMonitor {
             title: await title.flatMap { try? decoder.decode(Title.self, from: $0).title },
             pwd: await pwd.flatMap { try? decoder.decode(Pwd.self, from: $0).pwd },
             records: await status.flatMap { try? decoder.decode(Status.self, from: $0).records } ?? [],
-            command: await process.flatMap { try? decoder.decode(RexPaneProcess.self, from: $0).foregroundProgram() }
+            foreground: await process.flatMap { try? decoder.decode(RexPaneProcess.self, from: $0).paneForeground }
         )
     }
 

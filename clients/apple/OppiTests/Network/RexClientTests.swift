@@ -733,7 +733,7 @@ struct RexEventTests {
             session: session, block: block, .init(id: "bash", state: .working, kind: nil, message: nil, app: "pi")
         ))
 
-        #expect(try parse(terminal("process_changed", #"{"generation":2,"foreground":null}"#)) == .process(session: session, block: block, command: nil))
+        #expect(try parse(terminal("process_changed", #"{"generation":2,"foreground":null}"#)) == .process(session: session, block: block, RexPaneForeground()))
         // Who owns a pane, whose size its terminal uses: the terminal takes back
         // a shown pane another client took. Rex leaves `owner` out when there is none.
         #expect(try parse(nested(#"{"type":"block_owner_changed","payload":{"block_id":"\#(block)","owner":"client:01a198b9-10f1","reason":"create"}}"#))

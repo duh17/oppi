@@ -4,7 +4,8 @@ import UIKit
 /// panes' card: its name, where it is working (the focused pane's folder), how
 /// many windows and panes it has, how many of them wait on you, and the status
 /// that leads them (the same rollup a thread uses, so a blocked pane wins over
-/// a working one). A tap opens it; its chevron folds its panes away.
+/// a working one). A tap opens it; its chevron folds its panes away. A session
+/// with no panes is its heading alone, saying so, with no card and no chevron.
 struct SSHTerminalRexListSession: Hashable, Sendable {
     let sessionID: String
     let title: String
@@ -34,9 +35,13 @@ struct SSHTerminalRexListSession: Hashable, Sendable {
         isExpanded = !collapsed
     }
 
+    /// It has no pane to list, open, or fold.
+    var isEmpty: Bool { paneCount == 0 }
+
     /// "3 panes", "1 pane", "2 windows · 3 panes" with more than one window,
-    /// and "· 2 need you" after it while panes wait.
+    /// and "· 2 need you" after it while panes wait; "No panes" for none.
     var summary: String {
+        guard !isEmpty else { return String(localized: "No panes") }
         let panes = RexSnapshot.paneSummary(panes: paneCount, needsYou: needsYou)
         return windowCount > 1 ? "\(windowCount) windows \u{00B7} " + panes : panes
     }
@@ -47,17 +52,27 @@ struct SSHTerminalRexListSession: Hashable, Sendable {
     }
 }
 
-/// One pane under an expanded session: what the bar's pane switcher would
-/// call it, the icon it would draw for it (`SSHTerminalPaneIcon`, by the same
-/// rule), the folder it is in, and its status. A tap opens the session on it.
+/// One pane under an expanded session: the harness running in it (its mark
+/// leads the row), else the icon the bar's pane switcher would draw for it
+/// (`SSHTerminalPaneIcon`); what its program says it is doing (the terminal's
+/// title); the folder it is in; and its status. A tap opens the session on it.
 struct SSHTerminalRexListPane: Hashable, Sendable {
     let sessionID: String
     let blockID: String
+    /// What the bar's pane switcher calls the pane: the label a terminal opened
+    /// on it starts with.
     let name: String
+    /// The row's first line: the terminal's title, without the program's own
+    /// mark in front when the row draws that mark; else the harness, the
+    /// program in front of the shell, or the name.
+    let headline: String
+    /// What runs in the pane, for VoiceOver: the harness, else the program in
+    /// front of the shell. Nil for an idle shell.
+    let program: String?
     /// The folder the pane works in, with the home folder as `~`.
     let folder: String?
-    /// The terminal's title when it says more than the name.
-    let detail: String?
+    let harness: RexHarness?
+    /// What the row draws when no harness mark leads it.
     let icon: SSHTerminalPaneIcon
     let status: SSHTerminalOverviewRow.Status
     let needsYou: Bool
@@ -75,7 +90,11 @@ struct SSHTerminalRexListPane: Hashable, Sendable {
         blockID = pane.blockID
         name = pane.displayName
         folder = pane.folderPath
-        detail = pane.title.flatMap { $0.isEmpty || $0 == pane.displayName ? nil : $0 }
+        harness = pane.harness
+        program = pane.harness?.title ?? pane.command
+        let title = pane.title?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let shown = pane.harness?.mark == nil ? title : Self.withoutLeadingMark(title)
+        headline = shown.isEmpty ? program ?? pane.displayName : shown
         icon = SSHTerminalPaneIcon(program: pane.program)
         status = pane.status.map { .known($0) } ?? .none
         needsYou = pane.status?.isBlocked == true
@@ -83,9 +102,28 @@ struct SSHTerminalRexListPane: Hashable, Sendable {
         activity = pane.lastActivity.map { $0.relativeString(relativeTo: now) }
     }
 
+    /// The folder under the headline, with how long ago the program last
+    /// moved; a shell that titles itself with its folder already says where it is.
+    var subtitle: String? {
+        let place = folder.flatMap { headline.hasPrefix("~") || headline.hasPrefix("/") ? nil : $0 }
+        let parts = [place, activity].compactMap { $0 }
+        return parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
+    }
+
     var accessibilityLabel: String {
-        [name, windowName.map { "in window \($0)" }, detail, folder, activity, needsYou ? "needs you" : nil]
+        [program, headline == program ? nil : headline, windowName.map { "in window \($0)" }, folder, needsYou ? "needs you" : nil]
             .compactMap { $0 }.joined(separator: ", ")
+    }
+
+    /// A title a program starts with its own mark (`✳ Fixing the build`,
+    /// `π - oppi`), without it: one character outside ASCII, then a space or
+    /// a dash. The row's tile already draws the harness's mark.
+    static func withoutLeadingMark(_ title: String) -> String {
+        guard let first = title.first, !first.isASCII else { return title }
+        let rest = title.dropFirst()
+        guard rest.first?.isWhitespace == true else { return title }
+        let trimmed = rest.drop { $0.isWhitespace || $0 == "-" || $0 == "\u{2013}" || $0 == "\u{2014}" }
+        return trimmed.isEmpty ? title : String(trimmed)
     }
 }
 
@@ -93,18 +131,23 @@ extension RexSnapshot.Pane {
     /// The last component of the folder the terminal reported (`file://host/path`,
     /// or a plain path as Rex keeps one an older program reported).
     var folderName: String? {
-        guard let pwd,
-              let path = SSHTerminalWorkingDirectory.path(from: pwd) ?? SSHTerminalWorkingDirectory.normalize(pwd)
-        else { return nil }
+        guard let path = folder else { return nil }
         return path == "/" ? "/" : (path as NSString).lastPathComponent
+    }
+
+    /// The folder the terminal reported, else the one Rex says its foreground
+    /// process works in (a shell that reports none), as a plain path.
+    private var folder: String? {
+        if let pwd, let path = SSHTerminalWorkingDirectory.path(from: pwd) ?? SSHTerminalWorkingDirectory.normalize(pwd) {
+            return path
+        }
+        return foreground?.cwd.flatMap { SSHTerminalWorkingDirectory.normalize($0) }
     }
 
     /// The whole folder, with a home folder (`/Users/<name>` or
     /// `/home/<name>`) written as `~`, as a shell prompt writes it.
     var folderPath: String? {
-        guard let pwd,
-              let path = SSHTerminalWorkingDirectory.path(from: pwd) ?? SSHTerminalWorkingDirectory.normalize(pwd)
-        else { return nil }
+        guard let path = folder else { return nil }
         let parts = path.split(separator: "/", omittingEmptySubsequences: false)
         guard parts.count >= 3, parts[0].isEmpty, parts[1] == "Users" || parts[1] == "home", !parts[2].isEmpty else { return path }
         return (["~"] + parts.dropFirst(3)).joined(separator: "/")
@@ -121,7 +164,7 @@ extension RexSnapshot.Pane {
 /// session to show (still loading, Rex cannot be read, the host needs a tap).
 struct SSHTerminalRexListRow: Hashable, Sendable {
     enum Kind: Hashable, Sendable {
-        /// The host's name, with how many panes wait on you across its sessions.
+        /// The host's name (`user@host`), with how many panes wait on you across its sessions.
         case header(name: String, needsYou: Int)
         case session(SSHTerminalRexListSession)
         /// A window's name over its panes, for a session with more than one window.
@@ -194,6 +237,35 @@ struct SSHTerminalRexListGroup: Hashable, Sendable {
     let rows: [SSHTerminalRexListRow]
 }
 
+/// How a Rex's heading names its host: the machine as its title (the first
+/// label of a DNS name, so `mac-studio.tail4f2c9a.ts.net` reads `mac-studio`;
+/// an IP address whole), and the account under it.
+struct SSHTerminalRexListHostName: Equatable {
+    let machine: String
+    let account: String?
+
+    /// `name` is `user@host` or a bare host, as a saved host's endpoint reads.
+    init(_ name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        var host = trimmed
+        var account: String?
+        if let at = trimmed.lastIndex(of: "@") {
+            let user = String(trimmed[..<at])
+            let rest = String(trimmed[trimmed.index(after: at)...])
+            if !user.isEmpty, !rest.isEmpty {
+                account = user
+                host = rest
+            }
+        }
+        self.account = account
+        // An IPv6 address has colons and an IPv4 one is all digits: either is
+        // the machine's whole name.
+        let isAddress = host.contains(":") || host.allSatisfy { $0.isASCII && ($0.isNumber || $0 == ".") }
+        let label = host.split(separator: ".", omittingEmptySubsequences: false).first.map(String.init) ?? host
+        machine = isAddress || label.isEmpty ? host : label
+    }
+}
+
 extension SSHTerminalRexListRow {
     /// Every row, in order: what `groups` lays out.
     static func rows(hostName: String, state: SSHTerminalRexListState) -> [Self] {
@@ -263,7 +335,8 @@ extension SSHTerminalRexListRow {
         for session in snapshot.sessions {
             let row = SSHTerminalRexListSession(session, collapsed: state.collapsed.contains(session.sessionID), manages: state.canManage)
             groups.append(.init(id: "session|" + session.sessionID, style: .heading, rows: [.init(id: "session|" + session.sessionID, kind: .session(row))]))
-            guard row.isExpanded else { continue }
+            // An empty session's heading says so; it has no card to fold.
+            guard row.isExpanded, !row.isEmpty else { continue }
             var panes: [Self] = []
             // A session with several windows names each window over its panes.
             let namesWindows = session.listedWindows.count > 1
@@ -278,9 +351,6 @@ extension SSHTerminalRexListRow {
                         kind: .pane(.init(pane, session: session, window: window, windowName: namesWindows ? windowName : nil))
                     ))
                 }
-            }
-            if panes.isEmpty {
-                panes.append(.init(id: "nopanes|" + session.sessionID, kind: .placeholder(String(localized: "No panes"))))
             }
             groups.append(.init(id: "panes|" + session.sessionID, style: .card, rows: panes))
         }
@@ -354,6 +424,22 @@ final class SSHTerminalRexListActionCell: SSHTerminalOverviewCell {
         return true
     }
 
+    /// A pane's status at the row's end, before its chevron: the status mark
+    /// (animated while the program works) and its label in the status colour.
+    /// A pane that reports no status draws neither.
+    func paneStatusAccessories(for status: SSHTerminalOverviewRow.Status, themeID: ThemeID) -> [UICellAccessory] {
+        guard case .known(let kind) = status, let label = status.label else {
+            mark.isHidden = true
+            return []
+        }
+        mark.isHidden = false
+        mark.apply(status: kind, themeID: themeID, reduceMotion: UIAccessibility.isReduceMotionEnabled)
+        return [
+            .customView(configuration: .init(customView: mark, placement: .trailing(), reservedLayoutWidth: .custom(18))),
+            .label(text: label, options: .init(tintColor: kind.tint(themeID.appTheme), font: .preferredFont(forTextStyle: .caption1))),
+        ]
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
         perform = nil
@@ -365,6 +451,61 @@ final class SSHTerminalRexListActionCell: SSHTerminalOverviewCell {
         accessibilityHint = nil
         accessibilityTraits = []
         super.accessibilityCustomActions = nil
+    }
+}
+
+/// The tile a pane's row leads with: the harness's mark (`RexHarnessMarks`),
+/// on a quiet ground that shows through a mark drawn without one; else the
+/// pane's icon on that ground, a monogram or a prompt. Drawn once per icon,
+/// size, and theme.
+@MainActor
+enum SSHTerminalRexListTile {
+    private struct Key: Hashable {
+        let mark: String?
+        let icon: SSHTerminalPaneIcon
+        let side: CGFloat
+        let theme: ThemeID
+    }
+
+    private static var drawn: [Key: UIImage] = [:]
+
+    /// The tile's side at the body text size: a row's icon grows with its text.
+    static var side: CGFloat { UIFontMetrics(forTextStyle: .body).scaledValue(for: 30).rounded() }
+
+    static func image(for pane: SSHTerminalRexListPane, themeID: ThemeID) -> UIImage {
+        let key = Key(mark: pane.harness?.mark, icon: pane.icon, side: side, theme: themeID)
+        if let image = drawn[key] { return image }
+        let palette = themeID.palette
+        let rect = CGRect(x: 0, y: 0, width: key.side, height: key.side)
+        let image = UIGraphicsImageRenderer(size: rect.size).image { _ in
+            UIBezierPath(roundedRect: rect, cornerRadius: key.side * 0.23).addClip()
+            palette.ui.comment.withAlphaComponent(0.22).setFill()
+            UIRectFill(rect)
+            if let name = key.mark, let mark = UIImage(named: name) {
+                mark.draw(in: rect)
+                return
+            }
+            // A monogram's letter, or a prompt for a shell and a program with none.
+            let text: String
+            let font: UIFont
+            switch key.icon {
+            case .monogram(let letter):
+                // A mark that can also be an emoji (`✳`) is asked for in its text
+                // form; an emoji that is one by default stays a picture.
+                let canBeEmoji = letter.unicodeScalars.first?.properties.isEmoji == true && !key.icon.isPicture
+                    && !letter.unicodeScalars.contains { $0.value == 0xFE0E }
+                text = canBeEmoji ? letter + "\u{FE0E}" : letter
+                font = .systemFont(ofSize: key.side * 0.5, weight: .bold)
+            case .terminal:
+                text = ">_"
+                font = .monospacedSystemFont(ofSize: key.side * 0.4, weight: .bold)
+            }
+            let drawnText = NSAttributedString(string: text, attributes: [.font: font, .foregroundColor: palette.ui.fg.withAlphaComponent(0.75)])
+            let box = drawnText.size()
+            drawnText.draw(at: CGPoint(x: rect.midX - box.width / 2, y: rect.midY - box.height / 2))
+        }.withRenderingMode(.alwaysOriginal)
+        drawn[key] = image
+        return image
     }
 }
 
@@ -450,6 +591,11 @@ final class SSHTerminalRexListSessionCell: SSHTerminalOverviewCell {
             accessories.append(.label(text: label, options: .init(
                 tintColor: kind.tint(themeID.appTheme), font: .preferredFont(forTextStyle: .caption1)
             )))
+        } else if session.isEmpty {
+            // An empty session is this one line: no card under it says so.
+            accessories.append(.label(text: session.summary, options: .init(
+                tintColor: palette.ui.comment.withAlphaComponent(0.7), font: .preferredFont(forTextStyle: .caption1)
+            )))
         }
         var custom = actions
         // The session's own ⊕: a new pane in it, opened in a terminal of its own.
@@ -499,6 +645,16 @@ final class SSHTerminalRexListSessionCell: SSHTerminalOverviewCell {
         }
         if let toggleAction { disclosure.removeAction(toggleAction, for: .touchUpInside) }
         toggleAction = nil
+        disclosure.accessibilityIdentifier = nil
+        // Nothing to fold: no chevron, and no Show or Hide Panes.
+        guard !session.isEmpty else {
+            accessibilityElements = [rowButton]
+                + (newPane == nil ? [] : [newPaneButton])
+                + (menu == nil ? [] : [actionsButton])
+            rowButton.accessibilityCustomActions = custom
+            self.accessories = accessories
+            return
+        }
         var chevron = UIButton.Configuration.plain()
         chevron.image = UIImage(systemName: "chevron.down", withConfiguration: UIImage.SymbolConfiguration(textStyle: .footnote).applying(UIImage.SymbolConfiguration(weight: .semibold)))
         chevron.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 10, bottom: 8, trailing: 0)

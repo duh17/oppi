@@ -81,12 +81,13 @@ struct RexAPIRevisionTests {
             Issue.record("process_changed did not parse")
             return
         }
-        #expect(running == "sleep" && idle == nil)
+        #expect(running == RexPaneForeground(command: "sleep", harness: nil, cwd: "/Users/alex/work/app"))
+        #expect(idle == RexPaneForeground(command: nil, harness: nil, cwd: "/Users/alex/work/app"))
         // At its start a terminal's foreground is its own program, with no ancestors.
         let starting = RexEvent(frame: try #require(JSONSerialization.jsonObject(with: Data(
             #"{"type":"event","seq":1,"payload":{"type":"session_event","payload":{"session_id":"s","event":{"type":"block_event","payload":{"block_id":"b","creator_name":"com.superlogical.terminal","name":"process_changed","payload":{"generation":2,"foreground":{"pid":7,"user_id":0,"name":"login"}}}}}}}"#.utf8
         )) as? [String: Any]))
-        #expect(starting == .process(session: "s", block: "b", command: nil))
+        #expect(starting == .process(session: "s", block: "b", RexPaneForeground()))
     }
 
     /// Program status as revision 24 sends it: the method's records, and the
@@ -140,9 +141,9 @@ struct RexAPIRevisionTests {
         mirror.apply(view: try JSONDecoder().decode(RexView.self, from: Data(view.utf8)), detached: detached, to: "s")
         #expect(mirror.blocksNeedingDetails("s") == ["a", "d"], "the walkthrough has no terminal calls")
         mirror.beginDetails("s", blocks: ["a", "d"])
-        mirror.apply(.process(session: "s", block: "d", command: "tail"))
-        mirror.apply(details: RexBlockDetails(command: nil), block: "d", in: "s")
-        mirror.apply(details: RexBlockDetails(command: "vim"), block: "a", in: "s")
+        mirror.apply(.process(session: "s", block: "d", RexPaneForeground(command: "tail")))
+        mirror.apply(details: RexBlockDetails(foreground: RexPaneForeground()), block: "d", in: "s")
+        mirror.apply(details: RexBlockDetails(foreground: RexPaneForeground(command: "vim")), block: "a", in: "s")
 
         let session = try #require(mirror.snapshot().sessions.first)
         #expect(session.windows.map { $0.panes.map(\.blockID) } == [["a"]])

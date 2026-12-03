@@ -1,7 +1,8 @@
 /**
  * Which coding-agent harness runs in a pane, matched the way Rex matches its pane icons: by the
  * program's name and by its command path, so a harness installed as a `node` or Python script
- * (`pi`, `codex`, `copilot`) still resolves. Nothing here reads a screen or a title.
+ * (`pi`, `codex`, `copilot`) still resolves. Nothing here reads a screen or a title. The Apple
+ * app's Rex screen keeps its own copy of this table (`RexHarness.swift`); change both together.
  */
 
 /** A process as Rex describes it (`rex block call process`, `process_changed`). */
