@@ -1,6 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { copyFileSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import {
+  copyFileSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { makeTempDir } from "./harness/temp-dir.js";
@@ -42,7 +49,10 @@ function installedPackage(): string {
 function typecheck(root: string, files: Record<string, string>): string {
   const plugin = join(root, "my-plugin");
   mkdirSync(plugin, { recursive: true });
-  for (const [name, source] of Object.entries(files)) writeFileSync(join(plugin, name), source);
+  for (const [name, source] of Object.entries(files)) {
+    mkdirSync(dirname(join(plugin, name)), { recursive: true });
+    writeFileSync(join(plugin, name), source);
+  }
   writeFileSync(
     join(plugin, "tsconfig.json"),
     JSON.stringify({
@@ -54,7 +64,7 @@ function typecheck(root: string, files: Record<string, string>): string {
         noEmit: true,
         skipLibCheck: true,
       },
-      include: ["*.ts"],
+      include: ["**/*.ts"],
     }),
   );
   try {
@@ -69,11 +79,14 @@ describe("oppi/v1 published types", () => {
   it("type-check an outside plugin folder, and reject a plugin that misuses the API", () => {
     const root = installedPackage();
     const files: Record<string, string> = {};
-    for (const example of EXAMPLES)
-      files[`${example}.ts`] = readFileSync(
-        join(serverRoot, "plugins", example, "server.ts"),
-        "utf8",
-      );
+    // Each example's folder, its modules beside its server.ts; its tests run under `bun test`.
+    for (const example of EXAMPLES) {
+      const folder = join(serverRoot, "plugins", example);
+      for (const name of readdirSync(folder)) {
+        if (name.endsWith(".ts") && !name.endsWith(".test.ts"))
+          files[`${example}/${name}`] = readFileSync(join(folder, name), "utf8");
+      }
+    }
     // The views guide's sidebar page and chat view (docs/extensions/views.md).
     const guide = readFileSync(join(serverRoot, "..", "docs", "extensions", "views.md"), "utf8");
     files["guide-view.ts"] = /## A sidebar page\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(guide)![1]!;

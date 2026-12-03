@@ -40,9 +40,10 @@ export default defineConfig({
       "node_modules/**",
       "e2e/**",
       "proxy-review/**",
-      // Classic entries' own tests, written for `bun test` (run it in the plugin's folder).
+      // Plugins' own tests, written for `bun test` (run it in the plugin's folder).
       "plugins/background-jobs/*.test.ts",
       "plugins/subagents/*.test.ts",
+      "plugins/example-rex-panes/*.test.ts",
     ],
     coverage: {
       provider: "v8",

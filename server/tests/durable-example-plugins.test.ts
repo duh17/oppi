@@ -1,5 +1,4 @@
-import { execFileSync } from "node:child_process";
-import { chmodSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -22,14 +21,7 @@ import { Storage } from "../src/storage.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createServerResourceRoutes } from "../src/routes/server-resources.js";
 import type { RouteContext } from "../src/routes/types.js";
-import {
-  announceViewListings,
-  CHAT_INDEX_ID,
-  serveViewSessions,
-  type ViewConversation,
-  type ViewSessionTarget,
-} from "../src/plugin-views.js";
-import { panesView } from "../plugins/example-rex-panes/server.js";
+import { announceViewListings, CHAT_INDEX_ID, serveViewSessions } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";
 import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
 import type { ServerMessage, Session, Workspace } from "../src/types.js";
@@ -87,17 +79,22 @@ function paneRows(page: unknown): string[] {
   );
 }
 
+/** Where the stand-in `rex` keeps a Rex session's events, one JSON line each. */
+const rexEventsFile = (dir: string, session: string): string =>
+  join(dir, `events-${session.replace(/[^a-z0-9-]/gi, "_")}.ndjson`);
+
 /**
  * A stand-in `rex` in a folder of its own, put first on PATH: it records each argument list it
  * gets in `calls.jsonl` and keeps sessions, blocks and what was typed in `state.json`, answering
- * as Rex does (JSON with `--json`, exit 3 for a target it does not have).
+ * as Rex does (JSON with `--json`, exit 3 for a target it does not have). `events -s` streams the
+ * lines the test appends to that session's events file, after one as it connects.
  */
 function fakeRex(): {
   dir: string;
   calls(): string[][];
-  end(block: string): void;
+  end(block: string, exitCode: number): void;
   moveTo(block: string, session: string): void;
-  failNext(): void;
+  report(block: string, record: object): void;
 } {
   const dir = makeTempDir("oppi-fake-rex-");
   const script = `#!${process.execPath}
@@ -130,15 +127,23 @@ const open = (session) => {
   return block;
 };
 const print = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
-if (fs.existsSync(path.join(dir, "fail-next"))) {
-  fs.rmSync(path.join(dir, "fail-next"));
-  process.stderr.write("Error: connecting to Rex server: timed out\\n");
-  process.exit(4);
-}
+let save = false;
 const block = flag("-b");
 const session = flag("-s");
 const verb = words[0] === "window" || words[0] === "block" ? words[0] + " " + words[1] : words[0];
-if (verb === "new") {
+if (verb === "events") {
+  if (!state.sessions[session]) missing("session", session);
+  print({ type: "session_event", payload: { session_id: session, event: { type: "client_connected", payload: {} } } });
+  const events = path.join(dir, "events-" + session.replace(/[^a-z0-9-]/gi, "_") + ".ndjson");
+  // Only events from now on, as Rex streams them.
+  let sent = fs.existsSync(events) ? fs.readFileSync(events, "utf8").length : 0;
+  setInterval(() => {
+    const text = fs.existsSync(events) ? fs.readFileSync(events, "utf8") : "";
+    process.stdout.write(text.slice(sent));
+    sent = text.length;
+  }, 20);
+} else if (verb === "new") {
+  save = true;
   const created = "session:fake-" + state.next++;
   state.sessions[created] = [];
   print({ session_id: created, initial_windows: [{ block_ids: [open(created)] }] });
@@ -148,19 +153,23 @@ if (verb === "new") {
   const owner = Object.keys(state.sessions).find((id) => state.sessions[id].includes(words[2]));
   if (!owner) missing("block", words[2]);
   print({ session_id: owner, block: { block_id: words[2] } });
-} else if (verb === "window new" || verb === "block ls") {
+} else if (verb === "run") {
   if (!state.sessions[session]) missing("session", session);
-  if (verb === "window new") print({ block_ids: [open(session)] });
-  else print({ blocks: state.sessions[session].map((id) => ({ block_id: id })) });
+  save = true;
+  print({ block_ids: [open(session)] });
 } else {
   if (!live(block)) missing("block", block);
-  if (verb === "block call")
+  save = verb === "send" || verb === "send-key";
+  if (verb === "block call" && words.at(-1) === "program_status")
+    print({ records: (state.status ?? {})[block] ?? [] });
+  else if (verb === "block call")
     print({ last_exit: null, child: { name: "login" }, foreground: { name: state.programs[block] } });
   else if (verb === "send") state.screens[block].push(rest.join(" "));
   else if (verb === "send-key") state.screens[block].push("<" + words.at(-1) + ">");
   else if (verb === "capture") process.stdout.write(state.screens[block].join("\\n") + "\\n");
 }
-fs.writeFileSync(file, JSON.stringify(state));
+// Only a call that changes Rex writes: reads run alongside the tools' calls.
+if (save) fs.writeFileSync(file, JSON.stringify(state));
 `;
   writeFileSync(join(dir, "rex"), script);
   chmodSync(join(dir, "rex"), 0o755);
@@ -171,31 +180,65 @@ fs.writeFileSync(file, JSON.stringify(state));
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line) as string[]),
-    /** The pane's program exits: Rex closes its block. */
-    end(block) {
-      const file = join(dir, "state.json");
-      const state = JSON.parse(readFileSync(file, "utf8")) as {
-        sessions: Record<string, string[]>;
-      };
-      for (const [session, blocks] of Object.entries(state.sessions))
-        state.sessions[session] = blocks.filter((candidate) => candidate !== block);
-      writeFileSync(file, JSON.stringify(state));
+    /** The pane's program exits with `exitCode`: Rex closes its block. */
+    end(block, exitCode) {
+      const held = take(block);
+      emit(held, "block_event", {
+        block_id: block,
+        name: "child_exited",
+        payload: { exit_code: exitCode },
+      });
+      emit(held, "block_closed", { block_id: block });
     },
-    /** Rex does not answer the next call, as while it restarts. */
-    failNext() {
-      writeFileSync(join(dir, "fail-next"), "");
-    },
-    /** The person moves the pane's tab to another Rex session; the block keeps its id. */
+    /**
+     * The person moves the pane's tab to another Rex session; the block keeps its id, and its old
+     * session reports it closed, as Rex does.
+     */
     moveTo(block, session) {
-      this.end(block);
+      const held = take(block);
       const file = join(dir, "state.json");
       const state = JSON.parse(readFileSync(file, "utf8")) as {
         sessions: Record<string, string[]>;
       };
       state.sessions[session] = [...(state.sessions[session] ?? []), block];
       writeFileSync(file, JSON.stringify(state));
+      emit(held, "block_closed", { block_id: block });
+    },
+    /** The pane's program reports an OSC 7501 program status record. */
+    report(block, record) {
+      const file = join(dir, "state.json");
+      const state = JSON.parse(readFileSync(file, "utf8")) as {
+        sessions: Record<string, string[]>;
+        status?: Record<string, object[]>;
+      };
+      state.status = { ...state.status, [block]: [record] };
+      writeFileSync(file, JSON.stringify(state));
+      const held = Object.keys(state.sessions).find((id) => state.sessions[id]!.includes(block))!;
+      emit(held, "block_event", {
+        block_id: block,
+        name: "program_status_changed",
+        payload: { id: "", record, reason: "report" },
+      });
     },
   };
+
+  /** Removes `block` from its session; returns that session. */
+  function take(block: string): string {
+    const file = join(dir, "state.json");
+    const state = JSON.parse(readFileSync(file, "utf8")) as { sessions: Record<string, string[]> };
+    const held = Object.keys(state.sessions).find((id) => state.sessions[id]!.includes(block))!;
+    state.sessions[held] = state.sessions[held]!.filter((candidate) => candidate !== block);
+    writeFileSync(file, JSON.stringify(state));
+    return held;
+  }
+
+  function emit(session: string, type: string, payload: object): void {
+    const line = {
+      type: "session_event",
+      payload: { session_id: session, event: { type, payload } },
+    };
+    appendFileSync(rexEventsFile(dir, session), `${JSON.stringify(line)}\n`);
+  }
 }
 
 /** `harness`, whose conversations take 20 ms to open, as on a slow disk. */
@@ -661,7 +704,7 @@ describe("example plugins", () => {
     });
   });
 
-  it("rex-panes: starts and drives panes with the agent's words as arguments, lists each chat's own, and keeps a pill only while one runs", async () => {
+  it("rex-panes: starts and drives panes with the agent's words as arguments, lists each chat's own, and its pill and rows follow Rex's events", async () => {
     const rex = fakeRex();
     const path = process.env.PATH;
     process.env.PATH = `${rex.dir}${delimiter}${path}`;
@@ -694,7 +737,11 @@ describe("example plugins", () => {
         isError: false,
         text: `pane-1 (Reviewer), its last 60 lines at most:\n$ ${tricky.join(" ")}\n-h; echo $HOME\n<enter>`,
       });
-      const calls = rex.calls().map((args) => args.slice(3)); // after the global options
+      // The tools' calls, after the global options; the view's reads of Rex run alongside them.
+      const calls = rex
+        .calls()
+        .map((args) => args.slice(3))
+        .filter((args) => args[0] !== "events" && args[0] !== "block");
       expect(calls).toEqual([
         [
           "new",
@@ -707,7 +754,19 @@ describe("example plugins", () => {
           "--",
           ...tricky,
         ],
-        ["window", "new", "-s", "session:fake-1", "bash", "-c", f.dir, "--json", "--", "bash"],
+        [
+          "run",
+          "-s",
+          "session:fake-1",
+          "--label",
+          "bash",
+          "--focus=false",
+          "-c",
+          f.dir,
+          "--json",
+          "--",
+          "bash",
+        ],
         ["send", "-b", "block:fake-2", "--", "-h; echo $HOME"],
         ["send-key", "-b", "block:fake-2", "enter"],
         ["capture", "-b", "block:fake-2", "--trim"],
@@ -753,29 +812,46 @@ describe("example plugins", () => {
         ]),
       );
 
-      // The person moves Reviewer's tab to another Rex session, and bash exits, so Rex closes its
-      // pane. Reviewer still runs, found by its block id, and opens where it is now; bash has
-      // ended, with nothing to open, not an error.
+      // The programs report their status: the pill and the drawer follow Rex's events, with no
+      // tool call between.
+      rex.report("block:fake-2", { state: "blocked", kind: "permission" });
+      rex.report("block:fake-3", { state: "working" });
+      await vi.waitFor(() =>
+        expect(pills(app.replica("i1"))).toEqual([pill("1 needs you · 1 working")]),
+      );
+      await vi.waitFor(() =>
+        expect(paneRows(app.replica("w1"))).toEqual([
+          `bash · Working · ${link("block:fake-3")}`,
+          `Reviewer · Needs you · permission · ${link("block:fake-2")}`,
+        ]),
+      );
+
+      // The person moves Reviewer's tab to another Rex session, and bash exits 0, so Rex closes
+      // its pane. Reviewer still needs the person, found by its block id, and opens where it is
+      // now; bash has ended with its exit code and nothing to open, not an error.
       rex.moveTo("block:fake-2", "session:elsewhere");
-      rex.end("block:fake-3");
+      rex.end("block:fake-3", 0);
+      await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("1 needs you")]));
+      await vi.waitFor(() =>
+        expect(paneRows(app.replica("w1"))).toEqual([
+          "bash · Ended · exit 0 · -",
+          `Reviewer · Needs you · permission · ${link("block:fake-2", "session:elsewhere")}`,
+        ]),
+      );
       expect(await f.call(chat, "example_rex_read", { pane: "pane-2" })).toEqual({
         isError: false,
         text: "pane-2 has ended: Rex no longer has its pane.",
       });
-      await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([pill("1 open")]));
-      await vi.waitFor(() =>
-        expect(paneRows(app.replica("w1"))).toEqual([
-          "bash · Ended · -",
-          `Reviewer · Running · claude · ${link("block:fake-2", "session:elsewhere")}`,
-        ]),
-      );
 
-      // The last running pane ends: the pill goes, and the open drawer still lists both, ended.
-      rex.end("block:fake-2");
-      await f.call(chat, "example_rex_read", { pane: "pane-1" });
+      // The last open pane exits 3 in its new session: the pill goes, and the open drawer still
+      // lists both, ended, with their exit codes.
+      rex.end("block:fake-2", 3);
       await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([]));
       await vi.waitFor(() =>
-        expect(paneRows(app.replica("w1"))).toEqual(["bash · Ended · -", "Reviewer · Ended · -"]),
+        expect(paneRows(app.replica("w1"))).toEqual([
+          "bash · Ended · exit 0 · -",
+          "Reviewer · Ended · exit 3 · -",
+        ]),
       );
 
       // After a restart, the drawer lists the same panes from the chat's document.
@@ -794,70 +870,10 @@ describe("example plugins", () => {
         expect(paneRows(after.replica("w1"))).toEqual(["bash · Ended · -", "Reviewer · Ended · -"]),
       );
     } finally {
-      process.env.PATH = path;
-    }
-  });
-
-  it("rex-panes: the pill's timer asks again only for a chat whose pill last found a pane open", async () => {
-    const rex = fakeRex();
-    const path = process.env.PATH;
-    process.env.PATH = `${rex.dir}${delimiter}${path}`;
-    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
-    try {
-      const created = JSON.parse(
-        execFileSync(join(rex.dir, "rex"), ["new", "chat", "--json", "--", "bash"], {
-          encoding: "utf8",
-        }),
-      ) as { session_id: string; initial_windows: { block_ids: string[] }[] };
-      const block = created.initial_windows[0]!.block_ids[0]!;
-      const chatWith = (sessionId: string, panes: object[]): ViewSessionTarget => ({
-        scope: "session",
-        sessionId,
-        conversation: {
-          conversationId: 1,
-          snapshot: async () => ({ panes }),
-        } as unknown as ViewConversation,
-      });
-      const pane = { id: "pane-1", name: "bash", command: ["bash"], session: created.session_id };
-      const running = chatWith("chat-with-a-pane", [{ ...pane, block }]);
-      const empty = chatWith("chat-without-panes", []);
-      const pill = (target: ViewSessionTarget) =>
-        panesView.load({ page: "list", target, summary: true }, undefined, context);
-      expect(await pill(running)).toBeDefined();
-      expect(await pill(empty)).toBeUndefined();
-
-      const ticks = { running: 0, empty: 0 };
-      const stops = [
-        panesView.watch!(
-          { page: "list", target: running, summary: true },
-          () => ticks.running++,
-          context,
-        ),
-        panesView.watch!(
-          { page: "list", target: empty, summary: true },
-          () => ticks.empty++,
-          context,
-        ),
-      ];
-      vi.advanceTimersByTime(45_000);
-      expect(ticks).toEqual({ running: 3, empty: 0 });
-
-      // Rex does not answer once: the pill hides for that tick, its timer keeps asking, and the
-      // next answer shows it again.
-      rex.failNext();
-      expect(await pill(running)).toBeUndefined();
-      vi.advanceTimersByTime(15_000);
-      expect(ticks).toEqual({ running: 4, empty: 0 });
-      expect(await pill(running)).toBeDefined();
-
-      // Its pane ends: the next pill load finds none open, and the timer stops asking.
-      rex.end(block);
-      expect(await pill(running)).toBeUndefined();
-      vi.advanceTimersByTime(45_000);
-      expect(ticks).toEqual({ running: 4, empty: 0 });
-      for (const stop of stops) stop();
-    } finally {
-      vi.useRealTimers();
+      // The plugin's shared monitor: end its `rex events` children with the test.
+      (globalThis as { [key: symbol]: { stop(): void } | undefined })[
+        Symbol.for("oppi.example-rex-panes.monitor")
+      ]?.stop();
       process.env.PATH = path;
     }
   });
