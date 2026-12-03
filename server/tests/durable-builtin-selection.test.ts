@@ -312,6 +312,32 @@ describe("durable built-in selection", () => {
     await f.manager.stopSession(session.id);
   }, 30_000);
 
+  it("gives a bound host session a host-only built-in turned on after it was created, never a sandbox one", async () => {
+    const f = await fixture();
+    vi.spyOn(SdkBackend, "ensureSandboxWorkspaceVm").mockResolvedValue(vm);
+    const host = workspaceSession(f, "host");
+    const sandbox = workspaceSession(f, "sandbox");
+    const attach = async ({ session, workspace }: typeof host) => {
+      await f.manager.startSession(session.id, workspace);
+      const selected = await selection(f, session.id);
+      await f.manager.stopSession(session.id);
+      return { extensions: selected.extensions, tools: selected.tools };
+    };
+    await attach(host);
+    await attach(sandbox);
+
+    // `rex-panes` ships off and lists only the host runtime.
+    await f.manager.setPluginEnabled("rex-panes", true);
+    expect(await attach(host)).toEqual({
+      extensions: expect.arrayContaining(["rex-panes"]),
+      tools: [...PLAIN_PI_TOOLS, "rex_start", "rex_send", "rex_read"],
+    });
+    expect(await attach(sandbox)).toEqual({ extensions: PLAIN_PI, tools: PLAIN_PI_TOOLS });
+
+    await f.manager.setPluginEnabled("rex-panes", false);
+    expect(await attach(host)).toEqual({ extensions: PLAIN_PI, tools: PLAIN_PI_TOOLS });
+  }, 30_000);
+
   it("offers the Pi tools the Pi Tools setting enables: host grep and a codemode script over them", async () => {
     const f = await fixture(
       [

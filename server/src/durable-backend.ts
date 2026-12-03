@@ -703,6 +703,7 @@ export class DurableBackend implements AgentBackend {
     const codemode = launched.doc?.extensions?.codemode !== false;
     // A saved Agent's session launched before Agents chose built-ins has none recorded.
     const attached = host.runtime.attachedBuiltIns(
+      sandbox ? "sandbox" : "host",
       spawn,
       notifies,
       launched.doc?.builtIns ?? (launched.doc?.agent ? "allowed" : undefined),

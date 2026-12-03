@@ -212,10 +212,11 @@ export class DurablePluginCatalog {
   }
 
   /**
-   * The Harness default selection: CodingTools, `fit-images`, every built-in but live voice, in
-   * install order, and codemode.
+   * The Harness default selection: CodingTools, `fit-images`, every enabled built-in but live
+   * voice that every runtime allows, in install order, and codemode.
    * A conversation whose stored selection is an `{ add }` edit starts from it, so it never picks
-   * up another session's MCP extension from the registry.
+   * up another session's MCP extension from the registry. Host and sandbox conversations share
+   * it, so a built-in only one runtime allows joins through that runtime's `attachedBuiltIns`.
    */
   get defaultExtensions(): Extension[] {
     return [
@@ -224,6 +225,8 @@ export class DurablePluginCatalog {
       ...this.bundled
         .filter(
           (builtIn) =>
+            builtIn.runtimes.includes("host") &&
+            builtIn.runtimes.includes("sandbox") &&
             !NEVER_DEFAULT.has(builtIn.extension.name) &&
             this.isExtensionEnabled(builtIn.extension.name),
         )
@@ -316,12 +319,13 @@ export class DurablePluginCatalog {
 
   /**
    * The built-ins a bound conversation's `{ add }` edit enrolls on every attach, in install order:
-   * those every runtime allows, with `oppi.sessions` only when the session may spawn and
+   * those `runtime` allows, with `oppi.sessions` only when the session may spawn and
    * `oppi.notify` only when it is offered. A saved Agent's session gets of the feature built-ins
    * exactly those it chose (`chosen`, its `oppi.agent` document's `builtIns`). One launched before
    * Agents chose built-ins (`"allowed"`) keeps what it had then: every one the owner left on.
    */
   attachedBuiltIns(
+    runtime: PluginRuntime,
     spawn: boolean,
     notifies: boolean,
     chosen?: readonly string[] | "allowed",
@@ -335,8 +339,7 @@ export class DurablePluginCatalog {
     return this.bundled
       .filter(
         (builtIn) =>
-          builtIn.runtimes.includes("host") &&
-          builtIn.runtimes.includes("sandbox") &&
+          builtIn.runtimes.includes(runtime) &&
           builtIn.extension.name !== LIVE_VOICE_EXTENSION &&
           selected(builtIn) &&
           (spawn || builtIn.extension.name !== SESSIONS_EXTENSION) &&

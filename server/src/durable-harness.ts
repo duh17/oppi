@@ -1390,11 +1390,12 @@ export class DurableHarness {
     return this.plugins.listPlugins();
   }
   attachedBuiltIns(
+    runtime: PluginRuntime,
     spawn: boolean,
     notifies: boolean,
     chosen?: readonly string[] | "allowed",
   ): Extension[] {
-    return this.plugins.attachedBuiltIns(spawn, notifies, chosen);
+    return this.plugins.attachedBuiltIns(runtime, spawn, notifies, chosen);
   }
   packageExtensionsFor(
     runtime: PluginRuntime,

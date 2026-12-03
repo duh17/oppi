@@ -1,0 +1,1 @@
+- **Server:** Turning on a built-in plugin that runs only on the host, such as `rex-panes`, now gives an open host chat its tools at the chat's next attach (open, resume, or server restart), not only new chats. Sandbox chats never select it.
