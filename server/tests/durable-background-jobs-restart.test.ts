@@ -85,6 +85,7 @@ async function fixture(responses: FauxResponseStep[]) {
         activity: async () => undefined,
         storeIdOf: (id) => (id === SESSION_ID ? STORE_ID : undefined),
         stopChild: async () => false,
+        parentOf: () => undefined,
       },
     });
     owners.add(owner);

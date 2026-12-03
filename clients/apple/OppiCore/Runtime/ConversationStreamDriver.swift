@@ -52,6 +52,10 @@ final class ConversationStreamDriver {
     /// `pi.inbox` as the queue shows it (the server's queue view), steers and follow-ups in
     /// order. Decoded again only when a frame changes the document.
     @ObservationIgnored private(set) var queue = MessageQueueState.empty
+    /// The texts of `oppi.extension-ui`'s `suggestions`: the chat's composer suggestions, which a
+    /// plugin sets after a turn and the server takes down when the next entry lands. Observed by
+    /// the chips above the composer.
+    private(set) var composerSuggestions: [String] = []
     /// Why the last `pi.inbox` did not decode as the server's queue view (a server that still
     /// sends raw inbox items); the queue shows empty. Read once with `takeQueueDecodeError`.
     @ObservationIgnored private var queueDecodeError: String?
@@ -200,8 +204,12 @@ final class ConversationStreamDriver {
         let running = replica.docs["pi.live"]?.objectValue?["run"].map { $0 != .null } ?? false
         if isRunning != running { isRunning = running }
         switch frame {
-        case .snapshot: decodeQueue()
-        case .update(let update) where update.docs?.keys.contains("pi.inbox") == true: decodeQueue()
+        case .snapshot:
+            decodeQueue()
+            decodeComposerSuggestions()
+        case .update(let update):
+            if update.docs?.keys.contains("pi.inbox") == true { decodeQueue() }
+            if update.docs?.keys.contains(Self.extensionUIDoc) == true { decodeComposerSuggestions() }
         default: break
         }
         if presentationPaused || reducerNeedsResync {
@@ -293,6 +301,14 @@ final class ConversationStreamDriver {
     var hasLiveAnswer: Bool {
         let generation = replica.docs["pi.live"]?.objectValue?["generation"]?.objectValue
         return generation?["message"]?.objectValue?["content"]?.arrayValue?.isEmpty == false
+    }
+
+    private static let extensionUIDoc = "oppi.extension-ui"
+
+    private func decodeComposerSuggestions() {
+        let items = replica.docs[Self.extensionUIDoc]?.objectValue?["suggestions"]?.arrayValue ?? []
+        let texts = items.compactMap { $0.objectValue?["text"]?.stringValue }
+        if texts != composerSuggestions { composerSuggestions = texts }
     }
 
     /// The `pi.inbox` decode failure since the last call, for the session's log.

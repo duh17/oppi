@@ -52,8 +52,8 @@ final class ExtensionStripPillHitBandView: UIView {
     }
 }
 
-/// The strip's horizontal scroller, on the path from its pills to the view that holds their band.
-private final class ExtensionStripPillHitBandScrollView: UIScrollView {
+/// A strip's horizontal scroller, on the path from its pills to the view that holds their band.
+final class ExtensionStripPillHitBandScrollView: UIScrollView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         ExtensionStripPillHitBand.hitTest(point, in: self, with: event)
     }

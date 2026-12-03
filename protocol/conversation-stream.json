@@ -197,7 +197,15 @@
               "statusKey": "jobs",
               "statusText": "1 job running"
             }
-          }
+          },
+          "suggestions": [
+            {
+              "text": "Run the tests"
+            },
+            {
+              "text": "Show me the diff"
+            }
+          ]
         }
       }
     },

@@ -121,8 +121,9 @@ private func footerInset(_ view: UIView, top: CGFloat = 0, side: CGFloat = 16, b
 // MARK: - Above the composer
 
 /// The rows above the composer: the extension strip with the review-comment
-/// and now-playing pills and the notice chip, their drawers, and the reconnect
-/// failure. Each row is 8pt from the next, and from the composer. Session launch
+/// and now-playing pills and the notice chip, their drawers, the reconnect
+/// failure, and the composer suggestions right above the composer. Each row is
+/// 8pt from the next, and from the composer. Session launch
 /// warnings are notices on the strip's own chip, never a row here.
 final class ChatFooterAboveView: UIView {
     weak var chat: ChatViewController?
@@ -137,6 +138,7 @@ final class ChatFooterAboveView: UIView {
     private let notifyDrawer = ExtensionNotifyDrawerView()
     private let noticeStack = UIStackView()
     private var shownNotices: Notices?
+    private let suggestionChips = ComposerSuggestionChipsView()
     /// What open drawers add to this view's height. A drawer grows up over the timeline, so the
     /// timeline's bottom inset leaves it out. Read after layout.
     var openDrawerHeight: CGFloat {
@@ -148,6 +150,7 @@ final class ChatFooterAboveView: UIView {
     private lazy var reviewDrawerRow = footerInset(reviewDrawer)
     private lazy var nowPlayingDrawerRow = footerInset(nowPlayingDrawer)
     private lazy var notifyDrawerRow = footerInset(notifyDrawer)
+    private lazy var suggestionsRow = footerInset(suggestionChips, side: 0, box: ExtensionStripPillHitBandView())
 
     init(chat: ChatViewController) {
         self.chat = chat
@@ -176,9 +179,10 @@ final class ChatFooterAboveView: UIView {
         ])
         noticeStack.axis = .vertical
         noticeStack.spacing = 8
-        for row in [panelRow, reviewDrawerRow, nowPlayingDrawerRow, notifyDrawerRow, noticeStack] {
+        for row in [panelRow, reviewDrawerRow, nowPlayingDrawerRow, notifyDrawerRow, noticeStack, suggestionsRow] {
             stack.addArrangedSubview(row)
         }
+        suggestionChips.onSelect = { [weak chat] in chat?.applyComposerSuggestion($0) }
 
         panel.onExpandedEntryChange = { [weak chat] in chat?.handleExtensionDrawerExpansion($0, in: .aboveEditor) }
         reviewPill.onToggle = { [weak chat] in chat?.toggleReviewCommentDrawer() }
@@ -320,7 +324,13 @@ final class ChatFooterAboveView: UIView {
             }
         }
         noticeStack.setHiddenIfChanged(notices.isEmpty)
-        setHiddenIfChanged(!showsStrip && notices.isEmpty)
+
+        let suggestions = chat.shownComposerSuggestions
+        suggestionsRow.setHiddenIfChanged(suggestions.isEmpty)
+        if !suggestions.isEmpty {
+            suggestionChips.apply(suggestions, themeID: themeID)
+        }
+        setHiddenIfChanged(!showsStrip && notices.isEmpty && suggestions.isEmpty)
     }
 
     /// The notices shown; rebuilt only when they change.

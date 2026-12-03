@@ -136,7 +136,7 @@ import {
   runFailureText,
   recordTaskFailure,
 } from "./durable-failure-cards.js";
-import { sanitizeTranscriptCard } from "./durable-ui.js";
+import { dropStaleComposerSuggestions, sanitizeTranscriptCard } from "./durable-ui.js";
 import {
   WORKING_WORDS_EXTENSION,
   WORKING_WORDS_TASK,
@@ -888,7 +888,10 @@ export class DurableBackend implements AgentBackend {
           });
         },
       );
-      backend.ui = await DurableUIProjection.create(harness, conversation, options.onEvent);
+      // Suggestions that appear after an entry the frame listener already handled are stale then.
+      backend.ui = await DurableUIProjection.create(harness, conversation, options.onEvent, () => {
+        void backend.dropStaleSuggestions();
+      });
       // Last, so nothing after it can fail with the toggle registered. The attach's `{ add }`
       // edit above dropped any `oppi.live-voice` a previous attachment left; this puts it back
       // when a call is attached now.
@@ -1045,6 +1048,9 @@ export class DurableBackend implements AgentBackend {
           });
         }
       }
+      // Composer suggestions answer the newest turn only: the next message, or any other entry,
+      // takes them down.
+      if (frame.appended.length > 0 && this.ui.hasSuggestions) await this.dropStaleSuggestions();
       if (frame.inboxChanged) this.onEvent({ type: "queue_update", ...this.queuedMessages() });
       // A generation fault also settles its inputs, which record the card; a compaction
       // failure shows on its compaction row.
@@ -1108,6 +1114,14 @@ export class DurableBackend implements AgentBackend {
           });
         }
       });
+  }
+
+  private async dropStaleSuggestions(): Promise<void> {
+    try {
+      await dropStaleComposerSuggestions(this.conversation);
+    } catch (error) {
+      log.warn("composer_suggestions.drop_failed", { error: safeErrorMessage(error) });
+    }
   }
 
   /**

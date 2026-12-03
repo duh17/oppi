@@ -314,6 +314,8 @@ export {
 } from "@earendil-works/pi-ai";
 /** What only Oppi provides: its host (`oppiHost()`), extension UI dialogs and cards. */
 export {
+  COMPOSER_SUGGESTION_MAX_CHARS,
+  COMPOSER_SUGGESTIONS_MAX,
   DurableInputCards,
   DurableSessionDoc,
   DurableUI,
@@ -328,6 +330,7 @@ export {
 } from "./durable-extension-api.js";
 export type {
   Activated,
+  ComposerSuggestion,
   DurableSessionName,
   DurableSessionsHost,
   InternalTarget,
@@ -335,6 +338,7 @@ export type {
   NotifyOutcome,
   OppiDictionaryHost,
   OppiDurableHost,
+  OppiComposerSuggestions,
   OppiFileTool,
   OppiFileToolsHost,
   OppiInternalUrlsHost,

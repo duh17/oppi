@@ -280,6 +280,7 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
             statusText: "1 job running",
           },
         },
+        suggestions: [{ text: "Run the tests" }, { text: "Show me the diff" }],
       },
     },
   },

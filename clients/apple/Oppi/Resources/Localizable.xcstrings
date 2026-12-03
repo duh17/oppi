@@ -2501,6 +2501,9 @@
     "Projects on %@" : {
 
     },
+    "Puts it in the message field to edit before sending" : {
+
+    },
     "Quick comments appear after selecting text and choosing Comment." : {
 
     },
@@ -3320,6 +3323,9 @@
           }
         }
       }
+    },
+    "Suggested replies" : {
+
     },
     "Suggestions" : {
 

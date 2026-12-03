@@ -123,6 +123,7 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
         await stop(childSessionId);
         return true;
       },
+      parentOf: (sessionId) => sessionOf(sessionId)?.launch?.parentSessionId,
     },
     notify: {
       offersNotify: (sessionId) => owner.notifyPort()?.offersNotify(sessionId) ?? false,

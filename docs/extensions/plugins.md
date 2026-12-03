@@ -161,13 +161,38 @@ const deploy = defineTool({
 | `oppiHost().notify(api.env)` | Function sending `{ title, body }` as a push under `notify` rules (`undefined` without an Oppi session) |
 | `oppiHost().sessionName(api, context)` | `{ sessionId, get(), set(name) }` |
 | `oppiHost().sessionActivity(api, context)` | Read-only `{ sessionId, changedFiles, children }` |
+| `oppiHost().composerSuggestions(api, context)` | `{ set(items, { after }) }`: chips above the chat's empty composer ([below](#suggest-next-messages)) |
 | `oppiHost().liveStreams(api.env)` | `{ publish(name), viewers(name) }` ([below](#stream-a-tools-work-live)) |
 | `oppiHost().sessionLiveStreams(api, context)` | Same from a hook/task, plus `showOnRunningCall(stream)` ([below](#show-work-you-watch)) |
 | `oppiHost().execPids(api.env)` | PIDs of commands running in `api.env` (empty in a sandbox) |
 | `oppiHost().deviceHost()` | Hostname paired devices use to reach this server (`publicUrl`, Tailscale, or local name), or `undefined` |
 | `oppiHost().stopSubagent(api, sessionId, context)` | Stops a child session started by this session; returns `false` otherwise |
 
-For dialogs use `requestUI`; for status, widgets, and transcript cards use `DurableUI` / `DurableInputCards`; for interactive composer UI write a [chat view](views.md#chat-views).
+For dialogs use `requestUI`; for status, widgets, and transcript cards use `DurableUI` / `DurableInputCards`; for next messages the person may send use `composerSuggestions`; for interactive composer UI write a [chat view](views.md#chat-views).
+
+## Suggest next messages
+
+A chat has one set of composer suggestions: up to 3 short next messages the app shows as chips right above the composer while the composer is empty and the chat is idle. A tap puts the chip's text in the composer as a draft and focuses it; it never sends. Typing or sending hides the chips.
+
+```ts
+import { GenerationTask, hook, oppiHost } from "oppi/v1";
+
+hook(GenerationTask, {
+  async afterRun(run, api, context) {
+    const suggestions = await oppiHost().composerSuggestions(api, context);
+    // Return at once and set them later: the turn never waits for its suggestions.
+    void suggestions?.set([{ text: "Run the tests" }, { text: "Show me the diff" }], {
+      after: run.last,
+    });
+  },
+});
+```
+
+- `set(items, { after })` replaces the chat's set, whichever plugin wrote it; `[]` clears it. `after` is the entry the turn ended with (`run.last`). Each set answers the newest turn only: `set` resolves `false` and shows nothing once another entry has landed since `after`, and the next message (or any other new entry) takes the set down.
+- Each item is `{ text }`: one trimmed line of 1 to 100 characters (`COMPOSER_SUGGESTION_MAX_CHARS`), at most 3 items (`COMPOSER_SUGGESTIONS_MAX`), no repeats. Anything else throws.
+- The set lives in the conversation's `oppi.extension-ui` document (`suggestions`), so it survives reconnects and server restarts. Durable sessions only.
+- `composerSuggestions` is `undefined` for a child session (a subagent): the person types in its parent's chat.
+- The built-in [`composer-suggestions`](https://github.com/duh17/oppi/tree/main/server/plugins/composer-suggestions) plugin (off by default) fills it from one small-model call per reply.
 
 ## Stream a tool's work live
 

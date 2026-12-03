@@ -7,12 +7,13 @@
  * a hook or task has no env, so it reaches its Oppi Session through `DurableSessionDoc` and the
  * process-wide naming and records ports below.
  */
-import type { Context } from "@earendil-works/chord/context";
+import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { ConversationId, DocumentReader } from "@earendil-works/pi-durable";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   bindOppiHost,
+  type OppiComposerSuggestions,
   type OppiDurableHost,
   type OppiLiveStreams,
   type OppiSessionActivity,
@@ -22,6 +23,7 @@ import { fileToolsHost } from "./durable-file-tools-host.js";
 import { deviceHostForPlugins } from "./invite.js";
 import type { DurableHarness, DurableLiveStreams, SessionHost } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
+import { setComposerSuggestions, validComposerSuggestions } from "./durable-ui.js";
 import { mcpForPlugins } from "./mcp-service.js";
 import { serverMetricsForPlugins } from "./server-metrics-history.js";
 import { dictionaryForPlugins, skillsForPlugins } from "./server-resource-service.js";
@@ -48,6 +50,8 @@ export interface DurableSessionRecords {
    * `oppiHost().stopSubagent` runs. False, stopping nothing, for any other Session.
    */
   stopChild(parentSessionId: string, childSessionId: string): Promise<boolean>;
+  /** The Session that launched `sessionId`, or undefined for a top-level Session. */
+  parentOf(sessionId: string): string | undefined;
 }
 
 /** What `oppiHost().sessionName` reads and writes: the name of an Oppi Session. */
@@ -206,6 +210,28 @@ const durableHost: OppiDurableHost = {
           children: activity.children,
         }
       : undefined;
+  },
+  composerSuggestions: async (api, context) => {
+    const host = await sessionHostOf(api, context);
+    if (!host) return undefined;
+    // Chips are for the person at the composer: a child's composer is its parent's.
+    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
+      ?.sessionId;
+    if (sessionId && boundSessionActivity?.records.parentOf(sessionId)) return undefined;
+    const id = api.conversationId;
+    return Object.freeze<OppiComposerSuggestions>({
+      set: async (items, { after }) => {
+        const suggestions = validComposerSuggestions(items);
+        // A store that closed meanwhile has no chat to show them in: never reopen it for them.
+        if (!host.isOpen) return false;
+        // Called after the hook that read the host settled, so not under its context.
+        const { harness } = await host.open();
+        const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
+        return conversation
+          ? setComposerSuggestions(conversation, suggestions, after, BACKGROUND_CONTEXT)
+          : false;
+      },
+    });
   },
   sessionLiveStreams: async (api, context) => {
     const host = await sessionHostOf(api, context);

@@ -350,6 +350,23 @@ extension ChatViewController {
         revealComposer()
     }
 
+    /// The chat's composer suggestions while they apply: the chat is idle and nothing waits on
+    /// the person (an Ask, a dialog), and the composer is empty. Typing or sending hides them.
+    var shownComposerSuggestions: [String] {
+        let draft = composerDraftController
+        guard !isStopped, !sessionManager.isBusy, !hasBlockingExtensionInput, draft.mode == .message,
+              draft.text.isEmpty, draft.pendingAttachments.isEmpty, draft.repoPointers.isEmpty,
+              !draft.isSubmissionInFlight
+        else { return [] }
+        return sessionManager.composerSuggestions
+    }
+
+    /// A tapped suggestion becomes the composer's draft, focused to edit; it is never sent.
+    func applyComposerSuggestion(_ text: String) {
+        composerDraftController.replaceMessage(text: text)
+        revealComposer()
+    }
+
     /// Shows the expanded composer for a stopped session, else focuses the
     /// inline one.
     private func revealComposer() {

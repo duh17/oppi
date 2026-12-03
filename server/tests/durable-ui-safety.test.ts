@@ -34,6 +34,7 @@ async function project(initial: UIState) {
     { watchDoc: async () => watch } as unknown as Harness,
     conversation as unknown as Conversation,
     (event) => events.push(event),
+    () => {},
   );
   projection.start();
   return { events, change: (state: UIState) => change(state), stop: () => projection.stop() };

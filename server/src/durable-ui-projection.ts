@@ -15,22 +15,30 @@ import type { SessionBackendEvent } from "./pi-events.js";
 export class DurableUIProjection {
   private previous: UIState = { requests: {}, notifications: {} };
   private stopped = false;
+  /** Whether the document holds composer suggestions, as last committed. */
+  private suggestionsShown = false;
   private constructor(
     private readonly conversation: Conversation,
     private readonly watch: DocumentWatch<UIState>,
     private readonly emit: (event: SessionBackendEvent) => void,
+    private readonly onSuggestionsShown: () => void,
   ) {}
+  /**
+   * `onSuggestionsShown` runs when composer suggestions appear (also at `start`), so an entry
+   * that landed before the projection saw them still takes them down.
+   */
   static async create(
     harness: Harness,
     conversation: Conversation,
     emit: (event: SessionBackendEvent) => void,
+    onSuggestionsShown: () => void,
   ): Promise<DurableUIProjection> {
     await conversation.commit(async (tx) => {
       await tx.doc(DurableUI, conversation.id);
     }, BACKGROUND_CONTEXT);
     const watch = await harness.watchDoc(DurableUI, conversation.id, BACKGROUND_CONTEXT);
     if (!watch) throw new Error("Durable UI document is missing");
-    return new DurableUIProjection(conversation, watch, emit);
+    return new DurableUIProjection(conversation, watch, emit, onSuggestionsShown);
   }
   start(): void {
     this.apply(this.watch.value);
@@ -39,7 +47,15 @@ export class DurableUIProjection {
       if (call.kind === "value" && !this.stopped) this.apply(call.retired ? null : call.value);
     });
   }
+  /** Whether the chat has composer suggestions now, so a new entry may make them stale. */
+  get hasSuggestions(): boolean {
+    return this.suggestionsShown;
+  }
   private apply(value: UIState | null): void {
+    const shown = value?.suggestions !== undefined;
+    const appeared = shown && !this.suggestionsShown;
+    this.suggestionsShown = shown;
+    if (appeared) this.onSuggestionsShown();
     // Trusted host code owns this document; allowlist fields to guard against
     // accidental event-type overrides without treating it as a security sandbox.
     const current: UIState = { requests: Object.create(null), notifications: Object.create(null) };

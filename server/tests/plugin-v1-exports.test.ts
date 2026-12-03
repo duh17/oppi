@@ -282,6 +282,9 @@ const EXPORTS: Record<string, readonly string[]> = {
   ],
   oppi: [
     "type Activated",
+    "COMPOSER_SUGGESTIONS_MAX",
+    "COMPOSER_SUGGESTION_MAX_CHARS",
+    "type ComposerSuggestion",
     "type DataSourceAnswer",
     "type DataSourceCell",
     "type DataSourceDefinition",
@@ -308,6 +311,7 @@ const EXPORTS: Record<string, readonly string[]> = {
     "type McpServersResponse",
     "type NotifyInput",
     "type NotifyOutcome",
+    "type OppiComposerSuggestions",
     "type OppiDictionaryHost",
     "type OppiDurableHost",
     "type OppiFileTool",

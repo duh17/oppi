@@ -55,6 +55,29 @@ struct ConversationStreamTests {
         #expect(driver.liveTail.isRunning && tool.running && tool.output == "tick 1\ntick 2\n")
     }
 
+    /// The chat's composer suggestions come from `oppi.extension-ui` on the replica, and go when
+    /// the server takes them down.
+    @MainActor @Test func composerSuggestionsFollowTheExtensionUIDocument() throws {
+        let messages = try fixtureMessages()
+        let driver = ConversationStreamDriver()
+        let reducer = TimelineReducer()
+        _ = driver.attachRequest(fresh: false)
+        func receive(_ key: String) throws {
+            let frame = try JSONDecoder().decode(ConversationStreamServerMessage.self, from: json(messages, "server.\(key)"))
+            #expect(driver.receive(frame, into: reducer, presentationPaused: false) == .applied, "\(key)")
+        }
+        try receive("snapshot")
+        #expect(driver.composerSuggestions == ["Run the tests", "Show me the diff"])
+        for key in ["update_append", "update_landing", "update_running_tool", "update_output_window", "update_queue"] {
+            try receive(key)
+        }
+        #expect(driver.composerSuggestions == ["Run the tests", "Show me the diff"])
+        try receive("update_partial")
+        try receive("update_hidden")
+        try receive("update_resume")  // drops `oppi.extension-ui`
+        #expect(driver.composerSuggestions.isEmpty)
+    }
+
     /// A call parked on an answer (`sleeping`) or on its tasks (`waiting`) has started; only a
     /// `pending` call of a sequential round has not.
     @Test func liveTailCountsParkedCallsAsStarted() {

@@ -5,7 +5,9 @@ import { bool, obj, opt, str } from "@earendil-works/pi-schema";
 import {
   defineDoc,
   defineSignal,
+  type Conversation,
   type ConversationId,
+  type EntryId,
   type Harness,
   type SignalResult,
   type ToolExecutionApi,
@@ -78,7 +80,64 @@ export type UIState = {
    * messaged or stopped after the failure. An idle Session's own auto-stop does not write it.
    */
   stoppedAt?: number;
+  /**
+   * The chat's composer suggestions (`oppiHost().composerSuggestions`): what a tap puts in the
+   * empty composer, for the turn that ended with entry `after`. Core drops them once another
+   * entry lands (`dropStaleComposerSuggestions`).
+   */
+  suggestions?: { after: EntryId; items: ComposerSuggestion[] };
 };
+
+/** One composer suggestion: a short next message the person may send, put in the composer on tap. */
+export type ComposerSuggestion = { text: string };
+/** A chat shows at most this many suggestions. */
+export const COMPOSER_SUGGESTIONS_MAX = 3;
+/** A suggestion's text is one line of at most this many characters. */
+export const COMPOSER_SUGGESTION_MAX_CHARS = 100;
+
+/** Why `text` is no suggestion, or undefined. */
+function suggestionProblem(text: unknown): string | undefined {
+  if (typeof text !== "string") return "text must be a string";
+  const trimmed = text.trim();
+  if (!trimmed) return "text is empty";
+  if (trimmed !== text) return "text has leading or trailing whitespace";
+  if (/[\r\n]/.test(text)) return "text must be one line";
+  if (Array.from(text).length > COMPOSER_SUGGESTION_MAX_CHARS)
+    return `text is over ${COMPOSER_SUGGESTION_MAX_CHARS} characters`;
+  return undefined;
+}
+
+/**
+ * A plugin's suggestions, checked: at most `COMPOSER_SUGGESTIONS_MAX`, each one trimmed line of at
+ * most `COMPOSER_SUGGESTION_MAX_CHARS` characters, none repeated. Throws with the first problem.
+ */
+export function validComposerSuggestions(items: unknown): ComposerSuggestion[] {
+  if (!Array.isArray(items)) throw new TypeError("Composer suggestions must be an array");
+  if (items.length > COMPOSER_SUGGESTIONS_MAX)
+    throw new RangeError(`At most ${COMPOSER_SUGGESTIONS_MAX} composer suggestions`);
+  const seen = new Set<string>();
+  return items.map((item: unknown, index) => {
+    const text = (item as { text?: unknown } | null)?.text;
+    const problem = suggestionProblem(text) ?? (seen.has(text as string) ? "repeated" : undefined);
+    if (problem) throw new TypeError(`Composer suggestion ${index}: ${problem}`);
+    seen.add(text as string);
+    return { text: text as string };
+  });
+}
+
+/** The suggestions clients see: the valid ones of a stored value, at most the cap. */
+function clientSuggestions(value: unknown): ComposerSuggestion[] {
+  const items = (value as { items?: unknown } | undefined)?.items;
+  if (!Array.isArray(items)) return [];
+  const valid: ComposerSuggestion[] = [];
+  for (const item of items as unknown[]) {
+    const text = (item as { text?: unknown } | null)?.text;
+    if (suggestionProblem(text) === undefined && !valid.some((shown) => shown.text === text))
+      valid.push({ text: text as string });
+  }
+  return valid.slice(0, COMPOSER_SUGGESTIONS_MAX);
+}
+
 /** Only protocol UI fields may cross the document → session-event boundary. */
 export function sanitizeUIRequest(id: string, value: unknown): UIRequest | undefined {
   if (!value || typeof value !== "object") return undefined;
@@ -187,6 +246,7 @@ export const DurableUIClientDoc = {
   view(value: UIState): {
     requests: Record<string, UIRequest>;
     notifications: Record<string, UINotification>;
+    suggestions?: ComposerSuggestion[];
   } {
     const requests: Record<string, UIRequest> = Object.create(null);
     const notifications: Record<string, UINotification> = Object.create(null);
@@ -200,9 +260,47 @@ export const DurableUIClientDoc = {
       const notification = sanitizeUINotification(slot, value.notifications[slot]);
       if (notification) notifications[slot] = notification;
     }
-    return { requests, notifications };
+    const suggestions = clientSuggestions(value.suggestions);
+    return suggestions.length
+      ? { requests, notifications, suggestions }
+      : { requests, notifications };
   },
 } as const;
+
+/**
+ * Replace the conversation's composer suggestions with `items` (none clears them), for the turn
+ * that ended with entry `after`. A set for an older turn changes nothing: false when `after` is no
+ * longer the conversation's newest entry, so a slow plugin never shows suggestions for a turn the
+ * person already answered.
+ */
+export async function setComposerSuggestions(
+  conversation: Conversation,
+  items: readonly ComposerSuggestion[],
+  after: EntryId,
+  context: Context,
+): Promise<boolean> {
+  return conversation.commit(async (tx) => {
+    if ((await tx.latestEntryId(conversation.id)) !== after) return false;
+    const ui = await tx.doc(DurableUI, conversation.id);
+    if (items.length) ui.suggestions = { after, items: items.map(({ text }) => ({ text })) };
+    else delete ui.suggestions;
+    return true;
+  }, context);
+}
+
+/**
+ * Core's rule for composer suggestions: they stand only while the entry they follow is the
+ * conversation's newest, so the next message (or any other entry) takes them down. The caller
+ * runs it only while the document holds suggestions (`DurableUIProjection.hasSuggestions`).
+ */
+export async function dropStaleComposerSuggestions(conversation: Conversation): Promise<void> {
+  const id = conversation.id;
+  await conversation.commit(async (tx) => {
+    const latest = await tx.latestEntryId(id);
+    const ui = await tx.doc(DurableUI, id);
+    if (ui.suggestions && ui.suggestions.after !== latest) delete ui.suggestions;
+  }, BACKGROUND_CONTEXT);
+}
 
 /**
  * Records that the owner stopped a conversation's Session from a client (`stoppedAt`). A parent's

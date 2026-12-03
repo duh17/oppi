@@ -7,6 +7,7 @@ import type {
   TranscriptContext,
 } from "@earendil-works/pi-ai";
 
+import { SUGGESTION_INSTRUCTIONS } from "../plugins/composer-suggestions/contract.js";
 import { createLogger } from "./logger.js";
 import { stripPromptContext } from "./prompt-context.js";
 
@@ -113,6 +114,21 @@ function directiveCall(line: string): FauxCall[] {
   return [{ name: "subagent", arguments: args }];
 }
 
+/** What the model answers the `composer-suggestions` side call: three next messages, one per line. */
+const E2E_FAUX_SUGGESTIONS = ["Run the tests", "Show me the diff", "Commit this change"];
+
+/** Whether `messages` are the `composer-suggestions` side call: its instructions as the system message. */
+function isSuggestionRequest(messages: readonly Message[]): boolean {
+  const system = messages.find((message) => message.role === "system");
+  if (!system) return false;
+  const content = system.content;
+  const text =
+    typeof content === "string"
+      ? content
+      : content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("");
+  return text === SUGGESTION_INSTRUCTIONS;
+}
+
 /**
  * `faux:fail <error>`: the request fails with that error, as a provider's refused request does.
  * Only for the newest message, as a tool call's directive.
@@ -161,6 +177,8 @@ export async function registerE2EFauxProvider(models: ModelRuntime): Promise<boo
     tokensPerSecond: E2E_FAUX_TOKENS_PER_SECOND,
   });
   const reply = (context: TranscriptContext): AssistantMessage => {
+    if (isSuggestionRequest(context.messages))
+      return fauxAssistantMessage(E2E_FAUX_SUGGESTIONS.join("\n"));
     const failure = e2eFauxFailure(context.messages);
     if (failure) return fauxAssistantMessage("", { stopReason: "error", errorMessage: failure });
     const calls = e2eFauxToolCalls(context.messages);

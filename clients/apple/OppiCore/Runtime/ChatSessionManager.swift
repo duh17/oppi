@@ -176,6 +176,11 @@ final class ChatSessionManager {
         return effectsStatePort.session(id: sessionId)?.status.isRunning == true
     }
 
+    /// The chat's composer suggestions from its durable replica; none for a classic session.
+    var composerSuggestions: [String] {
+        conversationStream?.composerSuggestions ?? []
+    }
+
     /// Test seam: inject a scripted bare message stream to exercise lifecycle
     /// races without opening a real WebSocket. Production streams use
     /// `SessionStreamEvent` so metadata travels in-band.

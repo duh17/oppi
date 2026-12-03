@@ -1,0 +1,7 @@
+{
+  "name": "composer-suggestions",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Oppi built-in plugin (off by default): after each reply, a small model suggests up to three short next messages, shown above the empty composer; a tap fills the composer and never sends.",
+  "type": "module"
+}

@@ -110,6 +110,7 @@ Switchable built-in plugins (in addition to always-on core file/context tools an
 | `cached-compaction` | Durable compaction reusing a warm prompt cache when cheaper | Off |
 | `auto-name` | Names unnamed sessions from their first message (`~/.pi/agent/auto-name.json`: `{ "model": "provider/model-id" }`; required for OpenAI Codex subscriptions) | Off |
 | `rex-panes` | `rex_start`, `rex_send`, `rex_read` tools running commands in [Rex](terminal.md#rex) panes (`rex_send` with `wait: true` runs one turn of an agent in a pane, like a subagent), and a chat **Rex Panes** pill with each pane's live status ([README](https://github.com/duh17/oppi/tree/main/server/plugins/rex-panes)); needs Rex on the server's Mac | Off |
+| `composer-suggestions` | After each reply, a small-model side call suggests up to 3 short next messages, shown as chips above the empty composer; a tap fills the composer and never sends (`~/.pi/agent/composer-suggestions.json`: `{ "model": "provider/model-id" }`; cost and what is sent in its [README](https://github.com/duh17/oppi/tree/main/server/plugins/composer-suggestions)) | Off |
 | `example-*` | Five [example plugins](extensions/plugins.md#examples) | Off |
 
 A saved [Agent](agents.md) receives every plugin it names even if disabled here.

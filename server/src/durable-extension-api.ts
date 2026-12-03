@@ -3,6 +3,7 @@ import type {
   Agent,
   ConversationId,
   DocumentReader,
+  EntryId,
   PromptInput,
   TaskId,
   ToolExecutionApi,
@@ -22,6 +23,7 @@ import type { OppiSessionStreams } from "./live-streams/session-streams.js";
 import type { TraceEvent } from "./trace.js";
 import type { Session } from "./types.js";
 import type { IconChoice } from "./types/icon.js";
+import type { ComposerSuggestion } from "./durable-ui.js";
 
 export type { InternalTarget, SchemeReader, SchemeView, SchemeViewer } from "./internal-urls.js";
 /** What `oppiHost().notify` sends and what it reports back. */
@@ -47,11 +49,14 @@ export type { OppiSessionStreams, SessionStream } from "./live-streams/session-s
  */
 export {
   answerUI,
+  COMPOSER_SUGGESTION_MAX_CHARS,
+  COMPOSER_SUGGESTIONS_MAX,
   DurableInputCards,
   DurableUI,
   requestUI,
   UIAnswer,
   withdrawUI,
+  type ComposerSuggestion,
   type UINotification,
   type UIOutcome,
   type UIPark,
@@ -136,6 +141,17 @@ export interface OppiDurableHost {
     api: DocumentReader & { readonly conversationId: ConversationId },
     context: Context,
   ): Promise<OppiSessionActivity | undefined>;
+  /**
+   * The composer suggestions of the chat the conversation `api` is for, read like `sessionName`:
+   * short next messages the app shows above the empty composer while the chat is idle, which a tap
+   * puts in the composer and never sends. One set per chat, whichever plugin wrote it last.
+   * Undefined for a conversation without a live Session, for a child (subagent) Session, or
+   * until the server binds it.
+   */
+  composerSuggestions(
+    api: DocumentReader & { readonly conversationId: ConversationId },
+    context: Context,
+  ): Promise<OppiComposerSuggestions | undefined>;
   /**
    * Work that reaches the conversation `api` is for from one of its own tasks (a background job's
    * result), read like `sessionName`: attach its Oppi Session, starting it again when it was
@@ -326,6 +342,19 @@ export interface OppiSessionActivity {
   readonly changedFiles: readonly string[];
   /** The subagent Sessions it started, oldest first. */
   readonly children: readonly { readonly id: string; readonly name?: string }[];
+}
+
+/** `oppiHost().composerSuggestions`: one chat's composer suggestions. */
+export interface OppiComposerSuggestions {
+  /**
+   * Show `items` for the turn that ended with entry `after` (`RunSummary.last` in an `afterRun`
+   * hook), replacing the chat's suggestions; an empty list clears them. False, showing nothing,
+   * when another entry has landed since `after` (the person already wrote again): suggestions
+   * always answer the newest turn, and the next message takes them down. Throws for more than
+   * `COMPOSER_SUGGESTIONS_MAX` items, or a text that is not one trimmed line of 1 to
+   * `COMPOSER_SUGGESTION_MAX_CHARS` characters, or repeats another.
+   */
+  set(items: readonly ComposerSuggestion[], options: { after: EntryId }): Promise<boolean>;
 }
 
 /** A Session's name, as Oppi lists it. */

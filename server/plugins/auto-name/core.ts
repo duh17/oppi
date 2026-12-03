@@ -109,13 +109,17 @@ export interface AutoNameConfig {
   model?: string;
 }
 
+/** The model setting's file in Pi's agent directory. */
+const CONFIG_FILE = "auto-name.json";
+
 /**
  * `~/.pi/agent/auto-name.json`, `{ "model": "provider/model-id" }`, read at each use so an edit
  * applies to the next session. A missing or unreadable file is the default configuration.
+ * Another plugin with the same model setting reads its own `file`.
  */
-export function readConfig(dir: string = agentDir()): AutoNameConfig {
+export function readConfig(dir: string = agentDir(), file: string = CONFIG_FILE): AutoNameConfig {
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(dir, "auto-name.json"), "utf8"));
+    const parsed: unknown = JSON.parse(readFileSync(join(dir, file), "utf8"));
     const model = (parsed as { model?: unknown } | null)?.model;
     return typeof model === "string" && model.trim() ? { model: model.trim() } : {};
   } catch {
@@ -182,12 +186,14 @@ export function pickSmallModel(
 /**
  * The configured model, else a small model of the session's provider, else the session's own
  * model. A configured model that does not resolve is a problem, never a silent fallback to a
- * model the user did not name, and neither is a provider that cannot title by default.
+ * model the user did not name, and neither is a provider that cannot title by default. `file`
+ * names the setting's file in the problem.
  */
 export async function chooseModel(
-  models: TitleModels,
+  models: Pick<TitleModels, "find" | "available">,
   configured: string | undefined,
   session: { provider: string; id: string } | undefined,
+  file: string = CONFIG_FILE,
 ): Promise<Model<Api> | { problem: string }> {
   if (configured) {
     const parsed = parseModelId(configured);
@@ -197,7 +203,7 @@ export async function chooseModel(
   if (!session) return { problem: "no model configured and the session has none" };
   if (NO_DEFAULT_PROVIDERS.has(session.provider))
     return {
-      problem: `${session.provider} models cannot title a session by default; set a model of another provider in ~/.pi/agent/auto-name.json, such as {"model":"anthropic/claude-haiku-5-5"}`,
+      problem: `${session.provider} models cannot answer a plain completion; set a model of another provider in ~/.pi/agent/${file}, such as {"model":"anthropic/claude-haiku-5-5"}`,
     };
   const small = pickSmallModel(await models.available(), session);
   const model = small ?? models.find(session.provider, session.id);
