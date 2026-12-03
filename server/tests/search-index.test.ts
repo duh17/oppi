@@ -377,6 +377,36 @@ describe("SearchIndex indexes transcript content only", () => {
     }
   });
 
+  it("skips a startup sync for a turn-end-indexed transcript whose mtime sits just under a millisecond", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "search-index-"));
+    cleanupPaths.add(dataDir);
+
+    const jsonlPath = join(dataDir, "session.jsonl");
+    writeJsonl(jsonlPath, "boundary-mtime-token", "assistant answer token");
+    // 999.927 µs past the millisecond: a float stat rounds up to the next millisecond while an
+    // exact stat truncates, so two stat calls disagree about the same file.
+    const mtimeSeconds = 1_700_000_000.0009999;
+    utimesSync(jsonlPath, mtimeSeconds, mtimeSeconds);
+    const exact = statSync(jsonlPath, { bigint: true });
+    expect(Math.floor(statSync(jsonlPath).mtimeMs)).not.toBe(Number(exact.mtimeMs));
+
+    const session = makeSession({ id: "sess-boundary-mtime", piSessionFile: jsonlPath });
+    const sessions = new Map([[session.id, session]]);
+    const index = new SearchIndex(dataDir, (id) => sessions.get(id));
+    cleanupPaths.add(join(dataDir, "session-search.db"));
+
+    try {
+      await index.indexSession(session.id);
+      expect(index.sync([session])).toMatchObject({
+        reindexed: 0,
+        skipped: 1,
+        transcriptsRead: 0,
+      });
+    } finally {
+      index.close();
+    }
+  });
+
   it("reindexes changed transcript content and updates search results", () => {
     const dataDir = mkdtempSync(join(tmpdir(), "search-index-"));
     cleanupPaths.add(dataDir);

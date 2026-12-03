@@ -1508,21 +1508,14 @@ export class SearchIndex {
 
   private readTranscriptFingerprint(liveSession: Session): {
     jsonlPath: string | undefined;
-    fileStat: { mtimeMs: number; size: number } | null;
+    fileStat: FileStat | null;
     jsonlMtimeMs: number;
     jsonlSize: number;
     expectedJsonlPath: string | null;
   } {
     const jsonlPath = liveSession.piSessionFile;
-    let fileStat: { mtimeMs: number; size: number } | null = null;
-    if (jsonlPath) {
-      try {
-        const st = statSync(jsonlPath);
-        fileStat = { mtimeMs: st.mtimeMs, size: st.size };
-      } catch {
-        fileStat = null;
-      }
-    }
+    // Same exact-integer stat as every stored fingerprint, so both sides round alike.
+    const fileStat = jsonlPath ? statFileSync(jsonlPath) : null;
     return {
       jsonlPath,
       fileStat,
