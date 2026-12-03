@@ -1,0 +1,1 @@
+- **Client:** **Settings → Chat → Busy Animation** has a new **Pushing** style: the Pi mark from the top of a chat, its blocks pushed out of place and back by a dot in the model's color while a turn runs. The page's preview plays it; Reduce Motion holds the mark still.

@@ -3,14 +3,14 @@ import Testing
 import UIKit
 @testable import Oppi
 
-/// Reduce Motion: braille and Game of Life hold their frame, shown, until it turns off.
+/// Reduce Motion: braille, Game of Life, and the Pi mark hold their frame, shown, until it turns off.
 /// (The orb's still frame is `OrbMetalTests`'.) Driven through each view's `isFrozen`,
 /// which `WorkingSpinnerUIView` sets from the system setting, because the spinner's
 /// style is a process-wide preference other suites write concurrently.
 @Suite("Spinner Reduce Motion")
 @MainActor
 struct SpinnerReduceMotionTests {
-    @Test("braille and Game of Life stop ticking while frozen and stay shown")
+    @Test("braille, Game of Life, and the Pi mark stop ticking while frozen and stay shown")
     func frozenSpinnersHoldStill() throws {
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
@@ -19,6 +19,7 @@ struct SpinnerReduceMotionTests {
         defer { hideTestWindow(window) }
         let braille = BrailleSpinnerUIView()
         let life = GameOfLifeUIView(gridSize: 6)
+        let pi = PiPushUIView()
 
         struct Spinner {
             let name: String
@@ -29,6 +30,7 @@ struct SpinnerReduceMotionTests {
         for spinner in [
             Spinner(name: "braille", view: braille, ticking: { braille.isTicking }, freeze: { braille.isFrozen = $0 }),
             Spinner(name: "life", view: life, ticking: { life.isTicking }, freeze: { life.isFrozen = $0 }),
+            Spinner(name: "pi", view: pi, ticking: { pi.isTicking }, freeze: { pi.isFrozen = $0 }),
         ] {
             let (name, view, ticking, freeze) = (spinner.name, spinner.view, spinner.ticking, spinner.freeze)
             window.addSubview(view)

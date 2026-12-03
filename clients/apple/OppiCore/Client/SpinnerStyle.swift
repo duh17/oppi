@@ -7,6 +7,9 @@ enum SpinnerStyle: String, CaseIterable, Sendable {
     case solving
     case brailleDots
     case gameOfLife
+    /// The Pi mark from the top of a chat, its blocks pushed around by a dot
+    /// in the model's color.
+    case piPush
 
     var displayName: String {
         switch self {
@@ -15,6 +18,7 @@ enum SpinnerStyle: String, CaseIterable, Sendable {
         case .solving: return "Solving"
         case .brailleDots: return "Pi"
         case .gameOfLife: return "GoL"
+        case .piPush: return "Pushing"
         }
     }
 

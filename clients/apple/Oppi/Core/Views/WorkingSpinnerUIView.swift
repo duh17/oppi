@@ -1,16 +1,17 @@
 import UIKit
 
 /// The working spinner in the style chosen in Settings (Metal orbs, braille
-/// dots, or Game of Life), drawn in the model's color. Only the chosen style's
+/// dots, Game of Life, or the pushed Pi mark), drawn in the model's color. Only the chosen style's
 /// view shows, and only while `isAnimating`, so the others' timers and the
 /// Metal loop stop. It follows a style change in Settings itself.
 ///
 /// While `MotionPolicy` allows no loops (Animations at Short or Off, or
-/// Reduce Motion) every style holds one still frame: braille and Game of Life
-/// stop ticking here, and the orb paints its own still frame.
+/// Reduce Motion) every style holds one still frame: braille, Game of Life, and
+/// the Pi mark stop ticking here, and the orb paints its own still frame.
 final class WorkingSpinnerUIView: UIView {
     private let braille = BrailleSpinnerUIView()
     private let life = GameOfLifeUIView(gridSize: 6)
+    private let pi = PiPushUIView()
     private let orb = OrbMetalView(style: .working, sizeClass: .workingCompact)
     private(set) var style = SpinnerStyle.current
     nonisolated(unsafe) private var styleObserver: NSObjectProtocol?
@@ -23,7 +24,7 @@ final class WorkingSpinnerUIView: UIView {
     init(side: CGFloat) {
         super.init(frame: .zero)
         isUserInteractionEnabled = false
-        for view in [braille, life, orb] as [UIView] {
+        for view in [braille, life, pi, orb] as [UIView] {
             view.translatesAutoresizingMaskIntoConstraints = false
             addSubview(view)
             NSLayoutConstraint.activate([
@@ -61,6 +62,7 @@ final class WorkingSpinnerUIView: UIView {
         let still = !MotionPolicy.playsLoops
         braille.isFrozen = still
         life.isFrozen = still
+        pi.isFrozen = still
         orb.forceReduceMotion = still
     }
 
@@ -73,6 +75,7 @@ final class WorkingSpinnerUIView: UIView {
     func apply(tint: UIColor, palette: ThemePalette) {
         braille.tintUIColor = tint
         life.tintUIColor = tint
+        pi.apply(tint: tint, palette: palette)
         orb.tintUIColor = tint
         orb.accentUIColors = [palette.blue, palette.cyan, palette.purple, palette.orange]
         var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
@@ -83,6 +86,7 @@ final class WorkingSpinnerUIView: UIView {
     private func applyVisibility() {
         braille.isHidden = !isAnimating || style != .brailleDots
         life.isHidden = !isAnimating || style != .gameOfLife
+        pi.isHidden = !isAnimating || style != .piPush
         orb.isHidden = !isAnimating || style.orbStyle == nil
         if let orbStyle = style.orbStyle {
             orb.style = orbStyle

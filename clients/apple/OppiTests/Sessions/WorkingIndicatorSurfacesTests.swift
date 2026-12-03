@@ -58,7 +58,7 @@ struct WorkingIndicatorSurfacesTests {
     private func animatedViews(in root: UIView) -> [UIView] {
         descendants(of: root, WorkingSpinnerUIView.self) as [UIView]
             + descendants(of: root, OrbMetalView.self) + descendants(of: root, BrailleSpinnerUIView.self)
-            + descendants(of: root, GameOfLifeUIView.self)
+            + descendants(of: root, GameOfLifeUIView.self) + descendants(of: root, PiPushUIView.self)
     }
 
     /// One reused row going working → idle → working: the status word reads "Working" in the working blue only

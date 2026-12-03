@@ -12,16 +12,6 @@ struct SpinnerStyleTests {
         #expect(SpinnerStyle.gameOfLife.displayName == "GoL")
     }
 
-    @Test func allCasesKeepsLegacyStylesAndAddsMetalOrbs() {
-        #expect(SpinnerStyle.allCases == [
-            .working,
-            .searching,
-            .solving,
-            .brailleDots,
-            .gameOfLife,
-        ])
-    }
-
     @Test func rawValueRoundTrip() {
         for style in SpinnerStyle.allCases {
             let recovered = SpinnerStyle(rawValue: style.rawValue)

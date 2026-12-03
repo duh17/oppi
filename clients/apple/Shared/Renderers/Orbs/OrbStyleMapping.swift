@@ -4,7 +4,7 @@ extension SpinnerStyle {
         case .working: return .working
         case .searching: return .searching
         case .solving: return .solving
-        case .brailleDots, .gameOfLife: return nil
+        case .brailleDots, .gameOfLife, .piPush: return nil
         }
     }
 }

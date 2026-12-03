@@ -377,13 +377,16 @@ final class SettingsWorkPreviewCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    /// The real spinner. It follows Settings' busy animation itself.
+    /// The real spinner. It follows Settings' busy animation itself, in the
+    /// colors a chat gives it when the model is unknown.
     func configureSpinner(labelColor: UIColor) {
         caption.text = String(localized: "Preview")
         caption.textColor = labelColor
         captionIcon.image = UIImage(systemName: "circle.dotted")
         captionIcon.tintColor = labelColor
         let spinner = WorkingSpinnerUIView(side: 20)
+        let palette = ThemeRuntimeState.currentPalette()
+        spinner.apply(tint: ProviderColor.color(for: nil, palette: palette), palette: palette)
         spinner.isAnimating = true
         install(spinner, size: CGSize(width: 20, height: 20))
     }
