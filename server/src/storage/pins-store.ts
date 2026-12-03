@@ -401,6 +401,18 @@ export class PinsStore {
     return { revision: next.revision, pins, changed: true };
   }
 
+  /**
+   * Stores `pins` as the list, one revision on, if it is still at `baseRevision`; undefined when it
+   * changed meanwhile. The caller has checked `pins`: each a valid pin, each route once.
+   */
+  replace(baseRevision: number, pins: Pin[]): PinsChange | undefined {
+    const record = this.read();
+    if (baseRevision !== record.revision) return undefined;
+    const next = { ...record, revision: record.revision + 1, pins };
+    this.persist(next);
+    return { revision: next.revision, pins, changed: true };
+  }
+
   private read(): PinsRecord {
     if (!existsSync(this.path)) return { version: 2, revision: 0, pins: [] };
     try {

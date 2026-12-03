@@ -1,4 +1,4 @@
-import { open, opendir, stat } from "node:fs/promises";
+import { open, opendir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -84,7 +84,10 @@ async function probe(located: Located, folder: boolean): Promise<PinStatus> {
  * server can: a session (or a thread's or panel's session) exists; a folder or file in the home
  * folder or a workspace's main checkout opens the way the File Browser would open it; a workspace
  * exists; a live stream is defined. A web page, a worktree's file, and a session copy's file are
- * kept as they are. Git and commit routes are refused. Changes send `pins_changed`.
+ * kept as they are. Git and commit routes are refused. A folder is pinned once by its real path
+ * (`realFolder`): pinning it again by another route answers the saved pin, and a list read with
+ * two pins of one folder keeps the first (`current`). Routes are stored as posted. Changes send
+ * `pins_changed`.
  */
 export function createPinRoutes(
   ctx: RouteContext,
@@ -113,6 +116,73 @@ export function createPinRoutes(
     }
     const path = at.path ? join(root, at.path) : root;
     return { kind: "path", path, ...(workspace.runtime === "sandbox" ? { confineTo: root } : {}) };
+  }
+
+  /** `promise`'s value, or `fallback` once `timeoutMs` passes first, so a slow disk never hangs. */
+  async function bounded<T>(promise: Promise<T>, fallback: T): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<T>((resolve) => {
+      timer = setTimeout(() => resolve(fallback), timeoutMs);
+    });
+    try {
+      return await Promise.race([promise, timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * A folder pin's real path (symlinks followed), which says when two folder routes are one
+   * folder. Undefined for any other pin, a sandbox workspace's folder (its root confines links),
+   * and a folder whose real path fails or doesn't resolve in time: such a pin merges with none.
+   */
+  async function realFolder(route: PinRoute): Promise<string | undefined> {
+    if (route.kind !== "files") return undefined;
+    const located = locate(
+      "origin" in route
+        ? { home: route.path ?? "~" }
+        : { workspace: route.workspace, path: route.path ?? "" },
+    );
+    if (located.kind !== "path" || located.confineTo) return undefined;
+    return bounded(
+      realpath(located.path).catch(() => undefined),
+      undefined,
+    );
+  }
+
+  /**
+   * The list with statuses, a later folder pin with an earlier one's real path dropped (the first
+   * keeps its route, label and place). A merge is saved once, with a new revision and
+   * `pins_changed`; a list without one is never written, and one that changed meanwhile is left
+   * for the next read.
+   */
+  async function current(store: PinsStore): Promise<PinsResponse> {
+    const list = store.list();
+    const checked = await Promise.all(
+      list.pins.map(async (pin) => {
+        const [status, real] = await Promise.all([
+          bounded(check(pin.target), "unknown" as PinStatus),
+          realFolder(pin.target),
+        ]);
+        return { pin, status, real };
+      }),
+    );
+    const seen = new Set<string>();
+    const kept = checked.filter(({ real }) => {
+      if (real === undefined) return true;
+      if (seen.has(real)) return false;
+      seen.add(real);
+      return true;
+    });
+    const pins = kept.map(({ pin, status }): PinWithStatus => ({ ...pin, status }));
+    if (kept.length === checked.length) return { revision: list.revision, pins };
+    const result = store.replace(
+      list.revision,
+      kept.map(({ pin }) => pin),
+    );
+    if (!result) return withStatus(store.list());
+    ctx.appEvents?.emitPinsChanged(result.revision);
+    return { revision: result.revision, pins };
   }
 
   /** What is at a pin's route now, where the server can tell; `ok` where it does not check. */
@@ -153,15 +223,10 @@ export function createPinRoutes(
   /** Each pin with its status, checked in parallel; a slow check reads `unknown`. */
   async function withStatus(list: { revision: number; pins: Pin[] }): Promise<PinsResponse> {
     const pins = await Promise.all(
-      list.pins.map(async (pin): Promise<PinWithStatus> => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        const timeout = new Promise<PinStatus>((resolve) => {
-          timer = setTimeout(() => resolve("unknown"), timeoutMs);
-        });
-        const status = await Promise.race([check(pin.target), timeout]);
-        clearTimeout(timer);
-        return { ...pin, status };
-      }),
+      list.pins.map(async (pin): Promise<PinWithStatus> => ({
+        ...pin,
+        status: await bounded(check(pin.target), "unknown"),
+      })),
     );
     return { revision: list.revision, pins };
   }
@@ -190,8 +255,24 @@ export function createPinRoutes(
     }
     const target = validatePinRoute(body.target);
     const label = validatePinLabel(body.label);
-    const status = await check(target);
+    const list = store.list();
+    // A folder already pinned by another route answers that pin.
+    const [status, real, saved] = await Promise.all([
+      check(target),
+      realFolder(target),
+      target.kind === "files"
+        ? Promise.all(list.pins.map((pin) => realFolder(pin.target)))
+        : ([] as (string | undefined)[]),
+    ]);
     if (status !== "ok") throw new PinsError(404, notFound(target, status));
+    const same = real === undefined ? undefined : list.pins[saved.indexOf(real)];
+    if (same) {
+      // Answer the list as it is now; a pin removed meanwhile is added again below.
+      const fresh = store.list();
+      if (fresh.pins.some((pin) => pin.id === same.id)) {
+        return { ...(await withStatus(fresh)), pinId: same.id };
+      }
+    }
     const result = store.add(target, label);
     if (result.changed) ctx.appEvents?.emitPinsChanged(result.revision);
     return { ...(await withStatus(result)), pinId: result.pin.id };
@@ -202,7 +283,7 @@ export function createPinRoutes(
     const store = new PinsStore(ctx.storage.getDataDir());
     try {
       if (method === "GET") {
-        helpers.json(res, await withStatus(store.list()));
+        helpers.json(res, await current(store));
       } else if (method === "POST") {
         helpers.json(
           res,

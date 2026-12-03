@@ -1,7 +1,23 @@
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+// Resolving a folder named `busy` runs `onBusy` first, as another client's write would land.
+const hooks = vi.hoisted(() => ({ onBusy: undefined as (() => void) | undefined }));
+
+// A folder whose name is `slow` never resolves its real path, as on a hung disk.
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    realpath: ((path: string) => {
+      if (path.endsWith("/slow")) return new Promise(() => {});
+      if (path.endsWith("/busy")) hooks.onBusy?.();
+      return actual.realpath(path);
+    }) as typeof actual.realpath,
+  };
+});
 
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createPinRoutes } from "../src/routes/pins.js";
@@ -26,11 +42,18 @@ function makeServer() {
   mkdirSync(join(home, "notebook"));
   writeFileSync(join(home, "book.epub"), "epub");
   mkdirSync(join(checkout, "reports"));
-  const workspaces = new Map([["ws-1", { id: "ws-1", hostMount: checkout, runtime: "host" }]]);
+  // A workspace in the home folder, also reached through a link.
+  const project = join(home, "workspace", "proj");
+  mkdirSync(join(project, "src"), { recursive: true });
+  symlinkSync(join(home, "workspace"), join(home, "code"));
+  const workspaces = new Map([
+    ["ws-1", { id: "ws-1", hostMount: checkout, runtime: "host" }],
+    ["proj", { id: "proj", hostMount: project, runtime: "host" }],
+  ]);
   const sessions = new Set(["sess-release", "sess-review"]);
   const events: number[] = [];
 
-  function start() {
+  function start(options: { statusTimeoutMs?: number } = {}) {
     const ctx = {
       storage: {
         getDataDir: () => dataDir,
@@ -39,7 +62,7 @@ function makeServer() {
       },
       appEvents: { emitPinsChanged: (revision: number) => events.push(revision) },
     } as unknown as RouteContext;
-    const route = createPinRoutes(ctx, createRouteHelpers(), { homeDir: home });
+    const route = createPinRoutes(ctx, createRouteHelpers(), { homeDir: home, ...options });
     return async function call<T = Record<string, unknown>>(method: string, body?: unknown) {
       const res = makeResponse();
       const handled = await route({
@@ -231,6 +254,180 @@ describe("pins routes", () => {
       "workspaceMissing",
       "workspaceMissing",
     ]);
+  });
+});
+
+describe("one pin per folder", () => {
+  it("answers the saved pin when a folder is pinned again by its home path or a link to it", async () => {
+    const server = makeServer();
+    const call = server.start();
+    const byLink = await call<PinAddResponse>("POST", { target: workspaceFolder("proj", "src") });
+    for (const path of ["~/workspace/proj/src", "~/code/proj/src"]) {
+      const again = await call<PinAddResponse>("POST", { target: homeFolder(path) });
+      expect(again.json).toMatchObject({ revision: 1, pinId: byLink.json.pinId });
+      expect(again.json.pins.map((pin) => pin.target)).toEqual([workspaceFolder("proj", "src")]);
+    }
+    // Another folder is its own pin, stored as posted.
+    const other = await call<PinAddResponse>("POST", { target: homeFolder("~/code/proj") });
+    expect(other.json.pins.map((pin) => pin.target)).toEqual([
+      workspaceFolder("proj", "src"),
+      homeFolder("~/code/proj"),
+    ]);
+    expect(server.events).toEqual([1, 2]);
+  });
+
+  it("keeps each workspace's own pins when two workspaces share a checkout", async () => {
+    const server = makeServer();
+    mkdirSync(join(server.checkout, "docs"));
+    server.workspaces.set("ws-2", { id: "ws-2", hostMount: server.checkout, runtime: "host" });
+    const call = server.start();
+    const reports = await call<PinAddResponse>("POST", {
+      target: workspaceFolder("ws-1", "reports"),
+    });
+    await call("POST", { target: workspaceFolder("ws-2", "docs") });
+    const same = await call<PinAddResponse>("POST", {
+      target: workspaceFolder("ws-2", "reports"),
+    });
+    expect(same.json).toMatchObject({ revision: 2, pinId: reports.json.pinId });
+    const list = await call<PinsResponse>("GET");
+    expect(list.json.revision).toBe(2);
+    expect(list.json.pins.map((pin) => pin.target)).toEqual([
+      workspaceFolder("ws-1", "reports"),
+      workspaceFolder("ws-2", "docs"),
+    ]);
+  });
+
+  it("merges saved pins of one folder on read, keeping the first one's route, label and place", async () => {
+    const server = makeServer();
+    server.writeRecord({
+      version: 2,
+      revision: 5,
+      pins: [
+        { id: "pin_Notebook0001", target: homeFolder("~/notebook"), createdAt: 1 },
+        {
+          id: "pin_ProjLink0002",
+          target: workspaceFolder("proj", null),
+          label: "Project",
+          createdAt: 2,
+        },
+        { id: "pin_SrcHome00003", target: homeFolder("~/workspace/proj/src"), createdAt: 3 },
+        {
+          id: "pin_ProjHome0004",
+          target: homeFolder("~/code/proj"),
+          label: "Proj by path",
+          createdAt: 4,
+        },
+        { id: "pin_SrcLink00005", target: workspaceFolder("proj", "src"), createdAt: 5 },
+      ],
+    });
+    const call = server.start();
+    const list = await call<PinsResponse>("GET");
+    const expected = [
+      ["pin_Notebook0001", homeFolder("~/notebook"), undefined],
+      ["pin_ProjLink0002", workspaceFolder("proj", null), "Project"],
+      ["pin_SrcHome00003", homeFolder("~/workspace/proj/src"), undefined],
+    ];
+    expect(list.json.pins.map((pin) => [pin.id, pin.target, pin.label])).toEqual(expected);
+    expect(list.json.revision).toBe(6);
+    expect(server.events).toEqual([6]);
+
+    // Saved once: the next server reads the same list and writes nothing.
+    const file = join(server.dataDir, "settings", "pins.json");
+    const saved = readFileSync(file, "utf8");
+    const again = await server.start()<PinsResponse>("GET");
+    expect(again.json.revision).toBe(6);
+    expect(again.json.pins.map((pin) => [pin.id, pin.target, pin.label])).toEqual(expected);
+    expect(readFileSync(file, "utf8")).toBe(saved);
+    expect(server.events).toEqual([6]);
+  });
+
+  it("leaves a list without two pins of one folder as it is on disk", async () => {
+    const server = makeServer();
+    const record = {
+      version: 2,
+      revision: 3,
+      pins: [
+        { id: "pin_Notebook0001", target: homeFolder("~/notebook"), createdAt: 1 },
+        { id: "pin_Reports00002", target: workspaceFolder("ws-1", "reports"), createdAt: 2 },
+        { id: "pin_Home00000003", target: homeFolder(null), createdAt: 3 },
+        { id: "pin_SrcHome00004", target: homeFolder("~/code/proj/src"), createdAt: 4 },
+      ],
+    };
+    server.writeRecord(record);
+    const list = await server.start()<PinsResponse>("GET");
+    expect(list.json.revision).toBe(3);
+    expect(list.json.pins.map((pin) => pin.target)).toEqual(record.pins.map((pin) => pin.target));
+    expect(readFileSync(join(server.dataDir, "settings", "pins.json"), "utf8")).toBe(
+      JSON.stringify(record),
+    );
+    expect(server.events).toEqual([]);
+  });
+
+  it("merges no folder whose real path doesn't resolve in time", async () => {
+    const server = makeServer();
+    mkdirSync(join(server.home, "slow"));
+    symlinkSync(join(server.home, "slow"), join(server.home, "fast"));
+    const call = server.start({ statusTimeoutMs: 50 });
+    await call("POST", { target: homeFolder("~/fast") });
+    // `~/slow`'s real path hangs: it is stored as posted, and the read merges nothing.
+    const slow = await call<PinAddResponse>("POST", { target: homeFolder("~/slow") });
+    expect(slow.json.revision).toBe(2);
+    const list = await call<PinsResponse>("GET");
+    expect(list.json.revision).toBe(2);
+    expect(list.json.pins.map((pin) => [pin.target, pin.status])).toEqual([
+      [homeFolder("~/fast"), "ok"],
+      [homeFolder("~/slow"), "ok"],
+    ]);
+    expect(server.events).toEqual([1, 2]);
+  });
+
+  it("answers the new list and writes nothing when the list changes during a merging read", async () => {
+    const server = makeServer();
+    mkdirSync(join(server.home, "busy"));
+    symlinkSync(join(server.home, "busy"), join(server.home, "busy-link"));
+    server.writeRecord({
+      version: 2,
+      revision: 1,
+      pins: [
+        { id: "pin_Busy00000001", target: homeFolder("~/busy"), createdAt: 1 },
+        { id: "pin_BusyLink0002", target: homeFolder("~/busy-link"), createdAt: 2 },
+      ],
+    });
+    const changed = {
+      version: 2,
+      revision: 7,
+      pins: [{ id: "pin_Notebook0001", target: homeFolder("~/notebook"), createdAt: 3 }],
+    };
+    hooks.onBusy = () => server.writeRecord(changed);
+    try {
+      const list = await server.start()<PinsResponse>("GET");
+      expect(list.json.revision).toBe(7);
+      expect(list.json.pins.map((pin) => pin.id)).toEqual(["pin_Notebook0001"]);
+    } finally {
+      hooks.onBusy = undefined;
+    }
+    expect(readFileSync(join(server.dataDir, "settings", "pins.json"), "utf8")).toBe(
+      JSON.stringify(changed),
+    );
+    expect(server.events).toEqual([]);
+  });
+
+  it("never merges a sandbox workspace's folder", async () => {
+    const server = makeServer();
+    const project = join(server.home, "workspace", "proj");
+    server.workspaces.set("box", { id: "box", hostMount: project, runtime: "sandbox" });
+    const call = server.start();
+    const host = await call<PinAddResponse>("POST", { target: workspaceFolder("proj", "src") });
+    const box = await call<PinAddResponse>("POST", { target: workspaceFolder("box", "src") });
+    expect(box.json.revision).toBe(2);
+    expect(box.json.pinId).not.toBe(host.json.pinId);
+    const list = await call<PinsResponse>("GET");
+    expect(list.json.revision).toBe(2);
+    expect(list.json.pins.map((pin) => pin.target)).toEqual([
+      workspaceFolder("proj", "src"),
+      workspaceFolder("box", "src"),
+    ]);
+    expect(server.events).toEqual([1, 2]);
   });
 });
 

@@ -194,7 +194,9 @@ export async function cmdPin(
         const pin = result.pins.find((entry) => entry.id === result.pinId);
         output({ ...result }, () => {
           writeHumanLine(
-            c.green(`  ✓ Pinned ${pin?.label ?? pinTargetText(target)}  ${c.dim(result.pinId)}`),
+            c.green(
+              `  ✓ Pinned ${pin?.label ?? pinTargetText(pin?.target ?? target)}  ${c.dim(result.pinId)}`,
+            ),
           );
           writeHumanLine("");
           printPins(`Pins (${result.pins.length})`, result.pins);

@@ -1,0 +1,1 @@
+- **Server:** A folder is pinned once: pinning it again by its home path, from a workspace, or through a link keeps the pin you have, and two saved pins of one folder merge into the first.
