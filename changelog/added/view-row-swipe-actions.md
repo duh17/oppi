@@ -1,0 +1,2 @@
+- **Client:** Swipe a row in a chat's **Subagents** drawer to stop a child or dismiss its failure, or a **Rex Panes** row to close its pane, then remove the ended row. On a Mac, right-click the row.
+- **Server:** Plugin views can give item rows swipe actions (`actions`), which run the view's own actions with the row's values. The app shows them on a swipe and in the row's context menu. See [Views](docs/extensions/views.md#rows-for-running-work).

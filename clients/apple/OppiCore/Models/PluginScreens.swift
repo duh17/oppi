@@ -18,7 +18,8 @@ enum PluginScreens {
     /// button or a confirmation is never dropped silently.
     static let rowFields: [String: Set<String>] = [
         "item": [
-            "title", "subtitle", "symbol", "status", "push", "url", "file", "link", "since", "progress", "action", "detail",
+            "title", "subtitle", "symbol", "status", "push", "url", "file", "link", "since", "progress", "action", "actions",
+            "detail",
         ],
         "value": ["label", "value", "mono"],
         "text": ["text", "style", "mono", "tone", "selectable"],
@@ -198,12 +199,15 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         let button: String
     }
 
-    /// An item's own trailing button: the action it sends for the row, its title, and what the
-    /// view's action lends it (`role`, `confirm`, `disabled` with its pending title while it runs).
-    /// The server reads its values from the page it sent, so the app never holds them.
+    /// An item's own trailing button or one of its swipe actions: the action it sends for the row,
+    /// its title, and what the view's action lends it (`symbol`, `role`, `confirm`, `disabled` with
+    /// its pending title while it runs). The server reads its values from the page it sent, so the
+    /// app never holds them.
     struct ItemAction: Decodable, Sendable, Equatable, Hashable {
         let id: String
         let title: String
+        /// An SF Symbol from the server's surface icon allow-list; a swipe action draws it.
+        var symbol: String?
         var role: String?
         var confirm: Confirm?
         var disabled: Bool?
@@ -243,6 +247,9 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var progress: Double?
     /// An item's trailing button (`action` on the wire, which other kinds read as a name).
     var itemAction: ItemAction?
+    /// An item's swipe actions (`actions` on the wire), first nearest the edge; its context menu
+    /// offers them too.
+    var itemActions: [ItemAction]?
     /// An item's rows behind its disclosure. Rows inside it carry no detail of their own.
     var detail: [PluginScreenRow]?
     /// A `tiles` row's places.
@@ -275,7 +282,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var unreadable: Set<String> = []
 
     private enum Keys: String, CodingKey {
-        case kind, id, fallback, title, subtitle, symbol, icon, status, push, url, file, link, since, progress, detail, items
+        case kind, id, fallback, title, subtitle, symbol, icon, status, push, url, file, link, since, progress, actions, detail, items
         case label, value, mono, text, style, tone
         case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
     }
@@ -317,7 +324,12 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         tone = read(.tone)
         selectable = read(.selectable)
         // An item's button is an object; every other kind names its action.
-        if kind == "item" { itemAction = read(.action) } else { action = read(.action) }
+        if kind == "item" {
+            itemAction = read(.action)
+            itemActions = read(.actions)
+        } else {
+            action = read(.action)
+        }
         disabled = read(.disabled)
         options = read(.options)
         role = read(.role)

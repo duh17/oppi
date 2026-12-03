@@ -251,6 +251,29 @@ describe("rows for running work", () => {
     expect(problem([item({ action: "stop" })])).toBe("a item row's action is wrong");
   });
 
+  it("checks an item's swipe actions: one to three item actions, an allowed symbol, one values per id", () => {
+    const stop = { id: "stop", title: "Stop", values: { job: "test" }, symbol: "stop" };
+    const remove = { id: "remove", title: "Remove", values: { job: "test" }, role: "destructive" };
+    expect(problem([item({ action: stop, actions: [stop, remove] })])).toBe(undefined);
+    for (const bad of [
+      [],
+      [stop, remove, { ...remove, id: "a" }, { ...remove, id: "b" }],
+      [{ ...stop, symbol: "not.a.symbol" }],
+      [{ ...stop, title: "" }],
+      stop,
+    ])
+      expect([bad, problem([item({ actions: bad })])]).toEqual([
+        bad,
+        "a item row's actions is wrong",
+      ]);
+    // The server finds an act's values by the row and the action: one id, one set of values.
+    const other = { ...stop, values: { job: "dev" } };
+    const twice = 'an item names action "stop" twice with different values';
+    expect(problem([item({ action: stop, actions: [other] })])).toBe(twice);
+    expect(problem([item({ actions: [stop, other] })])).toBe(twice);
+    expect(problem([item({ actions: [stop, { ...stop, values: undefined }] })])).toBe(twice);
+  });
+
   it("checks detail rows as rows of the page, one level deep, counted in their section", () => {
     const tail = { kind: "text", id: "job.output", text: "ok", mono: true };
     expect(problem([item({ detail: [tail] })])).toBe(undefined);

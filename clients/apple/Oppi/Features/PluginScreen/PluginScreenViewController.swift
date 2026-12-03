@@ -27,7 +27,8 @@ import UIKit
 /// page's one clock, which runs once a second only while the page shows one; `progress` is a
 /// static bar. Nothing animates: only the chat timeline does. An item's `action` is a small
 /// bordered button at its trailing edge, asking first through the button rows' confirmation; its
-/// `detail` rows open in place under it from a chevron. A section the server sends `collapsed`
+/// `actions` are its trailing swipe and its context menu (a long press, a secondary click on Mac),
+/// asking first the same way; its `detail` rows open in place under it from a chevron. A section the server sends `collapsed`
 /// opens folded, and its header's chevron folds and unfolds it; the person's choice holds while
 /// the page is open. A `tiles` row draws its places as the Pinned screen does (`PlaceTilesView`).
 ///
@@ -631,6 +632,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 ? UIListSeparatorConfiguration.automaticInsets : .zero
             return configuration
         }
+        config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
+            guard let self, let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem else { return nil }
+            return trailingSwipeActions(for: item)
+        }
         return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
     }
 
@@ -1111,6 +1116,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         cell.accessories = accessories
         cell.trailingControls = controls
         cell.accessibilityElements = [cell.element] + controls
+        // VoiceOver reaches the swipe actions as the row's own actions.
+        cell.element.accessibilityCustomActions = rowActions(for: row.id).map { action in
+            UIAccessibilityCustomAction(name: action.title) { _ in
+                action.handler { _ in }
+                return true
+            }
+        }
         // Its lines start at its title, which its open detail lines up under (`titleInset`).
         cell.contentConfiguration = ControlViewContent(
             insets: PluginScreenStyle.itemInsets, separatorLeading: titleInset(of: row)
@@ -1127,6 +1139,31 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 row, style: style, tone: tone(row.status?.tone, palette: palette), count: count,
                 action: button, reservesAction: reservesAction, chevron: chevron, icon: icon
             ))
+        }
+    }
+
+    /// An item's swipe actions, which its context menu offers too (`ListScreenController`): each
+    /// asks first when its action has a confirmation, then sends `act` for the row, as the row's
+    /// button does. One whose action runs (`disabled`) is left out, and so is every one while the
+    /// row's own act is in flight. Only an action that asks nothing runs on a full swipe.
+    override func rowActions(for item: String) -> [ListRowAction] {
+        guard let (row, section) = locate(item), drawnKind(row) == "item", !pending.contains(row.id) else { return [] }
+        let id = identifier(row.id, in: section)
+        let style = SettingsStyle.current
+        return (row.itemActions ?? []).filter { $0.disabled != true }.map { action in
+            let destructive = action.role == "destructive"
+            // Its own colour keeps a destructive swipe from animating the row away before it asks.
+            return ListRowAction(
+                title: action.title, systemImage: action.symbol, style: destructive ? .destructive : .normal,
+                tint: destructive ? style.destructive : style.accent, performsWithFullSwipe: action.confirm == nil
+            ) { [weak self] done in
+                done(false)
+                guard let self else { return }
+                ask(
+                    action.confirm, destructive: destructive, identifier: "\(id).actions.\(action.id).confirm",
+                    anchor: indexPath(for: item).flatMap(collectionView.cellForItem(at:))
+                ) { [weak self] in self?.act(action.id, row: row.id, section: section) }
+            }
         }
     }
 

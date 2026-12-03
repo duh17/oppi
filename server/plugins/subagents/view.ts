@@ -231,7 +231,11 @@ function detailRows(item: Subagent, answers: Answers): ViewRow[] {
   ];
 }
 
-/** One child's row: it opens the child's Session, and its button is Stop or Dismiss. */
+/**
+ * One child's row: it opens the child's Session, and its button is Stop or Dismiss, which its
+ * swipe offers too. A finished child has neither: it has nothing to stop, and only a failure
+ * waits to be dismissed.
+ */
 function childRow(item: Subagent, answers: Answers): ViewItemRow {
   const note = rowNote(item);
   const word = stateWord(item);
@@ -258,7 +262,7 @@ function childRow(item: Subagent, answers: Answers): ViewItemRow {
       ? { since: item.since }
       : {}),
     link: item.link,
-    ...(action ? { action } : {}),
+    ...(action ? { action, actions: [action] } : {}),
     detail: detailRows(item, answers),
   };
 }
@@ -333,6 +337,7 @@ export const subagentsView = defineView<SubagentsState>({
   actions: {
     [STOP]: {
       title: "Stop",
+      symbol: "stop",
       role: "destructive",
       pending: "Stopping\u2026",
       confirm: {
@@ -352,6 +357,7 @@ export const subagentsView = defineView<SubagentsState>({
     },
     [DISMISS]: {
       title: "Dismiss",
+      symbol: "xmark",
       pending: "Dismissing\u2026",
       run: async ({ values }, { at, state }, context) => {
         const conversation = conversationOf(at.target);

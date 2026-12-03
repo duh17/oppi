@@ -42,15 +42,18 @@ export interface ScreenRowBase {
 }
 
 /**
- * An item's own button, trailing the row: it sends `act { action: id, row }` for the row, and the
- * server reads `values` from the page it sent, never from the app. A view's host fills `title`,
+ * An action on an item: its own button trailing the row (`action`), or one of the row's swipe
+ * actions (`actions`). Either sends `act { action: id, row }` for the row, and the server reads
+ * `values` from the page it sent, never from the app. A view's host fills `title`, `symbol`,
  * `role`, `confirm` and, while the action runs, `disabled` and its `pending` title from the view
- * action `id` names (`plugin-views.ts`), as it does for a button row.
+ * action `id` names (`plugin-views.ts`), as it does for a button row. `symbol`, an SF Symbol from
+ * the surface icon allow-list, shows where the app draws an icon for it (a swipe action).
  */
 export interface ScreenItemAction {
   id: string;
   title: string;
   values?: Record<string, string | boolean>;
+  symbol?: string;
   role?: "destructive";
   confirm?: ScreenConfirm;
   disabled?: boolean;
@@ -67,6 +70,11 @@ export interface ScreenItemAction {
  * Running work: `since` (epoch ms) is a start the app counts up from as elapsed text, `progress`
  * (0 to 1) a static bar, `action` a button on the row, and `detail` rows behind a disclosure the
  * person expands in place: an output tail, a value or two. Detail rows carry no `detail`.
+ *
+ * `actions` (at most `SCREEN_ITEM_MAX_ACTIONS`) are the row's swipe actions: the app offers them
+ * at the row's trailing swipe and in its context menu (a long press, a secondary click), first
+ * nearest the edge. Within a row an action id names one set of `values`: an entry may repeat the
+ * button's id only with the button's values.
  */
 export interface ScreenItemRow extends ScreenRowBase {
   kind: "item";
@@ -82,6 +90,7 @@ export interface ScreenItemRow extends ScreenRowBase {
   since?: number;
   progress?: number;
   action?: ScreenItemAction;
+  actions?: ScreenItemAction[];
   detail?: ScreenRow[];
 }
 

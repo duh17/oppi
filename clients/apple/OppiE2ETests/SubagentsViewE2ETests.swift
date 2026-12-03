@@ -4,7 +4,7 @@ import XCTest
 /// parent spawns a child that works (`sleep 300`), one that fails, and one that asks, then a
 /// second working child later, so the two working rows count different times. The **Subagents**
 /// pill counts them; its page lists Needs You and Working with what each child is doing, stops a
-/// working child after a confirmation, dismisses the failure, and a row opens its child.
+/// working child from its row's swipe after a confirmation, dismisses the failure, and a row opens its child.
 ///
 /// Run with `e2e.sh --native --durable --faux-model` (iPad: `OPPI_SIM_DEVICE_PROFILE=ipad`);
 /// skipped otherwise. Screenshots: `/tmp/oppi-screenshots/subagents-<device>-*.png`.
@@ -115,17 +115,20 @@ final class SubagentsViewE2ETests: E2ETestCase {
         XCTAssertTrue(reveal(app.buttons["\(second.identifier).detail"], in: list), "The detail's chevron scrolled away")
         tap(app.buttons["\(second.identifier).detail"], named: "second worker detail again")
 
-        // Stop asks first, then the child's session stops, as the app's own Stop stops a session.
-        // Its `sleep 300` is a background job, which a session's Stop leaves running to wake it:
-        // until that job ends, the child still waits on it under Working.
+        // Stop, from the row's swipe, asks first, then the child's session stops, as the app's own
+        // Stop stops a session. Its `sleep 300` is a background job, which a session's Stop leaves
+        // running to wake it: until that job ends, the child still waits on it under Working.
         XCTAssertTrue(reveal(worker, in: list), "The working child scrolled away")
         // Read now: a child stopped before its bash call went to the background leaves Working.
         let workerRow = worker.identifier
         let workerId = String(workerRow.dropFirst("\(Self.page).working.".count))
-        let stop = app.buttons["\(workerRow).action"]
-        XCTAssertTrue(reveal(stop, in: list), "The working child's Stop scrolled away")
-        tap(stop, named: "Stop")
-        let confirm = app.buttons["\(workerRow).action.confirm"].firstMatch
+        XCTAssertTrue(app.buttons["\(workerRow).action"].exists, "The working child has no Stop button")
+        worker.swipeLeft()
+        let stop = swipeAction("Stop")
+        XCTAssertTrue(stop.waitForExistence(timeout: 10), "The working child's swipe offers no Stop")
+        try shot("5a-stop-swipe")
+        tap(stop, named: "swiped Stop")
+        let confirm = app.buttons["\(workerRow).actions.stop.confirm"].firstMatch
         XCTAssertTrue(confirm.waitForExistence(timeout: 10), "Stop did not ask first")
         try shot("5-stop-confirm")
         tap(confirm, named: "Stop confirm")
@@ -203,6 +206,13 @@ final class SubagentsViewE2ETests: E2ETestCase {
     private func row(_ section: String, _ name: String) -> XCUIElement {
         app.buttons.matching(NSPredicate(
             format: "identifier BEGINSWITH %@ AND label == %@", "\(Self.page).\(section).", name
+        )).firstMatch
+    }
+
+    /// A row's swipe action, by its title: a button of the list's own, beside the page's ones.
+    private func swipeAction(_ title: String) -> XCUIElement {
+        app.buttons.matching(NSPredicate(
+            format: "label == %@ AND NOT (identifier BEGINSWITH %@)", title, "\(Self.page)."
         )).firstMatch
     }
 

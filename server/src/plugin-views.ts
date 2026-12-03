@@ -236,11 +236,13 @@ export type ViewActionResult = void | { readonly nav: ScreenNav };
 
 /**
  * A named write the person taps. A `button` row whose `action` names it, and an item whose
- * `action.id` does, take its `title`, `role` and `confirm` where the row sets none, and show
- * `pending` as their title while it runs.
+ * `action.id` or one of whose `actions` does, take its `title`, `role` and `confirm` (an item's,
+ * its `symbol` too) where the row sets none, and show `pending` as their title while it runs.
  */
 export interface ViewAction<State> {
   readonly title: string;
+  /** An SF Symbol from the surface icon allow-list: an item's swipe action shows it. */
+  readonly symbol?: string;
   readonly role?: "destructive";
   /** "Saving…": the title of the action's buttons on the page while it runs. */
   readonly pending?: string;
@@ -269,13 +271,14 @@ export class ViewError extends Error {
 /** A `button` row as `page` draws it: it may leave its title to the action it names. */
 export type ViewButtonRow = Omit<ScreenButtonRow, "title"> & { title?: string };
 /**
- * An item's button as `page` draws it: the view action `id` names, which lends its title, and the
- * values its `run` gets, which the host reads from this page, never from the app.
+ * An item's button or swipe action as `page` draws it: the view action `id` names, which lends its
+ * title, and the values its `run` gets, which the host reads from this page, never from the app.
  */
 export type ViewItemAction = Omit<ScreenItemAction, "title" | "disabled"> & { title?: string };
-/** An `item` row as `page` draws it: its button may leave its title to its action. */
-export type ViewItemRow = Omit<ScreenItemRow, "action" | "detail"> & {
+/** An `item` row as `page` draws it: its button and swipe actions may leave their title out. */
+export type ViewItemRow = Omit<ScreenItemRow, "action" | "actions" | "detail"> & {
   action?: ViewItemAction;
+  actions?: ViewItemAction[];
   detail?: ViewRow[];
 };
 export type ViewRow =
@@ -461,6 +464,8 @@ function actionProblem(name: string, value: unknown): string | undefined {
   if (!isRecord(value)) return "is not an object";
   if (!isText(value.title)) return "has no title";
   if (typeof value.run !== "function") return "has no run function";
+  if (value.symbol !== undefined && !ICONS.has(value.symbol as string))
+    return `has symbol ${JSON.stringify(value.symbol)}, which is not an allowed symbol`;
   if (value.role !== undefined && value.role !== "destructive")
     return "has a role other than destructive";
   if (value.pending !== undefined && !isText(value.pending)) return "has an empty pending";
@@ -1046,9 +1051,9 @@ class LivePage {
   /** The page as last drawn: an item's action reads its row's `values` from it. */
   private shown?: ScreenPage;
   /**
-   * Every action an item on this page has named since it opened. Such an action runs only for an
-   * item, with that row's values, even once no item on the page shows it: an app's old copy of
-   * the page cannot make it take values of its own.
+   * Every action an item on this page has named, as its button or a swipe action, since it
+   * opened. Such an action runs only for an item, with that row's values, even once no item on the
+   * page shows it: an app's old copy of the page cannot make it take values of its own.
    */
   private readonly itemActions = new Set<string>();
   private stopWatch?: () => void;
@@ -1237,7 +1242,7 @@ class LivePage {
       if (sent.problem === undefined) {
         this.shown = sent.page;
         for (const item of itemRows(sent.page))
-          if (item.action) this.itemActions.add(item.action.id);
+          for (const action of actionsOf(item)) this.itemActions.add(action.id);
       }
     }
     try {
@@ -1259,18 +1264,18 @@ class LivePage {
     if (!hosted || !action) return { ok: false, message: `Unknown action ${args.action}` };
     const at = this.at;
     if (!this.state || !at) return { ok: false, message: "This page has not loaded." };
-    // An action an item's button has named on this page runs only for such an item on the page
-    // the app holds, with the values written on that row, whatever the app sent: an app cannot
-    // make a row's action act on another row's job, or on one it names itself. Any other action
-    // takes the app's values: a switch's new value, a form's draft.
+    // An action an item's button or swipe action has named on this page runs only for such an
+    // item on the page the app holds, with the values written on that row, whatever the app sent:
+    // an app cannot make a row's action act on another row's job, or on one it names itself. Any
+    // other action takes the app's values: a switch's new value, a form's draft.
     const values: Record<string, string | boolean> = {};
     let run = args.action;
     if (this.itemActions.has(args.action)) {
-      const item = itemRows(this.shown).find(
-        (row) => row.id === args.row && row.action?.id === args.action,
-      );
-      if (!item?.action) return { ok: false, message: "That row has no such action." };
-      Object.assign(values, item.action.values);
+      const item = itemRows(this.shown).find((row) => row.id === args.row);
+      // Within a row an action id names one set of values (`plugin-screens.ts`).
+      const named = item && actionsOf(item).find((action) => action.id === args.action);
+      if (!item || !named) return { ok: false, message: "That row has no such action." };
+      Object.assign(values, named.values);
       // One row's run shows as its own: stopping one job leaves every other Stop as it was.
       run = itemRun(args.action, item.id);
     } else for (const { field, value } of args.values ?? []) values[field] = value;
@@ -1317,9 +1322,9 @@ class LivePage {
 }
 
 /**
- * `page` as the host sends it: each action button, and each item's button, with what it leaves to
- * its action, and `pending` while `running` says its run (a button's action, an item's
- * `itemRun`) runs.
+ * `page` as the host sends it: each action button, and each item's button and swipe action, with
+ * what it leaves to its action, and `pending` while `running` says its run (a button's action, an
+ * item's `itemRun`) runs.
  */
 export function viewPageLent(
   page: ViewPage,
@@ -1346,11 +1351,18 @@ export function viewPageLent(
     if (row.kind === "button")
       return row.action === undefined ? row : lend(row, row.action, row.action);
     if (row.kind !== "item") return row;
+    const lendItem = (action: ViewItemAction): ViewItemAction => {
+      const symbol = action.symbol ?? actionOf(view, action.id)?.symbol;
+      return lend(
+        symbol === undefined ? action : { ...action, symbol },
+        action.id,
+        itemRun(action.id, row.id),
+      );
+    };
     return {
       ...row,
-      ...(row.action
-        ? { action: lend(row.action, row.action.id, itemRun(row.action.id, row.id)) }
-        : {}),
+      ...(row.action ? { action: lendItem(row.action) } : {}),
+      ...(row.actions ? { actions: row.actions.map(lendItem) } : {}),
       ...(row.detail ? { detail: row.detail.map(decorate) } : {}),
     };
   };
@@ -1368,7 +1380,15 @@ function itemRows(page: ScreenPage | undefined): ScreenItemRow[] {
     .filter((row): row is ScreenItemRow => row.kind === "item");
 }
 
-/** An item's run of `action`: `running` keys it by the row, a button's by the action alone. */
+/** An item's button and swipe actions. */
+function actionsOf(item: ScreenItemRow): ScreenItemAction[] {
+  return [...(item.action ? [item.action] : []), ...(item.actions ?? [])];
+}
+
+/**
+ * An item's run of `action`: `running` keys it by the row, a button's by the action alone. A row's
+ * button and its swipe action of one id are one run.
+ */
 const itemRun = (action: string, row: string): string => `${action}\u0000${row}`;
 
 /** The view's own action `name`, never one its actions object inherits. */

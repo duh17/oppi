@@ -509,8 +509,29 @@ struct PluginScreenRunningWorkTests {
         await settle(screen) { self.items(in: "running", of: screen).count == 2 }
     }
 
-    @Test("Stop asks first, then sends act for its row and action, with no values of the app's")
-    func stopSendsActForItsRow() async throws {
+    /// The running-work page over a scripted stream: what the app sent (`frames`), and the watch.
+    @MainActor
+    private struct Live {
+        let screen: PluginScreenViewController
+        let window: UIWindow
+        let stream: PluginScreenStream
+        let socket: ScriptedScreenSocket
+        let watchId: String
+        let scope: TestURLProtocol.RouteScope
+
+        var frames: [JSONValue] { socket.sent.compactMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) } }
+        var acts: [JSONValue] { frames.filter { $0.field("type") == .string("act") } }
+
+        func end() async {
+            stream.unwatch(watchId)
+            _ = await scope.settle()
+            scope.end()
+            hideTestWindow(window)
+        }
+    }
+
+    /// Opens the running-work page on a scripted stream and waits for its jobs to draw.
+    private func live() async throws -> Live {
         // The tiles read their places over the page's server: none of them is there.
         let scope = TestURLProtocol.routeScope { request in
             let url = try #require(request.url)
@@ -530,7 +551,6 @@ struct PluginScreenRunningWorkTests {
         PluginScreenStream._installForTesting(stream, for: connection)
         let screen = screen(root)
         let window = try show(screen)
-        defer { hideTestWindow(window) }
 
         let socket = try await factory.socket(0)
         let frames = { socket.sent.compactMap { try? JSONDecoder().decode(JSONValue.self, from: Data($0.utf8)) } }
@@ -542,39 +562,93 @@ struct PluginScreenRunningWorkTests {
         ]))
         socket.yield(String(decoding: value, as: UTF8.self))
         await settle(screen) { !self.views(UIButton.self, self.id("running", "job.test.action"), in: screen).isEmpty }
+        return Live(screen: screen, window: window, stream: stream, socket: socket, watchId: watchId, scope: scope)
+    }
 
-        try #require(views(UIButton.self, id("running", "job.test.action"), in: screen).first).sendActions(for: .primaryActionTriggered)
+    /// The confirmation `screen` presents, once it is up; it confirms with `button`.
+    private func confirm(_ button: String, on screen: PluginScreenViewController) async throws -> UIAlertController {
         var found: UIAlertController?
         #expect(await waitForMainActorCondition {
             found = screen.presentedViewController as? UIAlertController
             return found?.isBeingPresented == false
         })
         let alert = try #require(found)
-        #expect(alert.title == "Stop npm test?" && alert.message == "Its output so far is kept.")
-        let confirm = try #require(alert.actions.first { $0.title == "Stop" })
+        let confirm = try #require(alert.actions.first { $0.title == button })
         #expect(confirm.style == .destructive)
         typealias Handler = @convention(block) (UIAlertAction) -> Void
         let handler = unsafeBitCast(try #require(confirm.value(forKey: "handler") as AnyObject?), to: Handler.self)
         alert.dismiss(animated: false)
         handler(confirm)
+        return alert
+    }
 
-        #expect(await waitForMainActorCondition { frames().contains { $0.field("type") == .string("act") } })
-        let act = try #require(frames().first { $0.field("type") == .string("act") })
+    @Test("Stop asks first, then sends act for its row and action, with no values of the app's")
+    func stopSendsActForItsRow() async throws {
+        let live = try await live()
+        let screen = live.screen
+
+        try #require(views(UIButton.self, id("running", "job.test.action"), in: screen).first).sendActions(for: .primaryActionTriggered)
+        let alert = try await confirm("Stop", on: screen)
+        #expect(alert.title == "Stop npm test?" && alert.message == "Its output so far is kept.")
+
+        #expect(await waitForMainActorCondition { !live.acts.isEmpty })
+        let act = try #require(live.acts.first)
         let call = try #require(act.field("call"))
         #expect(act == .object([
-            "type": .string("act"), "watch": .string(watchId), "call": call,
+            "type": .string("act"), "watch": .string(live.watchId), "call": call,
             "action": .string("stop"), "row": .string("job.test"),
         ]))
         guard case .string(let callId) = call else { throw CocoaError(.coderReadCorrupt) }
         // While it runs, the row's button is off.
         await settle(screen)
         #expect(views(UIButton.self, id("running", "job.test.action"), in: screen).first?.isEnabled == false)
-        socket.yield(#"{"type":"result","call":"\#(callId)","ok":true}"#)
+        live.socket.yield(#"{"type":"result","call":"\#(callId)","ok":true}"#)
         await settle(screen) { self.views(UIButton.self, self.id("running", "job.test.action"), in: screen).first?.isEnabled == true }
         #expect(views(UIButton.self, id("running", "job.test.action"), in: screen).first?.isEnabled == true)
-        stream.unwatch(watchId)
-        _ = await scope.settle()
-        scope.end()
+        await live.end()
+    }
+
+    @Test("an item's actions are its trailing swipe, its context menu and its VoiceOver actions, each sending act for its row")
+    func itemActionsSwipeAndMenu() async throws {
+        let live = try await live()
+        let screen = live.screen
+
+        // Stop asks first, so a full swipe does not run it; its symbol and red draw it.
+        let swipe = try #require(screen.trailingSwipeActions(for: "job.test"))
+        #expect(swipe.actions.map(\.title) == ["Stop"])
+        #expect(!swipe.performsFirstActionWithFullSwipe)
+        let stop = try #require(swipe.actions.first)
+        #expect(stop.image != nil && stop.backgroundColor == SettingsStyle.current.destructive)
+        // A row without actions has no swipe, and its button stays its only action.
+        #expect(screen.trailingSwipeActions(for: "job.dev") == nil)
+
+        // The context menu offers the same, red.
+        let path = try #require(screen.indexPath(for: "job.test"))
+        #expect(screen.collectionView(screen.collectionView, contextMenuConfigurationForItemsAt: [path], point: .zero) != nil)
+        #expect(screen.rowMenu(for: "job.test")?.children.compactMap { ($0 as? UIAction).map { [$0.title: $0.attributes.contains(.destructive)] } } == [["Stop": true]])
+        // VoiceOver reaches it on the row.
+        let element = try #require(views(UIButton.self, id("running", "job.test"), in: screen).first)
+        #expect(element.accessibilityCustomActions?.map(\.name) == ["Stop"])
+
+        stop.handler(stop, screen.view) { _ in }
+        _ = try await confirm("Stop", on: screen)
+        #expect(await waitForMainActorCondition { !live.acts.isEmpty })
+        let act = try #require(live.acts.first)
+        #expect(act.field("action") == .string("stop") && act.field("row") == .string("job.test") && act.field("values") == nil)
+        // While it runs, the row offers no action to send again.
+        await settle(screen)
+        #expect(screen.trailingSwipeActions(for: "job.test") == nil)
+
+        // Remove asks nothing: a full swipe runs it, and it sends at once.
+        #expect(await waitForMainActorCondition { screen.presentedViewController == nil }, "Stop's confirmation is gone")
+        let remove = try #require(screen.trailingSwipeActions(for: "job.lint"))
+        #expect(remove.actions.map(\.title) == ["Remove"] && remove.performsFirstActionWithFullSwipe)
+        let removeAction = try #require(remove.actions.first)
+        removeAction.handler(removeAction, screen.view) { _ in }
+        #expect(await waitForMainActorCondition { live.acts.count == 2 })
+        #expect(live.acts.last?.field("action") == .string("remove") && live.acts.last?.field("row") == .string("job.lint"))
+        #expect(screen.presentedViewController == nil)
+        await live.end()
     }
 
     @Test("an item row with only a title is a full 44-point row")

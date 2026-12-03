@@ -146,6 +146,8 @@ struct PluginScreenProtocolTests {
         #expect(stop.id == "stop" && stop.title == "Stop" && stop.role == "destructive")
         #expect(stop.confirm?.title == "Stop npm test?" && stop.confirm?.button == "Stop")
         #expect(test.action == nil)
+        // Its swipe offers the same Stop, with its symbol; the finished job's swipe removes it.
+        #expect(test.itemActions == [stop] && stop.symbol == "stop")
         // A chosen icon leads a row beside its symbol, which an app without icons draws.
         let dev = try #require(page.sections.first?.rows.first { $0.id == "job.dev" })
         #expect(dev.icon == .emoji("🦊") && dev.symbol == "globe" && dev.drawsAsItself)
@@ -156,6 +158,9 @@ struct PluginScreenProtocolTests {
         let finished = try #require(page.sections.first { $0.id == "finished" })
         #expect(finished.collapsed == true)
         #expect(finished.rows.first?.link?.hasPrefix("oppi://file?") == true)
+        let remove = try #require(finished.rows.first?.itemActions?.first)
+        #expect(remove.id == "remove" && remove.symbol == "trash" && remove.role == "destructive" && remove.confirm == nil)
+        #expect(finished.rows.first?.drawsAsItself == true)
         let tiles = try #require(page.sections.flatMap(\.rows).first { $0.kind == "tiles" })
         #expect(tiles.items?.map(\.id) == ["coverage", "log", "sim"])
         #expect(tiles.fallback == "Coverage · Test log · oppi://stream/sim")

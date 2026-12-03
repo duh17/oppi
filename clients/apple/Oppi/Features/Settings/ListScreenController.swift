@@ -11,7 +11,8 @@ struct ListRowAction {
     }
 
     var title: String
-    var systemImage: String
+    /// Nil draws the title alone.
+    var systemImage: String?
     var style = Style.normal
     /// The swipe button's color; nil takes the style's.
     var tint: UIColor?
@@ -32,7 +33,7 @@ struct ListRowAction {
             nonisolated(unsafe) let completion = completion
             MainActor.assumeIsolated { handler(completion) }
         }
-        action.image = UIImage(systemName: systemImage)
+        action.image = systemImage.flatMap { UIImage(systemName: $0) }
         action.backgroundColor = tint
         action.accessibilityLabel = accessibilityLabel
         return action
@@ -42,7 +43,7 @@ struct ListRowAction {
     var menuAction: UIAction {
         let action = UIAction(
             title: title,
-            image: UIImage(systemName: systemImage),
+            image: systemImage.flatMap { UIImage(systemName: $0) },
             attributes: style == .destructive ? .destructive : []
         ) { _ in handler { _ in } }
         return action

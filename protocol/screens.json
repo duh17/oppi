@@ -1389,6 +1389,7 @@
                 "values": {
                   "job": "test"
                 },
+                "symbol": "stop",
                 "role": "destructive",
                 "confirm": {
                   "title": "Stop npm test?",
@@ -1396,6 +1397,22 @@
                   "button": "Stop"
                 }
               },
+              "actions": [
+                {
+                  "id": "stop",
+                  "title": "Stop",
+                  "values": {
+                    "job": "test"
+                  },
+                  "symbol": "stop",
+                  "role": "destructive",
+                  "confirm": {
+                    "title": "Stop npm test?",
+                    "message": "Its output so far is kept.",
+                    "button": "Stop"
+                  }
+                }
+              ],
               "detail": [
                 {
                   "kind": "text",
@@ -1436,6 +1453,7 @@
                 "values": {
                   "job": "dev"
                 },
+                "symbol": "stop",
                 "role": "destructive",
                 "confirm": {
                   "title": "Stop bun run dev?",
@@ -1472,7 +1490,18 @@
                 "symbol": "checkmark.circle.fill",
                 "tone": "success"
               },
-              "link": "oppi://file?workspace=ws-1&path=.oppi/jobs/lint.log"
+              "link": "oppi://file?workspace=ws-1&path=.oppi/jobs/lint.log",
+              "actions": [
+                {
+                  "id": "remove",
+                  "title": "Remove",
+                  "values": {
+                    "job": "lint"
+                  },
+                  "symbol": "trash",
+                  "role": "destructive"
+                }
+              ]
             }
           ]
         },

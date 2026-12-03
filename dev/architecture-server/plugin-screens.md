@@ -19,7 +19,7 @@ Plugins (built-in or owner) contribute generic views rendered natively by the ap
 - `sidebar` never includes `serverMenu` or `chat` views (older apps list every `sidebar` entry there).
 - Plugin code sees no Chord object and imports no server source (`plugin-server-imports`, `plugin-facet-imports.ts`). Owner views cannot take `oppi.*` IDs, duplicate IDs, `feature`, or `serverMenu` (`ownerViewsProblem`).
 - Vocabulary is versioned by one integer; new row kinds must be additive with a text floor, fallback rendering for older apps, and a fixture.
-- Item actions run only for items present on `LivePage.shown`, using server-sent values (`itemActions`), never client-supplied values, until the page closes. Detail rows are one level deep with page-unique IDs, counted in their section.
+- Item actions (a row's `action` and its swipe `actions`) run only for items present on `LivePage.shown`, using server-sent values (`itemActions`), never client-supplied values, until the page closes. Within one row an action id names exactly one set of values (`itemActionValuesProblem`), so the server finds the values from the row id and action id alone. Detail rows are one level deep with page-unique IDs, counted in their section.
 - Chat views and the chat index serve `session:<id>` only; the index passes `ViewAt.summary = true` to `load`/`watch`. Classic chats return an empty index and `gone` for chat views.
 - Pages are stateless projections (no persistence, no cursor, no action retries; in-flight actions finish after unwatch). Both ends ping the socket; slow first loads show Retry after `loadingDeadline`.
 

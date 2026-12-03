@@ -305,15 +305,17 @@ const JOBS_SINCE = 1_764_316_800_000;
 
 /**
  * Background jobs as a view draws them: two running (one with progress), each with Stop and its
- * output tail behind the disclosure; one finished, in a section that opens folded; and the places
- * the jobs wrote, as tiles. Stop's title, role and confirmation are what the view's `stop` action
- * lends them as the host draws the page.
+ * output tail behind the disclosure, the first with Stop in its swipe too; one finished, in a
+ * section that opens folded, whose swipe removes it; and the places the jobs wrote, as tiles.
+ * Stop's title, symbol, role and confirmation are what the view's `stop` action lends them as the
+ * host draws the page.
  */
 function runningWorkPage(): ScreenPage {
   const stop = (job: string, title: string) => ({
     id: "stop",
     title: "Stop",
     values: { job },
+    symbol: "stop",
     role: "destructive" as const,
     confirm: { title: `Stop ${title}?`, message: "Its output so far is kept.", button: "Stop" },
   });
@@ -343,6 +345,7 @@ function runningWorkPage(): ScreenPage {
             since: JOBS_SINCE,
             progress: 0.42,
             action: stop("test", "npm test"),
+            actions: [stop("test", "npm test")],
             detail: [
               {
                 kind: "text",
@@ -402,6 +405,15 @@ function runningWorkPage(): ScreenPage {
             symbol: "checkmark.circle",
             status: { text: "Exit 0", symbol: "checkmark.circle.fill", tone: "success" },
             link: "oppi://file?workspace=ws-1&path=.oppi/jobs/lint.log",
+            actions: [
+              {
+                id: "remove",
+                title: "Remove",
+                values: { job: "lint" },
+                symbol: "trash",
+                role: "destructive",
+              },
+            ],
           },
         ],
       },

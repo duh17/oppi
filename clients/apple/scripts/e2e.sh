@@ -494,11 +494,24 @@ if $NATIVE_MODE; then
         if [ "$E2E_SESSION_ENGINE" = "durable" ]; then
             OPPI_DATA_DIR="$DATA_DIR" node dist/src/cli.js config set experimental.serverDurable true
         fi
+        # The server replaces PATH with runtimePathEntries, and a rex found on none of them falls
+        # back to /Applications/Rex.app: a stub first on that PATH keeps a test server (and its
+        # sessions) off this Mac's own Rex. A test that needs Rex overwrites it with a fake.
+        mkdir -p "$DATA_DIR/bin"
+        cat > "$DATA_DIR/bin/rex" <<'EOF'
+#!/bin/sh
+echo "rex: test servers do not reach the host's Rex" >&2
+exit 1
+EOF
+        chmod +x "$DATA_DIR/bin/rex"
         # A bare session is plain Pi; the durable suites exercise ask, background jobs,
         # subagents, and the SQL explorer, which ship off.
         OPPI_DATA_DIR="$DATA_DIR" E2E_SESSION_ENGINE="$E2E_SESSION_ENGINE" node --input-type=module -e '
 import { Storage } from "./dist/src/storage.js";
 const storage = new Storage(process.env.OPPI_DATA_DIR);
+storage.mutateConfig((config) => ({
+  runtimePathEntries: [`${process.env.OPPI_DATA_DIR}/bin`, ...(config.runtimePathEntries ?? [])],
+}));
 if (process.env.E2E_SESSION_ENGINE === "durable")
   storage.mutateConfig((config) => ({
     experimental: {

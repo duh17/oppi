@@ -55,7 +55,7 @@ Built-in plugins can also use `serverMenu({ order, listedWhen })` for the server
 - **Naming:** An owner plugin's view `id` must be unique and cannot start with `oppi.`. Breaking a rule fails the plugin's load (`oppi extensions reload` explains why).
 - **Switch:** A view is offered while its plugin's `extension` is enabled. A view-only plugin (no `extension`) has no switch and is always on.
 - **Loading and redrawing:** The app opens `page: "list"` first. `load(at, previous, context)` reads state (`at.page` is the route path; `at.target` is server, workspace, or session; `context` cancels when nobody watches). `page(state, at)` must be a pure function of its inputs. The host redraws after every action, on pull-to-refresh, when `watch(at, changed, context)` calls `changed()`, or when plugin code calls `view.changed()`. Any throw from `load` or `page` shows a failed page with **Retry** and logs the plugin name.
-- **Actions:** `actions.<name>.run(input, on, context)` receives the tapped row's values and last state, and keeps running even if the user leaves the page. Throw `ViewError("message")` to show an error in words, or return `{ nav: { kind: "pop" } }` to close the page. A button or item action inherits the action's `title`, `role` (e.g. `"destructive"`), `confirm`, and `pending` label.
+- **Actions:** `actions.<name>.run(input, on, context)` receives the tapped row's values and last state, and keeps running even if the user leaves the page. Throw `ViewError("message")` to show an error in words, or return `{ nav: { kind: "pop" } }` to close the page. A button or item action inherits the action's `title`, `role` (e.g. `"destructive"`), `confirm`, and `pending` label; an item action also inherits its `symbol`.
 - **Custom facets:** Plugins built with `defineFacet` contribute views with `self.contribute(Views, [view])`.
 
 ## Rows for running work
@@ -69,12 +69,37 @@ Views can display live work (jobs, builds, subagents), embedded documents, and t
 | `progress` | item | Progress bar (`0` to `1`, static) |
 | `status` | item | `{ text, tone }` (`neutral`, `accent`, `success`, `warning`, `danger`) |
 | `action` | item | `{ id, values }` — inline row button running `actions[id]`. The server reads `values` from the page it sent, never from the client; once an item claims an action on a page, that action only runs for items naming it until the page closes. |
+| `actions` | item | Up to 3 swipe actions, `{ id, values, title?, symbol?, role?, confirm? }` each, running `actions[id]` with the same `values` rules as `action`. The app shows them on a trailing swipe (iPhone, iPad) and in the row's context menu (long press, right-click on Mac); `role: "destructive"` draws one red, and `confirm` asks first. A row may repeat its `action` here, with the same `values`. Apps before this one show no swipe; put an action that must always be reachable in `action` too. |
 | `detail` | item | Collapsible child rows (one level deep; count toward the section's 200-row limit) |
 | `link` | item | `oppi://` link (an item opens one of `push`, `url`, `file`, or `link`) |
 | `icon` | item | Saved Agent icon (`emoji`, `symbol`, Genmoji, or image) or an [image the plugin ships](#images); also set `symbol` as a fallback |
 | `collapsed` | section | Opens folded; the app remembers toggles while open |
 | `markdown` | row kind | Renders Markdown (including `![label](stream:name)` live streams, which connect only while on screen) |
 | `tiles` | row kind | `items: { id, link, title?, subtitle? }[]` drawn like the **Pinned** screen (links without `server=`) |
+
+A row whose swipe stops its job, with the title, symbol, role and confirmation its action lends:
+
+```ts
+actions: {
+  stop: {
+    title: "Stop",
+    symbol: "stop",
+    role: "destructive",
+    confirm: { title: "Stop this job?", button: "Stop" },
+    run: ({ values }) => jobs.stop(String(values.job)),
+  },
+},
+page: (jobs) => ({
+  title: "Jobs",
+  sections: [{
+    id: "jobs",
+    rows: jobs.map((job) => ({
+      kind: "item" as const, id: job.id, title: job.name,
+      actions: [{ id: "stop", values: { job: job.id } }],
+    })),
+  }],
+}),
+```
 
 ## Images
 

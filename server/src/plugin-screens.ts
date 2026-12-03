@@ -24,6 +24,8 @@ export const SCREEN_SECTION_MAX_ROWS = 200;
 /** Page ids are paths of at most this many `/` segments: `list`, `server/<name>`. */
 export const SCREEN_PAGE_MAX_DEPTH = 3;
 const BAR_MAX_ITEMS = 2;
+/** An item's swipe actions: as many as a phone's row shows in one swipe. */
+export const SCREEN_ITEM_MAX_ACTIONS = 3;
 
 /** A page id the stream accepts: a path of at most `SCREEN_PAGE_MAX_DEPTH` non-empty segments. */
 export function screenPageIdProblem(page: string): string | undefined {
@@ -212,6 +214,15 @@ const ROW_KINDS: RowKinds = {
       optional("since", isEpoch) ??
       optional("progress", isFraction) ??
       optional("action", isItemAction) ??
+      optional(
+        "actions",
+        (actions) =>
+          Array.isArray(actions) &&
+          actions.length > 0 &&
+          actions.length <= SCREEN_ITEM_MAX_ACTIONS &&
+          actions.every(isItemAction),
+      ) ??
+      itemActionValuesProblem(row) ??
       rows("detail"),
     // One line: the title, the subtitle's lines, the status's word, how far it is.
     floor: (row) =>
@@ -486,9 +497,30 @@ const isItemAction = (action: unknown): boolean =>
   (action.values === undefined ||
     (isObject(action.values) &&
       Object.values(action.values).every((value) => isString(value) || isBool(value)))) &&
+  (action.symbol === undefined || isIcon(action.symbol)) &&
   (action.role === undefined || action.role === "destructive") &&
   (action.confirm === undefined || isConfirm(action.confirm)) &&
   (action.disabled === undefined || isBool(action.disabled));
+/**
+ * Within an item, an action id names one set of values: the server finds the values an `act`
+ * runs with by the row and the action alone.
+ */
+function itemActionValuesProblem(row: Record<string, unknown>): string | undefined {
+  const named = new Map<string, string>();
+  for (const action of [row.action, ...((row.actions as unknown[] | undefined) ?? [])]) {
+    if (!isObject(action)) continue;
+    const id = action.id as string;
+    const values = JSON.stringify(
+      Object.entries((action.values as Record<string, unknown> | undefined) ?? {}).sort(
+        ([a], [b]) => (a < b ? -1 : a > b ? 1 : 0),
+      ),
+    );
+    if ((named.get(id) ?? values) !== values)
+      return `an item names action ${JSON.stringify(id)} twice with different values`;
+    named.set(id, values);
+  }
+  return undefined;
+}
 const isSummary = (summary: unknown): boolean =>
   isObject(summary) &&
   isText(summary.title) &&

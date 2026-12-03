@@ -349,6 +349,7 @@ async function startNativeServer(): Promise<void> {
     ),
     { mode: 0o600 },
   );
+  keepOffHostRex(nativeDataDir);
 
   transportScheme = nativeTransportScheme;
   process.env.E2E_TRANSPORT_SCHEME = transportScheme;
@@ -360,6 +361,37 @@ async function startNativeServer(): Promise<void> {
 
   await launchNativeServerProcess();
   console.log("[e2e] Native server healthy");
+}
+
+/**
+ * The server replaces PATH with `runtimePathEntries`, and a `rex` found on none of them falls back
+ * to /Applications/Rex.app: a stub first on that PATH keeps a test server (and its sessions) off
+ * this Mac's own Rex. A test that needs Rex overwrites it with a fake.
+ */
+function keepOffHostRex(dataDir: string): void {
+  const bin = join(dataDir, "bin");
+  mkdirSync(bin, { recursive: true });
+  writeFileSync(
+    join(bin, "rex"),
+    '#!/bin/sh\necho "rex: test servers do not reach the host\'s Rex" >&2\nexit 1\n',
+    { mode: 0o755 },
+  );
+  const storage = pathToFileURL(join(TARGET_SERVER_DIR, "dist/src/storage.js")).href;
+  const result = spawnSync(
+    "node",
+    [
+      "--input-type=module",
+      "-e",
+      [
+        `import { Storage } from ${JSON.stringify(storage)};`,
+        "new Storage(process.env.OPPI_DATA_DIR).mutateConfig((config) => ({",
+        `  runtimePathEntries: [${JSON.stringify(bin)}, ...(config.runtimePathEntries ?? [])],`,
+        "}));",
+      ].join("\n"),
+    ],
+    { env: { ...process.env, OPPI_DATA_DIR: dataDir }, encoding: "utf8" },
+  );
+  if (result.status !== 0) throw new Error(`[e2e] Could not stub rex: ${result.stderr}`);
 }
 
 async function launchNativeServerProcess(): Promise<void> {

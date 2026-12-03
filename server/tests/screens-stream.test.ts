@@ -127,6 +127,7 @@ export const view = defineView({
       { kind: "item", id: "job2", title: "Job 2", action: { id: "stop", values: { job: "j2" } } },
     ] : []),
     { kind: "item", id: "log", title: "Log", action: { id: "inspect", values: { log: "l1" } } },
+    { kind: "item", id: "pane", title: "Pane", actions: [{ id: "close", values: { pane: "p1" } }] },
   ] }] }),
   actions: {
     bump: { title: "Bump", pending: "Bumping\u2026", role: "destructive",
@@ -136,6 +137,9 @@ export const view = defineView({
     stop: { title: "Stop", pending: "Stopping\u2026", role: "destructive",
       confirm: { title: "Stop the job?", button: "Stop" },
       run: async (input) => { await counter.runGate; counter.stopped.push(input); } },
+    close: { title: "Close", symbol: "xmark.circle", pending: "Closing\u2026", role: "destructive",
+      confirm: { title: "Close the pane?", button: "Close" },
+      run: async (input) => { await counter.runGate; counter.closed.push(input); } },
     refuse: { title: "Refuse", run: () => { throw new ViewError("Not now."); } },
     crash: { title: "Crash", run: () => { throw new Error("the action broke"); } },
   },${watches ? watch : ""}
@@ -198,13 +202,22 @@ interface Counter {
   watching: string[];
   /** What each `stop` ran with: the row and the values the host gave it. */
   stopped: unknown[];
+  /** What each `close`, the pane's swipe action, ran with. */
+  closed: unknown[];
   loadGate?: Promise<void>;
   runGate?: Promise<void>;
   changed?: () => void;
 }
 
 function resetCounter(): Counter {
-  const counter: Counter = { value: 0, broken: false, loads: [], watching: [], stopped: [] };
+  const counter: Counter = {
+    value: 0,
+    broken: false,
+    loads: [],
+    watching: [],
+    stopped: [],
+    closed: [],
+  };
   (globalThis as { counter?: Counter }).counter = counter;
   return counter;
 }
@@ -745,7 +758,8 @@ describe("the view host", () => {
   });
   /**
    * The counter's page at `n`, its button and its items' buttons as their actions complete them,
-   * and `button`'s, the first job's (`stop`) and the second's (`stop2`) changes.
+   * and `button`'s, the first job's (`stop`), the second's (`stop2`) and the pane's swipe action's
+   * (`close`) changes.
    */
   const counterPage = (
     n: number,
@@ -753,6 +767,7 @@ describe("the view host", () => {
     title = "Count v1",
     stop: object = {},
     stop2: object = {},
+    close: object = {},
   ) => ({
     title,
     sections: [
@@ -776,6 +791,22 @@ describe("the view host", () => {
             id: "log",
             title: "Log",
             action: { id: "inspect", values: { log: "l1" }, title: "Inspect" },
+          },
+          {
+            kind: "item",
+            id: "pane",
+            title: "Pane",
+            actions: [
+              {
+                id: "close",
+                values: { pane: "p1" },
+                symbol: "xmark.circle",
+                title: "Close",
+                role: "destructive",
+                confirm: { title: "Close the pane?", button: "Close" },
+                ...close,
+              },
+            ],
           },
         ],
       },
@@ -852,6 +883,50 @@ describe("the view host", () => {
         message: "That row has no such action.",
       });
     expect(c.host.counter.stopped).toEqual([]);
+  });
+
+  it("runs an item's swipe action as its button: the row's values, its pending on that row", async () => {
+    const c = await connect();
+    c.send(counter);
+    // The page lends the swipe action its view action's title, symbol, role and confirm.
+    await c.settled("w1", counterPage(0));
+    const running = gate();
+    c.host.counter.runGate = running.promise;
+    const seen = c.ws.sent.length;
+    c.send({
+      type: "act",
+      watch: "w1",
+      call: "c1",
+      action: "close",
+      row: "pane",
+      values: [{ field: "pane", value: "someone-else" }],
+    });
+    await c.settled(
+      "w1",
+      counterPage(0, {}, "Count v1", {}, {}, { title: "Closing\u2026", disabled: true }),
+    );
+    running.open();
+    expect(await c.frame("result", seen)).toEqual({ type: "result", call: "c1", ok: true });
+    expect(c.host.counter.closed).toEqual([{ row: "pane", values: { pane: "p1" } }]);
+    await c.settled("w1", counterPage(0));
+  });
+
+  it("refuses a swipe action for a row that does not carry it, and for no row", async () => {
+    const c = await connect();
+    c.send(counter);
+    await c.settled("w1", counterPage(0));
+    const values = [{ field: "pane", value: "p1" }];
+    c.send({ type: "act", watch: "w1", call: "c1", action: "close", row: "job", values });
+    c.send({ type: "act", watch: "w1", call: "c2", action: "close", values });
+    await vi.waitFor(() => expect(c.ws.sent.filter((m) => m.type === "result")).toHaveLength(2));
+    for (const call of ["c1", "c2"])
+      expect(c.ws.sent).toContainEqual({
+        type: "result",
+        call,
+        ok: false,
+        message: "That row has no such action.",
+      });
+    expect(c.host.counter.closed).toEqual([]);
   });
 
   it("keeps an action an item named off the app's values once no item on the page shows it", async () => {

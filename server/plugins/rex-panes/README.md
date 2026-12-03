@@ -4,7 +4,7 @@ A built-in Oppi plugin, off by default because it needs Rex. It lets a durable c
 
 - three tools: `rex_start` runs a command in a new Rex pane (`rex run --label <name> --focus=false`) and records it for the chat, `rex_send` types text into a recorded pane and presses Return (with `wait: true` it also waits for the turn that text starts, see [Waiting for a turn](#waiting-for-a-turn)), and `rex_read` returns the last lines of a recorded pane's screen;
 - the chat's panes kept in a pi-durable document (`defineDoc`), so they are listed after a server restart;
-- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. A row leads with the mark of the harness in the pane (see [Row icons](#row-icons)), shows the pane's status and, once its program exits, the exit code (**Ended · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)).
+- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. A row leads with the mark of the harness in the pane (see [Row icons](#row-icons)), shows the pane's status and, once its program exits, the exit code (**Ended · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)). Swiping a row (on a Mac, right-clicking it) offers **Close** while the pane is open, which asks first and then closes the pane in Rex (`rex block close`), ending its program, and **Remove** once it ended, which takes the row off the chat's list.
 
 The tools pass every argument to `rex` as a list, so no shell reads the agent's text. The first pane of a chat opens a new Rex session named after the chat; later panes are tabs in it that do not take the Mac's focus.
 
@@ -70,7 +70,7 @@ Start a durable session and ask it to "start `claude` in a Rex pane and ask it t
 
 ## What it does not do
 
-It does not install or set up Rex, and it does not close panes: a pane ends when its program exits or when you close it in Rex. A pane is found by its block id, so one whose tab you move to another Rex session still opens from the drawer, and its status follows it there. Rex has no read of the visible screen alone, so `rex_read` reads the scrollback and returns its end.
+It does not install or set up Rex, and the agent cannot close panes: a pane ends when its program exits, when you close it in Rex, or when you close it from the drawer. A pane is found by its block id, so one whose tab you move to another Rex session still opens from the drawer, and its status follows it there. Rex has no read of the visible screen alone, so `rex_read` reads the scrollback and returns its end.
 
 ## Test it
 
