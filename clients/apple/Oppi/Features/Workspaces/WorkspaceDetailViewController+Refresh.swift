@@ -105,7 +105,7 @@ extension WorkspaceDetailViewController {
             switch session.status {
             case .starting, .busy, .stopping:
                 true
-            case .ready, .stopped, .error:
+            case .ready, .stopped, .error, .unknown:
                 false
             }
         }

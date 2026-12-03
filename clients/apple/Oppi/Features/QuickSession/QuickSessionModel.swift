@@ -515,7 +515,7 @@ final class QuickSessionModel {
 
 /// Urgency score for session sorting — higher = more urgent.
 ///
-/// Priority order: asks (20) > error (15) > busy/starting/stopping (10) > ready (5) > stopped (0).
+/// Priority order: asks (20) > error (15) > busy/starting/stopping (10) > ready/unknown (5) > stopped (0).
 /// Used by session list surfaces to rank active sessions before recent ones.
 func quickSessionUrgencyScore(
     status: SessionStatus,
@@ -525,7 +525,7 @@ func quickSessionUrgencyScore(
     switch status {
     case .error: return 15
     case .busy, .starting, .stopping: return 10
-    case .ready: return 5
+    case .ready, .unknown: return 5
     case .stopped: return 0
     }
 }

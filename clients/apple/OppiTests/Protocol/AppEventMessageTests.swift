@@ -142,6 +142,17 @@ struct AppEventMessageTests {
         #expect(future.id == done.id)
     }
 
+    @Test func appEventSummaryWithAnUnknownLifecycleStatusKeepsTheRow() throws {
+        guard case .sessionSummary(let sessionId, _, _, let summary) = try decodeSnapshot(
+            "session_summary_status_future"
+        ) else {
+            Issue.record("Expected .sessionSummary")
+            return
+        }
+        #expect(summary.id == sessionId)
+        #expect(summary.status == .unknown)
+    }
+
     @Test func decodesExtensionUIRequestWithWorkspaceRouting() throws {
         let event = try AppEventMessage.decode(from: """
         {

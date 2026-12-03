@@ -1,6 +1,9 @@
 import Foundation
 
 /// Session status matching server's `Session.status`.
+///
+/// A status a later server adds decodes as `.unknown` instead of failing the session.
+/// The app treats it as a neutral idle state: not running, not ended.
 enum SessionStatus: String, Codable, Sendable {
     case starting
     case ready
@@ -8,6 +11,12 @@ enum SessionStatus: String, Codable, Sendable {
     case stopping
     case stopped
     case error
+    case unknown
+
+    init(from decoder: Decoder) throws {
+        let rawValue = try decoder.singleValueContainer().decode(String.self)
+        self = Self(rawValue: rawValue) ?? .unknown
+    }
 
     var isRunning: Bool {
         self == .busy || self == .stopping
@@ -311,7 +320,7 @@ struct Session: Identifiable, Sendable, Equatable {
         }
 
         switch status {
-        case .starting, .ready:
+        case .starting, .ready, .unknown:
             return true
         case .busy, .stopping, .stopped, .error:
             return false

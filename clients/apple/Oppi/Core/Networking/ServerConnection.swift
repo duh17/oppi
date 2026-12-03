@@ -2297,6 +2297,10 @@ extension ServerConnection: ServerRouteHost {
                 expectedGeneration: streamGeneration
             )
         }
+        wsClient.onPingAnswered = { [weak self, weak wsClient] in
+            guard let self, let wsClient, self.wsClient === wsClient else { return }
+            self.silenceWatchdog.recordPingAnswered()
+        }
         self.wsClient = wsClient
         wsClient.setStreamURL(nil)
         sender.wsClient = wsClient

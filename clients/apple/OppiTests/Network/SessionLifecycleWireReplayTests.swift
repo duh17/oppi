@@ -394,7 +394,7 @@ enum LifecycleReplay {
             switch frame.serverStatus {
             case .busy: hadTurnInFlight = true
             case .starting, .stopping: break
-            case .ready, .stopped, .error: hadTurnInFlight = false
+            case .ready, .stopped, .error, .unknown: hadTurnInFlight = false
             }
             switch path {
             case .focused:

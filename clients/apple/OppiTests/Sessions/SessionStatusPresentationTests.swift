@@ -142,6 +142,7 @@ struct SessionStatusPresentationTests {
         (.ready, .done),
         (.stopped, .stopped),
         (.error, .error),
+        (.unknown, .done),
     ])
     func unknownFutureStateDerivesFromLifecycle(lifecycle: SessionStatus, expected: SessionStatusKind) {
         let unknown = ProgramStatus(state: .unknown("paused"), since: outcomeSince)
@@ -159,6 +160,9 @@ struct SessionStatusPresentationTests {
         (.stopped, 0, seenBefore, .stopped),
         (.error, 0, seenBefore, .error),
         (.error, 0, seenAfter, .idle),
+        // A lifecycle status from a later server reads as a settled session, never as working.
+        (.unknown, 0, seenBefore, .done),
+        (.unknown, 0, seenAfter, .idle),
         // Pending asks lead the way they do today, over any lifecycle.
         (.ready, 1, seenAfter, .question),
         (.busy, 2, seenBefore, .question),

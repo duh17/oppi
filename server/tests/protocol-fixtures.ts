@@ -919,6 +919,15 @@ const SERVER_MESSAGE_COMPATIBILITY_EXAMPLES = {
       programStatus: { state: "paused", kind: "mystery", message: "Later", since: 1739750455000 },
     },
   },
+  // A lifecycle status added by a later server must not drop the session on older clients.
+  state_status_future: {
+    type: "state",
+    session: { ...TEST_SESSION, status: "hibernating" },
+  },
+  session_summary_status_future: {
+    type: "session_summary",
+    summary: { ...TEST_SESSION_SUMMARY, status: "hibernating" },
+  },
   state_icon_malformed: {
     type: "state",
     session: {
@@ -965,6 +974,8 @@ const SERVER_MESSAGE_ORDER = [
   "state_icon_symbol_effect",
   "state_program_status_future",
   "session_summary_program_status_future",
+  "state_status_future",
+  "session_summary_status_future",
   "state_icon_malformed",
   "state_icon_future",
   "state_icon_symbol_effect_future",
@@ -1308,6 +1319,11 @@ const APP_EVENT_COMPATIBILITY_EXAMPLES = {
       },
     },
   },
+  session_summary_status_future: {
+    type: "session_summary",
+    ...appEventSessionBase,
+    summary: { ...appEventSummary, status: "hibernating" },
+  },
   session_summary_icon_malformed: {
     type: "session_summary",
     ...appEventSessionBase,
@@ -1347,6 +1363,7 @@ const APP_EVENT_MESSAGE_ORDER = [
   "session_summary_icon_image",
   "session_summary_icon_symbol_effect",
   "session_summary_program_status_future",
+  "session_summary_status_future",
   "session_summary_icon_malformed",
   "session_summary_icon_future",
   "session_summary_icon_symbol_effect_future",

@@ -89,7 +89,7 @@ enum ScheduleCalendarOutcome: Hashable, Sendable {
             switch session.status {
             case .starting, .busy: return .running
             case .error: return .failed
-            case .ready, .stopping, .stopped: return .done
+            case .ready, .stopping, .stopped, .unknown: return .done
             }
         }
     }

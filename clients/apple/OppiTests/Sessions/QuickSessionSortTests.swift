@@ -224,6 +224,11 @@ struct SharedSessionListActiveSectionTests {
         #expect(section == .yourTurn)
     }
 
+    @Test func unknownStatusFromALaterServerRoutesToYourTurn() {
+        let session = makeSession(id: "future", status: .unknown)
+        #expect(SessionListPresentation.activeSectionKind(for: session) == .yourTurn)
+    }
+
     @Test func stoppedSessionHasNoActiveSection() {
         let session = makeSession(id: "stopped", status: .stopped)
         let section = SessionListPresentation.activeSectionKind(for: session)

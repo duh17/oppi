@@ -327,6 +327,19 @@ struct ProtocolSnapshotTests {
         #expect(reencoded.programStatus?.kind?.rawValue == "mystery")
     }
 
+    @Test func unknownLifecycleStatusKeepsTheSessionAsAnIdleRow() throws {
+        guard case .state(let session) = try decodeMessage("state_status_future"),
+              case .sessionSummary(let summary) = try decodeMessage("session_summary_status_future") else {
+            Issue.record("Expected .state and .sessionSummary")
+            return
+        }
+        #expect(session.id == "test-session-1")
+        #expect(session.status == .unknown)
+        #expect(summary.status == .unknown)
+        #expect(!session.status.isRunning)
+        #expect(SessionListPresentation.activeSectionKind(for: session) == .yourTurn)
+    }
+
     @Test func everyKnownProgramStatusValueRoundTripsToItsCase() throws {
         let states: [(String, ProgramStatusState)] = [
             ("idle", .idle), ("working", .working), ("done", .done),

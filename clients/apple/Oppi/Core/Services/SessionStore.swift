@@ -965,7 +965,7 @@ final class SessionStore {
         switch status {
         case .starting, .busy, .stopping:
             return true
-        case .ready, .stopped, .error:
+        case .ready, .stopped, .error, .unknown:
             return false
         }
     }

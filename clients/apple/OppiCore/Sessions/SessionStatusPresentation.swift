@@ -151,7 +151,7 @@ extension SessionStatusKind {
             }
         case .stopping:
             return resolve(programStatus: programStatus, seenAt: seenAt)
-        case .ready:
+        case .ready, .unknown:
             // The server holds `working` on a ready session while a background job will wake it.
             // Builds that predate this read it as settled and keep showing Done or Idle.
             return resolve(programStatus: programStatus, seenAt: seenAt)
@@ -177,7 +177,7 @@ extension SessionStatusKind {
         case .stopping:
             // Terminate broadcasts `stopping` for idle sessions too.
             return session.currentTurnStartedAt == nil ? .idle : .working
-        case .ready:
+        case .ready, .unknown:
             return (session.lastAgentReplyAt ?? session.lastActivity) > seen ? .done : .idle
         case .stopped:
             return .stopped

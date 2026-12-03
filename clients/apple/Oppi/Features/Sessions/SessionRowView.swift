@@ -521,7 +521,7 @@ final class SessionRowView: UIView {
         guard let session = content?.presentation.session else { return nil }
         switch session.status {
         case .starting, .busy, .stopping: return session.currentTurnStartedAt
-        case .ready, .stopped, .error: return nil
+        case .ready, .stopped, .error, .unknown: return nil
         }
     }
 

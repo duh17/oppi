@@ -84,6 +84,8 @@ final class WebSocketClient {
     private let sendTimeout: Duration
 
     var onTransportHealthFailure: (@MainActor @Sendable (PersistentStreamHealthFailure) async -> Void)?
+    /// The server answered a keepalive ping: the socket is alive even when no frame arrives.
+    var onPingAnswered: (@MainActor () -> Void)?
 
     /// Continuations waiting for `.connected` status. Resolved on status
     /// transition to `.connected` or `.disconnected`.
@@ -918,6 +920,7 @@ final class WebSocketClient {
                     consecutiveFailures = 0
                     let rttMs = Double((ContinuousClock.now - pingStarted) / .milliseconds(1))
                     NetworkPathTelemetry.recordPingRttMs(rttMs, selection: self.preferredEndpoint, socksGeneration: self.tailnetRoute.generation)
+                    self.onPingAnswered?()
                     continue
 
                 case .failed:

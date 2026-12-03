@@ -288,7 +288,7 @@ extension ChatViewController {
                 session: {
                     switch sessionStore.session(id: sessionId)?.status {
                     case .starting?, .busy?: .busy
-                    case .ready?, .error?: .idle
+                    case .ready?, .error?, .unknown?: .idle
                     case .stopping?, .stopped?, nil: .ended
                     }
                 },
