@@ -73,16 +73,18 @@ final class ReaderTaskEditUITests: XCTestCase, PreviewUITestCase {
         saveScreenshot(name: "reader-task-text-menu-state")
         addDeadline.tap()
         XCTAssertTrue(app.buttons["fileViewer.task.datePicker.done"].waitUntilExists(timeout: 10))
-        pickDay("November 25")
+        // With no date to show, the calendar opens on today's month.
+        let deadline = dayInThisMonth()
+        pickDay(deadline.label)
         app.buttons["fileViewer.task.datePicker.done"].tap()
-        expected = expected.replacingOccurrences(of: "* Plain heading\n", with: "* Plain heading\nDEADLINE: <2026-11-25 Wed>\n")
+        expected = expected.replacingOccurrences(of: "* Plain heading\n", with: "* Plain heading\nDEADLINE: <\(deadline.org)>\n")
         waitForDisk(expected, after: "setting a deadline on a heading that had none")
 
         // 5. Clear removes the entry, and the line with it.
         tap("fileViewer.task.deadline.12")
         XCTAssertTrue(app.buttons["fileViewer.task.datePicker.clear"].waitUntilExists(timeout: 10))
         app.buttons["fileViewer.task.datePicker.clear"].tap()
-        expected = expected.replacingOccurrences(of: "DEADLINE: <2026-11-25 Wed>\n", with: "")
+        expected = expected.replacingOccurrences(of: "DEADLINE: <\(deadline.org)>\n", with: "")
         waitForDisk(expected, after: "clearing the deadline")
     }
 
@@ -518,6 +520,21 @@ final class ReaderTaskEditUITests: XCTestCase, PreviewUITestCase {
         let control = app.buttons[identifier]
         XCTAssertTrue(control.waitUntilExists(timeout: 15), "\(identifier) exists")
         control.tap()
+    }
+
+    /// A day of the month the calendar opens on when it has no date, other than
+    /// today, which it already selects: the 15th, or the 16th on the 15th. Every
+    /// month has both, and the picker disables no day. `label` is how the
+    /// calendar names the day; `org` is the date as the file writes it.
+    private func dayInThisMonth() -> (label: String, org: String) {
+        let calendar = Calendar.current
+        let now = Date()
+        var components = calendar.dateComponents([.year, .month, .day], from: now)
+        components.day = components.day == 15 ? 16 : 15
+        let day = calendar.date(from: components)!
+        let weekday = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][calendar.component(.weekday, from: day) - 1]
+        let org = String(format: "%04d-%02d-%02d %@", components.year!, components.month!, components.day!, weekday)
+        return (day.formatted(.dateTime.month(.wide).day()), org)
     }
 
     /// A day in the inline calendar by the date its accessibility label names.
