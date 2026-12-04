@@ -17,6 +17,10 @@ struct ServerPagePaneSidebarTests {
     private static let view = HostSwitcherDestination.view(PluginScreenSidebarEntry(
         id: "acme.gauges", title: "Gauges", icon: "chart.bar", order: 90, scopes: ["server"], at: "serverMenu"
     ))
+    /// Another view in the same menu.
+    private static let otherView = HostSwitcherDestination.view(PluginScreenSidebarEntry(
+        id: "acme.usage", title: "Usage", icon: "chart.bar", order: 80, scopes: ["server"], at: "serverMenu"
+    ))
 
     @Test func switchingServerPagesBesideAnotherPaneKeepsTheSidebarHidden() async throws {
         let shell = try ShellWindow()
@@ -27,14 +31,11 @@ struct ServerPagePaneSidebarTests {
         navigation.splitColumnVisibility = .detailOnly
         #expect(await shell.settles { shell.split.displayMode == .secondaryOnly })
 
-        for (destination, page) in [
-            (Self.view, PluginScreenViewController.self as UIViewController.Type),
-            (.usage, UsageRouteViewController.self),
-            (Self.view, PluginScreenViewController.self),
-        ] {
+        for (destination, entry) in [(Self.view, "acme.gauges"), (Self.otherView, "acme.usage"), (Self.view, "acme.gauges")] {
             navigation.open(.serverJob(destination, serverId: "server-a"))
             #expect(await shell.settles {
-                shell.stack.viewControllers.count == 1 && type(of: shell.stack.viewControllers[0]) == page
+                shell.stack.viewControllers.count == 1
+                    && (shell.stack.viewControllers[0] as? PluginScreenViewController)?.entry == entry
             }, "\(destination) replaced the routed pane's page")
             #expect(navigation.splitColumnVisibility == .detailOnly, "\(destination) left the sidebar hidden")
             #expect(shell.split.displayMode == .secondaryOnly, "\(destination) left the sidebar hidden")

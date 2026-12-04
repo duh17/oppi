@@ -27,9 +27,9 @@ struct HostSwitcherDestinationTests {
         #expect(HostSwitcherDestination.menuItems(serverMenu: []) == [.modelProviders, .serverSettings])
     }
 
-    @Test func aServerWithoutPlacementsKeepsTheNativeUsage() {
-        // A released server sends no `serverMenu` (nor does any before `/server/info` arrives).
-        #expect(HostSwitcherDestination.menuItems(serverMenu: nil) == [.modelProviders, .usage, .serverSettings])
+    @Test func aServerWithoutPlacementsListsOnlyTheNativeItems() {
+        // A server from before 0.57 sends no `serverMenu` (nor does any before `/server/info` arrives).
+        #expect(HostSwitcherDestination.menuItems(serverMenu: nil) == [.modelProviders, .serverSettings])
     }
 
     @Test func aViewsOrderPlacesItAmongTheNativeItems() {
@@ -48,37 +48,15 @@ struct HostSwitcherDestinationTests {
         #expect(item.accessibilityIdentifier == "hostSwitcher.view.acme.gauges")
     }
 
-    @Test func titlesAreUsageServerSettingsAndModelProviders() {
-        #expect(HostSwitcherDestination.usage.title == "Usage")
-        #expect(HostSwitcherDestination.serverSettings.title == "Server Settings")
-        #expect(HostSwitcherDestination.modelProviders.title == "Model Providers")
-        #expect(HostSwitcherDestination.inbox.title == "All Sessions")
-    }
-
-    @Test func titlesAvoidManageStatsAndConfig() {
-        for destination in HostSwitcherDestination.menuItems(serverMenu: nil) {
-            let title = destination.menuTitle.lowercased()
-            #expect(!title.contains("manage"))
-            #expect(!title.contains("stats"))
-            #expect(!title.contains("config"))
-        }
-        #expect(!HostSwitcherDestination.serverSettings.title.lowercased().contains("detail"))
-    }
-
     @Test func tappingCurrentDestinationDoesNotNavigate() {
-        #expect(!HostSwitcherDestination.usage.shouldNavigate(from: .usage))
         #expect(!HostSwitcherDestination.modelProviders.shouldNavigate(from: .modelProviders))
         #expect(!HostSwitcherDestination.serverSettings.shouldNavigate(from: .serverSettings))
-        #expect(HostSwitcherDestination.usage.shouldNavigate(from: .inbox))
-        #expect(HostSwitcherDestination.serverSettings.shouldNavigate(from: .usage))
+        #expect(HostSwitcherDestination.view(Self.usage).shouldNavigate(from: .inbox))
+        #expect(HostSwitcherDestination.serverSettings.shouldNavigate(from: .view(Self.usage)))
         // A view is the one shown by its id, however the server words it since.
         let renamed = Self.view(Self.usage.id, "Spend", order: Self.usage.order)
         #expect(!HostSwitcherDestination.view(renamed).shouldNavigate(from: .view(Self.usage)))
         #expect(HostSwitcherDestination.view(Self.gauges).shouldNavigate(from: .view(Self.usage)))
-    }
-
-    @Test func catalogShortcutUsesUsageCopy() {
-        #expect(HostSwitcherDestination.usage.menuTitle == "Usage")
     }
 }
 

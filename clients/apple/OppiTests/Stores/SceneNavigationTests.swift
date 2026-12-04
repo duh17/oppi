@@ -968,13 +968,16 @@ struct SceneNavigationShellRoutingTests {
         let navigation = readyNavigation()
         let details = ServerDetailsNavTarget(serverId: "server-a")
         let providers = ModelProvidersNavTarget(serverId: "server-a")
+        let usage = WorkspaceUtilityNavTarget.serverMenuView(PluginScreenSidebarEntry(
+            id: "oppi.usage", title: "Usage", icon: "chart.bar", order: 80, scopes: ["server"], at: "serverMenu"
+        ))
         navigation.setWorkspaceNavigationPresentation(.split)
-        navigation.open(.place(.utility(.manageServers)))
+        navigation.open(.place(.utility(usage)))
         navigation.open(.page(.serverDetails(details)))
 
         navigation.open(.page(.modelProviders(providers)))
 
-        #expect(navigation.currentPlace == .utility(.manageServers))
+        #expect(navigation.currentPlace == .utility(usage))
         #expect(navigation.mainPaneRoute.stack.count == 2)
 
         navigation.setWorkspaceNavigationPresentation(.stack)
@@ -985,7 +988,7 @@ struct SceneNavigationShellRoutingTests {
         #expect(navigation.workspaceStackDiagnosticContext.screen == "server_details")
 
         navigation.setWorkspaceNavigationPresentation(.split)
-        #expect(navigation.currentPlace == .utility(.manageServers))
+        #expect(navigation.currentPlace == .utility(usage))
         #expect(navigation.mainPaneRoute.stack.count == 1)
     }
 

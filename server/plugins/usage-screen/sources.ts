@@ -3,7 +3,7 @@
 // (`document.ts`). A session counts once, on the local day it was created, in the reader's time
 // zone (`tz`, which the app sends). A model is named as the app names it, without its provider,
 // `claude-` or a date stamp, so one model served by two providers is one bar, and coloured as the
-// app colours it (`model-colors.ts`); a workspace is named by its name. Nothing here knows the
+// app's former native Usage page coloured it (`model-colors.ts`); a workspace is named by its name. Nothing here knows the
 // page that draws them.
 import { defineDataSource, oppiHost, DataSourceError, type OppiUsageHost } from "oppi/v1";
 import { int, obj, oneOf, opt, str } from "oppi/v1/schema";
@@ -191,7 +191,7 @@ function dayOf(params: {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Words, as the app's Usage page writes them
+// Words, as the app's former native Usage page wrote them
 // ---------------------------------------------------------------------------------------------
 
 /** `$12.30`; under a cent, `$0.004`. */

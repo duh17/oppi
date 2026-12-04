@@ -1,0 +1,169 @@
+import Foundation
+import Testing
+@testable import Oppi
+
+@Suite("ServerInfo decoding and labels")
+struct ServerInfoDecodingTests {
+
+    // MARK: - JSON Helpers
+
+    private func decode<T: Decodable>(_ json: String, as type: T.Type = T.self) throws -> T {
+        let data = (try #require(json.data(using: .utf8)))
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    // MARK: - ServerInfo Presentation Helpers
+
+    @Test func uptimeLabelFormatsDays() {
+        let info = makeServerInfo(uptime: 2 * 86400 + 14 * 3600)
+        #expect(info.uptimeLabel == "2d 14h")
+    }
+
+    @Test func uptimeLabelFormatsHoursAndMinutes() {
+        let info = makeServerInfo(uptime: 3 * 3600 + 25 * 60)
+        #expect(info.uptimeLabel == "3h 25m")
+    }
+
+    @Test func uptimeLabelFormatsMinutesAndSeconds() {
+        let info = makeServerInfo(uptime: 12 * 60 + 45)
+        #expect(info.uptimeLabel == "12m 45s")
+    }
+
+    @Test func uptimeLabelFormatsSecondsOnly() {
+        let info = makeServerInfo(uptime: 30)
+        #expect(info.uptimeLabel == "30s")
+    }
+
+    @Test func uptimeLabelFormatsZero() {
+        let info = makeServerInfo(uptime: 0)
+        #expect(info.uptimeLabel == "0s")
+    }
+
+    @Test func platformLabelMapsDarwin() {
+        let info = makeServerInfo(os: "darwin", arch: "arm64")
+        #expect(info.platformLabel == "macOS arm64")
+    }
+
+    @Test func platformLabelMapsLinux() {
+        let info = makeServerInfo(os: "linux", arch: "x64")
+        #expect(info.platformLabel == "Linux x64")
+    }
+
+    @Test func platformLabelMapsWindows() {
+        let info = makeServerInfo(os: "win32", arch: "x64")
+        #expect(info.platformLabel == "Windows x64")
+    }
+
+    @Test func platformLabelPassesUnknownOSThrough() {
+        let info = makeServerInfo(os: "freebsd", arch: "riscv64")
+        #expect(info.platformLabel == "freebsd riscv64")
+    }
+
+    // MARK: - ServerInfo Full Decoding
+
+    @Test func decodesServerInfoFull() throws {
+        let json = """
+        {
+          "name": "my-server",
+          "version": "1.2.3",
+          "uptime": 3600,
+          "os": "darwin",
+          "arch": "arm64",
+          "hostname": "mac-studio",
+          "nodeVersion": "v22.0.0",
+          "piVersion": "0.9.0",
+          "configVersion": 5,
+          "identity": {
+            "fingerprint": "SHA256:abc123",
+            "keyId": "key-1",
+            "algorithm": "ed25519"
+          },
+          "images": {
+            "autoResize": false
+          },
+          "stats": {
+            "workspaceCount": 3,
+            "activeSessionCount": 2,
+            "totalSessionCount": 150,
+            "skillCount": 12,
+            "modelCount": 5
+          }
+        }
+        """
+        let info = try decode(json, as: ServerInfo.self)
+
+        #expect(info.name == "my-server")
+        #expect(info.version == "1.2.3")
+        #expect(info.uptime == 3600)
+        #expect(info.hostname == "mac-studio")
+        #expect(info.configVersion == 5)
+
+        #expect(info.identity?.fingerprint == "SHA256:abc123")
+        #expect(info.identity?.algorithm == "ed25519")
+        #expect(info.piVersion == "0.9.0")
+        #expect(info.images?.autoResize == false)
+
+        #expect(info.stats.workspaceCount == 3)
+        #expect(info.stats.skillCount == 12)
+    }
+
+    @Test func decodesServerInfoWithNullOptionals() throws {
+        let json = """
+        {
+          "name": "bare-server",
+          "version": "0.1.0",
+          "uptime": 0,
+          "os": "linux",
+          "arch": "x64",
+          "hostname": "ci-runner",
+          "nodeVersion": "v20.0.0",
+          "piVersion": "0.1.0",
+          "configVersion": 1,
+          "identity": null,
+          "stats": {
+            "workspaceCount": 0,
+            "activeSessionCount": 0,
+            "totalSessionCount": 0,
+            "skillCount": 0,
+            "modelCount": 0
+          }
+        }
+        """
+        let info = try decode(json, as: ServerInfo.self)
+
+        #expect(info.identity == nil)
+        #expect(info.images == nil)
+        #expect(info.stats.totalSessionCount == 0)
+    }
+
+    // MARK: - Helpers
+
+    private func makeServerInfo(
+        uptime: Int = 0,
+        os: String = "darwin",
+        arch: String = "arm64"
+    ) -> ServerInfo {
+        ServerInfo(
+            name: "test",
+            version: "1.0.0",
+            uptime: uptime,
+            os: os,
+            arch: arch,
+            hostname: "test-host",
+            nodeVersion: "v22.0.0",
+            piVersion: "0.9.0",
+            configVersion: 1,
+            identity: nil,
+            uploadProtocol: nil,
+            images: nil,
+            capabilities: nil,
+            stats: ServerInfo.ServerStats(
+                workspaceCount: 0,
+                activeSessionCount: 0,
+                totalSessionCount: 0,
+                skillCount: 0,
+                modelCount: 0
+            )
+        )
+    }
+}

@@ -13,20 +13,19 @@ import { stripSwiftCommentsAndStrings } from "../server/scripts/architecture-lay
  *  - Navigation and presentation constructs (NavigationStack, .sheet(, ...),
  *    UIHostingController( calls, and UIHostingController<...> as a superclass
  *    or type are disallowed in every file, debug previews and harnesses
- *    included: SwiftUI never owns structure. The two framework leaves that have
- *    to be SwiftUI (Swift Charts in `UsageCharts`, RealityKit's RealityView in
- *    `USDZRealityCanvas`) host from the file that draws them and are the only
- *    entries in `allowed` below; nothing else in the app hosts SwiftUI.
+ *    included: SwiftUI never owns structure. The one framework leaf that has
+ *    to be SwiftUI (RealityKit's RealityView in `USDZRealityCanvas`) hosts from
+ *    the file that draws it and is the only entry in `allowed` below; nothing
+ *    else in the app hosts SwiftUI.
  *  - `import SwiftUI` is an allow-list (`swiftUIImporters` below), and it counts
  *    `import Charts`, `import TipKit` and `import struct SwiftUI.X` too, because
- *    both frameworks re-export SwiftUI. Exactly five files of the app target
- *    may import it: the two framework leaves (`UsageCharts`,
- *    `USDZRealityCanvas`), the TipKit file (`FeatureEducationTips`), the shared
- *    `ModelColorHelpers` chart, and the Live Activity surface
+ *    both frameworks re-export SwiftUI. Exactly three files of the app target
+ *    may import it: the framework leaf (`USDZRealityCanvas`), the TipKit file
+ *    (`FeatureEducationTips`), and the Live Activity surface
  *    (`LiveActivityPresentation`). The iOS app target is UIKit everywhere else,
  *    and the debug harness is UIKit too. The theme itself is UIKit-side
- *    (`ThemeColor` is `UIColor`), so no theme file imports SwiftUI, model
- *    colors included: `modelColor` and `providerIconTint` return `ThemeColor`.
+ *    (`ThemeColor` is `UIColor`), so no theme file imports SwiftUI:
+ *    `providerIconTint` returns `ThemeColor`.
  *    Any other file fails, and a new entry needs the owner's approval.
  *    `@_exported import` of any of them fails even in an allow-listed file.
  *
@@ -305,11 +304,7 @@ const mainPaneStackOwners = [
  * the owner's approval.
  */
 const swiftUIImporters: { file: string; reason: string }[] = [
-  // The two framework leaves: SwiftUI only because the framework is.
-  {
-    file: "clients/apple/Oppi/Features/Server/UsageCharts.swift",
-    reason: "Swift Charts is SwiftUI-only: the three Usage chart leaves and the one UIHostingController that hosts them.",
-  },
+  // The framework leaf: SwiftUI only because the framework is.
   {
     file: "clients/apple/Oppi/Features/Chat/Timeline/Assistant/USDZRealityCanvas.swift",
     reason: "RealityKit's RealityView is SwiftUI-only: the USDZ canvas and the one UIHostingController that hosts it.",
@@ -322,18 +317,13 @@ const swiftUIImporters: { file: string; reason: string }[] = [
     file: "clients/apple/Oppi/Features/FeatureEducation/FeatureEducationTips.swift",
     reason: "TipKit re-exports SwiftUI; the tip definitions, their TipKit state, and the presenter every other file asks.",
   },
-  // Shared/ files the iOS target compiles.
-  {
-    file: "clients/apple/Shared/Theme/ModelColorHelpers.swift",
-    reason: "`import Charts`: the shared `StatsDailyChart` (whose tooltip draws `ProviderGlyph`), the model colors, and the contrast rules the chart labels use.",
-  },
+  // A Shared/ file the iOS target compiles.
   {
     file: "clients/apple/Shared/Activity/LiveActivityPresentation.swift",
     reason: "The Live Activity surface (Apple requires it in SwiftUI); shared with the widget extension.",
   },
 ];
 const swiftUIImporterFiles = swiftUIImporters.map((entry) => entry.file);
-const sharedImporterCount = swiftUIImporterFiles.filter((file) => file.includes("/Shared/")).length;
 
 /** Files that may read the idiom or the raw size class, each with the question it answers. */
 const adaptiveWidthExceptions: { file: string; reason: string }[] = [
@@ -639,12 +629,6 @@ const constructs: Construct[] = [
  */
 const allowed: { file: string; construct: string; count: number; reason: string }[] = [
   {
-    file: "clients/apple/Oppi/Features/Server/UsageCharts.swift",
-    construct: "UIHostingController<",
-    count: 1,
-    reason: "UsageChartLeafHost is the Swift-Charts leaf's own UIKit host; a chart cannot be UIKit.",
-  },
-  {
     file: "clients/apple/Oppi/Features/Chat/Timeline/Assistant/USDZRealityCanvas.swift",
     construct: "UIHostingController<",
     count: 1,
@@ -753,10 +737,9 @@ UIKit owns iOS app structure, modal presentation, and new views, previews and
 harnesses included. Present and push through the router (Router.present,
 Router.push, and a RouterModalPresenter slot; previews that are their own window
 root host through PreviewHost.screenStack). SwiftUI survives only in the files
-\`swiftUIImporters\` names: the two framework leaves (\`UsageCharts\`,
-\`USDZRealityCanvas\`), the TipKit file (\`FeatureEducationTips\`), and the
-${sharedImporterCount} \`Shared/\` files the app target compiles (the
-\`ModelColorHelpers\` chart and \`LiveActivityPresentation\`). See ${guide}.
+\`swiftUIImporters\` names: the framework leaf (\`USDZRealityCanvas\`), the
+TipKit file (\`FeatureEducationTips\`), and the Live Activity surface
+(\`LiveActivityPresentation\`). See ${guide}.
 NavigationStack, NavigationSplitView, NavigationLink, .navigationDestination(,
 .sheet(, .fullScreenCover(, .popover(, .inspector(, UIHostingController(, and
 UIHostingController< (a subclass or stored type) have no baseline: an exception needs the owner's approval and a commented entry in

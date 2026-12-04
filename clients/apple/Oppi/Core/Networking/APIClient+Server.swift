@@ -1,6 +1,6 @@
 import Foundation
 
-// MARK: - Server update, usage, themes, push
+// MARK: - Server update, provider quotas, themes, push
 
 extension APIClient {
     /// Start an exact-version npm update of a globally installed oppi-server.
@@ -9,22 +9,6 @@ extension APIClient {
             let version: String
         }
         return try await post("/server/update", body: Body(version: version), as: ServerInfo.UpdateInfo.self)
-    }
-
-    /// Client timezone offset in minutes (e.g. PDT = -420).
-    /// Sent to the server so daily/hourly buckets align with the user's local time.
-    private static var tzOffsetMinutes: Int {
-        TimeZone.current.secondsFromGMT() / 60
-    }
-
-    /// Fetch server stats for the given range.
-    func fetchStats(range: UsageRange = .week) async throws -> ServerStats {
-        try await get("/server/stats?range=\(range.rawValue)&tz=\(Self.tzOffsetMinutes)", as: ServerStats.self)
-    }
-
-    /// Fetch hourly breakdown for a specific day.
-    func fetchDailyDetail(date: String) async throws -> DailyDetail {
-        try await get("/server/stats/daily/\(date)?tz=\(Self.tzOffsetMinutes)", as: DailyDetail.self)
     }
 
     /// Fetch normalized provider quota windows (Codex, xAI, …) from the server.

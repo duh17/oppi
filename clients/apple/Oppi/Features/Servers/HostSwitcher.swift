@@ -7,8 +7,6 @@ import UIKit
 
 enum HostSwitcherDestination: Hashable {
     case inbox
-    /// The app's own Usage page: the menu of a server from before placements (`menuItems`).
-    case usage
     case modelProviders
     case serverSettings
     /// A view the server lists in its server menu, drawn by the generic plugin page. The entry
@@ -27,12 +25,11 @@ enum HostSwitcherDestination: Hashable {
 
     /// The server menu: Model Providers, the views the server lists there (`serverMenu`) by their
     /// `order`, then Server Settings; a view the server unlists (Server Metrics while sampling is
-    /// off) is not in the list. `serverMenu` is nil for a server from before placements, one whose
-    /// plugins have not loaded yet (it says so with `features_changed` once they have), or before
-    /// its `/server/info` arrives: the app's own Usage then sits between the two.
+    /// off) is not in the list. `serverMenu` is nil for a server from before placements (0.57), one
+    /// whose plugins have not loaded yet (it says so with `features_changed` once they have), or
+    /// before its `/server/info` arrives: the menu then has the two native items alone.
     static func menuItems(serverMenu: [PluginScreenSidebarEntry]?) -> [Self] {
-        guard let serverMenu else { return [.modelProviders, .usage, .serverSettings] }
-        let items: [Self] = [.modelProviders] + serverMenu.map(Self.view) + [.serverSettings]
+        let items: [Self] = [.modelProviders] + (serverMenu ?? []).map(Self.view) + [.serverSettings]
         return items.enumerated()
             .sorted {
                 ($0.element.menuRank.order, $0.element.menuRank.view, $0.offset)
@@ -44,7 +41,6 @@ enum HostSwitcherDestination: Hashable {
     var title: String {
         switch self {
         case .inbox: "All Sessions"
-        case .usage: "Usage"
         case .modelProviders: "Model Providers"
         case .serverSettings: "Server Settings"
         case .view(let entry): entry.title
@@ -56,7 +52,6 @@ enum HostSwitcherDestination: Hashable {
     var systemImage: String {
         switch self {
         case .inbox: "tray.full"
-        case .usage: "chart.bar"
         case .modelProviders: "cpu"
         case .serverSettings: "gearshape"
         case .view(let entry): entry.icon
@@ -66,7 +61,6 @@ enum HostSwitcherDestination: Hashable {
     var accessibilityIdentifier: String {
         switch self {
         case .inbox: "hostSwitcher.inbox"
-        case .usage: "hostSwitcher.usage"
         case .modelProviders: "workspace.modelProviders.open"
         case .serverSettings: "hostSwitcher.serverSettings"
         case .view(let entry): "hostSwitcher.view.\(entry.id)"

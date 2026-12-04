@@ -204,11 +204,7 @@
     "clients/apple/OppiDebugHarness/ScreenshotPreviews/SettingsSweepScreenshotPreview.swift": {
       "pushViewController( or setViewControllers(": 1
     },
-    "clients/apple/Shared/Theme/ModelColorHelpers.swift": {
-      "providerLogoAssetName(": 1,
-      "providerMonogram(": 1
-    },
-    "clients/apple/Shared/Theme/ModelStatsValues.swift": {
+    "clients/apple/Shared/Theme/ModelLabels.swift": {
       "providerLogoAssetName(": 1,
       "providerMonogram(": 1
     }

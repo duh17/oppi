@@ -1,22 +1,3 @@
-/// Usage tab range. The raw value is the `/server/stats?range=` wire value.
-enum UsageRange: String, CaseIterable, Sendable {
-    case week = "7"
-    case month = "30"
-    case quarter = "90"
-    case year = "365"
-    case all
-
-    var label: String {
-        switch self {
-        case .week: "7d"
-        case .month: "30d"
-        case .quarter: "90d"
-        case .year: "1y"
-        case .all: "All"
-        }
-    }
-}
-
 /// Pure logic for multi-server selection, extracted for testability.
 enum ServerSelection {
     static func resolve(selectedId: String?, from servers: [PairedServer]) -> PairedServer? {

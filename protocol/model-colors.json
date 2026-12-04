@@ -1,5 +1,5 @@
 {
-  "description": "Model colours as the app paints them (modelColor(_:) in clients/apple/Shared/Theme/ModelColorHelpers.swift, the dark theme's where it follows the theme), for real model ids and every branch of the algorithm. The colours are the app's own: Apple ModelColorParityTests writes them and checks them, and server/tests/usage-model-colors.test.ts requires the usage sources' port (server/plugins/usage-screen/model-colors.ts) to give the same. Add a model with no color and regenerate (protocol/README.md).",
+  "description": "Model colours as the usage sources give them (modelColor in server/plugins/usage-screen/model-colors.ts, the colours the app's former native Usage page painted; the dark theme's where it followed the theme), for real model ids and every branch of the algorithm. server/tests/usage-model-colors.test.ts requires the sources to give the same. Add a model with its colour by hand (protocol/README.md).",
   "models": [
     {"model": "", "color": "#ebebf599"},
     {"model": "Claude Opus 4.6/Claude Opus 4.6", "color": "#ad6a49"},

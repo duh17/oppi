@@ -2,81 +2,12 @@ import Testing
 import UIKit
 @testable import Oppi
 
-@Suite("ModelColorHelpers")
-struct ModelColorHelpersTests {
-    @Test func separatesProviderFromStableModelID() {
-        let identity = modelDisplayIdentity("anthropic/claude-sonnet-4-6-20250514")
-
-        #expect(identity.provider == "anthropic")
-        #expect(identity.providerDisplayName == "Anthropic")
-        #expect(identity.displayName == "sonnet-4-6")
-        #expect(identity.normalizedModelID == "sonnet-4-6")
-        #expect(identity.aggregationKey == "anthropic/sonnet-4-6")
-    }
-
-    @Test func modelColorIgnoresProviderAndTimestamp() {
-        let direct = modelColor("openai/gpt-5.5")
-        let aliasedProvider = modelColor("openai-codex/gpt-5.5")
-        let timestamped = modelColor("openrouter/gpt-5.5-20250514")
-
-        #expect(direct == aliasedProvider)
-        #expect(direct == timestamped)
-    }
-
-    @Test func newerStableVersionsGetBrighterWithinFamily() {
-        let newer = hsba(modelColor("openai/gpt-5.5"))
-        let older = hsba(modelColor("openai/gpt-5.4"))
-
-        #expect(newer.brightness > older.brightness)
-        #expect(newer.saturation >= older.saturation)
-    }
-
-    @Test func claudeModelsStayInAnthropicOrangeBand() {
-        let color = hsba(modelColor("anthropic/claude-sonnet-4-6"))
-
-        #expect(color.hue >= 0.03)
-        #expect(color.hue <= 0.09)
-    }
-
-    @Test func siblingVersionsGetNoticeablyDifferentHue() {
-        let a = hsba(modelColor("openai/gpt-5.5"))
-        let b = hsba(modelColor("openai/gpt-5.4"))
-        let c = hsba(modelColor("openai/gpt-5.3-codex"))
-
-        #expect(abs(a.hue - b.hue) >= 0.02)
-        #expect(abs(b.hue - c.hue) >= 0.02)
-    }
-
-    @Test func grokModelsUseThemeAdaptiveMonochrome() {
-        let dark = resolvedHSBA(modelColor("xai/grok-4.6"), style: .dark)
-        let light = resolvedHSBA(modelColor("xai/grok-4.6"), style: .light)
-
-        #expect(dark.saturation < 0.08)
-        #expect(light.saturation < 0.08)
-        #expect(dark.brightness >= 0.88)
-        #expect(light.brightness <= 0.22)
-        #expect(dark.brightness > light.brightness + 0.5)
-    }
-
-    @Test func grokModelColorIgnoresProviderAndTimestamp() {
-        let direct = resolvedUIColor(modelColor("xai/grok-4.6"), style: .dark)
-        let openRouter = resolvedUIColor(modelColor("openrouter/x-ai/grok-4.6"), style: .dark)
-        let timestamped = resolvedUIColor(modelColor("xai/grok-4.6-20260301"), style: .dark)
-
-        #expect(direct == openRouter)
-        #expect(direct == timestamped)
-    }
-
-    @Test func grokFamiliesAndVersionsUseDifferentGraySteps() {
-        let flagshipDark = resolvedHSBA(modelColor("xai/grok-4.6"), style: .dark)
-        let olderDark = resolvedHSBA(modelColor("xai/grok-4.5"), style: .dark)
-        let codeDark = resolvedHSBA(modelColor("xai/grok-code-fast-1"), style: .dark)
-        let flagshipLight = resolvedHSBA(modelColor("xai/grok-4.6"), style: .light)
-        let olderLight = resolvedHSBA(modelColor("xai/grok-4.5"), style: .light)
-
-        #expect(flagshipDark.brightness > olderDark.brightness)
-        #expect(abs(flagshipDark.brightness - codeDark.brightness) >= 0.06)
-        #expect(flagshipLight.brightness < olderLight.brightness)
+@Suite("ProviderIcons")
+struct ProviderIconTests {
+    @Test func separatesProviderFromModelName() {
+        #expect(modelProviderKey("anthropic/claude-sonnet-4-6-20250514") == "anthropic")
+        #expect(displayModelName("anthropic/claude-sonnet-4-6-20250514") == "sonnet-4-6")
+        #expect(modelProviderKey("gpt-5.5") == nil)
     }
 
     @Test func providerLogoAssetNamesIncludeOmlx() {
@@ -190,30 +121,5 @@ struct ModelColorHelpersTests {
 
         context.draw(cgImage, in: CGRect(x: 0, y: 0, width: width, height: height))
         return RasterAlpha(width: width, height: height, pixels: pixels)
-    }
-
-    private struct HSBA {
-        let hue: CGFloat
-        let saturation: CGFloat
-        let brightness: CGFloat
-        let alpha: CGFloat
-    }
-
-    private func hsba(_ color: UIColor) -> HSBA {
-        var hue: CGFloat = 0
-        var saturation: CGFloat = 0
-        var brightness: CGFloat = 0
-        var alpha: CGFloat = 0
-        let resolved = color.getHue(&hue, saturation: &saturation, brightness: &brightness, alpha: &alpha)
-        #expect(resolved)
-        return HSBA(hue: hue, saturation: saturation, brightness: brightness, alpha: alpha)
-    }
-
-    private func resolvedUIColor(_ color: ThemeColor, style: UIUserInterfaceStyle) -> UIColor {
-        color.resolvedColor(with: UITraitCollection(userInterfaceStyle: style))
-    }
-
-    private func resolvedHSBA(_ color: ThemeColor, style: UIUserInterfaceStyle) -> HSBA {
-        hsba(resolvedUIColor(color, style: style))
     }
 }

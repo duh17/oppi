@@ -262,10 +262,6 @@ extension APIClientEndpoint {
         APIClientEndpoint("serverInfo(bootstrapDeadline:)") {
             _ = try? await $0.serverInfo(bootstrapDeadline: .after(.seconds(5)))
         },
-        APIClientEndpoint("fetchStats") { _ = try? await $0.fetchStats(range: .week) },
-        APIClientEndpoint("fetchDailyDetail") {
-            _ = try? await $0.fetchDailyDetail(date: "2026-11-02")
-        },
         APIClientEndpoint("fetchProviderQuotas") { _ = try? await $0.fetchProviderQuotas() },
         APIClientEndpoint("requestChallenge") {
             _ = try? await $0.requestChallenge(deviceId: "d1")

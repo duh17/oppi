@@ -90,8 +90,6 @@ enum ShellRouteScreens {
             )
         case .extensions:
             return ServerExtensionsViewController(root: root)
-        case .manageServers:
-            return UsageRouteViewController(root: root)
         }
     }
 

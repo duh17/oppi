@@ -28,7 +28,6 @@ enum NavigationDestination: Equatable {
         case .serverJob(let job, let serverId):
             switch job {
             case .inbox: nil
-            case .usage: .utility(.manageServers)
             case .view(let entry): .utility(.serverMenuView(entry))
             case .serverSettings: .serverDetails(ServerDetailsNavTarget(serverId: serverId))
             case .modelProviders: .modelProviders(ModelProvidersNavTarget(serverId: serverId))

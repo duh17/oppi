@@ -13,7 +13,7 @@ import { modelColor } from "../plugins/usage-screen/model-colors.js";
 import { USAGE_SOURCES } from "../plugins/usage-screen/sources.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
-/** Each model's colour, as `usage-model-colors.test.ts` holds the app to it. */
+/** Each model's colour, as `usage-model-colors.test.ts` holds it to the fixture. */
 const OPUS = modelColor("anthropic/claude-opus-4-6");
 const GPT = modelColor("openai-codex/gpt-5.5");
 const QWEN = modelColor("omlx/qwen-3");

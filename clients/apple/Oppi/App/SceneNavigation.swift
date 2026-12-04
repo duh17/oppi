@@ -168,8 +168,7 @@ struct PaneStack: Equatable {
     /// switcher's destinations and an Extension's detail).
     var showsServerPage: Bool {
         switch top {
-        case .serverDetails?, .modelProviders?, .serverResourceDetail?,
-             .utility(.manageServers)?, .utility(.serverMenuView)?: true
+        case .serverDetails?, .modelProviders?, .serverResourceDetail?, .utility(.serverMenuView)?: true
         default: false
         }
     }
@@ -918,7 +917,6 @@ final class SceneNavigation {
         from element: WorkspaceStackRouteElement?
     ) -> HostSwitcherDestination? {
         switch element {
-        case .utility(.manageServers): .usage
         case .utility(.serverMenuView(let entry)): .view(entry)
         case .serverDetails: .serverSettings
         case .modelProviders: .modelProviders
@@ -1099,7 +1097,6 @@ final class SceneNavigation {
         case .pluginScreen: "plugin_screen"
         case .sshTerminal: "ssh_terminal"
         case .rex: "rex"
-        case .manageServers: "manage_servers"
         case .serverMenuView: "server_menu_view"
         case .appSettings: "app_settings"
         }

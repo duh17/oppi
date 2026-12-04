@@ -230,7 +230,6 @@ enum WorkspaceUtilityNavTarget: Hashable {
     case sshTerminal
     /// Every Rex this device reaches (`RexListViewController`).
     case rex
-    case manageServers
     /// A view the server lists in its server menu (`HostSwitcherDestination.view`), with the menu's
     /// pill in its bar.
     case serverMenuView(PluginScreenSidebarEntry)
@@ -241,7 +240,7 @@ enum WorkspaceUtilityNavTarget: Hashable {
     var serverFeature: ServerFeature? {
         switch self {
         case .schedules: .schedules
-        case .agents, .extensions, .sshTerminal, .rex, .pinned, .pluginScreen, .manageServers, .serverMenuView, .appSettings: nil
+        case .agents, .extensions, .sshTerminal, .rex, .pinned, .pluginScreen, .serverMenuView, .appSettings: nil
         }
     }
 }

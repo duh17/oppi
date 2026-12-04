@@ -71,10 +71,10 @@ struct PluginScreenProtocolTests {
         let newer = try Self.info(.object(fields))
         #expect(newer.sidebar?.isEmpty == false)
         #expect(newer.appCapabilities?.pluginSidebar == nil)
-        // ...and the server menu's, whose menu falls back to the app's own items.
+        // ...and the server menu's, whose menu keeps the app's own items alone.
         #expect(newer.appCapabilities?.pluginServerMenu == nil)
         #expect(HostSwitcherDestination.menuItems(serverMenu: newer.appCapabilities?.pluginServerMenu) == [
-            .modelProviders, .usage, .serverSettings,
+            .modelProviders, .serverSettings,
         ])
     }
 
@@ -95,7 +95,7 @@ struct PluginScreenProtocolTests {
         #expect(entries.map(\.placement) == entries.map { $0.settings == nil ? "sidebar" : "settings" })
         #expect(older.appCapabilities?.pluginServerMenu == nil)
         #expect(HostSwitcherDestination.menuItems(serverMenu: older.appCapabilities?.pluginServerMenu) == [
-            .modelProviders, .usage, .serverSettings,
+            .modelProviders, .serverSettings,
         ])
     }
 

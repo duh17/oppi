@@ -66,6 +66,10 @@ struct PanePlacementTests {
     static let reader = ChatReaderNavTarget(id: UUID())
     static let entry = PaneStackEntry(serverId: "server-unpaired", route: .session("linked"))
     static let serverDetails = ServerDetailsNavTarget(serverId: server)
+    /// The Usage view a server lists in its server menu.
+    static let usage = PluginScreenSidebarEntry(
+        id: "oppi.usage", title: "Usage", icon: "chart.bar", order: 80, scopes: ["server"], at: "serverMenu"
+    )
     static let inWorkspace = NavigationPlace.sessions(workspace)
     static let terminal = TerminalNavTarget { UIViewController() }
     static let rex = NavigationPlace.utility(.rex)
@@ -233,17 +237,17 @@ struct PanePlacementTests {
             split: outcome(.onPlace(Self.main, .allSessions), shows: .serverDetails(serverDetails), back: .allSessions)),
         Row(journey: "a chat's Server Settings → Usage in the host switcher",
             start: [(.chat(chat), nil), (.serverJob(.serverSettings, serverId: server), nil)],
-            open: .serverJob(.usage, serverId: server),
-            stack: outcome(.replacingServerPages(Self.main), shows: .utility(.manageServers), back: .session(chat)),
-            split: outcome(.root(Self.main, .utility(.manageServers)), shows: .utility(.manageServers), back: nil, place: .utility(.manageServers))),
-        Row(journey: "Usage → All Sessions in the host switcher", start: [(.serverJob(.usage, serverId: server), nil)],
+            open: .serverJob(.view(usage), serverId: server),
+            stack: outcome(.replacingServerPages(Self.main), shows: .utility(.serverMenuView(usage)), back: .session(chat)),
+            split: outcome(.root(Self.main, .utility(.serverMenuView(usage))), shows: .utility(.serverMenuView(usage)), back: nil, place: .utility(.serverMenuView(usage)))),
+        Row(journey: "Usage → All Sessions in the host switcher", start: [(.serverJob(.view(usage), serverId: server), nil)],
             open: .serverJob(.inbox, serverId: server),
             stack: outcome(.replacingServerPages(Self.main), shows: .allSessions, back: nil),
             split: outcome(.root(Self.main, .allSessions), shows: .allSessions, back: nil)),
-        Row(journey: "Usage → Usage in the host switcher", start: [(.serverJob(.usage, serverId: server), nil)],
-            open: .serverJob(.usage, serverId: server),
-            stack: outcome(.stay, shows: .utility(.manageServers), back: .allSessions),
-            split: outcome(.stay, shows: .utility(.manageServers), back: nil, place: .utility(.manageServers))),
+        Row(journey: "Usage → Usage in the host switcher", start: [(.serverJob(.view(usage), serverId: server), nil)],
+            open: .serverJob(.view(usage), serverId: server),
+            stack: outcome(.stay, shows: .utility(.serverMenuView(usage)), back: .allSessions),
+            split: outcome(.stay, shows: .utility(.serverMenuView(usage)), back: nil, place: .utility(.serverMenuView(usage)))),
     ]
 
     @Test func everyOpenLandsWhereTheRuleSaysInTheStackShellTheSplitShellAndBesideASidePane() {

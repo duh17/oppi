@@ -246,7 +246,7 @@ struct DeviceAuthAPIClientTests {
         #expect(seenTokens == ["Bearer at_replacement"])
     }
 
-    @Test func postMigrateServerInfoAndStatsUseReplacementAccessToken() async throws {
+    @Test func postMigrateServerInfoUsesReplacementAccessToken() async throws {
         let client = makeClient(token: "")
         defer { MockURLProtocol.handler = nil }
         let session = DeviceAuthSession(
@@ -264,25 +264,16 @@ struct DeviceAuthAPIClientTests {
                 path: request.url?.path ?? "",
                 auth: request.value(forHTTPHeaderField: "Authorization") ?? ""
             ))
-            let path = request.url?.path ?? ""
-            if path == "/server/info" {
-                return (
-                    Data(#"{"name":"Test","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"test","nodeVersion":"22","piVersion":"1","configVersion":1,"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":0,"modelCount":0}}"#.utf8),
-                    (try #require(HTTPURLResponse(url: (testUnwrap(request.url)), statusCode: 200, httpVersion: nil, headerFields: nil)))
-                )
-            }
             return (
-                Data(#"{"memory":{"heapUsed":1,"heapTotal":2,"rss":3,"external":0},"activeSessions":[],"daily":[],"modelBreakdown":[],"workspaceBreakdown":[],"totals":{"sessions":0,"cost":0,"tokens":0}}"#.utf8),
+                Data(#"{"name":"Test","version":"1.0","uptime":1,"os":"darwin","arch":"arm64","hostname":"test","nodeVersion":"22","piVersion":"1","configVersion":1,"stats":{"workspaceCount":0,"activeSessionCount":0,"totalSessionCount":0,"skillCount":0,"modelCount":0}}"#.utf8),
                 (try #require(HTTPURLResponse(url: (testUnwrap(request.url)), statusCode: 200, httpVersion: nil, headerFields: nil)))
             )
         }
 
         let info = try await client.serverInfo()
-        let stats = try await client.fetchStats(range: .week)
 
         #expect(info.name == "Test")
-        #expect(stats.totals.sessions == 0)
-        #expect(seen.map(\.path) == ["/server/info", "/server/stats"])
+        #expect(seen.map(\.path) == ["/server/info"])
         #expect(seen.allSatisfy { $0.auth == "Bearer at_replacement" })
     }
 }

@@ -1,14 +1,12 @@
-// A model's colour as the app paints it, so a chart coloured by the usage sources' `color`
-// column matches the native Usage screen. A port of `modelColor(_:)` and the id parsing it
-// reads (`clients/apple/Shared/Theme/ModelColorHelpers.swift`, `ModelStatsValues.swift`): the
+// A model's colour for the usage sources' `color` column, as the app's former native Usage page
+// painted it (a port of its Swift `modelColor(_:)`, kept so Usage charts keep their colours): the
 // hue comes from the model's family, its version numbers make a newer version louder, variant
 // words (mini, codex, pro, preview) shift it, and Grok stays gray. Provider and date stamps never
-// change a colour. Every step keeps Swift's order of operations, so both sides round alike.
+// change a colour.
 //
-// The app's Grok gray and its colour for an unknown model follow the theme; a row holds one
-// colour, so these are the dark theme's. `protocol/model-colors.json` holds the app's own
-// answers for real model ids, and both sides' tests read it (`usage-model-colors.test.ts`,
-// Apple `ModelColorParityTests`): change the two together.
+// The native page's Grok gray and its colour for an unknown model followed the theme; a row holds
+// one colour, so these are the dark theme's. `protocol/model-colors.json` holds the answers for
+// real model ids, and `usage-model-colors.test.ts` holds this file to them.
 
 /** `.secondaryLabel` in the dark theme: the app's colour for a model it cannot name. */
 const UNKNOWN_COLOR = "#ebebf599";

@@ -74,7 +74,7 @@ UIKit owns every iOS view and all app structure; `scripts/uikit-structure-guard.
 
 ### The SwiftUI allow-list
 
-- `swiftUIImporters` in `scripts/uikit-structure-guard.ts` pins the five app-target files allowed to import SwiftUI (`UsageCharts.swift`, `USDZRealityCanvas.swift`, `FeatureEducationTips.swift`, `Shared/Theme/ModelColorHelpers.swift`, `Shared/Activity/LiveActivityPresentation.swift`). `UsageChartLeafHost` and `USDZRealityCanvasHost` are the only `UIHostingController`s in the app; framework leaves take plain values (no `@Environment` or app services). `Shared/Theme/ModelStatsValues.swift` imports neither SwiftUI nor Charts.
+- `swiftUIImporters` in `scripts/uikit-structure-guard.ts` pins the three app-target files allowed to import SwiftUI (`USDZRealityCanvas.swift`, `FeatureEducationTips.swift`, `Shared/Activity/LiveActivityPresentation.swift`). `USDZRealityCanvasHost` is the only `UIHostingController` in the app; a framework leaf takes plain values (no `@Environment` or app services).
 
 ### App services
 

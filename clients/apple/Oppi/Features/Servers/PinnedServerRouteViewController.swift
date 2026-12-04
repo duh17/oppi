@@ -1,7 +1,7 @@
 import Observation
 import UIKit
 
-/// A shell route whose page is pinned to one server: Server Settings and Usage.
+/// A shell route whose page is pinned to one server: Server Settings.
 ///
 /// A page never swaps servers itself. Each page is made for one server and holds its
 /// store, model, and every action for that server only. This route resolves the visible
