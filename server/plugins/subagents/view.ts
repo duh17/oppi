@@ -30,7 +30,7 @@ import {
 
 // The subagents view of a durable chat: a pill by the composer while a child needs you or works,
 // and a page of the children in three sections. Needs You (a question, or a failure with Dismiss,
-// and Clear Failed once two fail), Working (what each does now, how long, and Stop), and Recent,
+// and Clear Failed once two fail), Working (what each does now, and how long), and Recent,
 // folded. A row opens the child's Session; its detail holds the child's newest answer and its
 // session id and branch, selectable to copy.
 //
@@ -232,9 +232,8 @@ function detailRows(item: Subagent, answers: Answers): ViewRow[] {
 }
 
 /**
- * One child's row: it opens the child's Session, and its button is Stop or Dismiss, which its
- * swipe offers too. A finished child has neither: it has nothing to stop, and only a failure
- * waits to be dismissed.
+ * One child's row: it opens the child's Session, and its swipe offers Stop or Dismiss. A finished
+ * child has neither: it has nothing to stop, and only a failure waits to be dismissed.
  */
 function childRow(item: Subagent, answers: Answers): ViewItemRow {
   const note = rowNote(item);
@@ -262,7 +261,7 @@ function childRow(item: Subagent, answers: Answers): ViewItemRow {
       ? { since: item.since }
       : {}),
     link: item.link,
-    ...(action ? { action, actions: [action] } : {}),
+    ...(action ? { actions: [action] } : {}),
     detail: detailRows(item, answers),
   };
 }

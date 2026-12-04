@@ -1305,8 +1305,9 @@ describe("durable-native threads", () => {
     expect(drawnHeadings(again)).toContain("Needs You");
     expect(drawnPage(again).sections[0]?.rows[0]).toMatchObject({
       id: child.id,
-      action: { id: DISMISS },
+      actions: [{ id: DISMISS }],
     });
+    expect(drawnPage(again).sections[0]?.rows[0]?.action).toBeUndefined();
     busyGate.open();
   }, 30_000);
 

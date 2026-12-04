@@ -137,22 +137,22 @@ describe("the subagents page", () => {
     ]);
     const [needsYou, working, recent] = page.sections;
     // A failure is dismissed on its row, at its run's own end; a question is stopped.
-    // The row's swipe offers its button's action, with its values.
-    expect(needsYou!.rows.map((r) => [r.id, r.action?.id, r.actions])).toEqual([
-      ["ask", STOP, [{ id: STOP, values: { child: "ask" } }]],
-      ["fail", "dismiss", [{ id: "dismiss", values: { child: "fail", ended: "4000" } }]],
+    // The row's swipe offers that action, with its values; there is no inline button.
+    expect(needsYou!.rows.map((r) => [r.id, r.actions])).toEqual([
+      ["ask", [{ id: STOP, values: { child: "ask" } }]],
+      ["fail", [{ id: "dismiss", values: { child: "fail", ended: "4000" } }]],
     ]);
+    expect(needsYou!.rows.map((r) => r.action)).toEqual([undefined, undefined]);
     expect(needsYou!.rows[1]).toMatchObject({
       subtitle: "Quota exceeded",
       status: { text: "Failed \u00b7 took 3s", tone: "danger" },
-      action: { values: { child: "fail", ended: "4000" } },
     });
     // A failed run ended: it says how long it took, and nothing counts up. A question waits on.
     expect(needsYou!.rows[1]!.since).toBeUndefined();
     expect(needsYou!.rows[0]!.since).toBe(1_000);
     // One failure: no Clear Failed.
     expect(needsYou!.rows.some((r) => r.kind === "button")).toBe(false);
-    // What the child is doing, how long, its state and model, Stop, and its link.
+    // What the child is doing, how long, its state and model, its Stop swipe, and its link.
     expect(working!.rows[0]).toMatchObject({
       id: "work",
       title: "work",
@@ -160,11 +160,12 @@ describe("the subagents page", () => {
       status: { text: "Working \u00b7 faux-1", tone: "accent" },
       since: 1_000,
       link: "oppi://session/work",
-      action: { id: STOP, values: { child: "work" } },
+      actions: [{ id: STOP, values: { child: "work" } }],
       // Its Agent's icon leads it; an app without icons draws the symbol.
       symbol: "person",
       icon: { kind: "emoji", value: "\u{1F98A}" },
     });
+    expect(working!.rows[0]!.action).toBeUndefined();
     // A child spawned without a saved Agent's icon keeps the person.
     expect(needsYou!.rows[0]).toMatchObject({ symbol: "person" });
     expect(needsYou!.rows[0]!.icon).toBeUndefined();
@@ -193,9 +194,7 @@ describe("the subagents page", () => {
       },
     ]);
     // Finished: newest first, no button and no count.
-    expect(
-      recent!.rows.map((r) => [r.id, r.status?.text, r.action, r.actions, r.since]),
-    ).toEqual([
+    expect(recent!.rows.map((r) => [r.id, r.status?.text, r.action, r.actions, r.since])).toEqual([
       ["done", "Done", undefined, undefined, undefined],
       ["halted", "Stopped", undefined, undefined, undefined],
     ]);
@@ -451,18 +450,20 @@ describe("the subagents view of a chat", () => {
     await vi.waitFor(() => expect(row(app.replica("w1"), work!.sessionId)).toBeDefined());
     const page = app.replica("w1") as Page;
     expect(page.sections.map((s) => s.header)).toEqual(["Needs You", "Working"]);
-    // The working child: its Stop, on the row and in its swipe, asks first, and its row opens it.
+    // The working child: its Stop, in its swipe only, asks first, and its row opens it.
     const stop = { id: STOP, title: "Stop", confirm: { title: "Stop this subagent?" } };
     expect(row(page, work!.sessionId)).toMatchObject({
       title: "work",
       link: `oppi://session/${work!.sessionId}`,
       since: expect.any(Number),
-      action: stop,
       actions: [{ ...stop, symbol: "stop", values: { child: work!.sessionId } }],
     });
-    // Both failures, each with Dismiss, and Clear Failed for both.
-    expect(row(page, fail1!.sessionId)?.action?.id).toBe("dismiss");
-    expect(row(page, fail2!.sessionId)?.action?.id).toBe("dismiss");
+    expect(row(page, work!.sessionId)?.action).toBeUndefined();
+    // Both failures, each with Dismiss in its swipe only, and Clear Failed for both.
+    expect(row(page, fail1!.sessionId)?.actions?.[0]?.id).toBe("dismiss");
+    expect(row(page, fail2!.sessionId)?.actions?.[0]?.id).toBe("dismiss");
+    expect(row(page, fail1!.sessionId)?.action).toBeUndefined();
+    expect(row(page, fail2!.sessionId)?.action).toBeUndefined();
     expect(row(page, "clear-failed")).toMatchObject({ kind: "button", title: "Clear Failed" });
 
     expect(await act(app, "w1", "c1", "clear-failed")).toEqual({

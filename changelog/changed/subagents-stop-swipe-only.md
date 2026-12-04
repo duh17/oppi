@@ -1,0 +1,1 @@
+- **Server:** A working subagent's row in the Subagents drawer no longer shows a Stop button; swipe the row or open its menu to stop it. A failed child's Dismiss is offered the same way, not as a button.
