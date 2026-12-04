@@ -698,11 +698,11 @@ final class PaneSplitUITests: XCTestCase, PreviewUITestCase {
     }
 
     /// H1: the pane chords from a hardware keyboard. ⌥⌘ arrows and ⌃⌘
-    /// digits move focus, ⌃⌘ arrows move the divider on the focused pane's
-    /// edge, and ⌥⇧⌘ arrows move the pane. ⇧⌘↩ (Zoom Pane) is left out: a
-    /// typed ⇧⌘↩ does not reach the app's menu command in the simulator, with
-    /// or without priority over system behaviour; the grip zooms meanwhile.
-    func testThePaneChordsFocusMoveResizeAndZoom() throws {
+    /// digits move focus, and ⌃⌘ arrows move the divider on the focused
+    /// pane's edge. ⇧⌘↩ (Zoom Pane) is left out: a typed ⇧⌘↩ does not reach
+    /// the app's menu command in the simulator, with or without priority over
+    /// system behaviour; the grip zooms meanwhile.
+    func testThePaneChordsFocusAndResize() throws {
         try openChatInLandscape()
         app.typeKey("d", modifierFlags: .command)
         let launcher = app.descendants(matching: .any)["pane.launcher"]
@@ -721,13 +721,7 @@ final class PaneSplitUITests: XCTestCase, PreviewUITestCase {
         app.typeKey(XCUIKeyboardKey.rightArrow.rawValue, modifierFlags: [.control, .command])
         XCTAssertTrue(waitFor(abs(launcher.frame.minX - (before + 32)) < 2),
                       "⌃⌘→ moved the chat's divider 32 pt: \(before) → \(launcher.frame.minX)")
-
-        app.typeKey("2", modifierFlags: [.control, .command])
-        XCTAssertTrue(waitFor(focused(launcherGrip)))
-        app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: [.option, .shift, .command])
-        let composer = app.descendants(matching: .any)["chat.input"]
-        XCTAssertTrue(waitFor(composer.frame.minX > launcher.frame.maxX - 1), "⌥⇧⌘← moved the pane to the chat's left")
-        attachScreenCapture("chords-moved")
+        attachScreenCapture("chords-resized")
     }
 
     /// §1.6 rule 5: on a wide window the chat bar's Terminal opens the folder
@@ -792,32 +786,6 @@ final class PaneSplitUITests: XCTestCase, PreviewUITestCase {
         XCTAssertEqual(terminalGrip.value as? String, "Focused", "The new terminal pane has focus")
         hold()
         return (setup, composer)
-    }
-
-    /// §1.7: a closed pane comes back with Undo, from the toast that offers
-    /// it, where it was and showing what it showed.
-    func testUndoBringsAClosedPaneBack() throws {
-        try openChatInLandscape()
-        app.typeKey("d", modifierFlags: .command)
-        let files = app.buttons["pane.launcher.files"]
-        XCTAssertTrue(files.waitUntilExists(timeout: 5), "⌘D opened the launcher")
-        files.tap()
-        let row = app.descendants(matching: .any)["fileBrowser.row.Route.md"]
-        XCTAssertTrue(row.waitUntilExists(timeout: 10), "Files fills the pane")
-        let frame = row.frame
-        let grips = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane.grip.'"))
-        grips.matching(NSPredicate(format: "label ENDSWITH '2 of 2'")).firstMatch.tap()
-        app.buttons["Close Pane"].tap()
-        XCTAssertTrue(row.waitUntilGone(timeout: 5), "Close Pane closed Files")
-        let undo = app.buttons["pane.undo"]
-        XCTAssertTrue(undo.waitUntilExists(timeout: 5), "The toast offers Undo")
-        XCTAssertEqual(undo.label, "Undo Close Pane")
-        attachScreenCapture("undo-toast")
-        undo.tap()
-        XCTAssertTrue(row.waitUntilExists(timeout: 10), "Undo brought Files back")
-        XCTAssertEqual(row.frame.minX, frame.minX, accuracy: 2, "where it was")
-        XCTAssertTrue(undo.waitUntilGone(timeout: 5), "The toast goes with the undo")
-        attachScreenCapture("undo-restored")
     }
 
     /// Opens Settings → Panes from the sidebar.

@@ -1,7 +1,7 @@
 import UIKit
 
 /// How a window's panes move, in one place: every change of the tree (split,
-/// close, zoom, restore, collapse, expand, move, Undo, the launcher's pane)
+/// close, zoom, restore, collapse, expand, move, the launcher's pane)
 /// and every settle of the chat's panel width (open, close, snap, the
 /// swipe-to-close's release) goes through here. Panes are furniture: they
 /// arrive briefly and never overshoot. With Reduce Motion a width lands at

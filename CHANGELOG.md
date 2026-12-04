@@ -85,6 +85,7 @@ Pinned becomes a server page: pins sort into groups and segments, Markdown and O
 ### Removed
 
 - **Client:** The app's own Usage screen, kept for servers that do not serve Usage. Usage in the server menu comes from the server from `oppi-server@0.57.0` on; an older server's menu has no Usage.
+- **Client:** The pane menu no longer has **Move** or **Reset Panes**, and Undo for panes is gone: the toast after closing or opening a pane, Undo in the Mac menu bar, and the ⌥⇧⌘ arrow shortcuts. Drag a pane's **…** button to move it.
 - **Server:** The session stream no longer accepts `client_capabilities`, which no app sent. Layout cards (`layout_proposal`) now go to every session stream; a client that does not draw them ignores them.
 
 ### Migration notes

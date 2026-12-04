@@ -454,7 +454,7 @@ extension PaneHostController {
 
     /// Places `content` from cell `source` where `placement` says, if the
     /// window still offers it there. A new pane takes focus and, when it
-    /// cannot sit beside its pane, fills the window; both opens offer Undo.
+    /// cannot sit beside its pane, fills the window.
     /// A chat first follows the window's chat rules: the leaf that already
     /// shows its session takes the open (D7), and a chat of a server that
     /// already shows one takes that leaf, in place of the chat there (Stage
@@ -495,7 +495,6 @@ extension PaneHostController {
         }
         relayoutCells()
         updateVisibility()
-        offerUndo()
         announceLayoutChange()
     }
 }

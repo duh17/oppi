@@ -37,21 +37,15 @@ enum KeyboardCommand: Hashable, Sendable {
     case focusPane(PaneDirection)
     /// The pane at this place in tree order, 1 to 8 (the leaf cap).
     case focusPaneNumber(Int)
-    case movePane(PaneDirection)
     /// The divider on the focused pane's edge, 32 pt a press; held, it repeats.
     case moveDivider(PaneDirection)
-    /// Undo the newest Close Pane, Move Pane or Reset Panes. No key: ⌘Z and
-    /// the three-finger swipe stay with text undo (build plan §1.7).
-    case undoPanes
 
     /// View ▸ Panes, in menu order and sections: split and size, focus by
-    /// direction, focus by number, move, and the divider.
+    /// direction, focus by number, and the divider.
     static let paneSections: [[Self]] = [
-        [.undoPanes],
         [.splitRight, .splitDown, .zoomPane, .restorePanes, .equaliseSizes],
         PaneDirection.allCases.map(Self.focusPane),
         (1...PaneLayout.maximumLeaves).map(Self.focusPaneNumber),
-        PaneDirection.allCases.map(Self.movePane),
         PaneDirection.allCases.map(Self.moveDivider),
     ]
 
@@ -86,9 +80,7 @@ enum KeyboardCommand: Hashable, Sendable {
         case .equaliseSizes: "equaliseSizes"
         case .focusPane(let direction): "focusPane.\(direction)"
         case .focusPaneNumber(let number): "focusPane.\(number)"
-        case .movePane(let direction): "movePane.\(direction)"
         case .moveDivider(let direction): "moveDivider.\(direction)"
-        case .undoPanes: "undoPanes"
         }
     }
 
@@ -119,9 +111,7 @@ enum KeyboardCommand: Hashable, Sendable {
         case .equaliseSizes: String(localized: "Equalise Sizes")
         case .focusPane(let direction): String(localized: "Focus Pane \(direction.title)")
         case .focusPaneNumber(let number): String(localized: "Focus Pane \(number)")
-        case .movePane(let direction): String(localized: "Move Pane \(direction.title)")
         case .moveDivider(let direction): String(localized: "Move Divider \(direction.title)")
-        case .undoPanes: String(localized: "Undo")
         }
     }
 
@@ -148,9 +138,7 @@ enum KeyboardCommand: Hashable, Sendable {
         case .equaliseSizes: ("=", [.control, .command])
         case .focusPane(let direction): (direction.arrowInput, [.alternate, .command])
         case .focusPaneNumber(let number): ("\(number)", [.control, .command])
-        case .movePane(let direction): (direction.arrowInput, [.alternate, .shift, .command])
         case .moveDivider(let direction): (direction.arrowInput, [.control, .command])
-        case .undoPanes: nil
         }
     }
 

@@ -449,12 +449,12 @@ final class ScenePanes {
 
     /// Open in New Pane: `route` in a new leaf at `edge` of `id` (`.right` or
     /// `.bottom`), focused, filling the window when `full` (the fit rule: it
-    /// cannot sit beside it). Undo takes it back. Returns the new leaf's id.
+    /// cannot sit beside it). Returns the new leaf's id.
     @discardableResult
     func newPane(_ route: WorkspaceStackRouteElement, at edge: PaneEdge = .right, ofCell id: PaneID, full: Bool) -> PaneID? {
         guard edge.isTrailing, tree.leaves.count < PaneLayout.maximumLeaves else { return nil }
         let leaf = makeLeaf()
-        undoable(Self.openAction) { cells in
+        changeCells { cells in
             let opened = try cells.split(id, axis: edge.axis, inserting: leaf).focusing(leaf.id)
             return full ? try opened.zoom(leaf.id) : opened
         }
@@ -464,17 +464,11 @@ final class ScenePanes {
     }
 
     /// Open in Pane: a split leaf shows `route` in place of what it showed,
-    /// focused. Undo brings back what it showed.
+    /// focused.
     func replace(_ route: WorkspaceStackRouteElement, inCell id: PaneID) {
         guard id != mainLeafID, tree.leaf(id)?.attachedTo == nil else { return }
-        let before = cellLayout
-        let previous = stacks[id]
-        let next = PaneStack(stack: [route])
         guard changeCells({ try $0.focusing(id) }) else { return }
-        stacks[id] = next
-        if cellLayout != before || previous != next {
-            recordUndo(Self.openInPaneAction, cells: before, routes: previous.map { [id: $0] } ?? [:])
-        }
+        stacks[id] = PaneStack(stack: [route])
     }
 
     /// What a split of `id` shows: its Files, Git or file, the workspace's own
@@ -605,7 +599,7 @@ final class ScenePanes {
             while end < stack.stack.count, stack.stack[end].chatSession == nil { end += 1 }
             stack.stack.removeSubrange(index..<end)
             guard !stack.stack.isEmpty || id == mainLeafID else {
-                close(id, undoable: false)
+                close(id)
                 return
             }
             setStack(stack, for: id)
@@ -635,79 +629,10 @@ final class ScenePanes {
     }
 
     /// Closes a split leaf. The main leaf holds the window's route and does
-    /// not close. Pass `undoable: false` for invariant repairs (such as
-    /// dropping a duplicate same-server chat) that Undo must not resurrect.
-    func close(_ id: PaneID, undoable isUndoable: Bool = true) {
+    /// not close.
+    func close(_ id: PaneID) {
         guard id != mainLeafID, tree.leaf(id)?.attachedTo == nil else { return }
-        if isUndoable {
-            undoable(Self.closeAction, restoring: stacks[id].map { [id: $0] } ?? [:]) { try $0.close(id) }
-        } else {
-            changeCells { try $0.close(id) }
-        }
-    }
-
-    /// Every split leaf closes; the main leaf and its companion stay.
-    func resetPanes() {
-        let closing = cellLayout.leaves.map(\.id).filter { $0 != mainLeafID }
-        undoable(Self.resetAction, restoring: closing.reduce(into: [:]) { routes, id in routes[id] = stacks[id] }) { cells in
-            try closing.reduce(cells) { try $0.close($1) }
-        }
-    }
-
-    // MARK: Undo
-
-    /// A change Undo can take back: its name ("Close Pane") and the cells and
-    /// every leaf's route before it. The chat's panel is not part of it: Undo
-    /// leaves the panel as it is now (build plan §1.7).
-    struct UndoStep: Equatable {
-        let action: String
-        let cells: PaneLayout
-        /// The routes of the leaves the step closed or replaced. A leaf it left
-        /// alone keeps whatever the person navigated to meanwhile, the main
-        /// leaf's included.
-        let routes: [PaneID: PaneStack]
-    }
-
-    static let undoDepth = 5
-    static let closeAction = String(localized: "Close Pane")
-    static let moveAction = String(localized: "Move Pane")
-    static let resetAction = String(localized: "Reset Panes")
-    static let openAction = String(localized: "Open in New Pane")
-    static let openInPaneAction = String(localized: "Open in Pane")
-
-    /// Newest last, at most `undoDepth`. Not saved: a relaunch starts empty.
-    private(set) var undoSteps: [UndoStep] = []
-
-    /// What Undo would take back now ("Close Pane"), nil with nothing to undo.
-    var undoAction: String? { undoSteps.last?.action }
-
-    private func recordUndo(_ action: String, cells: PaneLayout, routes: [PaneID: PaneStack] = [:]) {
-        undoSteps.append(UndoStep(action: action, cells: cells, routes: routes))
-        if undoSteps.count > Self.undoDepth { undoSteps.removeFirst() }
-    }
-
-    /// Runs `change` on the cells and keeps the cells and routes before it
-    /// for Undo, when it changed anything.
-    private func undoable(
-        _ action: String,
-        restoring routes: [PaneID: PaneStack] = [:],
-        _ change: (PaneLayout) throws -> PaneLayout
-    ) {
-        let before = cellLayout
-        guard changeCells(change), cellLayout != before else { return }
-        recordUndo(action, cells: before, routes: routes)
-    }
-
-    /// Puts the cells back as they were before the newest step, and the routes
-    /// of the leaves it closed or replaced. A pane it brings back shows what it
-    /// showed, from its route, not its scroll position. False with nothing to
-    /// undo.
-    @discardableResult
-    func undo() -> Bool {
-        guard let step = undoSteps.popLast() else { return false }
-        guard changeCells({ _ in step.cells }) else { return false }
-        for (id, route) in step.routes where id != mainLeafID { stacks[id] = route }
-        return true
+        changeCells { try $0.close(id) }
     }
 
     /// Zooms a cell to the whole window; nil restores. A zoom of the main
@@ -783,12 +708,12 @@ final class ScenePanes {
 
     /// Moves `id` to `edge` of `target`.
     func move(_ id: PaneID, to target: PaneID, edge: PaneEdge) {
-        undoable(Self.moveAction) { try $0.move(id, to: target, edge: edge) }
+        changeCells { try $0.move(id, to: target, edge: edge) }
     }
 
     /// Trades the places of two cells; sizes stay with the places.
     func swap(_ first: PaneID, _ second: PaneID) {
-        undoable(Self.moveAction) { try $0.swap(first, second) }
+        changeCells { try $0.swap(first, second) }
     }
 
     /// Focuses a cell: the main leaf, or a split leaf.

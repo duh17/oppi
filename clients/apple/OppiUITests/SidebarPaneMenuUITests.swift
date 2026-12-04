@@ -2,7 +2,7 @@ import XCTest
 
 /// N7c on the production shell over the chat-routes fixtures
 /// (`SCREENSHOT_SCREEN=pane-restore`): a sidebar row's long press offers Open
-/// in New Pane, which opens that place beside the main pane with Undo, and a
+/// in New Pane, which opens that place beside the main pane, and a
 /// sidebar row tapped while a side pane has focus changes the main pane and
 /// leaves the side pane alone (the owner's answer for N7c: the sidebar always
 /// targets the main pane). The iPad mini is the window: landscape shows the
@@ -27,8 +27,7 @@ final class SidebarPaneMenuUITests: XCTestCase, PreviewUITestCase {
     /// A sidebar row's menu is the new panes: its tap is Open Here, and a place
     /// is no file another pane takes in place of what it shows. Choosing Right
     /// opens Terminal beside the main pane with focus, the sidebar row tapped
-    /// next changes the main pane and leaves it as it was, and Undo takes the
-    /// new pane back.
+    /// next changes the main pane and leaves it as it was.
     func testASidebarRowsMenuOpensItsPlaceBesideAndATapChangesTheMainPane() throws {
         guard UIDevice.current.userInterfaceIdiom == .pad else {
             throw XCTSkip("Panes need a wide window; the iPad mini is the wide simulator")
@@ -76,13 +75,6 @@ final class SidebarPaneMenuUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(app.buttons["sshTerminal.host.add"].exists, "and its screen")
         hold()
         attachScreenCapture("sidebar-main-pane-changed")
-
-        let undo = app.buttons["pane.undo"]
-        XCTAssertTrue(undo.waitUntilExists(timeout: 5), "The toast offers Undo")
-        XCTAssertEqual(undo.label, "Undo Open in New Pane")
-        undo.tap()
-        XCTAssertTrue(waitFor(grips.count == 0), "Undo closed the new pane")
-        XCTAssertTrue(app.descendants(matching: .any)[sessionRow].exists, "and left the main pane as the tap left it")
     }
 
     /// Portrait on the iPad mini: the drawer opens over two panes (its button

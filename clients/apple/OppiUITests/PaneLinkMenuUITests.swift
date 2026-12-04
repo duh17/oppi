@@ -2,8 +2,8 @@ import XCTest
 
 /// Build plan §1.6 rule 4 in the production shell over the chat-routes
 /// fixtures (`SCREENSHOT_SCREEN=pane-restore`): a file link's and a file
-/// row's long-press menu opens the file in a new pane or in another pane,
-/// and Undo takes either back. The iPad mini is the wide window; on the
+/// row's long-press menu opens the file in a new pane or in another pane.
+/// The iPad mini is the wide window; on the
 /// phone the same menu has no pane items, and Pin, which no pane needs, is
 /// on both (`testOnAPhoneAWebLinkAndAFileLinkPinFromTheirMenus`, and a file
 /// link's Pin on the iPad mini in
@@ -27,8 +27,7 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
 
 
     /// The owner's ask: a file link in the chat opens in a pane of its own
-    /// beside the chat, a second link replaces what that pane shows, and
-    /// Undo brings the first file back.
+    /// beside the chat, and a second link replaces what that pane shows.
     func testAChatFileLinkOpensInANewPaneAndAnotherLinkReplacesIt() throws {
         try openChat()
         let route = link("Route.md")
@@ -61,12 +60,6 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(waitFor(filePane.label.contains("Alpha.txt")), "The pane now shows Alpha.txt: \(filePane.label)")
         XCTAssertEqual(grips.count, 2, "in place of Route.md, with no new pane")
         attachScreenCapture("link-in-pane")
-
-        let undo = app.buttons["pane.undo"]
-        XCTAssertTrue(undo.waitUntilExists(timeout: 5), "The toast offers Undo")
-        XCTAssertEqual(undo.label, "Undo Open in Pane")
-        undo.tap()
-        XCTAssertTrue(waitFor(filePane.label.contains("Route.md")), "Undo brought Route.md back: \(filePane.label)")
     }
 
     /// The owner's ask: a tapped file, folder and web link each open beside
@@ -177,8 +170,8 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         return pages
     }
 
-    /// A Files row's menu opens the file in a new pane, and Undo closes it.
-    func testAFilesRowOpensInANewPaneAndUndoClosesIt() throws {
+    /// A Files row's menu opens the file in a new pane.
+    func testAFilesRowOpensInANewPane() throws {
         try openChat()
         app.typeKey("d", modifierFlags: .command)
         let files = app.buttons["pane.launcher.files"]
@@ -201,13 +194,7 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         let filePane = grips.matching(NSPredicate(format: "label CONTAINS 'Route.md'")).firstMatch
         XCTAssertTrue(filePane.waitUntilExists(timeout: 5), "showing Route.md")
         attachScreenCapture("row-split")
-
-        let undo = app.buttons["pane.undo"]
-        XCTAssertTrue(undo.waitUntilExists(timeout: 5), "The toast offers Undo")
-        XCTAssertEqual(undo.label, "Undo Open in New Pane")
-        undo.tap()
-        XCTAssertTrue(waitFor(self.grips.count == 2), "Undo closed the new pane")
-        XCTAssertTrue(row.exists, "and Files is as it was")
+        XCTAssertTrue(row.exists, "and Files stays as it was")
     }
 
     /// §1.5: a compact window has one pane, so a file link's menu offers no

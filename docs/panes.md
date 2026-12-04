@@ -20,12 +20,12 @@ A workspace's **Files** screen works the same way: the folder list and the open 
 
 With more than one pane, each has a **…** button under its bar:
 
-- Tap it for the pane menu: **Pin**, **Zoom**, **Split Right**, **Split Down**, **Collapse**, **Move**, **Hidden Panes**, **Reset Panes**, and **Close Pane**.
+- Tap it for the pane menu: **Pin**, **Zoom**, **Split Right**, **Split Down**, **Collapse**, **Show in Pane** (a side pane), **Hidden Panes**, and **Close Pane**.
 - Drag it onto another pane's edge to move the pane there, or onto its middle to swap the two.
 - **Zoom** fills the window with that pane. **Restore** (or Escape) brings the others back.
 - Drag a divider past a pane to collapse it to a strip. Tap the strip to bring the pane back.
 
-Panes that cannot all fit move to **Hidden Panes**. After you close, move, or reset panes, **Undo** shows for a few seconds. Oppi restores your panes when it relaunches.
+Panes that cannot all fit move to **Hidden Panes**. Oppi restores your panes when it relaunches.
 
 In a window too narrow for two panes, one pane shows at a time. A chip under its bar says which ("Files · 2 of 3"): tap it for the list, or swipe it for the next pane.
 
@@ -65,7 +65,6 @@ With a hardware keyboard, these commands are in the iPad menu bar and in the lis
 | ⌘D and ⇧⌘D | Split Right and Split Down |
 | ⌥⌘ arrows | Focus the pane in that direction |
 | ⌃⌘1 to ⌃⌘8 | Focus the first to eighth pane |
-| ⌥⇧⌘ arrows | Move the focused pane |
 | ⌃⌘ arrows | Move the divider beside the focused pane |
 | ⌃⌘= | Give every pane an equal share |
 | ⇧⌘↩ | Zoom the focused pane, or restore the others |

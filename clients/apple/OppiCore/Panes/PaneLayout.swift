@@ -411,11 +411,6 @@ struct PaneLayout: Hashable, Sendable {
         return layout
     }
 
-    /// Another whole layout (Open Layout, Undo, Reset Panes), checked first.
-    func replace(with layout: PaneLayout) throws -> PaneLayout {
-        try layout.normalised()
-    }
-
     // MARK: Helpers
 
     private func inserting(_ leaf: PaneLeaf, beside target: PaneID, axis: PaneAxis, after: Bool) throws -> PaneLayout {

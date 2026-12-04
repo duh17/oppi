@@ -486,13 +486,11 @@ struct PaneTreeHostTests {
     }
 
     /// The pane chords' operations: focus moves by direction and by number,
-    /// a pane moves beside its neighbour, and the divider on the focused
-    /// pane's edge steps 32 pt toward the arrow; none of them has a target on
-    /// a compact window.
-    @Test func paneChordsFocusMoveAndStepTheDivider() throws {
+    /// and the divider on the focused pane's edge steps 32 pt toward the
+    /// arrow; the divider has no target on a compact window.
+    @Test func paneChordsFocusAndStepTheDivider() throws {
         let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
         defer { host.hide() }
-        let routed = host.scenePanes.mainLeafID
         host.act { host.panes.split(axis: .row) }
         let split = try #require(host.scenePanes.splitLeaves.first?.id)
 
@@ -509,15 +507,9 @@ struct PaneTreeHostTests {
         host.act { host.panes.moveDivider(toward: .left) }
         #expect(host.screenWidth == before, "the launcher's leading divider moved back left")
 
-        #expect(host.panes.canMove(split, toward: .left))
-        host.act { host.panes.move(split, toward: .left) }
-        #expect(try #require(leafView(host, split)).frame.minX == 0, "the pane moved to the chat's left")
-        #expect(host.panes.cellFrame(routed)?.minX ?? 0 > 0)
-
         host.window.traitOverrides.horizontalSizeClass = .compact
         host.resize(width: 390)
         host.act {}
-        #expect(!host.panes.canMove(split, toward: .right))
         #expect(!host.panes.canMoveDivider(toward: .left))
     }
 
@@ -564,46 +556,6 @@ struct PaneTreeHostTests {
 
         #expect(host.panes.primary.view.focusGroupIdentifier == "pane.\(routed.raw)")
         #expect(leafView(host, split)?.focusGroupIdentifier == "pane.\(split.raw)")
-    }
-
-    /// §1.7: Close Pane, Move Pane and Reset Panes can be undone. The toast
-    /// offers it at once and the grip menu after; Undo brings the panes
-    /// back with the same ids and content, newest step first, five deep.
-    @Test func undoTakesBackCloseMoveAndReset() throws {
-        let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
-        defer { host.hide() }
-        let routed = host.scenePanes.mainLeafID
-        #expect(!host.scenePanes.undo(), "nothing to undo yet")
-        host.act { host.panes.split(axis: .row) }
-        let first = try #require(host.scenePanes.splitLeaves.first?.id)
-        host.act { host.panes.split(first, axis: .column) }
-        let second = try #require(host.scenePanes.splitLeaves.map(\.id).first { $0 != first })
-        let split = host.scenePanes.tree
-
-        host.act { host.panes.closePane(second) }
-        #expect(host.scenePanes.undoAction == "Close Pane")
-        let toast = try #require(host.panes.view.subviews.lazy.compactMap { $0 as? PaneUndoToast }.first)
-        #expect(!toast.isHidden && toast.configuration?.title == "Undo Close Pane")
-        #expect(host.panes.menuItems(for: routed).first?.identifier == "pane.menu.undo")
-        host.act { toast.sendActions(for: .primaryActionTriggered) }
-        #expect(host.scenePanes.tree == split, "Undo brought the closed pane back where it was")
-        #expect(leafView(host, second)?.isHidden == false)
-        #expect(toast.isHidden)
-        #expect(host.scenePanes.undoAction == nil)
-
-        host.act { host.panes.move(first, toward: .left) }
-        #expect(host.scenePanes.undoAction == "Move Pane")
-        host.act { host.panes.resetPanes() }
-        #expect(host.scenePanes.splitLeaves.isEmpty)
-        #expect(host.panes.screenMenuItems(for: host.screen).first?.identifier == "pane.menu.undo",
-                "one pane: the screen's own menu offers Undo")
-        host.act { host.panes.undoPanes() }
-        #expect(Set(host.scenePanes.splitLeaves.map(\.id)) == [first, second], "Reset taken back")
-        host.act { host.panes.undoPanes() }
-        #expect(host.scenePanes.tree == split, "then the move")
-
-        for _ in 0..<(ScenePanes.undoDepth + 2) { host.act { host.panes.swap(first, with: second) } }
-        #expect(host.scenePanes.undoSteps.count == ScenePanes.undoDepth)
     }
 
     /// A tapped file link opens beside the chat, to its right in landscape
@@ -756,7 +708,8 @@ struct PaneTreeHostTests {
         let file = PaneOpenContent(entry: PaneStackEntry(serverId: "s", route: .file(.host, path: "/tmp/a.md", line: nil)))
         host.act { host.panes.place(file, at: .newPane(.right), from: host.scenePanes.mainLeafID) }
         #expect(try splitBesideChat(host).axis == .row)
-        host.act { host.panes.undoPanes() }
+        let opened = try #require(host.scenePanes.splitLeaves.first?.id)
+        host.act { host.panes.closePane(opened) }
         #expect(host.scenePanes.splitLeaves.isEmpty)
         host.act { _ = host.openBeside(file, kind: .file) }
         #expect(try splitBesideChat(host).axis == .column, "a tap follows the setting")

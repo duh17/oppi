@@ -87,8 +87,8 @@ final class PaneCapsuleBackground: UIVisualEffectView {
 /// even after a hold. A tap opens the pane menu, in every state. While its
 /// leaf fills the window the capsule grows to the restore glyph beside the
 /// …, on the accent wash, and its menu leads with Restore: the way out of a
-/// zoom stays where the way in was, with the rest of the menu (Close Pane,
-/// Undo) still in reach. A drag moves the pane (the host's pan), except
+/// zoom stays where the way in was, with the rest of the menu (Close Pane)
+/// still in reach. A drag moves the pane (the host's pan), except
 /// while zoomed. The focused leaf's grip shows the accent glyph on an accent
 /// wash; the others a secondary glyph on the material.
 ///
@@ -682,56 +682,5 @@ final class PaneStripSlot: UIView {
 
     override var center: CGPoint {
         didSet { if center != oldValue { onMove() } }
-    }
-}
-
-/// The toast after a pane change Undo can take back: "Undo Close Pane" at
-/// the foot of the window for a few seconds. A tap undoes the change; the
-/// grip menu and View ▸ Panes offer the same Undo after it goes.
-final class PaneUndoToast: UIButton {
-    static let lifetime: Duration = .seconds(6)
-    private var hiding: Task<Void, Never>?
-
-    init() {
-        var configuration = UIButton.Configuration.filled()
-        configuration.cornerStyle = .capsule
-        configuration.baseBackgroundColor = .secondarySystemBackground
-        configuration.baseForegroundColor = .label
-        configuration.image = UIImage(systemName: "arrow.uturn.backward")
-        configuration.imagePadding = 6
-        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { attributes in
-            var attributes = attributes
-            attributes.font = .preferredFont(forTextStyle: .subheadline)
-            return attributes
-        }
-        super.init(frame: .zero)
-        self.configuration = configuration
-        accessibilityIdentifier = "pane.undo"
-        isHidden = true
-        layer.shadowColor = UIColor.black.cgColor
-        layer.shadowOpacity = 0.18
-        layer.shadowRadius = 8
-        layer.shadowOffset = CGSize(width: 0, height: 2)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    /// Shows "Undo `action`" until the lifetime passes or `hide()`.
-    func show(action: String) {
-        configuration?.title = String(localized: "Undo \(action)")
-        isHidden = false
-        hiding?.cancel()
-        hiding = Task { [weak self] in
-            try? await Task.sleep(for: Self.lifetime)
-            guard !Task.isCancelled else { return }
-            self?.hide()
-        }
-    }
-
-    func hide() {
-        hiding?.cancel()
-        hiding = nil
-        isHidden = true
     }
 }

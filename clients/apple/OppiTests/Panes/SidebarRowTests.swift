@@ -96,8 +96,8 @@ struct SidebarRowTests {
     }
 
     /// A row's menu is the two new panes and nothing else: a chosen pane shows
-    /// the place beside the main pane, focused, and Undo closes it.
-    @Test func aRowsMenuOpensThePlaceBesideWithUndo() throws {
+    /// the place beside the main pane, focused.
+    @Test func aRowsMenuOpensThePlaceBeside() throws {
         let host = PaneTestHost(width: 1133, height: 744)
         defer { host.hide() }
         host.panes.traitOverrides.appRootEnvironment = host.root
@@ -114,10 +114,6 @@ struct SidebarRowTests {
         let opened = try #require(panes.splitLeaves.first?.id, "no pane beside")
         #expect(panes.stack(of: opened)?.top == content.route, "the new pane shows the place the menu opened")
         #expect(host.panes.focusedCell == opened, "the new pane has focus")
-        #expect(panes.undoAction == "Open in New Pane")
-
-        host.act { host.panes.undoPanes() }
-        #expect(panes.splitLeaves.isEmpty, "Undo closed the new pane")
     }
 
     /// Opening and closing the portrait drawer takes no focus: the drawer

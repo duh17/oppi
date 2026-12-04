@@ -119,8 +119,6 @@ final class PaneHostController: UIViewController {
     var strips: [PaneID: PaneStripView] = [:]
     /// The pane chip a compact window shows in place of the grips.
     lazy var chip = makeChip()
-    /// The toast that offers Undo after a pane change.
-    lazy var undoToast = makeUndoToast()
     var splitDrag: PaneSplitDrag?
     /// Where each cell sits after the last layout pass.
     var cellPresentation: PanePresentation?

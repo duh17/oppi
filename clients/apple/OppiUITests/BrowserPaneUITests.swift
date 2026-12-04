@@ -68,7 +68,7 @@ final class BrowserPaneUITests: XCTestCase, PreviewUITestCase {
 
     /// The owner's report: a link tapped after panes changed did nothing. In
     /// portrait, each tap leaves the page open on screen below the chat:
-    /// after Close Pane and its Undo, with the page's pane folded to its
+    /// after Close Pane, with the page's pane folded to its
     /// strip, and on the second line of a bare address that wraps.
     func testEveryWebLinkTapLeavesThePageOnScreen() throws {
         try startPages()
@@ -100,14 +100,8 @@ final class BrowserPaneUITests: XCTestCase, PreviewUITestCase {
         assertPageOnScreen("Second line of a wrapped address")
 
         closePagePane()
-        let undo = app.buttons["pane.undo"]
-        XCTAssertTrue(undo.waitUntilExists(timeout: 5), "The toast offers Undo")
-        undo.tap()
-        XCTAssertTrue(pane.waitUntilExists(timeout: 5), "Undo brought the page back")
-        closePagePane()
-        XCTAssertTrue(undo.waitUntilExists(timeout: 5))
         named.tap()
-        assertPageOnScreen("After Close Pane, with Undo up")
+        assertPageOnScreen("After Close Pane")
 
         app.descendants(matching: .any)["pane.divider.1"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
             .press(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.995)))

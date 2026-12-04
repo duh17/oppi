@@ -64,7 +64,7 @@ enum PaneDirection: CaseIterable, Hashable, Sendable {
 }
 
 extension PaneHostController {
-    /// Split, Move and Move Divider need a wide window (build plan §1.5); a
+    /// Split and Move Divider need a wide window (build plan §1.5); a
     /// compact one keeps one pane. The host is the window's pane area and
     /// takes the window's traits, never a leaf's forced ones.
     var canSplit: Bool {
@@ -173,7 +173,6 @@ extension PaneHostController {
         layoutDividers(presentation)
         layoutGrips(presentation)
         layoutStrips(presentation)
-        layoutUndoToast()
     }
 
     /// The leaves a cell holds that have a frame, unioned.
@@ -518,41 +517,6 @@ extension PaneHostController {
         }
     }
 
-    // MARK: Undo
-
-    func makeUndoToast() -> PaneUndoToast {
-        let toast = PaneUndoToast()
-        toast.addAction(UIAction { [weak self] _ in self?.undoPanes() }, for: .primaryActionTriggered)
-        view.addSubview(toast)
-        return toast
-    }
-
-    /// Centred at the foot of the window, clear of a chat's composer.
-    private func layoutUndoToast() {
-        guard !undoToast.isHidden else { return }
-        let size = undoToast.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize)
-        let bottom = view.bounds.maxY - view.safeAreaInsets.bottom - 76
-        undoToast.frame = CGRect(x: view.bounds.midX - size.width / 2, y: bottom - size.height, width: size.width, height: size.height)
-        view.bringSubviewToFront(undoToast)
-    }
-
-    /// Offers Undo for the change just made.
-    func offerUndo() {
-        guard let action = panes.undoAction else { return }
-        undoToast.show(action: action)
-        view.setNeedsLayout()
-    }
-
-    /// Takes back the newest Close Pane, Move Pane or Reset Panes.
-    func undoPanes() {
-        undoToast.hide()
-        guard panes.undo() else { return }
-        syncSplitLeaves()
-        relayoutCells()
-        updateVisibility()
-        announceLayoutChange()
-    }
-
     // MARK: Chip
 
     /// The chip sits in the shown pane's strip under its bar, as a grip does.
@@ -714,13 +678,6 @@ extension PaneHostController {
         )
         // Zoomed, Restore leads: the grip is the way back out.
         var items: [PaneMenuItem] = isZoomed ? [zoom] : []
-        if let action = panes.undoAction {
-            items.append(PaneMenuItem(
-                title: String(localized: "Undo \(action)"), symbol: "arrow.uturn.backward",
-                actionName: String(localized: "Undo \(action)"), identifier: "pane.menu.undo",
-                run: { [weak self] in self?.undoPanes() }
-            ))
-        }
         if !isZoomed { items.append(zoom) }
         items += [
             PaneMenuItem(
@@ -749,20 +706,6 @@ extension PaneHostController {
                 }
             ))
         }
-        let moves = PaneDirection.allCases.map { direction in
-            PaneMenuItem(
-                title: direction.title, symbol: "arrow.\(direction == .up ? "up" : direction == .down ? "down" : direction == .left ? "left" : "right")",
-                actionName: String(localized: "Move \(direction.title)"), identifier: "pane.menu.move.\(direction)",
-                isEnabled: canMove(id, toward: direction),
-                run: { [weak self] in self?.move(id, toward: direction) }
-            )
-        }
-        if moves.contains(where: \.isEnabled) {
-            items.append(PaneMenuItem(
-                title: String(localized: "Move"), symbol: "arrow.up.and.down.and.arrow.left.and.right",
-                actionName: String(localized: "Move"), identifier: "pane.menu.move", children: moves
-            ))
-        }
         if let pin = pinItem(for: id) { items.append(pin) }
         let hidden = cellPresentation?.overflow ?? []
         if !hidden.isEmpty {
@@ -780,11 +723,6 @@ extension PaneHostController {
                 }
             ))
         }
-        items.append(PaneMenuItem(
-            title: String(localized: "Reset Panes"), symbol: "rectangle",
-            actionName: String(localized: "Reset Panes"), identifier: "pane.menu.reset",
-            isEnabled: cells.leaves.count > 1, run: { [weak self] in self?.resetPanes() }
-        ))
         items.append(PaneMenuItem(
             title: String(localized: "Close Pane"), symbol: "xmark",
             actionName: String(localized: "Close Pane"), identifier: "pane.menu.close",
@@ -817,16 +755,15 @@ extension PaneHostController {
         relayoutCells()
     }
 
-    /// Undo, Restore Panes, Split Right and Split Down for the pane holding
+    /// Restore Panes, Split Right and Split Down for the pane holding
     /// `screen`, for that screen's own … menu: with one pane there is no
-    /// grip, so this is the first split's touch path and Undo's after the
-    /// last pane closed, and while a pane fills the window it is a second
-    /// way out beside the capsule. Undo and Restore stay when no split is
-    /// possible (the leaf cap).
+    /// grip, so this is the first split's touch path, and while a pane fills
+    /// the window it is a second way out beside the capsule. Restore stays
+    /// when no split is possible (the leaf cap).
     func screenMenuItems(for screen: UIViewController) -> [PaneMenuItem] {
         guard let cell = cell(holding: screen) else { return [] }
         let cells = panes.cellLayout
-        var items = menuItems(for: cell).filter { $0.identifier == "pane.menu.undo" }
+        var items: [PaneMenuItem] = []
         if cells.zoomed != nil, cells.leaves.count > 1 {
             items.append(PaneMenuItem(
                 title: String(localized: "Restore Panes"), symbol: PaneGripView.restoreSymbol,
@@ -906,29 +843,13 @@ extension PaneHostController {
         syncSplitLeaves()
         relayoutCells()
         updateVisibility()
-        offerUndo()
         announceLayoutChange()
-    }
-
-    func resetPanes() {
-        panes.resetPanes()
-        syncSplitLeaves()
-        relayoutCells()
-        updateVisibility()
-        offerUndo()
-        announceLayoutChange()
-    }
-
-    func move(_ id: PaneID, toward direction: PaneDirection) {
-        guard let target = neighbour(of: id, toward: direction) else { return }
-        move(id, to: target, edge: direction.edge)
     }
 
     /// Moves `id` to `edge` of `target` (a grip dropped on a pane's edge).
     func move(_ id: PaneID, to target: PaneID, edge: PaneEdge) {
         panes.move(id, to: target, edge: edge)
         relayoutCells()
-        offerUndo()
         announceLayoutChange()
     }
 
@@ -936,7 +857,6 @@ extension PaneHostController {
     func swap(_ id: PaneID, with target: PaneID) {
         panes.swap(id, target)
         relayoutCells()
-        offerUndo()
         announceLayoutChange()
     }
 
@@ -959,13 +879,6 @@ extension PaneHostController {
         guard order.indices.contains(number - 1) else { return }
         focus(cell: order[number - 1])
         UIAccessibility.post(notification: .screenChanged, argument: nil)
-    }
-
-    /// Whether `id` can move toward `direction`: a wide window, no zoom, and
-    /// a pane there to move beside.
-    func canMove(_ id: PaneID, toward direction: PaneDirection) -> Bool {
-        AdaptiveWidth.isWide(traitCollection) && panes.cellLayout.zoomed == nil
-            && neighbour(of: id, toward: direction) != nil
     }
 
     /// The divider ⌃⌘ arrows move: on the focused pane's trailing edge along

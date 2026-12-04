@@ -796,7 +796,7 @@ final class SceneNavigation {
             claimedServers.formUnion(leafServers)
             guard kept.count != route.stack.count else { continue }
             guard !kept.isEmpty || id == panes.mainLeafID else {
-                panes.close(id, undoable: false)
+                panes.close(id)
                 continue
             }
             route.stack = kept

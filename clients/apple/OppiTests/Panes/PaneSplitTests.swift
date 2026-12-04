@@ -66,44 +66,6 @@ struct PaneSplitTests: PaneFixtureBuilding {
                 "Show in Pane goes back to the launcher for the pane's workspace")
     }
 
-    /// Undo takes back the pane it closed, not the navigation that happened
-    /// since: the main pane keeps the screen the person opened after the close.
-    @Test func undoRestoresTheClosedPanesRouteAlone() async throws {
-        let root = try await chatWindow()
-        defer { withExtendedLifetime(root) {} }
-        let panes = root.navigation.panes
-        let folder = PaneStackEntry(serverId: serverId, route: .files(workspace: "ws-1", path: "Sources"))
-        let side = try #require(panes.split(panes.mainLeafID, edge: .right, showing: .entry(folder)))
-        #expect(panes.stack(of: side)?.top == .entry(folder))
-
-        panes.close(side)
-        root.navigation.open(.place(.utility(.agents)))
-        let agentPlace = root.navigation.mainPaneRoute.place
-
-        #expect(panes.undo())
-        #expect(panes.stack(of: side)?.top == .entry(folder), "the closed pane is back with what it showed")
-        #expect(root.navigation.mainPaneRoute.place == agentPlace, "the main pane keeps where the person went")
-    }
-
-    /// Open in Pane on an already-focused side pane still records an Undo step,
-    /// even though the tree's layout and focus did not change.
-    @Test func undoTakesBackOpenInPaneOnTheFocusedPane() async throws {
-        let root = try await chatWindow()
-        defer { withExtendedLifetime(root) {} }
-        let panes = root.navigation.panes
-        let first = WorkspaceStackRouteElement.entry(entry(.files(workspace: "ws-1", path: "Sources")))
-        let second = WorkspaceStackRouteElement.entry(entry(.git(workspace: "ws-1", worktree: nil)))
-        let side = try #require(panes.split(panes.mainLeafID, edge: .right, showing: first))
-        panes.focus(side)
-        #expect(panes.cellLayout.focus == side)
-
-        panes.replace(second, inCell: side)
-        #expect(panes.stack(of: side)?.top == second)
-        #expect(panes.undoAction == ScenePanes.openInPaneAction, "replacing the focused pane offers Undo")
-        #expect(panes.undo())
-        #expect(panes.stack(of: side)?.top == first, "Undo puts the previous route back")
-    }
-
     @Test func theCompanionStaysBesideItsChatThroughSplitsAndCloses() async throws {
         let root = try await chatWindow()
         defer { withExtendedLifetime(root) {} }
@@ -126,7 +88,7 @@ struct PaneSplitTests: PaneFixtureBuilding {
         #expect(panes.companionID == companion)
     }
 
-    @Test func theChatLeafNeverClosesAndResetKeepsItsPanel() async throws {
+    @Test func theChatLeafNeverCloses() async throws {
         let root = try await chatWindow()
         defer { withExtendedLifetime(root) {} }
         let panes = root.navigation.panes
@@ -135,9 +97,6 @@ struct PaneSplitTests: PaneFixtureBuilding {
         _ = try #require(panes.split(first, axis: .column))
         panes.close(panes.mainLeafID)
         #expect(panes.tree.leaves.count == 4, "Close Pane on the chat's leaf does nothing")
-
-        panes.resetPanes()
-        #expect(panes.splitLeaves.isEmpty)
         #expect(panes.companionID != nil, "the chat's panel stays")
     }
 
