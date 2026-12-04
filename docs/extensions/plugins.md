@@ -26,6 +26,7 @@ my-feature/
 - `dataSources` *(optional)* — read-only [data sources](data-sources.md) for documents (`defineDataSource`). Follows `extension`'s switch.
 - `views` *(optional)* — native app pages and chat drawers (`defineView`, see [Views](views.md)). A view-only plugin may omit `extension` and stays always on.
 - `images` *(optional)* — PNG or WebP files its views' rows show as icons (`defineImage`, see [Images](views.md#images)). The server keeps them while the plugin is loaded.
+- `serverDocs` *(optional)* — state for the whole server (`defineServerDoc`, see [Keep state](#keep-state)), kept in the plugin's own folder.
 
 Tools, tasks, hooks, and documents come from [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable#readme). `oppi/v1` re-exports that API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `definePlugin`, data sources, views, images, and `oppiHost()`. `oppi/v1/schema` holds schema builders. If your plugin needs startup code on load, use `defineFacet` instead of `definePlugin`.
 
@@ -49,6 +50,8 @@ Two live-stream plugins live in [`pi-extensions/`](https://github.com/duh17/oppi
 |---|---|
 | [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) | Streaming a browser driven by Chrome DevTools MCP or `agent-browser` ([Show work you watch](#show-work-you-watch)) |
 | [`live-blender`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-blender) | Streaming Blender's 3D viewport via Blender MCP without Screen Recording permission |
+
+[`example-groups`](https://github.com/duh17/oppi/tree/main/server/plugins/example-groups) does not ship with the server: copy it into `~/.pi/agent/plugins/` to run it. It is a sidebar page and a chat view of places in groups, with a switcher, tiles and rows, menus, Edit ([Collections](views.md#collections)), and its state in a server document.
 
 To start from an example, copy it to `~/.pi/agent/plugins/<your-name>/` and rename the package, extension, tools, view `id`, and document `kind`. Keeping a built-in's names fails to load.
 
@@ -119,8 +122,44 @@ await api.commit(async (tx) => {
 }, context);
 ```
 
-- `scope: "session"` is shared by a chat, its forks, and its subagents; `scope: "conversation"` is local to one conversation. Neither shares across chats (use your own file for cross-chat state).
+- `scope: "session"` is shared by a chat, its forks, and its subagents; `scope: "conversation"` is local to one conversation. Neither shares across chats: for that, use a server document.
 - Committed changes survive server restarts. `checkpointWhen` is required or the first write fails.
+
+### State for the whole server
+
+A server document holds a plugin's state across chats, devices and restarts: a view's sidebar page, its chat views, its tools and its hooks all read the same one. Declare it like `defineDoc`, with `scope: "server"`, and list it in `definePlugin({ serverDocs })`:
+
+```ts
+import { defineServerDoc, definePlugin, defineView, sidebar } from "oppi/v1";
+
+const Bookmarks = defineServerDoc<{ items: { url: string; title: string }[] }>({
+  kind: "acme.bookmarks",
+  version: 1,
+  scope: "server",
+  initial: () => ({ items: [] }),
+  check: (value) => typeof value === "object" && value !== null && "items" in value, // optional
+});
+
+const view = defineView({
+  id: "acme.bookmarks",
+  title: "Bookmarks",
+  icon: "book",
+  placement: sidebar({ order: 50 }),
+  load: () => Bookmarks.read(), // { revision, value }
+  watch: (_at, changed) => Bookmarks.watch(changed), // any change redraws open pages
+  page: ({ value }) => ({ title: "Bookmarks", sections: [/* … */] }),
+  actions: {
+    clear: { title: "Clear", run: () => void Bookmarks.update((state) => void (state.items = [])) },
+  },
+});
+
+export default definePlugin({ views: [view], serverDocs: [Bookmarks] });
+```
+
+- `read()` answers `{ revision, value }`: `initial()` at revision 0 until the first change.
+- `update(change, { baseRevision? })` reads, changes and writes in one step: `change` edits a copy in place or returns a new value. A change that leaves the value as it was writes nothing. Every write bumps `revision` once; with `baseRevision`, a document that moved since throws `ServerDocConflict` instead of changing it. `update` is synchronous, so no other change interleaves.
+- `watch(listener)` calls back after each change, from any code; return it from a view's `watch` so every open page and the chat's pills redraw.
+- The file is `<dataDir>/plugins/<plugin>/<kind>.json`, written atomically, never through a symbolic link, at most 1 MiB. A file that does not read as the document (damaged, a link, a version this code does not know, a value `check` refuses) leaves it unavailable: `read` and `update` throw `ServerDocUnavailable` naming the file, which is never overwritten. `migrate(value, version)` may read an older version.
 
 ## Ask the user
 

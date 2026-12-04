@@ -5,8 +5,8 @@ import UIKit
 ///
 /// - Each section is an inset-grouped card in Settings' card colour (`SettingsStyle.cardBackground`),
 ///   with the list's own corners and separator colour, under the system header and over the
-///   system footer, as a Settings page draws them. Sections of only notes, tiles and documents
-///   stand on the page.
+///   system footer, as a Settings page draws them. Sections of only notes and documents, and a
+///   collection's tiles, stand on the page.
 /// - Hairlines run the card's full width between items; an item's open detail keeps its lines at
 ///   the item's title, so the detail reads as the item's.
 /// - Metadata (the status line, counts and percentages) is in the theme's secondary text colour, in
@@ -17,6 +17,18 @@ import UIKit
 /// - Flat: fills only, no gradient or material. Nothing animates: only the chat timeline does.
 @MainActor
 enum PluginScreenStyle {
+    /// A row's or a status's `tone` in the theme's colours; nil draws it in the row's own.
+    static func tone(_ tone: String?, palette: ThemePalette) -> UIColor? {
+        switch tone {
+        case "secondary": palette.ui.comment
+        case "accent": palette.ui.blue
+        case "success": palette.ui.green
+        case "warning": palette.ui.orange
+        case "danger": palette.ui.red
+        default: nil
+        }
+    }
+
     /// An item's symbol column and the space after it: where its title starts.
     static let symbolWidth: CGFloat = 20
     static let symbolGap: CGFloat = 12

@@ -44,6 +44,7 @@ import {
   serveViewSessions,
   viewListingsMayHaveChanged,
 } from "./plugin-views.js";
+import { serveServerDocs } from "./plugin-server-docs.js";
 import { serveServerMetricsToPlugins } from "./server-metrics-history.js";
 import { serveUsageToPlugins } from "./server-stats.js";
 import { serveDeviceHostToPlugins } from "./invite.js";
@@ -1114,6 +1115,8 @@ export class Server {
     });
     // A chat view's `session:<id>` scope reads the server's sessions.
     serveViewSessions(this.sessions.viewSessions());
+    // Plugins' server documents live in `<dataDir>/plugins/<plugin>/`.
+    serveServerDocs(join(this.storage.getDataDir(), "plugins"));
 
     // Model/auth routes depend on the asynchronous Pi ModelRuntime.
     this.routes = new RouteHandler({

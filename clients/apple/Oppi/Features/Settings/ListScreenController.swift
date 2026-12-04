@@ -1259,11 +1259,15 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// rows or a header (a folded one has only its header; a page's own state section stays empty
     /// and headerless while its content shows). Nil without controls.
     private func controlsSection() -> Int? {
-        guard topTrailingControls != nil, let snapshot = dataSource?.snapshot() else { return nil }
+        guard topTrailingControls != nil, holdsControlsInList(), let snapshot = dataSource?.snapshot() else { return nil }
         return snapshot.sectionIdentifiers.firstIndex { section in
             snapshot.numberOfItems(inSection: section) > 0 || showsHeader(for: section)
         }
     }
+
+    /// Whether a header line holds `topTrailingControls`; a page that draws them elsewhere (a
+    /// switcher's band) says no.
+    func holdsControlsInList() -> Bool { true }
 
     /// Whether `section`'s header line holds `topTrailingControls`: a page that lays a section
     /// out itself (`layoutSection`) gives that section a header, words or not.

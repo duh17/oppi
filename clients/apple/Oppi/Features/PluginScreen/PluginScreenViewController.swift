@@ -28,9 +28,20 @@ import UIKit
 /// static bar. Nothing animates: only the chat timeline does. An item's `action` is a small
 /// bordered button at its trailing edge, asking first through the button rows' confirmation; its
 /// `actions` are its trailing swipe and its context menu (a long press, a secondary click on Mac),
-/// asking first the same way; its `detail` rows open in place under it from a chevron. A section the server sends `collapsed`
-/// opens folded, and its header's chevron folds and unfolds it; the person's choice holds while
-/// the page is open. A `tiles` row draws its places as the Pinned screen does (`PlaceTilesView`).
+/// asking first the same way; its `menu`, when it has one, is its context menu instead; its `detail`
+/// rows open in place under it from a chevron. A section the server sends `collapsed` opens folded,
+/// and its header's chevron folds and unfolds it; the person's choice holds on this device
+/// (`PluginScreenDeviceMemory`). How a section stands in the list, its fold, header and footer, is
+/// in `+Sections`.
+///
+/// Collections (`+Collections`): a section with a `layout` draws its items under a heading of
+/// its own (`PluginScreenSectionHeader`, with the section's menu) as rows, or as tiles drawn as
+/// the Pinned screen draws pins (a chat as its session card), rows again where two tiles do not
+/// fit. A page's `switcher` chooses among its pages in place: a control under the bar, in the
+/// toolbar on a Mac, the person's last choice kept on the device. A page's `edit` adds Edit: its
+/// reorderable sections' items move by dragging, within them and between them, and Done sends the
+/// new order once (`PluginScreenEditOrder`); an empty section shows a slot to drop in
+/// (`PluginScreenDropSlotCell`).
 ///
 /// A row of a kind this app does not know, from a newer server, or of a known kind missing a field
 /// it needs (`PluginScreenRow.drawsAsItself`), draws its `fallback` as plain text that does nothing
@@ -41,13 +52,16 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     let entry: String
     /// `server`, `workspace:<id>`, or `session:<id>` for a chat view.
     let scope: String
+    /// The page this screen opened: its identity, and the page its switcher's choice is kept for.
     let page: String
+    /// The page the screen watches: `page`, or the switcher option the person chose.
+    var shownPage: String
     /// The sidebar's root page of the entry: the host row, and the window's server.
     let showsHost: Bool
     /// The server-menu destination this page is (a view the server lists there): its server
     /// shows as the menu's pill in the bar, in place of the host row.
     let serverMenu: HostSwitcherDestination?
-    private var switcher: SessionListServerSwitcher?
+    var switcher: SessionListServerSwitcher?
     /// The server the page watches when it is not the window's: a page opened from that
     /// server's Server Settings, or embedded in a route pinned to it. Nil follows the window's.
     private let pinned: ServerConnection?
@@ -63,12 +77,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// Embedded in a pinned server route, which owns the bar and what the server gets.
     private var isPinnedPage: Bool { parent is any PinnedServerRouting }
 
-    private let root: AppRootEnvironment
+    let root: AppRootEnvironment
     private let fallbackTitle: String
-    private var stream: PluginScreenStream?
-    private var watchId: String?
-    private var replica = PluginScreenReplica()
-    private var content: PluginScreenPage? { didSet { setNeedsUpdateProperties() } }
+    var stream: PluginScreenStream?
+    var watchId: String?
+    var replica = PluginScreenReplica()
+    var content: PluginScreenPage? { didSet { setNeedsUpdateProperties() } }
     /// Why the page stopped: the server refused a value, or ended the watch.
     private var problem: String? { didSet { setNeedsUpdateProperties() } }
     /// The page is still loading `loadingDeadline` after its watch: it shows a failure with
@@ -78,23 +92,79 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// How long a page may load before it shows as stalled; tests shorten it.
     var loadingDeadline: Duration = .seconds(15)
     /// A form's values by row id, kept here until Submit.
-    private var draft: [String: JSONValue] = [:]
+    var draft: [String: JSONValue] = [:]
     /// Rows (or the bar or the submit) whose action is in flight.
-    private var pending: Set<String> = [] { didSet { setNeedsUpdateProperties() } }
+    private(set) var pending: Set<String> = [] { didSet { setNeedsUpdateProperties() } }
     /// An action's answer closed the page (`pop`); a later `ended` from an older server must not
     /// close it again.
     private var closedByAction = false
     /// The last failed action's words, by the section of the row that asked.
-    private var failures: [String: String] = [:] { didSet { setNeedsUpdateProperties() } }
+    var failures: [String: String] = [:] { didSet { setNeedsUpdateProperties() } }
     private var barButtons: [String: UIBarButtonItem] = [:]
     /// The bar's search, once the page asks for one; the query filters item rows.
     private var search: ScreenSearchController?
-    private var query = "" { didSet { setNeedsUpdateProperties() } }
+    var query = "" { didSet { setNeedsUpdateProperties() } }
     private lazy var submitItem = UIBarButtonItem()
     /// Items whose detail the person opened, by row id; kept while the page is open.
-    private var expanded: Set<String> = [] { didSet { setNeedsUpdateProperties() } }
-    /// Sections the person folded or unfolded, by id; the server's `collapsed` until they do.
-    private var folds: [String: Bool] = [:] { didSet { setNeedsUpdateProperties() } }
+    var expanded: Set<String> = [] { didSet { setNeedsUpdateProperties() } }
+    /// Sections the person folded or unfolded in this view, by id, as this device keeps them; the
+    /// server's `collapsed` until they do.
+    var folds: [String: Bool] = [:] { didSet { setNeedsUpdateProperties() } }
+    let memory: PluginScreenDeviceMemory
+    /// The switcher option the person chose while its page loads; nil once the page says it.
+    var choosing: String? { didSet { setNeedsUpdateProperties() } }
+    /// Whether the remembered switcher option was looked at for this server's first page.
+    var recalledOption = false
+    /// Edit's order while the person edits; nil outside Edit.
+    var editOrder: PluginScreenEditOrder? { didSet { setNeedsUpdateProperties() } }
+    /// The order Done sent, shown until the page that follows it comes.
+    var sentOrder: PluginScreenEditOrder? { didSet { setNeedsUpdateProperties() } }
+    var sentOrderAnswered = false
+    /// The watch Done's order went on, kept until its answer comes.
+    var orderWatch: String?
+    /// A finger is down on the list in Edit: it holds still until it lifts (`holdChanged`).
+    var isMoving = false
+    /// The dragged tile or card, lifted off the page.
+    weak var lifted: UICollectionViewCell?
+    /// The section a drag would drop its item in now: its heading shows it.
+    var dropTarget: String? {
+        didSet { if dropTarget != oldValue { refreshHeadings() } }
+    }
+    /// Two tiles fit across: a tiles section draws tiles, else rows.
+    private(set) var tilesFit = true
+    /// What each tile drew from at the last pass: its place's preview or its chat.
+    private var tileDrawings: [String: PluginScreenTileDrawing] = [:]
+    let previews = PinPreviewStore()
+    let switcherControl = PluginScreenSwitcherControl()
+    /// The switcher under the bar (in the page itself where it has no bar).
+    let switcherBand = UIView()
+    /// The band's trailing end: the holding surface's controls, while the band shows.
+    let bandControls = UIStackView()
+    private var switcherBandHeight: CGFloat = 0
+    /// Edit's drag of a tile: the list's interactive move.
+    lazy var moveGesture: UILongPressGestureRecognizer = {
+        let gesture = UILongPressGestureRecognizer(target: self, action: #selector(moveItem(_:)))
+        gesture.minimumPressDuration = 0.15
+        gesture.delegate = self
+        gesture.isEnabled = false
+        return gesture
+    }()
+    /// Edit's hold: down whenever a finger is, recognized beside every other gesture.
+    lazy var holdGesture: UILongPressGestureRecognizer = {
+        let gesture = UILongPressGestureRecognizer(target: self, action: #selector(holdChanged(_:)))
+        gesture.minimumPressDuration = 0
+        gesture.cancelsTouchesInView = false
+        gesture.delaysTouchesBegan = false
+        gesture.delaysTouchesEnded = false
+        gesture.delegate = self
+        gesture.isEnabled = false
+        return gesture
+    }()
+    private lazy var editItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(title: String(localized: "Edit"), primaryAction: UIAction { [weak self] _ in self?.toggleEditing() })
+        item.accessibilityIdentifier = "screen.\(entry).\(page).edit"
+        return item
+    }()
     /// The page's one clock: it runs while the page is on screen and shows an item's count.
     private var clock: Timer?
 
@@ -104,17 +174,22 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private static let noResultsSection = "\u{1}noResults"
     private static let failureSection = "\u{1}failure"
     private static let failureRow = "\u{1}failure"
-    private static let updateSection = "\u{1}update"
+    static let updateSection = "\u{1}update"
+    /// Edit's drop slot in a section with no items (`showsDropSlot`), followed by its section's id.
+    static let dropSlot = "\u{1}drop"
     private static let updateRow = "\u{1}update"
 
     init(
         entry: String, scope: String = "server", page: String, title: String, root: AppRootEnvironment,
         showsHost: Bool = false, serverMenu: HostSwitcherDestination? = nil, connection: ServerConnection? = nil,
-        onClose: (() -> Void)? = nil, showsClose: Bool = false, pinMenu: (() -> [UIMenuElement])? = nil
+        onClose: (() -> Void)? = nil, showsClose: Bool = false, pinMenu: (() -> [UIMenuElement])? = nil,
+        memory: PluginScreenDeviceMemory = PluginScreenDeviceMemory()
     ) {
         self.entry = entry
         self.scope = scope
         self.page = page
+        self.shownPage = page
+        self.memory = memory
         self.showsHost = showsHost
         self.serverMenu = serverMenu
         self.pinned = connection
@@ -130,17 +205,17 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         traitOverrides.appRootEnvironment = root
     }
 
-    private var palette: ThemePalette { ThemeRuntimeState.currentPalette() }
-    private var isForm: Bool { content?.submit != nil }
+    var palette: ThemePalette { ThemeRuntimeState.currentPalette() }
+    var isForm: Bool { content?.submit != nil }
     private var coordinator: ConnectionCoordinator { root.coordinator }
 
     /// The page's server, which the host row and `namesHost` headers show.
-    private var hostServer: PairedServer? {
+    var hostServer: PairedServer? {
         coordinator.serverStore.servers.first { $0.id == (pinned?.currentServerId ?? root.windowServerId) }
     }
 
     /// The connection the page watches and opens files over.
-    private var connection: ServerConnection? { pinned ?? root.windowConnection }
+    var connection: ServerConnection? { pinned ?? root.windowConnection }
 
     // MARK: - Watch
 
@@ -155,8 +230,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// Another server: the old one's page and draft go, and its watch with them.
     override func subjectDidChange() {
-        if let watchId { stream?.unwatch(watchId) }
-        watchId = nil
+        endWatch()
         stream = nil
         replica = PluginScreenReplica()
         content = nil
@@ -165,9 +239,20 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         draft = [:]
         failures = [:]
         expanded = []
-        folds = [:]
+        shownPage = page
+        choosing = nil
+        recalledOption = false
+        editOrder = nil
+        sentOrder = nil
+        folds = recalledFolds()
         query = ""
         search?.setText("")
+    }
+
+    /// The folds this device keeps for this view on its server.
+    private func recalledFolds() -> [String: Bool] {
+        guard let server = connection?.currentServerId else { return [:] }
+        return memory.folds(server: server, entry: entry, scope: scope)
     }
 
     override func load() async throws {
@@ -186,13 +271,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     override func viewDidDisappear(_ animated: Bool) {
         super.viewDidDisappear(animated)
-        if let watchId { stream?.unwatch(watchId) }
-        watchId = nil
+        endWatch()
         stopStallTimer()
         updateClock()
     }
 
-    private func startWatching() {
+    func startWatching() {
         guard watchId == nil else { return }
         if stream == nil, let connection { stream = PluginScreenStream.shared(for: connection) }
         guard let stream else {
@@ -200,7 +284,14 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             return
         }
         problem = nil
-        watchId = stream.watch(entry: entry, scope: scope, page: page) { [weak self] message in self?.receive(message) }
+        folds = recalledFolds()
+        // Only the shown watch draws: one kept for Done's answer has nothing more to show.
+        var id: String?
+        id = stream.watch(entry: entry, scope: scope, page: shownPage) { [weak self] message in
+            guard let self, watchId == id else { return }
+            receive(message)
+        }
+        watchId = id
         startStallTimer()
     }
 
@@ -240,14 +331,18 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         switch message {
         case .value, .ops:
             do {
-                content = try replica.apply(message)
+                let next = try replica.apply(message)
+                // The option the person chose last on this device: its page, instead of this one.
+                if let (option, switcher) = rememberedOption(on: next) { return choose(option, in: switcher) }
+                content = next
+                if choosing == next?.switcher?.selected { choosing = nil }
+                if sentOrderAnswered { sentOrder = nil }
                 problem = nil
                 if !awaitsPage { stopStallTimer() }
             } catch {
                 // An unfaithful copy: start over with a fresh value.
                 replica = PluginScreenReplica()
-                if let watchId { stream?.unwatch(watchId) }
-                watchId = nil
+                endWatch()
                 startWatching()
             }
         case .failed(_, let message):
@@ -275,18 +370,26 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
-    /// Sends `action` for `row` and applies its result: a failure under `section`, or the
-    /// navigation it asks for.
-    private func act(_ action: String, row: String?, section: String?, values: [PluginScreenValue]? = nil) {
-        Task { [weak self] in await self?.perform(action, row: row, section: section, values: values) }
+    /// Sends `action` for `row` (or for `section`'s header menu, `sendsSection`) and applies its
+    /// result: a failure under `section`, or the navigation it asks for.
+    func act(
+        _ action: String, row: String?, section: String?, values: [PluginScreenValue]? = nil, sendsSection: Bool = false
+    ) {
+        Task { [weak self] in
+            await self?.perform(action, row: row, section: section, values: values, sendsSection: sendsSection)
+        }
     }
 
-    private func perform(_ action: String, row: String?, section: String?, values: [PluginScreenValue]? = nil) async {
+    private func perform(
+        _ action: String, row: String?, section: String?, values: [PluginScreenValue]? = nil, sendsSection: Bool = false
+    ) async {
         let key = row ?? action
         guard let stream, let watchId, !pending.contains(key) else { return }
         pending.insert(key)
         if let section { failures[section] = nil }
-        let result = await stream.act(watch: watchId, action: action, row: row, values: values)
+        let result = await stream.act(
+            watch: watchId, action: action, row: row, section: sendsSection ? section : nil, values: values
+        )
         pending.remove(key)
         apply(result, section: section)
     }
@@ -317,14 +420,14 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// A page pushed from one of the server menu's destinations is still that
     /// destination: it keeps the menu's pill, so its server stays named.
-    private func open(page: String) {
+    func open(page: String) {
         let screen = PluginScreenViewController(
             entry: entry, scope: scope, page: page, title: "", root: root, serverMenu: serverMenu, connection: pinned
         )
         Router.push(screen, from: self)
     }
 
-    private func present(page: String) {
+    func present(page: String) {
         let screen = PluginScreenViewController(entry: entry, scope: scope, page: page, title: "", root: root, connection: pinned)
         Router.present(screen, presentation: .sheet.inNavigation(), from: self)
     }
@@ -338,7 +441,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
-    private func openURL(_ text: String) {
+    func openURL(_ text: String) {
         guard let url = URL(string: text), ["http", "https"].contains(url.scheme) else { return }
         root.opener.follow(.webLink(url))
     }
@@ -361,11 +464,30 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         collectionView.selfSizingInvalidation = .enabled
         submitItem.style = .prominent
         submitItem.primaryAction = UIAction { [weak self] _ in self?.submit() }
+        installCollections()
     }
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
         navigationController?.setToolbarHidden(true, animated: animated)
+        // Each time the tiles come on screen they read their places again, as Pinned does.
+        previews.refresh()
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        // Leaving keeps what Edit changed, as Done would.
+        if editOrder != nil { finishEditing() }
+    }
+
+    /// A tiles section draws rows where two tiles do not fit: a narrow pane, Slide Over.
+    override func viewWillLayoutSubviews() {
+        super.viewWillLayoutSubviews()
+        let fit = Self.tileColumns(width: collectionView.bounds.width) >= 2
+        guard fit != tilesFit, collectionView.bounds.width > 0 else { return }
+        tilesFit = fit
+        collectionView.collectionViewLayout.invalidateLayout()
+        setNeedsUpdateProperties()
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -381,6 +503,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         search.install(on: self, alwaysVisible: false)
         search.onTextChange = { [weak self] text in
             guard let self, text != query else { return }
+            // A search shows only what it finds, which Edit would take for every item: typing
+            // ends Edit, as Done does.
+            if !text.trimmingCharacters(in: .whitespaces).isEmpty, editOrder != nil { finishEditing() }
             query = text
         }
         self.search = search
@@ -395,10 +520,17 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     override func updateProperties() {
+        // A drag in flight holds the list still: a new snapshot would pull the row from under it.
+        guard !isMoving else { return }
         let content = content
         if let prompt = content?.search?.prompt { installSearch(prompt) }
         title = content.map { $0.title.isEmpty ? fallbackTitle : $0.title } ?? fallbackTitle
+        tileDrawings = [:]
         super.updateProperties()
+        updateSwitcher()
+        moveGesture.isEnabled = editOrder != nil
+        holdGesture.isEnabled = editOrder != nil
+        collectionView.isEditing = editOrder != nil
         if let submit = content?.submit {
             submitItem.title = submit.title
             submitItem.accessibilityIdentifier = "screen.\(entry).\(page).submit"
@@ -416,7 +548,23 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let leading = showsClose || (presentingViewController != nil && navigationController?.viewControllers.first === self)
             ? [closeButton()] : []
         let more = pinMenu == nil ? [] : [moreButton()]
-        ListScreen.setBarItems(trailing: more + serverPill() + items, leading: leading, on: pinnedRouteNavigationItem)
+        let edit = content?.edit == nil || content?.state != nil ? [] : [updatedEditItem()]
+        ListScreen.setBarItems(trailing: more + edit + serverPill() + items, leading: leading, on: pinnedRouteNavigationItem)
+    }
+
+    /// Edit, or Done while editing; off while Done's order is on its way, and while a search
+    /// shows only some of the items.
+    private func updatedEditItem() -> UIBarButtonItem {
+        let editing = editOrder != nil
+        editItem.title = editing ? String(localized: "Done") : String(localized: "Edit")
+        editItem.style = editing ? .prominent : .plain
+        editItem.isEnabled = sentOrder == nil && (editing || !isSearching)
+        return editItem
+    }
+
+    /// A query filters the page's items now.
+    var isSearching: Bool {
+        content?.search != nil && !query.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
     /// The server menu's pill (on the Duo's rail, its symbol) for a page that is one of that
@@ -490,7 +638,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// A field's text, kept in the draft. The bar redraws only when Submit turns on or off, so
     /// typing never redraws the list.
-    private func type(_ text: String, into id: String) {
+    func type(_ text: String, into id: String) {
         let before = requirementsMet
         draft[id] = .string(text)
         if requirementsMet != before { setNeedsUpdateProperties() }
@@ -510,9 +658,10 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     override func sections() -> [ListSection<String, String>] {
         var sections: [ListSection<String, String>] = []
-        if showsHost, serverMenu == nil, hostServer != nil {
-            sections.append(ListSection(Self.hostSection, items: [Self.hostRow]))
-        }
+        // The host row leads the page, or ends it under a switcher's band, which filters what follows.
+        let host = showsHost && serverMenu == nil && hostServer != nil
+            ? ListSection(Self.hostSection, items: [Self.hostRow]) : nil
+        if let host, !switcherInBand { sections.append(host) }
         guard let content else {
             let state: LoadState = problem.map { .failed(title: $0, message: nil, retry: nil) } ?? (stalled ? stalledState : .loading(nil))
             return sections + [ListSection(Self.stateSection, items: [], state: ListStateRow(state: state, identifier: stateRowIdentifier))]
@@ -527,11 +676,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 state: .failed(title: problem, message: nil, retry: nil), identifier: stateRowIdentifier
             )))
         }
-        let searching = content.search != nil && !query.trimmingCharacters(in: .whitespaces).isEmpty
+        let searching = isSearching
         var matched = false
         var drawsUnknownKind = false
+        let order = editOrder ?? sentOrder
         for section in content.sections where shows(section) {
-            let rows = searching ? section.rows.filter(matches) : section.rows
+            let arranged = order.map { order in order.items(in: section, of: content).compactMap { locate($0)?.row } } ?? section.rows
+            let rows = searching ? arranged.filter(matches) : arranged
             if searching, rows.isEmpty { continue }
             matched = true
             // A search shows what it found, folded or not.
@@ -539,10 +690,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             let shown = folded ? [] : rows.flatMap { [$0] + openDetail(of: $0) }
             if shown.contains(where: { !$0.drawsAsItself }) { drawsUnknownKind = true }
             var items = shown.map(\.id)
+            if showsDropSlot(section) { items.append(Self.dropSlot + section.id) }
             if failures[section.id] != nil { items.append(Self.failureRow + section.id) }
             sections.append(ListSection(
                 section.id, header: header(of: section), footer: footer(of: section), items: items,
-                fold: fold(of: section, folded: folded)
+                fold: section.layout == nil ? fold(of: section, folded: folded) : nil
             ))
         }
         if searching, !matched {
@@ -558,6 +710,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if drawsUnknownKind {
             sections.append(ListSection(Self.updateSection, items: [Self.updateRow]))
         }
+        if let host, switcherInBand { sections.append(host) }
         return sections
     }
 
@@ -574,7 +727,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// The kind the row draws as: its own, or none for a row that stands in as its `fallback` (a
     /// newer kind, or a known one missing a field it needs).
-    private func drawnKind(_ row: PluginScreenRow) -> String {
+    func drawnKind(_ row: PluginScreenRow) -> String {
         row.drawsAsItself ? row.kind : ""
     }
 
@@ -582,6 +735,19 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// sits under the bar as a native page's does.
     override func layoutSection(for section: String, environment: NSCollectionLayoutEnvironment) -> NSCollectionLayoutSection? {
         let page = content?.sections.first(where: { $0.id == section })
+        if let page, let layout = page.layout {
+            let drawn = layout == .tiles && tilesFit
+                ? tileSection(section, environment: environment)
+                : tableSection(section, page: page, environment: environment, heading: true)
+            if page.header != nil || holdsTopTrailingControls(section) {
+                drawn.boundarySupplementaryItems += [headerItem()]
+            }
+            // A table's footer is the list's own; tiles take theirs under the last tile.
+            if layout == .tiles, tilesFit, footer(of: page) != nil {
+                drawn.boundarySupplementaryItems += [footerItem()]
+            }
+            return drawn
+        }
         guard let page, isDocument(page) else { return tableSection(section, page: page, environment: environment) }
         var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         config.backgroundColor = .clear
@@ -592,117 +758,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         layout.contentInsets.top = 4
         if footer(of: page) == nil { layout.contentInsets.bottom = 4 }
         return layout
-    }
-
-    // MARK: - Table
-
-    /// Whether a section's rows stand on a card (`PluginScreenStyle`): the host row, the page's
-    /// state and failures, and any section with rows of its own, except one of only notes, tiles
-    /// and documents, which stand on the page.
-    private func onCard(_ id: String, page: PluginScreenPage.Section?) -> Bool {
-        guard let page else { return id != Self.updateSection }
-        return page.rows.contains { row in
-            let kind = drawnKind(row)
-            return kind != "tiles" && kind != "markdown" && !isNote(row, in: page.id)
-        }
-    }
-
-    /// A section as a table: Settings' inset-grouped list, its header and footer the system's
-    /// around a card of its rows. Hairlines between items across the card, and an item's open
-    /// detail ruled from its title.
-    private func tableSection(
-        _ id: String, page: PluginScreenPage.Section?, environment: NSCollectionLayoutEnvironment
-    ) -> NSCollectionLayoutSection {
-        var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
-        config.backgroundColor = .clear
-        // Only a header with words: the host row's empty one would be a gap above its card. The
-        // section whose line holds the holding surface's controls has one either way.
-        config.headerMode = page.flatMap(header(of:)) != nil || holdsTopTrailingControls(id) ? .supplementary : .none
-        config.footerMode = page.flatMap(footer(of:)) == nil ? .none : .supplementary
-        config.itemSeparatorHandler = { [weak self] indexPath, configuration in
-            var configuration = configuration
-            guard let self else { return configuration }
-            // The card's edge closes the section: no line above the first row, none under the last.
-            configuration.topSeparatorVisibility = .hidden
-            let last = indexPath.item == collectionView.numberOfItems(inSection: indexPath.section) - 1
-            configuration.bottomSeparatorVisibility = last ? .hidden : .visible
-            let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem
-            configuration.bottomSeparatorInsets = item.map(rulesFromTitle) == true
-                ? UIListSeparatorConfiguration.automaticInsets : .zero
-            return configuration
-        }
-        config.trailingSwipeActionsConfigurationProvider = { [weak self] indexPath in
-            guard let self, let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem else { return nil }
-            return trailingSwipeActions(for: item)
-        }
-        return NSCollectionLayoutSection.list(using: config, layoutEnvironment: environment)
-    }
-
-    /// Whether the line under `item` starts at its item's title (the row's own separator guide)
-    /// rather than across the card: a detail row, and an item whose detail is open under it.
-    private func rulesFromTitle(_ item: String) -> Bool {
-        if parent(of: item) != nil { return true }
-        guard let row = locate(item)?.row else { return false }
-        return !openDetail(of: row).isEmpty
-    }
-
-    /// A footnote alone in its section is a note under the list, drawn bare like a footer.
-    private func isNote(_ row: PluginScreenRow, in section: String) -> Bool {
-        drawnKind(row) == "text" && row.style == "footnote"
-            && content?.sections.first { $0.id == section }?.rows.count == 1
-    }
-
-    /// Whether an item row matches the query by its title, subtitle or status; other rows stay.
-    private func matches(_ row: PluginScreenRow) -> Bool {
-        guard row.kind == "item" else { return true }
-        let fields = [row.title, row.subtitle, row.status?.text].compactMap { $0 }
-        return FuzzyMatch.matchesAny(query: query.trimmingCharacters(in: .whitespaces), fields: fields)
-    }
-
-    private func shows(_ section: PluginScreenPage.Section) -> Bool {
-        guard let when = section.when else { return true }
-        return draft[when.field] == .string(when.is)
-    }
-
-    /// Whether `section` is folded now: the person's choice, else the server's. A section with no
-    /// header has nothing to unfold it by, so it never folds.
-    private func isFolded(_ section: PluginScreenPage.Section) -> Bool {
-        section.header != nil && (folds[section.id] ?? section.collapsed ?? false)
-    }
-
-    /// The fold of a section the server sent `collapsed`, either way; nil for any other.
-    private func fold(of section: PluginScreenPage.Section, folded: Bool) -> ListFold? {
-        guard section.collapsed != nil, section.header != nil else { return nil }
-        let id = section.id
-        return ListFold(isFolded: folded, identifier: "screen.\(entry).\(page).\(id)") { [weak self] in
-            self?.folds[id] = !folded
-        }
-    }
-
-    /// The detail rows `row` shows under it: none until the person opens them.
-    private func openDetail(of row: PluginScreenRow) -> [PluginScreenRow] {
-        row.drawsAsItself && expanded.contains(row.id) ? row.detailRows : []
-    }
-
-    private func toggleDetail(_ id: String) {
-        if expanded.contains(id) { expanded.remove(id) } else { expanded.insert(id) }
-    }
-
-    /// The section's header, with this app's name for the server when it asks for it.
-    private func header(of section: PluginScreenPage.Section) -> String? {
-        guard section.namesHost == true, let name = hostServer?.name else { return section.header }
-        return [section.header, name].compactMap { $0 }.joined(separator: " \u{00B7} ")
-    }
-
-    /// The chosen options' footers, then the section's own.
-    private func footer(of section: PluginScreenPage.Section) -> String? {
-        let chosen = section.rows.compactMap { row -> String? in
-            guard row.kind == "choice" else { return nil }
-            let value = choice(of: row)
-            return row.options?.first { $0.value == value }?.footer
-        }
-        let lines = chosen + [section.footer].compactMap { $0 }
-        return lines.isEmpty ? nil : lines.joined(separator: " ")
     }
 
     /// A form starts from the values its rows carry; the person's edits win from then on.
@@ -739,11 +794,13 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
-    /// The row with `id` on the page now, an item's detail rows included, and its section's id.
+    /// The row with `id` on the page now, an item's detail rows included, and its section's id:
+    /// in Edit, the section it was dragged to.
     func locate(_ id: String) -> (row: PluginScreenRow, section: String)? {
+        let moved = (editOrder ?? sentOrder)?.section(of: id)
         for section in content?.sections ?? [] {
             for row in section.rows {
-                if row.id == id { return (row, section.id) }
+                if row.id == id { return (row, moved ?? section.id) }
                 if let inner = row.detailRows.first(where: { $0.id == id }) { return (inner, section.id) }
             }
         }
@@ -751,7 +808,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     /// The item whose detail holds the row `id`, if it is a detail row.
-    private func parent(of id: String) -> PluginScreenRow? {
+    func parent(of id: String) -> PluginScreenRow? {
         for section in content?.sections ?? [] {
             if let parent = section.rows.first(where: { $0.detailRows.contains { $0.id == id } }) { return parent }
         }
@@ -774,27 +831,33 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             let section = String(item.dropFirst(Self.failureRow.count))
             return AnyHashable(failures[section.isEmpty ? Self.failureSection : section])
         }
+        if item.hasPrefix(Self.dropSlot) { return AnyHashable(dropSlotIsTile(item)) }
         guard let (row, _) = locate(item) else { return AnyHashable(0) }
         if row.kind == "markdown" {
             // A document draws in the theme's own colours, and reads through the page's server.
             return AnyHashable([AnyHashable(row), AnyHashable(ThemeRuntimeState.currentThemeID()), AnyHashable(connection?.currentServerId)])
         }
-        if row.kind == "tiles" {
-            return AnyHashable([AnyHashable(row), AnyHashable(connection?.currentServerId)])
+        if let drawing = tileDrawing(of: item) {
+            // Read here, so a preview or a chat's state arriving redraws the tile.
+            return AnyHashable([
+                AnyHashable(row), AnyHashable(PluginScreenTileInputs(drawing: drawing, display: root.sessionRows.display)),
+                AnyHashable(editOrder?.section(of: item) != nil),
+            ])
         }
         let draftValue: JSONValue? = row.kind == "field" ? nil : draft[item]
         // An item keeps its section's action column while any item there has an action.
         let reserves = row.kind == "item" && locate(item).map { reservesAction(in: $0.section) } == true
         return AnyHashable([
             AnyHashable(row), AnyHashable(draftValue), AnyHashable(pending.contains(item)), AnyHashable(expanded.contains(item)),
-            AnyHashable(reserves),
+            AnyHashable(reserves), AnyHashable(editOrder?.section(of: item) != nil),
         ])
     }
 
     // MARK: - Clock
 
-    /// The clock follows the rows the list shows now.
+    /// The headings (not rows) and the clock follow the rows the list shows now.
     override func snapshotDidApply() {
+        refreshHeadings()
         updateClock()
     }
 
@@ -879,20 +942,46 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         self?.configureMarkdown(cell, id: id)
     }
 
-    private lazy var tilesCell = UICollectionView.CellRegistration<PluginScreenTilesCell, String> { [weak self] cell, _, id in
-        guard let self, let (row, section) = locate(id) else { return }
-        cell.configure(row, identifier: identifier(row.id, in: section), connection: connection, palette: palette)
+    private lazy var tileCell = UICollectionView.CellRegistration<PluginScreenTileCell, String> { [weak self] cell, _, id in
+        guard let self, let (row, section) = locate(id), case .tile(let content)? = tileDrawing(of: id) else { return }
+        cell.show(content, moves: editOrder?.section(of: id) != nil, palette: palette, identifier: identifier(row.id, in: section))
+        cell.accessibilityCustomActions = itemAccessibilityActions(row, section: section)
+    }
+
+    private lazy var sessionCell = UICollectionView.CellRegistration<UICollectionViewListCell, String> { [weak self] cell, _, id in
+        guard let self, let (row, section) = locate(id), case .session(let content)? = tileDrawing(of: id) else { return }
+        var background = UIBackgroundConfiguration.listCell()
+        background.backgroundColor = palette.ui.bgHighlight
+        background.cornerRadius = 16
+        cell.backgroundConfiguration = background
+        // The card keeps its own background: the kit paints no card behind it.
+        cell.configurationUpdateHandler = { _, _ in }
+        Self.lift(cell, false)
+        // In Edit it moves by a long press or its handle, as a row does.
+        cell.accessories = editOrder?.section(of: id) != nil ? [.reorder(displayed: .always)] : []
+        cell.contentConfiguration = SessionListEntryConfiguration(
+            row: content, display: root.sessionRows.display, themeID: ThemeRuntimeState.currentThemeID(),
+            iconAssetCache: connection?.iconAssetCache, actions: sessionActions(for: row)
+        )
+        cell.accessibilityIdentifier = identifier(row.id, in: section)
+        cell.accessibilityCustomActions = itemAccessibilityActions(row, section: section)
+    }
+
+    private lazy var dropCell = UICollectionView.CellRegistration<PluginScreenDropSlotCell, String> { [weak self] cell, _, id in
+        guard let self else { return }
+        let section = String(id.dropFirst(Self.dropSlot.count))
+        cell.show(tile: dropSlotIsTile(id), palette: palette, identifier: "\(listName).\(section).drop")
     }
 
     override func prepareRegistrations() {
-        _ = (hostCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell, tilesCell)
+        _ = (hostCell, fieldCell, editorCell, menuCell, segmentedCell, markdownCell, tileCell, sessionCell, dropCell)
     }
 
     override func dequeue(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
         let cell = dequeueRow(item, at: indexPath)
         guard let cell = cell as? UICollectionViewListCell else { return cell }
-        // Rows stand on their section's card; tiles and documents keep their own.
-        if !(cell is PluginScreenTilesCell), !(cell is PluginScreenMarkdownCell) {
+        // Rows stand on their section's card; session cards and documents keep their own.
+        if !(cell is PluginScreenMarkdownCell), !(cell is PluginScreenDropSlotCell), cell.contentConfiguration as? SessionListEntryConfiguration == nil {
             let section = dataSource?.sectionIdentifier(for: indexPath.section)
             let onCard = section.map { id in onCard(id, page: content?.sections.first { $0.id == id }) } ?? true
             PluginScreenStyle.paintRow(cell, onCard: onCard)
@@ -918,16 +1007,20 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// The registrations a row can be drawn by.
     enum RowCell: Hashable {
-        case host, tiles, editor, field, segmented, menu, markdown, card, plain
+        case host, tile, session, drop, editor, field, segmented, menu, markdown, card, plain
     }
 
     /// Which registration draws `item` now, from its kind and fields and its section: a text row
     /// is a card as a note and a plain row otherwise, so the same row can change between them.
     func rowCell(_ item: String) -> RowCell {
         if item == Self.hostRow { return .host }
+        if item.hasPrefix(Self.dropSlot) { return .drop }
         guard let (row, section) = locate(item) else { return .card }
+        if let drawing = tileDrawing(of: item) {
+            if case .session = drawing { return .session }
+            return .tile
+        }
         switch drawnKind(row) {
-        case "tiles": return .tiles
         case "field" where row.input == "multiline": return .editor
         case "field": return .field
         // Up to three options fit a segmented control; more open a menu.
@@ -945,7 +1038,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     private func dequeueRow(_ item: String, at indexPath: IndexPath) -> UICollectionViewCell {
         switch rowCell(item) {
         case .host: collectionView.dequeueConfiguredReusableCell(using: hostCell, for: indexPath, item: item)
-        case .tiles: collectionView.dequeueConfiguredReusableCell(using: tilesCell, for: indexPath, item: item)
+        case .tile: collectionView.dequeueConfiguredReusableCell(using: tileCell, for: indexPath, item: item)
+        case .session: collectionView.dequeueConfiguredReusableCell(using: sessionCell, for: indexPath, item: item)
+        case .drop: collectionView.dequeueConfiguredReusableCell(using: dropCell, for: indexPath, item: item)
         case .editor: collectionView.dequeueConfiguredReusableCell(using: editorCell, for: indexPath, item: item)
         case .field: collectionView.dequeueConfiguredReusableCell(using: fieldCell, for: indexPath, item: item)
         case .segmented: collectionView.dequeueConfiguredReusableCell(using: segmentedCell, for: indexPath, item: item)
@@ -957,7 +1052,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     /// `screen.<entry>.<page>.<section>.<row>`, from the page's own ids.
-    private func identifier(_ row: String, in section: String) -> String { "screen.\(entry).\(page).\(section).\(row)" }
+    func identifier(_ row: String, in section: String) -> String { "screen.\(entry).\(page).\(section).\(row)" }
 
     /// `value`, `text`, `toggle`, and a kind this app does not know.
     override func configure(_ cell: UICollectionViewListCell, item: String) {
@@ -1001,7 +1096,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             let style: UIFont.TextStyle = row.style == "footnote" ? .footnote : .body
             let mono = row.mono == true
             // Monospaced text (a job's output) is written in the theme's tool-output colour.
-            let color = tone(row.tone, palette: palette) ?? (mono ? palette.ui.toolOutput : palette.ui.fg)
+            let color = PluginScreenStyle.tone(row.tone, palette: palette) ?? (mono ? palette.ui.toolOutput : palette.ui.fg)
             cell.contentConfiguration = ControlViewContent(insets: .init(top: 10, leading: 0, bottom: 10, trailing: 0)) {
                 if row.selectable == true {
                     let selectable = ControlRowViews.selectableText(text, style: style, color: color)
@@ -1085,18 +1180,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         palette: ThemePalette
     ) {
         let hasDetail = !row.detailRows.isEmpty
+        let moves = editOrder?.section(of: row.id) != nil
         ListScreen.buttonRow(cell, identifier: id, label: row.title, value: itemValue(row, at: Date())) { [weak self] in
-            if let page = row.push {
-                self?.open(page: page)
-            } else if let url = row.url {
-                self?.openURL(url)
-            } else if let file = row.file {
-                self?.openFile(file)
-            } else if let link = row.link {
-                self?.openLink(link)
-            } else if hasDetail {
-                self?.toggleDetail(row.id)
-            }
+            // In Edit a row moves; it opens nothing.
+            guard self?.editOrder == nil else { return }
+            self?.openItem(row)
         }
         // The trailing columns every row lines up on (`PluginScreenStyle.actionWidth`,
         // `chevronWidth`): the action's button and the detail's chevron, on the title's line in the
@@ -1117,16 +1205,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         } else if row.push != nil {
             accessories.append(.disclosureIndicator(options: .init(reservedLayoutWidth: chevronSlot, tintColor: style.value)))
         }
+        if moves { accessories.append(.reorder(displayed: .always)) }
         cell.accessories = accessories
         cell.trailingControls = controls
         cell.accessibilityElements = [cell.element] + controls
-        // VoiceOver reaches the swipe actions as the row's own actions.
-        cell.element.accessibilityCustomActions = rowActions(for: row.id).map { action in
-            UIAccessibilityCustomAction(name: action.title) { _ in
-                action.handler { _ in }
-                return true
-            }
-        }
+        // VoiceOver reaches the swipe actions (or the menu) as the row's own actions.
+        cell.element.accessibilityCustomActions = itemAccessibilityActions(row, section: section)
         // Its lines start at its title, which its open detail lines up under (`titleInset`).
         cell.contentConfiguration = ControlViewContent(
             insets: PluginScreenStyle.itemInsets, separatorLeading: titleInset(of: row)
@@ -1140,10 +1224,74 @@ final class PluginScreenViewController: ListScreenController<String, String> {
                 return view
             }
             return Self.atLeastRowHeight(PluginScreenStyle.item(
-                row, style: style, tone: tone(row.status?.tone, palette: palette), count: count,
+                row, style: style, tone: PluginScreenStyle.tone(row.status?.tone, palette: palette), count: count,
                 action: button, reservesAction: reservesAction, chevron: chevron, icon: icon
             ))
         }
+    }
+
+    /// What an item opens on a tap: the page it pushes, its web page, its host file, its link, or
+    /// its detail in place.
+    func openItem(_ row: PluginScreenRow) {
+        if let page = row.push {
+            open(page: page)
+        } else if let url = row.url {
+            openURL(url)
+        } else if let file = row.file {
+            openFile(file)
+        } else if let link = row.link {
+            openLink(link)
+        } else if !row.detailRows.isEmpty {
+            toggleDetail(row.id)
+        }
+    }
+
+    /// What an item of a tiles section draws, read once per pass; nil for any other row, and for
+    /// every item while tiles do not fit (they draw as rows).
+    func tileDrawing(of item: String) -> PluginScreenTileDrawing? {
+        if let drawing = tileDrawings[item] { return drawing }
+        guard tilesFit, let (row, section) = locate(item), drawnKind(row) == "item", parent(of: item) == nil,
+              content?.sections.first(where: { $0.id == section })?.layout == .tiles else { return nil }
+        let drawing = tileDrawing(row)
+        tileDrawings[item] = drawing
+        return drawing
+    }
+
+    /// VoiceOver's actions for an item: its menu's when it has one, else its swipe actions.
+    private func itemAccessibilityActions(_ row: PluginScreenRow, section: String) -> [UIAccessibilityCustomAction] {
+        if let menu = row.menu, !menu.isEmpty { return menuAccessibilityActions(menu, row: row.id, section: section) }
+        return rowActions(for: row.id).map { action in
+            UIAccessibilityCustomAction(name: action.title) { _ in
+                action.handler { _ in }
+                return true
+            }
+        }
+    }
+
+    /// A tile and a session card open their item on a tap, outside Edit.
+    override func isSelectable(_ item: String) -> Bool {
+        editOrder == nil && tileDrawing(of: item) != nil
+    }
+
+    override func select(_ item: String) {
+        guard let row = locate(item)?.row else { return }
+        openItem(row)
+    }
+
+    /// An item's context menu: its `menu` when it has one, else its swipe actions (the kit's). In
+    /// Edit, a long press drags instead.
+    override func collectionView(
+        _ collectionView: UICollectionView, contextMenuConfigurationForItemsAt indexPaths: [IndexPath], point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard editOrder == nil else { return nil }
+        guard let indexPath = indexPaths.first, let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem,
+              let (row, section) = locate(item), drawnKind(row) == "item", let menu = row.menu, !menu.isEmpty else {
+            return super.collectionView(collectionView, contextMenuConfigurationForItemsAt: indexPaths, point: point)
+        }
+        let identifier = identifier(row.id, in: section)
+        return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
+            UIMenu(children: self?.menuElements(menu, row: row.id, section: section, identifier: identifier) ?? [])
+        })
     }
 
     /// An item's swipe actions, which its context menu offers too (`ListScreenController`): each
@@ -1176,94 +1324,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         content?.sections.first { $0.id == section }?.rows.contains { $0.drawsAsItself && $0.itemAction != nil } == true
     }
 
-    /// What an item's element says after its title: its subtitle, status, count and progress.
-    private func itemValue(_ row: PluginScreenRow, at now: Date) -> String {
-        [
-            row.subtitle,
-            row.status?.text,
-            row.since.map { ElapsedCount.spokenText(since: ElapsedCount.start(epochMilliseconds: $0), at: now) },
-            row.progress.map { (min(max($0, 0), 1)).formatted(.percent.precision(.fractionLength(0))) },
-        ].compactMap { $0 }.joined(separator: ", ")
-    }
-
-    /// `content` in a view at least as tall as a list row's minimum (44 pt with the item's insets),
-    /// centred in it: a one-line row is a full tap target, a taller one is as tall as its lines.
-    private static func atLeastRowHeight(_ content: UIView) -> UIView {
-        let container = UIView()
-        content.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(content)
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: container.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            content.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-            content.topAnchor.constraint(greaterThanOrEqualTo: container.topAnchor),
-            container.heightAnchor.constraint(
-                greaterThanOrEqualToConstant: 44 - PluginScreenStyle.itemInsets.top - PluginScreenStyle.itemInsets.bottom
-            ),
-        ])
-        return container
-    }
-
-    /// How far an item sets its title in from the row's content margin: the symbol's column and
-    /// the space after it.
-    private func titleInset(of row: PluginScreenRow) -> CGFloat {
-        row.symbol == nil && row.icon == nil ? 0 : PluginScreenStyle.symbolWidth + PluginScreenStyle.symbolGap
-    }
-
-    /// An item's action: a small bordered button, red for a destructive one, off while it
-    /// runs. It asks first when its action has a confirmation.
-    private func actionButton(
-        _ action: PluginScreenRow.ItemAction, row: PluginScreenRow, section: String, identifier id: String, enabled: Bool,
-        style: SettingsStyle
-    ) -> UIButton {
-        let tint = action.role == "destructive" ? style.destructive : style.accent
-        // The list cell does not pass its tint down to an accessory: the colours are the button's.
-        let button = UIButton(configuration: PluginScreenStyle.actionConfiguration(title: action.title, tint: tint))
-        button.tintColor = tint
-        button.isEnabled = enabled && action.disabled != true
-        button.accessibilityIdentifier = "\(id).action"
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        button.addAction(UIAction { [weak self, weak button] _ in
-            self?.ask(
-                action.confirm, destructive: action.role == "destructive", identifier: "\(id).action.confirm", anchor: button
-            ) { self?.act(action.id, row: row.id, section: section) }
-        }, for: .primaryActionTriggered)
-        return button
-    }
-
-    /// The chevron that opens an item's detail in place: right while closed, down while open.
-    private func detailButton(_ row: PluginScreenRow, identifier id: String, style: SettingsStyle) -> UIButton {
-        let open = expanded.contains(row.id)
-        var configuration = UIButton.Configuration.plain()
-        configuration.image = UIImage(systemName: open ? "chevron.down" : "chevron.right")
-        configuration.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(textStyle: .footnote)
-            .applying(UIImage.SymbolConfiguration(weight: .semibold))
-        configuration.baseForegroundColor = style.value
-        // No vertical insets: on the title's line it sits on the text's baseline, as a glyph would;
-        // the cell widens its tap target (`SidebarListCell.hitTest`).
-        configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0)
-        let button = UIButton(configuration: configuration)
-        button.contentHorizontalAlignment = .trailing
-        button.accessibilityIdentifier = "\(id).detail"
-        button.accessibilityLabel = String(localized: "Details")
-        button.accessibilityValue = open ? String(localized: "Expanded") : String(localized: "Collapsed")
-        button.addAction(UIAction { [weak self] _ in self?.toggleDetail(row.id) }, for: .primaryActionTriggered)
-        return button
-    }
-
-    private func tapButton(_ row: PluginScreenRow, section: String) {
-        if let url = row.url { return openURL(url) }
-        guard let action = row.action else { return }
-        ask(
-            row.confirm, destructive: row.role == "destructive", identifier: "\(identifier(row.id, in: section)).confirm",
-            anchor: indexPath(for: row.id).flatMap(collectionView.cellForItem(at:))
-        ) { [weak self] in self?.act(action, row: row.id, section: section) }
-    }
-
     /// Runs `perform`, after the confirmation `confirm` describes when there is one: a button
     /// row's and an item's action ask the same way.
-    private func ask(
+    func ask(
         _ confirm: PluginScreenRow.Confirm?, destructive: Bool, identifier: String, anchor: UIView?,
         perform: @escaping () -> Void
     ) {
@@ -1274,117 +1337,46 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         ).present(from: self, anchor: anchor, onConfirm: perform)
     }
 
-    private func configureField(_ cell: SSHTerminalTextFieldCell, id: String) {
-        guard let (row, section) = locate(id) else { return }
-        cell.configure(
-            text: draft[id].flatMap { if case .string(let text) = $0 { text } else { nil } } ?? "",
-            placeholder: row.placeholder ?? row.label ?? "",
-            identifier: identifier(row.id, in: section),
-            label: row.label,
-            isSecure: row.input == "secret",
-            keyboard: row.input == "number" ? .numberPad : row.input == "url" ? .URL : .default,
-            textColor: palette.ui.fg,
-            enabled: pending.isEmpty
-        ) { [weak self] text in self?.type(text, into: id) }
+    /// The switcher in the toolbar on a Mac, where the page has a bar; under the bar (or at the
+    /// page's top, in a drawer) everywhere else.
+    lazy var toolbarSwitcher = PluginScreenSwitcherControl()
+
+    /// The list starts under the switcher's band, which the bar's scroll edge effect covers.
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        let height = switcherBand.isHidden ? 0 : switcherBand.frame.height
+        guard height != switcherBandHeight else { return }
+        let atTop = collectionView.contentOffset.y <= -collectionView.adjustedContentInset.top + 1
+        switcherBandHeight = height
+        collectionView.contentInset.top = height
+        collectionView.verticalScrollIndicatorInsets.top = height
+        if atTop { collectionView.contentOffset.y = -collectionView.adjustedContentInset.top }
     }
 
-    private func configureEditor(_ cell: SettingsTextViewRowCell, id: String) {
-        guard let (row, section) = locate(id) else { return }
-        let lineHeight = UIFont.preferredFont(forTextStyle: .body).lineHeight
-        let placeholder = row.placeholder ?? row.label ?? ""
-        cell.configure(
-            text: draft[id].flatMap { if case .string(let text) = $0 { text } else { nil } } ?? "",
-            placeholder: placeholder,
-            identifier: identifier(row.id, in: section),
-            accessibilityLabel: placeholder,
-            minHeight: lineHeight * 3 + SettingsTextViewRowCell.verticalInsets,
-            maxHeight: lineHeight * 8 + SettingsTextViewRowCell.verticalInsets,
-            onChange: { [weak self] text in self?.type(text, into: id) },
-            onCaretMove: { [weak self] textView in
-                guard let self, let range = textView.selectedTextRange else { return }
-                let caret = textView.convert(textView.caretRect(for: range.end), to: collectionView)
-                collectionView.scrollRectToVisible(caret.insetBy(dx: 0, dy: -12), animated: false)
-            }
-        )
-        cell.textView.textColor = palette.ui.fg
-        cell.textView.autocapitalizationType = .none
-        cell.textView.autocorrectionType = .no
-    }
-
-    private func configureMenu(_ cell: SettingsMenuRowCell, id: String) {
-        guard let (row, section) = locate(id) else { return }
-        let options = row.options ?? []
-        let current = choice(of: row)
-        cell.configure(
-            title: row.label ?? "",
-            identifier: identifier(row.id, in: section),
-            isEnabled: row.disabled != true && !pending.contains(row.id),
-            value: options.first { $0.value == current }?.title ?? current
-        ) { [weak self] in
-            options.map { option in
-                SettingsMenuOption(title: option.title, selected: option.value == current) {
-                    self?.change(row.id, to: .string(option.value))
-                }
-            }
+    /// In Edit an item moves within its section and into any other reorderable one; anything else
+    /// stays in its section, as the kit keeps it.
+    override func collectionView(
+        _ collectionView: UICollectionView,
+        targetIndexPathForMoveOfItemFromOriginalIndexPath originalIndexPath: IndexPath,
+        atCurrentIndexPath currentIndexPath: IndexPath,
+        toProposedIndexPath proposedIndexPath: IndexPath
+    ) -> IndexPath {
+        guard let order = editOrder, let from = dataSource?.sectionIdentifier(for: originalIndexPath.section),
+              let to = dataSource?.sectionIdentifier(for: proposedIndexPath.section), order.moves(from), order.moves(to) else {
+            let target = super.collectionView(
+                collectionView, targetIndexPathForMoveOfItemFromOriginalIndexPath: originalIndexPath,
+                atCurrentIndexPath: currentIndexPath, toProposedIndexPath: proposedIndexPath
+            )
+            dropTarget = nil
+            return target
         }
+        // The heading of the section it would land in shows it.
+        dropTarget = to
+        return proposedIndexPath
     }
 
-    private func configureSegmented(_ cell: AgentNativeEditSegmentedCell, id: String) {
-        guard let (row, section) = locate(id) else { return }
-        let options = row.options ?? []
-        let current = choice(of: row)
-        cell.configure(
-            titles: options.map(\.title),
-            selectedIndex: options.firstIndex { $0.value == current } ?? 0,
-            identifier: identifier(row.id, in: section)
-        ) { [weak self] index in
-            guard options.indices.contains(index) else { return }
-            self?.change(row.id, to: .string(options[index].value))
-        }
-    }
-
-    /// A `markdown` row: its document, reading host files in its folder through the page's server.
-    /// Its audio cards play through the connection's one player, as a chat's do, so a track
-    /// started here is the one the now-playing pill shows and outlives the page.
-    private func configureMarkdown(_ cell: PluginScreenMarkdownCell, id: String) {
-        guard let (row, section) = locate(id) else { return }
-        let connection = connection
-        let access = connection?.apiClient.map { api in
-            FileViewerFileAccess(
-                source: .hostFile, serverId: connection?.currentServerId, workspaceId: "", worktreeId: nil,
-                sessionId: nil, workspaceRuntime: nil
-            ).markdownResourceAccess(api: api, audioPlayer: connection?.audioPlayer)
-        }
-        cell.configure(
-            row, identifier: identifier(row.id, in: section), access: access ?? .empty,
-            themeID: ThemeRuntimeState.currentThemeID()
-        )
-    }
-
-    private func choice(of row: PluginScreenRow) -> String {
-        if case .string(let value) = draft[row.id] { return value }
-        return row.stringValue ?? ""
-    }
-
-    /// A toggle or choice changed: a form keeps it in its draft, any other page acts on it.
-    private func change(_ id: String, to value: JSONValue) {
-        if isForm {
-            draft[id] = value
-            setNeedsUpdateProperties()
-            return
-        }
-        guard let (row, section) = locate(id), let action = row.action else { return }
-        act(action, row: id, section: section, values: [PluginScreenValue(field: id, value: value)])
-    }
-
-    private func tone(_ tone: String?, palette: ThemePalette) -> UIColor? {
-        switch tone {
-        case "secondary": palette.ui.comment
-        case "accent": palette.ui.blue
-        case "success": palette.ui.green
-        case "warning": palette.ui.orange
-        case "danger": palette.ui.red
-        default: nil
-        }
+    /// Under a switcher's band the band holds the surface's controls (`updateSwitcher`).
+    override func holdsControlsInList() -> Bool {
+        !switcherInBand
     }
 }

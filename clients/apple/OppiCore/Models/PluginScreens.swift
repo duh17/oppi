@@ -19,7 +19,7 @@ enum PluginScreens {
     static let rowFields: [String: Set<String>] = [
         "item": [
             "title", "subtitle", "symbol", "status", "push", "url", "file", "link", "since", "progress", "action", "actions",
-            "detail",
+            "menu", "detail",
         ],
         "value": ["label", "value", "mono"],
         "text": ["text", "style", "mono", "tone", "selectable"],
@@ -28,7 +28,6 @@ enum PluginScreens {
         "button": ["title", "role", "action", "url", "confirm", "disabled"],
         "field": ["label", "placeholder", "value", "input"],
         "markdown": ["markdown", "folder", "rev", "loadsLiveData"],
-        "tiles": ["items"],
     ]
 
     static var rowKinds: Set<String> { Set(rowFields.keys) }
@@ -102,11 +101,23 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         var footer: String?
         let rows: [PluginScreenRow]
         var when: When?
-        /// A fold the header toggles: the state the section opens in. The page keeps the
-        /// person's own while it is open. One this app cannot read is an open section.
+        /// A fold the header toggles: the state the section opens in. The person's own choice is
+        /// kept on the device (`PluginScreenDeviceMemory`). One this app cannot read is an open
+        /// section.
         var collapsed: Bool?
+        /// `rows` or `tiles`: a collection of its items under a heading. Any other reads as none:
+        /// the section's rows as Settings draws them.
+        var layout: Layout?
+        /// The heading's … menu, on a section with a layout and a header.
+        var menu: [PluginScreenMenuEntry]?
+        /// Edit moves its items, within it and to any other reorderable section.
+        var reorderable: Bool?
 
-        private enum Keys: String, CodingKey { case id, header, namesHost, footer, rows, when, collapsed }
+        enum Layout: String, Decodable, Sendable { case rows, tiles }
+
+        private enum Keys: String, CodingKey {
+            case id, header, namesHost, footer, rows, when, collapsed, layout, menu, reorderable
+        }
 
         init(from decoder: Decoder) throws {
             let container = try decoder.container(keyedBy: Keys.self)
@@ -117,7 +128,29 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
             rows = try container.decode([PluginScreenRow].self, forKey: .rows)
             when = try container.decodeIfPresent(When.self, forKey: .when)
             collapsed = (try? container.decodeIfPresent(Bool.self, forKey: .collapsed)) ?? nil
+            layout = (try? container.decodeIfPresent(Layout.self, forKey: .layout)) ?? nil
+            menu = PluginScreenMenuEntry.readable(container, .menu)
+            reorderable = (try? container.decodeIfPresent(Bool.self, forKey: .reorderable)) ?? nil
         }
+    }
+
+    /// Pages of the view to choose between at the top: choosing an option watches its `page` in
+    /// place. `selected` names this page's option.
+    struct Switcher: Decodable, Sendable, Equatable {
+        struct Option: Decodable, Sendable, Equatable {
+            let id: String
+            let title: String
+            let page: String
+        }
+
+        let id: String
+        let options: [Option]
+        let selected: String
+    }
+
+    /// Edit in the bar: Done sends `action` the new order of the reorderable sections.
+    struct Edit: Decodable, Sendable, Equatable {
+        let action: String
     }
 
     /// The page in one line, for places that list it without opening it (the chat's pill, a
@@ -148,13 +181,19 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     var summary: Summary?
     var state: State?
     var search: Search?
+    /// One this app cannot read (a newer shape) reads as absent: the page shows its own option.
+    var switcher: Switcher?
+    /// One this app cannot read reads as absent: no Edit.
+    var edit: Edit?
     var bar: [BarItem]?
     let sections: [Section]
     var submit: Submit?
     /// The page as plain text, when its author wrote one (`oppi view show` prints it).
     var fallback: String?
 
-    private enum Keys: String, CodingKey { case title, summary, state, search, bar, sections, submit, fallback }
+    private enum Keys: String, CodingKey {
+        case title, summary, state, search, switcher, edit, bar, sections, submit, fallback
+    }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
@@ -162,6 +201,8 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
         summary = (try? container.decodeIfPresent(Summary.self, forKey: .summary)) ?? nil
         state = try container.decodeIfPresent(State.self, forKey: .state)
         search = try container.decodeIfPresent(Search.self, forKey: .search)
+        switcher = (try? container.decodeIfPresent(Switcher.self, forKey: .switcher)) ?? nil
+        edit = (try? container.decodeIfPresent(Edit.self, forKey: .edit)) ?? nil
         bar = try container.decodeIfPresent([BarItem].self, forKey: .bar)
         sections = try container.decode([Section].self, forKey: .sections)
         submit = try container.decodeIfPresent(Submit.self, forKey: .submit)
@@ -213,14 +254,6 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         var disabled: Bool?
     }
 
-    /// A place a `tiles` row previews: a pane link, and the words over the place's own.
-    struct Tile: Decodable, Sendable, Equatable, Hashable {
-        let id: String
-        let link: String
-        var title: String?
-        var subtitle: String?
-    }
-
     let kind: String
     let id: String
     /// The row as plain text, its text floor: the author's, or the server's for a row kind newer
@@ -250,10 +283,10 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     /// An item's swipe actions (`actions` on the wire), first nearest the edge; its context menu
     /// offers them too.
     var itemActions: [ItemAction]?
+    /// An item's context menu in place of its swipe actions, with submenus and checkmarks.
+    var menu: [PluginScreenMenuEntry]?
     /// An item's rows behind its disclosure. Rows inside it carry no detail of their own.
     var detail: [PluginScreenRow]?
-    /// A `tiles` row's places.
-    var items: [Tile]?
     var label: String?
     /// A string for `value`, `choice` and `field`; a bool for `toggle`.
     var value: JSONValue?
@@ -282,7 +315,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var unreadable: Set<String> = []
 
     private enum Keys: String, CodingKey {
-        case kind, id, fallback, title, subtitle, symbol, icon, status, push, url, file, link, since, progress, actions, detail, items
+        case kind, id, fallback, title, subtitle, symbol, icon, status, push, url, file, link, since, progress, actions, menu, detail
         case label, value, mono, text, style, tone
         case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
     }
@@ -315,7 +348,6 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         since = read(.since)
         progress = read(.progress)
         detail = read(.detail)
-        items = read(.items)
         label = read(.label)
         value = read(.value)
         mono = read(.mono)
@@ -327,6 +359,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         if kind == "item" {
             itemAction = read(.action)
             itemActions = read(.actions)
+            menu = PluginScreenMenuEntry.readable(container, .menu)
         } else {
             action = read(.action)
         }
@@ -356,7 +389,6 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         case "choice": label != nil && stringValue != nil && options?.isEmpty == false
         case "field": true
         case "markdown": markdown != nil
-        case "tiles": items?.isEmpty == false
         default: false
         }
     }
@@ -375,6 +407,73 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     }
 }
 
+/// One entry of a section's header menu or an item's context menu: an action the app sends for
+/// the row or section with the values it carries (which only choose among the page's entries),
+/// a page it opens, or a group of entries (a submenu, or `inline` a run set apart by separators).
+enum PluginScreenMenuEntry: Decodable, Sendable, Equatable, Hashable {
+    case action(PluginScreenRow.ItemAction, values: [PluginScreenValue], checked: Bool)
+    case page(title: String, symbol: String?, push: String?, present: String?)
+    case group(title: String?, symbol: String?, inline: Bool, children: [PluginScreenMenuEntry])
+
+    private enum Keys: String, CodingKey { case id, title, symbol, values, checked, push, present, inline, children }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: Keys.self)
+        let symbol = try container.decodeIfPresent(String.self, forKey: .symbol)
+        if container.contains(.children) {
+            self = .group(
+                title: try container.decodeIfPresent(String.self, forKey: .title),
+                symbol: symbol,
+                inline: try container.decodeIfPresent(Bool.self, forKey: .inline) ?? false,
+                children: Self.readable(container, .children) ?? []
+            )
+        } else if container.contains(.id) {
+            let values = try container.decodeIfPresent([String: JSONValue].self, forKey: .values) ?? [:]
+            self = .action(
+                try PluginScreenRow.ItemAction(from: decoder),
+                values: values.keys.sorted().compactMap { key in values[key].map { PluginScreenValue(field: key, value: $0) } },
+                checked: try container.decodeIfPresent(Bool.self, forKey: .checked) ?? false
+            )
+        } else {
+            let push = try container.decodeIfPresent(String.self, forKey: .push)
+            let present = try container.decodeIfPresent(String.self, forKey: .present)
+            guard push != nil || present != nil else { throw DecodingError.dataCorruptedError(
+                forKey: .push, in: container, debugDescription: "A menu entry with no action, page or entries"
+            ) }
+            self = .page(title: try container.decode(String.self, forKey: .title), symbol: symbol, push: push, present: present)
+        }
+    }
+
+    /// A menu's entries that this app can read: one in a newer or broken shape is left out, so an
+    /// entry is never sent without the confirmation it carries. Nil without a menu.
+    static func readable<K: CodingKey>(_ container: KeyedDecodingContainer<K>, _ key: K) -> [Self]? {
+        guard let entries = try? container.decodeIfPresent([Lenient].self, forKey: key) else { return nil }
+        return entries.compactMap(\.entry)
+    }
+
+    /// The action entries of `entries`, their groups' included.
+    static func actions(in entries: [Self]) -> [PluginScreenRow.ItemAction] {
+        entries.flatMap { entry -> [PluginScreenRow.ItemAction] in
+            switch entry {
+            case .action(let action, _, _): [action]
+            case .page: []
+            case .group(_, _, _, let children): actions(in: children)
+            }
+        }
+    }
+
+    private struct Lenient: Decodable {
+        let entry: PluginScreenMenuEntry?
+        init(from decoder: Decoder) { entry = try? PluginScreenMenuEntry(from: decoder) }
+    }
+}
+
+/// Edit's new order of one reorderable section: its id and its items' ids in order.
+struct PluginScreenOrder: Codable, Sendable, Equatable {
+    let section: String
+    let items: [String]
+}
+
 /// What an action asks the app to do next: pop this page, push another, or present one.
 struct PluginScreenNav: Codable, Sendable, Equatable {
     let kind: String
@@ -382,7 +481,7 @@ struct PluginScreenNav: Codable, Sendable, Equatable {
 }
 
 /// A draft value or a toggle's new state, by row id.
-struct PluginScreenValue: Codable, Sendable, Equatable {
+struct PluginScreenValue: Codable, Sendable, Equatable, Hashable {
     let field: String
     let value: JSONValue
 }
@@ -390,9 +489,13 @@ struct PluginScreenValue: Codable, Sendable, Equatable {
 enum PluginScreenClientMessage: Encodable, Equatable {
     case watch(watch: String, entry: String, scope: String, page: String)
     case unwatch(watch: String)
-    case act(watch: String, call: String, action: String, row: String?, values: [PluginScreenValue]?)
+    /// `section`: the section whose header menu asked; `order`: Edit's new order.
+    case act(
+        watch: String, call: String, action: String, row: String?, section: String? = nil, values: [PluginScreenValue]?,
+        order: [PluginScreenOrder]? = nil
+    )
 
-    private enum Keys: String, CodingKey { case type, watch, entry, scope, page, v, call, action, row, values }
+    private enum Keys: String, CodingKey { case type, watch, entry, scope, page, v, call, action, row, section, values, order }
 
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: Keys.self)
@@ -407,13 +510,15 @@ enum PluginScreenClientMessage: Encodable, Equatable {
         case let .unwatch(watch):
             try container.encode("unwatch", forKey: .type)
             try container.encode(watch, forKey: .watch)
-        case let .act(watch, call, action, row, values):
+        case let .act(watch, call, action, row, section, values, order):
             try container.encode("act", forKey: .type)
             try container.encode(watch, forKey: .watch)
             try container.encode(call, forKey: .call)
             try container.encode(action, forKey: .action)
             try container.encodeIfPresent(row, forKey: .row)
+            try container.encodeIfPresent(section, forKey: .section)
             try container.encodeIfPresent(values, forKey: .values)
+            try container.encodeIfPresent(order, forKey: .order)
         }
     }
 }

@@ -23,12 +23,12 @@ import {
   hook,
   oppiHost,
   type Context,
+  type ScreenItemRow,
   type ScreenSection,
-  type ScreenTile,
   type ViewConversation,
 } from "oppi/v1";
 
-type Shelf = { files: ScreenTile[]; subagents: ScreenTile[] };
+type Shelf = { files: ScreenItemRow[]; subagents: ScreenItemRow[] };
 
 /** Each group shows its first dozen places. */
 const SHOWN = 12;
@@ -64,27 +64,29 @@ async function read(conversation: ViewConversation, context: Context): Promise<S
   const files = [...activity.changedFiles]
     .reverse()
     .sort((a, b) => rank(a) - rank(b))
-    .map((path) => ({
+    .map((path): ScreenItemRow => ({
+      kind: "item",
       id: tileId("file", path),
+      title: path.split("/").pop() || path,
       link: `oppi://file?session=${session}&path=${query(path)}`,
     }));
 
-  const subagents = activity.children.map((child) => ({
+  // A subagent's tile is its chat's session card.
+  const subagents = activity.children.map((child): ScreenItemRow => ({
+    kind: "item",
     id: tileId("session", child.id),
+    title: child.name || "Subagent",
     link: `oppi://session/${query(child.id)}`,
-    ...(child.name ? { title: child.name } : {}),
   }));
 
   return files.length + subagents.length > 0 ? { files, subagents } : undefined;
 }
 
-/** One group of tiles, or nothing when the group is empty. */
-function group(id: string, title: string, tiles: ScreenTile[]): ScreenSection[] {
+/** One section of tiles, or nothing when the group is empty. */
+function group(id: string, title: string, tiles: ScreenItemRow[]): ScreenSection[] {
   if (tiles.length === 0) return [];
   const header = tiles.length > SHOWN ? `${title} (${SHOWN} of ${tiles.length})` : title;
-  return [
-    { id, header, rows: [{ kind: "tiles", id: `${id}.tiles`, items: tiles.slice(0, SHOWN) }] },
-  ];
+  return [{ id, header, layout: "tiles", rows: tiles.slice(0, SHOWN) }];
 }
 
 export const shelf = defineView<Shelf>({

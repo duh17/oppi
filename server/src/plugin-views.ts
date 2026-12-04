@@ -16,6 +16,17 @@ import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import type { PluginRuntime } from "./plugin-runtimes.js";
 import { screenPageToSend } from "./plugin-screens.js";
+import {
+  actionOf,
+  actionsOf,
+  chosen,
+  itemRows,
+  itemRun,
+  menuActions,
+  orderProblem,
+  sectionRun,
+  viewPageLent,
+} from "./plugin-view-actions.js";
 import { isServerFeature, type ServerFeatureSwitches } from "./server-features.js";
 import type { ServerFeature } from "./types/config.js";
 import type {
@@ -23,7 +34,11 @@ import type {
   ScreenConfirm,
   ScreenItemAction,
   ScreenItemRow,
+  ScreenMenuAction,
+  ScreenMenuGroup,
+  ScreenMenuPage,
   ScreenNav,
+  ScreenOrder,
   ScreenPage,
   ScreenRow,
   ScreenSection,
@@ -225,10 +240,17 @@ export function chat(options: Placed<"chat"> = {}): ViewPlacement {
   return { at: "chat", ...options };
 }
 
-/** What an action gets: the row that asked, and its values by row id (a switch's, a form's draft). */
+/**
+ * What an action gets: the row or the section (its header menu) that asked, and its values: a
+ * switch's or a form's draft by row id, or what the item or menu entry the person chose carries.
+ * Edit's Done sends the page's `edit` action the new `order` of its reorderable sections, in ids
+ * the page holds; items it does not list stay where they are.
+ */
 export interface ViewActionInput {
   readonly row?: string;
+  readonly section?: string;
   readonly values: Readonly<Record<string, string | boolean>>;
+  readonly order?: readonly ScreenOrder[];
 }
 
 /** What an action may ask the app to do next: close the page, push or present another. */
@@ -247,6 +269,15 @@ export interface ViewAction<State> {
   /** "Saving…": the title of the action's buttons on the page while it runs. */
   readonly pending?: string;
   readonly confirm?: ScreenConfirm;
+  /**
+   * An entry's action: one items or heading menus offer (an item's button, a swipe action, a menu
+   * entry). On every page of the view, drawn or not, it runs only for a row or section that
+   * offers it on the page the act arrives on, with the values that entry carries: the app's or
+   * `oppi view run`'s own values only choose among the entries. An action a `menu` names needs
+   * it; without it, an item's button or swipe action is held to its entries only on a page that
+   * has offered it.
+   */
+  readonly entry?: true;
   /**
    * Runs the change. `on.state` is what the page was last drawn from. Throw `ViewError` with words
    * to refuse; any other throw also shows its message, and is logged. Every open page of the view
@@ -275,16 +306,23 @@ export type ViewButtonRow = Omit<ScreenButtonRow, "title"> & { title?: string };
  * title, and the values its `run` gets, which the host reads from this page, never from the app.
  */
 export type ViewItemAction = Omit<ScreenItemAction, "title" | "disabled"> & { title?: string };
-/** An `item` row as `page` draws it: its button and swipe actions may leave their title out. */
-export type ViewItemRow = Omit<ScreenItemRow, "action" | "actions" | "detail"> & {
+/** A menu entry as `page` draws it: an action entry may leave its title to its action. */
+export type ViewMenuEntry =
+  | (Omit<ScreenMenuAction, "title" | "disabled"> & { title?: string })
+  | ScreenMenuPage
+  | (Omit<ScreenMenuGroup, "children"> & { children: ViewMenuEntry[] });
+/** An `item` row as `page` draws it: its button, swipe and menu actions may leave their title out. */
+export type ViewItemRow = Omit<ScreenItemRow, "action" | "actions" | "menu" | "detail"> & {
   action?: ViewItemAction;
   actions?: ViewItemAction[];
+  menu?: ViewMenuEntry[];
   detail?: ViewRow[];
 };
 export type ViewRow =
   Exclude<ScreenRow, ScreenButtonRow | ScreenItemRow> | ViewButtonRow | ViewItemRow;
-export interface ViewSection extends Omit<ScreenSection, "rows"> {
+export interface ViewSection extends Omit<ScreenSection, "rows" | "menu"> {
   rows: ViewRow[];
+  menu?: ViewMenuEntry[];
 }
 /** A page as `page` draws it: a `ScreenPage` whose action buttons may leave their title out. */
 export interface ViewPage extends Omit<ScreenPage, "sections"> {
@@ -807,17 +845,24 @@ export const CHAT_INDEX: HostedView = {
 // The view object: one Chord `local` type for every view, per `{ view, scope, page }`
 // ---------------------------------------------------------------------------------------------
 
-/** What `act` takes: the action, the row that asked, and the draft or the new value. */
+/**
+ * What `act` takes: the action, the row or section that asked, the draft, the new value or the
+ * chosen menu entry's values, and Edit's order.
+ */
 export interface ViewActArgs {
   action: string;
   row?: string;
+  section?: string;
   values?: ScreenValue[];
+  order?: ScreenOrder[];
 }
 
 const actArgs = obj({
   action: str(),
   row: opt(str()),
+  section: opt(str()),
   values: opt(arr(obj({ field: str(), value: union([str(), bool()]) }))),
+  order: opt(arr(obj({ section: str(), items: arr(str()) }))),
 });
 
 /** A page while its first `load` runs, and while a failed page loads again. */
@@ -1048,14 +1093,18 @@ class LivePage {
    * item's by its action and row (`itemRun`).
    */
   private readonly running = new Map<string, number>();
-  /** The page as last drawn: an item's action reads its row's `values` from it. */
+  /**
+   * The page as last drawn: an item's or a header menu's action reads its `values` from it, and
+   * Edit's order its ids.
+   */
   private shown?: ScreenPage;
   /**
-   * Every action an item on this page has named, as its button or a swipe action, since it
-   * opened. Such an action runs only for an item, with that row's values, even once no item on the
-   * page shows it: an app's old copy of the page cannot make it take values of its own.
+   * Every action an item on this page has named (its button, a swipe action, a menu entry), or a
+   * section's header menu, since it opened. Such an action runs only for such a row or section,
+   * with values an entry of it carries, even once none on the page shows it: an app's old copy of
+   * the page cannot make it take values of its own.
    */
-  private readonly itemActions = new Set<string>();
+  private readonly claimed = new Set<string>();
   private stopWatch?: () => void;
   /** Bumped at each watch start and stop: a stopped watch's late `changed` does nothing. */
   private watchGeneration = 0;
@@ -1214,8 +1263,17 @@ class LivePage {
       this.failed = true;
       return this.show(failedPage(view, error));
     }
+    let sent: ScreenPage | undefined;
+    try {
+      sent = page && this.decorated(page, view);
+    } catch (error) {
+      // A menu naming an action that does not say it is an entry's.
+      this.report(hosted, "views.load_failed", error);
+      this.failed = true;
+      return this.show(failedPage(view, error));
+    }
     this.failed = false;
-    return this.show(page === undefined ? { gone: true } : this.decorated(page, view));
+    return this.show(sent ?? { gone: true });
   }
 
   /** The page again from the last state, without loading: an action's `pending` came or went. */
@@ -1242,7 +1300,10 @@ class LivePage {
       if (sent.problem === undefined) {
         this.shown = sent.page;
         for (const item of itemRows(sent.page))
-          for (const action of actionsOf(item)) this.itemActions.add(action.id);
+          for (const action of [...actionsOf(item), ...menuActions(item.menu)])
+            this.claimed.add(action.id);
+        for (const section of sent.page.sections)
+          for (const action of menuActions(section.menu)) this.claimed.add(action.id);
       }
     }
     try {
@@ -1264,27 +1325,15 @@ class LivePage {
     if (!hosted || !action) return { ok: false, message: `Unknown action ${args.action}` };
     const at = this.at;
     if (!this.state || !at) return { ok: false, message: "This page has not loaded." };
-    // An action an item's button or swipe action has named on this page runs only for such an
-    // item on the page the app holds, with the values written on that row, whatever the app sent:
-    // an app cannot make a row's action act on another row's job, or on one it names itself. Any
-    // other action takes the app's values: a switch's new value, a form's draft.
-    const values: Record<string, string | boolean> = {};
-    let run = args.action;
-    if (this.itemActions.has(args.action)) {
-      const item = itemRows(this.shown).find((row) => row.id === args.row);
-      // Within a row an action id names one set of values (`plugin-screens.ts`).
-      const named = item && actionsOf(item).find((action) => action.id === args.action);
-      if (!item || !named) return { ok: false, message: "That row has no such action." };
-      Object.assign(values, named.values);
-      // One row's run shows as its own: stopping one job leaves every other Stop as it was.
-      run = itemRun(args.action, item.id);
-    } else for (const { field, value } of args.values ?? []) values[field] = value;
+    const input = this.input(args, action);
+    if ("problem" in input) return { ok: false, message: input.problem };
+    const { target, values, run, order } = input;
     this.running.set(run, (this.running.get(run) ?? 0) + 1);
     if (action.pending) await this.repaint();
     let answer: { ok: boolean; message?: string; nav?: ScreenNav };
     try {
       const result = await action.run(
-        { ...(args.row !== undefined ? { row: args.row } : {}), values },
+        { ...target, values, ...(order ? { order } : {}) },
         { at, state: this.state.value },
         context,
       );
@@ -1310,6 +1359,74 @@ class LivePage {
     return answer;
   }
 
+  /**
+   * What an action runs with, read from the page the app holds, or why it cannot run. An entry's
+   * action (`entry`), and one an item or a header menu has named on this page, runs only for such
+   * a row or section of this page, with the values one of its entries carries, whatever the app
+   * sent: an app cannot make a row's action act on another row's job, or on one it names itself,
+   * nor run it from another page of the view. The app's values only choose among the entries
+   * (Move to ▸ each section); without them, the row's button and swipe actions name one. Edit's
+   * order goes only to the page's `edit` action, in ids the page holds. Any other action takes
+   * the app's values: a switch's new value, a form's draft. `target` is the row or section the
+   * action runs for, the one checked here when it was; an act never names both.
+   */
+  private input(
+    args: ViewActArgs,
+    action: ViewAction<unknown>,
+  ):
+    | {
+        target: { row?: string; section?: string };
+        values: Record<string, string | boolean>;
+        run: string;
+        order?: ScreenOrder[];
+      }
+    | { problem: string } {
+    if (args.row !== undefined && args.section !== undefined)
+      return { problem: "An action runs for a row or a section, not both." };
+    const shown = this.shown;
+    if (args.order !== undefined) {
+      if (!shown?.edit || shown.edit.action !== args.action)
+        return { problem: "Only the page's edit action takes an order." };
+      const problem = orderProblem(shown, args.order);
+      return problem
+        ? { problem }
+        : { target: {}, values: {}, run: args.action, order: args.order };
+    }
+    if (action.entry !== true && !this.claimed.has(args.action)) {
+      const values: Record<string, string | boolean> = {};
+      for (const { field, value } of args.values ?? []) values[field] = value;
+      const target =
+        args.row !== undefined
+          ? { row: args.row }
+          : args.section !== undefined
+            ? { section: args.section }
+            : {};
+      return { target, values, run: args.action };
+    }
+    const named = (entries: readonly ScreenItemAction[]): ScreenItemAction[] =>
+      entries.filter((entry) => entry.id === args.action);
+    if (args.section !== undefined) {
+      const section = shown?.sections.find((candidate) => candidate.id === args.section);
+      const entry = section && chosen([], named(menuActions(section.menu)), args.values);
+      if (!section || !entry) return { problem: "That section has no such action." };
+      return {
+        target: { section: section.id },
+        values: { ...entry.values },
+        run: sectionRun(args.action, section.id),
+      };
+    }
+    const item = itemRows(shown).find((row) => row.id === args.row);
+    const entry =
+      item && chosen(named(actionsOf(item)), named(menuActions(item.menu)), args.values);
+    if (!item || !entry) return { problem: "That row has no such action." };
+    // One row's run shows as its own: stopping one job leaves every other Stop as it was.
+    return {
+      target: { row: item.id },
+      values: { ...entry.values },
+      run: itemRun(args.action, item.id),
+    };
+  }
+
   private report(hosted: HostedView, event: string, error: unknown, args?: ViewActArgs): void {
     log.warn(event, {
       plugin: hosted.plugin,
@@ -1319,82 +1436,6 @@ class LivePage {
       error: safeErrorMessage(error),
     });
   }
-}
-
-/**
- * `page` as the host sends it: each action button, and each item's button and swipe action, with
- * what it leaves to its action, and `pending` while `running` says its run (a button's action, an
- * item's `itemRun`) runs.
- */
-export function viewPageLent(
-  page: ViewPage,
-  view: View,
-  running: (run: string) => boolean = () => false,
-): ScreenPage {
-  const lend = <B extends { title?: string; role?: "destructive"; confirm?: ScreenConfirm }>(
-    button: B,
-    name: string,
-    run: string,
-  ): B => {
-    const action = actionOf(view, name);
-    if (!action) return button;
-    const pending = running(run) && action.pending !== undefined;
-    return {
-      ...button,
-      title: pending ? action.pending : (button.title ?? action.title),
-      ...(button.role === undefined && action.role ? { role: action.role } : {}),
-      ...(button.confirm === undefined && action.confirm ? { confirm: action.confirm } : {}),
-      ...(pending ? { disabled: true } : {}),
-    };
-  };
-  const decorate = (row: ViewRow): ViewRow => {
-    if (row.kind === "button")
-      return row.action === undefined ? row : lend(row, row.action, row.action);
-    if (row.kind !== "item") return row;
-    const lendItem = (action: ViewItemAction): ViewItemAction => {
-      const symbol = action.symbol ?? actionOf(view, action.id)?.symbol;
-      return lend(
-        symbol === undefined ? action : { ...action, symbol },
-        action.id,
-        itemRun(action.id, row.id),
-      );
-    };
-    return {
-      ...row,
-      ...(row.action ? { action: lendItem(row.action) } : {}),
-      ...(row.actions ? { actions: row.actions.map(lendItem) } : {}),
-      ...(row.detail ? { detail: row.detail.map(decorate) } : {}),
-    };
-  };
-  return {
-    ...page,
-    sections: page.sections.map((section) => ({ ...section, rows: section.rows.map(decorate) })),
-  } as ScreenPage;
-}
-
-/** The item rows on `page`, their detail rows' included. */
-function itemRows(page: ScreenPage | undefined): ScreenItemRow[] {
-  return (page?.sections ?? [])
-    .flatMap((section) => section.rows)
-    .flatMap((row) => (row.kind === "item" ? [row, ...(row.detail ?? [])] : []))
-    .filter((row): row is ScreenItemRow => row.kind === "item");
-}
-
-/** An item's button and swipe actions. */
-function actionsOf(item: ScreenItemRow): ScreenItemAction[] {
-  return [...(item.action ? [item.action] : []), ...(item.actions ?? [])];
-}
-
-/**
- * An item's run of `action`: `running` keys it by the row, a button's by the action alone. A row's
- * button and its swipe action of one id are one run.
- */
-const itemRun = (action: string, row: string): string => `${action}\u0000${row}`;
-
-/** The view's own action `name`, never one its actions object inherits. */
-function actionOf(view: View, name: string): ViewAction<unknown> | undefined {
-  const actions = view.actions;
-  return actions && Object.hasOwn(actions, name) ? actions[name] : undefined;
 }
 
 /** A throw from `load` or `page`, in the page's own failed state; Retry sends `refresh`. */

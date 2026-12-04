@@ -161,9 +161,91 @@ struct PluginScreenProtocolTests {
         let remove = try #require(finished.rows.first?.itemActions?.first)
         #expect(remove.id == "remove" && remove.symbol == "trash" && remove.role == "destructive" && remove.confirm == nil)
         #expect(finished.rows.first?.drawsAsItself == true)
-        let tiles = try #require(page.sections.flatMap(\.rows).first { $0.kind == "tiles" })
-        #expect(tiles.items?.map(\.id) == ["coverage", "log", "sim"])
-        #expect(tiles.fallback == "Coverage · Test log · oppi://stream/sim")
+        let output = try #require(page.sections.first { $0.id == "output" })
+        #expect(output.layout == .tiles)
+        #expect(output.rows.map(\.id) == ["coverage", "log", "sim"])
+        #expect(output.rows.allSatisfy { $0.kind == "item" && $0.link?.hasPrefix("oppi://") == true && $0.drawsAsItself })
+    }
+
+    @Test func theGroupsPagesDecodeTheirCollections() throws {
+        let pages = try Self.fixture().pages
+        let all = try Self.decode(PluginScreenPage.self, try #require(pages["groups"]))
+        // A switcher of pages, this one's option selected; Edit with its action.
+        let switcher = try #require(all.switcher)
+        #expect(switcher.selected == "all")
+        #expect(switcher.options.map(\.page) == ["list", "segment/s-work", "segment/s-reading"])
+        #expect(all.edit?.action == "reorder")
+        // Sections of tiles and of rows, each that Edit moves, one folded by the server.
+        #expect(all.sections.map(\.layout) == [.tiles, .tiles, .rows, .tiles])
+        #expect(all.sections.allSatisfy { $0.reorderable == true })
+        #expect(all.sections.first { $0.id == "g-code" }?.collapsed == true)
+        // The ungrouped section has no heading, so no menu.
+        #expect(all.sections.first?.header == nil && all.sections.first?.menu == nil)
+        // A header menu: a page it presents, a submenu with one entry checked per values, and a
+        // run set apart, with the action's title and role lent by the server.
+        let docs = try #require(all.sections.first { $0.id == "g-docs" })
+        let menu = try #require(docs.menu)
+        #expect(menu.first == .page(title: "Rename…", symbol: nil, push: nil, present: "rename/g-docs"))
+        guard case .group("Layout", _, false, let layouts) = menu[1] else { throw CocoaError(.coderReadCorrupt) }
+        let layoutChoices = layouts.compactMap { entry -> (String, [PluginScreenValue], Bool)? in
+            if case let .action(action, values, checked) = entry { return (action.title, values, checked) }
+            return nil
+        }
+        #expect(layoutChoices.map(\.0) == ["Tiles", "Rows"])
+        #expect(layoutChoices.map(\.2) == [true, false])
+        #expect(layoutChoices.map(\.1) == [
+            [PluginScreenValue(field: "layout", value: .string("tiles"))],
+            [PluginScreenValue(field: "layout", value: .string("rows"))],
+        ])
+        guard case .group(nil, _, true, let run) = menu[2] else { throw CocoaError(.coderReadCorrupt) }
+        let delete = PluginScreenMenuEntry.actions(in: run).last
+        #expect(delete?.id == "deleteGroup" && delete?.title == "Delete Group" && delete?.role == "destructive")
+        #expect(delete?.confirm?.button == "Delete Group")
+        // An item's menu moves it to each group, its own checked; its swipe still removes it.
+        let swift = try #require(all.sections.flatMap(\.rows).first { $0.id == "p-swift" })
+        #expect(swift.drawsAsItself && swift.itemActions?.map(\.id) == ["remove"])
+        let moves = PluginScreenMenuEntry.actions(in: swift.menu ?? []).filter { $0.id == "move" }
+        #expect(moves.map(\.title) == ["Docs", "Reading", "Code", "No Group"])
+        guard case .group("Move to", _, false, let targets)? = swift.menu?.first,
+              case let .action(_, values, checked) = targets[1] else { throw CocoaError(.coderReadCorrupt) }
+        #expect(values == [PluginScreenValue(field: "group", value: .string("g-reading"))] && checked)
+
+        // In a chat, the Work segment: the chat's own session first, as a tile.
+        let work = try Self.decode(PluginScreenPage.self, try #require(pages["groupsWork"]))
+        #expect(work.switcher?.selected == "s-work")
+        #expect(work.sections.map(\.id) == ["this-chat", "g-docs", "g-code"])
+        #expect(work.sections.first?.rows.first?.link?.hasPrefix("oppi://session/") == true)
+        #expect(work.sections.first?.reorderable == nil)
+        // Rename… presents a form.
+        let rename = try Self.decode(PluginScreenPage.self, try #require(pages["groupsRename"]))
+        #expect(rename.submit?.action == "rename" && rename.switcher == nil)
+    }
+
+    @Test func aMenuEntryThisAppCannotReadIsLeftOutAndTheRowStillDraws() throws {
+        let row = try Self.decode(PluginScreenRow.self, .object([
+            "kind": .string("item"), "id": .string("a"), "title": .string("Place"),
+            "menu": .array([
+                .object(["id": .string("remove"), "title": .string("Remove"), "confirm": .string("Sure?")]),
+                .object(["kind": .string("slider"), "title": .string("Size")]),
+                .object(["id": .string("open"), "title": .string("Open")]),
+            ]),
+        ]))
+        #expect(row.drawsAsItself)
+        // A confirmation in a shape this app cannot read: the entry is left out, never sent bare.
+        #expect(PluginScreenMenuEntry.actions(in: row.menu ?? []).map(\.id) == ["open"])
+    }
+
+    @Test func aSectionsAndAPagesNewFieldsInAShapeThisAppCannotReadReadAsAbsent() throws {
+        let page = try Self.decode(PluginScreenPage.self, .object([
+            "title": .string("Groups"),
+            "switcher": .string("all"),
+            "edit": .bool(true),
+            "sections": .array([.object([
+                "id": .string("a"), "rows": .array([]), "layout": .string("carousel"), "reorderable": .string("yes"),
+            ])]),
+        ]))
+        #expect(page.switcher == nil && page.edit == nil)
+        #expect(page.sections.first?.layout == nil && page.sections.first?.reorderable == nil)
     }
 
     @Test func aNewerServersKindsDecodeWithTheirFallback() throws {
@@ -284,6 +366,17 @@ struct PluginScreenProtocolTests {
             ]),
             // An item's Stop: its row and action, no values; the server reads them from its page.
             .act(watch: "w4", call: "c3", action: "stop", row: "job.test", values: nil),
+            // A menu entry: its row or section, and the values that choose it; Edit's order.
+            .act(watch: "w6", call: "c5", action: "move", row: "p-swift", values: [
+                PluginScreenValue(field: "group", value: .string("g-docs")),
+            ]),
+            .act(watch: "w6", call: "c6", action: "layout", row: nil, section: "g-reading", values: [
+                PluginScreenValue(field: "layout", value: .string("tiles")),
+            ]),
+            .act(watch: "w6", call: "c7", action: "reorder", row: nil, values: nil, order: [
+                PluginScreenOrder(section: "g-docs", items: ["p-collection", "p-hig"]),
+                PluginScreenOrder(section: "g-reading", items: ["p-oppi"]),
+            ]),
             .unwatch(watch: "w1"),
         ]
         let encoded = try sent.map { try JSONDecoder().decode(JSONValue.self, from: JSONEncoder().encode($0)) }

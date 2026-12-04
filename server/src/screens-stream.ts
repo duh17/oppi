@@ -58,6 +58,7 @@ import type {
   ConversationDocOp,
   ScreenEndReason,
   ScreenNav,
+  ScreenOrder,
   ScreensClientMessage,
   ScreensServerMessage,
   ScreenValue,
@@ -349,7 +350,9 @@ class ScreensSocket {
         {
           action: message.action,
           ...(message.row !== undefined ? { row: message.row } : {}),
+          ...(message.section !== undefined ? { section: message.section } : {}),
           ...(message.values ? { values: message.values } : {}),
+          ...(message.order ? { order: message.order } : {}),
         },
         BACKGROUND_CONTEXT,
       );
@@ -402,6 +405,26 @@ function actResult(answer: unknown): { ok: boolean; message?: string; nav?: Scre
 }
 
 const MAX_VALUES = 64;
+/** Edit's order: no more sections than a page holds rows, no more ids than a section does. */
+const MAX_ORDER_SECTIONS = 64;
+const MAX_ORDER_ITEMS = 200;
+
+function parseOrder(value: unknown): ScreenOrder[] | undefined {
+  if (!Array.isArray(value) || value.length > MAX_ORDER_SECTIONS) return undefined;
+  const order: ScreenOrder[] = [];
+  for (const entry of value) {
+    if (
+      !isRecord(entry) ||
+      typeof entry.section !== "string" ||
+      !Array.isArray(entry.items) ||
+      entry.items.length > MAX_ORDER_ITEMS ||
+      !entry.items.every((item) => typeof item === "string")
+    )
+      return undefined;
+    order.push({ section: entry.section, items: entry.items as string[] });
+  }
+  return order;
+}
 
 function parseClientMessage(value: Record<string, unknown>): ScreensClientMessage | undefined {
   const text = (key: string): string | undefined =>
@@ -425,6 +448,9 @@ function parseClientMessage(value: Record<string, unknown>): ScreensClientMessag
       const action = text("action");
       if (!call || !action) return undefined;
       const row = text("row");
+      const section = text("section");
+      const order = value.order === undefined ? undefined : parseOrder(value.order);
+      if (value.order !== undefined && !order) return undefined;
       let values: ScreenValue[] | undefined;
       if (value.values !== undefined) {
         if (!Array.isArray(value.values) || value.values.length > MAX_VALUES) return undefined;
@@ -445,7 +471,9 @@ function parseClientMessage(value: Record<string, unknown>): ScreensClientMessag
         call,
         action,
         ...(row ? { row } : {}),
+        ...(section ? { section } : {}),
         ...(values ? { values } : {}),
+        ...(order ? { order } : {}),
       };
     }
     default:

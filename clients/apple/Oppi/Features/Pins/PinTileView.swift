@@ -149,8 +149,8 @@ final class PinArtworkView: UIView {
 
 /// One place as a tile: its artwork over its name and a line of detail. A
 /// folder's tile lists its first items under the folder glyph. The Pinned
-/// screen's cells (`PinTileCell`) and the place tiles of a plugin page's or
-/// a panel's `tiles` (`PlaceTilesView`) draw it, so a place reads the same
+/// screen's cells (`PinTileCell`) and the place tiles of a plugin page's
+/// tiles section (`PlaceTile`) draw it, so a place reads the same
 /// in each.
 ///
 /// The view draws only: its host owns the tap, the accessibility element,

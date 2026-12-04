@@ -34,9 +34,15 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
     summary:
       "Print a page the app draws from this server's plugins (MCP Servers, Skills, Dictation Dictionary, Server Metrics, Usage, a chat's views) as plain text.",
     usage:
-      "oppi view show <id> [--scope server|workspace:<id>|session:<id>] [--page <path>] [--json]",
-    subcommands: [{ name: "show", summary: "one page as text" }],
-    examples: [{ command: "oppi view show oppi.mcp" }],
+      "oppi view show|run <id> … [--scope server|workspace:<id>|session:<id>] [--page <path>] [--json]",
+    subcommands: [
+      { name: "show", summary: "one page as text" },
+      { name: "run", summary: "run one of a page's actions, as a tap in the app does" },
+    ],
+    examples: [
+      { command: "oppi view show oppi.mcp" },
+      { command: "oppi view run example-groups move --row p-swift group=g-docs" },
+    ],
   },
   {
     path: ["view", "show"],
@@ -52,7 +58,11 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
           "server (default), workspace:<id> for a view with a workspace page, or session:<id> (a unique prefix too) for a chat view and the chat's index, oppi.chat",
       },
       { name: "--page", summary: "the page's path, as a row opens it (default: list)" },
-      { name: "--json", summary: "write the standard JSON envelope: id, scope, page, text" },
+      {
+        name: "--json",
+        summary:
+          "write the standard JSON envelope: id, scope, page, text, and value, the page as the app gets it (row, section and action ids, menu entries' values)",
+      },
     ],
     notes: [
       "An unknown id names the ids this server serves; the server menu's pages (oppi.server-metrics, oppi.usage) are among them.",
@@ -66,6 +76,47 @@ export const PLUGIN_HELP_TOPICS: HelpTopic[] = [
       { command: "oppi view show oppi.dictionary --scope workspace:<id>" },
       { command: "oppi view show oppi.chat --scope session:<id>" },
       { command: "oppi view show oppi.skills --json" },
+    ],
+  },
+  {
+    path: ["view", "run"],
+    title: "Run a view's action",
+    summary:
+      "Run one of a page's actions as the app's tap does, on the page the server serves now, then print the page as the action left it.",
+    usage:
+      "oppi view run <id> <action> [<field>=<value> | <field>:=true|false ...] [--row <id> | --section <id>] [--order <json>] [--scope server|workspace:<id>|session:<id>] [--page <path>] [--json]",
+    flags: [
+      {
+        name: "<field>=<value>",
+        summary: "input, as a form sends its fields; <field>:=true|false for a switch",
+      },
+      { name: "--row", summary: "the row whose button, swipe action or menu entry runs it" },
+      { name: "--section", summary: "the section whose header menu entry runs it" },
+      {
+        name: "--order",
+        summary:
+          'Edit\'s new order, for the page\'s edit action: [{"section":"<id>","items":["<id>", …]}, …]',
+      },
+      { name: "--scope", summary: "as for show" },
+      { name: "--page", summary: "the page the action runs on (default: list)" },
+      {
+        name: "--json",
+        summary: "write the standard JSON envelope: id, scope, page, action, nav, text",
+      },
+    ],
+    notes: [
+      "An action a row or a section's menu offers runs only with values one of its entries on --page carries, and is refused on a page that offers no such entry: the input only chooses among them (Move to ▸ each group). Without input, the row's button or swipe action runs.",
+      "--order lists ids the page shows, each once, in sections the page lets Edit move; items it leaves out stay where they are.",
+      "'oppi view show <id> --json' prints the page with every id and menu entry an action needs.",
+      "A failed action prints the plugin's words and exits 1.",
+    ],
+    examples: [
+      { command: "oppi view run example-groups layout --section g-reading layout=tiles" },
+      { command: "oppi view run example-groups move --row p-swift group=g-docs" },
+      {
+        command:
+          'oppi view run example-groups reorder --order \'[{"section":"g-docs","items":["p-collection","p-hig"]}]\'',
+      },
     ],
   },
   {

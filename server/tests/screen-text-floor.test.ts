@@ -198,7 +198,7 @@ describe("screen text floors", () => {
 });
 
 // Rows for running work: an item's `since`, `progress`, `action`, `detail` and `link`, a section's
-// `collapsed`, the page's `summary`, and `tiles`, the first kind newer than the text floor.
+// `collapsed`, and the page's `summary`.
 describe("rows for running work", () => {
   const item = (fields: Record<string, unknown>) => ({
     kind: "item",
@@ -319,28 +319,7 @@ describe("rows for running work", () => {
       ]);
   });
 
-  it("checks a tiles row's places by the pin rules: a stream too, never another server or Git", () => {
-    const tiles = (items: unknown) => ({ kind: "tiles", id: "places", items });
-    const file = { id: "log", link: "oppi://file?workspace=ws-1&path=logs/test.log", title: "Log" };
-    expect(problem([tiles([file, { id: "sim", link: "oppi://stream/sim" }])])).toBe(undefined);
-    expect(problem([tiles([])])).toBe("a tiles row needs items");
-    expect(problem([tiles([file, file])])).toBe('tile id "log" is used twice');
-    expect(problem([tiles([{ id: "x", link: "https://example.test/" }])])).toBe(
-      'tile "x" link is not an oppi:// pane link',
-    );
-    expect(problem([tiles([{ id: "x", link: "oppi://git?workspace=ws-1" }])])).toBe(
-      'tile "x" link names a route a pin cannot name',
-    );
-    expect(
-      problem([tiles([{ id: "x", link: "oppi://stream/sim?server=sha256:9f86d081884c7d65" }])]),
-    ).toBe('tile "x" link names a server; a tile opens on its own');
-    expect(
-      problem([tiles([{ id: "x", link: "oppi://file?workspace=ws-1&path=../secret" }])]),
-    ).toMatch(/^tile "x" link: A workspace file pin names a path inside the checkout/);
-    expect(problem([tiles([{ ...file, title: "" }])])).toBe(`tile "log"'s title is empty`);
-  });
-
-  it("floors an item with its progress, and sends a tiles row's floor with it", () => {
+  it("floors an item with its progress", () => {
     expect(
       screenRowFloor({
         kind: "item",
@@ -351,45 +330,6 @@ describe("rows for running work", () => {
         progress: 0.424,
       }),
     ).toBe("npm test · Running · 42%");
-    const tiles = {
-      kind: "tiles" as const,
-      id: "places",
-      items: [
-        { id: "log", link: "oppi://file?workspace=ws-1&path=logs/test.log", title: "Test log" },
-        { id: "sim", link: "oppi://stream/sim" },
-      ],
-    };
-    const floor = "Test log · oppi://stream/sim";
-    // Sent with the row, inside an item's detail too; an author's own, an empty one included, wins.
-    const page = sent(onePage([tiles, item({ detail: [{ ...tiles, id: "inner" }] })]));
-    expect(page.sections[0]?.rows[0]).toEqual({ ...tiles, fallback: floor });
-    expect(page.sections[0]?.rows[1]).toMatchObject({ detail: [{ id: "inner", fallback: floor }] });
-    expect(sent(onePage([{ ...tiles, fallback: "" }])).sections[0]?.rows[0]?.fallback).toBe("");
-  });
-
-  it("budgets a tiles row with the floor it sends", () => {
-    const tiles = {
-      kind: "tiles",
-      id: "places",
-      items: Array.from({ length: 6 }, (_, i) => ({
-        id: `t${i}`,
-        link: `oppi://file?workspace=ws-1&path=out/${i}.log`,
-        title: "x".repeat(60),
-      })),
-    };
-    // Padding that leaves the page, as written, 100 bytes under budget; the floor is ~300 more.
-    const page = (pad: number, fallback?: string) =>
-      onePage([
-        { kind: "text", id: "pad", text: "p".repeat(pad) },
-        { ...tiles, ...(fallback === undefined ? {} : { fallback }) },
-      ]);
-    const written = Buffer.byteLength(JSON.stringify(page(0)));
-    const pad = SCREEN_PAGE_MAX_BYTES - 100 - written;
-    expect(Buffer.byteLength(JSON.stringify(page(pad)))).toBe(SCREEN_PAGE_MAX_BYTES - 100);
-    expect(screenPageToSend(page(pad)).problem).toMatch(
-      /^the page is \d+ bytes; the budget is 65536$/,
-    );
-    expect(screenPageToSend(page(pad, "")).problem).toBeUndefined();
   });
 
   it("reads the summary under the title, and an item's detail rows under it, in the page text", () => {
@@ -426,6 +366,211 @@ describe("rows for running work", () => {
         "Background Jobs\n1 job running · npm test · Running · 42%",
         "Running\nnpm test · 42%\n  ✓ a.test.ts\n  ❯ b.test.ts",
         "Finished\nlint",
+      ].join("\n\n"),
+    );
+  });
+});
+
+// Collections: the page's switcher and Edit, a section's layout, header menu and reorderable, and
+// an item's menu. Older apps ignore every one of them, so none bumps the vocabulary.
+describe("collections", () => {
+  const item = (id: string, fields: Record<string, unknown> = {}) => ({
+    kind: "item",
+    id,
+    title: id,
+    ...fields,
+  });
+  const section = (fields: Record<string, unknown>) => ({
+    id: "docs",
+    header: "Docs",
+    rows: [item("a")],
+    ...fields,
+  });
+  const problem = (sections: unknown[], extra: Record<string, unknown> = {}) =>
+    screenPageToSend({ title: "Groups", sections, ...extra }).problem;
+  const switcher = {
+    id: "segment",
+    options: [
+      { id: "all", title: "All", page: "list" },
+      { id: "work", title: "Work", page: "segment/work" },
+    ],
+    selected: "all",
+  };
+
+  it("checks a switcher: two or more options with unique ids and page ids, one of them selected", () => {
+    expect(problem([], { switcher })).toBeUndefined();
+    expect(problem([], { switcher: { ...switcher, selected: "life" } })).toBe(
+      "the switcher's selected names none of its options",
+    );
+    expect(problem([], { switcher: { ...switcher, options: switcher.options.slice(0, 1) } })).toBe(
+      "the switcher needs 2 to 24 options",
+    );
+    const twice = [switcher.options[0], { ...switcher.options[1], id: "all" }];
+    expect(problem([], { switcher: { ...switcher, options: twice } })).toBe(
+      'switcher option "all" is used twice',
+    );
+    const deep = [switcher.options[0], { ...switcher.options[1], page: "a/b/c/d" }];
+    expect(problem([], { switcher: { ...switcher, options: deep } })).toBe(
+      'switcher option "work": the page is too deep',
+    );
+  });
+
+  it("draws tiles from items only, whose links follow the pin rules", () => {
+    const file = "oppi://file?workspace=ws-1&path=logs/test.log";
+    expect(
+      problem([section({ layout: "tiles", rows: [item("a", { link: file }), item("b")] })]),
+    ).toBeUndefined();
+    expect(problem([section({ layout: "grid" })])).toBe(
+      'section "docs"\'s layout is neither rows nor tiles',
+    );
+    expect(
+      problem([section({ layout: "tiles", rows: [{ kind: "text", id: "t", text: "x" }] })]),
+    ).toBe('tiles section "docs" holds rows other than items');
+    // A tile previews its place as it shows: another server's, Git, a path out of its root, never.
+    for (const [link, words] of [
+      ["oppi://git?workspace=ws-1", "link names a route a pin cannot name"],
+      [
+        "oppi://stream/sim?server=sha256:9f86d081884c7d65",
+        "link names a server; a tile opens on its own",
+      ],
+    ])
+      expect(problem([section({ layout: "tiles", rows: [item("a", { link })] })])).toBe(
+        `tile "a" ${words}`,
+      );
+    // As rows, the same item may link anywhere an item may.
+    expect(
+      problem([
+        section({ layout: "rows", rows: [item("a", { link: "oppi://git?workspace=ws-1" })] }),
+      ]),
+    ).toBeUndefined();
+  });
+
+  it("checks menus: actions, pages and submenus, on a heading's collection section and on items", () => {
+    const menu = [
+      { title: "Rename…", present: "rename/docs" },
+      {
+        title: "Layout",
+        children: [
+          { id: "layout", title: "Tiles", values: { layout: "tiles" }, checked: true },
+          { id: "layout", title: "Rows", values: { layout: "rows" }, checked: false },
+        ],
+      },
+      { inline: true, children: [{ id: "delete", title: "Delete", role: "destructive" }] },
+    ];
+    expect(problem([section({ layout: "rows", menu })])).toBeUndefined();
+    expect(problem([section({ menu })])).toBe('section "docs"\'s menu needs a layout and a header');
+    expect(problem([section({ layout: "rows", header: undefined, menu })])).toBe(
+      'section "docs"\'s menu needs a layout and a header',
+    );
+    const bad: [unknown, string][] = [
+      [[], 'section "docs"\'s menu has no entries'],
+      [
+        [{ title: "Open" }],
+        'section "docs"\'s menu has an entry that is not an action, a page or a submenu',
+      ],
+      [
+        [{ title: "Open", push: "a", present: "b" }],
+        'section "docs"\'s menu has an entry that is not an action, a page or a submenu',
+      ],
+      [
+        [{ children: [{ id: "x", title: "X" }] }],
+        'section "docs"\'s menu has a submenu without a title',
+      ],
+      [
+        [{ id: "x", title: "X", checked: "yes" }],
+        'section "docs"\'s menu has an action entry that is wrong',
+      ],
+      [
+        [{ id: "x", title: "X", symbol: "not.a.symbol" }],
+        'section "docs"\'s menu\'s symbol "not.a.symbol" is not allowed',
+      ],
+      [
+        [
+          {
+            title: "1",
+            children: [
+              {
+                title: "2",
+                children: [
+                  { title: "3", children: [{ title: "4", children: [{ id: "x", title: "X" }] }] },
+                ],
+              },
+            ],
+          },
+        ],
+        'section "docs"\'s menu nests deeper than 3',
+      ],
+      [
+        Array.from({ length: 65 }, (_, i) => ({ id: `a${i}`, title: "A" })),
+        'section "docs"\'s menu has more than 64 entries',
+      ],
+    ];
+    for (const [entries, words] of bad)
+      expect([entries, problem([section({ layout: "rows", menu: entries })])]).toEqual([
+        entries,
+        words,
+      ]);
+    // An item's menu may name one action with other values in each entry (Move to ▸ each group).
+    const move = (group: string) => ({ id: "move", title: group, values: { group } });
+    expect(
+      problem([
+        section({
+          rows: [item("a", { menu: [{ title: "Move to", children: [move("x"), move("y")] }] })],
+        }),
+      ]),
+    ).toBeUndefined();
+    expect(problem([section({ rows: [item("a", { menu: [] })] })])).toBe(
+      "an item's menu has no entries",
+    );
+  });
+
+  it("lets Edit move only item sections, and only on a page with an edit action", () => {
+    const edit = { edit: { action: "reorder" } };
+    expect(problem([section({ reorderable: true })], edit)).toBeUndefined();
+    expect(problem([section({ reorderable: true })])).toBe(
+      'section "docs" is reorderable on a page without edit',
+    );
+    expect(problem([section({})], edit)).toBe("edit needs a reorderable section");
+    expect(problem([section({ reorderable: true })], { edit: { action: "" } })).toBe(
+      "edit needs an action",
+    );
+    expect(
+      problem([section({ reorderable: true, rows: [{ kind: "text", id: "t", text: "x" }] })], edit),
+    ).toBe('reorderable section "docs" holds rows other than items');
+  });
+
+  it("reads the switcher, each section's layout, Edit and header menu in the page text", () => {
+    const page = sent({
+      title: "Groups",
+      switcher,
+      edit: { action: "reorder" },
+      sections: [
+        { id: "loose", layout: "tiles", reorderable: true, rows: [item("Example")] },
+        {
+          id: "reading",
+          header: "Reading",
+          layout: "rows",
+          reorderable: true,
+          menu: [
+            { title: "Rename…", present: "rename/reading" },
+            {
+              title: "Layout",
+              children: [
+                { id: "layout", title: "Tiles", values: { layout: "tiles" } },
+                { id: "layout", title: "Rows", values: { layout: "rows" }, checked: true },
+              ],
+            },
+            { inline: true, children: [{ id: "delete", title: "Delete Group" }] },
+          ],
+          rows: [item("Swift.org", { subtitle: "www.swift.org" })],
+        },
+      ],
+    });
+    expect(screenPageText(page)).toBe(
+      [
+        "Groups\n✓ All · Work",
+        "[tiles, reorderable]\nExample",
+        "Reading [rows, reorderable]\n⋯ Rename… · Layout ▸ (Tiles · ✓ Rows) · Delete Group\nSwift.org · www.swift.org",
       ].join("\n\n"),
     );
   });

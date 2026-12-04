@@ -191,7 +191,10 @@ final class PluginScreenStream {
     }
 
     /// Sends one action on `watch` and waits for its result, at most `Timing.actDeadline`.
-    func act(watch: String, action: String, row: String?, values: [PluginScreenValue]?) async -> Result {
+    func act(
+        watch: String, action: String, row: String?, section: String? = nil, values: [PluginScreenValue]?,
+        order: [PluginScreenOrder]? = nil
+    ) async -> Result {
         guard let socket else { return Result(ok: false, message: String(localized: "Connection lost. Try again.")) }
         nextId += 1
         let call = "c\(nextId)"
@@ -203,7 +206,7 @@ final class PluginScreenStream {
         defer { deadline.cancel() }
         return await withCheckedContinuation { continuation in
             calls[call] = continuation
-            send(.act(watch: watch, call: call, action: action, row: row, values: values), on: socket)
+            send(.act(watch: watch, call: call, action: action, row: row, section: section, values: values, order: order), on: socket)
         }
     }
 

@@ -31,7 +31,6 @@ describe("plugin screens protocol fixture", () => {
       "item",
       "markdown",
       "text",
-      "tiles",
       "toggle",
       "value",
     ]);

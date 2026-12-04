@@ -46,7 +46,10 @@ const EXAMPLE_TOOLS = [
   "example_release_notes",
 ];
 
-type Page = { title: string; sections: { id: string; rows: Record<string, unknown>[] }[] };
+type Page = {
+  title: string;
+  sections: { id: string; layout?: string; rows: Record<string, unknown>[] }[];
+};
 
 /** A chat's index as the app holds it: each item as `title · status`, opening its view. */
 function pills(page: unknown): string[] {
@@ -65,12 +68,11 @@ function boardRows(page: unknown): string[] {
 
 /** The shelf's tiles as `group: link title?`, in the order the page draws them. */
 function shelfTiles(page: unknown): string[] {
-  type Tile = { link: string; title?: string };
-  return ((page as Page | undefined)?.sections ?? []).flatMap((section) =>
-    ((section.rows[0]?.items as Tile[] | undefined) ?? []).map((tile) =>
-      [`${section.id}:`, tile.link, tile.title].filter(Boolean).join(" "),
-    ),
-  );
+  return ((page as Page | undefined)?.sections ?? [])
+    .filter((section) => section.layout === "tiles")
+    .flatMap((section) =>
+      section.rows.map((tile) => [`${section.id}:`, tile.link, tile.title].join(" ")),
+    );
 }
 
 /** The Rex panes drawer's rows as `title · status · link`, `-` for a row with no link. */
@@ -686,7 +688,7 @@ describe("example plugins", () => {
     await app.until(() => expect(pills(app.replica("i1"))).toEqual([pill("1 place")]));
     await app.until(() =>
       expect(shelfTiles(app.replica("w1"))).toEqual([
-        `files: oppi://file?session=${chat.id}&path=notes/plan.md`,
+        `files: oppi://file?session=${chat.id}&path=notes/plan.md plan.md`,
       ]),
     );
 
@@ -699,8 +701,8 @@ describe("example plugins", () => {
     await f.call(chat, "write", { path: join(f.dir, "out", "report.pdf"), content: "%PDF-1.4" });
     await app.until(() =>
       expect(shelfTiles(app.replica("w1"))).toEqual([
-        `files: oppi://file?session=${chat.id}&path=out/report.pdf`,
-        `files: oppi://file?session=${chat.id}&path=notes/plan.md`,
+        `files: oppi://file?session=${chat.id}&path=out/report.pdf report.pdf`,
+        `files: oppi://file?session=${chat.id}&path=notes/plan.md plan.md`,
         `subagents: oppi://session/${child.id} Review the plan`,
       ]),
     );

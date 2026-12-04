@@ -5,9 +5,12 @@
 // never code. Fixtures: `protocol/screens.json` (server `screens-fixtures.test.ts`, Apple
 // `PluginScreenProtocolTests`).
 //
-// A new row kind (`tiles`, the first) is additive and keeps the version: an app that predates it
-// draws the row's `fallback` text (its text floor), and once per page a footnote to update the app.
-// A new field on a kind it knows it draws without: a running item's `since` or `progress`, say.
+// A new row kind is additive and keeps the version: an app that predates it draws the row's
+// `fallback` text (its text floor), and once per page a footnote to update the app. A new field on
+// a kind it knows it draws without: a running item's `since` or `progress`, say. So are the page's
+// `switcher` and `edit`, a section's `layout`, `menu` and `reorderable`, and an item's `menu`: an
+// app that predates them draws the selected page, its sections as rows, and each item's swipe
+// actions in its context menu, with no Edit.
 //
 // Chat views: each chat watches one index page, `{ entry: "oppi.chat", scope: "session:<id>",
 // page: "list" }`, an `item` per chat view live in that chat, from the view's `summary`, whose
@@ -60,6 +63,41 @@ export interface ScreenItemAction {
 }
 
 /**
+ * A menu entry that runs a view action: an item action that may be `checked` (Layout ▸ ✓ Rows).
+ * Unlike a row's button and swipe actions, one menu may name an action several times with other
+ * `values` (Move to ▸ each section): the app sends the chosen entry's `values` back, and the
+ * server runs the action only with values an entry of that row or section on its page carries.
+ */
+export interface ScreenMenuAction extends ScreenItemAction {
+  checked?: boolean;
+}
+
+/** A menu entry that opens another page of the view: pushed, or presented as a sheet (a form). */
+export interface ScreenMenuPage {
+  title: string;
+  symbol?: string;
+  push?: string;
+  present?: string;
+}
+
+/**
+ * Entries under one title: a submenu, or with `inline` a group set apart by separators in its
+ * parent, its title (if any) above it.
+ */
+export interface ScreenMenuGroup {
+  title?: string;
+  symbol?: string;
+  inline?: boolean;
+  children: ScreenMenuEntry[];
+}
+
+/**
+ * One entry of a section's header menu or an item's context menu: an action (`id`), a page
+ * (`push` or `present`), or a group (`children`).
+ */
+export type ScreenMenuEntry = ScreenMenuAction | ScreenMenuPage | ScreenMenuGroup;
+
+/**
  * A row that opens something: another page of this entry (`push`), a web page (`url`), a file on
  * the server's host (`file`, an absolute path), which the app opens in its own file viewer with
  * whatever editing the server allows for that file, or an `oppi://` link the app's link router
@@ -73,8 +111,11 @@ export interface ScreenItemAction {
  *
  * `actions` (at most `SCREEN_ITEM_MAX_ACTIONS`) are the row's swipe actions: the app offers them
  * at the row's trailing swipe and in its context menu (a long press, a secondary click), first
- * nearest the edge. Within a row an action id names one set of `values`: an entry may repeat the
- * button's id only with the button's values.
+ * nearest the edge. Within a row's button and swipe actions an action id names one set of
+ * `values`: an entry may repeat the button's id only with the button's values. `menu`, when set,
+ * is the context menu instead, and may hold more entries, submenus and checkmarks.
+ *
+ * In a `tiles` section an item draws as a tile (`ScreenSection.layout`).
  */
 export interface ScreenItemRow extends ScreenRowBase {
   kind: "item";
@@ -91,6 +132,7 @@ export interface ScreenItemRow extends ScreenRowBase {
   progress?: number;
   action?: ScreenItemAction;
   actions?: ScreenItemAction[];
+  menu?: ScreenMenuEntry[];
   detail?: ScreenRow[];
 }
 
@@ -187,23 +229,6 @@ export interface ScreenMarkdownRow extends ScreenRowBase {
   loadsLiveData?: boolean;
 }
 
-/** A place a `tiles` row previews: a pane link a pin could name, and words over the place's own. */
-export interface ScreenTile {
-  id: string;
-  link: string;
-  title?: string;
-  subtitle?: string;
-}
-
-/**
- * Places drawn as the Pinned screen draws pins: a file, a session, a folder, a stream, each
- * opening its link. The first kind newer than the text floor, so the stream sends its `fallback`.
- */
-export interface ScreenTilesRow extends ScreenRowBase {
-  kind: "tiles";
-  items: ScreenTile[];
-}
-
 export type ScreenRow =
   | ScreenItemRow
   | ScreenValueRow
@@ -212,12 +237,19 @@ export type ScreenRow =
   | ScreenChoiceRow
   | ScreenButtonRow
   | ScreenFieldRow
-  | ScreenMarkdownRow
-  | ScreenTilesRow;
+  | ScreenMarkdownRow;
 
 export type ScreenRowKind = ScreenRow["kind"];
 
-/** A group of rows. `when` shows it only while the draft's `field` equals `is` (a form's Transport). */
+/**
+ * A group of rows. `when` shows it only while the draft's `field` equals `is` (a form's Transport).
+ *
+ * `layout` makes it a collection of its items under a heading: `rows` on a card, or `tiles`, each
+ * item drawn as the Pinned screen draws a pin (a file, folder, web page or stream by its `link`'s
+ * preview; a chat as its session card), as many across as fit, and as rows where two do not.
+ * Only a section with a `layout` has a header `menu`. `reorderable` lets the page's Edit
+ * (`ScreenPage.edit`) move its items, within it and to any other reorderable section.
+ */
 export interface ScreenSection {
   id: string;
   header?: string;
@@ -231,9 +263,35 @@ export interface ScreenSection {
   when?: { field: string; is: string };
   /**
    * A fold: the header toggles the rows. This is the state the section opens in; the app keeps the
-   * person's own while the page is open.
+   * person's own on the device, by server, view, scope and section, alike on every page of the view.
    */
   collapsed?: boolean;
+  layout?: "rows" | "tiles";
+  /** The header's … menu (a secondary click on the header too); needs `layout` and `header`. */
+  menu?: ScreenMenuEntry[];
+  reorderable?: boolean;
+}
+
+/**
+ * Pages of the view to choose between at the top of the page: a segmented control under the bar
+ * (in the toolbar on a Mac), a pull-down menu past five. Choosing an option watches its `page` in
+ * place, so `load` and `page` read the choice from `at.page`. Every option's page carries the
+ * switcher, `selected` naming itself.
+ */
+export interface ScreenSwitcher {
+  id: string;
+  options: { id: string; title: string; page: string }[];
+  selected: string;
+}
+
+/**
+ * A new order of the page's reorderable sections, as Edit's Done sends it to `ScreenPage.edit`'s
+ * action: each section moved in by its id and its items in order. The server sends on only ids its
+ * page holds; items it does not list stay where they are.
+ */
+export interface ScreenOrder {
+  section: string;
+  items: string[];
 }
 
 /** A navigation bar button: an action, or another page pushed or presented as a sheet. */
@@ -282,6 +340,12 @@ export interface ScreenPage {
    * page updates.
    */
   search?: { prompt: string };
+  switcher?: ScreenSwitcher;
+  /**
+   * Edit in the bar: the reorderable sections' items move by dragging, and Done runs `action` once
+   * with the new order (`ScreenOrder`). Needs a `reorderable` section.
+   */
+  edit?: { action: string };
   bar?: ScreenBarItem[];
   sections: ScreenSection[];
   submit?: { title: string; action: string; requires?: string[] };
@@ -369,7 +433,11 @@ export type ScreensClientMessage =
       call: string;
       action: string;
       row?: string;
+      /** The section whose header menu asked. */
+      section?: string;
       values?: ScreenValue[];
+      /** Edit's new order, for the page's `edit` action only. */
+      order?: ScreenOrder[];
     };
 
 /** `off`: the entry's feature switch is off on this server (`server-features.ts`). */

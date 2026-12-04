@@ -163,6 +163,11 @@ struct PinDocumentPreviewTests {
     /// nothing, so the tile's page reads no chart data or picture beside it
     /// (an absolute path there once read the host's file). That page is not
     /// kept: once the workspace is known, coming back draws it again.
+    ///
+    /// Each wait ends on this test's own drawn page, never on a count of
+    /// requests: a page draws behind every other document page the process
+    /// draws (`PinPreviewStore` renders one at a time), so the budget is
+    /// generous and a passing run spends none of it.
     @Test func aPageInAWorkspaceNotLoadedYetReadsNothingBesideIt() async throws {
         let requests = OSAllocatedUnfairLock(initialState: [String]())
         let markdown = "# Usage\n\n![](/data/pic.png)\n\n```vega-lite\n"
@@ -182,15 +187,20 @@ struct PinDocumentPreviewTests {
         func read() -> PinPreview? { store.preview(for: route, serverId: serverId, connection: connection, checksPresence: false) }
 
         _ = read()
-        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { read()?.image != nil })
-        _ = await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { requests.withLock { $0.count } == 2 }
-        #expect(requests.withLock { $0 } == ["HEAD usage.md", "GET usage.md"])
+        #expect(await waitForMainActorCondition(timeout: .seconds(30)) { read()?.image != nil })
+        let blind = try #require(read()?.image)
+        // Drawn, and nothing beside the page is read, then or a moment later.
+        let page = ["HEAD usage.md", "GET usage.md"]
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { requests.withLock { $0 } == page })
 
         connection.workspaceStore.workspaces = [makeTestWorkspace(id: "w-pending")]
         store.refresh()
         _ = read()
-        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { requests.withLock { $0.contains("GET now.csv") } })
-        #expect(requests.withLock { $0 } == ["HEAD usage.md", "GET usage.md", "HEAD usage.md", "GET usage.md", "GET now.csv"])
+        // The page drawn again, with its chart's data read before it is drawn.
+        #expect(await waitForMainActorCondition(timeout: .seconds(30)) { read()?.image.map { $0 !== blind } == true })
+        let log = requests.withLock { $0 }
+        #expect(Array(log.prefix(4)) == page + page)
+        #expect(Set(log.dropFirst(4)) == ["GET now.csv"], "the chart's data, and no picture or other file")
     }
 
     /// A store over a server whose current-file read answers `file(path)`

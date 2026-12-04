@@ -59,6 +59,11 @@ enum PlatformCapabilities {
     /// sizes the window: the iPhone, and iPad windowing keeps its own limits.
     static let minimumWindowSize: CGSize? = isMacCatalyst ? CGSize(width: 700, height: 500) : nil
 
+    /// A page's switcher between its pages goes in the window's toolbar, as a
+    /// Mac's view switchers do; on iOS it sits under the navigation bar
+    /// (`PluginScreenSwitcherControl`).
+    static let switchersInToolbar = isMacCatalyst
+
     /// The most pane leaves a window keeps live at once; more go to overflow
     /// (`PanePresentation.resolve`). The iPad mini holds four within its
     /// memory budget; on the Mac the window's width binds first.

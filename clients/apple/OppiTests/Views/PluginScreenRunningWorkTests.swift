@@ -5,7 +5,7 @@ import UIKit
 
 /// Running work on a plugin page, drawn from `protocol/screens.json`'s `runningWork` page (background
 /// jobs): an item's count, bar and Stop, its output behind a chevron, a section that opens folded,
-/// and place tiles. Every count on the page moves with the page's one clock, and only while the
+/// and a section of place tiles. Every count on the page moves with the page's one clock, and only while the
 /// page shows; Stop asks first and then sends `act` for its row with no values of the app's.
 @MainActor
 @Suite("Plugin screen running work", .serialized)
@@ -164,8 +164,12 @@ struct PluginScreenRunningWorkTests {
         #expect(cell.hitTest(CGPoint(x: 30, y: cell.bounds.midY), with: nil) === row)
 
         // The places as tiles, each a button under its own id.
-        let tiles = ["coverage", "log", "sim"].compactMap { views(UIControl.self, id("output", "places.\($0)"), in: screen).first }
+        await settle(screen) { screen.collectionView.visibleCells.contains { $0.accessibilityIdentifier == self.id("output", "sim") } }
+        let tiles = ["coverage", "log", "sim"].compactMap { tile in
+            screen.collectionView.visibleCells.first { $0.accessibilityIdentifier == id("output", tile) }
+        }
         #expect(tiles.count == 3)
+        #expect(tiles.allSatisfy { $0 is PluginScreenTileCell && $0.accessibilityTraits.contains(.button) })
         #expect(tiles.first?.accessibilityLabel?.hasPrefix("Coverage") == true)
     }
 

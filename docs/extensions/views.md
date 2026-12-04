@@ -37,6 +37,8 @@ export default definePlugin({ views: [todo] });
 ```bash
 oppi extensions reload   # loads the plugin, or reports what failed
 oppi view show my.todo   # prints the page as text, as the app gets it
+oppi view show my.todo --json   # the page itself, with every id an action needs
+oppi view run my.todo <action> [--row <id>] [field=value …]   # runs an action as a tap does
 ```
 
 **To Do** appears in the sidebar right after reload. Edit `server.ts` and reload again to redraw any open page.
@@ -55,7 +57,7 @@ Built-in plugins can also use `serverMenu({ order, listedWhen })` for the server
 - **Naming:** An owner plugin's view `id` must be unique and cannot start with `oppi.`. Breaking a rule fails the plugin's load (`oppi extensions reload` explains why).
 - **Switch:** A view is offered while its plugin's `extension` is enabled. A view-only plugin (no `extension`) has no switch and is always on.
 - **Loading and redrawing:** The app opens `page: "list"` first. `load(at, previous, context)` reads state (`at.page` is the route path; `at.target` is server, workspace, or session; `context` cancels when nobody watches). `page(state, at)` must be a pure function of its inputs. The host redraws after every action, on pull-to-refresh, when `watch(at, changed, context)` calls `changed()`, or when plugin code calls `view.changed()`. Any throw from `load` or `page` shows a failed page with **Retry** and logs the plugin name.
-- **Actions:** `actions.<name>.run(input, on, context)` receives the tapped row's values and last state, and keeps running even if the user leaves the page. Throw `ViewError("message")` to show an error in words, or return `{ nav: { kind: "pop" } }` to close the page. A button or item action inherits the action's `title`, `role` (e.g. `"destructive"`), `confirm`, and `pending` label; an item action also inherits its `symbol`.
+- **Actions:** `actions.<name>.run(input, on, context)` receives the tapped row's (or menu entry's) values and last state, and keeps running even if the user leaves the page. Mark an action items or heading menus offer with `entry: true` (see [Menus](#menus)). Throw `ViewError("message")` to show an error in words, or return `{ nav: { kind: "pop" } }` to close the page. A button or item action inherits the action's `title`, `role` (e.g. `"destructive"`), `confirm`, and `pending` label; an item action also inherits its `symbol`.
 - **Custom facets:** Plugins built with `defineFacet` contribute views with `self.contribute(Views, [view])`.
 
 ## Rows for running work
@@ -68,14 +70,13 @@ Views can display live work (jobs, builds, subagents), embedded documents, and t
 | `since` | item | Epoch ms; counts up live on screen in a fixed-width column |
 | `progress` | item | Progress bar (`0` to `1`, static) |
 | `status` | item | `{ text, tone }` (`neutral`, `accent`, `success`, `warning`, `danger`) |
-| `action` | item | `{ id, values }` — inline row button running `actions[id]`. The server reads `values` from the page it sent, never from the client; once an item claims an action on a page, that action only runs for items naming it until the page closes. |
+| `action` | item | `{ id, values }` — inline row button running `actions[id]`. The server reads `values` from the page it sent, never from the client; once an item claims an action on a page, that action only runs for items naming it until the page closes. With `entry: true` on the action, it runs only for an item that offers it on the page the act arrives on, on every page of the view. |
 | `actions` | item | Up to 3 swipe actions, `{ id, values, title?, symbol?, role?, confirm? }` each, running `actions[id]` with the same `values` rules as `action`. The app shows them on a trailing swipe (iPhone, iPad) and in the row's context menu (long press, right-click on Mac); `role: "destructive"` draws one red, and `confirm` asks first. A row may repeat its `action` here, with the same `values`. Apps before this one show no swipe; put an action that must always be reachable in `action` too. |
 | `detail` | item | Collapsible child rows (one level deep; count toward the section's 200-row limit) |
 | `link` | item | `oppi://` link (an item opens one of `push`, `url`, `file`, or `link`) |
 | `icon` | item | Saved Agent icon (`emoji`, `symbol`, Genmoji, or image) or an [image the plugin ships](#images); also set `symbol` as a fallback |
-| `collapsed` | section | Opens folded; the app remembers toggles while open |
+| `collapsed` | section | Opens folded; the app keeps the person's own fold on the device |
 | `markdown` | row kind | Renders Markdown (including `![label](stream:name)` live streams, which connect only while on screen) |
-| `tiles` | row kind | `items: { id, link, title?, subtitle? }[]` drawn like the **Pinned** screen (links without `server=`) |
 
 A row whose swipe stops its job, with the title, symbol, role and confirmation its action lends:
 
@@ -99,6 +100,107 @@ page: (jobs) => ({
     })),
   }],
 }),
+```
+
+## Collections
+
+A page can arrange items the way **Pinned** does: groups the person folds, tiles or rows per group, menus on a group and on an item, Edit to drag items between groups, and a switcher between pages. All of it works on every placement: the sidebar, Server and Workspace Settings pages, and chat views. Apps before these fields show the page's items as rows, with each item's swipe actions in its context menu and no Edit.
+
+| Field | On | Purpose |
+|---|---|---|
+| `switcher` | page | `{ id, options: [{ id, title, page }], selected }`: choosing an option watches its `page` in place |
+| `edit` | page | `{ action }`: Edit in the bar; Done runs the action once with the new order |
+| `layout` | section | `"tiles"` or `"rows"`: the section is a collection of its items under a heading |
+| `menu` | section | The heading's `⋯` menu (needs `layout` and `header`) |
+| `reorderable` | section | Edit moves its items, within it and to any other reorderable section (items only; needs the page's `edit`) |
+| `menu` | item | The item's context menu instead of its swipe actions; submenus and checkmarks |
+
+Run [`example-groups`](https://github.com/duh17/oppi/tree/main/server/plugins/example-groups) to see each of them on one page; copy the folder to `~/.pi/agent/plugins/` and run `oppi extensions reload`.
+
+### Switcher
+
+```ts
+switcher: {
+  id: "segment",
+  options: [
+    { id: "all", title: "All", page: "list" },
+    { id: "work", title: "Work", page: "segment/work" },
+  ],
+  selected: at.page === "list" ? "all" : "work",
+},
+```
+
+- The app draws a segmented control under the navigation bar (in the toolbar on a Mac, at the top of a chat view's drawer), and a pull-down menu past five options. It needs 2 to 24 options.
+- Choosing an option watches that option's `page` in place: `load` and `page` read the choice from `at.page`, so `page` stays a pure function. Every option's page carries the same switcher with its own `selected`.
+- The app remembers the person's choice on the device (per server, view, scope and page; one for every chat in a chat view) and opens it next time.
+- On a sidebar page the server row moves under the page's sections, so the switcher sits right above what it filters. In a chat view's drawer the switcher's line also holds the drawer's open button.
+
+### Layouts
+
+```ts
+{ id: "docs", header: "Docs", layout: "tiles", rows: docs.map((doc) => ({
+    kind: "item" as const, id: doc.id, title: doc.title,
+    link: `oppi://file?host=1&path=~/notes/${doc.file}`,
+})) }
+```
+
+- `tiles` draws each item as **Pinned** draws a pin: a file, folder, web page or stream by its `link`, with the preview the app reads for it; a chat (`oppi://session/<id>`) the device has as its session card, across the width. An item without such a link is a tile of its `symbol`, `title` and `subtitle`. Where two tiles do not fit (a narrow pane), the section draws rows.
+- A tiles section holds only item rows, and their links follow the pin rules: no `server=`, no Git route, paths inside their root. A tile draws its title, subtitle and link; its `actions` and `menu` are its context menu (long press, right-click on Mac). Status, buttons and detail rows draw only as rows.
+- `rows` draws the same items on a card, as rows; any row kind may sit in it.
+- A section with a layout and a `header` folds from its heading, which shows the item count while folded. A section without a `header` (a first, ungrouped one) has no heading.
+- A tiles section's `footer` shows under its tiles, so an empty open group can say what goes there.
+- The person's folds stay on the device, per server, view, scope and section: a section folded on one page of the view is folded on every page that shows it, and a chat view folds alike in every chat. `collapsed` is only the state a section opens in until they fold or unfold it.
+
+### Menus
+
+A menu entry is an action (`id` names one of the view's `actions`, which lends its title, symbol, role, confirmation and pending state, and must say `entry: true`), a page (`push` or `present`), or a group (`children`, with `inline: true` for a run set apart by separators). An action entry may be `checked`.
+
+```ts
+actions: {
+  layout: { title: "Layout", entry: true, run: ({ section, values }) => setLayout(section, values.layout) },
+  deleteGroup: { title: "Delete Group", role: "destructive", entry: true, run: ({ section }) => remove(section) },
+},
+// … and in `page`, on a group's section:
+menu: [
+  { title: "Rename…", present: `rename/${group.id}` },          // a form page
+  { title: "Layout", children: [
+      { id: "layout", title: "Tiles", values: { layout: "tiles" }, checked: group.layout === "tiles" },
+      { id: "layout", title: "Rows", values: { layout: "rows" }, checked: group.layout === "rows" },
+  ] },
+  { inline: true, children: [{ id: "deleteGroup" }] },
+],
+```
+
+- A section's `menu` opens from the `⋯` on its heading and on a right-click of the heading. Its action's `run` gets `input.section`.
+- An item's `menu` is its context menu; its `actions` (at most 3) stay its swipe. Its action's `run` gets `input.row`.
+- Unlike swipe actions, one menu may name an action several times with other `values` (Move to ▸ each group). The app sends back the chosen entry's values, and the server runs the action only with values one of that row's or section's entries carries on the page the act arrives on; anything else is refused, on every page of the view, even one that offers no such entry or was never drawn. That is what `entry: true` says: a page whose menu names an action without it fails with that reason. Put it on an item's button and swipe actions too, so no other page of the view runs them either. The action then receives only the row or section it was checked for, and an act that names both is refused. An entry's action runs only from an item or a menu, so a page whose button row, switch, choice, bar item or submit names one fails with that reason.
+- A menu holds at most 64 entries, nested at most 3 deep.
+
+### Edit
+
+```ts
+edit: { action: "reorder" },
+sections: groups.map((group) => ({ id: group.id, header: group.name, layout: "tiles", reorderable: true, rows })),
+actions: {
+  reorder: {
+    title: "Done",
+    run: ({ order }) => store.update((state) => applyOrder(state, order ?? [])),
+  },
+},
+```
+
+- Edit in the bar lets the person drag items (tiles by a long press, rows by their handle) within a reorderable section and into any other. In Edit a tile shows a handle, the dragged one lifts, the heading of the section it would land in lights up, an empty open section shows a dashed "Drag items here" slot in place of its footer, and heading menus are off. Done runs the `edit` action once with `input.order`: `[{ section, items: [ids] }]` for each section whose items changed, every item of that section in order. Edit moves nothing in a folded section, and it is off while a search query is set. Nothing moved, nothing is sent; leaving the page in Edit sends the order as Done does.
+- The server passes on only sections that are reorderable on the page it sent and items of those sections, each once; it refuses anything else ("Item x is not on this page"). Items it does not list stay where they are.
+- Edit needs a bar: a chat view's drawer offers it once the person opens the view in a pane or full screen.
+
+### Scripting
+
+`oppi view run <view> <action>` runs an action on the page the server serves now, as a tap does, and prints the page it left. `field=value` pairs (`field:=true|false` for a switch) are its input, as a form sends its draft; `--row` or `--section` names the item or heading whose entry it is, and the input then only chooses among that entry's values; `--order` is Edit's order as JSON. `oppi view show <view> --json` prints the page with the ids and values to use.
+
+```bash
+oppi view run example-groups move --row p-swift group=g-docs
+oppi view run example-groups layout --section g-reading layout=tiles
+oppi view run example-groups reorder --order '[{"section":"g-docs","items":["p-collection","p-hig"]}]'
 ```
 
 ## Images

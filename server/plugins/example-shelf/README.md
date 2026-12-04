@@ -3,8 +3,8 @@
 An example Oppi plugin that ships with the server, turned off. It shows a chat view of tiles:
 
 - a pill by the composer, **Shelf · N places**, that opens a pane, a view placed with `chat({ opens: "pane" })`;
-- a `tiles` row per group: the files the chat wrote or changed (pictures, PDFs, and documents first) and the subagents it started;
-- tiles drawn as the Pinned screen draws pins, each opening its `oppi://` link in the pane, with **Back** to the tiles;
+- a `tiles` section per group: the files the chat wrote or changed (pictures, PDFs, and documents first) and the subagents it started;
+- tiles drawn as the Pinned screen draws pins (a subagent as its session card), each opening its `oppi://` link in the pane, with **Back** to the tiles;
 - no tool and no state of its own: `oppiHost().sessionActivity` reads what the server already records of the chat, and a `GenerationTask` hook says the shelf changed after each round of tool calls.
 
 ## Turn it on

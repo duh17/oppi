@@ -1,6 +1,7 @@
 import { defineFacet, defineRegistry, type Facet, type Principal } from "@earendil-works/chord";
 import type { Extension, RegistrySnapshot, ToolRegistration } from "@earendil-works/pi-durable";
 import { Images, type PluginImage } from "./plugin-images.js";
+import { ServerDocs, type ServerDoc } from "./plugin-server-docs.js";
 import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
 import { Views, type View } from "./plugin-views.js";
 import { DataSources, type DataSourceDefinition } from "./sources.js";
@@ -408,6 +409,7 @@ export {
   type ViewDefinition,
   type ViewItemAction,
   type ViewItemRow,
+  type ViewMenuEntry,
   type ViewPage,
   type ViewPlacement,
   type ViewRow,
@@ -429,7 +431,12 @@ export type {
   ScreenItemAction,
   ScreenItemRow,
   ScreenMarkdownRow,
+  ScreenMenuAction,
+  ScreenMenuEntry,
+  ScreenMenuGroup,
+  ScreenMenuPage,
   ScreenNav,
+  ScreenOrder,
   ScreenPage,
   ScreenPageState,
   ScreenRow,
@@ -438,9 +445,8 @@ export type {
   ScreenSidebarEntry,
   ScreenStatus,
   ScreenSummary,
+  ScreenSwitcher,
   ScreenTextRow,
-  ScreenTile,
-  ScreenTilesRow,
   ScreenToggleRow,
   ScreenTone,
   ScreenValue,
@@ -463,6 +469,16 @@ export {
   type TimeWindow,
 } from "./sources.js";
 export type { DataSourceKind } from "./types/sources.js";
+/** A plugin's state for the whole server: a revisioned JSON document in its own folder. */
+export {
+  defineServerDoc,
+  ServerDocConflict,
+  ServerDocs,
+  ServerDocUnavailable,
+  type ServerDoc,
+  type ServerDocDefinition,
+  type ServerDocSnapshot,
+} from "./plugin-server-docs.js";
 /** Images a plugin ships, which its view rows show as their `icon`. */
 export { defineImage, Images, type PluginImage } from "./plugin-images.js";
 /** A message's typed text without the context block the server puts before it for the model. */
@@ -513,12 +529,15 @@ export type PluginDefinition =
       readonly views?: readonly View[];
       /** Images the views' rows show as their `icon` (`defineImage`), kept while it is loaded. */
       readonly images?: readonly PluginImage[];
+      /** State for the whole server (`defineServerDoc`), kept in the plugin's own folder. */
+      readonly serverDocs?: readonly ServerDoc[];
     }
   | {
       readonly extension?: undefined;
       readonly dataSources?: undefined;
       readonly views: readonly View[];
       readonly images?: readonly PluginImage[];
+      readonly serverDocs?: readonly ServerDoc[];
     };
 
 /**
@@ -533,5 +552,6 @@ export function definePlugin(plugin: PluginDefinition): Facet<Principal> {
     if (plugin.dataSources) self.contribute(DataSources, plugin.dataSources);
     if (plugin.views) self.contribute(Views, plugin.views);
     if (plugin.images) self.contribute(Images, plugin.images);
+    if (plugin.serverDocs) self.contribute(ServerDocs, plugin.serverDocs);
   });
 }

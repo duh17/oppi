@@ -59,6 +59,12 @@ import { isPathWithinRoot } from "./path-utils.js";
 import { facetImportProblem } from "./plugin-facet-imports.js";
 import { imageProblem, Images, type PluginImage } from "./plugin-images.js";
 import {
+  ownServerDoc,
+  serverDocProblem,
+  ServerDocs,
+  type ServerDoc,
+} from "./plugin-server-docs.js";
+import {
   serveSources,
   sourceProblem,
   DataSources,
@@ -341,6 +347,11 @@ export class PluginHost {
   private composedSources?: { readonly value: readonly HostedSource[] };
   /** The composed images: every loaded plugin's, each asset once. */
   private composedImages?: { readonly value: readonly PluginImage[] };
+  /**
+   * The composed server documents. Read after each load and reload: composing gives each document
+   * its plugin's folder, and Chord composes a registry only as it is read once its plugins changed.
+   */
+  private composedServerDocs?: { readonly value: readonly ServerDoc[] };
   /** The host's own extensions outside plugins: per-session MCP. */
   private readonly overlay: Registry = createRegistry();
   private readonly coreNames: ReadonlySet<string>;
@@ -571,6 +582,44 @@ export class PluginHost {
           }
         }
         return sources;
+      },
+    });
+    // A plugin's server documents live in its own folder: each is given its plugin as it composes.
+    // A document of a kind its plugin already has, or one another plugin contributed, is refused.
+    host.serve(ServerDocs, {
+      compose: (table, { report }) => {
+        const docs: ServerDoc[] = [];
+        const owner = new Map<ServerDoc, string>();
+        for (const { plugin, value } of table) {
+          if (!Array.isArray(value)) {
+            report({
+              message: "ServerDocs: a plugin contributes its server documents as one list",
+              plugins: [plugin],
+            });
+            continue;
+          }
+          const kinds = new Set<string>();
+          for (const doc of value as readonly ServerDoc[]) {
+            const problem =
+              serverDocProblem(doc) ??
+              (kinds.has(doc.kind) ? "its plugin has a document of this kind" : undefined) ??
+              (owner.has(doc) && owner.get(doc) !== plugin
+                ? `plugin ${owner.get(doc)} contributes it`
+                : undefined);
+            if (problem) {
+              report({
+                message: `Server document ${JSON.stringify((doc as Partial<ServerDoc> | undefined)?.kind)}: ${problem}`,
+                plugins: [plugin],
+              });
+              continue;
+            }
+            kinds.add(doc.kind);
+            owner.set(doc, plugin);
+            ownServerDoc(doc, plugin);
+            docs.push(doc);
+          }
+        }
+        return docs;
       },
     });
     // Any plugin may ship images; two plugins may ship the same file, kept once.
@@ -886,6 +935,7 @@ export class PluginHost {
         this.composedViews = await host.registry(Views, BACKGROUND_CONTEXT);
         this.composedSources = await host.registry(DataSources, BACKGROUND_CONTEXT);
         this.composedImages = await host.registry(Images, BACKGROUND_CONTEXT);
+        this.composedServerDocs = await host.registry(ServerDocs, BACKGROUND_CONTEXT);
         serveSources(() => this.sources());
         serveViews(this.views());
       } else {
@@ -922,6 +972,8 @@ export class PluginHost {
     this.composition = compositionOf(this.entries);
     this.failed = this.failuresOf(errors, [...(builtIns ?? []), ...(owners ?? [])], previous);
     this.unloaded = unloaded;
+    // A reloaded plugin's new documents get their folder before its pages draw again.
+    void this.composedServerDocs?.value;
     // Watched pages run their view's new code, or end when it is gone.
     if (!first) viewsReloaded();
     try {

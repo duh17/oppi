@@ -1508,28 +1508,26 @@
         {
           "id": "output",
           "header": "Output",
+          "layout": "tiles",
           "rows": [
             {
-              "kind": "tiles",
-              "id": "places",
-              "items": [
-                {
-                  "id": "coverage",
-                  "link": "oppi://file?workspace=ws-1&path=coverage/index.html",
-                  "title": "Coverage"
-                },
-                {
-                  "id": "log",
-                  "link": "oppi://file?workspace=ws-1&path=.oppi/jobs/test.log",
-                  "title": "Test log",
-                  "subtitle": "npm test"
-                },
-                {
-                  "id": "sim",
-                  "link": "oppi://stream/sim"
-                }
-              ],
-              "fallback": "Coverage · Test log · oppi://stream/sim"
+              "kind": "item",
+              "id": "coverage",
+              "title": "Coverage",
+              "link": "oppi://file?workspace=ws-1&path=coverage/index.html"
+            },
+            {
+              "kind": "item",
+              "id": "log",
+              "title": "Test log",
+              "subtitle": "npm test",
+              "link": "oppi://file?workspace=ws-1&path=.oppi/jobs/test.log"
+            },
+            {
+              "kind": "item",
+              "id": "sim",
+              "title": "Simulator",
+              "link": "oppi://stream/sim"
             }
           ]
         }
@@ -1765,39 +1763,1055 @@
         {
           "id": "files",
           "header": "Files",
+          "layout": "tiles",
           "rows": [
             {
-              "kind": "tiles",
-              "id": "files.tiles",
-              "items": [
-                {
-                  "id": "file:3b1f0c2a9d8e7f60",
-                  "link": "oppi://file?session=2f6c1a9e-session&path=out/report.pdf"
-                }
-              ],
-              "fallback": "oppi://file?session=2f6c1a9e-session&path=out/report.pdf"
+              "kind": "item",
+              "id": "file:3b1f0c2a9d8e7f60",
+              "title": "report.pdf",
+              "link": "oppi://file?session=2f6c1a9e-session&path=out/report.pdf"
             }
           ]
         },
         {
           "id": "subagents",
           "header": "Subagents",
+          "layout": "tiles",
           "rows": [
             {
-              "kind": "tiles",
-              "id": "subagents.tiles",
-              "items": [
-                {
-                  "id": "session:9e2d4c1b0a7f6e53",
-                  "link": "oppi://session/7d1e-child",
-                  "title": "Reviewer"
-                }
-              ],
-              "fallback": "Reviewer"
+              "kind": "item",
+              "id": "session:9e2d4c1b0a7f6e53",
+              "title": "Reviewer",
+              "link": "oppi://session/7d1e-child"
             }
           ]
         }
       ]
+    },
+    "groups": {
+      "title": "Groups",
+      "summary": {
+        "title": "Groups",
+        "symbol": "folder",
+        "status": {
+          "text": "6 places"
+        }
+      },
+      "switcher": {
+        "id": "segment",
+        "options": [
+          {
+            "id": "all",
+            "title": "All",
+            "page": "list"
+          },
+          {
+            "id": "s-work",
+            "title": "Work",
+            "page": "segment/s-work"
+          },
+          {
+            "id": "s-reading",
+            "title": "Reading",
+            "page": "segment/s-reading"
+          }
+        ],
+        "selected": "all"
+      },
+      "edit": {
+        "action": "reorder"
+      },
+      "sections": [
+        {
+          "id": "ungrouped",
+          "layout": "tiles",
+          "reorderable": true,
+          "rows": [
+            {
+              "kind": "item",
+              "id": "p-example",
+              "title": "Example Domain",
+              "subtitle": "example.com",
+              "symbol": "globe",
+              "link": "oppi://browser?url=https://example.com/",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": true
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "g-docs",
+          "header": "Docs",
+          "layout": "tiles",
+          "reorderable": true,
+          "menu": [
+            {
+              "title": "Rename…",
+              "present": "rename/g-docs"
+            },
+            {
+              "title": "Layout",
+              "symbol": "list.bullet",
+              "children": [
+                {
+                  "id": "layout",
+                  "title": "Tiles",
+                  "values": {
+                    "layout": "tiles"
+                  },
+                  "checked": true
+                },
+                {
+                  "id": "layout",
+                  "title": "Rows",
+                  "values": {
+                    "layout": "rows"
+                  },
+                  "checked": false
+                }
+              ]
+            },
+            {
+              "inline": true,
+              "children": [
+                {
+                  "id": "moveGroup",
+                  "title": "Move Down",
+                  "symbol": "arrow.down.circle",
+                  "values": {
+                    "by": "down"
+                  }
+                },
+                {
+                  "id": "deleteGroup",
+                  "symbol": "trash",
+                  "title": "Delete Group",
+                  "role": "destructive",
+                  "confirm": {
+                    "title": "Delete this group?",
+                    "message": "Its places move to the top, without a group.",
+                    "button": "Delete Group"
+                  }
+                }
+              ]
+            }
+          ],
+          "rows": [
+            {
+              "kind": "item",
+              "id": "p-hig",
+              "title": "Segmented controls",
+              "subtitle": "developer.apple.com",
+              "symbol": "globe",
+              "link": "oppi://browser?url=https://developer.apple.com/design/human-interface-guidelines/segmented-controls",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": true
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": false
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "item",
+              "id": "p-collection",
+              "title": "UICollectionView",
+              "subtitle": "developer.apple.com",
+              "symbol": "globe",
+              "link": "oppi://browser?url=https://developer.apple.com/documentation/uikit/uicollectionview",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": true
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": false
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "g-reading",
+          "header": "Reading",
+          "layout": "rows",
+          "reorderable": true,
+          "menu": [
+            {
+              "title": "Rename…",
+              "present": "rename/g-reading"
+            },
+            {
+              "title": "Layout",
+              "symbol": "list.bullet",
+              "children": [
+                {
+                  "id": "layout",
+                  "title": "Tiles",
+                  "values": {
+                    "layout": "tiles"
+                  },
+                  "checked": false
+                },
+                {
+                  "id": "layout",
+                  "title": "Rows",
+                  "values": {
+                    "layout": "rows"
+                  },
+                  "checked": true
+                }
+              ]
+            },
+            {
+              "inline": true,
+              "children": [
+                {
+                  "id": "moveGroup",
+                  "title": "Move Up",
+                  "symbol": "arrow.up.circle",
+                  "values": {
+                    "by": "up"
+                  }
+                },
+                {
+                  "id": "moveGroup",
+                  "title": "Move Down",
+                  "symbol": "arrow.down.circle",
+                  "values": {
+                    "by": "down"
+                  }
+                },
+                {
+                  "id": "deleteGroup",
+                  "symbol": "trash",
+                  "title": "Delete Group",
+                  "role": "destructive",
+                  "confirm": {
+                    "title": "Delete this group?",
+                    "message": "Its places move to the top, without a group.",
+                    "button": "Delete Group"
+                  }
+                }
+              ]
+            }
+          ],
+          "rows": [
+            {
+              "kind": "item",
+              "id": "p-swift",
+              "title": "Swift.org",
+              "subtitle": "www.swift.org",
+              "symbol": "globe",
+              "link": "oppi://browser?url=https://www.swift.org/",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": true
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": false
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "item",
+              "id": "p-oppi",
+              "title": "Oppi",
+              "subtitle": "github.com",
+              "symbol": "globe",
+              "link": "oppi://browser?url=https://github.com/duh17/oppi",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": true
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": false
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "g-code",
+          "header": "Code",
+          "layout": "tiles",
+          "reorderable": true,
+          "collapsed": true,
+          "menu": [
+            {
+              "title": "Rename…",
+              "present": "rename/g-code"
+            },
+            {
+              "title": "Layout",
+              "symbol": "list.bullet",
+              "children": [
+                {
+                  "id": "layout",
+                  "title": "Tiles",
+                  "values": {
+                    "layout": "tiles"
+                  },
+                  "checked": true
+                },
+                {
+                  "id": "layout",
+                  "title": "Rows",
+                  "values": {
+                    "layout": "rows"
+                  },
+                  "checked": false
+                }
+              ]
+            },
+            {
+              "inline": true,
+              "children": [
+                {
+                  "id": "moveGroup",
+                  "title": "Move Up",
+                  "symbol": "arrow.up.circle",
+                  "values": {
+                    "by": "up"
+                  }
+                },
+                {
+                  "id": "deleteGroup",
+                  "symbol": "trash",
+                  "title": "Delete Group",
+                  "role": "destructive",
+                  "confirm": {
+                    "title": "Delete this group?",
+                    "message": "Its places move to the top, without a group.",
+                    "button": "Delete Group"
+                  }
+                }
+              ]
+            }
+          ],
+          "rows": [
+            {
+              "kind": "item",
+              "id": "p-readme",
+              "title": "README",
+              "symbol": "doc.text",
+              "link": "oppi://file?host=1&path=~/.pi/agent/plugins/example-groups/README.md",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": true
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": false
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "groupsWork": {
+      "title": "Groups",
+      "summary": {
+        "title": "Groups",
+        "symbol": "folder",
+        "status": {
+          "text": "6 places"
+        }
+      },
+      "switcher": {
+        "id": "segment",
+        "options": [
+          {
+            "id": "all",
+            "title": "All",
+            "page": "list"
+          },
+          {
+            "id": "s-work",
+            "title": "Work",
+            "page": "segment/s-work"
+          },
+          {
+            "id": "s-reading",
+            "title": "Reading",
+            "page": "segment/s-reading"
+          }
+        ],
+        "selected": "s-work"
+      },
+      "edit": {
+        "action": "reorder"
+      },
+      "sections": [
+        {
+          "id": "this-chat",
+          "layout": "tiles",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "this-chat.session",
+              "title": "This chat",
+              "link": "oppi://session/2f6c1a9e-session"
+            }
+          ]
+        },
+        {
+          "id": "g-docs",
+          "header": "Docs",
+          "layout": "tiles",
+          "reorderable": true,
+          "menu": [
+            {
+              "title": "Rename…",
+              "present": "rename/g-docs"
+            },
+            {
+              "title": "Layout",
+              "symbol": "list.bullet",
+              "children": [
+                {
+                  "id": "layout",
+                  "title": "Tiles",
+                  "values": {
+                    "layout": "tiles"
+                  },
+                  "checked": true
+                },
+                {
+                  "id": "layout",
+                  "title": "Rows",
+                  "values": {
+                    "layout": "rows"
+                  },
+                  "checked": false
+                }
+              ]
+            },
+            {
+              "inline": true,
+              "children": [
+                {
+                  "id": "moveGroup",
+                  "title": "Move Down",
+                  "symbol": "arrow.down.circle",
+                  "values": {
+                    "by": "down"
+                  }
+                },
+                {
+                  "id": "deleteGroup",
+                  "symbol": "trash",
+                  "title": "Delete Group",
+                  "role": "destructive",
+                  "confirm": {
+                    "title": "Delete this group?",
+                    "message": "Its places move to the top, without a group.",
+                    "button": "Delete Group"
+                  }
+                }
+              ]
+            }
+          ],
+          "rows": [
+            {
+              "kind": "item",
+              "id": "p-hig",
+              "title": "Segmented controls",
+              "subtitle": "developer.apple.com",
+              "symbol": "globe",
+              "link": "oppi://browser?url=https://developer.apple.com/design/human-interface-guidelines/segmented-controls",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": true
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": false
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "kind": "item",
+              "id": "p-collection",
+              "title": "UICollectionView",
+              "subtitle": "developer.apple.com",
+              "symbol": "globe",
+              "link": "oppi://browser?url=https://developer.apple.com/documentation/uikit/uicollectionview",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": true
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": false
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "id": "g-code",
+          "header": "Code",
+          "layout": "tiles",
+          "reorderable": true,
+          "collapsed": true,
+          "menu": [
+            {
+              "title": "Rename…",
+              "present": "rename/g-code"
+            },
+            {
+              "title": "Layout",
+              "symbol": "list.bullet",
+              "children": [
+                {
+                  "id": "layout",
+                  "title": "Tiles",
+                  "values": {
+                    "layout": "tiles"
+                  },
+                  "checked": true
+                },
+                {
+                  "id": "layout",
+                  "title": "Rows",
+                  "values": {
+                    "layout": "rows"
+                  },
+                  "checked": false
+                }
+              ]
+            },
+            {
+              "inline": true,
+              "children": [
+                {
+                  "id": "moveGroup",
+                  "title": "Move Up",
+                  "symbol": "arrow.up.circle",
+                  "values": {
+                    "by": "up"
+                  }
+                },
+                {
+                  "id": "deleteGroup",
+                  "symbol": "trash",
+                  "title": "Delete Group",
+                  "role": "destructive",
+                  "confirm": {
+                    "title": "Delete this group?",
+                    "message": "Its places move to the top, without a group.",
+                    "button": "Delete Group"
+                  }
+                }
+              ]
+            }
+          ],
+          "rows": [
+            {
+              "kind": "item",
+              "id": "p-readme",
+              "title": "README",
+              "symbol": "doc.text",
+              "link": "oppi://file?host=1&path=~/.pi/agent/plugins/example-groups/README.md",
+              "actions": [
+                {
+                  "id": "remove",
+                  "symbol": "trash",
+                  "title": "Remove",
+                  "role": "destructive"
+                }
+              ],
+              "menu": [
+                {
+                  "title": "Move to",
+                  "symbol": "arrow.up.right",
+                  "children": [
+                    {
+                      "id": "move",
+                      "title": "Docs",
+                      "values": {
+                        "group": "g-docs"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Reading",
+                      "values": {
+                        "group": "g-reading"
+                      },
+                      "checked": false
+                    },
+                    {
+                      "id": "move",
+                      "title": "Code",
+                      "values": {
+                        "group": "g-code"
+                      },
+                      "checked": true
+                    },
+                    {
+                      "id": "move",
+                      "title": "No Group",
+                      "values": {
+                        "group": ""
+                      },
+                      "checked": false
+                    }
+                  ]
+                },
+                {
+                  "inline": true,
+                  "children": [
+                    {
+                      "id": "remove",
+                      "symbol": "trash",
+                      "title": "Remove",
+                      "role": "destructive"
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "groupsRename": {
+      "title": "Rename Group",
+      "sections": [
+        {
+          "id": "name",
+          "rows": [
+            {
+              "kind": "field",
+              "id": "name",
+              "label": "Name",
+              "value": "Reading"
+            }
+          ]
+        }
+      ],
+      "submit": {
+        "title": "Save",
+        "action": "rename",
+        "requires": [
+          "name"
+        ]
+      }
     }
   },
   "newer": {
@@ -1916,6 +2930,53 @@
       "call": "c3",
       "action": "stop",
       "row": "job.test"
+    },
+    {
+      "type": "act",
+      "watch": "w6",
+      "call": "c5",
+      "action": "move",
+      "row": "p-swift",
+      "values": [
+        {
+          "field": "group",
+          "value": "g-docs"
+        }
+      ]
+    },
+    {
+      "type": "act",
+      "watch": "w6",
+      "call": "c6",
+      "action": "layout",
+      "section": "g-reading",
+      "values": [
+        {
+          "field": "layout",
+          "value": "tiles"
+        }
+      ]
+    },
+    {
+      "type": "act",
+      "watch": "w6",
+      "call": "c7",
+      "action": "reorder",
+      "order": [
+        {
+          "section": "g-docs",
+          "items": [
+            "p-collection",
+            "p-hig"
+          ]
+        },
+        {
+          "section": "g-reading",
+          "items": [
+            "p-oppi"
+          ]
+        }
+      ]
     },
     {
       "type": "unwatch",

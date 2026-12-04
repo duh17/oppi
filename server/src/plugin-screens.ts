@@ -1,7 +1,14 @@
 import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
 import { validateIconChoice } from "./icon-choice.js";
 import { decodePaneLink, pinLinkProblem } from "./pane-link.js";
-import type { ScreenPage, ScreenRow, ScreenRowKind, ScreenSummary } from "./types/screens.js";
+import type {
+  ScreenMenuEntry,
+  ScreenPage,
+  ScreenRow,
+  ScreenRowKind,
+  ScreenSection,
+  ScreenSummary,
+} from "./types/screens.js";
 
 /**
  * The page vocabulary views draw to (`types/screens.ts`), and its checks: `ROW_KINDS`, each kind's
@@ -26,6 +33,11 @@ export const SCREEN_PAGE_MAX_DEPTH = 3;
 const BAR_MAX_ITEMS = 2;
 /** An item's swipe actions: as many as a phone's row shows in one swipe. */
 export const SCREEN_ITEM_MAX_ACTIONS = 3;
+/** A menu's entries, its submenus' included, and how deep its submenus nest. */
+export const SCREEN_MENU_MAX_ENTRIES = 64;
+const MENU_MAX_DEPTH = 3;
+/** A switcher's options: a segmented control up to five, a pull-down menu past that. */
+export const SCREEN_SWITCHER_MAX_OPTIONS = 24;
 
 /** A page id the stream accepts: a path of at most `SCREEN_PAGE_MAX_DEPTH` non-empty segments. */
 export function screenPageIdProblem(page: string): string | undefined {
@@ -115,6 +127,14 @@ function checkScreenVocabulary(value: unknown): string | undefined {
     const search = value.search as Record<string, unknown>;
     if (!isObject(search) || !isText(search.prompt)) return "search needs a prompt";
   }
+  if (value.switcher !== undefined) {
+    const problem = switcherProblem(value.switcher);
+    if (problem) return problem;
+  }
+  if (value.edit !== undefined) {
+    const edit = value.edit as Record<string, unknown>;
+    if (!isObject(edit) || !isText(edit.action)) return "edit needs an action";
+  }
   if (value.submit !== undefined) {
     const submit = value.submit as Record<string, unknown>;
     if (!isObject(submit) || !isText(submit.title) || !isText(submit.action))
@@ -126,10 +146,16 @@ function checkScreenVocabulary(value: unknown): string | undefined {
       return "submit's requires must list field ids";
   }
   if (!Array.isArray(value.sections)) return "the page has no sections";
+  const reorderable = value.sections.some(
+    (section) => isObject(section) && section.reorderable === true,
+  );
+  if (value.edit !== undefined && !reorderable) return "edit needs a reorderable section";
   for (const section of value.sections) {
     if (!isObject(section)) return "a section is not an object";
     const problem = unique(section.id, "section");
     if (problem) return problem;
+    const collection = collectionProblem(section, value.edit !== undefined);
+    if (collection) return collection;
     if (!Array.isArray(section.rows)) return `section ${section.id as string} has no rows`;
     // An item's detail rows count toward its section's budget: the app draws them in it.
     const count = section.rows.reduce<number>(
@@ -193,9 +219,9 @@ type RowKinds = { readonly [K in ScreenRowKind]: RowKind<Extract<ScreenRow, { ki
  */
 export const SCREEN_ROW_FLOOR_MAX = 300;
 
-// The eight kinds before `tiles` predate the text floor, so every app that reads a `fallback`
-// already draws them, and their floors are computed only on demand (`screenPageText`). A new field
-// on one of them (an item's `since`) needs no floor of its own: an older app draws the row without it.
+// Today's eight kinds predate the text floor, so every app that reads a `fallback` already draws
+// them, and their floors are computed only on demand (`screenPageText`). A new field on one of them
+// (an item's `since`) needs no floor of its own: an older app draws the row without it.
 const ROW_KINDS: RowKinds = {
   item: {
     check: ({ need, optional, rows, row }) =>
@@ -223,6 +249,7 @@ const ROW_KINDS: RowKinds = {
           actions.every(isItemAction),
       ) ??
       itemActionValuesProblem(row) ??
+      (row.menu === undefined ? undefined : menuProblem(row.menu, "an item's menu")) ??
       rows("detail"),
     // One line: the title, the subtitle's lines, the status's word, how far it is.
     floor: (row) =>
@@ -320,30 +347,94 @@ const ROW_KINDS: RowKinds = {
     // The document's own Markdown, already text, without a live document's front matter.
     floor: (row) => row.markdown.replace(FRONT_MATTER, "").trimStart(),
   },
-  tiles: {
-    check: ({ row }) => tilesProblem(row.items),
-    // Each place by its words, or its link without them.
-    floor: (row) => row.items.map((tile) => tile.title ?? tile.link).join(" · "),
-    sendsFloor: true,
-  },
 };
 
-/** Why a `tiles` row's places are not a list of pin links with unique ids, or undefined. */
-function tilesProblem(items: unknown): string | undefined {
-  if (!Array.isArray(items) || items.length === 0) return "a tiles row needs items";
-  const ids = new Set<string>();
-  for (const tile of items) {
-    if (!isObject(tile) || !isText(tile.id)) return "a tile has no id";
-    const id = JSON.stringify(tile.id);
-    if (ids.has(tile.id)) return `tile id ${id} is used twice`;
-    ids.add(tile.id);
-    if (!isText(tile.link)) return `tile ${id} has no link`;
-    const problem = pinLinkProblem(tile.link);
-    if (problem) return `tile ${id} ${problem}`;
-    if (tile.title !== undefined && !isText(tile.title)) return `tile ${id}'s title is empty`;
-    if (tile.subtitle !== undefined && !isString(tile.subtitle))
-      return `tile ${id}'s subtitle is not text`;
+/**
+ * Why a section's collection fields are wrong, or undefined: a `layout`, a header `menu` (only on
+ * a section with a layout and a header), and `reorderable` (only items, only with the page's
+ * `edit`). A tile draws its item's link as a pin's preview, which the app reads as it shows, so a
+ * tiles section's links follow the pin rules (`pinLinkProblem`).
+ */
+function collectionProblem(section: Record<string, unknown>, edits: boolean): string | undefined {
+  const id = JSON.stringify(section.id);
+  const { layout, menu, reorderable } = section;
+  if (layout !== undefined && layout !== "rows" && layout !== "tiles")
+    return `section ${id}'s layout is neither rows nor tiles`;
+  if (menu !== undefined) {
+    if (layout === undefined || !isText(section.header))
+      return `section ${id}'s menu needs a layout and a header`;
+    const problem = menuProblem(menu, `section ${id}'s menu`);
+    if (problem) return problem;
   }
+  if (reorderable !== undefined && !isBool(reorderable))
+    return `section ${id}'s reorderable must be true or false`;
+  if (reorderable === true && !edits) return `section ${id} is reorderable on a page without edit`;
+  const rows = Array.isArray(section.rows) ? section.rows : [];
+  const items = rows.every((row) => isObject(row) && row.kind === "item");
+  if (layout === "tiles" && !items) return `tiles section ${id} holds rows other than items`;
+  if (reorderable === true && !items)
+    return `reorderable section ${id} holds rows other than items`;
+  if (layout === "tiles")
+    for (const row of rows as Record<string, unknown>[]) {
+      const problem = typeof row.link === "string" ? pinLinkProblem(row.link) : undefined;
+      if (problem) return `tile ${JSON.stringify(row.id)} ${problem}`;
+    }
+  return undefined;
+}
+
+/** Why `value` is not a menu, or undefined: entries, each an action, a page or a group of them. */
+function menuProblem(value: unknown, what: string): string | undefined {
+  let count = 0;
+  const check = (entries: unknown, depth: number): string | undefined => {
+    if (!Array.isArray(entries) || entries.length === 0) return `${what} has no entries`;
+    if (depth > MENU_MAX_DEPTH) return `${what} nests deeper than ${MENU_MAX_DEPTH}`;
+    for (const entry of entries) {
+      count += 1;
+      if (count > SCREEN_MENU_MAX_ENTRIES)
+        return `${what} has more than ${SCREEN_MENU_MAX_ENTRIES} entries`;
+      if (!isObject(entry)) return `${what} has an entry that is not an object`;
+      if (entry.symbol !== undefined && !isIcon(entry.symbol))
+        return `${what}'s symbol ${JSON.stringify(entry.symbol)} is not allowed`;
+      if (entry.children !== undefined) {
+        if (entry.inline !== undefined && !isBool(entry.inline))
+          return `${what}'s inline must be true or false`;
+        if (entry.title === undefined ? entry.inline !== true : !isText(entry.title))
+          return `${what} has a submenu without a title`;
+        const problem = check(entry.children, depth + 1);
+        if (problem) return problem;
+      } else if (entry.id !== undefined) {
+        if (!isItemAction(entry) || (entry.checked !== undefined && !isBool(entry.checked)))
+          return `${what} has an action entry that is wrong`;
+      } else if (
+        !isText(entry.title) ||
+        [entry.push, entry.present].filter((page) => page !== undefined).length !== 1 ||
+        ![entry.push, entry.present].every((page) => page === undefined || isText(page))
+      )
+        return `${what} has an entry that is not an action, a page or a submenu`;
+    }
+    return undefined;
+  };
+  return check(value, 1);
+}
+
+/** Why `value` is not a switcher, or undefined. */
+function switcherProblem(value: unknown): string | undefined {
+  if (!isObject(value) || !isText(value.id)) return "the switcher has no id";
+  const { options } = value;
+  if (!Array.isArray(options) || options.length < 2 || options.length > SCREEN_SWITCHER_MAX_OPTIONS)
+    return `the switcher needs 2 to ${SCREEN_SWITCHER_MAX_OPTIONS} options`;
+  const ids = new Set<string>();
+  for (const option of options) {
+    if (!isObject(option) || !isText(option.id) || !isText(option.title))
+      return "a switcher option needs an id and a title";
+    if (ids.has(option.id)) return `switcher option ${JSON.stringify(option.id)} is used twice`;
+    ids.add(option.id);
+    const page =
+      typeof option.page === "string" ? screenPageIdProblem(option.page) : "it has no page";
+    if (page) return `switcher option ${JSON.stringify(option.id)}: ${page}`;
+  }
+  if (!isText(value.selected) || !ids.has(value.selected))
+    return "the switcher's selected names none of its options";
   return undefined;
 }
 
@@ -409,7 +500,16 @@ function clip(text: string, max: number): string {
 export function screenPageText(page: ScreenPage): string {
   if (page.fallback !== undefined) return page.fallback;
   const blocks: string[] = [
-    page.summary ? `${page.title}\n${summaryText(page.summary)}` : page.title,
+    lines([
+      page.title,
+      page.summary && summaryText(page.summary),
+      // The switcher's options, the page's own checked.
+      page.switcher?.options
+        .map((option) =>
+          option.id === page.switcher?.selected ? `✓ ${option.title}` : option.title,
+        )
+        .join(" · "),
+    ]),
   ];
   if (page.state) blocks.push(lines([page.state.title, page.state.message]) || page.state.kind);
   const values = new Map<string, string>();
@@ -420,7 +520,8 @@ export function screenPageText(page: ScreenPage): string {
     if (section.when && values.get(section.when.field) !== section.when.is) continue;
     blocks.push(
       lines([
-        section.header,
+        sectionHeading(section),
+        section.menu && `⋯ ${menuText(section.menu)}`,
         ...section.rows.flatMap((row) => [
           rowText(row),
           // An item's detail rows under it, indented: the text has no disclosure to fold them.
@@ -436,6 +537,26 @@ export function screenPageText(page: ScreenPage): string {
 }
 
 const rowText = (row: ScreenRow): string => row.fallback ?? screenRowFloor(row);
+
+/** A section's header, with how it draws its items and whether Edit moves them: `Agents [tiles]`. */
+function sectionHeading(section: ScreenSection): string | undefined {
+  const traits = [section.layout, section.reorderable ? "reorderable" : undefined].filter(Boolean);
+  const marks = traits.length > 0 ? `[${traits.join(", ")}]` : undefined;
+  return [section.header, marks].filter(Boolean).join(" ") || undefined;
+}
+
+/** A menu on one line: `Rename… · Layout ▸ (✓ Cards · Rows) · Delete`. */
+function menuText(entries: readonly ScreenMenuEntry[]): string {
+  return entries
+    .map((entry) => {
+      if ("children" in entry) {
+        const children = menuText(entry.children);
+        return entry.inline ? children : `${entry.title} ▸ (${children})`;
+      }
+      return "checked" in entry && entry.checked ? `✓ ${entry.title}` : entry.title;
+    })
+    .join(" · ");
+}
 const indent = (text: string): string => text.replace(/^(?=.)/gm, "  ");
 
 /** The summary as one line, as an item's floor reads. */

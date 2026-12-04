@@ -1,0 +1,1 @@
+- **Server:** A plugin page draws tiles from a section with `layout: "tiles"` of item rows instead of the `tiles` row kind, which is gone; a tile can have a context menu, and a chat's link draws its session card. `example-shelf` uses it.

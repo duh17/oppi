@@ -25,14 +25,15 @@ import { skillsView } from "../plugins/skills-screen/server.js";
 import { usage } from "../plugins/usage-screen/server.js";
 import { board } from "../plugins/example-board/server.js";
 import { shelf } from "../plugins/example-shelf/server.js";
+import { groups, groupsInChat } from "../plugins/example-groups/server.js";
 import { SCREENS_VERSION, screenPageToSend } from "../src/plugin-screens.js";
+import { viewPageLent } from "../src/plugin-view-actions.js";
 import {
   CHAT_INDEX_ID,
   chatIndexItem,
   chatIndexPage,
   VIEW_FIRST_PAGE,
   viewEntryInfo,
-  viewPageLent,
   type View,
   type ViewAt,
   type ViewConversation,
@@ -56,11 +57,14 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  * a small catalog, plus a page of one `markdown` row (a chart, a two-column row, a table, all read
  * from its host folder), and `runningWork`, background jobs as a view would draw them (no plugin
  * draws one yet): a summary, items with `since`, `progress`, a Stop button and an output tail
- * behind a disclosure, a collapsed section, and a `tiles` row. Every row kind appears. Chat views:
+ * behind a disclosure, a collapsed section, and a `tiles` section. Every row kind appears. `groups`
+ * and `groupsWork` are the example-groups plugin's real pages: a switcher of pages, sections of
+ * tiles and of rows with header menus (a submenu with checkmarks), item menus that move an item to
+ * each section, Edit's reorderable sections, and in a chat, the chat's own session as a tile. Chat views:
  * `chatIndex` names the index a chat watches (`oppi.chat` in `session:<id>`), whose items open
  * their view by `link`, with its watch and a worded refusal; `pages.chatIndex` is one chat's, over `pages.board` and `pages.shelf`, the
  * example plugins' real pages; `serverInfo.chat` says what each opens in and whether it offers Pin. Pages are as
- * the stream sends them: only `tiles` carries a computed `fallback`. `newer` is what a newer server sends this app: rows of kinds
+ * the stream sends them: no kind of today's carries a computed `fallback`. `newer` is what a newer server sends this app: rows of kinds
  * this vocabulary lacks, each with the floor that server sends, which this server's writer would
  * refuse, beside a row whose author wrote its own fallback.
  *
@@ -106,6 +110,7 @@ export function buildScreensFixture() {
     runningWork: runningWorkPage(),
     ...dictionaryPages(),
     ...chatPages(),
+    ...groupsPages(),
   });
   const ops = (from: ScreenPage, to: ScreenPage): ConversationDocOp[] =>
     diffRevisions(from as unknown as JsonValue, to as unknown as JsonValue) as ConversationDocOp[];
@@ -139,6 +144,34 @@ export function buildScreensFixture() {
     },
     // An item's Stop: the row and its action, no values; the server reads them from its page.
     { type: "act", watch: "w4", call: "c3", action: "stop", row: "job.test" },
+    // A menu entry: its row (or its section) and the values it carries, which choose it among the
+    // entries of that action; Edit's Done: the page's edit action and the new order.
+    {
+      type: "act",
+      watch: "w6",
+      call: "c5",
+      action: "move",
+      row: "p-swift",
+      values: [{ field: "group", value: "g-docs" }],
+    },
+    {
+      type: "act",
+      watch: "w6",
+      call: "c6",
+      action: "layout",
+      section: "g-reading",
+      values: [{ field: "layout", value: "tiles" }],
+    },
+    {
+      type: "act",
+      watch: "w6",
+      call: "c7",
+      action: "reorder",
+      order: [
+        { section: "g-docs", items: ["p-collection", "p-hig"] },
+        { section: "g-reading", items: ["p-oppi"] },
+      ],
+    },
     { type: "unwatch", watch: "w1" },
   ];
   // One watch's life: loading, the list, a sign-in starting, then the stream's other answers.
@@ -420,25 +453,22 @@ function runningWorkPage(): ScreenPage {
       {
         id: "output",
         header: "Output",
+        layout: "tiles",
         rows: [
           {
-            kind: "tiles",
-            id: "places",
-            items: [
-              {
-                id: "coverage",
-                link: "oppi://file?workspace=ws-1&path=coverage/index.html",
-                title: "Coverage",
-              },
-              {
-                id: "log",
-                link: "oppi://file?workspace=ws-1&path=.oppi/jobs/test.log",
-                title: "Test log",
-                subtitle: "npm test",
-              },
-              { id: "sim", link: "oppi://stream/sim" },
-            ],
+            kind: "item",
+            id: "coverage",
+            title: "Coverage",
+            link: "oppi://file?workspace=ws-1&path=coverage/index.html",
           },
+          {
+            kind: "item",
+            id: "log",
+            title: "Test log",
+            subtitle: "npm test",
+            link: "oppi://file?workspace=ws-1&path=.oppi/jobs/test.log",
+          },
+          { kind: "item", id: "sim", title: "Simulator", link: "oppi://stream/sim" },
         ],
       },
     ],
@@ -573,12 +603,19 @@ function chatPages() {
       {
         files: [
           {
+            kind: "item",
             id: "file:3b1f0c2a9d8e7f60",
+            title: "report.pdf",
             link: `oppi://file?session=${CHAT_SESSION}&path=out/report.pdf`,
           },
         ],
         subagents: [
-          { id: "session:9e2d4c1b0a7f6e53", link: "oppi://session/7d1e-child", title: "Reviewer" },
+          {
+            kind: "item",
+            id: "session:9e2d4c1b0a7f6e53",
+            title: "Reviewer",
+            link: "oppi://session/7d1e-child",
+          },
         ],
       },
       at,
@@ -592,6 +629,81 @@ function chatPages() {
     ]),
     board: boardPage,
     shelf: shelfPage,
+  };
+}
+
+/**
+ * The example-groups plugin's pages over a fixed state: All on the sidebar (an ungrouped tile,
+ * Docs as tiles, Reading as rows, Code folded), Work in a chat (the chat's own session first),
+ * and the Rename… form a header menu presents.
+ */
+function groupsPages() {
+  const web = (url: string) => `oppi://browser?url=${url}`;
+  const snapshot = {
+    revision: 7,
+    value: {
+      groups: [
+        { id: "g-docs", name: "Docs", layout: "tiles" },
+        { id: "g-reading", name: "Reading", layout: "rows" },
+        { id: "g-code", name: "Code", layout: "tiles", collapsed: true },
+      ],
+      segments: [
+        { id: "s-work", name: "Work", groups: ["g-docs", "g-code"] },
+        { id: "s-reading", name: "Reading", groups: ["g-reading"] },
+      ],
+      places: [
+        {
+          id: "p-example",
+          title: "Example Domain",
+          link: web("https://example.com/"),
+          group: null,
+        },
+        {
+          id: "p-hig",
+          title: "Segmented controls",
+          link: web(
+            "https://developer.apple.com/design/human-interface-guidelines/segmented-controls",
+          ),
+          group: "g-docs",
+        },
+        {
+          id: "p-collection",
+          title: "UICollectionView",
+          link: web("https://developer.apple.com/documentation/uikit/uicollectionview"),
+          group: "g-docs",
+        },
+        {
+          id: "p-swift",
+          title: "Swift.org",
+          link: web("https://www.swift.org/"),
+          group: "g-reading",
+        },
+        {
+          id: "p-oppi",
+          title: "Oppi",
+          link: web("https://github.com/duh17/oppi"),
+          group: "g-reading",
+        },
+        {
+          id: "p-readme",
+          title: "README",
+          link: "oppi://file?host=1&path=~/.pi/agent/plugins/example-groups/README.md",
+          group: "g-code",
+        },
+      ],
+    },
+  };
+  const draw = (view: View, page: string, target: ViewAt["target"]) =>
+    viewPageLent(view.page(snapshot, { page, target })!, view);
+  const chat: ViewAt["target"] = {
+    scope: "session",
+    sessionId: CHAT_SESSION,
+    conversation: { conversationId: 1 } as unknown as ViewConversation,
+  };
+  return {
+    groups: draw(groups as View, VIEW_FIRST_PAGE, { scope: "server" }),
+    groupsWork: draw(groupsInChat as View, "segment/s-work", chat),
+    groupsRename: draw(groups as View, "rename/g-reading", { scope: "server" }),
   };
 }
 
