@@ -104,35 +104,42 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 60 · Changes since Build 59
+    /// Build 61 · Changes since Build 60
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
-            id: "charts",
-            icon: .symbol("chart.xyaxis.line"),
+            id: "pinned-groups",
+            icon: .symbol("pin"),
             iconColor: \.orange,
-            title: String(localized: "Charts and Tables"),
-            description: String(localized: "Vega-Lite charts, maps, sortable tables and more 3D formats in chat and notes.")
+            title: String(localized: "Pinned Groups"),
+            description: String(localized: "Sort pins into groups and segments. Markdown and Org pins preview their page, and agents can pin for you.")
         ),
         WhatsNewFeature(
-            id: "live-documents",
-            icon: .symbol("chart.bar.doc.horizontal"),
+            id: "terminal-comments",
+            icon: .symbol("text.bubble"),
+            iconColor: \.purple,
+            title: String(localized: "Terminal Comments"),
+            description: String(localized: "Comment on terminal text as you do in chat, then send all your comments to the coding agent at once.")
+        ),
+        WhatsNewFeature(
+            id: "terminal-keys",
+            icon: .symbol("keyboard"),
+            iconColor: \.blue,
+            title: String(localized: "Terminal Keys"),
+            description: String(localized: "Swipe or hold Esc, Ctrl, Alt and Tab for Ctrl-C, Esc Esc, Shift-Tab and more, in a terminal that is easier to read.")
+        ),
+        WhatsNewFeature(
+            id: "rex-panes",
+            icon: .symbol("rectangle.split.2x1"),
             iconColor: \.green,
-            title: String(localized: "Live Documents"),
-            description: String(localized: "Charts, tables and maps in Markdown and Org notes read live data from your server and keep updating.")
-        ),
-        WhatsNewFeature(
-            id: "live-streams",
-            icon: .symbol("dot.radiowaves.left.and.right"),
-            iconColor: \.red,
-            title: String(localized: "Live Streams"),
-            description: String(localized: "An opt-in server feature streams RTMP video from the server's Mac, with sound and Picture in Picture.")
+            title: String(localized: "Rex Panes"),
+            description: String(localized: "Turn on Rex Panes and a chat runs agents and shells in Rex panes you follow from its pill.")
         ),
         WhatsNewFeature(
             id: "more",
             icon: .symbol("ellipsis.circle"),
             iconColor: \.cyan,
             title: String(localized: "And more"),
-            description: String(localized: "An update to push encryption, new durable sessions start as plain Pi, a better Mermaid layout, and a new app icon.")
+            description: String(localized: "Subagents in other workspaces, the Elves busy animation, a Jobs drawer crash fix, and more fixes.")
         ),
     ]
 

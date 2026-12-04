@@ -1,1 +1,0 @@
-- **Server:** A chat that continues after the server restarts no longer re-sends its whole system prompt, so its next turn starts sooner and costs less. The prompt names Oppi's docs, and Pi's own files, by a path that a rebuild does not change.
