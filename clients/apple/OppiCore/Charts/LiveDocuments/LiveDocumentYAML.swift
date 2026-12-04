@@ -59,17 +59,8 @@ enum LiveDocumentYAML {
     /// its root is not a mapping written as lines, or it has no `controls`
     /// mapping: not a live document.
     static func controls(in yaml: String) -> Reading? {
-        // A carriage return alone ends a line in YAML and in no editor: not read.
-        guard yaml.utf8.count <= LiveDocumentGrammar.frontMatterBytes,
-              yaml.range(of: "\r(?!\n)", options: .regularExpression) == nil else { return nil }
-        let parser = Parser()
-        guard (try? parser.setLanguage(language)) != nil,
-              let root = parser.parse(yaml)?.rootNode, !root.hasError else { return nil }
-        let reader = Reader(source: yaml as NSString)
-        guard reader.aliasesResolve(under: root),
-              let document = reader.only(root, "document"),
-              let top = reader.only(document, "block_node"),
-              let mapping = reader.only(top, "block_mapping") else { return nil }
+        guard let (reader, root) = parse(yaml), reader.aliasesResolve(under: root),
+              let mapping = reader.topMapping(root) else { return nil }
         let pairs = reader.children(mapping).filter(reader.isControlsPair)
         guard pairs.count == 1, let key = pairs[0].child(byFieldName: "key"),
               let value = pairs[0].child(byFieldName: "value") else { return nil }
@@ -90,6 +81,32 @@ enum LiveDocumentYAML {
         } catch {
             return .outside
         }
+    }
+
+    /// The one-line text a top-level `key` of a front-matter block holds, plain
+    /// or quoted (`summary: …`); nil when the block is not YAML or the key holds
+    /// anything else (a block scalar, a list, a mapping) or nothing.
+    static func text(of key: String, in yaml: String) -> String? {
+        guard let (reader, root) = parse(yaml), let mapping = reader.topMapping(root) else { return nil }
+        for pair in reader.children(mapping) where pair.nodeType == "block_mapping_pair" {
+            guard let name = pair.child(byFieldName: "key"), let scalar = reader.only(name, "plain_scalar"),
+                  reader.text(scalar) == key else { continue }
+            guard let value = pair.child(byFieldName: "value"), value.nodeType == "flow_node",
+                  let text = reader.oneLineText(value), !text.isEmpty else { return nil }
+            return text
+        }
+        return nil
+    }
+
+    /// The block's tree and a reader over it; nil when it is not YAML. A
+    /// carriage return alone ends a line in YAML and in no editor: not read.
+    private static func parse(_ yaml: String) -> (Reader, Node)? {
+        guard yaml.utf8.count <= LiveDocumentGrammar.frontMatterBytes,
+              yaml.range(of: "\r(?!\n)", options: .regularExpression) == nil else { return nil }
+        let parser = Parser()
+        guard (try? parser.setLanguage(language)) != nil,
+              let root = parser.parse(yaml)?.rootNode, !root.hasError else { return nil }
+        return (Reader(source: yaml as NSString), root)
     }
 
     /// The text of a double-quoted value between its quotes, or nil for an
@@ -144,6 +161,30 @@ enum LiveDocumentYAML {
         func only(_ node: Node, _ type: String) -> Node? {
             let all = children(node)
             return all.count == 1 && all[0].nodeType == type ? all[0] : nil
+        }
+
+        /// The mapping written as lines at the block's root.
+        func topMapping(_ root: Node) -> Node? {
+            guard let document = only(root, "document"), let top = only(document, "block_node") else { return nil }
+            return only(top, "block_mapping")
+        }
+
+        /// A `flow_node`'s one scalar on one line: a plain one as written (any
+        /// text YAML reads as plain), a quoted one unquoted. Nil for anything else.
+        func oneLineText(_ node: Node) -> String? {
+            let all = children(node)
+            guard all.count == 1, isOneRow(all[0]) else { return nil }
+            let written = text(all[0])
+            switch all[0].nodeType {
+            case "plain_scalar":
+                return written
+            case "double_quote_scalar":
+                return LiveDocumentYAML.unescapeDoubleQuoted(String(written.dropFirst().dropLast()))
+            case "single_quote_scalar":
+                return written.dropFirst().dropLast().replacingOccurrences(of: "''", with: "'")
+            default:
+                return nil
+            }
         }
 
         private func isOneRow(_ node: Node) -> Bool {

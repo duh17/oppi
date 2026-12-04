@@ -81,6 +81,8 @@ Pin sessions, folders, files, web pages, [live streams](live-streams.md), and pi
 
 **Pinned** in the sidebar displays pinned sessions as live status cards, streams with live state, and everything else as preview tiles. Hold a pin to **Unpin** or **Rename…**. Pins sync across paired devices via the server.
 
+A Markdown or Org file's tile shows the top of its page and, under its name, the file's summary: Org `#+SUMMARY:` (else `#+DESCRIPTION:`), or Markdown front matter `summary:` (else `description:`). Without one, the tile says when the file last changed. Files over 256 KB show no page. A tile never loads a page's live data (`datasource:` blocks): those blocks show as they do before you choose Load live data in the reader.
+
 A folder is pinned once. Pinning a folder you already pinned another way, from a workspace, by its path in your home folder, or through a link to it, keeps the pin you already have. If you already had two pins of one folder, the first one stays.
 
 On the server's Mac, you or an agent can manage the same list with `oppi pin`: `list` shows each pin's position and status, `add` takes an `oppi://` [link](deeplinks.md), a file or folder in your home folder, a web page URL, or a session id, and `rename`, `move --to <position>`, and `remove` name a pin by its id or label. Run `oppi pin --help` for details.

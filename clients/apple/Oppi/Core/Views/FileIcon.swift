@@ -239,6 +239,10 @@ struct FileIcon: Equatable, Sendable {
         case "md", "mdx", "markdown", "rst":
             return Self(symbolName: "doc.richtext", tint: .blue, assetName: "lang-markdown")
 
+        // Org
+        case "org":
+            return Self(symbolName: "list.bullet.indent", tint: .green)
+
         // Images
         case "png", "jpg", "jpeg", "gif", "webp", "ico", "bmp",
              "tiff", "tif", "heic", "heif", "avif":

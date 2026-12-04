@@ -1,0 +1,1 @@
+- **Client:** **Pinned** tiles for Markdown and Org files show the top of the page and the file's own summary line (Org `#+SUMMARY:`, Markdown front matter `summary:`), else when it last changed. A tile never loads a page's live data. Org files get their own icon. See [Pins](docs/sessions.md#pins).

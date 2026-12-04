@@ -61,7 +61,7 @@ struct PinArtwork: Equatable {
         case .files:
             if let image = preview?.image {
                 let isPage = if case .file(_, let path, _) = place.route {
-                    (path as NSString).pathExtension.lowercased() == "pdf"
+                    PinPreviewStore.previewIsPage(path: path)
                 } else {
                     true
                 }
@@ -166,8 +166,8 @@ final class PinTileView: UIView {
         var isLocked: Bool
 
         /// A tile's name and line of detail: why it can't open, else what
-        /// its preview read (a PDF's pages and size, a folder's items), else
-        /// where it lives. A web page shows its title
+        /// its preview read (a Markdown or Org file's summary or age, a PDF's
+        /// pages and size, a folder's items), else where it lives. A web page shows its title
         /// over its host unless the place has a name of its own.
         @MainActor
         static func make(place: PinTilePlace, kind: PinKind, preview: PinPreview?, palette: ThemePalette) -> Self {
@@ -184,7 +184,9 @@ final class PinTileView: UIView {
                     let parts = [preview?.detail, place.detail].compactMap { $0 }
                     detail = parts.isEmpty ? nil : parts.joined(separator: " \u{00B7} ")
                 case (.files, _) where !place.keepsDetail:
-                    detail = preview?.detail ?? place.detail
+                    // A Markdown or Org file: its summary, else when it changed.
+                    let updated = preview?.modifiedAt.map { String(localized: "Updated \($0.relativeOrShortDateString())") }
+                    detail = preview?.summary ?? preview?.detail ?? updated ?? place.detail
                 default:
                     break
                 }
@@ -264,7 +266,21 @@ final class PinTileView: UIView {
     /// The artwork's height for its width.
     static let artworkAspect: CGFloat = 3.0 / 4.0
 
-    /// The height under the artwork: two lines of title and one of detail.
+    /// The detail takes the title's second line when the title fits on one.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let titleHeight = titleLabel.textRect(
+            forBounds: CGRect(x: 0, y: 0, width: titleLabel.bounds.width, height: .greatestFiniteMagnitude), limitedToNumberOfLines: 2
+        ).height
+        let detailLines = titleHeight > titleLabel.font.lineHeight * 1.5 ? 1 : 2
+        if detailLabel.numberOfLines != detailLines {
+            detailLabel.numberOfLines = detailLines
+            setNeedsLayout()
+        }
+    }
+
+    /// The height under the artwork: two lines of title and one of detail,
+    /// or one of title and two of detail.
     static func captionHeight(for traits: UITraitCollection) -> CGFloat {
         let title = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).lineHeight
         let detail = UIFont.preferredFont(forTextStyle: .caption1, compatibleWith: traits).lineHeight

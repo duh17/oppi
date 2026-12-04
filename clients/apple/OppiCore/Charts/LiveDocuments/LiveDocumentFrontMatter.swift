@@ -129,7 +129,7 @@ struct LiveDocumentFrontMatter: Equatable, Sendable {
 
     /// The YAML between a first line of `---` and the next line of `---` or
     /// `...`, with how many lines the block takes and where the body starts.
-    private static func block(of document: String) -> (yaml: String, lineCount: Int, end: String.Index)? {
+    static func block(of document: String) -> (yaml: String, lineCount: Int, end: String.Index)? {
         // Lines end at a line feed's byte: as characters, a carriage return and
         // line feed are one, and a document written with them would be one line.
         let bytes = document.utf8
