@@ -1,1 +1,0 @@
-- **Client:** Security: with no certificate pin saved, the app no longer falls back to system trust for a server name other than the Tailscale host a LAN shortcut names; it refuses the connection.

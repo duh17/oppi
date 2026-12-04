@@ -1,1 +1,0 @@
-- **Client:** The app no longer closes a few seconds after you open a chat's **Jobs** drawer while a job runs.

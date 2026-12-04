@@ -1,1 +1,0 @@
-- **Client:** A Rex pane draws with the colors Rex reports to its programs instead of the Oppi theme, so a program such as pi that chose dark colors no longer paints dark blocks with unreadable text on a light terminal.

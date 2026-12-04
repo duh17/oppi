@@ -1,1 +1,0 @@
-- **Server:** Durable sessions send their system prompt in one order: Pi's prompt, AGENTS files, the Agent's instructions, Skills, Oppi's texts and plugin guidance, then the working directory. Older durable chats switch once, when next opened. The Context panel shows `APPEND_SYSTEM.md` and the Agent's instructions as separate rows.

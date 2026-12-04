@@ -1,1 +1,0 @@
-- **Server:** A subagent whose worktree was removed (its branch landed, or cleanup took it) no longer repeats the same error in its chat on every reconnect. **Resume** now puts the worktree back at the same path and tells the agent what it was restored from. See [Sessions](docs/sessions.md#composer-pills-subagents-jobs-and-live).

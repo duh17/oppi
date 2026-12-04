@@ -1,1 +1,0 @@
-- **Client:** The **Rex** screen leads each pane with the mark of the coding agent running in it (Claude Code, pi, Codex, and others Rex reports), its title, folder, and status. A heading names the machine with its account and route, and a session with no panes is one line instead of a card.

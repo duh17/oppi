@@ -1,1 +1,0 @@
-- **Compatibility:** The app's **Pinned** screen now comes from the server. On a server from before this release, the sidebar shows no **Pinned** and `oppi://pins` says to update Oppi there; pinned sessions in the session lists and pinned folders in the File Browser still show.

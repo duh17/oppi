@@ -1,1 +1,0 @@
-- **Client/Server:** **Pinned** sorts pins into groups, each drawn as tiles or rows and folded on each device, and segments of groups with a switcher. Move pins with **Move to Group** or by dragging in **Edit**; `oppi view run oppi.pinned` changes groups and segments from the command line. See [Pins](docs/sessions.md#pins).

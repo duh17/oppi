@@ -1,1 +1,0 @@
-- **Client:** The terminal reads more easily: characters sit at the font's own spacing (about four more columns on a phone), the grid keeps 8 pt clear of each side, and without a host palette the 16 terminal colors follow the Oppi theme with readable greys. A reconnected terminal opens at its screen's size.

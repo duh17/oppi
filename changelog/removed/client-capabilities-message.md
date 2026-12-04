@@ -1,1 +1,0 @@
-- **Server:** The session stream no longer accepts `client_capabilities`, which no app sent. Layout cards (`layout_proposal`) now go to every session stream; a client that does not draw them ignores them.

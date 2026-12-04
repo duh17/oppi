@@ -1,1 +1,0 @@
-- **Client:** The chat's expanded now-playing drawer (tap the "Voice reply" pill) is only as tall as its title, lyric line, and playback controls, instead of sometimes filling most of the iPhone screen.

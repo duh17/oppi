@@ -1,1 +1,0 @@
-- **Server:** Loading a chat's history serializes and compresses each trace page once instead of twice, so long chats open with less server work.

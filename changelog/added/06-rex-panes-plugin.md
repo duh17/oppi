@@ -1,1 +1,0 @@
-- **Server:** New built-in plugin `rex-panes`, off by default because it needs Rex: a durable chat runs agents, shells or any command in Rex panes, types into them, reads them, and waits out an agent's turn. Its **Rex Panes** pill follows Rex live; rows show each agent's mark and open its pane, and ended ones fold away. See [Settings](docs/settings.md#extensions).

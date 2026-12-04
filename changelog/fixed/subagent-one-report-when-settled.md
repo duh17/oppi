@@ -1,1 +1,0 @@
-- **Server:** A subagent now reports to its parent once, after its own background work ends, with every answer it gave since its last report in full. A final answer held behind a later one is no longer lost.

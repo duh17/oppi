@@ -1,1 +1,0 @@
-- **Server:** Search no longer re-reads a few unchanged session transcripts on every server start. Their modification time was rounded differently when checked and when stored.

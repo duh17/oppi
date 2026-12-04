@@ -1,1 +1,0 @@
-- **Client:** The app's own Usage screen, kept for servers that do not serve Usage. Usage in the server menu comes from the server from `oppi-server@0.57.0` on; an older server's menu has no Usage.

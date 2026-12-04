@@ -1,3 +1,0 @@
-- **Client:** A durable chat can show up to 3 suggested next messages as chips above the empty composer while it is idle. A tap puts the text in the composer to edit; it never sends. Typing or sending hides them.
-- **Server:** New built-in plugin `composer-suggestions`, off by default: after each reply it asks a small model of your own provider for short next messages and shows them above the composer. See [Settings](docs/settings.md#extensions).
-- **Server:** Plugins can fill a chat's composer suggestions with `oppiHost().composerSuggestions(api, context).set(items, { after })`; the next message takes them down. See [Plugins](docs/extensions/plugins.md#suggest-next-messages).

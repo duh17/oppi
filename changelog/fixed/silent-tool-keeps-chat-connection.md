@@ -1,1 +1,0 @@
-- **Client:** A chat no longer reconnects every 45 seconds while a long tool runs without output. The app reconnects only when the server stops answering the connection's keepalive pings.

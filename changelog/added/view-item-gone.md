@@ -1,1 +1,0 @@
-- **Client/Server:** A plugin page's item can say what it names is gone (`gone`): it draws dimmed, and a tap runs its own action, such as Remove Pin, after asking. An item can also let a web page's own title replace its `title` on a tile (`titleFromLink`). See [Views](docs/extensions/views.md).

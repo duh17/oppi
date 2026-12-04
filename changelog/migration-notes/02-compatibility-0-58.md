@@ -1,1 +1,0 @@
-- **Compatibility:** Build 61 works with `oppi-server@0.57.0` and later. **Pinned**, the Context panel's reported prompt, suggested messages and plugin row images, swipe actions and sections need `oppi-server@0.58.0`. Build 60 on a 0.58 server shows each row of a reported prompt as a "Not recorded" line.

@@ -1,1 +1,0 @@
-- **Server:** The [`live-browser`](pi-extensions/live-browser/README.md) plugin's Browser view no longer appears in chats that never used a browser. It shows only in the session doing browser work, not under another session's bash or search call, and no longer sends that session's **Live Stream Started** alert.

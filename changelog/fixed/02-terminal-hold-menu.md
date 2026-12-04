@@ -1,1 +1,0 @@
-- **Client:** Touching and holding in the terminal opens the full menu, with **Open** and **Copy Link** on a link or path, **Comment**, **Copy** and **Paste**, instead of only **Paste**. In a program that takes the mouse, **Select Text** leads the menu.

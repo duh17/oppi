@@ -1,1 +1,0 @@
-- **Client:** A thinking row that is still streaming costs less main-thread time per update, so chat stays smoother while the agent thinks.

@@ -1,1 +1,0 @@
-- **Client:** Rex lists and Rex terminals now work with Rex API revision 24. Panes detached from every window show under **Detached**, a pane's running program updates as it changes, and Rex errors name the Rex version and API revision. Rex prompts Oppi cannot show no longer leave scripts waiting.

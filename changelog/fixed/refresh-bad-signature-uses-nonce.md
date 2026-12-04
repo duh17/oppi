@@ -1,1 +1,0 @@
-- **Server:** A device token refresh with a bad signature now uses up its challenge, so each challenge from `/auth/challenge` allows only one signature check.

@@ -1,1 +1,0 @@
-- **Client:** A session status from a newer server that the app does not know no longer breaks the session list or that session's chat. The app shows such a session as idle.

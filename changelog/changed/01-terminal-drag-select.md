@@ -1,1 +1,0 @@
-- **Client:** In the terminal, a hold-and-drag selection no longer copies when you lift your finger. It stays marked and opens a menu with **Comment** and **Copy**.

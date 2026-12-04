@@ -1,1 +1,0 @@
-- **Server:** Plugin screen connections now close cleanly when the server stops or restarts, and count in the server's WebSocket total, like every other app stream.

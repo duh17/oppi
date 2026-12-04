@@ -16,6 +16,84 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 ## [Unreleased]
 <!-- Entries for the next release are fragments in changelog/; the release cut moves them here. Don't add entries to this section. -->
 
+## [0.58.0] - 2026-12-03
+
+Target: iOS `1.1.2` Build `61`, `oppi-server@0.58.0`, and `oppi-mirror@0.58.0` (Pi and pi-durable 1.8.0).
+
+Pinned becomes a server page: pins sort into groups and segments, Markdown and Org pins preview their page, and `oppi pin` lets an agent pin for you. The terminal takes comments the way chat text does, gains key swipes and holds for Ctrl-C, Esc Esc and Shift-Tab, and reads more easily. Rex Panes becomes a built-in plugin, plugin views gain sections, tiles, row images and swipe actions, and the Jobs drawer no longer crashes the app. The server runs on Pi 1.8.0, which migrates durable session stores so that 0.57 cannot read them: update forward only.
+
+### Added
+
+- **Client/Server:** **Pinned** sorts pins into groups, each drawn as tiles or rows and folded on each device, and segments of groups with a switcher. Move pins with **Move to Group** or by dragging in **Edit**; `oppi view run oppi.pinned` changes groups and segments from the command line. See [Pins](docs/sessions.md#pins).
+- **Client:** **Pinned** tiles for Markdown and Org files show the top of the page and the file's own summary line (Org `#+SUMMARY:`, Markdown front matter `summary:`), else when it last changed. A tile never loads a page's live data. Org files get their own icon. See [Pins](docs/sessions.md#pins).
+- **Server:** `oppi pin` lists, adds, renames, moves, and removes the pins in the app's **Pinned** list from the command line, so an agent can pin a file, folder, web page, session, or `oppi://` link for you. See [Pins](docs/sessions.md#pins).
+- **Client:** Comment on terminal output as on chat text: select text, choose **Comment**, and the bar's **Send** sends the staged comments to the coding agent in front, or pastes them elsewhere. Where a program takes the mouse, a drag it copies (Claude Code) offers **Comment**; else use **Select Text**. See [Comment on output](docs/terminal.md#comment-on-output).
+- **Client:** On the terminal keyboard, swipe up on Esc, Ctrl, or Tab for Esc Esc, Ctrl-C, or Shift-Tab, or touch and hold Esc, Ctrl, Alt, or Tab to pick from Ctrl-D and the program's own keys. Double-tap Ctrl or Alt to lock it on. See [Terminal](docs/terminal.md#type-and-touch).
+- **Server:** New built-in plugin `rex-panes`, off by default because it needs Rex: a durable chat runs agents, shells or any command in Rex panes, types into them, reads them, and waits out an agent's turn. Its **Rex Panes** pill follows Rex live; rows show each agent's mark and open its pane, and ended ones fold away. See [Settings](docs/settings.md#extensions).
+- **Server:** In durable sessions, `subagent` spawn takes a `workspace` (id or unique name), so an agent can start children in another host workspace. The child runs in that workspace's folder, or in a worktree with `worktree`, and still reports to its parent's Subagents pill and answers `send`, `wait`, `stop` and `list`. See [Sessions](docs/sessions.md#composer-pills-subagents-jobs-and-live).
+- **Client:** A durable chat can show up to 3 suggested next messages as chips above the empty composer while it is idle. A tap puts the text in the composer to edit; it never sends. Typing or sending hides them.
+- **Server:** New built-in plugin `composer-suggestions`, off by default: after each reply it asks a small model of your own provider for short next messages and shows them above the composer. See [Settings](docs/settings.md#extensions).
+- **Server:** Plugins can fill a chat's composer suggestions with `oppiHost().composerSuggestions(api, context).set(items, { after })`; the next message takes them down. See [Plugins](docs/extensions/plugins.md#suggest-next-messages).
+- **Client:** **Settings → Chat → Busy Animation** has a new **Elves** style: the sidebar's π, with two elves in the model's color moving its blocks around while a turn runs. The page's preview plays it; Reduce Motion holds it still.
+- **Server:** Plugins can ship PNG or WebP images with `defineImage` and show them as icons on their view rows. The server keeps them while the plugin is loaded. See [Views](docs/extensions/views.md#images).
+- **Server:** An extension that streams a provider itself can report the prompt it sends (`oppi:provider-prompt:v1`), with each section filed under the group that adds it, so the Context panel lists every part of the prompt once, with its source and size, instead of the prompt Pi built before the rewrite. See [Provider prompt](docs/extensions/index.md#provider-prompt).
+- **Client:** A session whose provider rewrote its prompt now says who did it, "Rewritten by …, not reported", instead of "Not recorded: … overlay", and shows the reported sections in their own groups when the extension sends them; the window's System prompt figure counts them.
+- **Client/Server:** Plugin views can group items into folding sections drawn as tiles or rows, with menus on a section's heading and on each item, Edit to drag items between sections, and a switcher between pages; the app keeps folds and the chosen page per device. See [Collections](docs/extensions/views.md#collections).
+- **Server:** An action a plugin view's menus or items offer says `entry: true`, and then runs only for the row or section that offers it, with the values that entry carries, on every page of the view; a page whose button, switch, choice, bar item or submit names one fails with the reason.
+- **Server:** `oppi view run <view> <action>` runs a view's action as a tap does, and `oppi view show --json` prints the page with its ids. Plugins keep state for the whole server with `defineServerDoc`. See [State for the whole server](docs/extensions/plugins.md#state-for-the-whole-server).
+- **Client/Server:** A plugin page's item can say what it names is gone (`gone`): it draws dimmed, and a tap runs its own action, such as Remove Pin, after asking. An item can also let a web page's own title replace its `title` on a tile (`titleFromLink`). See [Views](docs/extensions/views.md).
+- **Client:** A plugin page's item that opens a file, folder, web page or chat leads its menu with **Open**, or on a wide iPad or Mac window **Open in New Pane** and **Open in Pane**, and drags into a pane, as a pin does. Drawn as a row, an item that opens a file shows the file's summary under its title, as its tile does.
+- **Client:** Swipe a row in a chat's **Subagents** drawer to stop a child or dismiss its failure, or a **Rex Panes** row to close its pane, then remove the ended row. On a Mac, right-click the row.
+- **Server:** Plugin views can give item rows swipe actions (`actions`), which run the view's own actions with the row's values. The app shows them on a swipe and in the row's context menu. See [Views](docs/extensions/views.md#rows-for-running-work).
+
+### Changed
+
+- **Client:** In the terminal, a hold-and-drag selection no longer copies when you lift your finger. It stays marked and opens a menu with **Comment** and **Copy**.
+- **Client:** The terminal reads more easily: characters sit at the font's own spacing (about four more columns on a phone), the grid keeps 8 pt clear of each side, and without a host palette the 16 terminal colors follow the Oppi theme with readable greys. A reconnected terminal opens at its screen's size.
+- **Client:** A thinking row that is still streaming costs less main-thread time per update, so chat stays smoother while the agent thinks.
+- **Client:** Rex lists and Rex terminals now work with Rex API revision 24. Panes detached from every window show under **Detached**, a pane's running program updates as it changes, and Rex errors name the Rex version and API revision. Rex prompts Oppi cannot show no longer leave scripts waiting.
+- **Client:** An `oppi://terminal/rex` link, such as a row in the **Rex Panes** drawer, opens that pane's terminal directly. The host's Rex screen no longer opens first, and Back from the terminal returns to where you tapped the link.
+- **Client:** The **Rex** screen leads each pane with the mark of the coding agent running in it (Claude Code, pi, Codex, and others Rex reports), its title, folder, and status. A heading names the machine with its account and route, and a session with no panes is one line instead of a card.
+- **Server:** Runs on Pi 1.8.0. Sessions now retry Amazon Bedrock "Too many tokens" throttling, Google `MALFORMED_RESPONSE` stops and `upstream SSE stream failed` gateway errors on their own, and Pi's MCP client also talks to servers that only speak the stateless 2026-07-28 revision.
+- **Server:** A working subagent's row in the Subagents drawer no longer shows a Stop button; swipe the row or open its menu to stop it. A failed child's Dismiss is offered the same way, not as a button.
+- **Server:** Durable sessions send their system prompt in one order: Pi's prompt, AGENTS files, the Agent's instructions, Skills, Oppi's texts and plugin guidance, then the working directory. Older durable chats switch once, when next opened. The Context panel shows `APPEND_SYSTEM.md` and the Agent's instructions as separate rows.
+- **Server:** Loading a chat's history serializes and compresses each trace page once instead of twice, so long chats open with less server work.
+- **Server:** A plugin page draws tiles from a section with `layout: "tiles"` of item rows instead of the `tiles` row kind, which is gone; a tile can have a context menu, and a chat's link draws its session card. `example-shelf` uses it.
+
+### Fixed
+
+- **Client:** The app no longer closes a few seconds after you open a chat's **Jobs** drawer while a job runs.
+- **Client:** Touching and holding in the terminal opens the full menu, with **Open** and **Copy Link** on a link or path, **Comment**, **Copy** and **Paste**, instead of only **Paste**. In a program that takes the mouse, **Select Text** leads the menu.
+- **Client:** Tapping an option on an Ask card now chooses it in one tap, even when the option has a detail page or the question's context is cut off. Only **View details** opens the option's page, and only the expand icon opens the full sheet.
+- **Server:** Security: a crafted turn id, upload id, or theme name can no longer make the server read or write files outside the chat's attachment folder, the upload store, or the theme folders. A theme name that does not decode now answers 404 instead of a server error.
+- **Server:** Pairing and sign-in routes (`/pair`, `/pair/approval-status`, `/pair/tailscale`, `/auth/challenge`, `/auth/refresh`) refuse browser requests from another website, so a web page can no longer replace a pending `oppi pair` invite or raise approval prompts. `/health` answers only `GET` and `HEAD`.
+- **Server:** A subagent started as a saved Agent whose tools name `codemode` now gets codemode even when its parent session runs without it, as `oppi session create --agent` does.
+- **Server:** The [`live-browser`](pi-extensions/live-browser/README.md) plugin's Browser view no longer appears in chats that never used a browser. It shows only in the session doing browser work, not under another session's bash or search call, and no longer sends that session's **Live Stream Started** alert.
+- **Client:** The chat's expanded now-playing drawer (tap the "Voice reply" pill) is only as tall as its title, lyric line, and playback controls, instead of sometimes filling most of the iPhone screen.
+- **Server:** A folder is pinned once: pinning it again by its home path, from a workspace, or through a link keeps the pin you have, and two saved pins of one folder merge into the first.
+- **Server:** Plugin screen connections now close cleanly when the server stops or restarts, and count in the server's WebSocket total, like every other app stream.
+- **Server:** A device token refresh with a bad signature now uses up its challenge, so each challenge from `/auth/challenge` allows only one signature check.
+- **Client:** A Rex pane draws with the colors Rex reports to its programs instead of the Oppi theme, so a program such as pi that chose dark colors no longer paints dark blocks with unreadable text on a light terminal.
+- **Server:** Search no longer re-reads a few unchanged session transcripts on every server start. Their modification time was rounded differently when checked and when stored.
+- **Client:** A chat no longer reconnects every 45 seconds while a long tool runs without output. The app reconnects only when the server stops answering the connection's keepalive pings.
+- **Client:** A photo or file uploading from the composer shows one progress ring on the attachment itself, instead of a ring above the composer plus a bar under the photo. The ring fills smoothly, and a photo's dimming fades away once it has uploaded.
+- **Server:** A subagent now reports to its parent once, after its own background work ends, with every answer it gave since its last report in full. A final answer held behind a later one is no longer lost.
+- **Server:** A subagent whose worktree was removed (its branch landed, or cleanup took it) no longer repeats the same error in its chat on every reconnect. **Resume** now puts the worktree back at the same path and tells the agent what it was restored from. See [Sessions](docs/sessions.md#composer-pills-subagents-jobs-and-live).
+- **Client:** A session status from a newer server that the app does not know no longer breaks the session list or that session's chat. The app shows such a session as idle.
+- **Client:** Security: with no certificate pin saved, the app no longer falls back to system trust for a server name other than the Tailscale host a LAN shortcut names; it refuses the connection.
+
+### Removed
+
+- **Client:** The app's own Usage screen, kept for servers that do not serve Usage. Usage in the server menu comes from the server from `oppi-server@0.57.0` on; an older server's menu has no Usage.
+- **Server:** The session stream no longer accepts `client_capabilities`, which no app sent. Layout cards (`layout_proposal`) now go to every session stream; a client that does not draw them ignores them.
+
+### Migration notes
+
+- **Compatibility:** pi-durable 1.8.0 migrates each durable session store to schema version 3 the first time it opens it. An `oppi-server` on Pi 1.7.0 (0.57.0 and earlier) cannot open a migrated store, so a downgrade leaves those durable sessions unreadable. Back up `$OPPI_DATA_DIR/durable/sessions/` before updating. Classic sessions are unaffected.
+- **Compatibility:** Build 61 works with `oppi-server@0.57.0` and later. **Pinned**, the Context panel's reported prompt, suggested messages and plugin row images, swipe actions and sections need `oppi-server@0.58.0`. Build 60 on a 0.58 server shows each row of a reported prompt as a "Not recorded" line.
+- **Compatibility:** The app's **Pinned** screen now comes from the server. On a server from before this release, the sidebar shows no **Pinned** and `oppi://pins` says to update Oppi there; pinned sessions in the session lists and pinned folders in the File Browser still show.
+- **Compatibility:** Staged comments need `oppi-server@0.56.0` or later. With an older server the app no longer folds them into the message text; it keeps them staged and asks you to update the server.
+
 ## [0.57.0] - 2026-12-01
 
 Target: iOS `1.1.2` Build `60`, `oppi-server@0.57.0`, and `oppi-mirror@0.57.0` (pi-durable 1.7.0).

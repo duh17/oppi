@@ -1,1 +1,0 @@
-- **Client:** A photo or file uploading from the composer shows one progress ring on the attachment itself, instead of a ring above the composer plus a bar under the photo. The ring fills smoothly, and a photo's dimming fades away once it has uploaded.

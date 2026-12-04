@@ -1,1 +1,0 @@
-- **Server:** Pairing and sign-in routes (`/pair`, `/pair/approval-status`, `/pair/tailscale`, `/auth/challenge`, `/auth/refresh`) refuse browser requests from another website, so a web page can no longer replace a pending `oppi pair` invite or raise approval prompts. `/health` answers only `GET` and `HEAD`.
