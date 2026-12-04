@@ -154,6 +154,18 @@ struct PaneLayoutTests: PaneFixtureBuilding {
         #expect(throws: PaneLayoutError.lastLeaf) { try oneOpen.collapse(id("b")) }
     }
 
+    /// Closing the last open leaf beside a folded one opens the folded one:
+    /// a window of strips only has nothing to show.
+    @Test func closingTheLastOpenLeafOpensAFoldedOne() throws {
+        let folded = try row(("a", 0.5), ("b", 0.5)).collapse(id("a"))
+        #expect(try folded.close(id("b")).collapsed.isEmpty)
+        let two = try row(("a", 0.4), ("b", 0.3), ("c", 0.3), focus: "b", recency: ["b", "c", "a"])
+            .collapse(id("a")).collapse(id("c"))
+        let closed = try two.close(id("b"))
+        #expect(closed.collapsed == [id("a"): 0.4], "the most recent folded leaf opens")
+        #expect(closed.focus == id("c"))
+    }
+
     // MARK: Normalisation
 
     @Test func normalisedRestoresTheInvariants() throws {

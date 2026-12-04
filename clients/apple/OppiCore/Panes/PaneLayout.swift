@@ -196,7 +196,9 @@ struct PaneLayout: Hashable, Sendable {
     /// holds each leaf once (missing ones appended in tree order), and zoom
     /// and collapse name only leaves. A zoom also needs another leaf to hide
     /// and a leaf that is not collapsed: a zoomed strip has no grip to exit
-    /// it, and a lone zoomed leaf would hide the next split behind it.
+    /// it, and a lone zoomed leaf would hide the next split behind it. At
+    /// least one leaf stays open: when every leaf is a strip (the open one
+    /// beside them closed), the focused one opens.
     func normalised() throws -> PaneLayout {
         guard let root = Self.normalise(root) else { throw PaneLayoutError.emptyTree }
         let leaves = root.leaves
@@ -212,7 +214,8 @@ struct PaneLayout: Hashable, Sendable {
         var recency = recency.filter { ids.contains($0) && seen.insert($0).inserted }
         recency += leaves.map(\.id).filter { !seen.contains($0) }
         let focus = ids.contains(focus) ? focus : recency[0]
-        let collapsed = collapsed.filter { ids.contains($0.key) && $0.value > 0 && $0.value.isFinite }
+        var collapsed = collapsed.filter { ids.contains($0.key) && $0.value > 0 && $0.value.isFinite }
+        if collapsed.count == ids.count { collapsed[focus] = nil }
         return PaneLayout(
             root: root,
             focus: focus,

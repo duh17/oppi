@@ -63,6 +63,7 @@ Pinned becomes a server page: pins sort into groups and segments, Markdown and O
 ### Fixed
 
 - **Client:** The app no longer closes a few seconds after you open a chat's **Jobs** drawer while a job runs.
+- **Client:** **Close Pane** on the last open pane beside one collapsed to a strip now opens that pane, instead of leaving an empty window with the strip still showing.
 - **Client:** Touching and holding in the terminal opens the full menu, with **Open** and **Copy Link** on a link or path, **Comment**, **Copy** and **Paste**, instead of only **Paste**. In a program that takes the mouse, **Select Text** leads the menu.
 - **Client:** Tapping an option on an Ask card now chooses it in one tap, even when the option has a detail page or the question's context is cut off. Only **View details** opens the option's page, and only the expand icon opens the full sheet.
 - **Server:** Security: a crafted turn id, upload id, or theme name can no longer make the server read or write files outside the chat's attachment folder, the upload store, or the theme folders. A theme name that does not decode now answers 404 instead of a server error.

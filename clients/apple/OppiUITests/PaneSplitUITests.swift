@@ -347,6 +347,48 @@ final class PaneSplitUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(strip.waitUntilGone(timeout: 5), "A tap on the strip brought the chat back")
     }
 
+    /// The owner's report on the iPad mini in portrait: the sessions folded to
+    /// their strip under the status bar, so the file below fills the window.
+    /// Close Pane on the file gives the sessions the window back, with no
+    /// strip and no empty window left behind.
+    func testClosePaneOnAFileBelowFoldedSessionsGivesThemTheWindow() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else {
+            throw XCTSkip("A pane below another is regular width only on the iPad mini")
+        }
+        XCUIDevice.shared.orientation = .portrait
+        launchPreview(screen: "pane-restore", environment: ["PANE_RESTORE_SEED": "files-below"], colorScheme: "dark", ready: nil)
+        let window = app.windows.firstMatch
+        let pane = app.descendants(matching: .any)["pane.leaf.leaf-notebook"]
+        let row = pane.descendants(matching: .any)["fileBrowser.row.~/notebook/garden.org"]
+        XCTAssertTrue(row.waitUntilExists(timeout: 10), "The pane below lists the notebook")
+        row.tap()
+        let body = app.descendants(matching: .any)["full-screen.org-mode.body"].firstMatch
+        XCTAssertTrue(body.waitUntilExists(timeout: 10), "The Org file opened in the pane below")
+
+        let divider = app.descendants(matching: .any)["pane.divider.1"]
+        XCTAssertTrue(divider.waitUntilExists(timeout: 5), "A divider sits between the panes")
+        divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+            .press(forDuration: 0.1, thenDragTo: window.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.01)))
+        let strip = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'pane.strip.'")).firstMatch
+        XCTAssertTrue(strip.waitUntilExists(timeout: 5), "The sessions folded to their strip at the top")
+        hold()
+        attachScreenCapture("folded-1-file")
+
+        app.buttons["pane.grip.leaf-notebook"].tap()
+        let close = app.buttons["pane.menu.close"]
+        XCTAssertTrue(close.waitUntilExists(timeout: 5), "The grip opens the pane menu")
+        hold()
+        attachScreenCapture("folded-2-menu")
+        close.tap()
+
+        XCTAssertTrue(body.waitUntilGone(timeout: 5), "Close Pane closed the file")
+        XCTAssertTrue(strip.waitUntilGone(timeout: 5), "No strip is left at the top")
+        let sessions = app.descendants(matching: .any)[sessionRow]
+        XCTAssertTrue(waitFor(sessions.exists && sessions.isHittable), "The sessions fill the window again")
+        hold()
+        attachScreenCapture("folded-3-closed")
+    }
+
     /// §1.5 and I2: a compact window (the iPhone) shows a tree a wide window
     /// left behind one pane at a time. The chip under the bar names the pane
     /// and its place; its list shows another pane, and a swipe the next or

@@ -362,6 +362,25 @@ struct PaneTreeHostTests {
         #expect(host.screen.additionalSafeAreaInsets.top == 0, "one pane gives its strip back")
     }
 
+    /// Portrait iPad mini: the upper pane folded to its strip under the status
+    /// bar, Close Pane on the pane below gives the folded pane the window
+    /// back, with no strip left over and no empty window.
+    @Test func closingThePaneBelowAFoldedOneGivesItTheWindow() throws {
+        let host = PaneTestHost(width: 744, height: 1133, inNavigation: true)
+        defer { host.hide() }
+        let routed = host.scenePanes.mainLeafID
+        host.act { host.panes.split(axis: .column) }
+        let split = try #require(host.scenePanes.splitLeaves.first?.id)
+        host.act { host.panes.collapse(routed) }
+        #expect(strip(host, routed) != nil, "the upper pane folded to its strip")
+
+        try run("Close Pane", on: try grip(host, split), in: host)
+        #expect(host.scenePanes.collapsedCells.isEmpty)
+        #expect(strip(host, routed) == nil, "no strip is left over")
+        #expect(!host.panes.primary.view.isHidden, "the folded pane shows again")
+        #expect(host.panes.primary.view.frame.size == CGSize(width: 744, height: 1133), "and fills the window")
+    }
+
     private func strip(_ host: PaneTestHost, _ id: PaneID) -> PaneStripView? {
         host.panes.view.subviews.lazy.compactMap { $0 as? PaneStripView }
             .first { $0.accessibilityIdentifier == "pane.strip.\(id.raw)" }
