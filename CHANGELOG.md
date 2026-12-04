@@ -58,6 +58,7 @@ Pinned becomes a server page: pins sort into groups and segments, Markdown and O
 - **Server:** Durable sessions send their system prompt in one order: Pi's prompt, AGENTS files, the Agent's instructions, Skills, Oppi's texts and plugin guidance, then the working directory. Older durable chats switch once, when next opened. The Context panel shows `APPEND_SYSTEM.md` and the Agent's instructions as separate rows.
 - **Server:** Loading a chat's history serializes and compresses each trace page once instead of twice, so long chats open with less server work.
 - **Server:** A plugin page draws tiles from a section with `layout: "tiles"` of item rows instead of the `tiles` row kind, which is gone; a tile can have a context menu, and a chat's link draws its session card. `example-shelf` uses it.
+- **Client:** Pills above the composer (Jobs, Subagents, now playing, plugin pills) and suggested replies are a little larger on iPad and Mac, and every pill takes taps across at least 44 × 44 points.
 
 ### Fixed
 

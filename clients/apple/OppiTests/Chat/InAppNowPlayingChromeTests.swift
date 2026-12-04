@@ -126,7 +126,6 @@ struct InAppNowPlayingChromeTests {
         #expect(InAppNowPlayingChrome.PillDensity.chat.playPauseHitSize == 44)
         #expect(InAppNowPlayingChrome.PillDensity.chat.stopHitSize == 44)
         #expect(InAppNowPlayingChrome.PillDensity.chat.titleMaxWidth > 180)
-        #expect(InAppNowPlayingChrome.PillDensity.chat.visualHeight == ExtensionStripPillMetrics.visualHeight)
     }
 
     @Test func playbackControlsExposeLoadingAsCancel() {

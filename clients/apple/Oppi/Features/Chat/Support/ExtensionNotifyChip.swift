@@ -66,6 +66,10 @@ final class ExtensionNotifyChipView: ExtensionStripPillControl {
         for view in [icon, nameLabel, countLabel, chevron] {
             row.addArrangedSubview(view)
         }
+        scalesWithPill(icon, .caption1, .bold)
+        scalesWithPill(nameLabel, .caption1, .semibold)
+        scalesWithPill(countLabel, .caption2, .semibold)
+        scalesWithPill(chevron, .caption2, .bold)
         accessibilityIdentifier = "chat.extensionNotify.chip"
         addAction(UIAction { [weak self] _ in self?.onToggleExpanded?() }, for: .touchUpInside)
     }
@@ -73,13 +77,15 @@ final class ExtensionNotifyChipView: ExtensionStripPillControl {
     func apply(_ state: ExtensionNotifyChipStore.SessionState, palette: ThemePalette) {
         let newest = state.newest
         let tint = ExtensionNotifyChip.tint(for: newest.notifyType, palette: palette)
-        icon.image = UIImage.scaledSymbol(ExtensionNotifyChip.iconName(for: newest.notifyType), style: .caption1, weight: .bold, color: tint)
+        icon.image = UIImage(systemName: ExtensionNotifyChip.iconName(for: newest.notifyType))
+        icon.tintColor = tint
         nameLabel.text = newest.title
         nameLabel.textColor = palette.ui.fg
         countLabel.text = "\(state.count)"
         countLabel.textColor = palette.ui.comment
         countLabel.isHidden = state.count <= 1
-        chevron.image = UIImage.scaledSymbol(state.isExpanded ? "chevron.down" : "chevron.right", style: .caption2, weight: .bold, color: palette.ui.comment)
+        chevron.image = UIImage(systemName: state.isExpanded ? "chevron.down" : "chevron.right")
+        chevron.tintColor = palette.ui.comment
         surface.apply(palette: palette, active: state.isExpanded ? tint : nil)
 
         let base = newest.voiceLabel

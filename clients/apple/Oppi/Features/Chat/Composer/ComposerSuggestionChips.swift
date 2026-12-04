@@ -84,7 +84,8 @@ final class ComposerSuggestionChipsView: UIView {
 private final class ComposerSuggestionChip: ExtensionStripPillControl {
     init(text: String, index: Int, palette: ThemePalette) {
         super.init(frame: .zero)
-        let mark = UIImageView(image: UIImage.scaledSymbol("text.insert", style: .caption1, weight: .semibold, color: palette.ui.blue))
+        let mark = UIImageView(image: UIImage(systemName: "text.insert"))
+        mark.tintColor = palette.ui.blue
         mark.setContentHuggingPriority(.required, for: .horizontal)
         mark.setContentCompressionResistancePriority(.required, for: .horizontal)
         let label = ExtensionChromeFont.label(.caption1, .semibold)
@@ -95,6 +96,8 @@ private final class ComposerSuggestionChip: ExtensionStripPillControl {
         row.spacing = 5
         row.addArrangedSubview(mark)
         row.addArrangedSubview(label)
+        scalesWithPill(mark, .caption1, .semibold)
+        scalesWithPill(label, .caption1, .semibold)
         surface.apply(palette: palette)
         accessibilityIdentifier = "chat.composerSuggestion.\(index)"
         accessibilityLabel = text

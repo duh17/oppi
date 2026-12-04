@@ -22,7 +22,14 @@ final class WorkingMarkView: UIImageView {
     /// The symbol drawn for working.
     nonisolated static let symbolName = "play.circle.fill"
 
-    private let textStyle: UIFont.TextStyle
+    /// The text style whose line height the mark matches.
+    var textStyle: UIFont.TextStyle {
+        didSet {
+            guard textStyle != oldValue else { return }
+            preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: textStyle)
+            invalidateIntrinsicContentSize()
+        }
+    }
 
     /// The mark's side: the line height of its text style at this view's text size.
     var side: CGFloat {

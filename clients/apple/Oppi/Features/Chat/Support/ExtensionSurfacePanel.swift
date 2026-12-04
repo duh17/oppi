@@ -1,14 +1,35 @@
 import UIKit
 
 enum ExtensionStripPillMetrics {
-    /// Close to the composer's toolbar pill (`ComposerToolbarPillButton`, about 21 pt), so a strip
-    /// pill above the composer reads as the same family instead of a second, larger control.
+    /// At compact width (iPhone, a narrow pane): close to the composer's toolbar pill
+    /// (`ComposerToolbarPillButton`, about 21 pt), so a strip pill above the composer reads as the
+    /// same family instead of a second, larger control.
     static let visualHeight: CGFloat = 28
     static let horizontalPadding: CGFloat = 10
     static let verticalPadding: CGFloat = 5
-    /// The touch band every strip pill answers across, however short it draws. The row stays as
-    /// short as the pills, so the band overhangs it; see `ExtensionStripPillHitBand`.
-    static let hitHeight: CGFloat = 44
+    /// At regular width (iPad full screen, Mac) the pill draws a little larger, its text and
+    /// icons one Dynamic Type step up (`textStyle(_:regular:)`).
+    static let regularVisualHeight: CGFloat = 34
+    static let regularHorizontalPadding: CGFloat = 12
+    static let regularVerticalPadding: CGFloat = 7
+    /// The smallest touch area every strip pill answers across, wide and tall, however small it
+    /// draws (the HIG's 44 pt). The row stays as short as the pills, so the band overhangs it;
+    /// see `ExtensionStripPillHitBand`.
+    static let hitSide: CGFloat = 44
+
+    /// The text style a pill drawn at `style` at compact width uses: at regular width, one
+    /// Dynamic Type step larger.
+    static func textStyle(_ style: UIFont.TextStyle, regular: Bool) -> UIFont.TextStyle {
+        guard regular else { return style }
+        return switch style {
+        case .caption2: .caption1
+        case .caption1: .footnote
+        case .footnote: .subheadline
+        case .subheadline: .callout
+        case .callout: .body
+        default: style
+        }
+    }
 }
 
 /// Hit-testing for every view between a strip pill and the first ancestor whose bounds already
@@ -16,7 +37,7 @@ enum ExtensionStripPillMetrics {
 /// short row would take no touches unless each view on that path answers through `hitTest`.
 enum ExtensionStripPillHitBand {
     /// How far a pill's band reaches past the row it sits in.
-    static let overhang = (ExtensionStripPillMetrics.hitHeight - ExtensionStripPillMetrics.visualHeight) / 2
+    static let overhang = (ExtensionStripPillMetrics.hitSide - ExtensionStripPillMetrics.visualHeight) / 2
 
     /// UIKit's hit-test with two changes. A point up to `overhang` above or below `view` still
     /// reaches a descendant that claims it, but never `view` itself, so the band takes no touch
@@ -258,10 +279,24 @@ enum ExtensionChromeFont {
 }
 
 /// A capsule strip pill: content in a row over the pill surface, at least
-/// `ExtensionStripPillMetrics.visualHeight` tall.
+/// `ExtensionStripPillMetrics.visualHeight` tall at compact width and `regularVisualHeight` at
+/// regular width. Its text and icons (`scalesWithPill`) follow Dynamic Type, one step larger at
+/// regular width.
 class ExtensionStripPillControl: UIControl {
     let row = UIStackView()
     let surface = ElevatedSurfaceView(shape: .capsule)
+    private lazy var minimumHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
+    private lazy var paddings = [
+        row.leadingAnchor.constraint(equalTo: leadingAnchor),
+        trailingAnchor.constraint(equalTo: row.trailingAnchor),
+    ]
+    private lazy var verticalPaddings: [NSLayoutConstraint] = {
+        let fit = row.topAnchor.constraint(equalTo: topAnchor)
+        fit.priority = .defaultHigh
+        return [row.topAnchor.constraint(greaterThanOrEqualTo: topAnchor), fit]
+    }()
+    private var scaledParts: [(view: UIView, style: UIFont.TextStyle, weight: UIFont.Weight)] = []
+    private var isRegular: Bool { AdaptiveWidth.isWide(traitCollection) }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -275,21 +310,17 @@ class ExtensionStripPillControl: UIControl {
         row.isUserInteractionEnabled = false
         row.translatesAutoresizingMaskIntoConstraints = false
         addSubview(row)
-        let metrics = ExtensionStripPillMetrics.self
-        NSLayoutConstraint.activate([
+        NSLayoutConstraint.activate(paddings + verticalPaddings + [
             surface.topAnchor.constraint(equalTo: topAnchor),
             surface.bottomAnchor.constraint(equalTo: bottomAnchor),
             surface.leadingAnchor.constraint(equalTo: leadingAnchor),
             surface.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.leadingAnchor.constraint(equalTo: leadingAnchor, constant: metrics.horizontalPadding),
-            row.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -metrics.horizontalPadding),
-            row.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: metrics.verticalPadding),
             row.centerYAnchor.constraint(equalTo: centerYAnchor),
-            heightAnchor.constraint(greaterThanOrEqualToConstant: metrics.visualHeight),
+            minimumHeight,
         ])
-        let fit = row.topAnchor.constraint(equalTo: topAnchor, constant: metrics.verticalPadding)
-        fit.priority = .defaultHigh
-        fit.isActive = true
+        applyWidthClass()
+        let traits: [UITrait] = [UITraitHorizontalSizeClass.self, UITraitPreferredContentSizeCategory.self]
+        registerForTraitChanges(traits) { (pill: Self, _: UITraitCollection) in pill.applyWidthClass() }
         setContentHuggingPriority(.required, for: .horizontal)
         setContentCompressionResistancePriority(.required, for: .horizontal)
         addAction(UIAction { [weak self] _ in self?.dimForPress() }, for: .touchDown)
@@ -305,10 +336,43 @@ class ExtensionStripPillControl: UIControl {
         alpha = 0.7
     }
 
-    /// A pill is drawn short, but touches land across a `hitHeight` band centred on it.
+    /// Draws `view` (a label, a symbol's image view, or a working mark) at `style` and `weight`,
+    /// following Dynamic Type and one step larger at regular width. Set a symbol's image with no
+    /// configuration of its own; the view's `preferredSymbolConfiguration` sizes it.
+    func scalesWithPill(_ view: UIView, _ style: UIFont.TextStyle, _ weight: UIFont.Weight = .regular) {
+        scaledParts.append((view, style, weight))
+        restyle(view, style, weight)
+    }
+
+    private func restyle(_ view: UIView, _ style: UIFont.TextStyle, _ weight: UIFont.Weight) {
+        let style = ExtensionStripPillMetrics.textStyle(style, regular: isRegular)
+        switch view {
+        case let mark as WorkingMarkView: mark.textStyle = style
+        case let label as UILabel: label.font = .scaled(style, weight)
+        case let image as UIImageView: image.preferredSymbolConfiguration = .init(font: .scaled(style, weight))
+        default: break
+        }
+    }
+
+    private func applyWidthClass() {
+        let metrics = ExtensionStripPillMetrics.self
+        let regular = isRegular
+        minimumHeight.constant = regular ? metrics.regularVisualHeight : metrics.visualHeight
+        for padding in paddings {
+            padding.constant = regular ? metrics.regularHorizontalPadding : metrics.horizontalPadding
+        }
+        for padding in verticalPaddings {
+            padding.constant = regular ? metrics.regularVerticalPadding : metrics.verticalPadding
+        }
+        for part in scaledParts { restyle(part.view, part.style, part.weight) }
+    }
+
+    /// A pill draws small, but touches land across at least a `hitSide` square centred on it.
     override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
-        let band = max(0, (ExtensionStripPillMetrics.hitHeight - bounds.height) / 2)
-        return bounds.insetBy(dx: 0, dy: -band).contains(point)
+        let side = ExtensionStripPillMetrics.hitSide
+        let dx = max(0, (side - bounds.width) / 2)
+        let dy = max(0, (side - bounds.height) / 2)
+        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
     }
 
     override func accessibilityActivate() -> Bool {
@@ -398,6 +462,12 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
         for view in [marker, dot, workingMark, titleLabel, subtitleLabel, mediaLabel, chevron] {
             row.addArrangedSubview(view)
         }
+        scalesWithPill(marker, .caption1, .bold)
+        scalesWithPill(workingMark, .caption1)
+        scalesWithPill(titleLabel, .caption1, .semibold)
+        scalesWithPill(subtitleLabel, .caption2, .semibold)
+        scalesWithPill(mediaLabel, .caption2, .semibold)
+        scalesWithPill(chevron, .caption2, .bold)
         NSLayoutConstraint.activate([
             dot.widthAnchor.constraint(equalToConstant: 8),
             dot.heightAnchor.constraint(equalToConstant: 8),
@@ -423,7 +493,8 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
     ) {
         let tone = entry.stateTone.color(palette)
         if let image = entry.leadingSystemImage {
-            marker.image = UIImage.scaledSymbol(image, style: .caption1, weight: .bold, color: tone)
+            marker.image = UIImage(systemName: image)
+            marker.tintColor = tone
             marker.isHidden = false
             dot.isHidden = true
         } else {
@@ -447,7 +518,8 @@ private final class ExtensionSurfaceStripPill: ExtensionStripPillControl {
         mediaLabel.text = media
         mediaLabel.textColor = palette.ui.fg
         mediaLabel.isHidden = media == nil
-        chevron.image = UIImage.scaledSymbol(isActive ? "chevron.down" : "chevron.right", style: .caption2, weight: .bold, color: palette.ui.comment)
+        chevron.image = UIImage(systemName: isActive ? "chevron.down" : "chevron.right")
+        chevron.tintColor = palette.ui.comment
         surface.apply(palette: palette, active: isActive ? tone : nil)
 
         accessibilityIdentifier = "extension-strip-\(placement.accessibilityIdentifierComponent)-pill-\(entry.identifierSuffix)"

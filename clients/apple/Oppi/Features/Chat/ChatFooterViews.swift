@@ -123,10 +123,20 @@ private func footerInset(_ view: UIView, top: CGFloat = 0, side: CGFloat = 16, b
 /// The rows above the composer: the extension strip with the review-comment
 /// and now-playing pills and the notice chip, their drawers, the reconnect
 /// failure, and the composer suggestions right above the composer. Each row is
-/// 8pt from the next, and from the composer. Session launch
+/// 8pt from the next, and from the composer, except that the suggestions sit
+/// right under the strip at `stripToChipsSpacing(regular:)`. Session launch
 /// warnings are notices on the strip's own chip, never a row here.
 final class ChatFooterAboveView: UIView {
     weak var chat: ChatViewController?
+
+    static let rowSpacing: CGFloat = 8
+
+    /// The gap between the strip and the suggestion chips right under it: wide enough that a
+    /// pill in each row keeps its whole `ExtensionStripPillMetrics.hitSide` touch band.
+    static func stripToChipsSpacing(regular: Bool) -> CGFloat {
+        let metrics = ExtensionStripPillMetrics.self
+        return max(rowSpacing, metrics.hitSide - (regular ? metrics.regularVisualHeight : metrics.visualHeight))
+    }
 
     private let stack: UIStackView = ExtensionStripPillHitBandStackView()
     private let panel: ExtensionSurfacePanelView
@@ -168,7 +178,7 @@ final class ChatFooterAboveView: UIView {
         super.init(frame: .zero)
         stack.axis = .vertical
         stack.alignment = .fill
-        stack.spacing = 8
+        stack.spacing = Self.rowSpacing
         stack.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stack)
         NSLayoutConstraint.activate([
@@ -330,6 +340,12 @@ final class ChatFooterAboveView: UIView {
         if !suggestions.isEmpty {
             suggestionChips.apply(suggestions, themeID: themeID)
         }
+        let chipsUnderStrip = showsStrip && !suggestions.isEmpty && notices.isEmpty
+            && !showsReviewDrawer && !showsNowPlayingDrawer && !showsNotifyDrawer
+        stack.setCustomSpacing(
+            chipsUnderStrip ? Self.stripToChipsSpacing(regular: AdaptiveWidth.isWide(traitCollection)) : Self.rowSpacing,
+            after: panelRow
+        )
         setHiddenIfChanged(!showsStrip && notices.isEmpty && suggestions.isEmpty)
     }
 

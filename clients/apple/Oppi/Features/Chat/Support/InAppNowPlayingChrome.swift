@@ -44,7 +44,6 @@ enum InAppNowPlayingChrome {
             }
         }
 
-        var visualHeight: CGFloat { ExtensionStripPillMetrics.visualHeight }
         var playPauseHitSize: CGFloat { 44 }
         var stopHitSize: CGFloat { 44 }
     }
@@ -316,6 +315,13 @@ final class InAppNowPlayingPillView: UIView {
     private let chevron = UIImageView()
     private let titleMinWidth: NSLayoutConstraint
     private let titleMaxWidth: NSLayoutConstraint
+    /// The strip pill's (`.chat`) height and title inset, by width class.
+    private lazy var minimumHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: 0)
+    private lazy var titleInsets: [NSLayoutConstraint] = {
+        let fit = titleArea.heightAnchor.constraint(equalTo: titleRow.heightAnchor)
+        fit.priority = .defaultHigh
+        return [titleRow.topAnchor.constraint(greaterThanOrEqualTo: titleArea.topAnchor), fit]
+    }()
     private let stop = UIButton(type: .custom)
 
     init(
@@ -391,10 +397,7 @@ final class InAppNowPlayingPillView: UIView {
 
         // The strip pill is as tall as its neighbors; its 44 pt hit regions
         // overhang the surface, and `point(inside:)` takes touches there.
-        let titleInset = isStripPill ? ExtensionStripPillMetrics.verticalPadding : 0
-        let titleFit = titleArea.heightAnchor.constraint(equalTo: titleRow.heightAnchor, constant: 2 * titleInset)
-        titleFit.priority = .defaultHigh
-        NSLayoutConstraint.activate([
+        NSLayoutConstraint.activate(titleInsets + [
             surface.topAnchor.constraint(equalTo: topAnchor),
             surface.bottomAnchor.constraint(equalTo: bottomAnchor),
             surface.leadingAnchor.constraint(equalTo: leadingAnchor),
@@ -410,8 +413,6 @@ final class InAppNowPlayingPillView: UIView {
             titleRow.leadingAnchor.constraint(equalTo: titleArea.leadingAnchor),
             titleRow.trailingAnchor.constraint(equalTo: titleArea.trailingAnchor),
             titleRow.centerYAnchor.constraint(equalTo: titleArea.centerYAnchor),
-            titleRow.topAnchor.constraint(greaterThanOrEqualTo: titleArea.topAnchor, constant: titleInset),
-            titleFit,
             titleMinWidth,
             titleMaxWidth,
         ])
@@ -419,7 +420,7 @@ final class InAppNowPlayingPillView: UIView {
             NSLayoutConstraint.activate([
                 stack.centerYAnchor.constraint(equalTo: centerYAnchor),
                 titleArea.heightAnchor.constraint(equalTo: heightAnchor),
-                heightAnchor.constraint(greaterThanOrEqualToConstant: density.visualHeight),
+                minimumHeight,
             ])
         } else {
             NSLayoutConstraint.activate([
@@ -475,13 +476,26 @@ final class InAppNowPlayingPillView: UIView {
         case .resume, .start: String(localized: "Play")
         }
 
+        // In the strip (`.chat`) the pill sizes with its neighbours: larger at regular width.
+        let regular = density == .chat && AdaptiveWidth.isWide(traitCollection)
+        if density == .chat {
+            let metrics = ExtensionStripPillMetrics.self
+            minimumHeight.constant = regular ? metrics.regularVisualHeight : metrics.visualHeight
+            let inset = regular ? metrics.regularVerticalPadding : metrics.verticalPadding
+            titleInsets[0].constant = inset
+            titleInsets[1].constant = 2 * inset
+        }
         titleArea.isHidden = !density.showsTitle
         titleMinWidth.constant = density.titleMinWidth
         titleMaxWidth.constant = density.titleMaxWidth
         titleLabel.text = title
-        titleLabel.font = UIFont.scaled(.caption1, .semibold)
+        titleLabel.font = UIFont.scaled(ExtensionStripPillMetrics.textStyle(.caption1, regular: regular), .semibold)
         titleLabel.textColor = style.foreground
-        chevron.image = UIImage.scaledSymbol(isExpanded ? "chevron.down" : "chevron.right", style: .caption2, weight: .bold)
+        chevron.image = UIImage.scaledSymbol(
+            isExpanded ? "chevron.down" : "chevron.right",
+            style: ExtensionStripPillMetrics.textStyle(.caption2, regular: regular),
+            weight: .bold
+        )
         chevron.tintColor = style.comment
         titleArea.accessibilityLabel = "Now Playing, \(title)"
         titleArea.accessibilityHint = if onExpand == nil {

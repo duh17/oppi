@@ -412,7 +412,7 @@ struct ExtensionNotifyChipStoreTests {
         let label = pill.accessibilityLabel ?? "nil"
         #expect(label.hasPrefix("Session warning: "), "the pill says what it is: \(label)")
         #expect(
-            pill.bounds.height <= ExtensionStripPillMetrics.hitHeight,
+            pill.bounds.height <= ExtensionStripPillMetrics.hitSide,
             "collapsed, the warning draws as a strip pill, not a banner: \(pill.frame)"
         )
         #expect(
