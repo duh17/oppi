@@ -26,6 +26,7 @@ import { usage } from "../plugins/usage-screen/server.js";
 import { board } from "../plugins/example-board/server.js";
 import { shelf } from "../plugins/example-shelf/server.js";
 import { groups, groupsInChat } from "../plugins/example-groups/server.js";
+import { pinned } from "../plugins/pinned/server.js";
 import { SCREENS_VERSION, screenPageToSend } from "../src/plugin-screens.js";
 import { viewPageLent } from "../src/plugin-view-actions.js";
 import {
@@ -214,13 +215,18 @@ export function buildScreensFixture() {
   const serverMenu = [usage, serverMetrics];
   // The example chat views, as listed while their extensions are on.
   const chat = [board, shelf] as View[];
+  // The screens of the app's own places: Pinned.
+  const places = [pinned] as View[];
   return {
     serverInfo: {
       // Every view the stream serves, the chat index first.
       capabilities: {
         screens: {
           v: SCREENS_VERSION,
-          entries: [CHAT_INDEX_ID, ...[...sidebar, ...serverMenu, ...chat].map((view) => view.id)],
+          entries: [
+            CHAT_INDEX_ID,
+            ...[...sidebar, ...serverMenu, ...chat, ...places].map((view) => view.id),
+          ],
         },
       },
       // Every switch on, Live Streams too, so the app reads each one from the wire.
@@ -228,6 +234,7 @@ export function buildScreensFixture() {
       sidebar: sidebar.map(listed),
       serverMenu: serverMenu.map(listed),
       chat: chat.map(listed),
+      places: places.map(listed),
     },
     // The index each chat watches, and how its items open their view: by their `link`.
     chatIndex: {

@@ -1370,8 +1370,9 @@ private final class ChatRoutesURLProtocol: URLProtocol {
 /// The pins the fixture server keeps (`GET /pins`): the chat, the home
 /// folder's notebook and the field guide PDF, plus what a test pins through
 /// the app (`POST /pins`) or reorders away (`PUT /pins`). The list lives off
-/// the main actor because the stub answers on its own loading thread.
-private enum ChatRoutesPins {
+/// the main actor because the stub answers on its own loading thread. The
+/// pane-restore server's Pinned page lists them (`PaneRestorePinned`).
+enum ChatRoutesPins {
     /// One saved pin: its id, its target as the route JSON the client sent
     /// (`protocol/pins-http.json`), and the name the person gave it.
     private struct Saved: Sendable {

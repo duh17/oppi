@@ -265,7 +265,7 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
             XCTAssertTrue(pin.waitUntilGone(timeout: 5), "Pin closed the menu")
         }
 
-        // Pinned lists what the two menus saved.
+        // Pinned lists what the two menus saved: the server's page lists the pins it keeps.
         let back = app.buttons["chat.toolbar.back"]
         XCTAssertTrue(back.waitUntilExists(timeout: 5), "The chat has Back")
         back.tap()
@@ -275,14 +275,11 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         let pinnedRow = app.buttons["workspace.pinned.open"]
         XCTAssertTrue(pinnedRow.waitUntilExists(timeout: 5), "The drawer offers Pinned")
         pinnedRow.tap()
-        let list = app.collectionViews["pinned.list"]
+        let list = app.collectionViews[pinnedList]
         XCTAssertTrue(list.waitUntilExists(timeout: 10), "Pinned opened")
-        let webPin = list.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'pinned.pin.browser:'")).firstMatch
+        let webPin = pinTile(in: list, named: URL(string: page)?.host() ?? page)
         XCTAssertTrue(webPin.waitUntilExists(timeout: 10), "Pinned lists the page the link pinned")
-        let filePin = list.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'pinned.pin.' AND identifier CONTAINS 'Route.md'"))
-            .firstMatch
+        let filePin = pinTile(in: list, named: "Route.md")
         XCTAssertTrue(filePin.waitUntilExists(timeout: 10), "and the file it pinned")
         // Long enough to read in the recording: the two pins, then the page.
         hold(for: 4)
@@ -357,14 +354,22 @@ final class PaneLinkMenuUITests: XCTestCase, PreviewUITestCase {
         let pinnedRow = app.buttons["workspace.pinned.open"]
         XCTAssertTrue(pinnedRow.waitUntilExists(timeout: 10), "The sidebar offers Pinned")
         pinnedRow.tap()
-        let list = app.collectionViews["pinned.list"]
+        let list = app.collectionViews[pinnedList]
         XCTAssertTrue(list.waitUntilExists(timeout: 10), "Pinned opened")
-        let filePin = list.descendants(matching: .any)
-            .matching(NSPredicate(format: "identifier BEGINSWITH 'pinned.pin.' AND identifier CONTAINS 'Route.md'"))
-            .firstMatch
+        let filePin = pinTile(in: list, named: "Route.md")
         XCTAssertTrue(filePin.waitUntilExists(timeout: 10), "Pinned lists the file the link pinned")
         hold(for: 3)
         attachScreenCapture("ipad-pinned-file-link")
+    }
+
+    /// The list of the view the pane-restore server lists for Pinned (`PaneRestorePinned`).
+    private let pinnedList = "screen.acme.pinned.list.list"
+
+    /// A tile of Pinned's page whose words name `name`.
+    private func pinTile(in list: XCUIElement, named name: String) -> XCUIElement {
+        list.cells.matching(NSPredicate(
+            format: "identifier BEGINSWITH 'screen.acme.pinned.list.default.' AND label CONTAINS %@", name
+        )).firstMatch
     }
 
     /// A link in the chat's replies, scrolled into reach so it can be held.

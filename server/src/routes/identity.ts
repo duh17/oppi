@@ -592,6 +592,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       // Chat views, apart too: how each opens (`opens`, `size`). Which ones a chat shows is its
       // index's, watched on `WS /screens/stream` as `oppi.chat` in the chat's `session:<id>`.
       ...(loaded ? { chat: views.chat } : {}),
+      // The screens of the app's own places (Pinned), apart too: the app opens each from that
+      // place's row, command and links. Absent while the plugins load, as `serverMenu` is.
+      ...(loaded ? { places: views.places } : {}),
       stats: {
         workspaceCount: workspaces.length,
         activeSessionCount: activeSessions.length,

@@ -4,9 +4,10 @@ import XCTest
 /// Session pins and the Pinned screen against the real server. A working
 /// session is pinned from its row's swipe, a finished one from its chat's …
 /// menu; a failed session, two folders, and two files are pinned through the
-/// API. **Pinned** in the sidebar (the iPhone's drawer) lists the sessions
-/// as cards with their live status and the folders and files as tiles, and a
-/// pinned session opens its chat. Run through `clients/apple/scripts/e2e.sh
+/// API. **Pinned** in the sidebar (the iPhone's drawer) opens the server's
+/// Pinned view, whose first section lists the sessions as cards with their
+/// live status and the folders and files as tiles, and a pinned session opens
+/// its chat. Run through `clients/apple/scripts/e2e.sh
 /// --native` (iPad: `OPPI_SIM_DEVICE_PROFILE=ipad`).
 @MainActor
 final class PinnedScreenE2ETests: E2ETestCase {
@@ -118,8 +119,8 @@ final class PinnedScreenE2ETests: E2ETestCase {
         for id in [working, done, failed] {
             XCTAssertTrue(pinned.buttons["session.nav.\(id)"].waitForExistence(timeout: 10), "pinned session \(id) shows as its session row")
         }
-        XCTAssertTrue(pinned.cells["pinned.pin.\(try docsKey("release-notes/0.56.md"))"].exists, "the pinned file's tile")
-        XCTAssertTrue(pinned.cells["pinned.pin.\(try docsKey("release-notes"))"].exists, "the pinned folder's tile")
+        XCTAssertTrue(pinned.cells["screen.oppi.pinned.list.default.\(try docsPin("release-notes/0.56.md"))"].exists, "the pinned file's tile")
+        XCTAssertTrue(pinned.cells["screen.oppi.pinned.list.default.\(try docsPin("release-notes"))"].exists, "the pinned folder's tile")
         beat(2)
         try saveLabScreenshot(name: "pinned-screen")
 
@@ -127,41 +128,6 @@ final class PinnedScreenE2ETests: E2ETestCase {
         tap(pinned.buttons["session.nav.\(working)"], named: "pinned working session")
         XCTAssertTrue(app.buttons["chat.toolbar.more"].waitForExistence(timeout: 15), "the pinned session's chat opens")
         beat(2)
-    }
-
-    /// Edit's reorder control moves a session card, and Done saves the order. A
-    /// list with a drag delegate starts a drag from that control that nothing
-    /// drops, so Edit leaves the cards' drag out until Done; with the delegate
-    /// set it lifted the card and put it back where it was.
-    func testEditMovesAPinnedSessionWithItsReorderControl() throws {
-        let working = try XCTUnwrap(sessionIds["working"])
-        let done = try XCTUnwrap(sessionIds["done"])
-        // Pinned for this case only, in this order, after the fixture's own session pin.
-        try pinSessions([working, done])
-
-        let pinned = openPinnedScreen()
-        let workingCard = pinned.cells.containing(.button, identifier: "session.nav.\(working)").firstMatch
-        let doneCard = pinned.cells.containing(.button, identifier: "session.nav.\(done)").firstMatch
-        XCTAssertTrue(workingCard.waitUntilExists(timeout: 10), "the working session's card")
-        XCTAssertTrue(doneCard.waitUntilExists(timeout: 10), "the finished session's card")
-        XCTAssertEqual(pinnedSessions([working, done]), [working, done], "the cards start in the saved order")
-        XCTAssertLessThan(workingCard.frame.minY, doneCard.frame.minY, "the working session's card is above")
-
-        tap(app.buttons["pinned.edit"], named: "Pinned's Edit", timeout: 5)
-        XCTAssertTrue(waitUntil(timeout: 5) { app.buttons["pinned.edit"].label == "Done" }, "Edit turns into Done")
-        dragByReorderControl(workingCard, below: doneCard)
-        XCTAssertTrue(
-            waitUntil { workingCard.frame.minY > doneCard.frame.minY },
-            "the working session's card moves below the finished one: \(workingCard.frame) \(doneCard.frame)"
-        )
-        XCTAssertEqual(pinnedSessions([working, done]), [working, done], "nothing is saved before Done")
-        try saveLabScreenshot(name: "pinned-screen-edited")
-
-        tap(app.buttons["pinned.edit"], named: "Pinned's Done", timeout: 5)
-        XCTAssertTrue(
-            waitUntil { self.pinnedSessions([working, done]) == [done, working] },
-            "Done saves the new order: \(pinnedSessions([working, done]))"
-        )
     }
 
     // MARK: Helpers
@@ -180,25 +146,9 @@ final class PinnedScreenE2ETests: E2ETestCase {
             beat()
         }
         tap(app.buttons["workspace.pinned.open"], named: "Pinned", timeout: 10)
-        let pinned = app.collectionViews["pinned.list"]
+        let pinned = app.collectionViews["screen.oppi.pinned.list.list"]
         XCTAssertTrue(pinned.waitForExistence(timeout: 10), "the Pinned screen")
         return pinned
-    }
-
-    /// Pins each session in `ids`, in that order, as the API does.
-    private func pinSessions(_ ids: [String]) throws {
-        for id in ids {
-            _ = try e2eLabAPIJSON(method: "POST", path: "/pins", body: ["target": ["kind": "session", "id": id]])
-        }
-    }
-
-    /// The session pins among `ids`, in the order the server keeps them.
-    private func pinnedSessions(_ ids: [String]) -> [String] {
-        let pins = (try? e2eLabAPIJSON(method: "GET", path: "/pins")["pins"] as? [[String: Any]]) ?? []
-        return pins.compactMap { pin -> String? in
-            guard let target = pin["target"] as? [String: Any], target["kind"] as? String == "session" else { return nil }
-            return (target["id"] as? String).flatMap { ids.contains($0) ? $0 : nil }
-        }
     }
 
     private var pinnedRowIsHittable: Bool {
@@ -215,11 +165,11 @@ final class PinnedScreenE2ETests: E2ETestCase {
         ]
     }
 
-    /// The pin row key of a docs workspace path (`<workspace>:<path>`).
-    private func docsKey(_ path: String) throws -> String {
+    /// The id of the pin of a docs workspace path.
+    private func docsPin(_ path: String) throws -> String {
         let pins = try XCTUnwrap(e2eLabAPIJSON(method: "GET", path: "/pins")["pins"] as? [[String: Any]])
-        let target = try XCTUnwrap(pins.compactMap { $0["target"] as? [String: Any] }.first { $0["path"] as? String == path })
-        return "\(try XCTUnwrap(target["workspace"] as? String)):\(path)"
+        let pin = try XCTUnwrap(pins.first { ($0["target"] as? [String: Any])?["path"] as? String == path })
+        return try XCTUnwrap(pin["id"] as? String)
     }
 
     private static func docsFile(_ workspace: String, _ path: String) -> [String: Any] {

@@ -73,6 +73,23 @@ describe("settings through a running server", () => {
     });
   }, 30_000);
 
+  it("lists Pinned as the screen of the app's Pinned place, never in the sidebar", async () => {
+    const info = async () =>
+      (await (await request("GET", "/server/info")).json()) as {
+        sidebar: { id: string }[];
+        places?: { id: string; at: string; place: string }[];
+      };
+    await vi.waitFor(async () => expect((await info()).places).toBeDefined(), {
+      timeout: 20_000,
+      interval: 100,
+    });
+    const listed = await info();
+    expect(listed.places).toEqual([
+      expect.objectContaining({ id: "oppi.pinned", at: "place", place: "pinned" }),
+    ]);
+    expect(listed.sidebar.map((entry) => entry.id)).not.toContain("oppi.pinned");
+  }, 30_000);
+
   it("lists Server Metrics in the server menu only while sampling is on, and tells apps when that flips", async () => {
     const listed = async () => {
       const info = (await (await request("GET", "/server/info")).json()) as Record<

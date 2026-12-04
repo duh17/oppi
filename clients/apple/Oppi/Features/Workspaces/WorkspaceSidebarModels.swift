@@ -124,26 +124,27 @@ enum WorkspaceSidebarPlaces {
     /// offers that this device's `layout` shows, in its order (`arranged`).
     static func items(
         plugins: [PluginScreenSidebarEntry],
-        pinsAvailable: Bool,
+        places: [PluginScreenSidebarEntry],
         layout: WorkspaceSidebarLayout,
         offers: (ServerFeature) -> Bool
     ) -> [WorkspaceSidebarPlace] {
-        arranged(offered(plugins: plugins, pinsAvailable: pinsAvailable, offers: offers), by: layout)
+        arranged(offered(plugins: plugins, places: places, offers: offers), by: layout)
     }
 
     /// The places a server offers, in their default order (`order`): the built-in ones this
     /// window's server offers (`offers`, its feature switches: Schedules) and its plugin entries
     /// that have a sidebar row; an entry sorts after a built-in place of the same order. The server
     /// lists only plugin entries whose feature is on, so a feature off on the server has no place
-    /// here, and none in Edit Sidebar. Pinned needs a server that keeps pins (`ServerConnection.pinsAvailable`).
+    /// here, and none in Edit Sidebar. A place a server view draws (`appPlace`: Pinned) needs a
+    /// server that lists one for it in `places`.
     static func offered(
         plugins: [PluginScreenSidebarEntry],
-        pinsAvailable: Bool,
+        places: [PluginScreenSidebarEntry],
         offers: (ServerFeature) -> Bool
     ) -> [WorkspaceSidebarPlace] {
         func isOffered(_ place: NavigationPlace) -> Bool {
             guard case .utility(let utility) = place else { return true }
-            if utility == .pinned { return pinsAvailable }
+            if let name = utility.appPlace { return places.contains { $0.place == name } }
             return utility.serverFeature.map(offers) ?? true
         }
         let native = builtIn.filter { isOffered($0.place) }.map { (rank: 0, item: $0) }

@@ -1,10 +1,10 @@
 import UIKit
 
 // Pins in a list: the File Browser's Pinned section at the top of the Home
-// and workspace roots (`FileBrowserPinsSection`), the session lists' Pinned
-// section (`SessionListPinsSection`), and the Pinned screen
-// (`PinnedViewController`). A pin is a saved place the app can already open;
-// opening one goes through the same routes and scoped locks as browsing to it.
+// and workspace roots (`FileBrowserPinsSection`) and the session lists' Pinned
+// section (`SessionListPinsSection`). The Pinned screen is the server's view
+// (`AppPlaceRouteViewController`). A pin is a saved place the app can already
+// open; opening one goes through the same routes and scoped locks as browsing to it.
 
 /// One list's pins. The list puts their rows in its own snapshot, draws them
 /// in its own row look, and forwards their taps, menus, swipes, drags, and
@@ -173,11 +173,6 @@ class PinsSection {
 
     func rowIdentifier(_ row: Row) -> String {
         "\(identifierPrefix).pin.\(row.key)"
-    }
-
-    /// A tile's Edit remove button.
-    func removeIdentifier(_ row: Row) -> String {
-        "\(identifierPrefix).pin.remove.\(row.key)"
     }
 
     func accessibilityLabel(_ row: Row) -> String {

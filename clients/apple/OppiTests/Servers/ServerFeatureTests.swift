@@ -36,16 +36,19 @@ struct ServerFeatureTests {
             // A workspace-only entry opens from Workspace Settings, never the sidebar.
             PluginScreenSidebarEntry(id: "acme.local", title: "Local", icon: "network", order: 15, scopes: ["workspace"]),
         ]
-        let all = WorkspaceSidebarPlaces.items(plugins: plugins, pinsAvailable: true, layout: .defaultValue) { _ in true }
+        let pinned = PluginScreenSidebarEntry(
+            id: "oppi.pinned", title: "Pinned", icon: "pin", order: 0, scopes: ["server"], at: "place", place: "pinned"
+        )
+        let all = WorkspaceSidebarPlaces.items(plugins: plugins, places: [pinned], layout: .defaultValue) { _ in true }
         #expect(all.map(\.place) == [
             .allSessions, .utility(.pluginScreen("acme.early")), .utility(.pinned), .utility(.agents), .utility(.schedules),
             .utility(.extensions), .utility(.pluginScreen("acme.things")), .utility(.sshTerminal), .utility(.rex),
         ])
         #expect(all.first { $0.place == .utility(.pluginScreen("acme.things")) }?.title == "Things")
         // Schedules off on the server leaves its place; every other place stays. A server
-        // without pins has no Pinned.
+        // that lists no view for the Pinned place has no Pinned.
         let off = Self.capabilities(features: [ServerFeature.schedules.rawValue: false])
-        let noSchedules = WorkspaceSidebarPlaces.items(plugins: [], pinsAvailable: false, layout: .defaultValue, offers: off.offers)
+        let noSchedules = WorkspaceSidebarPlaces.items(plugins: [], places: [], layout: .defaultValue, offers: off.offers)
         #expect(noSchedules.map(\.place) == [
             .allSessions, .utility(.agents), .utility(.extensions), .utility(.sshTerminal), .utility(.rex),
         ])

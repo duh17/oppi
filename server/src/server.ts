@@ -170,6 +170,7 @@ import {
   matchLiveStreamPath,
 } from "./live-streams/live-streams.js";
 import { serveSessionStreamsToPlugins, SessionStreams } from "./live-streams/session-streams.js";
+import { PinsService, pinsHost, servePinsToPlugins } from "./pins-service.js";
 import { ProviderQuotaService } from "./provider-quota/service.js";
 import {
   garbageCollectUploadStore,
@@ -475,6 +476,8 @@ export class Server {
   private readonly liveStreams: LiveStreams;
   /** Which streams each Session publishes: the Live chat view (`plugins/live-streams`). */
   private readonly sessionStreams: SessionStreams;
+  /** The pins: `/pins`, and the built-in Pinned page (`plugins/pinned`). */
+  private readonly pins: PinsService;
   /** Asks a connected app to draw a document for `oppi render`. */
   private readonly renderPreview: RenderPreviewBroker;
   private mirrorRuntime!: PiTuiMirrorRuntime;
@@ -761,6 +764,12 @@ export class Server {
     this.sessions.liveStreams = this.liveStreams;
     this.sessionStreams = new SessionStreams(() => this.liveStreams.list(false).streams);
     serveSessionStreamsToPlugins(this.sessionStreams);
+    this.pins = new PinsService({
+      storage: this.storage,
+      liveStreams: this.liveStreams,
+      changed: (revision) => this.appEventStreamMux.emitPinsChanged(revision),
+    });
+    servePinsToPlugins(pinsHost(this.pins));
 
     // Server resource utilization sampler
     this.serverMetricsEnabled = storage.getConfig().serverMetrics?.enabled === true;
@@ -1151,6 +1160,7 @@ export class Server {
       serverUpdate: this.serverUpdate,
       serverRestart: this.drain,
       liveStreams: this.liveStreams,
+      pins: this.pins,
       renderPreview: this.renderPreview,
       onDeviceRevoked: (deviceId) => this.sockets.closeDevice(deviceId),
       endLiveActivityCard: (deviceId) =>

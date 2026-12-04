@@ -9,6 +9,10 @@ struct PlaceTile: Equatable {
     let link: String
     var title: String?
     var subtitle: String?
+    /// `title` stands in for the place's own name: a web page's own title replaces it.
+    var titleFromLink = false
+    /// Its sender says the place is not there any more; `subtitle` says why.
+    var isGone = false
 
     /// The route the link names; nil for a newer server's route this build does not open.
     var route: PaneRoute? {
@@ -21,8 +25,14 @@ struct PlaceTile: Equatable {
     @MainActor
     func place(route: PaneRoute, preview: PinPreview?, serverID: String?, connection: ServerConnection?) -> PinTilePlace {
         let names = connection.map { PinsSection.names(for: route, connection: $0) } ?? .none
-        let isGone = preview?.isMissing == true
-        let detail: String? = isGone ? PaneRoute.notFound : subtitle ?? route.placeLocation(names)
+        let isGone = isGone || preview?.isMissing == true
+        let detail: String? = if self.isGone {
+            subtitle ?? PaneRoute.notFound
+        } else if isGone {
+            PaneRoute.notFound
+        } else {
+            subtitle ?? route.placeLocation(names)
+        }
         var isLocked = false
         if let serverID, let workspaceId = route.workspaceId {
             isLocked = ScopedLockService.shared.isLocked(.workspace(serverId: serverID, workspaceId: workspaceId))
@@ -31,7 +41,7 @@ struct PlaceTile: Equatable {
             route: route,
             title: title ?? route.placeName(names),
             detail: detail,
-            keepsTitle: title != nil,
+            keepsTitle: title != nil && !titleFromLink,
             keepsDetail: subtitle != nil,
             isGone: isGone,
             isLocked: isLocked

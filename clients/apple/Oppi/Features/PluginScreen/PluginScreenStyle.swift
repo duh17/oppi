@@ -93,7 +93,9 @@ enum PluginScreenStyle {
         _ row: PluginScreenRow, style: SettingsStyle, tone: UIColor?, count: PluginScreenElapsedLabel?,
         action: UIButton? = nil, reservesAction: Bool = false, chevron: UIButton? = nil, icon: UIView? = nil
     ) -> UIView {
-        let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: style.title, lines: 2)
+        // A gone item reads dimmed, its title in the quieter colour of its other words.
+        let titleColor = row.gone == true ? style.value : style.title
+        let title = ControlRowViews.label(row.title, style: .subheadline, weight: .semibold, color: titleColor, lines: 2)
         var first: [UIView] = [title, ControlRowViews.spacer()]
         if let count {
             let font = UIFont.scaled(.subheadline, monospacedDigits: true)

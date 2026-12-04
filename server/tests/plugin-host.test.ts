@@ -56,7 +56,7 @@ function facet(
 function viewFacet(id: string, placement = "sidebar({ order: 1 })", header = ""): string {
   return [
     header,
-    'import { definePlugin, defineView, serverMenu, sidebar } from "oppi/v1";',
+    'import { appPlace, definePlugin, defineView, serverMenu, sidebar } from "oppi/v1";',
     `const view = defineView({ id: ${JSON.stringify(id)}, title: "T", icon: "list.bullet", placement: ${placement},`,
     '  load: () => 1, page: () => ({ title: "T", sections: [] }) });',
     "export default definePlugin({ views: [view] });",
@@ -435,6 +435,7 @@ describe("plugin host", () => {
     owned("taken", viewFacet("board"));
     owned("reserved", viewFacet("oppi.usage"));
     owned("menu", viewFacet("my.menu", "serverMenu({ order: 1 })"));
+    owned("place", viewFacet("my.pinned", 'appPlace("pinned")'));
     owned("switched", viewFacet("my.switched", 'sidebar({ order: 1, feature: "mcp" })'));
     owned(
       "upstream",
@@ -460,6 +461,7 @@ describe("plugin host", () => {
       taken: 'View "board": its id is taken by plugin "views"',
       reserved: 'View "oppi.usage": ids that start with "oppi." are Oppi\'s own',
       menu: 'View "my.menu": only Oppi\'s built-in plugins add views to the server menu',
+      place: 'View "my.pinned": only Oppi\'s built-in plugins give an app place its screen',
       switched: 'View "my.switched": only Oppi\'s built-in plugins name a feature switch',
       upstream:
         'server.ts imports "@earendil-works/chord", "left-pad", "../fine/lib/helper.ts": a plugin\'s server.ts imports only oppi/v1, oppi/v1/schema, Node\'s own modules, its own files and the packages its package.json depends on (never an @earendil-works one)',

@@ -67,7 +67,7 @@ enum ShellRouteScreens {
     private static func utilityScreen(_ target: WorkspaceUtilityNavTarget, root: AppRootEnvironment) -> UIViewController {
         switch target {
         case .pinned:
-            return PinnedViewController(root: root)
+            return AppPlaceRouteViewController(target: target, title: String(localized: "Pinned"), root: root)
         case .sshTerminal:
             let screen = SSHTerminalHostListViewController()
             screen.traitOverrides.appRootEnvironment = root

@@ -227,6 +227,11 @@ final class ServerConnection {
     func pluginEntry(for feature: ServerFeature, scope: String) -> PluginScreenSidebarEntry? {
         serverCapabilities?.pluginSidebar?.first { $0.feature == feature.rawValue && $0.scopes.contains(scope) }
     }
+    /// The server view that is the screen of the app place `place` (`pinned`), when the server
+    /// lists one; nil from a server that lists none, and until its capabilities load.
+    func placeView(for place: String) -> PluginScreenSidebarEntry? {
+        serverCapabilities?.pluginPlaces?.first { $0.place == place }
+    }
     /// The plugin entries Settings lists in `scope` (`server`: Server Settings; `workspace`:
     /// Workspace Settings), in the server's order.
     func settingsEntries(scope: String) -> [PluginScreenSidebarEntry] {
@@ -2192,7 +2197,8 @@ final class ServerConnection {
         features: [String: Bool]? = nil,
         pluginSidebar: [PluginScreenSidebarEntry]? = nil,
         pluginServerMenu: [PluginScreenSidebarEntry]? = nil,
-        pluginChat: [PluginScreenSidebarEntry]? = nil
+        pluginChat: [PluginScreenSidebarEntry]? = nil,
+        pluginPlaces: [PluginScreenSidebarEntry]? = nil
     ) {
         func version(_ enabled: Bool) -> ServerInfo.CapabilityVersion? {
             enabled ? ServerInfo.CapabilityVersion(version: 1) : nil
@@ -2217,6 +2223,7 @@ final class ServerConnection {
         serverCapabilities?.pluginSidebar = pluginSidebar
         serverCapabilities?.pluginServerMenu = pluginServerMenu
         serverCapabilities?.pluginChat = pluginChat
+        serverCapabilities?.pluginPlaces = pluginPlaces
         serverCapabilities?.promptContext = version(promptContext)
         dictationStreamUnsupportedByEndpoint = false
         missingRequiredSplitStreamCapabilities = capabilities.missingRequiredSplitStreamCapabilities

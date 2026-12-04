@@ -35,8 +35,10 @@ import UIKit
 /// the main pane and its first chat in a pane beside it, the window Open in
 /// New Pane leaves: a row for the chat already on screen focuses that pane, and
 /// a second chat of one server opens in the main pane.
-/// `PANE_RESTORE_PINS=1` makes the server keep pins: the sidebar offers
-/// Pinned, which lists the fixture chat, a folder, and a PDF.
+/// `PANE_RESTORE_PINS=1` makes the server keep pins and list a view for the
+/// Pinned place (`PaneRestorePinned`): the sidebar offers Pinned, whose page
+/// lists the server's pins (the fixture chat, a folder, a PDF, and whatever a
+/// test pins) as tiles.
 /// `PANE_RESTORE_REX=1` saves one SSH host whose Rex is a fake one in process
 /// (`SSHTerminalRexListPreviewController.makeList`), so the launcher's Rex pane
 /// lists its sessions and opens one in the pane.
@@ -333,6 +335,9 @@ final class PaneRestorePreviewController: PreviewRootController {
         let mini = pairedServer(name: "mac-mini", host: "mac-mini.invalid", fingerprint: offlineServerId)
         coordinator.serverStore.replaceServersForPreview([server, mini])
         let connection = coordinator.activatePreviewServer(server, apiClient: ChatRoutesFixture.api)
+        if ProcessInfo.processInfo.environment["PANE_RESTORE_PINS"] == "1" {
+            PaneRestorePinned.serve(on: connection)
+        }
         connection.workspaceStore.upsert(ChatRoutesFixture.workspace, serverId: serverId)
         connection.sessionStore.switchServer(to: serverId)
         // `CHAT_ROUTES_STATUS=busy` makes the chat busy, as on `chat-routes`.

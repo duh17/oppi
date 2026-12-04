@@ -346,7 +346,9 @@ export type {
   OppiLiveStreamEnd,
   OppiLiveStreamPublisher,
   OppiLiveStreams,
+  OppiListedPin,
   OppiMcpHost,
+  OppiPinsHost,
   OppiServerMetricsHost,
   OppiSessionActivity,
   OppiSessionLiveStreams,
@@ -392,6 +394,7 @@ export type { ProjectTrustState } from "./types/workspace.js";
 export type { PluginRuntime } from "./plugin-runtimes.js";
 /** Views: pages of rows a plugin computes, listed at a placement (built-in plugins only). */
 export {
+  appPlace,
   chat,
   defineView,
   serverMenu,
@@ -402,6 +405,7 @@ export {
   type ViewAction,
   type ViewActionInput,
   type ViewActionResult,
+  type AppPlace,
   type ViewAt,
   type ViewButtonRow,
   type ViewConversation,

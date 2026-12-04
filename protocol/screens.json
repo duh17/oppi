@@ -11,7 +11,8 @@
           "oppi.usage",
           "oppi.server-metrics",
           "example-board",
-          "example-shelf"
+          "example-shelf",
+          "oppi.pinned"
         ]
       }
     },
@@ -105,6 +106,19 @@
         "at": "chat",
         "opens": "pane",
         "size": "regular"
+      }
+    ],
+    "places": [
+      {
+        "id": "oppi.pinned",
+        "title": "Pinned",
+        "icon": "pin",
+        "order": 0,
+        "scopes": [
+          "server"
+        ],
+        "at": "place",
+        "place": "pinned"
       }
     ]
   },

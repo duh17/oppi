@@ -220,7 +220,7 @@ struct WorkspaceLinkedFileNavTarget: Hashable {
 /// These are intentionally not bottom-tab destinations; they are secondary
 /// management surfaces reached from the server/environment menu.
 enum WorkspaceUtilityNavTarget: Hashable {
-    /// The server's pins: sessions, folders, and files (`PinnedViewController`).
+    /// The server's pins: the server view that owns the Pinned place (`AppPlaceRouteViewController`).
     case pinned
     case schedules
     case agents
@@ -241,6 +241,16 @@ enum WorkspaceUtilityNavTarget: Hashable {
         switch self {
         case .schedules: .schedules
         case .agents, .extensions, .sshTerminal, .rex, .pinned, .pluginScreen, .serverMenuView, .appSettings: nil
+        }
+    }
+
+    /// The name a server view owning this place gives it (`/server/info` `places`), or nil for a
+    /// page the app draws itself. A place with a name shows the view its server lists for it, and
+    /// only on a server that lists one.
+    var appPlace: String? {
+        switch self {
+        case .pinned: "pinned"
+        case .schedules, .agents, .extensions, .sshTerminal, .rex, .pluginScreen, .serverMenuView, .appSettings: nil
         }
     }
 }

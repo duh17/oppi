@@ -115,11 +115,19 @@ export type ScreenMenuEntry = ScreenMenuAction | ScreenMenuPage | ScreenMenuGrou
  * `values`: an entry may repeat the button's id only with the button's values. `menu`, when set,
  * is the context menu instead, and may hold more entries, submenus and checkmarks.
  *
- * In a `tiles` section an item draws as a tile (`ScreenSection.layout`).
+ * In a `tiles` section an item draws as a tile (`ScreenSection.layout`). `titleFromLink` says
+ * `title` only stands in for the `link`'s own name: a tile shows a web page's own title in its
+ * place once the app has read it.
+ *
+ * `gone`: what the item names is not there any more (a deleted file, a removed workspace). The app
+ * draws it dimmed, reads no preview of its link, and neither opens nor drags it; a tap runs its
+ * `action` instead (asking its `confirm` first), which then shows no button of its own.
  */
 export interface ScreenItemRow extends ScreenRowBase {
   kind: "item";
   title: string;
+  titleFromLink?: boolean;
+  gone?: boolean;
   subtitle?: string;
   symbol?: string;
   icon?: IconChoice;
@@ -368,8 +376,8 @@ export interface ScreenValue {
 }
 
 /**
- * A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings), or in `serverMenu`
- * and `chat`, which an app from before placements does not read.
+ * A view as `/server/info` lists it: in `sidebar` (the sidebar and Settings), or in `serverMenu`,
+ * `chat` and `places`, which an app from before placements does not read.
  */
 export interface ScreenSidebarEntry {
   id: string;
@@ -395,7 +403,12 @@ export interface ScreenSidebarEntry {
    * The placement that lists it. Absent (a server from before placements) reads as `settings` when
    * `settings` is set, else `sidebar`.
    */
-  at?: "sidebar" | "settings" | "serverMenu" | "chat";
+  at?: "sidebar" | "settings" | "serverMenu" | "chat" | "place";
+  /**
+   * A `place` view's: the app place whose screen it is (`pinned`). The app opens the view from that
+   * place's own sidebar row, keyboard command and links, and lists it nowhere else.
+   */
+  place?: "pinned";
   /**
    * A chat view's: what its pill opens it in, a drawer above the composer or a pane beside the
    * chat, and the pane's first width. The server writes both, defaults included.

@@ -1,0 +1,1 @@
+- **Client:** A plugin page's item that opens a file, folder, web page or chat leads its menu with **Open**, or on a wide iPad or Mac window **Open in New Pane** and **Open in Pane**, and drags into a pane, as a pin does. Drawn as a row, an item that opens a file shows the file's summary under its title, as its tile does.

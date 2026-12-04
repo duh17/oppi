@@ -655,6 +655,53 @@ struct PluginScreenRunningWorkTests {
         await live.end()
     }
 
+    @Test("a gone tile opens and drags nothing: a tap asks in a centred alert with Cancel, then sends act for its row")
+    func goneTileTapRunsItsAction() async throws {
+        let live = try await live()
+        let screen = live.screen
+        // The test log's place is gone: its tap removes it, after asking.
+        func marked(_ value: JSONValue) -> JSONValue {
+            switch value {
+            case .object(var fields):
+                if fields["id"] == .string("log"), fields["kind"] == .string("item") {
+                    fields["gone"] = .bool(true)
+                    fields["action"] = .object([
+                        "id": .string("forget"), "title": .string("Remove Pin"), "role": .string("destructive"),
+                        "confirm": .object([
+                            "title": .string("\u{201C}Test log\u{201D} isn\u{2019}t there anymore"),
+                            "button": .string("Remove Pin"),
+                        ]),
+                    ])
+                }
+                return .object(fields.mapValues(marked))
+            case .array(let items): return .array(items.map(marked))
+            default: return value
+            }
+        }
+        let value = try JSONEncoder().encode(JSONValue.object([
+            "type": .string("value"), "watch": .string(live.watchId), "value": marked(try Self.runningWork(since: Date())),
+        ]))
+        live.socket.yield(String(decoding: value, as: UTF8.self))
+        await settle(screen) {
+            (screen.tileDrawing(of: "log")).map { if case .tile(let tile) = $0 { tile.isDimmed } else { false } } == true
+        }
+        let path = try #require(screen.indexPath(for: "log"))
+        #expect(screen.dragItems(at: path).isEmpty)
+        #expect(screen.paneEntry(of: try #require(screen.locate("log")?.row)) == nil)
+
+        screen.select("log")
+        let alert = try await confirm("Remove Pin", on: screen)
+        #expect(alert.title == "\u{201C}Test log\u{201D} isn\u{2019}t there anymore")
+        // An unexpected problem: a centred alert the person can cancel, never a popover over the tile.
+        #expect(alert.preferredStyle == .alert)
+        #expect(alert.popoverPresentationController?.sourceView == nil)
+        #expect(alert.actions.contains { $0.style == .cancel })
+        #expect(await waitForMainActorCondition { !live.acts.isEmpty })
+        let act = try #require(live.acts.first)
+        #expect(act.field("action") == .string("forget") && act.field("row") == .string("log") && act.field("values") == nil)
+        await live.end()
+    }
+
     @Test("an item row with only a title is a full 44-point row")
     func titleOnlyItemIsAFullRow() async throws {
         let screen = screen()

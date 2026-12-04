@@ -175,7 +175,7 @@ final class NavigationJourneyUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(allSessions.isSelected, "The drawer highlights All Sessions first")
         hold()
         pinnedRow.tap()
-        let pin = app.collectionViews["pinned.list"].descendants(matching: .any)[Self.fixtureSession].firstMatch
+        let pin = app.collectionViews[Self.pinnedList].descendants(matching: .any)[Self.fixtureSession].firstMatch
         XCTAssertTrue(pin.waitUntilExists(timeout: 10), "Pinned lists the fixture chat")
         XCTAssertTrue(waitFor(!isShowing(pinnedRow)), "Picking Pinned closed the drawer")
         XCTAssertFalse(timeline.exists, "Pinned replaced the chat instead of covering it")
@@ -305,7 +305,7 @@ final class NavigationJourneyUITests: XCTestCase, PreviewUITestCase {
         let pinnedRow = app.descendants(matching: .any)["workspace.pinned.open"]
         XCTAssertTrue(pinnedRow.waitUntilExists(timeout: 10), "The sidebar offers Pinned")
         pinnedRow.tap()
-        let pin = app.collectionViews["pinned.list"].descendants(matching: .any)[Self.fixtureSession].firstMatch
+        let pin = app.collectionViews[Self.pinnedList].descendants(matching: .any)[Self.fixtureSession].firstMatch
         XCTAssertTrue(pin.waitUntilExists(timeout: 10), "Pinned lists the fixture chat")
         hold()
         attachScreenshot("pinned-landscape")
@@ -468,6 +468,8 @@ final class NavigationJourneyUITests: XCTestCase, PreviewUITestCase {
     }
 
     private static let fixtureSession = "session.nav.chat-routes-session"
+    /// The list of the view the pane-restore server lists for Pinned (`PaneRestorePinned`).
+    private static let pinnedList = "screen.acme.pinned.list.list"
 
     /// The chat is still the main pane's screen, with its Back.
     private func assertChatStays(_ step: String, file: StaticString = #filePath, line: UInt = #line) {

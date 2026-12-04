@@ -226,6 +226,8 @@ const ROW_KINDS: RowKinds = {
   item: {
     check: ({ need, optional, rows, row }) =>
       need("title", isText) ??
+      optional("titleFromLink", isBool) ??
+      optional("gone", isBool) ??
       optional("subtitle", isString) ??
       optional("symbol", isIcon) ??
       optional("icon", isIconChoice) ??

@@ -18,7 +18,7 @@ enum PluginScreens {
     /// button or a confirmation is never dropped silently.
     static let rowFields: [String: Set<String>] = [
         "item": [
-            "title", "subtitle", "symbol", "status", "push", "url", "file", "link", "since", "progress", "action", "actions",
+            "title", "titleFromLink", "gone", "subtitle", "symbol", "status", "push", "url", "file", "link", "since", "progress", "action", "actions",
             "menu", "detail",
         ],
         "value": ["label", "value", "mono"],
@@ -59,6 +59,9 @@ struct PluginScreenSidebarEntry: Codable, Sendable, Equatable, Hashable {
     var size: String?
     /// A chat view's: its drawer's menu offers Pin. Absent is off.
     var pinnable: Bool?
+    /// A `place` view's: the app place whose screen it is (`pinned`), which opens it from that
+    /// place's own row, command and links (`WorkspaceUtilityNavTarget.appPlace`).
+    var place: String?
 
     struct Settings: Codable, Sendable, Equatable, Hashable {
         var topic: String?
@@ -260,6 +263,11 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     /// than the text floor. This app reads it only for a kind it does not draw.
     var fallback: String?
     var title: String?
+    /// An item's `title` stands in for its link's own name: a tile shows a web page's title instead.
+    var titleFromLink: Bool?
+    /// An item whose place is not there any more: drawn dimmed, opening and dragging nothing; a tap
+    /// runs its `action` (`itemAction`), which then draws no button.
+    var gone: Bool?
     var subtitle: String?
     /// An item's leading SF Symbol.
     var symbol: String?
@@ -280,6 +288,8 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var progress: Double?
     /// An item's trailing button (`action` on the wire, which other kinds read as a name).
     var itemAction: ItemAction?
+    /// An item's button the row draws: its `action`, except a gone item's, which its tap runs.
+    var trailingAction: ItemAction? { gone == true ? nil : itemAction }
     /// An item's swipe actions (`actions` on the wire), first nearest the edge; its context menu
     /// offers them too.
     var itemActions: [ItemAction]?
@@ -315,7 +325,7 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
     var unreadable: Set<String> = []
 
     private enum Keys: String, CodingKey {
-        case kind, id, fallback, title, subtitle, symbol, icon, status, push, url, file, link, since, progress, actions, menu, detail
+        case kind, id, fallback, title, titleFromLink, gone, subtitle, symbol, icon, status, push, url, file, link, since, progress, actions, menu, detail
         case label, value, mono, text, style, tone
         case selectable, action, disabled, options, role, confirm, placeholder, input, markdown, folder, rev, loadsLiveData
     }
@@ -335,6 +345,8 @@ struct PluginScreenRow: Decodable, Sendable, Equatable, Hashable {
         fallback = read(.fallback)
         guard PluginScreens.rowKinds.contains(kind) else { return }
         title = read(.title)
+        titleFromLink = read(.titleFromLink)
+        gone = read(.gone)
         subtitle = read(.subtitle)
         symbol = read(.symbol)
         if kind == "item", let choice = try? container.decodeIfPresent(IconChoice.self, forKey: .icon), choice != .defaultValue {

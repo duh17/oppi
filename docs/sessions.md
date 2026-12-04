@@ -79,13 +79,43 @@ The chat top bar and **…** menu open four panels (sheet on iPhone, side column
 
 Pin sessions, folders, files, web pages, [live streams](live-streams.md), and pinnable [chat views](extensions/views.md#chat-views) from row menus, chat/viewer **…** menus, iPad pane menus, or by holding a link.
 
-**Pinned** in the sidebar displays pinned sessions as live status cards, streams with live state, and everything else as preview tiles. Hold a pin to **Unpin** or **Rename…**. Pins sync across paired devices via the server.
+**Pinned** in the sidebar displays pinned sessions as live status cards, streams with live state, and everything else as preview tiles. Hold a pin for **Open** (on a wide iPad or Mac window, **Open in New Pane** and **Open in Pane**), **Move to Group**, **Rename…** or **Unpin**; on iPad and Mac, drag it into a pane. A web page's tile shows the page's own title unless you renamed the pin. A pin whose file, folder, session or workspace is gone draws dimmed, and tapping it offers **Remove Pin**. Pins sync across paired devices via the server.
 
-A Markdown or Org file's tile shows the top of its page and, under its name, the file's summary: Org `#+SUMMARY:` (else `#+DESCRIPTION:`), or Markdown front matter `summary:` (else `description:`). Without one, the tile says when the file last changed. Files over 256 KB show no page. A tile never loads a page's live data (`datasource:` blocks): those blocks show as they do before you choose Load live data in the reader.
+Pinned can sort pins into groups:
+
+- **Groups:** Hold a pin and choose **Move to Group ▸ New Group…** to start one. Pins in no group come first, without a heading. A group's **⋯** (right-click its heading on a Mac) renames it, switches its **Layout** between **Tiles** and **Rows**, moves it up or down, or deletes it; deleting a group keeps its pins, in no group. Tap a heading to fold the group; each device keeps its own folds.
+- **Edit:** Drag pins within a group and between groups, then tap **Done**.
+- **Segments:** A segment is a set of groups. A group's **⋯** has **Edit Segments…**, which adds segments and, from a segment's menu or swipe, moves or deletes one; tap a segment to rename it or choose its groups. With one or more, a switcher above the list (in the toolbar on a Mac) shows **All** or one segment's groups; each device remembers its choice.
+
+A group has a name of 1 to 40 characters, unlike any other group's. Pinned keeps at most 20 groups and 10 segments.
+
+A Markdown or Org file's tile shows the top of its page and, under its name (in a group drawn as rows, under the row's title), the file's summary: Org `#+SUMMARY:` (else `#+DESCRIPTION:`), or Markdown front matter `summary:` (else `description:`). Without one, it says when the file last changed. Files over 256 KB show no page. A tile never loads a page's live data (`datasource:` blocks): those blocks show as they do before you choose Load live data in the reader.
 
 A folder is pinned once. Pinning a folder you already pinned another way, from a workspace, by its path in your home folder, or through a link to it, keeps the pin you already have. If you already had two pins of one folder, the first one stays.
 
-On the server's Mac, you or an agent can manage the same list with `oppi pin`: `list` shows each pin's position and status, `add` takes an `oppi://` [link](deeplinks.md), a file or folder in your home folder, a web page URL, or a session id, and `rename`, `move --to <position>`, and `remove` name a pin by its id or label. Run `oppi pin --help` for details.
+On the server's Mac, you or an agent can manage the same list with `oppi pin`: `list` shows each pin's position and status, `add` takes an `oppi://` [link](deeplinks.md), a file or folder in your home folder, a web page URL, or a session id, and `rename`, `move --to <position>`, and `remove` name a pin by its id or label. Run `oppi pin --help` for details. Unpinning a pin also takes it out of its group.
+
+Groups and segments are Pinned's own, changed with `oppi view run oppi.pinned <action> field=value …`. Name a pin by its id, label or name as Pinned shows it, and a group or segment by its name:
+
+| Action | Input | Does |
+|---|---|---|
+| `group-add` | `name=` `[layout=tiles\|rows]` `[pin=]` | Adds a group last, with that pin in it |
+| `group-rename` | `group=` `name=` | Renames a group |
+| `group-layout` | `group=` `layout=tiles\|rows` | Draws a group as tiles or rows |
+| `group-move` | `group=` `to=<position>` | Moves a group to a position, from 1 |
+| `group-remove` | `group=` | Deletes a group; its pins stay, in no group |
+| `pin-group` | `pin=` `[group=]` | Moves a pin last into a group, or with no `group` out of every group |
+| `segment-add` | `name=` `[groups=a,b]` | Adds a segment of those groups |
+| `segment-set` | `segment=` `[name=]` `[groups=a,b]` | Renames a segment, sets its groups, or both |
+| `segment-move` | `segment=` `to=<position>` | Moves a segment to a position, from 1 |
+| `segment-remove` | `segment=` | Deletes a segment; its groups stay |
+
+```bash
+oppi view run oppi.pinned group-add name=Oppi pin=release-preflight.md
+oppi view run oppi.pinned group-layout group=Oppi layout=rows
+oppi view run oppi.pinned segment-add name=Work groups=Oppi,Agents
+oppi view show oppi.pinned --page segment/<id>   # one segment; ids from oppi view show oppi.pinned --json
+```
 
 ## Voice
 

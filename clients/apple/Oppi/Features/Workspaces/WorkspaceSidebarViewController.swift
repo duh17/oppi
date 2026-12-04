@@ -282,7 +282,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         let plugins = connection?.serverCapabilities?.pluginSidebar ?? []
         let items = WorkspaceSidebarPlaces.items(
             plugins: plugins,
-            pinsAvailable: connection?.pinsAvailable == true,
+            places: connection?.serverCapabilities?.pluginPlaces ?? [],
             layout: defaults.placesLayout
         ) { connection?.offers($0) ?? true }
         for item in items {

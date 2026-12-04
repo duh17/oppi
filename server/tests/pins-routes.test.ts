@@ -20,6 +20,7 @@ vi.mock("node:fs/promises", async (importOriginal) => {
 });
 
 import { createRouteHelpers } from "../src/routes/http.js";
+import { PinsService } from "../src/pins-service.js";
 import { createPinRoutes } from "../src/routes/pins.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { PinAddResponse, PinsResponse } from "../src/types.js";
@@ -54,15 +55,21 @@ function makeServer() {
   const events: number[] = [];
 
   function start(options: { statusTimeoutMs?: number } = {}) {
-    const ctx = {
-      storage: {
-        getDataDir: () => dataDir,
-        getWorkspace: (id: string) => workspaces.get(id),
-        getSession: (id: string) => (sessions.has(id) ? { id } : undefined),
-      },
-      appEvents: { emitPinsChanged: (revision: number) => events.push(revision) },
-    } as unknown as RouteContext;
-    const route = createPinRoutes(ctx, createRouteHelpers(), { homeDir: home, ...options });
+    const storage = {
+      getDataDir: () => dataDir,
+      getWorkspace: (id: string) => workspaces.get(id),
+      getSession: (id: string) => (sessions.has(id) ? { id } : undefined),
+    } as unknown as RouteContext["storage"];
+    const pins = new PinsService({
+      storage,
+      homeDir: home,
+      changed: (revision) => events.push(revision),
+      ...options,
+    });
+    const route = createPinRoutes(
+      { storage, pins } as unknown as RouteContext,
+      createRouteHelpers(),
+    );
     return async function call<T = Record<string, unknown>>(method: string, body?: unknown) {
       const res = makeResponse();
       const handled = await route({

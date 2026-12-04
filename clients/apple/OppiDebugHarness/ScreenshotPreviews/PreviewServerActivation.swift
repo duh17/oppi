@@ -40,12 +40,14 @@ extension ConnectionCoordinator {
             appEventStream: nil,
             sessionEngines: durableSessions ? .durable : nil
         )
-        // The pane-restore server keeps pins (`ChatRoutesURLProtocol` answers `/pins`).
-        if ProcessInfo.processInfo.environment["PANE_RESTORE_PINS"] == "1" {
+        // The pane-restore server keeps pins (`ChatRoutesURLProtocol` answers `/pins`), and lists
+        // a view as the screen of the Pinned place (`PaneRestorePinned`).
+        let pinned = ProcessInfo.processInfo.environment["PANE_RESTORE_PINS"] == "1"
+        if pinned {
             capabilities.pins = .init(version: 3)
         }
-        // A server that lists server-menu views speaks this app's view vocabulary.
-        if serverMenu != nil { capabilities.screens = .init(v: PluginScreens.version) }
+        // A server that lists server-menu or place views speaks this app's view vocabulary.
+        if serverMenu != nil || pinned { capabilities.screens = .init(v: PluginScreens.version) }
         // `SCREENSHOT_FEATURES_OFF=schedules,mcp`: the server's feature switches turned off;
         // `SCREENSHOT_FEATURES_ON=liveStreams`: ones that are off by default, turned on.
         let environment = ProcessInfo.processInfo.environment
@@ -80,6 +82,7 @@ extension ConnectionCoordinator {
             )
         }
         info.serverMenu = serverMenu
+        if pinned { info.places = [PaneRestorePinned.entry] }
         return info
     }
 }

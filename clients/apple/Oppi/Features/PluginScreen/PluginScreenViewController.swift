@@ -432,7 +432,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         Router.present(screen, presentation: .sheet.inNavigation(), from: self)
     }
 
-    private func openFile(_ path: String) {
+    func openFile(_ path: String) {
         guard let connection else { return }
         let root = root
         Task { [weak self] in
@@ -447,7 +447,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     /// An `oppi://` link, through the app's link router, as a link in a chat on this server opens.
-    private func openLink(_ text: String) {
+    func openLink(_ text: String) {
         guard let url = URL(string: text), url.scheme?.lowercased() == "oppi" else { return }
         root.opener.follow(AppOpenRequest(url: url, origin: .link, sourceServerID: connection?.currentServerId))
     }
@@ -531,6 +531,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         moveGesture.isEnabled = editOrder != nil
         holdGesture.isEnabled = editOrder != nil
         collectionView.isEditing = editOrder != nil
+        // A row's reorder control starts a drag while the list has a drag delegate: none in Edit.
+        collectionView.dragDelegate = editOrder == nil ? self : nil
         if let submit = content?.submit {
             submitItem.title = submit.title
             submitItem.accessibilityIdentifier = "screen.\(entry).\(page).submit"
@@ -848,7 +850,8 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // An item keeps its section's action column while any item there has an action.
         let reserves = row.kind == "item" && locate(item).map { reservesAction(in: $0.section) } == true
         return AnyHashable([
-            AnyHashable(row), AnyHashable(draftValue), AnyHashable(pending.contains(item)), AnyHashable(expanded.contains(item)),
+            // Read here, so a file's summary arriving redraws the row.
+            AnyHashable(withLinkSummary(row)), AnyHashable(draftValue), AnyHashable(pending.contains(item)), AnyHashable(expanded.contains(item)),
             AnyHashable(reserves), AnyHashable(editOrder?.section(of: item) != nil),
         ])
     }
@@ -1179,6 +1182,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         _ cell: SidebarListCell, row: PluginScreenRow, section: String, identifier id: String, enabled: Bool,
         palette: ThemePalette
     ) {
+        let row = withLinkSummary(row)
         let hasDetail = !row.detailRows.isEmpty
         let moves = editOrder?.section(of: row.id) != nil
         ListScreen.buttonRow(cell, identifier: id, label: row.title, value: itemValue(row, at: Date())) { [weak self] in
@@ -1195,7 +1199,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let style = SettingsStyle.current
         let reservesAction = reservesAction(in: section)
         let chevronSlot = UICellAccessory.LayoutDimension.custom(PluginScreenStyle.chevronWidth)
-        let button = row.itemAction.map { action in
+        let button = row.trailingAction.map { action in
             actionButton(action, row: row, section: section, identifier: id, enabled: enabled, style: style)
         }
         if let button { controls.append(button) }
@@ -1230,22 +1234,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
     }
 
-    /// What an item opens on a tap: the page it pushes, its web page, its host file, its link, or
-    /// its detail in place.
-    func openItem(_ row: PluginScreenRow) {
-        if let page = row.push {
-            open(page: page)
-        } else if let url = row.url {
-            openURL(url)
-        } else if let file = row.file {
-            openFile(file)
-        } else if let link = row.link {
-            openLink(link)
-        } else if !row.detailRows.isEmpty {
-            toggleDetail(row.id)
-        }
-    }
-
     /// What an item of a tiles section draws, read once per pass; nil for any other row, and for
     /// every item while tiles do not fit (they draw as rows).
     func tileDrawing(of item: String) -> PluginScreenTileDrawing? {
@@ -1255,17 +1243,6 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let drawing = tileDrawing(row)
         tileDrawings[item] = drawing
         return drawing
-    }
-
-    /// VoiceOver's actions for an item: its menu's when it has one, else its swipe actions.
-    private func itemAccessibilityActions(_ row: PluginScreenRow, section: String) -> [UIAccessibilityCustomAction] {
-        if let menu = row.menu, !menu.isEmpty { return menuAccessibilityActions(menu, row: row.id, section: section) }
-        return rowActions(for: row.id).map { action in
-            UIAccessibilityCustomAction(name: action.title) { _ in
-                action.handler { _ in }
-                return true
-            }
-        }
     }
 
     /// A tile and a session card open their item on a tap, outside Edit.
@@ -1290,7 +1267,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         }
         let identifier = identifier(row.id, in: section)
         return UIContextMenuConfiguration(actionProvider: { [weak self] _ in
-            UIMenu(children: self?.menuElements(menu, row: row.id, section: section, identifier: identifier) ?? [])
+            guard let self else { return UIMenu() }
+            // Where its link opens first, as a link's own menu does.
+            return UIMenu(children: linkOpenElements(row) + menuElements(menu, row: row.id, section: section, identifier: identifier))
         })
     }
 
@@ -1321,7 +1300,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     /// Whether `section`'s items keep the action's column: some item in it has an action.
     private func reservesAction(in section: String) -> Bool {
-        content?.sections.first { $0.id == section }?.rows.contains { $0.drawsAsItself && $0.itemAction != nil } == true
+        content?.sections.first { $0.id == section }?.rows.contains { $0.drawsAsItself && $0.trailingAction != nil } == true
     }
 
     /// Runs `perform`, after the confirmation `confirm` describes when there is one: a button

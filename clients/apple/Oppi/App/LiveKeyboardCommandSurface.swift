@@ -213,9 +213,10 @@ final class LiveKeyboardCommandSurface {
         }
     }
 
-    /// The Pinned screen, as the sidebar's Pinned row opens it, on a server that keeps pins.
+    /// The Pinned screen, as the sidebar's Pinned row opens it, on a server whose view draws it.
     private func showPinned() -> (@MainActor () -> Void)? {
-        guard isInteractive, topPresented == nil, root.windowConnection?.pinsAvailable == true,
+        guard isInteractive, topPresented == nil,
+              let place = WorkspaceUtilityNavTarget.pinned.appPlace, root.windowConnection?.placeView(for: place) != nil,
               navigation.workspaceStackRouteElements.last != .utility(.pinned) else { return nil }
         return { [navigation, weak self] in
             navigation.open(.place(.utility(.pinned)))

@@ -1,0 +1,7 @@
+{
+  "name": "oppi-pinned",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Oppi built-in: Pinned, the screen of the app's Pinned place. The server's pins in groups and segments, drawn by the app's generic list screen.",
+  "type": "module"
+}

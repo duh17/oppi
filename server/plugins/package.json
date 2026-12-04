@@ -19,6 +19,7 @@
       "./dictionary-screen",
       "./metrics-screen",
       "./usage-screen",
+      "./pinned",
       "./cached-compaction",
       "./example-bookmarks",
       "./example-board",

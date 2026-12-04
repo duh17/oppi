@@ -63,6 +63,50 @@ extension PluginScreenViewController {
         }
     }
 
+    /// Where an item with a pane link opens, ahead of its own menu: Open Here, Open in New Pane
+    /// and Open in Pane on a wide window, else Open. Nothing for an item without such a link.
+    func linkOpenElements(_ row: PluginScreenRow) -> [UIMenuElement] {
+        guard let entry = paneEntry(of: row) else { return [] }
+        let source: UIView = collectionView
+        let panes = PaneOpenMenu.items(near: source) { [weak self, weak source] placement in
+            if placement == .here {
+                self?.openLink(entry, from: .here)
+                return
+            }
+            guard let source else { return }
+            PaneOpenMenu.place(placement, from: source) { PaneOpenContent(entry: entry) }
+        }
+        let open = panes.isEmpty
+            ? [UIAction(title: String(localized: "Open"), image: UIImage(systemName: "arrow.up.forward.square")) { [weak self] _ in
+                self?.openItem(row)
+            }]
+            : panes.map(\.element)
+        return [UIMenu(options: .displayInline, children: open)]
+    }
+
+    /// The pane items of `linkOpenElements` as VoiceOver's actions; a tap is its Open Here.
+    func linkOpenAccessibilityActions(_ row: PluginScreenRow) -> [UIAccessibilityCustomAction] {
+        guard let entry = paneEntry(of: row) else { return [] }
+        let source: UIView = collectionView
+        return PaneOpenMenu.accessibilityActions(near: source, includesOpenHere: false) { [weak source] placement in
+            guard let source else { return }
+            PaneOpenMenu.place(placement, from: source) { PaneOpenContent(entry: entry) }
+        }
+    }
+
+    /// The pane an item's `link` opens, on the page's server; nil for an item without a pane link,
+    /// and for a gone one.
+    func paneEntry(of row: PluginScreenRow) -> PaneStackEntry? {
+        guard row.gone != true, let link = row.link, let url = URL(string: link), case .success(let decoded)? = PaneLinkCodec.decode(url),
+              let serverId = connection?.currentServerId else { return nil }
+        return PaneStackEntry(serverId: serverId, route: decoded.route)
+    }
+
+    private func openLink(_ entry: PaneStackEntry, from origin: OpenOrigin) {
+        let link = PaneLink(server: entry.serverId, route: entry.route)
+        root.opener.follow(AppOpenRequest(link: link, origin: .link, sourceServerID: entry.serverId), from: origin)
+    }
+
     /// VoiceOver's actions for a menu: each action entry, named by its submenus' titles.
     func menuAccessibilityActions(_ entries: [PluginScreenMenuEntry], row: String, section: String, path: [String] = []) -> [UIAccessibilityCustomAction] {
         entries.flatMap { entry -> [UIAccessibilityCustomAction] in
@@ -91,12 +135,30 @@ extension PluginScreenViewController {
 
     // MARK: - Tiles
 
+    /// An item with a pane link drags out as that pane, which a pane takes as a drop (iPad, Mac);
+    /// outside Edit only, where a drag moves the item instead.
+    func dragItems(at indexPath: IndexPath) -> [UIDragItem] {
+        guard editOrder == nil, let item = dataSource?.itemIdentifier(for: indexPath)?.pageItem,
+              let row = locate(item)?.row, let entry = paneEntry(of: row) else { return [] }
+        let provider = NSItemProvider()
+        provider.suggestedName = row.title
+        let drag = UIDragItem(itemProvider: provider)
+        drag.localObject = PaneDragPayload(entry: entry)
+        return [drag]
+    }
+
     /// What an item of a tiles section draws: a chat this device has as its session card; a place
     /// a pin could name as that pin's tile, with what its preview has read; anything else as a
-    /// tile of its symbol and words.
+    /// tile of its symbol and words. A gone item's place draws dimmed, its preview unread.
     func tileDrawing(_ row: PluginScreenRow) -> PluginScreenTileDrawing {
         let palette = ThemeRuntimeState.currentPalette()
-        let place = row.link.map { PlaceTile(id: row.id, link: $0, title: row.title, subtitle: row.subtitle) }
+        let gone = row.gone == true
+        let place = row.link.map {
+            PlaceTile(
+                id: row.id, link: $0, title: row.title, subtitle: row.subtitle, titleFromLink: row.titleFromLink == true,
+                isGone: gone
+            )
+        }
         guard let place, let route = place.route, let kind = PinKind(route) else {
             let tint = palette.ui.blue
             return .tile(PinTileView.Content(
@@ -104,18 +166,35 @@ extension PluginScreenViewController {
                     image: UIImage(systemName: row.symbol ?? "square.grid.2x2"), fit: .glyph, tint: tint,
                     backdrop: tint.withAlphaComponent(0.14)
                 ),
-                title: row.title ?? "", detail: row.subtitle, children: [], isDimmed: false, isLocked: false
+                title: row.title ?? "", detail: row.subtitle, children: [], isDimmed: gone, isLocked: false
             ))
         }
         let serverId = connection?.currentServerId
-        if case .session(let sessionId) = route, let connection, let content = sessionContent(sessionId, connection: connection) {
+        if !gone, case .session(let sessionId) = route, let connection,
+           let content = sessionContent(sessionId, connection: connection) {
             return .session(content)
         }
-        let preview = connection.flatMap { connection in
+        let preview = gone ? nil : connection.flatMap { connection in
             serverId.flatMap { previews.preview(for: route, serverId: $0, connection: connection, checksPresence: true) }
         }
         let tile = place.place(route: route, preview: preview, serverID: serverId, connection: connection)
         return .tile(PinTileView.Content.make(place: tile, kind: kind, preview: preview, palette: palette))
+    }
+
+    /// `row` as an item drawn as a row says it: under the title of an item whose link is a file,
+    /// what that file's tile says (its summary, else its kind and size, else when it changed),
+    /// read through the page's previews as a tile's is, so one arriving redraws the row. Its own
+    /// subtitle until then, and for anything else.
+    func withLinkSummary(_ row: PluginScreenRow) -> PluginScreenRow {
+        guard row.kind == "item", row.gone != true, let link = row.link, let url = URL(string: link),
+              case .success(let decoded)? = PaneLinkCodec.decode(url), case .file = decoded.route,
+              let connection, let serverId = connection.currentServerId,
+              let preview = previews.preview(for: decoded.route, serverId: serverId, connection: connection, checksPresence: true),
+              !preview.isMissing else { return row }
+        let updated = preview.modifiedAt.map { String(localized: "Updated \($0.relativeOrShortDateString())") }
+        var drawn = row
+        drawn.subtitle = preview.summary ?? preview.detail ?? updated ?? row.subtitle
+        return drawn
     }
 
     /// A chat this device has, as the session lists draw it; nil for one it has not loaded.
@@ -274,5 +353,13 @@ extension PluginScreenViewController {
         // the cards' content.
         header.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 0)
         return header
+    }
+}
+
+extension PluginScreenViewController: UICollectionViewDragDelegate {
+    func collectionView(
+        _ collectionView: UICollectionView, itemsForBeginning session: UIDragSession, at indexPath: IndexPath
+    ) -> [UIDragItem] {
+        dragItems(at: indexPath)
     }
 }

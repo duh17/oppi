@@ -9,13 +9,16 @@ import Testing
 struct WorkspaceSidebarLayoutTests {
     private static let skills = PluginScreenSidebarEntry(id: "oppi-skills-screen", title: "Skills", icon: "sparkles", order: 30, scopes: ["server"])
     private static let mcp = PluginScreenSidebarEntry(id: "oppi-mcp-screen", title: "MCP Servers", icon: "server.rack", order: 50, scopes: ["server"])
+    private static let pinned = [PluginScreenSidebarEntry(
+        id: "oppi.pinned", title: "Pinned", icon: "pin", order: 0, scopes: ["server"], at: "place", place: "pinned"
+    )]
 
     private func places(
         _ layout: WorkspaceSidebarLayout,
         plugins: [PluginScreenSidebarEntry] = [],
         offers: (ServerFeature) -> Bool = { _ in true }
     ) -> [NavigationPlace] {
-        WorkspaceSidebarPlaces.items(plugins: plugins, pinsAvailable: true, layout: layout, offers: offers).map(\.place)
+        WorkspaceSidebarPlaces.items(plugins: plugins, places: Self.pinned, layout: layout, offers: offers).map(\.place)
     }
 
     /// A saved layout (Terminal hidden, Rex dragged above Agents) meets two
@@ -47,7 +50,7 @@ struct WorkspaceSidebarLayoutTests {
             id: "acme.words", title: "Words", icon: "book", order: 40, scopes: ["server", "workspace"]
         )
         settingsPage.settings = .init(topic: "voice")
-        let offered = WorkspaceSidebarPlaces.offered(plugins: [Self.mcp, settingsPage], pinsAvailable: true) { _ in true }
+        let offered = WorkspaceSidebarPlaces.offered(plugins: [Self.mcp, settingsPage], places: Self.pinned) { _ in true }
         #expect(offered.contains { $0.place == .utility(.pluginScreen("oppi-mcp-screen")) })
         #expect(!offered.contains { $0.place == .utility(.pluginScreen("acme.words")) })
     }
@@ -57,7 +60,7 @@ struct WorkspaceSidebarLayoutTests {
     /// to the spot and switch it had.
     @Test func aSavedPluginPlaceKeepsItsSwitchAndAnUnofferedPlaceKeepsItsSpot() {
         let mcpID = WorkspaceSidebarPlaceID.plugin("oppi-mcp-screen")
-        let ids = WorkspaceSidebarPlaces.layoutIDs(WorkspaceSidebarPlaces.offered(plugins: [Self.mcp], pinsAvailable: true) { _ in true })
+        let ids = WorkspaceSidebarPlaces.layoutIDs(WorkspaceSidebarPlaces.offered(plugins: [Self.mcp], places: Self.pinned) { _ in true })
         let layout = WorkspaceSidebarLayout.defaultValue.placingUnseen(ids)
             .reordering([.terminal, .pinned, .agents, .schedules, .extensions, mcpID, .rex])
             .setting(mcpID, shown: false)

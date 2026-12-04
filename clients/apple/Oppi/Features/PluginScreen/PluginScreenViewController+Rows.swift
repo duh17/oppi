@@ -89,6 +89,47 @@ extension PluginScreenViewController {
         ) { [weak self] in self?.act(action, row: row.id, section: section) }
     }
 
+    /// What an item opens on a tap: the page it pushes, its web page, its host file, its link, or
+    /// its detail in place. A gone item opens nothing: a tap runs its own action, after a centred
+    /// alert asks, as for an unexpected problem (the item the person tapped to open is not there).
+    func openItem(_ row: PluginScreenRow) {
+        if row.gone == true {
+            guard let action = row.itemAction, let section = locate(row.id)?.section else { return }
+            let perform: () -> Void = { [weak self] in self?.act(action.id, row: row.id, section: section) }
+            guard let confirm = action.confirm else { return perform() }
+            Confirmation(
+                title: confirm.title, message: confirm.message, actionTitle: confirm.button, style: .alert,
+                isDestructive: action.role == "destructive",
+                actionIdentifier: "\(identifier(row.id, in: section)).action.confirm"
+            ).present(from: self, anchor: nil, onConfirm: perform)
+            return
+        }
+        if let page = row.push {
+            open(page: page)
+        } else if let url = row.url {
+            openURL(url)
+        } else if let file = row.file {
+            openFile(file)
+        } else if let link = row.link {
+            openLink(link)
+        } else if !row.detailRows.isEmpty {
+            toggleDetail(row.id)
+        }
+    }
+
+    /// VoiceOver's actions for an item: its menu's when it has one, else its swipe actions.
+    func itemAccessibilityActions(_ row: PluginScreenRow, section: String) -> [UIAccessibilityCustomAction] {
+        if let menu = row.menu, !menu.isEmpty {
+            return menuAccessibilityActions(menu, row: row.id, section: section) + linkOpenAccessibilityActions(row)
+        }
+        return rowActions(for: row.id).map { action in
+            UIAccessibilityCustomAction(name: action.title) { _ in
+                action.handler { _ in }
+                return true
+            }
+        }
+    }
+
     func configureField(_ cell: SSHTerminalTextFieldCell, id: String) {
         guard let (row, section) = locate(id) else { return }
         cell.configure(

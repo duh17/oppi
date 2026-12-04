@@ -24,6 +24,7 @@ import type { ServerResourceRecord } from "../server-metrics-history.js";
 import type { SttGetAuth } from "../create-stt-provider.js";
 import type { VoiceBackendHealth } from "../voice-backend-health.js";
 import type { LiveStreams } from "../live-streams/live-streams.js";
+import type { PinsService } from "../pins-service.js";
 import type { RenderPreviewBroker } from "../render-preview.js";
 
 /** The resource sampler behind the Server Metrics page. */
@@ -122,6 +123,8 @@ export interface RouteContext {
   featuresChanged?: () => void;
   /** Live streams: their list, and the owner's add and remove. Optional so route tests can omit it. */
   liveStreams?: LiveStreams;
+  /** The server's pins (`GET|POST|PUT /pins`). Optional so route tests can omit it. */
+  pins?: PinsService;
   /** Render preview's broker (`/render/requests`). Optional so route tests can omit it. */
   renderPreview?: RenderPreviewBroker;
 }

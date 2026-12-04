@@ -200,6 +200,14 @@ export type ViewPlacement =
     }
   | {
       /**
+       * The screen of one of the app's own places (`APP_PLACES`): its sidebar row, its keyboard
+       * command and its links open the view, which the app lists nowhere else. One view per place.
+       */
+      readonly at: "place";
+      readonly place: AppPlace;
+    }
+  | {
+      /**
        * By the composer of each durable chat: a pill while its `load` answers for that chat, from
        * the page's `summary`, which opens the view. Its target is always the chat
        * (`ViewSessionTarget`).
@@ -233,6 +241,18 @@ export function settings(options: Placed<"settings">): ViewPlacement {
 /** A row in the server menu. */
 export function serverMenu(options: Placed<"serverMenu">): ViewPlacement {
   return { at: "serverMenu", ...options };
+}
+
+/**
+ * The app places a built-in view may own: `pinned`, the sidebar's Pinned (and `oppi://pins`). The
+ * app keeps the place's row, command and links, and opens the view there.
+ */
+export const APP_PLACES = ["pinned"] as const;
+export type AppPlace = (typeof APP_PLACES)[number];
+
+/** The screen of the app's own `place`; built-ins only. */
+export function appPlace(place: AppPlace): ViewPlacement {
+  return { at: "place", place };
 }
 
 /** A pill by each chat's composer, opening the view in a drawer or a pane. */
@@ -470,8 +490,12 @@ export function viewProblem(value: unknown): string | undefined {
 function placementProblem(value: unknown): string | undefined {
   if (!isRecord(value)) return "is not an object";
   const { at } = value;
+  if (at === "place")
+    return (APP_PLACES as readonly unknown[]).includes(value.place)
+      ? undefined
+      : `names ${JSON.stringify(value.place)}, which is not an app place`;
   if (at !== "sidebar" && at !== "settings" && at !== "serverMenu" && at !== "chat")
-    return "must be sidebar(), settings(), serverMenu() or chat()";
+    return "must be sidebar(), settings(), serverMenu(), chat() or appPlace()";
   const ordered = typeof value.order === "number" && Number.isFinite(value.order);
   if (!ordered && !(at === "chat" && value.order === undefined)) return "has no order number";
   if (at === "chat") {
@@ -532,7 +556,9 @@ export type ViewScope =
 export function viewScopes(view: Pick<View, "id" | "placement">): ViewScope["scope"][] {
   const placement = view.placement;
   if (view.id === CHAT_INDEX_ID || placement?.at === "chat") return ["session"];
-  return placement && placement.at !== "serverMenu" && placement.workspace
+  return placement &&
+    (placement.at === "sidebar" || placement.at === "settings") &&
+    placement.workspace
     ? ["server", "workspace"]
     : ["server"];
 }
@@ -598,6 +624,16 @@ export function viewEntryInfo(
       size: placement.size ?? "regular",
       ...(placement.pinnable ? { pinnable: true as const } : {}),
     };
+  if (placement.at === "place")
+    return {
+      id: view.id,
+      title: view.title,
+      icon: view.icon,
+      order: 0,
+      scopes: ["server"],
+      at: "place",
+      place: placement.place,
+    };
   return {
     id: view.id,
     title: view.title,
@@ -627,6 +663,11 @@ export interface ViewListings {
    * (`CHAT_INDEX_ID`), which also asks the runtime of the chat's session.
    */
   readonly chat: ScreenSidebarEntry[];
+  /**
+   * The views that are the screens of the app's own places, apart for the same reason: the app
+   * opens each from that place's own row, command and links, one view per place.
+   */
+  readonly places: ScreenSidebarEntry[];
   /** Every view the stream serves now, listed or not, the chat index first. */
   readonly entries: string[];
 }
@@ -653,6 +694,10 @@ export function viewListings(
     sidebar: placed(["sidebar", "settings"]),
     serverMenu: placed(["serverMenu"]),
     chat: placed(["chat"]),
+    // One screen per place, should two built-ins claim one: the first by id.
+    places: placed(["place"]).filter(
+      (entry, index, all) => all.findIndex((other) => other.place === entry.place) === index,
+    ),
     entries: offered.map(({ view }) => view.id),
   };
 }

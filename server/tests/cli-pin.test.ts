@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { parsePinTarget } from "../src/cli/pin-target.js";
 import { runCli } from "../src/cli/runner.js";
 import { createRouteHelpers } from "../src/routes/http.js";
+import { PinsService } from "../src/pins-service.js";
 import { createPinRoutes } from "../src/routes/pins.js";
 import type { RouteContext } from "../src/routes/types.js";
 import { ConfigStore } from "../src/storage/config-store.js";
@@ -42,14 +43,16 @@ async function serve(beforePut?: (store: PinsStore) => void) {
     }),
   );
   const sessions = new Set(["11111111-aaaa", "22222222-bbbb"]);
-  const ctx = {
-    storage: {
-      getDataDir: () => dataDir,
-      getWorkspace: () => undefined,
-      getSession: (id: string) => (sessions.has(id) ? { id } : undefined),
-    },
-  } as unknown as RouteContext;
-  const pins = createPinRoutes(ctx, createRouteHelpers(), { homeDir: home });
+  const storage = {
+    getDataDir: () => dataDir,
+    getWorkspace: () => undefined,
+    getSession: (id: string) => (sessions.has(id) ? { id } : undefined),
+  } as unknown as RouteContext["storage"];
+  const service = new PinsService({ storage, homeDir: home });
+  const pins = createPinRoutes(
+    { storage, pins: service } as unknown as RouteContext,
+    createRouteHelpers(),
+  );
   const store = new PinsStore(dataDir);
   let puts = 0;
   const server = createServer((req, res) => {
