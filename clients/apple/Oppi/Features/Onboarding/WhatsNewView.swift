@@ -139,7 +139,7 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             icon: .symbol("ellipsis.circle"),
             iconColor: \.cyan,
             title: String(localized: "And more"),
-            description: String(localized: "Subagents in other workspaces, a Jobs drawer crash fix, and more fixes.")
+            description: String(localized: "Subagents in other workspaces, plus fixes for the Jobs drawer, the terminal and more.")
         ),
     ]
 
