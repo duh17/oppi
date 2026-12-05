@@ -32,11 +32,27 @@ public struct DeviceAuthRefreshResult: Sendable, Equatable {
 public enum DeviceAuthError: Error, Sendable, Equatable {
     case challengeUnavailable
     case refreshRejected(code: String)
+    /// The server no longer accepts this device's pairing (`pairingRefusedCodes`):
+    /// only pairing again brings a token back, so no retry is worth making.
+    case pairingRefused(code: String)
     case malformedResponse
 
     /// Nonce failures that a retry with a fresh challenge can recover from
     /// (lost response, server restart clearing in-memory nonces, expiry).
     static let retryableCodes: Set<String> = ["unknown_nonce", "nonce_reused", "nonce_expired"]
+
+    /// The server's codes for a device it no longer accepts: one it does not
+    /// know (a store reset, or a removed row), one it revoked, and one whose key
+    /// no longer matches the one it enrolled. A rate limit, a 5xx, a gate's 403
+    /// or a stale nonce is never one of them.
+    public static let pairingRefusedCodes: Set<String> = ["unknown_device", "revoked", "bad_signature"]
+
+    /// The error for a device-auth answer that failed with the server's `code`:
+    /// a refused pairing for `pairingRefusedCodes`, `otherwise` for the rest.
+    public static func failure(code: String?, otherwise: Self) -> Self {
+        guard let code, pairingRefusedCodes.contains(code) else { return otherwise }
+        return .pairingRefused(code: code)
+    }
 }
 
 /// Transport for device-auth REST calls. Implementations must POST bodies and
@@ -71,6 +87,11 @@ public actor DeviceAuthSession {
     /// Invoked after a successful refresh so the connection layer can persist
     /// the replacement credential. Never called with secret-free failures.
     private let onRefresh: (@Sendable (DeviceAuthRefreshResult) -> Void)?
+    /// Invoked when the server refuses this device's pairing (`pairingRefused`):
+    /// only pairing again brings a token back. The connection layer turns it into
+    /// the state every screen reads, so it is learned in one place. Every other
+    /// refresh failure stays the caller's error.
+    private let onRejected: (@Sendable (String) -> Void)?
 
     /// Task-local re-entrancy marker. Set while the in-flight refresh task runs
     /// so a transport that mistakenly re-enters `refreshAccessToken()` (for
@@ -87,7 +108,8 @@ public actor DeviceAuthSession {
         transport: any DeviceAuthTransport,
         clock: @escaping @Sendable () -> Date = { Date() },
         skew: TimeInterval = 30,
-        onRefresh: (@Sendable (DeviceAuthRefreshResult) -> Void)? = nil
+        onRefresh: (@Sendable (DeviceAuthRefreshResult) -> Void)? = nil,
+        onRejected: (@Sendable (String) -> Void)? = nil
     ) {
         self.deviceId = deviceId
         self.key = key
@@ -98,6 +120,7 @@ public actor DeviceAuthSession {
         self.clock = clock
         self.skew = skew
         self.onRefresh = onRefresh
+        self.onRejected = onRejected
     }
 
     /// Prefer a freshly resolved device-key token. An empty resolution must not
@@ -166,16 +189,32 @@ public actor DeviceAuthSession {
     }
 
     private func performRefresh() async throws -> String {
+        do {
+            return try await exchangeRefresh()
+        } catch DeviceAuthError.pairingRefused(let code) {
+            onRejected?(code)
+            throw DeviceAuthError.pairingRefused(code: code)
+        }
+    }
+
+    /// The refresh exchange itself: one challenge, one signed refresh, and one
+    /// retry on a nonce the server no longer knows.
+    private func exchangeRefresh() async throws -> String {
         // Prefer a cached challenge; otherwise fetch one. The server expresses
         // challenge expiry in epoch milliseconds, the client clock in seconds.
         var challenge: DeviceAuthChallenge
         if let cached = refreshChallenge,
            Double(cached.expiresAt) > clock().timeIntervalSince1970 * 1_000 {
             challenge = cached
-        } else if let fetched = try? await transport.requestChallenge(deviceId: deviceId) {
-            challenge = fetched
         } else {
-            throw DeviceAuthError.challengeUnavailable
+            do {
+                challenge = try await transport.requestChallenge(deviceId: deviceId)
+            } catch DeviceAuthError.pairingRefused(let code) {
+                // The server refused the device itself, not this one challenge.
+                throw DeviceAuthError.pairingRefused(code: code)
+            } catch {
+                throw DeviceAuthError.challengeUnavailable
+            }
         }
 
         let result: DeviceAuthRefreshResult
@@ -216,7 +255,8 @@ public actor DeviceAuthSession {
         expiresAtMs: Int64? = nil,
         clock: @escaping @Sendable () -> Date = { Date() },
         skew: TimeInterval = 30,
-        onRefresh: (@Sendable (DeviceAuthRefreshResult) -> Void)? = nil
+        onRefresh: (@Sendable (DeviceAuthRefreshResult) -> Void)? = nil,
+        onRejected: (@Sendable (String) -> Void)? = nil
     ) {
         self.init(
             deviceId: credential.deviceId,
@@ -227,7 +267,8 @@ public actor DeviceAuthSession {
             transport: transport,
             clock: clock,
             skew: skew,
-            onRefresh: onRefresh
+            onRefresh: onRefresh,
+            onRejected: onRejected
         )
     }
 

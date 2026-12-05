@@ -194,6 +194,11 @@ final class PaneLeafStateViewController: UIViewController {
         }
     }
 
+    private func pairAgain() {
+        guard let server = coordinator.serverStore.server(for: entry.serverId) else { return }
+        PairAgainFlow.present(for: server, root: root)
+    }
+
     private func choose() {
         root.navigation.open(.place(.allSessions))
     }
@@ -253,6 +258,14 @@ final class PaneLeafStateViewController: UIViewController {
                     message: String(localized: "Turn on Oppi in System Settings › Login Items to open this pane."),
                     retry: nil
                 ), palette: palette)
+            case .pairAgain:
+                // The pane belongs to this server, so its second way on is Close
+                // Pane, not Switch Server.
+                config = .loadState(.unpaired(
+                    serverName: serverName ?? "",
+                    pairAgain: RetryAction { [weak self] in self?.pairAgain() },
+                    switchServer: nil
+                ), palette: palette)
             }
             addCloseButton(to: &config)
         case .unsupported:
@@ -294,6 +307,7 @@ final class PaneLeafStateViewController: UIViewController {
         case .content, .connecting: "connecting"
         case .locked: "locked"
         case .missing(let content): "missing.\(content)"
+        case .unreachable(.pairAgain): "unpaired"
         case .unreachable: "unreachable"
         case .unsupported: "unsupported"
         case .chatNotShown: "chatNotShown"

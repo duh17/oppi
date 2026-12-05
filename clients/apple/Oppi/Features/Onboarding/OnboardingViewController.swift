@@ -166,6 +166,10 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     private let root: AppRootEnvironment
     private let mode: OnboardingMode
     private let canScan: Bool
+    /// The address Pair Again fills in: the server whose pairing was refused, so
+    /// the flow opens on its manual entry, ready for a new code.
+    private let suggestedAddress: String?
+    private var didOfferSuggestedAddress = false
     /// "iPhone" or "iPad", for copy that names this device.
     private let deviceModel = UIDevice.current.model
 
@@ -200,10 +204,16 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
 
     /// `canScan` defaults to whether this device can scan; screenshot previews
     /// pass true, since the simulator has no camera.
-    init(root: AppRootEnvironment, mode: OnboardingMode = .initial, canScan: Bool? = nil) {
+    init(
+        root: AppRootEnvironment,
+        mode: OnboardingMode = .initial,
+        canScan: Bool? = nil,
+        suggestedAddress: String? = nil
+    ) {
         self.root = root
         self.mode = mode
         self.canScan = canScan ?? QRScannerViewController.isAvailable
+        self.suggestedAddress = suggestedAddress
         super.init(nibName: nil, bundle: nil)
         // Router presentations from here find the root before this screen is in a window.
         traitOverrides.appRootEnvironment = root
@@ -227,6 +237,22 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         if isBeingDismissed || presentingViewController == nil, let onDismissed {
             self.onDismissed = nil
             onDismissed()
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        offerSuggestedAddress()
+    }
+
+    /// Pair Again opens the flow on the manual entry for the server whose pairing
+    /// was refused, with its address filled in; the person only types the new code.
+    private func offerSuggestedAddress() {
+        guard !didOfferSuggestedAddress, let suggestedAddress else { return }
+        didOfferSuggestedAddress = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, view.window != nil, presentedViewController == nil else { return }
+            presentManualEntry(address: suggestedAddress)
         }
     }
 
@@ -533,8 +559,11 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         Router.present(scanner, presentation: .sheet.inNavigation(), from: self, theme: root.themeStore)
     }
 
-    private func presentManualEntry() {
-        let entry = ManualEntryViewController(deviceModel: deviceModel) { [weak self] entry, credentials in
+    private func presentManualEntry(address: String = "") {
+        let entry = ManualEntryViewController(
+            deviceModel: deviceModel,
+            initialAddress: address
+        ) { [weak self] entry, credentials in
             Router.finish(entry)
             self?.startPairing(credentials)
         }

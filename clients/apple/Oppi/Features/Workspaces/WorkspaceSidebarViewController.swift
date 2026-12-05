@@ -56,6 +56,9 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         case unavailable
         case empty
         case stale
+        /// The server refused this device's pairing: in place of `stale` and `unavailable`,
+        /// whose Retry is refused again.
+        case unpaired
         case noServer
         case newWorkspace
     }
@@ -305,15 +308,18 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                 hasAPIClient: connection?.apiClient != nil,
                 isPreparing: coordinator.preparingServerIds.contains(serverId)
             )
+            let isUnpaired = connection?.devicePairing == .rejected
             switch availability {
             case .loading:
                 model.mainItems.append(.loading)
             case .unavailable:
-                model.mainItems.append(.unavailable)
+                model.mainItems.append(isUnpaired ? .unpaired : .unavailable)
             case .empty:
                 model.mainItems.append(.empty)
             case .available:
-                if connection == nil
+                if isUnpaired {
+                    model.mainItems.append(.unpaired)
+                } else if connection == nil
                     || connection?.serverHealth(forServer: serverId).transportState == .disconnected
                     || workspaceStore?.lastSyncFailed == true {
                     model.mainItems.append(.stale)
@@ -429,6 +435,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         // Reuse: every cell sets all of these. The cell's one accessibility
         // element is a button, as the SwiftUI rows were.
         cell.accessories = []
+        cell.accessibilityIdentifier = nil
         cell.accessibilityElements = [cell.element]
         cell.element.isHidden = false
         cell.element.paneItems = nil
@@ -486,6 +493,12 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                 symbol: "exclamationmark.arrow.triangle.2.circlepath",
                 color: palette.ui.orange, margins: 8
             )
+        case .unpaired:
+            configureNotice(
+                cell, text: DevicePairingState.unpairedTitle(serverName: model.server?.name ?? ""),
+                symbol: "key.slash", color: palette.ui.red, margins: 8
+            )
+            cell.accessibilityIdentifier = "workspace.sidebar.unpaired"
         case .noServer:
             configureNotice(cell, text: "No server selected", symbol: nil, color: palette.ui.comment, margins: 12)
         case .newWorkspace:
@@ -656,7 +669,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             setNeedsUpdateProperties()
         case .newWorkspace:
             presentCreateWorkspace()
-        case .loading, .unavailable, .empty, .stale, .noServer:
+        case .loading, .unavailable, .empty, .stale, .unpaired, .noServer:
             break
         }
     }

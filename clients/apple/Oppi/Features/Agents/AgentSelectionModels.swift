@@ -20,6 +20,8 @@ enum AgentResourceCatalogState: Equatable {
     case neverLoaded
     case failed
     case cachedOffline
+    /// The server refused this device's pairing; no sync reaches it until this device pairs again.
+    case unpaired(serverName: String)
     case empty
     case content
 
@@ -49,6 +51,8 @@ enum AgentResourceCatalogState: Equatable {
             return "Could not load the \(resourceName.lowercased()) catalog."
         case .cachedOffline:
             return "Showing cached \(resourceName.lowercased()) settings. Pull to retry."
+        case .unpaired(let serverName):
+            return DevicePairingState.unpairedTitle(serverName: serverName)
         case .empty, .content:
             return nil
         }

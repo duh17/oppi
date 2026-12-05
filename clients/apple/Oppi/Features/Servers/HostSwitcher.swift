@@ -104,8 +104,13 @@ struct HostSwitcherModel {
     var accessibilityLabel: String { "Current server: \(current.name)" }
 
     /// The Connection row: the current server's lane, and a retry when it is not connected.
+    /// A server whose pairing it refused offers Pair Again instead: retrying would be
+    /// refused the same way.
     var connection: (title: String, systemImage: String, state: ServerBadgeConnectionState) {
         let state = badgeState(for: current)
+        if state == .unpaired {
+            return (String(localized: "Pair Again"), state.systemImage, state)
+        }
         let title = ServerConnectionLanePresentation.title(
             server: current,
             connection: currentConnection,
@@ -117,9 +122,17 @@ struct HostSwitcherModel {
 
     func retryConnection() {
         guard badgeState(for: current) != .connected else { return }
+        if badgeState(for: current) == .unpaired {
+            return pairAgain()
+        }
         let coordinator = coordinator
         let serverId = current.id
         Task { await coordinator.retryServerConnection(serverId) }
+    }
+
+    /// Opens the app's pairing flow for this server, ready for a new code.
+    func pairAgain() {
+        PairAgainFlow.present(for: current, navigation: navigation)
     }
 
     /// The current server's live streams now (`LiveStreamDirectory`), once it is known to offer
@@ -277,6 +290,9 @@ enum HostSwitcherBadgeState {
                 isPreparing: coordinator.preparingServerIds.contains(server.id)
             )
         }
+        // A pairing the server refused is not a transport state: no transfer
+        // reconnects it, so it outranks every freshness and recovery answer.
+        if connection.devicePairing == .rejected { return .unpaired }
         return ServerBadgeConnectionState(
             WorkspaceServerStatusPresentation.derive(
                 health: connection.serverHealth(forServer: server.id)

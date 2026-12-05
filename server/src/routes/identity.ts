@@ -821,7 +821,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
 
     const challenge = ctx.storage.issueChallenge(deviceId);
     if (!challenge) {
-      helpers.error(res, 404, "Unknown or revoked device");
+      // A coded refusal, like /auth/refresh's: the client reads it as this device's pairing
+      // being gone, which no retry can fix.
+      helpers.error(res, 404, "unknown_device");
       return;
     }
     helpers.json(res, challenge);

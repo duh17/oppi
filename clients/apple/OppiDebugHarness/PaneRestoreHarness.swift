@@ -39,6 +39,9 @@ import UIKit
 /// Pinned place (`PaneRestorePinned`): the sidebar offers Pinned, whose page
 /// lists the server's pins (the fixture chat, a folder, a PDF, and whatever a
 /// test pins) as tiles.
+/// `PANE_RESTORE_UNPAIRED=1` puts `mac-studio` in the state its refusal of this
+/// device's pairing leaves (`DevicePairingState.rejected`) once its route is up:
+/// Pinned, its chats, its panes and its server row say Not Paired.
 /// `PANE_RESTORE_REX=1` saves one SSH host whose Rex is a fake one in process
 /// (`SSHTerminalRexListPreviewController.makeList`), so the launcher's Rex pane
 /// lists its sessions and opens one in the pane.
@@ -130,6 +133,13 @@ final class PaneRestorePreviewController: PreviewRootController {
         root.opener.sceneDidBecomeActive()
         root.opener.launchDidFinish()
         keepChatsSeeded()
+        if ProcessInfo.processInfo.environment["PANE_RESTORE_UNPAIRED"] == "1" {
+            let coordinator = root.coordinator
+            Task { @MainActor in
+                _ = await coordinator.apiClientReady(for: Self.serverId)
+                coordinator.connection(for: Self.serverId)?.setDevicePairingForTesting(.rejected)
+            }
+        }
         if ProcessInfo.processInfo.environment["PANE_RESTORE_TERMINAL"] == "1" {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
                 MainActor.assumeIsolated { self?.openTerminalBesideTheMainPane() }
@@ -334,7 +344,11 @@ final class PaneRestorePreviewController: PreviewRootController {
         let server = pairedServer(name: "mac-studio", host: "chat-routes.oppi", fingerprint: serverId)
         let mini = pairedServer(name: "mac-mini", host: "mac-mini.invalid", fingerprint: offlineServerId)
         coordinator.serverStore.replaceServersForPreview([server, mini])
-        let connection = coordinator.activatePreviewServer(server, apiClient: ChatRoutesFixture.api)
+        // An unpaired server lists a page of its own (Usage), which its Switch Server menu hides.
+        let serverMenu = ProcessInfo.processInfo.environment["PANE_RESTORE_UNPAIRED"] == "1" ? [PluginScreenSidebarEntry(
+            id: "oppi.usage", title: "Usage", icon: "chart.bar", order: 80, scopes: ["server"], at: "serverMenu"
+        )] : nil
+        let connection = coordinator.activatePreviewServer(server, apiClient: ChatRoutesFixture.api, serverMenu: serverMenu)
         if ProcessInfo.processInfo.environment["PANE_RESTORE_PINS"] == "1" {
             PaneRestorePinned.serve(on: connection)
         }

@@ -198,8 +198,12 @@ extension APIClient: DeviceAuthTransport {
             path: "/auth/challenge",
             body: Body(deviceId: deviceId)
         )
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+        guard let http = response as? HTTPURLResponse else {
             throw DeviceAuthError.challengeUnavailable
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let code = try? JSONDecoder().decode(ServerError.self, from: data).error
+            throw DeviceAuthError.failure(code: code, otherwise: .challengeUnavailable)
         }
         guard let challenge = try? JSONDecoder().decode(DeviceAuthChallenge.self, from: data) else {
             throw DeviceAuthError.malformedResponse
@@ -236,7 +240,7 @@ extension APIClient: DeviceAuthTransport {
         }
         guard (200..<300).contains(http.statusCode) else {
             let code = (try? JSONDecoder().decode(ServerError.self, from: data).error) ?? "refresh_failed"
-            throw DeviceAuthError.refreshRejected(code: code)
+            throw DeviceAuthError.failure(code: code, otherwise: .refreshRejected(code: code))
         }
         guard let decoded = try? JSONDecoder().decode(RefreshResponse.self, from: data) else {
             throw DeviceAuthError.malformedResponse

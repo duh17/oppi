@@ -169,6 +169,8 @@ enum PaneEntries {
         switch HostSwitcherBadgeState.make(for: server, coordinator: coordinator) {
         case .connected: return .connected
         case .connecting, .recovering: return .connecting
+        case .unpaired:
+            return .unreachable(.pairAgain)
         case .disconnected, .syncFailed:
             return .unreachable(connection(serverId, coordinator)?.unreachableRemedy ?? .retry)
         }

@@ -133,6 +133,12 @@ enum ServerCatalogServerMenu {
                 currentServerId: shown,
                 extras: {
                     guard let shown else { return [] }
+                    // A server that refused this device's pairing has no page that
+                    // loads; the screen under the menu offers Pair Again itself.
+                    if let server = coordinator.serverStore.server(for: shown),
+                       HostSwitcherBadgeState.make(for: server, coordinator: coordinator) == .unpaired {
+                        return []
+                    }
                     // The server's own pages from its menu (Usage, and what else it lists there),
                     // without Model Providers and Server Settings.
                     let pages = HostSwitcherDestination.menuItems(

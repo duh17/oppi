@@ -262,9 +262,9 @@ extension ServerConnection {
 
     /// What a pane can offer while this connection's server is unreachable
     /// (`PaneConnectionStatus.unreachable`). Every connection today is to a
-    /// remote server, which can only be tried again; the Mac's own server will
-    /// answer Restart or Open Login Items here.
-    var unreachableRemedy: PaneConnectionRemedy { .retry }
+    /// remote server, which can be tried again unless it refused this device's
+    /// pairing; the Mac's own server will answer Restart or Open Login Items here.
+    var unreachableRemedy: PaneConnectionRemedy { devicePairing == .rejected ? .pairAgain : .retry }
 
     private func clearSessionScopedAppEventState(for event: AppEventMessage, sessionId: String) {
         applyCleanupEffects(ServerMessageEffects.cleanupEffects(for: event))

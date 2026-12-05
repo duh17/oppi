@@ -435,6 +435,7 @@ final class AgentNativeEditDraft {
 
     var skillCatalogState: AgentResourceCatalogState {
         guard let serverId = connection.currentServerId else { return .unavailable }
+        if connection.devicePairing == .rejected { return .unpaired(serverName: connection.unpairedServerName) }
         let store = connection.serverResourceStore
         let sync = store.syncState(for: .skills, serverId: serverId)
         return AgentResourceCatalogState.resolve(
@@ -447,6 +448,7 @@ final class AgentNativeEditDraft {
 
     var pluginCatalogState: AgentResourceCatalogState {
         guard let serverId = connection.currentServerId else { return .unavailable }
+        if connection.devicePairing == .rejected { return .unpaired(serverName: connection.unpairedServerName) }
         let store = connection.serverResourceStore
         let sync = store.syncState(for: .extensions, serverId: serverId)
         return AgentResourceCatalogState.resolve(

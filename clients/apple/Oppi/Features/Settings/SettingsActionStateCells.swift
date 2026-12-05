@@ -165,6 +165,7 @@ final class SettingsStateRowCell: UICollectionViewListCell {
 
         /// A list's whole-content `LoadState` as this row: its words, and its
         /// Retry when it has one.
+        @MainActor
         init(_ loadState: LoadState) {
             switch loadState {
             case .connecting, .loading:
@@ -175,6 +176,12 @@ final class SettingsStateRowCell: UICollectionViewListCell {
                 self = .failure(title: title, reason: message, retry: loadState.rowRetry)
             case .missing(let title, _, let message, _):
                 self = .failure(title: title, reason: message, retry: loadState.rowRetry)
+            case .unpaired(let serverName, _, _):
+                self = .failure(
+                    title: DevicePairingState.unpairedTitle(serverName: serverName),
+                    reason: DevicePairingState.unpairedMessage(serverName: serverName),
+                    retry: nil
+                )
             }
         }
     }

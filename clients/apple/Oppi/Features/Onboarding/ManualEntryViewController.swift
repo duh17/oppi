@@ -189,10 +189,12 @@ final class ManualEntryViewController: ListScreenController<ManualEntryViewContr
 
     init(
         deviceModel: String,
+        initialAddress: String = "",
         onConnect: @escaping (ManualEntryViewController, ServerCredentials) -> Void
     ) {
         self.deviceModel = deviceModel
         self.onConnect = onConnect
+        self.addressText = initialAddress
         super.init(
             title: String(localized: "Connect Manually"),
             listIdentifier: "onboarding.manual.list",

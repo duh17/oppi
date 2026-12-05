@@ -614,6 +614,9 @@ targets:
         type: file
       - path: Oppi/Core/Services/DeviceKeyProvider.swift
         type: file
+      # A refused pairing reads the same as in the app.
+      - path: Oppi/Core/Networking/DevicePairingState.swift
+        type: file
     entitlements:
       path: OppiShareExtension/OppiShareExtension.entitlements
       properties:

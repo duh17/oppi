@@ -43,7 +43,24 @@ final class ServerConnection {
     private(set) var iconAssetCache: IconAssetCache?
     private(set) var wsClient: WebSocketClient?
     private var httpAuthSession: DeviceAuthSession?
-    private var deviceKeyProvider = DeviceKeyProvider.shared
+    /// Where this connection's device key comes from; a test hands in its own.
+    private let loadDeviceKey: () throws -> any DeviceKey
+    /// Whether the server still accepts this device's pairing. The device-key
+    /// session sets it from the one refresh the server refuses, and every screen
+    /// reads it here, so the state is learned once and never guessed per screen.
+    private(set) var devicePairing: DevicePairingState = .paired
+    /// The device whose refresh the server refused; a credential for another
+    /// device means this device paired again.
+    private var rejectedDeviceId: String?
+    /// The device of the session this connection attached last.
+    private var attachedDeviceId: String?
+    /// The session attached last, by identity: a refusal or a refresh from an
+    /// earlier session (its request still in flight when a new pairing attached)
+    /// says nothing about the credential in use now.
+    private var authSessionAttachment: AuthSessionAttachment?
+    /// The name the credential in hand gives the server: an attempt's name, before
+    /// its route commits and `credentials` holds one.
+    private var pairingServerName: String?
     /// Route selection: candidates, LAN promotion and demotion, Tailnet
     /// rebuilds, transport generations, and route recovery.
     @ObservationIgnored private(set) lazy var route = ServerRouteController(host: self)
@@ -445,7 +462,11 @@ final class ServerConnection {
     /// Per-session `AppSessionUsage` telemetry and its de-duplication state.
     let sessionUsageMetrics = SessionUsageMetricsReporter()
 
-    init(seenStorage: SessionSeenLedgerStorage? = nil) {
+    init(
+        seenStorage: SessionSeenLedgerStorage? = nil,
+        loadDeviceKey: (() throws -> any DeviceKey)? = nil
+    ) {
+        self.loadDeviceKey = loadDeviceKey ?? { try DeviceKeyProvider.shared.loadOrCreate() }
         sessionStore = SessionStore(seenStorage: seenStorage)
         // Opening a session clears its notifications; the app icon badge counts down with the seen ledger.
         sessionStore.onMarkSeen = { serverId, sessionIds in
@@ -503,6 +524,9 @@ final class ServerConnection {
     /// What this connection is doing while it has no API client: whether a client
     /// is on its way by itself, which is what a failed page may promise.
     var availability: ConnectionAvailability {
+        // A refused pairing outranks every transport answer: retrying the route
+        // cannot help until this device pairs again, so no screen calls it offline.
+        if devicePairing == .rejected { return .unpaired(serverName: unpairedServerName) }
         // A terminal answer stops every automatic fallback: only configuring the
         // route again brings its client back.
         if route.hasFailedClosed { return .offline }
@@ -527,23 +551,63 @@ final class ServerConnection {
 
     private func attachHTTPAuthSession(to client: APIClient, credentials: ServerCredentials) {
         httpAuthSession = nil
+        authSessionAttachment = nil
+        attachedDeviceId = nil
+        pairingServerName = credentials.name
         guard let credential = credentials.deviceCredential else { return }
+        attachedDeviceId = credential.deviceId
+        // Pairing again replaces the credential. The same device's retry cannot:
+        // only a refresh the server accepts clears the refusal (`onRefresh`).
+        if let rejectedDeviceId, rejectedDeviceId != credential.deviceId {
+            self.rejectedDeviceId = nil
+            devicePairing = .paired
+        }
+        let attachment = AuthSessionAttachment()
         do {
             let session = DeviceAuthSession(
                 credential: credential,
-                key: try deviceKeyProvider.loadOrCreate(),
+                key: try loadDeviceKey(),
                 transport: client,
                 onRefresh: { result in
                     Task { @MainActor in
+                        guard self.authSessionAttachment === attachment else { return }
+                        self.clearDevicePairingRejection()
                         self.route.deviceCredentialDidChange?(result)
+                    }
+                },
+                onRejected: { code in
+                    Task { @MainActor in
+                        guard self.authSessionAttachment === attachment else { return }
+                        self.devicePairingWasRejected(code: code)
                     }
                 }
             )
             httpAuthSession = session
+            authSessionAttachment = attachment
             client.attachAuthSession(session)
         } catch {
             logger.error("Device-key setup failed; HTTPS auth will fail closed: \(error.localizedDescription, privacy: .public)")
         }
+    }
+
+    /// The name the unpaired state names: the committed route's server, or the
+    /// one the attempt in flight is for.
+    var unpairedServerName: String { credentials?.name ?? pairingServerName ?? "" }
+
+    /// The server refused this device's pairing (`DeviceAuthError.pairingRefused`):
+    /// every screen shows the unpaired state and nothing retries behind its back.
+    private func devicePairingWasRejected(code: String) {
+        guard devicePairing == .paired else { return }
+        devicePairing = .rejected
+        rejectedDeviceId = attachedDeviceId
+        logger.error("Device pairing refused by the server; pairing again is the only way back (\(code, privacy: .public))")
+        // Every retry of this route would be refused the same way: stop them.
+        route.invalidateTransportAfterTerminalFailure(DeviceAuthError.pairingRefused(code: code))
+    }
+
+    private func clearDevicePairingRejection() {
+        devicePairing = .paired
+        rejectedDeviceId = nil
     }
 
     private func resetTransportState(
@@ -2162,6 +2226,13 @@ final class ServerConnection {
         installAPIClient(client)
     }
 
+    /// The state a refused refresh leaves behind, for a preview or a test that
+    /// needs it without a server to refuse one.
+    func setDevicePairingForTesting(_ state: DevicePairingState) {
+        devicePairing = state
+        rejectedDeviceId = state == .rejected ? (attachedDeviceId ?? credentials?.deviceCredential?.deviceId) : nil
+    }
+
     func failTransportTerminallyForTesting() {
         route.invalidateTransportAfterTerminalFailure(
             APIError.server(status: 503, message: "test terminal failure")
@@ -2367,3 +2438,7 @@ extension ServerConnection: ServerRouteHost {
         await refreshWorkspaceAndSessionLists(force: true, retryAfterJoinedFailure: true)
     }
 }
+
+/// One attached device-key session, compared by identity: its callbacks count
+/// only while it is still the one attached (`ServerConnection.authSessionAttachment`).
+private final class AuthSessionAttachment: Sendable {}

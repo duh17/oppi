@@ -76,11 +76,18 @@ private struct ShareQuickSessionDeviceAuthTransport: DeviceAuthTransport {
     let baseURL: URL
     let transport: any ShareQuickSessionHTTPTransport
 
+    /// The server's `{error}` body on a refused challenge or refresh.
+    private struct ErrorResponse: Decodable { let error: String? }
+
     func requestChallenge(deviceId: String) async throws -> DeviceAuthChallenge {
         struct Body: Encodable { let deviceId: String }
         let (data, response) = try await post(path: "auth/challenge", body: Body(deviceId: deviceId))
-        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+        guard let http = response as? HTTPURLResponse else {
             throw DeviceAuthError.challengeUnavailable
+        }
+        guard (200..<300).contains(http.statusCode) else {
+            let code = try? JSONDecoder().decode(ErrorResponse.self, from: data).error
+            throw DeviceAuthError.failure(code: code, otherwise: .challengeUnavailable)
         }
         guard let challenge = try? JSONDecoder().decode(DeviceAuthChallenge.self, from: data) else {
             throw DeviceAuthError.malformedResponse
@@ -103,7 +110,6 @@ private struct ShareQuickSessionDeviceAuthTransport: DeviceAuthTransport {
             let expiresAt: Int
             let refreshChallenge: DeviceAuthChallenge?
         }
-        struct ErrorResponse: Decodable { let error: String? }
         let (data, response) = try await post(
             path: "auth/refresh",
             body: Body(deviceId: deviceId, nonce: nonce, signature: signature)
@@ -113,7 +119,7 @@ private struct ShareQuickSessionDeviceAuthTransport: DeviceAuthTransport {
         }
         guard (200..<300).contains(http.statusCode) else {
             let code = (try? JSONDecoder().decode(ErrorResponse.self, from: data).error) ?? "refresh_failed"
-            throw DeviceAuthError.refreshRejected(code: code)
+            throw DeviceAuthError.failure(code: code, otherwise: .refreshRejected(code: code))
         }
         guard let decoded = try? JSONDecoder().decode(RefreshResponse.self, from: data) else {
             throw DeviceAuthError.malformedResponse
@@ -224,8 +230,9 @@ actor ShareQuickSessionSender {
                 fallback: server.token
             )
         } catch {
-            if case DeviceAuthError.refreshRejected = error {
-                throw error
+            switch error {
+            case DeviceAuthError.refreshRejected, DeviceAuthError.pairingRefused: throw error
+            default: break
             }
             if !server.token.isEmpty { return server.token }
             throw error

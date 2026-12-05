@@ -88,6 +88,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// The page is still loading `loadingDeadline` after its watch: it shows a failure with
     /// Retry, which reconnects the stream, instead of a spinner that may never end.
     private var stalled = false { didSet { setNeedsUpdateProperties() } }
+    /// The pairing state of the last pass: a refusal stops the watch, and a new
+    /// pairing starts it again, so no socket retries behind a refused device.
+    private var pairingWasRejected = false
     private var stallTimer: Task<Void, Never>?
     /// How long a page may load before it shows as stalled; tests shorten it.
     var loadingDeadline: Duration = .seconds(15)
@@ -256,6 +259,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     }
 
     override func load() async throws {
+        if pausesForRefusedPairing() { return }
         if watchId != nil, loadTrigger == .ask {
             // A pull also asks a document row's sources and files again.
             for case let cell as PluginScreenMarkdownCell in collectionView.visibleCells { cell.revalidateFiles() }
@@ -265,8 +269,19 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         if showsHost, stream == nil, let serverId = root.windowServerId {
             _ = await coordinator.apiClientReady(for: serverId)
             guard !Task.isCancelled, root.windowServerId == serverId else { return }
+            if pausesForRefusedPairing() { return }
         }
         startWatching()
+    }
+
+    /// A refused pairing ends the watch, since the socket would only be refused
+    /// again, but keeps the stream, which reads its route per attempt: once this
+    /// device pairs again, `updateProperties` watches on it again.
+    private func pausesForRefusedPairing() -> Bool {
+        guard connection?.devicePairing == .rejected else { return false }
+        endWatch()
+        stopStallTimer()
+        return true
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -522,6 +537,18 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override func updateProperties() {
         // A drag in flight holds the list still: a new snapshot would pull the row from under it.
         guard !isMoving else { return }
+        // The connection learned the pairing is gone, or this device paired again:
+        // the watch follows, without waiting for a reload.
+        let pairingRejected = connection?.devicePairing == .rejected
+        if pairingRejected != pairingWasRejected {
+            pairingWasRejected = pairingRejected
+            if pairingRejected {
+                endWatch()
+                stopStallTimer()
+            } else if isShowing {
+                startWatching()
+            }
+        }
         let content = content
         if let prompt = content?.search?.prompt { installSearch(prompt) }
         title = content.map { $0.title.isEmpty ? fallbackTitle : $0.title } ?? fallbackTitle
@@ -659,6 +686,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     override var animatesUpdates: Bool { false }
 
     override func sections() -> [ListSection<String, String>] {
+        // A refused pairing has two actions, which a state row cannot carry: it
+        // takes the whole page (`wholeScreenState`) instead of a loading row.
+        if unpairedState != nil { return [] }
         var sections: [ListSection<String, String>] = []
         // The host row leads the page, or ends it under a switcher's band, which filters what follows.
         let host = showsHost && serverMenu == nil && hostServer != nil
@@ -771,6 +801,18 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             default: break
             }
         }
+    }
+
+    override func wholeScreenState() -> LoadState? {
+        unpairedState ?? super.wholeScreenState()
+    }
+
+    /// What the page shows when the server refused this device's pairing: the
+    /// connection's state, with the pairing flow for this server and the app's
+    /// server picker. Nil while the pairing holds.
+    private var unpairedState: LoadState? {
+        guard let connection else { return nil }
+        return UnpairedServerState.loadState(connection: connection, root: root)
     }
 
     private var stalledState: LoadState {

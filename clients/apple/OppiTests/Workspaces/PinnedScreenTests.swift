@@ -143,6 +143,31 @@ struct PinnedScreenTests {
         _ = await shell.scope.settle()
     }
 
+    /// When the server refuses this device's pairing, Pinned shows the unpaired
+    /// state with the two actions, not a page that keeps loading.
+    @Test func aRefusedPairingShowsTheUnpairedStateOnPinned() async throws {
+        let shell = try await Self.makeShell(size: CGSize(width: 1133, height: 744), regular: true)
+        defer { shell.end() }
+        let sidebar = try #require(shell.sidebar)
+        #expect(await shell.settles { shell.element("workspace.pinned.open", in: sidebar) != nil })
+        try #require(shell.element("workspace.pinned.open", in: sidebar)).sendActions(for: .touchUpInside)
+        #expect(await shell.settles { shell.pinnedView?.entry == "acme.pinned" })
+
+        let connection = try #require(shell.root.coordinator.connection(for: shell.serverId))
+        connection.setDevicePairingForTesting(.rejected)
+
+        #expect(await shell.settles {
+            shell.pinnedView?.contentUnavailableConfiguration is UIContentUnavailableConfiguration
+        }, "the refused pairing takes the page instead of a loading row")
+        let configuration = try #require(
+            shell.pinnedView?.contentUnavailableConfiguration as? UIContentUnavailableConfiguration
+        )
+        #expect(configuration.text == "Not Paired with Ready")
+        #expect(configuration.secondaryText?.hasSuffix("again with a new code from Ready, or switch to another server.") == true)
+        #expect(configuration.button.title == "Pair Again")
+        _ = await shell.scope.settle()
+    }
+
     // MARK: Pin and Unpin on session rows
 
     /// A session row's menu and swipe say Pin for a session not pinned, and

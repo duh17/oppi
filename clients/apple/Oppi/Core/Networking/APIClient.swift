@@ -566,8 +566,9 @@ actor APIClient: ClientLogUploading {
                 fallback: token
             )
         } catch {
-            if case DeviceAuthError.refreshRejected = error {
-                throw error
+            switch error {
+            case DeviceAuthError.refreshRejected, DeviceAuthError.pairingRefused: throw error
+            default: break
             }
             if !token.isEmpty { return token }
             throw error

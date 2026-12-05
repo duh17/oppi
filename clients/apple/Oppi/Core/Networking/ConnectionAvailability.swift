@@ -10,4 +10,8 @@ enum ConnectionAvailability: Equatable {
     /// Nothing is coming without the person: a terminal answer, a failure only a
     /// boundary or a Retry restarts, or no server behind the connection at all.
     case offline
+    /// The server refused this device's pairing: no retry and no retry button
+    /// brings it back, only pairing again does. The screen's copy says so instead
+    /// of calling the server offline (`LoadStateContent.swift`).
+    case unpaired(serverName: String)
 }

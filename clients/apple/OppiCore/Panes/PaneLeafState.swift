@@ -20,6 +20,9 @@ enum PaneConnectionRemedy: Hashable, Sendable {
     case restart
     /// The Mac's server agent is turned off in Login Items.
     case openLoginItems
+    /// The server refused this device's pairing: no retry connects it, only
+    /// pairing again with a new code from that server.
+    case pairAgain
 }
 
 /// Whether a leaf's content (its session, workspace, file) exists, as far as

@@ -1,0 +1,1 @@
+- **Client/Server:** A server that no longer accepts this device (store reset or revoked) now shows "Not Paired with …" with Pair Again on the session list, sidebar, Pinned, plugin pages, iPad panes, the server row and above a chat, instead of loading forever or "Pull to retry". A rate limit or server restart never shows it.

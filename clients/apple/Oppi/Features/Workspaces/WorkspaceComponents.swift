@@ -6,6 +6,9 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
     case recovering
     case disconnected
     case syncFailed
+    /// The server refused this device's pairing: it is not offline, and no retry
+    /// connects it; this device pairs again (the connection's `devicePairing`).
+    case unpaired
 
     init(_ transportStatus: WebSocketClient.Status?) {
         switch transportStatus {
@@ -50,6 +53,7 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         case .connecting: return "Connecting"
         case .recovering: return "Recovering"
         case .disconnected: return "Offline"
+        case .unpaired: return String(localized: "Not Paired")
         case .syncFailed: return "Update Failed"
         }
     }
@@ -60,6 +64,7 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         case .connecting: return "ellipsis.circle.fill"
         case .recovering: return "arrow.triangle.2.circlepath.circle.fill"
         case .disconnected: return "wifi.slash"
+        case .unpaired: return "key.slash"
         case .syncFailed: return "exclamationmark.triangle.fill"
         }
     }
@@ -71,7 +76,7 @@ enum ServerBadgeConnectionState: Sendable, Equatable {
         case .connected: return .green
         case .connecting: return .blue
         case .recovering: return .orange
-        case .disconnected, .syncFailed: return .red
+        case .disconnected, .unpaired, .syncFailed: return .red
         }
     }
 }
@@ -96,6 +101,9 @@ enum ServerConnectionLanePresentation {
         state: ServerBadgeConnectionState,
         isPreparing: Bool
     ) -> String {
+        // A refused pairing is the whole answer, prepared or not: no attempt on
+        // its way reconnects this device.
+        if state == .unpaired { return DevicePairingState.unpairedTitle(serverName: server.name) }
         if isPreparing, state != .connected {
             return ServerTLSTrustPolicy.isTailscaleHostname(server.host)
                 ? "Connecting over Tailscale"
@@ -116,7 +124,7 @@ enum ServerConnectionLanePresentation {
 
         if connection.isFocusedSessionStreamRecovering {
             switch state {
-            case .disconnected, .syncFailed:
+            case .disconnected, .syncFailed, .unpaired:
                 break
             default:
                 return FocusedSessionStreamRecoveryPresentation.message
@@ -129,6 +137,7 @@ enum ServerConnectionLanePresentation {
         case .connecting: "Connecting via \(lane)"
         case .recovering: "Recovering via \(lane)"
         case .disconnected: "\(lane) unavailable"
+        case .unpaired: DevicePairingState.unpairedTitle(serverName: server.name)
         case .syncFailed: "Update failed via \(lane)"
         }
     }

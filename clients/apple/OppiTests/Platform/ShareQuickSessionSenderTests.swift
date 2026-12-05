@@ -381,7 +381,7 @@ struct ShareQuickSessionSenderTests {
         ))
         let transport = ShareSenderStubTransport(responses: [
             .json(200, #"{"nonce":"nonce-1","audience":"oppi:refresh:v1","expiresAt":4102444800000}"#),
-            .json(401, #"{"error":"revoked"}"#),
+            .json(403, #"{"error":"revoked"}"#),
             .json(200, #"{"workspaces":[{"id":"ws-1","name":"Oppi"}]}"#),
         ])
         let sender = ShareQuickSessionSender(
@@ -393,7 +393,7 @@ struct ShareQuickSessionSenderTests {
             _ = try await sender.fetchWorkspaces(server: server)
             Issue.record("expected refresh rejection to fail closed")
         } catch let error as DeviceAuthError {
-            #expect(error == .refreshRejected(code: "revoked"))
+            #expect(error == .pairingRefused(code: "revoked"))
         }
 
         let requests = await transport.requests

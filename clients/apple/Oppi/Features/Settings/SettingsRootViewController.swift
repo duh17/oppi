@@ -177,7 +177,11 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             state: serverBadge(paired),
             icon: paired.resolvedBadgeIcon,
             lock: ScopedLockService.shared.badge(.server(paired.id)),
-            identifier: "settings.server.\(paired.id)"
+            identifier: "settings.server.\(paired.id)",
+            pairAgain: serverBadge(paired) == .unpaired ? { [weak self] in
+                guard let self else { return }
+                PairAgainFlow.present(for: paired, root: root)
+            } : nil
         ) { [weak self] in self?.openServerSettings(paired) }
     }
 
@@ -402,6 +406,19 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             open(item)
         }
     }
+
+    /// A refused pairing's way out, on the row itself so a long press or a
+    /// secondary click reaches it (the row's trailing button is the visible one).
+    override func rowActions(for item: Item) -> [ListRowAction] {
+        guard case .server(let id) = item,
+              let server = serverStore.server(for: id),
+              serverBadge(server) == .unpaired else { return [] }
+        return [ListRowAction(title: String(localized: "Pair Again"), systemImage: "key.slash") { [weak self] completion in
+            guard let self else { return completion(false) }
+            PairAgainFlow.present(for: server, root: root)
+            completion(true)
+        }]
+    }
 }
 
 /// A paired server row: its badge in the connection state's tint, the server's
@@ -466,12 +483,45 @@ final class SettingsServerRowCell: UICollectionViewListCell {
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
+    /// A trailing Pair Again for a server whose pairing the server refused, in
+    /// place of the disclosure: the row's state word says what is wrong, and this
+    /// is the way out of it without opening Server Settings.
+    private var pairAgainButton: UIButton?
+    private var pairAgainAction: UIAction?
+
+    private func showPairAgain(_ action: (() -> Void)?, serverName: String = "", identifier: String? = nil) {
+        guard let action else {
+            if let pairAgainButton, let pairAgainAction {
+                pairAgainButton.removeAction(pairAgainAction, for: .primaryActionTriggered)
+            }
+            pairAgainButton = nil
+            pairAgainAction = nil
+            accessories = [.disclosureIndicator()]
+            return
+        }
+        let button = pairAgainButton ?? UIButton(configuration: .bordered())
+        if let pairAgainAction { button.removeAction(pairAgainAction, for: .primaryActionTriggered) }
+        var configuration = UIButton.Configuration.bordered()
+        configuration.title = String(localized: "Pair Again")
+        configuration.buttonSize = .small
+        button.configuration = configuration
+        button.accessibilityIdentifier = identifier.map { "\($0).pairAgain" }
+        // Two unpaired servers give two of these buttons: VoiceOver names the server.
+        button.accessibilityLabel = String(localized: "Pair Again with \(serverName)")
+        let uiAction = UIAction { _ in action() }
+        button.addAction(uiAction, for: .primaryActionTriggered)
+        pairAgainButton = button
+        pairAgainAction = uiAction
+        accessories = [.customView(configuration: .init(customView: button, placement: .trailing()))]
+    }
+
     func configure(
         name: String,
         state: ServerBadgeConnectionState,
         icon: ServerBadgeIcon,
         lock: ScopedLockState,
         identifier: String,
+        pairAgain: (() -> Void)? = nil,
         action: @escaping () -> Void
     ) {
         let palette = ThemeRuntimeState.currentPalette()
@@ -497,6 +547,7 @@ final class SettingsServerRowCell: UICollectionViewListCell {
         lockView.isAccessibilityElement = false
         button.accessibilityIdentifier = identifier
         button.accessibilityLabel = name
+        showPairAgain(pairAgain, serverName: name, identifier: identifier)
         if let tapAction { button.removeAction(tapAction, for: .touchUpInside) }
         let tap = UIAction { _ in action() }
         tapAction = tap
@@ -505,6 +556,7 @@ final class SettingsServerRowCell: UICollectionViewListCell {
 
     override func prepareForReuse() {
         super.prepareForReuse()
+        showPairAgain(nil)
         if let tapAction {
             button.removeAction(tapAction, for: .touchUpInside)
             self.tapAction = nil

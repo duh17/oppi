@@ -5,7 +5,8 @@ private let shareComposerLog = Logger(subsystem: "dev.chenda.Oppi", category: "S
 
 private enum ShareWorkspaceLoadOutcome: Sendable {
     case success([ShareQuickSessionWorkspace])
-    case failure(serverID: String, serverName: String, message: String)
+    /// `message` is the sheet's whole sentence about that server.
+    case failure(serverID: String, message: String)
 }
 
 @MainActor
@@ -258,8 +259,8 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
                         } catch {
                             return .failure(
                                 serverID: server.id,
-                                serverName: server.name,
-                                message: error.localizedDescription
+                                message: Self.refusedPairingMessage(error, serverName: server.name)
+                                    ?? "Couldn’t load \(server.name): \(error.localizedDescription)"
                             )
                         }
                     }
@@ -274,13 +275,13 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
 
             self.activity.stopAnimating()
             var loaded: [ShareQuickSessionWorkspace] = []
-            var failures: [(serverName: String, message: String)] = []
+            var failures: [String] = []
             for outcome in outcomes {
                 switch outcome {
                 case .success(let serverWorkspaces):
                     loaded.append(contentsOf: serverWorkspaces)
-                case .failure(let serverID, let serverName, let message):
-                    failures.append((serverName, message))
+                case .failure(let serverID, let message):
+                    failures.append(message)
                     shareComposerLog.error(
                         "Workspace load failed for server \(serverID.prefix(12), privacy: .public): \(message, privacy: .public)"
                     )
@@ -295,9 +296,8 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
             guard let first = self.workspaces.first else {
                 self.workspaceButton.configuration?.title = "Workspaces unavailable"
                 self.statusLabel.textColor = .systemRed
-                self.statusLabel.text = failures.first.map {
-                    "Couldn’t load \($0.serverName): \($0.message)"
-                } ?? "No workspaces are available on the paired servers."
+                self.statusLabel.text = failures.first
+                    ?? "No workspaces are available on the paired servers."
                 self.retryButton.isHidden = false
                 return
             }
@@ -392,10 +392,18 @@ final class ShareQuickSessionComposerViewController: UIViewController, UITextVie
                 self.sendTask = nil
                 self.setSending(false)
                 self.statusLabel.textColor = .systemRed
-                self.statusLabel.text = "Couldn’t start the session: \(error.localizedDescription)"
+                self.statusLabel.text = Self.refusedPairingMessage(error, serverName: selectedWorkspace.server.name)
+                    ?? "Couldn’t start the session: \(error.localizedDescription)"
                 UIAccessibility.post(notification: .announcement, argument: self.statusLabel.text)
             }
         }
+    }
+
+    /// What the sheet says when the server refused this device's pairing: the fix is in
+    /// Oppi, so a generic error sentence would send the person nowhere. Nil for any other error.
+    nonisolated private static func refusedPairingMessage(_ error: Error, serverName: String) -> String? {
+        guard case DeviceAuthError.pairingRefused = error else { return nil }
+        return "\(DevicePairingState.unpairedTitle(serverName: serverName)). Open Oppi to pair again."
     }
 
     /// The message refusing this share, or nil when this device allowed the provider of the

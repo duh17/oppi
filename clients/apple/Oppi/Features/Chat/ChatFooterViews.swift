@@ -256,6 +256,11 @@ final class ChatFooterAboveView: UIView {
         )
         let reconnectFailure = chat.actionHandler.reconnectFailureMessage
         let turnRefusal = chat.actionHandler.turnRefusal
+        // The chat keeps its cached timeline; where it would reconnect silently it
+        // says why it cannot, with the one action that fixes it.
+        let unpaired = chat.connection.devicePairing == .rejected
+            ? DevicePairingState.unpairedTitle(serverName: chat.connection.unpairedServerName)
+            : nil
 
         panelRow.setHiddenIfChanged(!showsStrip)
         if showsStrip {
@@ -311,10 +316,28 @@ final class ChatFooterAboveView: UIView {
             notifyDrawer.apply(notifyState, themeID: themeID)
         }
 
-        let notices = Notices(reconnectFailure: reconnectFailure, turnRefusal: turnRefusal, themeID: themeID)
+        let notices = Notices(unpaired: unpaired, reconnectFailure: reconnectFailure, turnRefusal: turnRefusal, themeID: themeID)
         if notices != shownNotices {
             shownNotices = notices
             for view in noticeStack.arrangedSubviews { view.removeFromSuperview() }
+            if let unpaired {
+                noticeStack.addArrangedSubview(ChatFooterNoticeView(
+                    text: unpaired,
+                    symbol: "key.slash",
+                    color: palette.ui.red,
+                    palette: palette,
+                    identifier: "chat.unpaired.message",
+                    action: .init(
+                        title: String(localized: "Pair Again"),
+                        identifier: "chat.unpaired.pairAgain"
+                    ) { [weak chat] in
+                        guard let chat, let root = chat.root,
+                              let serverId = chat.connection.currentServerId,
+                              let server = root.coordinator.serverStore.server(for: serverId) else { return }
+                        PairAgainFlow.present(for: server, root: root)
+                    }
+                ))
+            }
             if let reconnectFailure {
                 noticeStack.addArrangedSubview(
                     ChatFooterNoticeView(text: reconnectFailure, color: palette.ui.red, palette: palette)
@@ -351,11 +374,12 @@ final class ChatFooterAboveView: UIView {
 
     /// The notices shown; rebuilt only when they change.
     private struct Notices: Equatable {
+        let unpaired: String?
         let reconnectFailure: String?
         let turnRefusal: TurnRefusalNotice?
         let themeID: ThemeID
 
-        var isEmpty: Bool { reconnectFailure == nil && turnRefusal == nil }
+        var isEmpty: Bool { unpaired == nil && reconnectFailure == nil && turnRefusal == nil }
     }
 }
 
@@ -397,10 +421,11 @@ private final class ChatFooterNoticeView: UIView {
         body.alignment = .leading
         body.spacing = 8
         if let action {
-            var configuration = UIButton.Configuration.borderedProminent()
+            // Bordered in the accent tint, as the Settings row's Pair Again: the notice's
+            // icon and border carry the state, and a filled red button reads as destructive.
+            var configuration = UIButton.Configuration.bordered()
             configuration.title = action.title
             configuration.buttonSize = .small
-            configuration.baseBackgroundColor = color
             let button = UIButton(configuration: configuration)
             button.accessibilityIdentifier = action.identifier
             button.addAction(UIAction { _ in action.perform() }, for: .primaryActionTriggered)

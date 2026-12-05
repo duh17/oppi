@@ -16,6 +16,10 @@ enum LoadState {
     case missing(title: String, systemImage: String, message: String, retry: RetryAction?)
     /// A search that matched nothing.
     case noResults(query: String)
+    /// The server refused this device's pairing. Its one way on is pairing again
+    /// (`,pairAgain`), or showing another paired server (`switchServer`, nil when
+    /// this device has no other server).
+    case unpaired(serverName: String, pairAgain: RetryAction, switchServer: UIMenu?)
     /// A failure. With `retry` the screen offers one "Retry" button; a screen
     /// with no way to reload passes nil and shows no button.
     case failed(title: String, message: String?, retry: RetryAction?)
@@ -84,6 +88,8 @@ extension LoadState {
             "\(title) \(message)"
         case .noResults(let query):
             String(localized: "No results for “\(query)”.")
+        case .unpaired(let serverName, _, _):
+            DevicePairingState.unpairedTitle(serverName: serverName)
         case .failed(let title, let message, _):
             [title, message].compactMap { $0 }.joined(separator: ". ")
         }
@@ -106,6 +112,7 @@ extension ConnectionAvailability {
         switch self {
         case .reconnecting: String(localized: "Reconnecting to the server…")
         case .offline: String(localized: "Server is offline")
+        case .unpaired(let serverName): DevicePairingState.unpairedTitle(serverName: serverName)
         }
     }
 }
@@ -173,6 +180,19 @@ extension UIContentUnavailableConfiguration {
             config.text = String(localized: "No Results")
             config.textProperties.color = fg
             config.secondaryText = String(localized: "No results for “\(query)”.")
+        case .unpaired(let serverName, let pairAgain, let switchServer):
+            config = empty()
+            config.image = UIImage(systemName: "key.slash")
+            // The red every surface gives a server it cannot use (Offline, Not
+            // Paired on its row, a chat's reconnect failure).
+            config.imageProperties.tintColor = palette.ui.red
+            config.text = DevicePairingState.unpairedTitle(serverName: serverName)
+            config.textProperties.color = fg
+            config.secondaryText = DevicePairingState.unpairedMessage(serverName: serverName)
+            config.setProminentButton(String(localized: "Pair Again"), action: pairAgain.run)
+            if let switchServer {
+                config.setSecondaryButton(String(localized: "Switch Server"), menu: switchServer)
+            }
         case .failed(let title, let message, let retry):
             config = empty()
             config.image = UIImage(systemName: "exclamationmark.triangle")
@@ -187,6 +207,16 @@ extension UIContentUnavailableConfiguration {
         config.secondaryTextProperties.color = comment
         if let background { config.background.backgroundColor = background }
         return config
+    }
+
+    /// A button under the prominent one that opens `menu` instead of running an
+    /// action (the unpaired state's Switch Server).
+    @MainActor
+    mutating func setSecondaryButton(_ title: String, menu: UIMenu) {
+        var button = UIButton.Configuration.gray()
+        button.title = title
+        self.secondaryButton = button
+        secondaryButtonProperties.menu = menu
     }
 
     /// The prominent button every load state uses (Retry, or a screen's one

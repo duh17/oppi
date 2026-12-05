@@ -61,13 +61,20 @@ private final class AppPlaceUnavailableViewController: UIViewController {
     override func updateProperties() {
         super.updateProperties()
         let palette = root.themeStore.activeThemeID.palette
-        let state: LoadState = connection?.serverCapabilities == nil
-            ? .loading(nil)
-            : .empty(
+        let state: LoadState
+        if let connection, let unpaired = UnpairedServerState.loadState(connection: connection, root: root) {
+            // No capabilities and no pairing: the place has no view to ask for, and
+            // "update the server" would be the wrong reason.
+            state = unpaired
+        } else if connection?.serverCapabilities == nil {
+            state = .loading(nil)
+        } else {
+            state = .empty(
                 title: String(localized: "\(placeTitle) Isn\u{2019}t Available"),
                 systemImage: "exclamationmark.triangle",
                 message: String(localized: "Update Oppi on this server to open \(placeTitle).")
             )
+        }
         contentUnavailableConfiguration = UIContentUnavailableConfiguration.loadState(
             state, palette: palette, background: root.themeStore.backgroundColor
         )

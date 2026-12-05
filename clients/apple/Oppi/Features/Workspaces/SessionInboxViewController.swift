@@ -319,6 +319,7 @@ final class SessionInboxViewController: UIViewController {
             showsProviderPrompt: showsProviderPrompt,
             showsPushDiscovery: showsPushDiscovery,
             refreshFailed: connection.map { $0.workspaceStore.lastSyncFailed || $0.sessionStore.lastSyncFailed } ?? false,
+            isUnpaired: connection?.devicePairing == .rejected,
             transportUnavailable: activeServerId.flatMap { id in
                 connection.map { connection in
                     SessionInboxTransportAvailability.isUnavailable(
@@ -737,8 +738,13 @@ final class SessionInboxViewController: UIViewController {
             )
         }
 
-        if state.refreshFailed, !data.isEmpty, let server = state.selectedServer {
-            next.appendSection(.cachedWarning, item: .cachedWarning, row: .cachedWarning(serverName: server.name))
+        // A refused pairing is why the data is cached, and pulling to retry is refused again.
+        if !data.isEmpty, let server = state.selectedServer {
+            if state.isUnpaired {
+                next.appendSection(.cachedWarning, item: .unpaired, row: .unpaired(server))
+            } else if state.refreshFailed {
+                next.appendSection(.cachedWarning, item: .cachedWarning, row: .cachedWarning(serverName: server.name))
+            }
         }
 
         if state.hasSearchQuery {
@@ -793,6 +799,7 @@ final class SessionInboxViewController: UIViewController {
 
     private func emptyState(_ state: InboxState) -> EmptyState {
         guard state.activeServerId != nil else { return .noServers }
+        if state.isUnpaired, let server = state.selectedServer { return .unpaired(server) }
         if state.isSyncing, let server = state.selectedServer {
             return .loading(serverName: server.name)
         }
@@ -836,6 +843,11 @@ final class SessionInboxViewController: UIViewController {
             content.textProperties.color = palette.ui.orange
             cell.contentConfiguration = content
             cell.accessibilityIdentifier = "workspace.sessionList.cachedWarning"
+        case .unpaired(let server):
+            UnpairedServerState.configureNoticeRow(
+                cell, server: server, root: root, palette: palette,
+                identifier: "workspace.sessionList.unpaired"
+            )
         case .searching:
             cell.contentConfiguration = UIContentUnavailableConfiguration.loadState(
                 .loading(String(localized: "Searching sessions…")),
@@ -874,6 +886,8 @@ final class SessionInboxViewController: UIViewController {
                     Task { await self?.retryVisibleServer() }
                 }
             )
+        case .unpaired(let server):
+            return UnpairedServerState.loadState(serverId: server.id, serverName: server.name, root: root)
         case .noActiveSessions(let serverName):
             return .empty(
                 title: String(localized: "No Active Sessions"),
@@ -1222,6 +1236,8 @@ private extension SessionInboxViewController {
         let showsProviderPrompt: Bool
         let showsPushDiscovery: Bool
         let refreshFailed: Bool
+        /// The server refused this device's pairing (`ServerConnection.devicePairing`).
+        let isUnpaired: Bool
         let transportUnavailable: Bool
         let isSyncing: Bool
     }
@@ -1255,6 +1271,7 @@ private extension SessionInboxViewController {
         case prompt
         case pushDiscovery
         case cachedWarning
+        case unpaired
         case searching
         case noMatches
         case empty
@@ -1270,6 +1287,7 @@ private extension SessionInboxViewController {
         case providerSetup(serverId: String, serverName: String)
         case pushDiscovery(serverId: String, status: PushDiscoveryCardConfiguration.Status)
         case cachedWarning(serverName: String)
+        case unpaired(PairedServer)
         case searching
         case noMatches(query: String)
         case empty(EmptyState)
@@ -1279,6 +1297,7 @@ private extension SessionInboxViewController {
         case noServers
         case loading(serverName: String)
         case unavailable(serverName: String, afterRetry: Bool)
+        case unpaired(PairedServer)
         case noActiveSessions(serverName: String)
     }
 

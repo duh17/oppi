@@ -23,6 +23,7 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
     enum Item: Hashable, Sendable {
         case server
         case cachedWarning
+        case unpaired
         case pluginsUnavailable
         case reloadLine(String)
         case row(String)
@@ -37,6 +38,8 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
         var hasSeveralServers: Bool
         var presentation: ServerExtensionListPresentation
         var catalog: ServerExtensionCatalogPresentationState
+        /// The server refused this device's pairing: its notice replaces the cached one.
+        var isUnpaired: Bool
         var pluginsUnavailable: String?
         var reload: ServerPluginReloadState?
         var canReload: Bool
@@ -141,6 +144,7 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
             hasSeveralServers: servers.count > 1,
             presentation: presentation,
             catalog: catalog,
+            isUnpaired: root.windowConnection?.devicePairing == .rejected,
             pluginsUnavailable: activeServerId.flatMap { store?.pluginsUnavailable(forServer: $0) },
             reload: reload,
             canReload: isConnected && reload != .reloading,
@@ -164,7 +168,7 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
         if state.server != nil {
             sections.append(ListSection(.server, items: [.server]))
             let notices: [Item] = [
-                state.catalog == .cachedOffline ? .cachedWarning : nil,
+                state.isUnpaired ? .unpaired : state.catalog == .cachedOffline ? .cachedWarning : nil,
                 state.pluginsUnavailable == nil ? nil : .pluginsUnavailable,
             ].compactMap { $0 }
             if !notices.isEmpty {
@@ -249,7 +253,7 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
                 state.server?.id, state.server?.name, state.server?.resolvedBadgeIcon,
                 state.serverState, state.hasSeveralServers,
             ]
-        case .cachedWarning:
+        case .cachedWarning, .unpaired:
             inputs = [state.server?.name]
         case .pluginsUnavailable:
             inputs = [state.pluginsUnavailable]
@@ -340,6 +344,13 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
         cell.accessibilityIdentifier = "extensions.cachedWarning"
     }
 
+    private lazy var unpairedRow = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, _ in
+        guard let self, let server = state?.server else { return }
+        UnpairedServerState.configureNoticeRow(
+            cell, server: server, root: root, palette: palette, identifier: "extensions.unpaired"
+        )
+    }
+
     private lazy var pluginsUnavailableRow = UICollectionView.CellRegistration<UICollectionViewListCell, Item> { [weak self] cell, _, _ in
         guard let self, let reason = state?.pluginsUnavailable else { return }
         var content = UIListContentConfiguration.subtitleCell()
@@ -387,7 +398,7 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
 
     // A registration must exist before the first row is dequeued.
     override func prepareRegistrations() {
-        _ = (serverRow, cachedWarningRow, pluginsUnavailableRow, reloadLineRow, extensionRow)
+        _ = (serverRow, cachedWarningRow, unpairedRow, pluginsUnavailableRow, reloadLineRow, extensionRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
@@ -396,6 +407,8 @@ final class ServerExtensionsViewController: ListScreenController<ServerExtension
             collectionView.dequeueConfiguredReusableCell(using: serverRow, for: indexPath, item: item)
         case .cachedWarning:
             collectionView.dequeueConfiguredReusableCell(using: cachedWarningRow, for: indexPath, item: item)
+        case .unpaired:
+            collectionView.dequeueConfiguredReusableCell(using: unpairedRow, for: indexPath, item: item)
         case .pluginsUnavailable:
             collectionView.dequeueConfiguredReusableCell(using: pluginsUnavailableRow, for: indexPath, item: item)
         case .reloadLine:

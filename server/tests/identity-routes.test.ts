@@ -280,6 +280,24 @@ describe("identity module", () => {
     });
   });
 
+  it("refuses a challenge for an unknown or revoked device with the unknown_device code", async () => {
+    const issueChallenge = vi.fn(() => null);
+    const ctx = { storage: { issueChallenge } } as unknown as RouteContext;
+    const dispatch = createIdentityRoutes(ctx, createRouteHelpers());
+    const res = makeResponse();
+    const handled = await dispatch({
+      method: "POST",
+      path: "/auth/challenge",
+      url: new URL("https://paired.example/auth/challenge"),
+      req: makeRequest({ deviceId: "dev_forgotten" }) as never,
+      res: res as never,
+    });
+    expect(handled).toBe(true);
+    expect(issueChallenge).toHaveBeenCalledWith("dev_forgotten");
+    expect(res.statusCode).toBe(404);
+    expect(JSON.parse(res.body)).toEqual({ error: "unknown_device" });
+  });
+
   it("returns 429 when a source bursts unauthenticated challenges", async () => {
     const issueChallenge = vi.fn(() => ({
       nonce: "n",
