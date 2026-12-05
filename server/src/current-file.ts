@@ -10,7 +10,7 @@ import { fileURLToPath } from "node:url";
 import { fileSha256, fileVersionKey } from "./file-digest.js";
 import { isNotModified, sendNotModified } from "./http-conditional.js";
 import { browseSizeLimit, getContentType } from "./file-serving-policy.js";
-import { expandHome, isPathWithinRoot } from "./path-utils.js";
+import { canonicalFilePath, expandHome, isPathWithinRoot } from "./path-utils.js";
 import { encodeHostResolvedPathHeader, expandExactHostPath } from "./host-file-path.js";
 import { logRejectedByteRange, parseByteRangeHeader } from "./http-range.js";
 import { workspaceMountRoot } from "./session-work-root.js";
@@ -107,7 +107,9 @@ export async function openVerifiedFile(
   try {
     const opened = await handle.stat({ bigint: true });
     const current =
-      (await realpath(filePath)) === filePath ? await stat(filePath, { bigint: true }) : undefined;
+      (await canonicalFilePath(filePath)) === filePath
+        ? await stat(filePath, { bigint: true })
+        : undefined;
     if (
       opened.isFile() &&
       current !== undefined &&
@@ -446,7 +448,7 @@ export async function resolveCurrentFilePath(
     const lexicalPath = resolveHostOriginPath(origin, requestedPath);
     if (!lexicalPath) return { kind: "not-found" };
     try {
-      return { kind: "ok", file: { realPath: await realpath(lexicalPath), lexicalPath } };
+      return { kind: "ok", file: { realPath: await canonicalFilePath(lexicalPath), lexicalPath } };
     } catch {
       return { kind: "not-found" };
     }
@@ -476,7 +478,7 @@ export async function resolveCurrentFilePath(
     if (!lexicalPath || !isPathWithinRoot(lexicalPath, root)) return { kind: "outside-root" };
     if (lexicalPath === root) return { kind: "not-found" };
     try {
-      return { kind: "ok", file: { realPath: await realpath(lexicalPath), lexicalPath } };
+      return { kind: "ok", file: { realPath: await canonicalFilePath(lexicalPath), lexicalPath } };
     } catch {
       return { kind: "not-found" };
     }
@@ -492,7 +494,7 @@ export async function resolveCurrentFilePath(
 
   let realPath: string;
   try {
-    realPath = await realpath(lexicalPath);
+    realPath = await canonicalFilePath(lexicalPath);
   } catch {
     return { kind: "not-found" };
   }

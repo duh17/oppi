@@ -38,7 +38,7 @@ import type { IncomingMessage } from "node:http";
 import { dirname, isAbsolute, join, resolve, basename } from "node:path";
 
 import { isWorkspaceEditorTextPath, MAX_WORKSPACE_FILE_EDIT_BYTES } from "./file-serving-policy.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { canonicalFilePath, isPathWithinRoot } from "./path-utils.js";
 import { KeyedMutex } from "./keyed-mutex.js";
 import type { Workspace, WorkspaceFileEditWriteResponse } from "./types.js";
 import { resolveWorkspaceUserPath } from "./workspace-user-path.js";
@@ -235,7 +235,7 @@ async function proveHandleInRoot(
   let realPath: string;
   try {
     opened = await handle.stat();
-    realPath = await fs.realpath(path);
+    realPath = await canonicalFilePath(path);
   } catch {
     return null;
   }
@@ -352,7 +352,7 @@ export async function inspectFileForEdit(input: FileEditTarget): Promise<FileEdi
 
   let canonical: string;
   try {
-    canonical = await fs.realpath(lexicalPath);
+    canonical = await canonicalFilePath(lexicalPath);
   } catch {
     return { kind: "not-found" };
   }

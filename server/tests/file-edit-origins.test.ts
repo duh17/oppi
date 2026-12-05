@@ -18,7 +18,28 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+/**
+ * One path answered with another hard-link name of its inode. Bun's `realpath`
+ * does this for a file with a second link: it names one of the inode's names,
+ * not necessarily the one asked for. A test sets an entry to reproduce that
+ * answer; every other path resolves normally.
+ */
+const realpathOtherName = vi.hoisted(() => new Map<string, string>());
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    realpath: (async (path: Parameters<typeof actual.realpath>[0], ...rest: unknown[]) =>
+      realpathOtherName.get(String(path)) ??
+      (actual.realpath as (...args: unknown[]) => Promise<string>)(
+        path,
+        ...rest,
+      )) as typeof actual.realpath,
+  };
+});
 
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createHostFileRoutes } from "../src/routes/host-files.js";
@@ -652,7 +673,14 @@ describe("home files that run code or hold credentials", () => {
     writeFileSync(secret, "secret\n");
     const alias = join(fixture.notebook, "keys.md");
     linkSync(secret, alias);
-    await expectNotEditable(fixture, alias, "ineligible");
+    // `realpath(alias)` may answer with the inode's other name. The answer is
+    // about the name the read used, so it is still ineligible, not protected.
+    realpathOtherName.set(alias, secret);
+    try {
+      await expectNotEditable(fixture, alias, "ineligible");
+    } finally {
+      realpathOtherName.delete(alias);
+    }
     expect(readFileSync(secret, "utf8")).toBe("secret\n");
 
     // The same rule holds when the bit appears between the read and the write.

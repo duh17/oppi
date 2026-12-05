@@ -1,4 +1,3 @@
-import { realpath } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { homedir } from "node:os";
 import { basename, extname, isAbsolute } from "node:path";
@@ -40,6 +39,7 @@ import {
   workspaceFileEditTarget,
 } from "../file-edit-owner.js";
 import { hasHomeCredentialName, isCredentialPath } from "../credential-paths.js";
+import { canonicalFilePath } from "../path-utils.js";
 import { decodeWorkspaceRoutePath, getContentType } from "../file-serving-policy.js";
 import { expandExactHostPath } from "../host-file-path.js";
 import { createLogger, type Logger } from "../logger.js";
@@ -250,7 +250,7 @@ export function createHostFileRoutes(
     if (!lexical) return { kind: "error", status: 404, message: "File not found" };
     let real: string;
     try {
-      real = await realpath(lexical);
+      real = await canonicalFilePath(lexical);
     } catch {
       // Host files are never created through the editor.
       return { kind: "error", status: 404, message: "File not found" };
