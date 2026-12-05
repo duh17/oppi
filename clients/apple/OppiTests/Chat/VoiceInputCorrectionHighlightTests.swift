@@ -14,10 +14,12 @@ struct VoiceInputCorrectionHighlightTests {
         let session = MockVoiceSession()
         let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         classicProvider.makeSessionHandler = { _, _ in session }
+        let clock = ManualNoticeClock()
 
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
-            systemAccess: systemAccess
+            systemAccess: systemAccess,
+            noticeEnvironment: clock.environment
         )
 
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
@@ -45,7 +47,13 @@ struct VoiceInputCorrectionHighlightTests {
         let highlightedText = highlighted.map { transcript.substring(with: $0) }
         #expect(highlightedText.contains(where: { $0.localizedCaseInsensitiveContains("world") }))
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(1), poll: .milliseconds(20)) {
+        #expect(await clock.waitForSleepers(1), "The fade must wait on the injected clock")
+        #expect(clock.requested == [VoiceInputManager.correctionHighlightDuration])
+
+        clock.advance(by: VoiceInputManager.correctionHighlightDuration - .milliseconds(1))
+        #expect(!manager.currentTranscriptCorrectionRanges.isEmpty, "The underline stays for the full fade")
+        clock.advance(by: .milliseconds(1))
+        #expect(await waitForMainActorCondition {
             manager.currentTranscriptCorrectionRanges.isEmpty
         }, "Correction underline should fade out quickly")
 

@@ -490,6 +490,8 @@ final class VoiceInputManager {
         return captureFailure
     }
     @ObservationIgnored private var captureFailureTimer: NoticeDismissTimer<VoiceCaptureTakeIdentity>!
+    /// The clock behind notice auto-dismissal and the correction underline fade.
+    @ObservationIgnored private let noticeEnvironment: NoticeTimerEnvironment
 
     #if DEBUG
     /// Publishes a failed take for the owner, as the capture pipeline would, so a
@@ -726,7 +728,7 @@ final class VoiceInputManager {
     private var captureStallRebuildsThisTake = 0
     private var captureRecoveryAudioBeganAt: ContinuousClock.Instant?
 
-    private static let correctionHighlightDuration: Duration = .milliseconds(600)
+    static let correctionHighlightDuration: Duration = .milliseconds(600)
     private static let captureStallTimeoutMs = 1_500
     private static let maxCaptureRebuildsPerTake = 2
 
@@ -779,6 +781,7 @@ final class VoiceInputManager {
         self.systemAccess = systemAccess
         self.screenAwakeController = screenAwakeController
         self.systemEvents = systemEvents
+        self.noticeEnvironment = noticeEnvironment
         captureFailureTimer = NoticeDismissTimer(environment: noticeEnvironment) { [weak self] take in
             guard self?.captureFailure?.take == take else { return }
             self?.dismissCaptureFailure()
@@ -2245,9 +2248,10 @@ final class VoiceInputManager {
         _ = clearCorrectionHighlight()
         correctionHighlightText = text
         correctionHighlightRanges = ranges
+        let environment = noticeEnvironment
         correctionHighlightTask = Task { [weak self] in
             do {
-                try await Task.sleep(for: Self.correctionHighlightDuration)
+                try await environment.sleep(Self.correctionHighlightDuration)
             } catch {
                 return
             }
