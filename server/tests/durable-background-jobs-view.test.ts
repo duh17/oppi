@@ -1,4 +1,4 @@
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
@@ -82,21 +82,33 @@ type LiveProcess = { pid: number; ppid: number; command: string };
  * descendant here, so it is not one of these and says nothing about this run.
  */
 function ownProcesses(): LiveProcess[] {
-  const table = execFileSync("ps", ["-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "command="], {
-    encoding: "utf8",
-  });
-  const shown: LiveProcess[] = [];
-  for (const line of table.split("\n")) {
-    const [, pid, ppid, command] = /^\s*(\d+)\s+(\d+)\s(.*)$/u.exec(line) ?? [];
-    if (command !== undefined) shown.push({ pid: Number(pid), ppid: Number(ppid), command });
+  // Parents only: two short numbers per process, so the whole machine stays a small read; whole
+  // command lines on a busy host run past one buffer, and only this tree's are needed.
+  const table = spawnSync("ps", ["-A", "-o", "pid=", "-o", "ppid="], { encoding: "utf8" });
+  if (table.status !== 0) throw new Error(`ps -A failed: ${table.stderr}`);
+  const parents = new Map<number, number>();
+  for (const line of table.stdout.split("\n")) {
+    const [, pid, ppid] = /^\s*(\d+)\s+(\d+)$/u.exec(line) ?? [];
+    if (pid !== undefined) parents.set(Number(pid), Number(ppid));
   }
   const children = new Map<number, number[]>();
-  for (const { pid, ppid } of shown) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+  for (const [pid, ppid] of parents) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
   // Walked down from this test process: `own` grows as it is walked, each process's children join it.
   const own = [process.pid];
   for (const pid of own) own.push(...(children.get(pid) ?? []));
-  const mine = new Set(own);
-  return shown.filter((row) => row.pid !== process.pid && mine.has(row.pid));
+  // The scan itself is a child of this process and ended with it.
+  const mine = own.slice(1).filter((pid) => pid !== table.pid);
+  if (mine.length === 0) return [];
+  // Only this tree's command lines; `ps -p` leaves out a pid that ended since the table above.
+  const shown = spawnSync("ps", ["-ww", "-o", "pid=", "-o", "command=", "-p", mine.join(",")], {
+    encoding: "utf8",
+  });
+  if (shown.status !== 0) return [];
+  return shown.stdout.split("\n").flatMap((line) => {
+    const [, pid, command] = /^\s*(\d+)\s+(.*)$/u.exec(line) ?? [];
+    if (pid === undefined) return [];
+    return [{ pid: Number(pid), ppid: parents.get(Number(pid))!, command: command! }];
+  });
 }
 
 /** The pid of the one of this test's own processes whose whole command line matches, once it runs. */
