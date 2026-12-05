@@ -178,9 +178,13 @@ struct ServerExtensionSummary: Codable, Sendable, Equatable, Identifiable {
     let source: ServerExtensionSource?
     /// The row's plugin, when it is one.
     let plugin: ServerPluginSummary?
-    /// Whether a saved Agent may name this row as a plugin: the server's rule, so the editor
-    /// offers exactly the plugins a launch can resolve. Nil from a server that predates v2.
+    /// Whether a saved Agent may name this row as a plugin on every engine: the server's rule, so
+    /// the editor offers exactly the plugins a launch can resolve. Nil from a server that predates
+    /// v2.
     let agentSelectable: Bool?
+    /// Whether an Agent may name this row only on the durable engine: an owner plugin with no
+    /// classic `index.ts`. Nil from a server that predates this rule.
+    let agentSelectableForDurable: Bool?
 
     init(
         id: String,
@@ -199,7 +203,8 @@ struct ServerExtensionSummary: Codable, Sendable, Equatable, Identifiable {
         kinds: [ServerExtensionRowKind]? = nil,
         source: ServerExtensionSource? = nil,
         plugin: ServerPluginSummary? = nil,
-        agentSelectable: Bool? = nil
+        agentSelectable: Bool? = nil,
+        agentSelectableForDurable: Bool? = nil
     ) {
         self.id = id
         self.name = name
@@ -218,6 +223,7 @@ struct ServerExtensionSummary: Codable, Sendable, Equatable, Identifiable {
         self.source = source
         self.plugin = plugin
         self.agentSelectable = agentSelectable
+        self.agentSelectableForDurable = agentSelectableForDurable
     }
 }
 

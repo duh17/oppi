@@ -206,6 +206,25 @@ final class AgentNativeEditDraft {
         if selected { selectedPlugins.insert(name) } else { selectedPlugins.remove(name) }
     }
 
+    /// The plugins only a durable Agent may name, by the name a session selects: an owner plugin
+    /// with no classic entry.
+    private var durableOnlyPluginNames: Set<String> {
+        guard let serverId = connection.currentServerId else { return [] }
+        return Set(
+            connection.serverResourceStore.extensions(forServer: serverId)
+                .filter { $0.agentSelectableForDurable == true }
+                .map { pluginName($0) }
+        )
+    }
+
+    /// Sets the engine this Agent requires. Leaving Durable drops the plugins only durable can
+    /// run: a classic session cannot load them, and a launch that names one fails.
+    func setRequiredEngine(_ engine: SessionEngine?) {
+        requiredEngine = engine
+        guard engine != .durable else { return }
+        selectedPlugins.subtract(durableOnlyPluginNames)
+    }
+
     func selectMcpServer(_ name: String, _ selected: Bool) {
         mcpSelection[name] = selected ? mcpSelection[name] ?? .all : nil
     }
@@ -257,19 +276,26 @@ final class AgentNativeEditDraft {
         return connection.serverResourceStore.skills(forServer: serverId)
     }
 
-    /// The plugins an Agent may name, in name order: the server marks them (`agentSelectable`),
-    /// so the core, a toggle's package, or a built-in with no tool is never offered, and a
-    /// name the server does not offer shows as "Not on this server" instead. A row without a
-    /// plugin summary is still a plugin (the live `secret` row is one): its tools are what it
-    /// contributes. A plugin is selected by the name its installed extension has, which is the
-    /// name a session selects it by, so one name is one row: the built-in's, when the owner's
-    /// Pi package links Oppi's own (`background-jobs`) and an older server marks both.
+    /// The plugins an Agent may name, in name order: the server marks them (`agentSelectable`,
+    /// or `agentSelectableForDurable` for a plugin with no classic entry), so the core, a
+    /// toggle's package, or a built-in with no tool is never offered, and a name the server does
+    /// not offer shows as "Not on this server" instead. A row without a plugin summary is still a
+    /// plugin (the live `secret` row is one): its tools are what it contributes. A plugin is
+    /// selected by the name its installed extension has, which is the name a session selects it
+    /// by, so one name is one row: the built-in's, when the owner's Pi package links Oppi's own
+    /// (`background-jobs`) and an older server marks both.
     var availablePlugins: [ServerExtensionSummary] {
         guard let serverId = connection.currentServerId else { return [] }
         var byName: [String: ServerExtensionSummary] = [:]
-        for plugin in connection.serverResourceStore.extensions(forServer: serverId) where plugin.agentSelectable == true {
+        for plugin in connection.serverResourceStore.extensions(forServer: serverId)
+        where plugin.agentSelectable == true || plugin.agentSelectableForDurable == true {
             let name = pluginName(plugin)
-            if let kept = byName[name], kept.isBuiltIn || !plugin.isBuiltIn { continue }
+            if let kept = byName[name] {
+                // A built-in wins over the owner's link of it, and a row every engine can name
+                // wins over a durable-only one of the same name.
+                if kept.isBuiltIn || !plugin.isBuiltIn { continue }
+                if kept.agentSelectable == true && plugin.agentSelectable != true { continue }
+            }
             byName[name] = plugin
         }
         return byName.values.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
@@ -287,14 +313,19 @@ final class AgentNativeEditDraft {
     var pluginChoices: [AgentCapabilityChoice] {
         var choices = availablePlugins.map { plugin in
             let tools = pluginTools(plugin)
+            // A plugin with no classic entry is listed on every Agent and says why it cannot be
+            // chosen yet: naming it in a classic session would fail the launch.
+            let durableOnly = plugin.agentSelectableForDurable == true && requiredEngine != .durable
             return AgentCapabilityChoice(
                 name: pluginName(plugin),
                 title: plugin.name,
                 subtitle: tools.isEmpty
                     ? nil
                     : tools.prefix(3).joined(separator: ", ") + (tools.count > 3 ? ", …" : ""),
-                isAvailable: plugin.state != .error,
-                status: plugin.state == .error ? (plugin.loadError ?? "Cannot load") : nil
+                isAvailable: plugin.state != .error && !durableOnly,
+                status: durableOnly
+                    ? "Needs the Durable engine"
+                    : (plugin.state == .error ? (plugin.loadError ?? "Cannot load") : nil)
             )
         }
         choices += unlisted(selectedPlugins, listed: choices.map(\.name)) { name in

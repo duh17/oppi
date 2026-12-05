@@ -496,7 +496,7 @@ final class AgentNativeEditViewController: ListScreenController<
                 menu: { [weak self] in
                     options.map { option in
                         SettingsMenuOption(title: Self.engineTitle(option), selected: engine == option) { [weak self] in
-                            self?.draft.requiredEngine = option
+                            self?.draft.setRequiredEngine(option)
                         }
                     }
                 }

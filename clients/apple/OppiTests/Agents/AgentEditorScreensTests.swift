@@ -16,7 +16,8 @@ struct AgentEditorScreensTests {
     private func makeAgent(
         capabilities: AgentCapabilities? = nil,
         context: AgentContext? = nil,
-        workspaceIds: [String]? = nil
+        workspaceIds: [String]? = nil,
+        requiredEngine: SessionEngine? = nil
     ) -> StoredAgentDefinition {
         StoredAgentDefinition(
             id: "agent-editor-tests",
@@ -30,7 +31,12 @@ struct AgentEditorScreensTests {
                 icon: .defaultValue,
                 capabilities: capabilities,
                 context: context,
-                launchConstraints: workspaceIds.map { AgentLaunchConstraints(allowedWorkspaceIds: $0) }
+                launchConstraints: workspaceIds == nil && requiredEngine == nil
+                    ? nil
+                    : AgentLaunchConstraints(
+                        allowedWorkspaceIds: workspaceIds,
+                        requiredEngine: requiredEngine
+                    )
             ),
             createdAt: Date(timeIntervalSince1970: 1),
             updatedAt: Date(timeIntervalSince1970: 1),
@@ -637,6 +643,81 @@ struct AgentEditorScreensTests {
         #expect(AgentEditorURLProtocol.savedAgent?.definition.capabilities?.plugins == ["background-jobs"])
     }
 
+    /// A plugin with only `server.ts` is a durable Agent's to name: a classic session cannot load
+    /// it, so the page lists it with the reason and leaves it off until the engine is Durable.
+    @Test("a plugin with no classic entry needs the Durable engine")
+    func pluginOnlyNeedsDurableEngine() async throws {
+        let editor = makeEditor()
+        AgentEditorURLProtocol.addExtensions([
+            AgentEditorURLProtocol.durableOnlyPlugin("durable-only", tools: ["durable_only"]),
+        ])
+        let screen = try Screen(editor)
+        defer { screen.hide() }
+
+        let plugins = try #require(await screen.waitForButton("agent.nativeEdit.plugins"))
+        plugins.sendActions(for: .touchUpInside)
+        var page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
+        let unavailable = try #require(
+            await screen.waitForButton("agent.nativeEdit.plugin.durable-only", in: page.view)
+        )
+        #expect(!unavailable.isEnabled)
+        #expect(
+            screen.visibleViews(of: UILabel.self, in: page.view).compactMap(\.text)
+                .contains("Needs the Durable engine")
+        )
+
+        screen.navigation.popViewController(animated: false)
+        let engine = try #require(await screen.waitForButton("agent.nativeEdit.requiredEngine"))
+        try Screen.choose("Durable", in: engine)
+        plugins.sendActions(for: .touchUpInside)
+        page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
+        let chosen = try #require(
+            await screen.waitForButton("agent.nativeEdit.plugin.durable-only", in: page.view)
+        )
+        #expect(chosen.isEnabled)
+        chosen.sendActions(for: .touchUpInside)
+        #expect(await screen.waitFor {
+            screen.button("agent.nativeEdit.plugin.durable-only", in: page.view)?
+                .accessibilityValue?.hasPrefix("Selected") == true
+        })
+
+        screen.navigation.popViewController(animated: false)
+        try await screen.saveAndWait()
+
+        let saved = AgentEditorURLProtocol.savedAgent?.definition
+        #expect(saved?.capabilities?.plugins == ["durable-only"])
+        #expect(saved?.launchConstraints?.requiredEngine == .durable)
+    }
+
+    @Test("leaving the Durable engine drops a plugin only durable can run")
+    func leavingDurableDropsPluginOnlySelections() async throws {
+        let editor = makeEditor(
+            agent: makeAgent(
+                capabilities: AgentCapabilities(plugins: ["durable-only"]),
+                requiredEngine: .durable
+            )
+        )
+        AgentEditorURLProtocol.addExtensions([
+            AgentEditorURLProtocol.durableOnlyPlugin("durable-only", tools: ["durable_only"]),
+        ])
+        let screen = try Screen(editor)
+        defer { screen.hide() }
+
+        let plugins = try #require(await screen.waitForButton("agent.nativeEdit.plugins"))
+        plugins.sendActions(for: .touchUpInside)
+        let page = try #require(await screen.waitForPushedPage(AgentCapabilitySelectionViewController.self))
+        let chosen = try #require(
+            await screen.waitForButton("agent.nativeEdit.plugin.durable-only", in: page.view)
+        )
+        #expect(chosen.accessibilityValue?.hasPrefix("Selected") == true)
+        screen.navigation.popViewController(animated: false)
+
+        // A saved Agent must launch on classic too, so leaving Durable drops it.
+        let engine = try #require(await screen.waitForButton("agent.nativeEdit.requiredEngine"))
+        try Screen.choose("Any engine", in: engine)
+        #expect(await screen.waitFor { screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "None" })
+    }
+
     @Test("an unlisted workspace stays choosable when it is already chosen, and the runtime filters the rest")
     func workspacePageFiltersByRuntime() async throws {
         let connection = makeConnection()
@@ -1009,6 +1090,20 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
             kind: .directory, provenance: provenance("~/.pi/agent/plugins"), path: "/plugins/\(name)",
             state: .on, loadError: nil, warnings: [], isRemovable: false, contributedTools: tools,
             kinds: [.piExtension], source: .owner, plugin: nil, agentSelectable: true
+        )
+    }
+
+    /// A row the server marks for a durable Agent only: an owner plugin with no classic entry.
+    static func durableOnlyPlugin(_ name: String, tools: [String]) -> ServerExtensionSummary {
+        ServerExtensionSummary(
+            id: "extension_\(name)", name: name, description: "The \(name) plugin.", kind: .directory,
+            provenance: provenance("~/.pi/agent/plugins"), path: "/plugins/\(name)", state: .on,
+            loadError: nil, warnings: [], isRemovable: false, kinds: [.plugin], source: .owner,
+            plugin: ServerPluginSummary(
+                extensionName: name, required: false, enabled: true, runtimes: ["host"],
+                tools: tools, hooks: [], sections: [], wraps: [], tasks: [], loadError: nil, kept: false
+            ),
+            agentSelectableForDurable: true
         )
     }
 

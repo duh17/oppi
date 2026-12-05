@@ -904,6 +904,24 @@ describe("which rows a saved Agent may name", () => {
     expect(marked.agentSelectable).toBe(true);
   });
 
+  it("offers an owner plugin with no classic entry to a durable Agent only", () => {
+    const marked = withAgentSelectable(
+      row({
+        kinds: ["plugin"],
+        contributedTools: [],
+        plugin: { tools: ["durable_run"] } as ServerExtensionSummary["plugin"],
+      }),
+    );
+    expect(marked.agentSelectable).toBeUndefined();
+    expect(marked.agentSelectableForDurable).toBe(true);
+  });
+
+  it("offers a package with both entries to every Agent", () => {
+    const marked = withAgentSelectable(row({ kinds: ["plugin", "pi-extension"] }));
+    expect(marked.agentSelectable).toBe(true);
+    expect(marked.agentSelectableForDurable).toBeUndefined();
+  });
+
   it("leaves a toggle's package to its switch", () => {
     for (const name of ["ask", "subagents"]) {
       expect(withAgentSelectable(row({ name })).agentSelectable).toBeUndefined();

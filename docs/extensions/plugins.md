@@ -20,6 +20,8 @@ my-feature/
   index.ts       classic Pi extension (classic sessions, terminal Pi)
 ```
 
+In the Agents editor, a package with only `server.ts` can be chosen once the Agent's Engine is **Durable**; one that also ships `index.ts` can be named on either engine.
+
 `definePlugin` accepts:
 
 - `extension` — tools, prompt sections, hooks, and tasks from `defineExtension`. Its `name` is the enable/disable switch (`oppi extensions disable <name>`).
@@ -102,6 +104,8 @@ npm install --save-dev oppi@npm:oppi-server@<version>
 ```
 
 Set `"module": "NodeNext"` and `"moduleResolution": "NodeNext"` in `tsconfig.json`. The installed copy is for TypeScript only; at runtime the server supplies its own `oppi/v1`.
+
+A classic `index.ts` also needs `@earendil-works/pi-coding-agent` as a dev dependency, at the version your server ships, for Pi's extension API types. A plugin with only `server.ts` gets its types from `oppi/v1` and does not need it.
 
 ## Keep state
 

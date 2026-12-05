@@ -139,12 +139,14 @@ export interface ServerExtensionSummary {
   contributedToolDetails?: ServerToolSummary[];
   contributedCommands?: string[];
   /**
-   * Whether a saved Agent may name this row as a plugin. The rule is the v1 migration's: a
-   * classic extension classic sessions can load (`user` or project scope, not a shipped
-   * built-in) that brings tools. A built-in plugin's tools are Oppi's own and are always there;
-   * a row with no tools offers nothing to choose.
+   * Whether a saved Agent may name this row on every engine: a classic extension a classic
+   * session can load (with tools or only hooks), or a built-in feature plugin with tools. A
+   * toggle's package is the switch's, not a choice.
    */
   agentSelectable?: boolean;
+  /** Whether a saved Agent may name this row only on the durable engine: an owner plugin with no
+   * classic `index.ts`, which a classic launch cannot load. */
+  agentSelectableForDurable?: boolean;
 }
 
 export type ServerExtensionRowKind = "plugin" | "pi-extension";

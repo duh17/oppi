@@ -1029,6 +1029,7 @@ describe("plugins on the extension list", () => {
       kinds: ["plugin"],
       source: "owner",
       state: "on",
+      agentSelectableForDurable: true,
       plugin: {
         extension: "durable-only",
         required: false,
@@ -1047,6 +1048,7 @@ describe("plugins on the extension list", () => {
         kept: false,
       },
     });
+    expect(durableOnly.agentSelectable).toBeUndefined();
     expect(durableOnly.plugin?.loadError).toBeUndefined();
     // Its tools are a durable session's, never a classic Agent's tool group.
     expect(durableOnly.contributedTools).toBeUndefined();

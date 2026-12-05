@@ -1,7 +1,7 @@
 /**
- * Which rows of the extension list a saved Agent may name as a plugin. One rule for the server's
- * list and the v1 migration's catalog (`agent-migration-catalogs.ts`), so an Agent the app offers
- * is one that launches.
+ * Which rows of the extension list a saved Agent may name as a plugin: a classic extension every
+ * Agent may name, or a plugin only the durable engine can run. The v1 migration's catalog
+ * (`agent-migration-catalogs.ts`) keeps to the classic rule, because a v1 Agent ran classic.
  */
 import { AGENT_TOGGLE_TOOLS } from "./agent-capabilities.js";
 import type { ServerExtensionSummary } from "./server-resource-service.js";
@@ -11,7 +11,7 @@ function rowTools(summary: ServerExtensionSummary): string[] {
   return [...new Set([...(summary.plugin?.tools ?? []), ...(summary.contributedTools ?? [])])];
 }
 
-/** Marks a row a saved Agent may name. */
+/** Marks a row a saved Agent may name, on every engine or on the durable one only. */
 export function withAgentSelectable(summary: ServerExtensionSummary): ServerExtensionSummary {
   // A toggle's package is the switch's (`ask`, `subagents`): naming it in an Agent would say the
   // same thing twice, and the migration leaves it to the toggle too.
@@ -25,14 +25,21 @@ export function withAgentSelectable(summary: ServerExtensionSummary): ServerExte
     summary.plugin !== undefined &&
     !summary.plugin.required &&
     summary.name !== "oppi-live-voice";
-  // An owner's Pi package is selectable whether it brings tools or only hooks (a permission
-  // gate): either is what an Agent may want. A built-in that brings no tool follows its own
-  // switch for every session.
+  // An owner's classic package is selectable whether it brings tools or only hooks (a permission
+  // gate): either is what an Agent may want. An owner plugin with no classic entry is selectable
+  // on durable, which resolves a plugin by name; a classic session cannot load it, so the editor
+  // offers it only to an Agent that requires durable. A built-in that brings no tool follows its
+  // own switch for every session.
+  const owner = summary.source !== "built-in";
+  const classic = owner && summary.kinds.includes("pi-extension");
+  const durableOnly = owner && summary.kinds.includes("plugin") && !classic;
   const selectable =
-    ((builtInFeature && rowTools(summary).length > 0) ||
-      (summary.source !== "built-in" && summary.kinds.includes("pi-extension"))) &&
+    ((builtInFeature && rowTools(summary).length > 0) || classic || durableOnly) &&
     !togglePackages.has(summary.name);
-  return selectable ? { ...summary, agentSelectable: true } : summary;
+  if (!selectable) return summary;
+  return durableOnly
+    ? { ...summary, agentSelectableForDurable: true }
+    : { ...summary, agentSelectable: true };
 }
 
 /**
@@ -46,9 +53,17 @@ export function withAgentChoices(
   const builtIns = new Set(
     marked.filter((row) => row.source === "built-in" && row.agentSelectable).map((row) => row.name),
   );
-  return marked.map(({ agentSelectable, ...row }) =>
-    agentSelectable && (row.source === "built-in" || !builtIns.has(row.name))
-      ? { ...row, agentSelectable }
-      : row,
-  );
+  return marked.map(({ agentSelectable, agentSelectableForDurable, ...row }) => {
+    if (
+      (agentSelectable || agentSelectableForDurable) &&
+      (row.source === "built-in" || !builtIns.has(row.name))
+    ) {
+      return {
+        ...row,
+        ...(agentSelectable ? { agentSelectable } : {}),
+        ...(agentSelectableForDurable ? { agentSelectableForDurable } : {}),
+      };
+    }
+    return row;
+  });
 }
