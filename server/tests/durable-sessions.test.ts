@@ -342,9 +342,9 @@ const conversationOf = (storage: Storage, session: Session | string) =>
     .conversationId as ConversationId;
 
 /**
- * For a test that boots many sessions: each start opens a durable conversation and a Pi agent, and
- * the worktree ones run git as well. That boot is the test's cost, not a wait it could skip: about
- * a second idle, and 6 to 10 times that while other suites load the host.
+ * The one test that waits on the pill's rows: it starts ten children, one of them again, and reads
+ * the pill, a plugin document the widget writes on its own tick, a pass at a time rather than on an
+ * event. That is about a second idle, and several times that while other suites load the host.
  */
 const MANY_SESSIONS_TIMEOUT_MS = 30_000;
 
@@ -2358,13 +2358,16 @@ describe("durable-native threads", () => {
       const childRequests = () =>
         requests.filter((request) => request.users[0]?.includes("WORK_COMMIT"));
       await f.manager.startSession(f.parent.id, f.workspace);
+      const parentEvents = observe(f.manager, f.parent.id);
+      // The spawn waits for its child's answer, so the parent's turn ends after the spawn's result:
+      // the turn's end is the product's own signal that the child has answered.
+      const spawned = parentEvents.next((message) => message.type === "agent_end");
       await f.manager.sendPrompt(f.parent.id, "Delegate it");
+      await spawned;
       const harness = await f.harness();
       const parentConversation = conversationOf(f.storage, f.parent);
-      await until(
-        async () => (await toolResults(harness, parentConversation)).length === 1,
-        "spawn",
-      );
+      // The spawn answered once, with the child's answer, before the parent's turn ended.
+      expect(await toolResults(harness, parentConversation)).toHaveLength(1);
       const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
       const childConversation = conversationOf(f.storage, child);
       const worktree = (await listWorkspaceWorktrees(f.workspace, { dataDir: f.dir })).find(
@@ -2377,7 +2380,10 @@ describe("durable-native threads", () => {
         (await harness.snapshot(Subagents, parentConversation, context))?.children.Worker?.progress,
       ).toMatchObject({ ahead: 1, head: tip });
       await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
-      await until(() => !f.manager.isActive(child.id), "the child to stop");
+      // Oppi stops a child once it settles, and the wake below needs it stopped. Checked before
+      // subscribing, so a stop that already happened is not waited for again.
+      if (f.manager.isActive(child.id))
+        await observe(f.manager, child.id).next((message) => message.type === "session_ended");
       const agentBefore = await harness.snapshot(AgentDoc, childConversation, context);
       const [firstChildRequest] = childRequests();
 
@@ -2391,13 +2397,21 @@ describe("durable-native threads", () => {
       // A message from its parent cannot start it. The parent hears why once, nothing tries
       // again, and the child's conversation is untouched.
       const starts = vi.spyOn(f.manager, "startSession");
+      // The reporter answers the failed wake with one report in the parent's conversation, and the
+      // server broadcasts that user message: wait for the report itself, not for its text to show.
+      const reported = parentEvents.next(
+        (message) =>
+          message.type === "message_end" &&
+          message.role === "user" &&
+          message.content.includes("could not start:"),
+      );
       await f.manager.sendPrompt(f.parent.id, "Again please");
+      await reported;
+      await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
       const failures = async () =>
         (await userTexts(harness, parentConversation)).filter((text) =>
           text.includes("could not start:"),
         );
-      await until(async () => (await failures()).length === 1, "the failed wake's report");
-      await (await harness.conversation(parentConversation, context))!.waitForIdle(context);
       expect(await failures()).toHaveLength(1);
       expect(starts.mock.calls.filter(([id]) => id === child.id)).toHaveLength(1);
       expect(f.manager.isActive(child.id)).toBe(false);
@@ -2470,12 +2484,12 @@ describe("durable-native threads", () => {
 
       // Its next turn runs in the recreated checkout, with the note before the new message and
       // the system prompt it always had.
+      const answered = observe(f.manager, child.id).next((message) => message.type === "agent_end");
       await f.manager.sendPrompt(child.id, "WHERE are you");
-      await until(
-        async () => (await toolResults(harness, childConversation)).length === 2,
-        "the resumed child's bash",
-      );
-      expect((await toolResults(harness, childConversation))[1]!.text.trim()).toBe(worktree.path);
+      await answered;
+      const results = await toolResults(harness, childConversation);
+      expect(results).toHaveLength(2);
+      expect(results[1]!.text.trim()).toBe(worktree.path);
       const resumedRequest = childRequests().find((request) =>
         request.users.at(-1)?.includes("WHERE"),
       )!;
@@ -2483,7 +2497,6 @@ describe("durable-native threads", () => {
       expect(resumedRequest.system).toBe(firstChildRequest!.system);
       expect(resumedRequest.system).toContain(worktree.path);
     },
-    MANY_SESSIONS_TIMEOUT_MS,
   );
 
   it("gives concurrent spawns of one name distinct worktrees", async () => {
