@@ -7,6 +7,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -103,7 +104,14 @@ exec ${JSON.stringify(realGit)} "$@"
   chmodSync(join(bin, "git"), 0o755);
 }
 
-/** A repository whose README is committed, then changed: one changed file. */
+/**
+ * A repository whose README is committed, then changed: one changed file.
+ *
+ * The changed text is longer than "initial\n" on purpose. Git's index caches a file's size and
+ * ctime/mtime, and this git compares the times in whole seconds: a rewrite of the same size in
+ * the same second as `git add` reads as unchanged once the index is written again a second
+ * later, because the entry is no longer racily clean and git trusts the cached stat.
+ */
 function repoWithChangedReadme(prefix: string): string {
   const root = mkdtempSync(join(tmpdir(), prefix));
   git(root, ["init", "--initial-branch=main"]);
@@ -112,7 +120,7 @@ function repoWithChangedReadme(prefix: string): string {
   writeFileSync(join(root, "README.md"), "initial\n");
   git(root, ["add", "README.md"]);
   git(root, ["commit", "-m", "initial"]);
-  writeFileSync(join(root, "README.md"), "changed\n");
+  writeFileSync(join(root, "README.md"), "changed by the test\n");
   return root;
 }
 
@@ -227,16 +235,8 @@ describe("workspaces module", () => {
   });
 
   it("includes compact git summaries only when requested", async () => {
-    const root = mkdtempSync(join(tmpdir(), "oppi-workspace-catalog-git-"));
+    const root = repoWithChangedReadme("oppi-workspace-catalog-git-");
     try {
-      git(root, ["init", "--initial-branch=main"]);
-      git(root, ["config", "user.email", "oppi-test@example.invalid"]);
-      git(root, ["config", "user.name", "Oppi Test"]);
-      writeFileSync(join(root, "README.md"), "initial\n");
-      git(root, ["add", "README.md"]);
-      git(root, ["commit", "-m", "initial"]);
-      writeFileSync(join(root, "README.md"), "changed\n");
-
       const workspace: Workspace = {
         id: "ws-1",
         name: "Default",
@@ -342,6 +342,11 @@ describe("workspaces module", () => {
       // The folder could be read now, but the catalog no longer waits for it: it
       // answers without the counts and looks again in the background.
       writeFileSync(index, intact);
+      // Put the restored index's mtime past the change's stat second, as waiting a second
+      // would: git then trusts its cached stat instead of treating the entry as racily clean.
+      // The test exercises that path without depending on the second in which it runs.
+      const later = new Date(Date.now() + 2_000);
+      utimesSync(index, later, later);
       expect(await catalogGitSummary()).toBeUndefined();
       // The look that finds the first summary tells clients.
       await vi.waitFor(() => expect(emitWorkspaceGitChanged).toHaveBeenCalledWith("ws-1"), {
