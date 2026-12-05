@@ -73,17 +73,72 @@ const callsPromptedTool: FauxResponseFactory = (transcript) => {
   return fauxAssistantMessage([fauxToolCall(tool, args)], { stopReason: "toolUse" });
 };
 
-/** The pid of the one process whose whole command line is `command`, once it runs. */
-async function pidOf(command: string): Promise<number> {
+/** A running process, as `ps` reads it: its pid, its parent's pid, and its whole command line. */
+type LiveProcess = { pid: number; ppid: number; command: string };
+
+/**
+ * The processes under this test process now. A job is spawned detached, so it stays a descendant of
+ * the test that started it; a job another run left behind was handed to `launchd`, and is nobody's
+ * descendant here, so it is not one of these and says nothing about this run.
+ */
+function ownProcesses(): LiveProcess[] {
+  const table = execFileSync("ps", ["-A", "-ww", "-o", "pid=", "-o", "ppid=", "-o", "command="], {
+    encoding: "utf8",
+  });
+  const shown: LiveProcess[] = [];
+  for (const line of table.split("\n")) {
+    const [, pid, ppid, command] = /^\s*(\d+)\s+(\d+)\s(.*)$/u.exec(line) ?? [];
+    if (command !== undefined) shown.push({ pid: Number(pid), ppid: Number(ppid), command });
+  }
+  const children = new Map<number, number[]>();
+  for (const { pid, ppid } of shown) children.set(ppid, [...(children.get(ppid) ?? []), pid]);
+  // Walked down from this test process: `own` grows as it is walked, each process's children join it.
+  const own = [process.pid];
+  for (const pid of own) own.push(...(children.get(pid) ?? []));
+  const mine = new Set(own);
+  return shown.filter((row) => row.pid !== process.pid && mine.has(row.pid));
+}
+
+/** The pid of the one of this test's own processes whose whole command line matches, once it runs. */
+async function pidOf(command: RegExp): Promise<number> {
   let pid = 0;
   await vi.waitFor(() => {
-    const found = execFileSync("pgrep", ["-f", `^${command}$`], { encoding: "utf8" })
-      .trim()
-      .split("\n");
-    expect(found).toHaveLength(1);
-    pid = Number(found[0]);
+    const found = ownProcesses().filter((row) => command.test(row.command));
+    expect(found.map((row) => row.pid)).toHaveLength(1);
+    pid = found[0]!.pid;
   });
   return pid;
+}
+
+/**
+ * A process whose command line is `command`'s, which no run owns any more: what a run killed before
+ * its cleanup leaves behind, and never this run's to find, stop, or wait for. Its shell ends at once
+ * and `launchd` takes the process, so it is no descendant of this test.
+ */
+async function strayProcess(command: string): Promise<number> {
+  // The redirect keeps the stray from holding the pipe open past its shell, which would leave the
+  // pid unread.
+  const shell = spawn("/bin/sh", ["-c", `${command} >/dev/null 2>&1 & echo $!`], {
+    stdio: ["ignore", "pipe", "ignore"],
+  });
+  let said = "";
+  shell.stdout.on("data", (chunk: Buffer) => (said += chunk.toString()));
+  // The shell ends at once and `launchd` takes the process as it does, so by its end the stray is
+  // nobody's child.
+  await new Promise((resolve) => shell.once("close", resolve));
+  const pid = Number(/^(\d+)\n/u.exec(said)?.[1] ?? Number.NaN);
+  strays.push(pid);
+  expect(pid).toBeGreaterThan(0);
+  return pid;
+}
+
+/** Ends `pid`: a process that is gone already is nothing to do. */
+function end(pid: number): void {
+  try {
+    process.kill(pid, "SIGKILL");
+  } catch {
+    // It ended first.
+  }
 }
 
 function alive(pid: number): boolean {
@@ -106,6 +161,8 @@ async function freePort(): Promise<number> {
 const managers: SessionManager[] = [];
 const sockets: FakeScreensSocket[] = [];
 const children: ChildProcess[] = [];
+/** The strays these tests made: not this process's own, so they are ended by pid. */
+const strays: number[] = [];
 const previous = { agentDir: process.env.PI_CODING_AGENT_DIR, path: process.env.PATH };
 /** Each `ps` the server runs, one line of arguments each: a shim ahead of the real one. */
 let psLog: string;
@@ -121,6 +178,7 @@ beforeEach(() => {
 afterEach(async () => {
   for (const ws of sockets.splice(0)) ws.terminate();
   for (const child of children.splice(0)) child.kill("SIGKILL");
+  for (const pid of strays.splice(0)) end(pid);
   serveViewSessions(undefined);
   serveDeviceHostToPlugins(undefined);
   announceViewListings(undefined);
@@ -251,8 +309,10 @@ describe("the jobs view", () => {
     // A process on this machine the chat did not start.
     const outsider = spawn("sleep", ["300"], { stdio: "ignore" });
     children.push(outsider);
+    // A command line only this run can match: a copy of this test running beside it carries another.
+    const sleeperCommand = `sleep 301.${process.pid}`;
 
-    await f.call("background_job", { action: "start", command: "sleep 301" });
+    await f.call("background_job", { action: "start", command: sleeperCommand });
     await f.call("background_job", {
       action: "start",
       command: `node -e "const h = require('http'); h.createServer((q, s) => s.end('ok')).listen(${local}, '127.0.0.1'); h.createServer((q, s) => s.end('ok')).listen(${wide}, '0.0.0.0')"`,
@@ -334,7 +394,7 @@ describe("the jobs view", () => {
     await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual(["Jobs · 2 running"]));
 
     // Stop: SIGTERM to the sleep, which ends; the model hears the job was cancelled.
-    const sleeper = await pidOf("sleep 301");
+    const sleeper = await pidOf(new RegExp(`^${sleeperCommand}$`, "u"));
     expect(alive(sleeper)).toBe(true);
     let seen = app.ws.sent.length;
     app.send({ type: "act", watch: "w1", call: "c1", action: "stop", row: "bash-1" });
@@ -354,7 +414,7 @@ describe("the jobs view", () => {
     );
 
     // Stop on the server: its whole tree ends, the server's listening process with it.
-    const serverPid = await pidOf(`node -e .*listen\\(${wide}.*`);
+    const serverPid = await pidOf(new RegExp(`^node -e .*listen\\(${wide}.*`, "u"));
     seen = app.ws.sent.length;
     app.send({ type: "act", watch: "w1", call: "c2", action: "stop", row: "bash-2" });
     expect(await app.frame("result", seen)).toEqual({ type: "result", call: "c2", ok: true });
@@ -389,10 +449,17 @@ describe("the jobs view", () => {
   it("keeps two chats' jobs apart: each stops only its own process, though their tasks share ids", async () => {
     const a = await fixture();
     const b = await a.chat("Other jobs");
+    // Command lines only this run can match: another run's leftover, and a copy of this test running
+    // beside it, carry other numbers.
+    const commandA = `sleep 311.${process.pid}`;
+    const commandB = `sleep 312.${process.pid}`;
+    // A process another run left behind, with the same command line as A's job: it is neither this
+    // run's to find, to stop, nor to wait for.
+    const stray = await strayProcess(commandA);
     // Each chat's store numbers its own tasks: the two jobs' runners share a task id.
     await Promise.all([
-      a.call("background_job", { action: "start", command: "sleep 311" }),
-      b.call("background_job", { action: "start", command: "sleep 312" }),
+      a.call("background_job", { action: "start", command: commandA }),
+      b.call("background_job", { action: "start", command: commandB }),
     ]);
     const app = a.app();
     watch(app, "wa", "background-jobs", a.session);
@@ -405,8 +472,8 @@ describe("the jobs view", () => {
       },
       { timeout: 15_000 },
     );
-    const pidA = await pidOf("sleep 311");
-    const pidB = await pidOf("sleep 312");
+    const pidA = await pidOf(new RegExp(`^${commandA}$`, "u"));
+    const pidB = await pidOf(new RegExp(`^${commandB}$`, "u"));
     expect(alive(pidA) && alive(pidB)).toBe(true);
 
     // Stop in chat A ends A's process and leaves B's running.
@@ -417,6 +484,8 @@ describe("the jobs view", () => {
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     expect(alive(pidB)).toBe(true);
     expect(row(app.replica("wb"), "bash-1")?.status?.text).toMatch(/^Running/u);
+    // Neither Stop touched the leftover, whatever its command line says.
+    expect(alive(stray)).toBe(true);
     process.kill(pidB, "SIGKILL");
   }, 60_000);
 });
