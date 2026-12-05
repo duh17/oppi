@@ -2000,7 +2000,12 @@ case "$sub" in
     ;;
   shutdown)
     printf '%s\\n' "$sub \${1:-}" >> "$dir/simctl.log"
-    : > "$dir/fail-query"
+    # Only the shutdown after the test run fails its group query. A simulator recycled
+    # before the run (a readiness retry, say) stops cleanly: no test action has run yet,
+    # and the run must still reach the test and write its final summary.
+    if [[ -f "$dir/xcodebuild.args" ]] && grep -qxE 'test(-without-building)?' "$dir/xcodebuild.args"; then
+      printf '%s\\n' "$$" > "$dir/fail-pgid"
+    fi
     exit 0
     ;;
   *)
@@ -2014,8 +2019,9 @@ esac
     writeFileSync(
       join(bin, "pgrep"),
       `#!/bin/bash
-if [[ -f '${fake}/fail-query' ]]; then
-  /bin/rm '${fake}/fail-query'
+# Fail the query of the shutdown that followed the test, and no other group's.
+if [[ "\${1:-}" == "-g" && "\${2:-}" == "$(cat '${fake}/fail-pgid' 2>/dev/null)" ]]; then
+  /bin/rm '${fake}/fail-pgid'
   : > '${fake}/injected'
   exit 2
 fi
@@ -2034,7 +2040,12 @@ exec /usr/bin/pgrep "$@"
       OPPI_SIM_POOL_WAIT: "0",
       OPPI_SIM_SLIM: "0",
       OPPI_SIM_POOL_KEEP_BOOTED: "0",
-      OPPI_SIM_POOL_BOOT_TIMEOUT: "1",
+      // Force the clean-boot shutdown before the test, so the fixture always has a pre-test
+      // shutdown whose group query must succeed; only the shutdown after the test fails.
+      OPPI_SIM_POOL_FORCE_CLEAN_BOOT: "1",
+      // No 1 s boot deadline: every fake simctl call succeeds, so only a fake scheduled late by a
+      // loaded gate could trip it into a recycle this test does not exercise. The test's own bound
+      // still covers a fake that never returns.
       OPPI_SIM_POOL_PROGRESS_POLL: "0.05",
       OPPI_SIM_RUNTIME: "com.apple.CoreSimulator.SimRuntime.iOS-18-5",
     };
