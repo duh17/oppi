@@ -119,6 +119,43 @@ describe("red lanes", () => {
     expect(guessCause("error TS2322: Type 'string' is not assignable to type 'number'.", []).cause).toBe("compile");
   });
 
+  test("a test file that fails to load is a test failure, not a warn log line that quotes a type error", () => {
+    // A 2026-12-05 land-queue gate: 2,206 tests passed, but one test file failed to load. The server's own
+    // warn-level update log quoted an `error TS2322` string, so the lane was called compile.
+    const warn = '{"ts":"2026-12-05T05:17:36.329Z","level":"warn","event":"server_update.install_failed","component":"server_update","version":"0.0.1","error":"src/server.ts(1,7): error TS2322: Type \'string\' is not assignable to type \'number\'."}';
+    const output = [
+      warn,
+      " FAIL  tests/durable-sessions.test.ts [ tests/durable-sessions.test.ts ]",
+      " Test Files  1 failed | 131 passed (132)",
+      "      Tests  2206 passed (2206)",
+    ].join("\n");
+    expect(failedTestsInOutput(output)).toEqual(["server/tests/durable-sessions.test.ts"]);
+    expect(guessCause(output, failedTestsInOutput(output))).toEqual({ cause: "test-failure", evidence: "server/tests/durable-sessions.test.ts" });
+    // Even with no parsed test (the bug), the warn line alone is not compiler output and the FAIL line is the cause.
+    expect(guessCause(output, [])).toEqual({ cause: "test-failure", evidence: "FAIL  tests/durable-sessions.test.ts [ tests/durable-sessions.test.ts ]" });
+    expect(guessCause(warn, [])).toEqual({ cause: "unknown", evidence: null });
+  });
+
+  test("a bun test (fail) line names the failing test, and a passing test's name is not a cause", () => {
+    // A 2026-12-05 land-queue gate: the harness lane ran `bun test`, one test failed, and the guess was
+    // `selector`, matched on the name of a passing test (`unknown profile`) instead of the failing one.
+    const output = [
+      "[pre-push] (pass) batch gate plan > an unknown profile in a scope is an error [0.03ms]",
+      "[pre-push] (pass) batch gate plan > an unknown test, an undeclared suite, or an unknown profile is an error, not an empty run [0.05ms]",
+      "[pre-push] (fail) sim-pool CLI > post-build failed group query does not report CLI success [17494.12ms]",
+      "[pre-push] 1 tests failed:",
+      "[pre-push] (fail) sim-pool CLI > post-build failed group query does not report CLI success [17494.12ms]",
+      "[pre-push]  307 pass",
+      "[pre-push]  1 fail",
+    ].join("\n");
+    expect(failedTestsInOutput(output)).toEqual(["sim-pool CLI > post-build failed group query does not report CLI success"]);
+    expect(guessCause(output, failedTestsInOutput(output))).toEqual({
+      cause: "test-failure",
+      evidence: "sim-pool CLI > post-build failed group query does not report CLI success",
+    });
+    expect(guessCause("[pre-push] (pass) batch gate plan > an unknown profile in a scope is an error [0.03ms]", [])).toEqual({ cause: "unknown", evidence: null });
+  });
+
   test("a lost build volume is infrastructure, whatever compile errors and failed tests it left behind", () => {
     const output = [
       "[pre-push] [sim-pool] build volume lost: /x/clients/apple/.build/logs/build-1.log disappeared mid-build; stopping xcodebuild (pid 9) without retry",
@@ -152,8 +189,10 @@ describe("red lanes", () => {
       "[ui-shards] FAILED OppiUITests/A/testRed",
       "[unit-shards] FAILED OppiTests/S/red()",
       "\x1b[31m FAIL \x1b[39m tests/a.test.ts > group > case",
+      "(fail) group > case [1.00ms]",
+      "(fail) group > case without a timing",
     ].join("\n");
-    expect(failedTestsInOutput(output)).toEqual(["OppiUITests/A/testRed", "OppiTests/S/red()", "server/tests/a.test.ts > group > case"]);
+    expect(failedTestsInOutput(output)).toEqual(["OppiUITests/A/testRed", "OppiTests/S/red()", "server/tests/a.test.ts > group > case", "group > case", "group > case without a timing"]);
   });
 
   test("a red lane of a land-queue batch is one ledger row with a labelled guess; outside a batch nothing is written", () => {

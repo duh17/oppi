@@ -170,17 +170,23 @@ export function zeroTestLine(selectors: string[], matchedNothing: boolean): stri
 
 // ── Failing tests and the cause of a red lane ──
 
+/** A bun test result line that is not a failure (`(pass) <name> [1.23ms]`, a gate prefixes them with its lane): an outcome, not a cause. */
+const BUN_NON_FAIL_RESULT = /^\s*(?:\[[\w-]+\] )?\((?:pass|skip|todo)\) /;
+
 /**
  * Test ids a lane's output names as failing: the shard runners' `FAILED <id>` lines (the tests that
- * stayed red after their rerun) and Vitest `FAIL <file> > <test>` lines. XCTest case lines are not
- * read here: a shard's output tail repeats first-run failures that its rerun may have cleared, so
+ * stayed red after their rerun), Vitest `FAIL <file> > <test>` lines, including a test file that
+ * failed to load (`FAIL <file> [ <file> ]`), and bun test `(fail) <name>` lines. XCTest case lines are
+ * not read here: a shard's output tail repeats first-run failures that its rerun may have cleared, so
  * XCTest failures come from a run's own sim-pool log (failedXCTestCases).
  */
 export function failedTestsInOutput(output: string): string[] {
   const text = output.replace(ANSI, "");
   const ids = [
     ...[...text.matchAll(/^\[(?:unit|ui)-shards\] FAILED (\S+)$/gm)].map((match) => match[1]),
-    ...[...text.matchAll(/^ FAIL +(\S+\.test\.ts(?: > .+?)?)\s*$/gm)].map((match) => `server/${match[1]}`),
+    ...[...text.matchAll(/^ FAIL +(\S+\.test\.ts(?: > .+?)?)(?: \[[^\]]*\])?\s*$/gm)].map((match) => `server/${match[1]}`),
+    // `(fail) <file> > <group> > <test> [1.23ms]`, which a gate prefixes with its lane (`[pre-push] `).
+    ...[...text.matchAll(/^\s*(?:\[[\w-]+\] )?\(fail\) (.+?)(?: \[\d+(?:\.\d+)?ms\])?\s*$/gm)].map((match) => match[1]),
   ];
   return [...new Set(ids)];
 }
@@ -199,9 +205,13 @@ const NO_TESTS_RAN: [Cause, RegExp][] = [
   ["quarantine", /quarantine (?:expired|entry)/],
 ];
 
-/** First match wins, once a named failing test has been ruled out: the tests ran and this is why. */
+/**
+ * First match wins, once a named failing test has been ruled out: the tests ran and this is why.
+ * A structured log record (`"level":"warn"`, `"event":"server_update.install_failed"`) can quote
+ * a compiler error from a fixture or a failed probe; only the lane's own compiler output counts.
+ */
 const CAUSE_SIGNALS: [Cause, RegExp][] = [
-  ["compile", /\.swift:[0-9]+:[0-9]+: error:|Compiler\/linker errors|\*\* (?:TEST )?BUILD FAILED \*\*|error TS[0-9]+:|\] build failed \(exit/],
+  ["compile", /^(?!.*"(?:level|event)"\s*:\s*").*?(?:\.swift:[0-9]+:[0-9]+: error:|Compiler\/linker errors|\*\* (?:TEST )?BUILD FAILED \*\*|error TS[0-9]+:|\] build failed \(exit)/],
   ["infra", /busy or quarantined|slots? \(slots [^)]*\) busy|hang detected|stalled before opening|INFRASTRUCTURE|[Uu]nable to boot|failed to boot|could not start|Test runner never began|Lost connection to the test|EADDRINUSE|server (?:failed|did not start)|no tests ran/],
   ["test-failure", /^Test Case '.+' failed|^✘ Test |^ FAIL |test failures in|Issue recorded/m],
 ];
@@ -216,7 +226,9 @@ const CAUSE_SIGNALS: [Cause, RegExp][] = [
  * wins over a named test.
  */
 export function guessCause(output: string, failedTests: string[]): { cause: Cause; evidence: string | null } {
-  const lines = output.replace(ANSI, "").split("\n");
+  // A test's name is not a cause: a passing test named "an unknown profile in a scope is an error"
+  // matched the selector signal and outranked the one test that actually failed.
+  const lines = output.replace(ANSI, "").split("\n").filter((text) => !BUN_NON_FAIL_RESULT.test(text));
   for (const [cause, signal] of failedTests.length > 0 ? NO_TESTS_RAN : [...NO_TESTS_RAN, ...CAUSE_SIGNALS]) {
     const line = lines.find((text) => signal.test(text));
     if (line !== undefined) return { cause, evidence: line.trim().slice(0, 240) };
