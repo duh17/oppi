@@ -23,6 +23,7 @@ import { isDeepStrictEqual } from "node:util";
 import { isNotModified, sendNotModified } from "./http-conditional.js";
 import { logRejectedByteRange, parseByteRangeHeader } from "./http-range.js";
 import { generateId } from "./id.js";
+import { restoreMirroredFile } from "./state-store/state-mirror.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
 import { asRecord } from "./json-shape.js";
 
@@ -1346,13 +1347,26 @@ export async function getSessionAttachment(
   const relativeName = record.storageKey.split("/").pop();
   if (!relativeName) return null;
   const filePath = join(sessionDir(dataDir, sessionId), relativeName);
-  try {
-    const info = await stat(filePath);
-    if (!info.isFile()) return null;
-    return { record, path: filePath, size: info.size };
-  } catch {
-    return null;
-  }
+  const found = async (): Promise<{
+    record: SessionAttachmentRecord;
+    path: string;
+    size: number;
+  } | null> => {
+    try {
+      const info = await stat(filePath);
+      if (!info.isFile()) return null;
+      return { record, path: filePath, size: info.size };
+    } catch {
+      return null;
+    }
+  };
+  // A new disk under a state store gets media back on first read, not at start.
+  return (
+    (await found()) ??
+    ((await restoreMirroredFile(dataDir, `session-attachments/${sessionId}/${relativeName}`))
+      ? found()
+      : null)
+  );
 }
 
 export function streamSessionAttachment(

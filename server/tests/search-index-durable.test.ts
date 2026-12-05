@@ -122,7 +122,7 @@ async function durableFixture() {
     readTranscriptAddition: (_session, afterEntryId, throughEntryId) =>
       readAddition(afterEntryId, throughEntryId),
     holdStore: async () => () => {},
-    storeModifiedAtMs: async () => Infinity,
+    storeFreshness: async () => ({ modifiedAtMs: Infinity }),
   };
   return { id: id as number, harness, turn, source, readTranscript, readAddition, resume };
 }
@@ -277,7 +277,7 @@ describe("SearchIndex durable sessions", () => {
         id === broken.id ? Promise.reject(lockError) : f.source.readTranscript(id, through),
       readTranscriptAddition: f.source.readTranscriptAddition,
       holdStore: (id) => (id === broken.id ? Promise.reject(lockError) : f.source.holdStore(id)),
-      storeModifiedAtMs: f.source.storeModifiedAtMs,
+      storeFreshness: f.source.storeFreshness,
     });
 
     const result = await index.startBackgroundSync([broken, good]);
@@ -315,7 +315,7 @@ describe("SearchIndex durable sessions", () => {
         held.add(storeOf(id));
         return () => held.delete(storeOf(id));
       },
-      storeModifiedAtMs: f.source.storeModifiedAtMs,
+      storeFreshness: f.source.storeFreshness,
     });
 
     const result = await index.startBackgroundSync(sessions, { budgetMs: 0 });
@@ -345,6 +345,8 @@ describe("SearchIndex durable sessions", () => {
         failing: new Set<string>(),
         cutOff: false,
         modifiedAt: { A: 1, B: 1 } as Record<string, number>,
+        /** Set for stores in a state store: their revision stands in for file mtimes. */
+        revision: {} as Record<string, number>,
         /** One server start: a new index over the same directory, synced once, then closed. */
         async boot(query = "dikdik") {
           s.holds = [];
@@ -366,7 +368,10 @@ describe("SearchIndex durable sessions", () => {
               s.holds.push(sessions.find((x) => x.id === id)!.serverDurable!.storeId!);
               return () => {};
             },
-            storeModifiedAtMs: async (storeId) => s.modifiedAt[storeId]!,
+            storeFreshness: async (storeId) =>
+              s.revision[storeId] === undefined
+                ? { modifiedAtMs: s.modifiedAt[storeId]! }
+                : { revision: s.revision[storeId] },
           };
           const result = await index.startBackgroundSync(sessions, { budgetMs: 0 });
           const hits = closed ? [] : index.search(query).map((hit) => hit.sessionId);
@@ -412,6 +417,23 @@ describe("SearchIndex durable sessions", () => {
       await s.f.turn("numbat prompt", "aardwolf reply");
       s.modifiedAt.A = Date.now() + 60_000;
 
+      const { result, hits } = await s.boot("aardwolf");
+      expect(result).toMatchObject({ reindexed: 2, skipped: 1 });
+      expect(s.holds).toEqual(["A"]);
+      expect(hits).toEqual(["s0", "s1"]);
+    });
+
+    it("in a state store, leaves a store closed until its revision moves past the one read before the last sync", async () => {
+      const s = await servers();
+      s.revision = { A: 4, B: 9 };
+      await s.boot();
+
+      const unchanged = await s.boot();
+      expect(unchanged.result).toMatchObject({ skipped: 3, added: 0 });
+      expect(s.holds).toEqual([]);
+
+      await s.f.turn("numbat prompt", "aardwolf reply");
+      s.revision.A = 5;
       const { result, hits } = await s.boot("aardwolf");
       expect(result).toMatchObject({ reindexed: 2, skipped: 1 });
       expect(s.holds).toEqual(["A"]);
@@ -482,7 +504,7 @@ describe("SearchIndex durable sessions", () => {
           readTranscriptAddition: (id, after, through) =>
             sourceOf(id).readTranscriptAddition(id, after, through),
           holdStore: async () => () => {},
-          storeModifiedAtMs: async (storeId) => modifiedAt[storeId]!,
+          storeFreshness: async (storeId) => ({ modifiedAtMs: modifiedAt[storeId]! }),
         };
         await index.startBackgroundSync(sessions, { budgetMs: 0 });
         const hits = index.search("pangolin").map((hit) => hit.sessionId);

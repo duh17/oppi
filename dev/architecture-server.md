@@ -9,6 +9,7 @@ The server owns sessions, workspace access, runtime configuration, and the mobil
 | [Blocks and HTTP/WebSocket boundaries](architecture-server/blocks-and-boundaries.md) | Block owners, listeners, routes, file writes, upgrade paths |
 | [Session runtime](architecture-server/runtime.md) | Runtime dispatch, managed SDK, server durable, subagents, Agents and schedules, mirror |
 | [Read models and event stream](architecture-server/read-models.md) | List buckets, session change views, app-event allowlist |
+| [State storage](architecture-server/state-storage.md) | What the data directory holds, what must survive, the state store seam |
 | [Tool inspection](architecture-server/tool-inspection.md) | Producer facts, renderer registry, full output |
 | [Durable conversation stream](architecture-server/durable-conversation-stream.md) | `attach` / `snapshot` / `update` replica wire |
 | [Durable extension UI](architecture-server/durable-extension-ui.md) | Durable dialogs, notification slots, cards, background jobs |

@@ -76,6 +76,8 @@
     "bench:hotpath": "tsx bench/server-hotpath.bench.ts",
     "bench:hotpath:gate": "npm run bench:correctness && tsx bench/run-gate.ts --suite hotpath --runs 3 --metric-set avg --max-regression-pct 15 --min-baseline-us 0.2 --max-absolute-regression-us 0.05",
     "bench:review-diff": "tsx bench/review-diff.bench.ts",
+    "bench:state-store": "tsx bench/state-store.bench.ts",
+    "state-store:reference": "tsx scripts/state-store-reference.ts",
     "bench:review-diff:gate": "tsx bench/run-gate.ts --suite review-diff --runs 3 --metric-set avg --max-regression-pct 25 --min-baseline-us 50 --max-absolute-regression-us 100",
     "bench:compare": "tsx bench/compare-metrics.ts",
     "lint": "eslint src/ plugins/ bench/",

@@ -44,7 +44,10 @@ export function createDurableSearchSource(
       const host = await (await runtime()).openHost(requireDurableStoreId(session));
       return host.retain("search-index");
     },
-    storeModifiedAtMs: async (storeId) => {
+    storeFreshness: async (storeId) => {
+      // In a state store there are no local files: its revision is one cheap read.
+      const revision = await (await runtime()).storeRevision(storeId);
+      if (revision !== undefined) return { revision };
       const { durableStoreSqlitePath } = await import("./durable-store.js");
       const sqlite = durableStoreSqlitePath(storage.getDataDir(), storeId);
       const mtime = (path: string, missing: number): Promise<number> =>
@@ -52,7 +55,9 @@ export function createDurableSearchSource(
           (file) => file.mtimeMs,
           () => missing,
         );
-      return Math.max(await mtime(sqlite, Infinity), await mtime(`${sqlite}-wal`, 0));
+      return {
+        modifiedAtMs: Math.max(await mtime(sqlite, Infinity), await mtime(`${sqlite}-wal`, 0)),
+      };
     },
   };
 }

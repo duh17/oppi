@@ -6,6 +6,7 @@
 import { isAbsolute, normalize, relative as relativePath } from "node:path";
 
 import { sessionWorkRoot } from "./session-work-root.js";
+import { stateStoreClient } from "./state-store/remote-sqlite.js";
 import { plainRelativePath } from "./storage/pins-store.js";
 import { hasUrlScheme } from "./tool-mutations.js";
 import type { DurableHarness, SessionHost } from "./durable-harness.js";
@@ -75,7 +76,7 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
     import("./durable-internal-urls.js"),
   ]);
   bindInternalUrlHints(() => storage.getConfig().oppiDocsPrompt?.enabled === true);
-  const runtime = new DurableHarness(storage.getDataDir());
+  const runtime = new DurableHarness(storage.getDataDir(), undefined, stateStoreClient());
   runtime.onHostOpened = (host) => owner.fenceStopped([host]);
   runtime.onHostRecovered = (host, failure) => owner.recoverSessions(host, failure);
   // A running Session's record is newer than the stored one until it is saved.

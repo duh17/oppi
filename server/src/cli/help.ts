@@ -174,6 +174,7 @@ const HELP_TOPICS: HelpTopic[] = [
       "On first run, serve creates owner credentials, enables TLS, and prints a pairing QR. It uses Tailscale TLS when `tailscale cert` can issue a certificate for this machine, otherwise self-signed TLS. It keeps any tls.mode other than disabled, and keeps disabled when publicUrl + proxy.trustedPeers configure a trusted HTTP reverse proxy.",
       "Until a device has enrolled, a start in a terminal prints a fresh pairing QR unless an invite is still pending. Without a terminal (a background service, a log) it prints none. Run 'oppi pair' for a new code; it replaces any pending invite.",
       "Ctrl+C stops the foreground server and disconnects every paired device. 'oppi server install' keeps it running in the background.",
+      "With OPPI_STATE_STORE_URL set (and OPPI_STATE_STORE_TOKEN, its bearer token), serve keeps durable chats in that state store and copies the rest of the server's state there, restoring it before it starts on a new disk.",
     ],
     examples: [{ command: "oppi serve" }, { command: "oppi serve --host mac-studio.local" }],
   },

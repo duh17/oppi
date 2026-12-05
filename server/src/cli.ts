@@ -20,6 +20,7 @@ import type { Storage } from "./storage.js";
 import { MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
 import { SHORT_INVITE_MAX_TTL_MS } from "./device-pairing.js";
 import type { Server } from "./server.js";
+import type { StateMirror } from "./state-store/state-mirror.js";
 import {
   applyHostEnv,
   prependPathEntry,
@@ -218,7 +219,11 @@ function chooseFirstRunTlsMode(
 
 // ─── Commands ───
 
-async function cmdServe(storage: Storage, pairHost?: string): Promise<void> {
+async function cmdServe(
+  storage: Storage,
+  pairHost?: string,
+  stateMirror?: StateMirror,
+): Promise<void> {
   const { Server: ServerClass } = await import("./server.js");
   // An owner token only means first-run setup ran; "paired" needs an enrolled device.
   const hasOwnerToken = storage.hasOwnerToken();
@@ -260,6 +265,10 @@ async function cmdServe(storage: Storage, pairHost?: string): Promise<void> {
     await target.stop().catch((err: unknown) => {
       console.error(c.red("Shutdown error:"), safeErrorMessage(err));
     });
+    // After the server stopped writing: the last sync takes what it wrote at shutdown.
+    await stateMirror?.stop().catch((err: unknown) => {
+      console.error(c.red("State store sync failed:"), safeErrorMessage(err));
+    });
   }
 
   // Stop, then re-exec this process. A failed exec brings up a fresh Server instead.
@@ -275,6 +284,7 @@ async function cmdServe(storage: Storage, pairHost?: string): Promise<void> {
           ...(restartNeededVersion ? { restartNeededVersion } : {}),
         });
         await server.start();
+        stateMirror?.start();
         shuttingDown = false;
       },
     ).catch((err: unknown) => {
@@ -328,6 +338,7 @@ async function cmdServe(storage: Storage, pairHost?: string): Promise<void> {
   // The log is this process's stdout and stderr under launchd, so it outlives in-process restarts.
   startServerLogRotation(storage.getDataDir());
   await server.start();
+  stateMirror?.start();
 
   await printServeListeners(server, config);
   console.log(`  Data:      ${c.dim(storage.getDataDir())}`);
@@ -1430,15 +1441,19 @@ export async function runCliMain(args: readonly string[] = process.argv.slice(2)
         // its value so every reader in this process and the sessions it starts agrees.
         const dataDirFlag = flags["data-dir"];
         if (dataDirFlag) process.env.OPPI_DATA_DIR = resolve(dataDirFlag);
-        const [{ Storage: StorageClass }, { setUpAutoNamePackage }] = await Promise.all([
-          import("./storage.js"),
-          import("./auto-name-package.js"),
-        ]);
+        const [{ Storage: StorageClass }, { setUpAutoNamePackage }, { openStateMirror }] =
+          await Promise.all([
+            import("./storage.js"),
+            import("./auto-name-package.js"),
+            import("./state-store/state-mirror.js"),
+          ]);
+        // Before Storage opens the files it restores; a store it cannot read stops the start.
+        const stateMirror = await openStateMirror(process.env.OPPI_DATA_DIR || undefined);
         const storage = new StorageClass(process.env.OPPI_DATA_DIR || undefined, {
           migrateWorkspaceFolders: true,
         });
         await setUpAutoNamePackage({ dataDir: storage.getDataDir() });
-        await cmdServe(storage, flags.host);
+        await cmdServe(storage, flags.host, stateMirror);
       }
       break;
 

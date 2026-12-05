@@ -61,6 +61,10 @@
       "words": 440,
       "reason": "Session list, trace, search index, touched-file views, and app-event allowlist (~335 words; headroom max(15%, 100 words))."
     },
+    "dev/architecture-server/state-storage.md": {
+      "words": 1100,
+      "reason": "Data directory inventory (owner, format, size, must-survive, state store placement per path) and the state store seam's owners and invariants: one protocol, store open/delete, mirror restore rule, single writer, loss window (~950 words; headroom max(15%, 100 words))."
+    },
     "dev/architecture-server/runtime.md": {
       "words": 1540,
       "reason": "Session runtime owners and invariants: dispatch, managed SDK/sandbox, server durable (harness, stores, restart, MCP, extensions), subagents, branching, Agents/schedules, and mirror (~1,340 words; headroom max(15%, 100 words))."

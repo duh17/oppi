@@ -28,9 +28,9 @@ Part of [Oppi server architecture](../architecture-server.md).
 ### Harness and stores
 
 - `DurableHarness` (`durable-harness.ts`) owns the shared `ModelRuntime`, registry, reloads, run-policy settings, and extension lists (wired via one `bind(...)`; layout in `durable-store.ts`, plugin catalog in `durable-plugin-catalog.ts`).
-- Each root session tree gets a `SessionHost` store at `$OPPI_DATA_DIR/durable/sessions/<rootSessionId>/` (`meta.json`, `session.sqlite`, proper-lockfile directory lock), idle-closed when unused. `Session.serverDurable.storeId` is the root session id.
+- Each root session tree gets a `SessionHost` store at `$OPPI_DATA_DIR/durable/sessions/<rootSessionId>/` (`meta.json`, `session.sqlite`, proper-lockfile directory lock), idle-closed when unused. `Session.serverDurable.storeId` is the root session id. A state store replaces `session.sqlite` ([State storage](state-storage.md#state-store-seam)).
 - Store open fences stopped conversations (`SessionManager.fenceStopped`) using `Storage.listDurableStoreSessions` (never a server-wide session scan) and aborts their tasks without reading background-jobs docs. Multi-session readers hold the store open with `SessionHost.retain`.
-- Startup search catch-up skips stores whose `session.sqlite`/`-wal` mtimes trail `durable_store_synced:<storeId>` by >2 s when all sessions have current rows.
+- Startup search catch-up skips stores whose `session.sqlite`/`-wal` mtimes trail `durable_store_synced:<storeId>` by >2 s (state store: unchanged revision) when all sessions have current rows.
 - `SessionHost` exposes `controller()` (`DurableAgentController`: request-id dedupe, `oppi.request-content` fingerprint, admission, failure cards), `models()`, and `transcript()`. Every client input passes through the controller (`clientTurnId` becomes `requestId`; prefixes in `durable-request-ids.ts` are reserved).
 - `DurableBackend` + `DurableClassicEvents` (`durable-classic-events.ts`) remain the classic-event facade over the conversation view watch (`pi.live`, `pi.inbox`, `onRunState`) for server consumers (Live Voice, telemetry).
 

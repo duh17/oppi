@@ -94,12 +94,21 @@ export interface DurableSearchSource {
   ): Promise<SearchTranscriptContent | null>;
   /** Keep the session's store open until the returned release runs. */
   holdStore(sessionId: string): Promise<() => void>;
-  /** Newest write time (epoch ms) of the store's files; Infinity when they cannot be read. */
-  storeModifiedAtMs(storeId: string): Promise<number>;
+  /** What tells whether the store changed since a catch-up began. */
+  storeFreshness(storeId: string): Promise<DurableStoreFreshness>;
 }
+
+/**
+ * A store's newest file write time (epoch ms; Infinity when the files cannot be read), or, for a
+ * store in a state store, its revision, which moves with every commit.
+ */
+export type DurableStoreFreshness = { modifiedAtMs: number } | { revision: number };
 
 /** `fts_schema` key holding when a durable store's last complete catch-up began (epoch ms). */
 const durableStoreSyncedKey = (storeId: string): string => `durable_store_synced:${storeId}`;
+/** `fts_schema` key holding a state store revision read before that catch-up. */
+const durableStoreRevisionKey = (storeId: string): string =>
+  `${durableStoreSyncedKey(storeId)}:revision`;
 
 /**
  * How far a file's mtime may trail the clock at the write: Linux stamps files from a coarse clock
@@ -1328,14 +1337,17 @@ export class SearchIndex {
 
   /**
    * Whether startup catch-up can leave this store closed: its files are older than the start of
-   * its last complete catch-up, and every session in it still has an index row for its current
-   * conversation, title, and workspace. Any doubt means a full pass.
+   * its last complete catch-up (or its state store revision is the one read before it), and
+   * every session in it still has an index row for its current conversation, title, and
+   * workspace. Any doubt means a full pass.
    */
-  private async durableStoreUnchanged(
+  private durableStoreUnchanged(
     storeId: string,
     sessionIds: string[],
     indexed: Set<string>,
-  ): Promise<boolean> {
+    freshness: DurableStoreFreshness | undefined,
+  ): boolean {
+    if (!freshness) return false;
     const row = this.db
       .prepare("SELECT value FROM fts_schema WHERE key = ?")
       .get(durableStoreSyncedKey(storeId)) as { value: string } | undefined;
@@ -1354,8 +1366,13 @@ export class SearchIndex {
         return false;
       }
     }
-    const modifiedAt = await this.durableSource?.storeModifiedAtMs(storeId).catch(() => Infinity);
-    return modifiedAt !== undefined && modifiedAt < syncedAt - STORE_MTIME_SLACK_MS;
+    if ("revision" in freshness) {
+      const revision = this.db
+        .prepare("SELECT value FROM fts_schema WHERE key = ?")
+        .get(durableStoreRevisionKey(storeId)) as { value: string } | undefined;
+      return revision !== undefined && Number(revision.value) === freshness.revision;
+    }
+    return freshness.modifiedAtMs < syncedAt - STORE_MTIME_SLACK_MS;
   }
 
   private isIndexedFromDurable(session: Session): boolean {
@@ -2233,7 +2250,11 @@ export class SearchIndex {
       const storeId = first && durableStoreId(first);
       // The mark predates the pass and is written only after a clean one, so a crash, a failed
       // session, or a write landing during the pass leaves the store due next time.
-      if (storeId && (await this.durableStoreUnchanged(storeId, storeSessionIds, ftsIds))) {
+      // Read before the pass, like its time mark: a write during the pass moves it on.
+      const freshness = !storeId
+        ? undefined
+        : await this.durableSource?.storeFreshness(storeId).catch(() => undefined);
+      if (storeId && this.durableStoreUnchanged(storeId, storeSessionIds, ftsIds, freshness)) {
         result.skipped += storeSessionIds.length;
         sessionsChecked += storeSessionIds.filter((id) => snapshotDurableIds.has(id)).length;
         continue;
@@ -2277,9 +2298,11 @@ export class SearchIndex {
         release?.();
       }
       if (clean && storeId) {
-        this.db
-          .prepare("INSERT OR REPLACE INTO fts_schema VALUES (?, ?)")
-          .run(durableStoreSyncedKey(storeId), String(syncStartedAt));
+        const mark = this.db.prepare("INSERT OR REPLACE INTO fts_schema VALUES (?, ?)");
+        mark.run(durableStoreSyncedKey(storeId), String(syncStartedAt));
+        if (freshness && "revision" in freshness) {
+          mark.run(durableStoreRevisionKey(storeId), String(freshness.revision));
+        }
       }
     }
 

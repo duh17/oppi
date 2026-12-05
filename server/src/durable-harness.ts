@@ -29,7 +29,7 @@ import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { createCodemodeExtension } from "@earendil-works/pi-durable/codemode";
 import { CodemodeSandbox } from "@earendil-works/pi-codemode";
 import { durableCodemode } from "./durable-prompt-sections.js";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
@@ -93,6 +93,11 @@ import { OPPI_CALLER_SESSION_ID_ENV } from "./session-caller-identity.js";
 import { properLockfile } from "./pi-lockfile.js";
 import { DURABLE_STORE_LOCK_STALE_MS } from "./durable-store-lock.js";
 import { requireDurableStoreId } from "./session-runtime-capabilities.js";
+import {
+  durableStoreDatabase,
+  isLeaseLost,
+  type RemoteSqliteClient,
+} from "./state-store/remote-sqlite.js";
 import type {
   ConversationStreamServerMessage,
   DurableExtensionSwitches,
@@ -655,9 +660,7 @@ export class SessionHost {
           { code: "durable_store_lock_failed" },
         );
       }
-      const { openNodeSqliteStorage } =
-        await import("@earendil-works/pi-durable/storage/sqlite/node");
-      const storage = await openNodeSqliteStorage(join(this.directory, STORAGE_FILE));
+      const storage = await this.runtime.openStoreStorage(this.storeId, this.directory);
       this.harnessStorage = storage;
       const harness = await Harness.open(
         storage,
@@ -715,6 +718,7 @@ export class SessionHost {
       this.watchFailure(harness);
       return this.opened(harness, shared.models);
     } catch (error) {
+      if (isLeaseLost(error)) this.runtime.loseLock(this.storeId, this.leaseLostFailure(error));
       await this.unlock();
       this.opening = undefined;
       throw error;
@@ -770,6 +774,32 @@ export class SessionHost {
     });
   }
 
+  /**
+   * Another server claimed this store's state store lease (an overlapping deploy, or a second
+   * server on the same store): it is the writer now. Stop as for a lost lock, without reopening.
+   */
+  private loseLease(cause: unknown): void {
+    const failure = this.leaseLostFailure(cause);
+    this.runtime.loseLock(this.storeId, failure);
+    log.error("durable_store.lease_lost", {
+      storeId: this.storeId,
+      error: safeErrorMessage(cause),
+    });
+    void this.sealLostLock(failure).catch((error: unknown) => {
+      log.error("durable_store.lease_lost_seal_failed", {
+        storeId: this.storeId,
+        error: safeErrorMessage(error),
+      });
+    });
+  }
+
+  private leaseLostFailure(cause: unknown): Error {
+    return new Error(
+      `Durable store ${this.storeId} was opened by another server on the same state store; this server stops writing to it until it restarts`,
+      { cause },
+    );
+  }
+
   private async sealLostLock(failure: Error): Promise<void> {
     // A recovery under way cannot reopen (`openInner` refuses a lost store): it abandons.
     while (this.recovering) await this.recovering;
@@ -819,6 +849,11 @@ export class SessionHost {
       while (this.recovering) await this.recovering;
       if (this.services?.harness !== harness) return;
       if (this.closed || this.closing || this.runtime.shuttingDown) return;
+      // Another server claimed the store: reopening would take it back and make two writers.
+      if (isLeaseLost(end.error)) {
+        this.loseLease(end.error);
+        return;
+      }
       const recovering = this.recover(end.error).catch(async (error: unknown) => {
         // Recovery itself must never leave `recovering` set: give up, and say so.
         await this.seal(error);
@@ -876,6 +911,8 @@ export class SessionHost {
           storeId: this.storeId,
           error: safeErrorMessage(reopenError),
         });
+        // Lost to another server while reopening: no later attempt may open it.
+        if (this.runtime.lostLock(this.storeId)) break;
       }
     }
     log.error("durable_store.recovery_abandoned", {
@@ -1300,7 +1337,7 @@ export class DurableHarness {
   }>;
   private readonly hosts = new Map<string, SessionHost>();
   private readonly openingHosts = new Map<string, Promise<SessionHost>>();
-  /** Stores whose lock this process lost; they stay closed until a restart. */
+  /** Stores whose lock (or state store lease) this process lost; closed until a restart. */
   private readonly lostLocks = new Map<string, Error>();
   /** Abort leftover work of stopped conversations when a store first opens. */
   onHostOpened?: (host: SessionHost) => Promise<void>;
@@ -1352,11 +1389,51 @@ export class DurableHarness {
 
   /**
    * @param builtInDir Oppi's built-in plugin root; a test points it at a copy to reload.
+   * @param stateStore Where stores keep their data (`OPPI_STATE_STORE_URL`); without it, in
+   *   `session.sqlite` in each store's directory.
    */
   constructor(
     readonly dataDir: string,
     private readonly builtInDir = BUILT_IN_PLUGINS_DIR,
+    private readonly stateStore?: RemoteSqliteClient,
   ) {}
+
+  /**
+   * The state store revision of store `storeId`, which moves with every commit that changes it;
+   * undefined without a state store (its files' mtimes tell instead).
+   */
+  async storeRevision(storeId: string): Promise<number | undefined> {
+    return this.stateStore?.database(durableStoreDatabase(storeId)).probe();
+  }
+
+  /**
+   * The pi-durable storage of store `storeId`: `session.sqlite` in its directory, or its database
+   * in the state store. A store is never copied between the two: with a state store, a store that
+   * has a local `session.sqlite` refuses to open instead of starting empty beside it.
+   *
+   * The first open in this process claims the store's lease with the process's epoch, taking it
+   * from an earlier server (a restart, a redeploy). Later opens (an idle reopen, a recovery, a
+   * rebuilt runtime after a fallback restart) do not: if another server claimed it since, their
+   * first request fails with `lease_lost` and the host seals. A newer server's claim fences this
+   * one out for good: an older epoch's claim fails too (`remote-sqlite.ts`).
+   */
+  async openStoreStorage(storeId: string, directory: string): Promise<Storage> {
+    const local = join(directory, STORAGE_FILE);
+    if (!this.stateStore) {
+      const { openNodeSqliteStorage } =
+        await import("@earendil-works/pi-durable/storage/sqlite/node");
+      return openNodeSqliteStorage(local);
+    }
+    if (existsSync(local)) {
+      throw new Error(
+        `Durable store ${storeId} is in ${local}; OPPI_STATE_STORE_URL keeps stores in the state store and does not copy local ones`,
+      );
+    }
+    const { SqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite");
+    const database = this.stateStore.database(durableStoreDatabase(storeId));
+    await database.claim();
+    return SqliteStorage.open(database);
+  }
 
   // The plugin catalog and selection policy; `DurablePluginCatalog` documents each member.
   get sessionsExtension(): Extension | undefined {
@@ -1574,6 +1651,8 @@ export class DurableHarness {
     assertDurableStoreId(storeId);
     await this.openingHosts.get(storeId)?.catch(() => undefined);
     await this.hosts.get(storeId)?.close();
+    // The store's data first: a failed drop leaves meta.json, so the delete can run again.
+    await this.stateStore?.drop(durableStoreDatabase(storeId));
     await removeDurableStore(this.dataDir, storeId);
   }
 

@@ -131,6 +131,27 @@ oppi config set uploadStore.maxTurnBytes 21474836480   # 20 GB per message
 
 Uploads are copied into the workspace's `.pi/attachments/` when the message is sent.
 
+## State store
+
+On a server whose disk does not last, such as a container that sleeps or is redeployed, keep its state in a state store. Set it in the server's environment, not in `config.json` (which is part of the state the store keeps):
+
+```bash
+OPPI_STATE_STORE_URL=https://state.example.com/oppi
+OPPI_STATE_STORE_TOKEN=<token>   # if the store wants one; sent as a bearer token
+```
+
+Then restart the server.
+
+- **Durable chats** write every change to the store as they go, so a lost disk loses nothing from them. Classic sessions stay on this disk.
+- **The rest of the server's state** (settings and paired devices in `config.json`, the identity keys, the chat list, saved Agents and schedules, pins, workspaces, plugin data, icons, and chat attachments) is copied to the store every 2 seconds and when the server stops. A server that starts on a new disk copies it back before it serves; chat attachments come back when they are first opened. A hard kill loses at most the last 2 seconds of it.
+- **Not in the store:** Pi's agent folder (provider keys, models); workspace folders and worktrees; and what the server rebuilds, such as the search index, which a new disk builds again.
+- **Set it on a new server.** Chats already kept on this disk do not move to the store, and do not open while it is set.
+- **One server per store.** A server that starts on the store takes it over: an older one still running (an overlapping deploy) stops writing to it, its chats stop with an error, and it cannot take them back, even after an in-place restart.
+- **URL:** https, or http only to this machine. For a hop that never leaves your provider and has no TLS endpoint, such as a Cloudflare container's own Worker on `http://state.oppi.internal`, also set `OPPI_STATE_STORE_ALLOW_HTTP=1`: plain http sends your chats and keys unencrypted, so set it only for such a hop. A URL the server cannot use stops it from starting.
+- **Failures:** a server that cannot read the store at start does not start, rather than serve an empty disk. While it runs, a durable chat whose write fails is reopened a few times over about 6 seconds; if the store is still away, the chat stops with the error. Resume it once the store answers: it continues from its last stored change, and a reply the failure cut off shows as stopped. Copies of the other state are retried every 2 seconds.
+
+The store speaks a small SQL-over-HTTP protocol, described in [`server/src/state-store/remote-sqlite.ts`](../server/src/state-store/remote-sqlite.ts). To run the reference store on a machine with a lasting disk: `OPPI_STATE_STORE_TOKEN=<token> npm run state-store:reference -- --dir <folder> --port <port>` in `server/` (it listens on 127.0.0.1; `--host` changes that).
+
 ## Auth module
 
 `auth.module` is the absolute path of an ES module that adds your own policy to network access. It exports one or both of these functions; each can be async:
