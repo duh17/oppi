@@ -85,16 +85,19 @@ struct ChatFileAccessReviewCommentStashTests {
     /// The diff's Viewing Options and the previous and next file are items in
     /// the review's one bar, as in the file viewer: nothing floats over the
     /// diff but the staged-comment button, alone in its corner.
-    @Test func gitContextReviewFileKeepsViewingOptionsAndFileSteppingOnItsBar() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func gitContextReviewFileKeepsViewingOptionsAndFileSteppingOnItsBar() async throws {
         let files = ["Sources/Prior.swift", "Sources/App.swift", "Sources/Later.swift"].map {
             GitFileStatus(status: " M", path: $0, addedLines: 1, removedLines: 1).toReviewFile()
         }
+        let diffAnswer = RouteAnswer()
         let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
             guard let path = request.url?.path else { return nil }
             if path.hasSuffix("/quick-actions") {
                 return try mockJSONResponse(encoding: WorkspaceQuickActionsResponse(actions: []), for: request)
             }
             guard path.hasSuffix("/diff") else { return nil }
+            diffAnswer.answered(request)
             return try mockJSONResponse(json: """
             {"workspaceId": "w1", "path": "Sources/App.swift", "baselineText": "let a = 1",
              "currentText": "let a = 2", "addedLines": 1, "removedLines": 1,
@@ -114,6 +117,10 @@ struct ChatFileAccessReviewCommentStashTests {
         let detail = try #require((fixture.host as? UINavigationController)?.topViewController)
 
         let barIDs = ["fullscreen.viewingOptions.button", "fileViewer.previous", "fileViewer.next"]
+        // Viewing Options is the diff reader's, and the reader mounts once its
+        // diff is answered. The answer is the event; the wait passes layout, so
+        // the screen the answer mounts appears.
+        await waitForAnswer(diffAnswer, toPathEndingIn: "/diff") { fixture.host.view.layoutIfNeeded() }
         let onBar = await waitForMainActorCondition {
             fixture.host.view.layoutIfNeeded()
             let ids = Set((detail.navigationItem.rightBarButtonItems ?? []).compactMap(\.accessibilityIdentifier))
@@ -129,8 +136,16 @@ struct ChatFileAccessReviewCommentStashTests {
 
     /// The File tab's reader draws no bar of its own: its Copy, source toggle,
     /// and Viewing Options join the review's, beside the review's other items.
-    @Test func reviewFileTabPutsItsReadersControlsOnTheReviewBar() async throws {
+    ///
+    /// The read is answered late on purpose: the gate's loaded host started the
+    /// File tab's read over a second after the tab asked, and the turn budget
+    /// this test used to give the bar ran out while the read was still in
+    /// flight. The bar follows the answer, so the test waits for the answer.
+    @Test(.timeLimit(.minutes(1)))
+    func reviewFileTabPutsItsReadersControlsOnTheReviewBar() async throws {
         let file = GitFileStatus(status: "??", path: "notes/Plan.md", addedLines: 3, removedLines: 0).toReviewFile()
+        let late = LateAnswer(after: .seconds(2))
+        let fileAnswer = RouteAnswer()
         let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
             guard let path = request.url?.path else { return nil }
             if path.hasSuffix("/quick-actions") {
@@ -143,6 +158,8 @@ struct ChatFileAccessReviewCommentStashTests {
                 """, for: request)
             }
             guard path == "/files/current" else { return nil }
+            if let held = late.hold() { throw held }
+            fileAnswer.answered(request)
             return try mockBinaryResponse(
                 contentType: "text/plain", body: Data("# Plan\n\nShip the **bar**.\n".utf8), for: request
             )
@@ -153,6 +170,10 @@ struct ChatFileAccessReviewCommentStashTests {
         let detail = try #require((fixture.host as? UINavigationController)?.topViewController)
 
         let readerIDs = ["fullscreen-code.copy", "fileViewer.sourceToggle", "fullscreen.viewingOptions.button"]
+        // The reader exists once it has the file it reads, and its controls reach
+        // the bar after that. The answer is the event; the wait passes layout, so
+        // the mounted File tab appears and asks for the file.
+        await waitForAnswer(fileAnswer, toPathEndingIn: "/files/current") { fixture.host.view.layoutIfNeeded() }
         let onBar = await waitForMainActorCondition {
             fixture.host.view.layoutIfNeeded()
             let ids = Set((detail.navigationItem.rightBarButtonItems ?? []).compactMap(\.accessibilityIdentifier))
@@ -365,4 +386,51 @@ private func makeIsolatedReviewComments(stagedCount: Int) throws -> ChatReviewCo
         ) == nil)
     }
     return comments
+}
+
+/// Waits until the handler answered `path`, in main-actor turns and with no turn
+/// budget: the test's `.timeLimit` bounds an answer that never comes. `layout`
+/// runs each turn, as `waitForMainActorCondition` does, so a screen mounted
+/// while the test waits gets the layout pass that makes it appear and ask.
+@MainActor
+private func waitForAnswer(
+    _ answer: RouteAnswer,
+    toPathEndingIn path: String,
+    layout: () -> Void
+) async {
+    while !answer.hasAnswered(pathEndingIn: path) {
+        layout()
+        await Task.yield()
+        try? await Task.sleep(for: .milliseconds(20))
+    }
+}
+
+/// Holds a route's answers for `delay` from its first ask: the gate's loaded
+/// host started the File tab's read long after the tab asked, and a test that
+/// gives the bar a turn budget fails while that read is in flight. The delay
+/// makes the old wait fail here, on any machine, so a rewrite back to a bounded
+/// wait is caught.
+private final class LateAnswer: @unchecked Sendable {
+    private let lock = NSLock()
+    private let delay: TimeInterval
+    private var deadline: Date?
+
+    init(after delay: Duration) {
+        self.delay = TimeInterval(delay.components.seconds)
+            + TimeInterval(delay.components.attoseconds) / 1e18
+    }
+
+    /// The hold for an ask before the deadline, nil once it has passed:
+    /// `TestURLProtocol` asks the handler again when the hold is over.
+    func hold() -> TestURLProtocol.Held? {
+        lock.lock()
+        let deadline = deadline ?? Date().addingTimeInterval(delay)
+        self.deadline = deadline
+        lock.unlock()
+        let remaining = deadline.timeIntervalSinceNow
+        guard remaining > 0 else { return nil }
+        return TestURLProtocol.Held { resume in
+            DispatchQueue.global().asyncAfter(deadline: .now() + remaining) { resume() }
+        }
+    }
 }

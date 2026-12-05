@@ -194,6 +194,27 @@ class TestURLProtocol: URLProtocol, @unchecked Sendable {
     override func stopLoading() {}
 }
 
+/// The answers a test's handler gave, recorded so the test can wait for a read
+/// instead of for a clock: a screen's read is work its main-actor turns cannot
+/// measure, because URLSession starts the request on its own queue. On a loaded
+/// gate that took over a second after the screen asked, and
+/// `waitForMainActorCondition`'s turn budget had already run out when the answer
+/// arrived.
+final class RouteAnswer: Sendable {
+    private let paths = OSAllocatedUnfairLock(uncheckedState: [String]())
+
+    /// Notes that the handler is answering `request`. Called on the session's
+    /// thread (`TestURLProtocol.startLoading`), never on the test's.
+    func answered(_ request: URLRequest) {
+        paths.withLockUnchecked { $0.append(request.url?.path ?? "") }
+    }
+
+    /// Whether the handler has answered a request whose path ends with `path`.
+    func hasAnswered(pathEndingIn path: String) -> Bool {
+        paths.withLockUnchecked { answered in answered.contains { $0.hasSuffix(path) } }
+    }
+}
+
 /// An `APIClient` whose requests reach `TestURLProtocol`, so the running test's handler
 /// answers them: no test talks to a host that does not exist.
 func makeTestURLProtocolClient(

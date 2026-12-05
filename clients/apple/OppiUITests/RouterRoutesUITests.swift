@@ -549,6 +549,9 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
         let session = app.buttons["session.nav.rail-2"]
         XCTAssertTrue(session.waitUntilExists(timeout: 5), "The session list must show after the search ends")
         assertKeyboardFocusLost(sessionSearch, "Cmd-W must cancel the session search")
+        // The bar's collapse re-lays the list out under the tap; aim at the row
+        // where it settles, not where it was a frame ago.
+        XCTAssertTrue(waitForSettledHittable(session), "The session row must settle after the search ends")
         session.tap()
         XCTAssertTrue(app.buttons["chat.toolbar.back"].waitUntilExists(timeout: 10), "The chat did not open")
 

@@ -218,6 +218,34 @@ extension XCTestCase {
     func hold(for seconds: TimeInterval = 1) {
         RunLoop.current.run(until: Date().addingTimeInterval(seconds))
     }
+
+    /// Waits until `element` can take a tap where it is: it exists, takes
+    /// touches, and its frame is the same on two reads a poll apart.
+    ///
+    /// A tap is synthesized at the frame the query read, then delivered a
+    /// moment later. Aimed at a control that is still moving — a panel opening
+    /// beside its screen, a list re-laying out as a bar collapses — it lands
+    /// where the control was, beside it, and nothing happens. Hittable alone can
+    /// hold for one read mid-relayout (a composer bar's input before the bar
+    /// lays out under it), so the frame must also hold still. A timeout here
+    /// only caps a control that never settles; the tap needs no longer wait.
+    func waitForSettledHittable(
+        _ element: XCUIElement,
+        timeout: TimeInterval = 10,
+        pollInterval: TimeInterval = 0.1
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
+        var previousFrame: CGRect?
+        repeat {
+            let frame = (element.exists && element.isHittable) ? element.frame : nil
+            if let frame, !frame.isEmpty, frame == previousFrame {
+                return true
+            }
+            previousFrame = frame
+            RunLoop.current.run(until: Date().addingTimeInterval(pollInterval))
+        } while Date() < deadline
+        return false
+    }
 }
 
 /// Queries shared by UI and E2E tests: controls found by their identifier, with

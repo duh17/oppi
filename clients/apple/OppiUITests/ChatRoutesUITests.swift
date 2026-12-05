@@ -1362,8 +1362,15 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         )
         let emails = app.switches["Email Addresses"]
         XCTAssertEqual(emails.value as? String, "1")
+        // Beside the chat the panel springs open and carries the switch in from
+        // the chat's edge; a tap aimed before it stops lands where the switch
+        // was. Wait for it to settle, then tap where it stays.
+        XCTAssertTrue(waitForSettledHittable(emails), "The share sheet's switch must settle before its tap")
         emails.tap()
-        XCTAssertTrue(waitFor(emails.value as? String == "0"), "The toggle must follow the policy binding")
+        XCTAssertTrue(
+            waitFor(emails.value as? String == "0"),
+            "The toggle must follow the policy binding: it reads \(emails.value as? String ?? "missing")"
+        )
         attachScreenshot("share-sheet")
         cancelButton.tap()
         XCTAssertTrue(share.waitUntilGone(timeout: 5), "Cancel must close the share sheet")
