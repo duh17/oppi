@@ -104,42 +104,42 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 61 · Changes since Build 60
+    /// Build 62 · Changes since Build 61
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
-            id: "pinned-groups",
-            icon: .symbol("pin"),
-            iconColor: \.orange,
-            title: String(localized: "Pinned Groups"),
-            description: String(localized: "Sort pins into groups and segments. Markdown and Org pins preview their page, and agents can pin for you.")
-        ),
-        WhatsNewFeature(
-            id: "terminal-comments",
-            icon: .symbol("text.bubble"),
-            iconColor: \.purple,
-            title: String(localized: "Terminal Comments"),
-            description: String(localized: "Comment on terminal text as you do in chat, then send all your comments to the coding agent at once.")
-        ),
-        WhatsNewFeature(
-            id: "terminal-keys",
-            icon: .symbol("keyboard"),
+            id: "pair-by-code",
+            icon: .symbol("number.square"),
             iconColor: \.blue,
-            title: String(localized: "Terminal Keys"),
-            description: String(localized: "Swipe or hold Esc, Ctrl, Alt and Tab for Ctrl-C, Esc Esc, Shift-Tab and more, in a terminal that is easier to read.")
+            title: String(localized: "Pair by Code"),
+            description: String(localized: "Type your server's address and the 12-character code from oppi pair --code, instead of moving a pairing link to the phone.")
         ),
         WhatsNewFeature(
-            id: "rex-panes",
-            icon: .symbol("rectangle.split.2x1"),
+            id: "markdown-tables",
+            icon: .symbol("tablecells"),
             iconColor: \.green,
-            title: String(localized: "Rex Panes"),
-            description: String(localized: "Turn on Rex Panes and a chat runs agents and shells in Rex panes you follow from its pill.")
+            title: String(localized: "Markdown Tables"),
+            description: String(localized: "Lists written as HTML draw as lines inside table cells, and sorting a table keeps the column you scrolled to.")
+        ),
+        WhatsNewFeature(
+            id: "session-import",
+            icon: .symbol("square.and.arrow.down"),
+            iconColor: \.orange,
+            title: String(localized: "Session Import"),
+            description: String(localized: "oppi session import turns a Pi session you started in a terminal into an Oppi session, the same import a workspace's list offers.")
+        ),
+        WhatsNewFeature(
+            id: "plugin-pins",
+            icon: .symbol("puzzlepiece.extension"),
+            iconColor: \.purple,
+            title: String(localized: "Plugin Pins"),
+            description: String(localized: "Plugins can add a pin as oppi pin add does, and a package with only a plugin is now selectable in a durable Agent's plugin list.")
         ),
         WhatsNewFeature(
             id: "more",
             icon: .symbol("ellipsis.circle"),
             iconColor: \.cyan,
             title: String(localized: "And more"),
-            description: String(localized: "Subagents in other workspaces, plus fixes for the Jobs drawer, the terminal and more.")
+            description: String(localized: "The server logs device access with a real last-seen time, plus fixes across pairing, pins and the terminal.")
         ),
     ]
 

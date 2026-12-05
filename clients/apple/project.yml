@@ -152,8 +152,8 @@ targets:
         "TARGETED_DEVICE_FAMILY[sdk=macosx*]": "1,2,6"
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": Oppi/Resources/Oppi-Catalyst.entitlements
         "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES
-        MARKETING_VERSION: "1.1.2"
-        CURRENT_PROJECT_VERSION: 61
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: 62
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: AZAQMY4SPZ
@@ -559,8 +559,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi.ActivityExtension
-        MARKETING_VERSION: "1.1.2"
-        CURRENT_PROJECT_VERSION: 61
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: 62
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: AZAQMY4SPZ
         GENERATE_INFOPLIST_FILE: true
@@ -650,8 +650,8 @@ targets:
         "ARCHS[sdk=macosx*]": arm64
         "CODE_SIGN_ENTITLEMENTS[sdk=macosx*]": OppiShareExtension/OppiShareExtension-Catalyst.entitlements
         "ENABLE_HARDENED_RUNTIME[sdk=macosx*]": YES
-        MARKETING_VERSION: "1.1.2"
-        CURRENT_PROJECT_VERSION: 61
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: 62
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: AZAQMY4SPZ
 
@@ -695,8 +695,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi.ControlWidget
-        MARKETING_VERSION: "1.1.2"
-        CURRENT_PROJECT_VERSION: 61
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: 62
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: AZAQMY4SPZ
         CODE_SIGN_ALLOW_ENTITLEMENTS_MODIFICATION: "YES"
@@ -738,8 +738,8 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi.NotificationService
-        MARKETING_VERSION: "1.1.2"
-        CURRENT_PROJECT_VERSION: 61
+        MARKETING_VERSION: "1.2"
+        CURRENT_PROJECT_VERSION: 62
         CODE_SIGN_STYLE: Automatic
         DEVELOPMENT_TEAM: AZAQMY4SPZ
 

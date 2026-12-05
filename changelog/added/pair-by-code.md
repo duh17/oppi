@@ -1,0 +1,1 @@
+- **Client/Server:** A device can pair from a code instead of a link: `oppi pair --code` prints a single-use 12-character code, and **Set Up a Computer → Enter Manually** takes the server's HTTPS address and that code. Minting one needs an HTTPS origin the phone trusts (`publicUrl`, Tailscale TLS, or a manual certificate). `oppi devices list` shows a real last-seen time.

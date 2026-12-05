@@ -1,0 +1,453 @@
+#!/usr/bin/env bun
+/**
+ * app-store-version.ts — Carry the next release's App Store version in App Store Connect.
+ *
+ *   bun scripts/release/apple/app-store-version.ts show
+ *   bun scripts/release/apple/app-store-version.ts rename   --from 1.1.2 --to 1.2 [--build 62] [--apply]
+ *   bun scripts/release/apple/app-store-version.ts recreate --from 1.1.2 --to 1.2 [--build 62] [--apply]
+ *   bun scripts/release/apple/app-store-version.ts attach   --version 1.2 --build 62 [--apply]
+ *
+ * `show` is read-only: every App Store version of the app, the build attached to
+ * each, and what each version holds (localizations and their fields, screenshot
+ * sets, review detail). Read it before deciding whether to rename the version
+ * that was never submitted or to delete it and create a new one.
+ *
+ * `rename` PATCHes the version's versionString, which keeps its localizations,
+ * screenshots and review detail. `recreate` DELETEs the version and POSTs a new
+ * one, which loses them. Both then attach `--build` when given; `attach` only
+ * moves the build relationship.
+ *
+ * Without `--apply` every command prints the requests it would send and writes
+ * nothing. Writes touch only a version in PREPARE_FOR_SUBMISSION; submission is
+ * never part of this script.
+ *
+ * Endpoints and writable fields follow Apple's App Store Connect OpenAPI
+ * specification (`AppStoreVersionUpdateRequest` and `AppStoreVersionCreateRequest`).
+ * Auth is the same as asc.ts: ASC_KEY_ID / ~/.appstoreconnect/key_id,
+ * ASC_ISSUER_ID / ~/.appstoreconnect/issuer_id, ASC_KEY_PATH / AuthKey_<KEY_ID>.p8.
+ */
+
+import * as crypto from "crypto";
+import * as fs from "fs";
+
+const ASC_BASE_URL = "https://api.appstoreconnect.apple.com";
+const DEFAULT_BUNDLE_ID = "dev.chenda.Oppi";
+const DEFAULT_PLATFORM = "IOS";
+
+/** The only state these commands write: a version nobody has submitted. */
+const EDITABLE_STATE = "PREPARE_FOR_SUBMISSION";
+
+type Json = any;
+
+function die(message: string): never {
+  console.error(`Error: ${message}`);
+  process.exit(1);
+}
+
+function readFileOr(path: string, fallback = ""): string {
+  try {
+    return fs.readFileSync(path, "utf-8");
+  } catch {
+    return fallback;
+  }
+}
+
+let jwtCache: { token: string; exp: number } | null = null;
+
+function jwt(): string {
+  const now = Math.floor(Date.now() / 1000);
+  if (jwtCache && jwtCache.exp - 60 > now) return jwtCache.token;
+
+  const home = process.env.HOME || die("HOME is not set.");
+  const keyId = (process.env.ASC_KEY_ID || readFileOr(`${home}/.appstoreconnect/key_id`)).trim();
+  const issuerId = (process.env.ASC_ISSUER_ID || readFileOr(`${home}/.appstoreconnect/issuer_id`)).trim();
+  if (!keyId) die("Missing ASC key ID (ASC_KEY_ID or ~/.appstoreconnect/key_id).");
+  if (!issuerId) die("Missing ASC issuer ID (ASC_ISSUER_ID or ~/.appstoreconnect/issuer_id).");
+  const keyPath = process.env.ASC_KEY_PATH || `${home}/.appstoreconnect/AuthKey_${keyId}.p8`;
+  if (!fs.existsSync(keyPath)) die("ASC private key not found at the configured path.");
+
+  const exp = now + 1200;
+  const header = Buffer.from(JSON.stringify({ alg: "ES256", kid: keyId, typ: "JWT" })).toString("base64url");
+  const payload = Buffer.from(
+    JSON.stringify({ iss: issuerId, iat: now, exp, aud: "appstoreconnect-v1" }),
+  ).toString("base64url");
+  const sig = crypto.sign("sha256", Buffer.from(`${header}.${payload}`), {
+    key: fs.readFileSync(keyPath, "utf-8"),
+    dsaEncoding: "ieee-p1363",
+  });
+  jwtCache = { token: `${header}.${payload}.${sig.toString("base64url")}`, exp };
+  return jwtCache.token;
+}
+
+class AscError extends Error {
+  constructor(
+    readonly status: number,
+    readonly body: Json,
+    method: string,
+    url: string,
+  ) {
+    super(`ASC ${method} ${url.replace(ASC_BASE_URL, "")} → ${status}: ${JSON.stringify(body?.errors ?? body)}`);
+  }
+}
+
+async function asc(method: "GET" | "POST" | "PATCH" | "DELETE", pathOrUrl: string, body?: Json): Promise<Json> {
+  const url = pathOrUrl.startsWith("https://") ? pathOrUrl : `${ASC_BASE_URL}${pathOrUrl}`;
+  const res = await fetch(url, {
+    method,
+    headers: { Authorization: `Bearer ${jwt()}`, "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  const json = text ? JSON.parse(text) : null;
+  if (!res.ok) throw new AscError(res.status, json, method, url);
+  return json;
+}
+
+async function getAll(pathOrUrl: string): Promise<{ data: Json[]; included: Json[] }> {
+  const data: Json[] = [];
+  const included: Json[] = [];
+  let next: string | null = pathOrUrl;
+  while (next) {
+    const page = await asc("GET", next);
+    data.push(...(page.data ?? []));
+    included.push(...(page.included ?? []));
+    next = page.links?.next ?? null;
+  }
+  return { data, included };
+}
+
+async function findApp(bundleId: string): Promise<Json> {
+  const apps = await asc("GET", `/v1/apps?filter[bundleId]=${encodeURIComponent(bundleId)}&fields[apps]=name,bundleId`);
+  return apps.data?.[0] ?? die(`No app with bundle ID ${bundleId}.`);
+}
+
+async function listVersions(appId: string, platform: string): Promise<Json[]> {
+  const versions = await getAll(
+    `/v1/apps/${appId}/appStoreVersions?filter[platform]=${platform}&limit=50` +
+      `&fields[appStoreVersions]=versionString,appVersionState,createdDate,platform`,
+  );
+  return versions.data;
+}
+
+async function findVersion(appId: string, platform: string, versionString: string): Promise<Json | null> {
+  const versions = await getAll(
+    `/v1/apps/${appId}/appStoreVersions?filter[platform]=${platform}` +
+      `&filter[versionString]=${encodeURIComponent(versionString)}` +
+      `&fields[appStoreVersions]=versionString,appVersionState,createdDate,platform`,
+  );
+  return versions.data[0] ?? null;
+}
+
+async function findBuild(appId: string, buildNumber: string): Promise<Json> {
+  const builds = await asc(
+    "GET",
+    `/v1/builds?filter[app]=${appId}&filter[version]=${encodeURIComponent(buildNumber)}` +
+      `&fields[builds]=version,processingState,uploadedDate`,
+  );
+  return builds.data?.[0] ?? die(`No build ${buildNumber} for this app.`);
+}
+
+/** The version a build is attached to, if any. */
+async function buildAttachedVersion(buildId: string): Promise<Json | null> {
+  const linked = await asc(
+    "GET",
+    `/v1/builds/${buildId}/appStoreVersion?fields[appStoreVersions]=versionString,appVersionState`,
+  );
+  return linked.data ?? null;
+}
+
+type VersionSummary = {
+  id: string;
+  versionString: string;
+  state: string;
+  createdDate: string;
+  buildNumber: string | null;
+  localizations: { locale: string; fields: string[]; screenshotSets: string[] }[];
+  reviewDetail: boolean;
+};
+
+/** What a version holds, which is what a rename keeps and a recreate loses. */
+async function summary(version: Json): Promise<VersionSummary> {
+  const locals = await getAll(
+    `/v1/appStoreVersions/${version.id}/appStoreVersionLocalizations?limit=50` +
+      `&fields[appStoreVersionLocalizations]=locale,description,keywords,whatsNew,promotionalText,supportUrl,marketingUrl`,
+  );
+  const localizations = await Promise.all(
+    locals.data.map(async (loc: Json) => {
+      const fields = ["description", "keywords", "whatsNew", "promotionalText", "supportUrl", "marketingUrl"].filter(
+        (key) => String(loc.attributes?.[key] ?? "").trim().length > 0,
+      );
+      const sets = await getAll(
+        `/v1/appStoreVersionLocalizations/${loc.id}/appScreenshotSets?limit=50&include=appScreenshots`,
+      );
+      const screenshotSets = sets.data.map((set: Json) => {
+        const count = (sets.included ?? []).filter(
+          (shot: Json) => shot.type === "appScreenshots" && shot.relationships?.appScreenshotSet?.data?.id === set.id,
+        ).length;
+        return `${set.attributes?.screenshotDisplayType ?? "unknown"} ${count}`;
+      });
+      return { locale: String(loc.attributes?.locale ?? "?"), fields, screenshotSets };
+    }),
+  );
+  const review = await asc("GET", `/v1/appStoreVersions/${version.id}/appStoreReviewDetail`);
+  const build = await asc("GET", `/v1/appStoreVersions/${version.id}/build?fields[builds]=version`);
+  return {
+    id: version.id,
+    versionString: String(version.attributes?.versionString ?? "?"),
+    state: String(version.attributes?.appVersionState ?? "?"),
+    createdDate: String(version.attributes?.createdDate ?? "?").slice(0, 10),
+    buildNumber: build.data?.attributes?.version ?? null,
+    localizations,
+    reviewDetail: Boolean(review.data),
+  };
+}
+
+function printSummary(row: VersionSummary): void {
+  console.log(`  ${row.versionString}  ${row.state}  created ${row.createdDate}  build ${row.buildNumber ?? "none"}`);
+  console.log(`    id ${row.id}`);
+  for (const loc of row.localizations) {
+    console.log(`    ${loc.locale}: ${loc.fields.join(", ") || "no fields set"}`);
+    if (loc.screenshotSets.length) console.log(`    ${loc.locale} screenshots: ${loc.screenshotSets.join("; ")}`);
+  }
+  console.log(`    review detail: ${row.reviewDetail ? "yes" : "no"}`);
+}
+
+// MARK: - Requests
+
+type Step = { what: string; method: "POST" | "PATCH" | "DELETE"; path: string; body?: Json };
+
+function renameSteps(version: Json, to: string): Step[] {
+  return [
+    {
+      what: `rename ${version.attributes.versionString} to ${to}`,
+      method: "PATCH",
+      path: `/v1/appStoreVersions/${version.id}`,
+      body: { data: { type: "appStoreVersions", id: version.id, attributes: { versionString: to } } },
+    },
+  ];
+}
+
+function recreateSteps(appId: string, version: Json, to: string): Step[] {
+  return [
+    {
+      what: `delete ${version.attributes.versionString}`,
+      method: "DELETE",
+      path: `/v1/appStoreVersions/${version.id}`,
+    },
+    {
+      what: `create ${to}`,
+      method: "POST",
+      path: "/v1/appStoreVersions",
+      body: {
+        data: {
+          type: "appStoreVersions",
+          attributes: { platform: String(version.attributes.platform ?? DEFAULT_PLATFORM), versionString: to },
+          relationships: { app: { data: { type: "apps", id: appId } } },
+        },
+      },
+    },
+  ];
+}
+
+function attachStep(versionId: string, build: Json): Step {
+  return {
+    what: `attach build ${build.attributes?.version}`,
+    method: "PATCH",
+    path: `/v1/appStoreVersions/${versionId}/relationships/build`,
+    body: { data: { type: "builds", id: build.id } },
+  };
+}
+
+function requireEditable(version: Json, label: string): void {
+  const state = String(version.attributes?.appVersionState);
+  if (state !== EDITABLE_STATE) {
+    die(`${label} is ${state}; this script writes only a version in ${EDITABLE_STATE}.`);
+  }
+}
+
+async function applySteps(steps: Step[]): Promise<void> {
+  for (const step of steps) {
+    process.stdout.write(`${step.method} ${step.path} (${step.what}) … `);
+    const result = await asc(step.method, step.path, step.body);
+    console.log(step.method === "POST" ? `created ${result?.data?.id ?? ""}` : "ok");
+  }
+}
+
+function printBody(body: Json): void {
+  console.log(JSON.stringify(body, null, 2).split("\n").map((l) => `  ${l}`).join("\n"));
+}
+
+function printStep(step: Step): void {
+  console.log(`${step.method} ${step.path}  (${step.what})`);
+  if (step.body) printBody(step.body);
+}
+
+function printPlan(steps: Step[], apply: boolean): void {
+  steps.forEach(printStep);
+  console.log("");
+  if (!apply) {
+    console.log("Nothing written. Re-run with --apply to send these requests.");
+  }
+}
+
+// MARK: - Commands
+
+type Options = { positionals: string[]; options: Record<string, string | true> };
+
+function parseArgs(args: string[]): Options {
+  const positionals: string[] = [];
+  const options: Record<string, string | true> = {};
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i];
+    if (!arg.startsWith("--")) {
+      positionals.push(arg);
+      continue;
+    }
+    const key = arg.slice(2);
+    const next = args[i + 1];
+    if (next && !next.startsWith("--")) {
+      options[key] = next;
+      i++;
+    } else {
+      options[key] = true;
+    }
+  }
+  return { positionals, options };
+}
+
+function opt(options: Options, key: string): string {
+  const value = options.options[key];
+  if (typeof value !== "string") die(`Pass --${key} <value>.`);
+  return value;
+}
+
+async function cmdShow(bundleId: string, platform: string): Promise<void> {
+  const app = await findApp(bundleId);
+  const versions = await listVersions(app.id, platform);
+  console.log(`${app.attributes?.name ?? bundleId} (${bundleId}) ${platform}, read ${new Date().toISOString()}`);
+  if (!versions.length) {
+    console.log("No App Store versions.");
+    return;
+  }
+  for (const version of versions) printSummary(await summary(version));
+}
+
+/** Shared guard: the target must not exist yet, and the source must be editable. */
+async function writeTarget(
+  bundleId: string,
+  platform: string,
+  from: string,
+  to: string,
+  buildNumber: string | undefined,
+  apply: boolean,
+  stepsFor: (appId: string, version: Json) => Step[],
+): Promise<void> {
+  const app = await findApp(bundleId);
+  const existing = await findVersion(app.id, platform, to);
+  if (existing) die(`Version ${to} already exists (${existing.attributes.appVersionState}).`);
+  const version = await findVersion(app.id, platform, from);
+  if (!version) die(`No ${platform} App Store version ${from}.`);
+  requireEditable(version, `Version ${from}`);
+
+  const steps = stepsFor(app.id, version);
+  const build = buildNumber ? await checkBuild(app.id, buildNumber, version.id) : null;
+
+  console.log(`${bundleId} ${platform}: ${from} → ${to}`);
+  steps.forEach(printStep);
+  if (build) {
+    // `recreate` creates the version the build goes to, so that version's id exists only after the write.
+    console.log(`Then attach the build. Use the id above, or for recreate the id the POST returned:`);
+    console.log(`PATCH /v1/appStoreVersions/<id>/relationships/build`);
+    printBody({ data: { type: "builds", id: build.id } });
+  }
+  console.log("");
+  if (!apply) {
+    console.log("Nothing written. Re-run with --apply to send these requests.");
+    return;
+  }
+
+  await applySteps(steps);
+  if (build) {
+    const target = (await findVersion(app.id, platform, to)) ?? die(`Version ${to} is missing after the write.`);
+    await applySteps([attachStep(target.id, build)]);
+  }
+}
+
+/** A build may be attached only when VALID and not held by another version. */
+async function checkBuild(appId: string, buildNumber: string, versionId: string): Promise<Json> {
+  const build = await findBuild(appId, buildNumber);
+  if (build.attributes?.processingState !== "VALID") {
+    die(`Build ${buildNumber} is ${build.attributes?.processingState}; only a VALID build can be attached.`);
+  }
+  const attached = await buildAttachedVersion(build.id);
+  if (attached && attached.id !== versionId) {
+    die(`Build ${buildNumber} is attached to version ${attached.attributes?.versionString}; detach it first.`);
+  }
+  return build;
+}
+
+async function cmdRename(bundleId: string, platform: string, options: Options, apply: boolean): Promise<void> {
+  const from = opt(options, "from");
+  const to = opt(options, "to");
+  const buildNumber = typeof options.options.build === "string" ? options.options.build : undefined;
+  await writeTarget(bundleId, platform, from, to, buildNumber, apply, (_appId, version) => renameSteps(version, to));
+}
+
+async function cmdRecreate(bundleId: string, platform: string, options: Options, apply: boolean): Promise<void> {
+  const from = opt(options, "from");
+  const to = opt(options, "to");
+  const buildNumber = typeof options.options.build === "string" ? options.options.build : undefined;
+  await writeTarget(bundleId, platform, from, to, buildNumber, apply, (appId, version) => recreateSteps(appId, version, to));
+}
+
+async function cmdAttach(bundleId: string, platform: string, options: Options, apply: boolean): Promise<void> {
+  const target = opt(options, "version");
+  const buildNumber = opt(options, "build");
+  const app = await findApp(bundleId);
+  const version = await findVersion(app.id, platform, target);
+  if (!version) die(`No ${platform} App Store version ${target}.`);
+  requireEditable(version, `Version ${target}`);
+  const steps = [attachStep(version.id, await checkBuild(app.id, buildNumber, version.id))];
+  console.log(`${bundleId} ${platform}: build ${buildNumber} → ${target}`);
+  printPlan(steps, apply);
+  if (apply) await applySteps(steps);
+}
+
+const HELP = `Usage:
+  bun scripts/release/apple/app-store-version.ts show [--bundle-id <id>] [--platform IOS]
+  bun scripts/release/apple/app-store-version.ts rename --from <current> --to <next> [--build N] [--apply]
+  bun scripts/release/apple/app-store-version.ts recreate --from <current> --to <next> [--build N] [--apply]
+  bun scripts/release/apple/app-store-version.ts attach --version <v> --build N [--apply]
+
+Print the requests and write nothing unless --apply is passed.`;
+
+async function main(): Promise<void> {
+  const { positionals, options } = parseArgs(process.argv.slice(2));
+  const command = positionals[0];
+  const bundleId = typeof options["bundle-id"] === "string" ? options["bundle-id"] : DEFAULT_BUNDLE_ID;
+  const platform = typeof options.platform === "string" ? options.platform : DEFAULT_PLATFORM;
+  const apply = options.apply === true;
+
+  switch (command) {
+    case "show":
+      await cmdShow(bundleId, platform);
+      return;
+    case "rename":
+      await cmdRename(bundleId, platform, { positionals, options }, apply);
+      return;
+    case "recreate":
+      await cmdRecreate(bundleId, platform, { positionals, options }, apply);
+      return;
+    case "attach":
+      await cmdAttach(bundleId, platform, { positionals, options }, apply);
+      return;
+    default:
+      console.log(HELP);
+      process.exit(command === "--help" || command === "-h" ? 0 : 1);
+  }
+}
+
+main().catch((error) => {
+  console.error(error?.message || error);
+  process.exit(1);
+});

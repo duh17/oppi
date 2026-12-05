@@ -2,7 +2,7 @@
   "$comment": "Desired App Store Connect listing for the iOS app. `bun scripts/release/apple/asc-listing.ts plan` diffs it against App Store Connect; `apply` writes only the differences. Text fields may be a string or an array of lines (joined with \\n). Fields not named here are left alone, including the review contact and the attached build. `<FILL: ...>` markers must be replaced before Submit for Review.",
   "bundleId": "dev.chenda.Oppi",
   "platform": "IOS",
-  "versionString": "1.1.2",
+  "versionString": "1.2",
   "locale": "en-US",
   "app": {
     "contentRightsDeclaration": "USES_THIRD_PARTY_CONTENT"

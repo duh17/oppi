@@ -1,0 +1,1 @@
+- **Client/Server:** A package with only a plugin (`server.ts`) is now selectable in a durable Agent's plugin list, and the editor marks those rows as needing Engine: Durable. The Classic engine cannot load a plugin, so leaving Durable drops them from the selection.
