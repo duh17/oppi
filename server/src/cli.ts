@@ -39,6 +39,12 @@ import {
 } from "./tls.js";
 import type { ServerConfig } from "./types.js";
 import { generateInvite, resolveInviteHost, type GeneratedInvite } from "./invite.js";
+import {
+  clearPairCode,
+  cmdPairCode,
+  pairCodeRequest,
+  type PairCodeFlags,
+} from "./cli/commands/pair-code.js";
 import { activePushRelays, releasePushPermissions } from "./push/push-sender.js";
 import { allowsTrustedPrivateHttpBind, parsePublicUrl } from "./proxy-config.js";
 import { getPackageInfo } from "./version.js";
@@ -464,6 +470,7 @@ async function cmdPair(
   hostOverride?: string,
   jsonOutput = false,
   ttl?: string,
+  codeFlags: PairCodeFlags = {},
 ): Promise<void> {
   applyManagedHostEnv(storage.getConfig());
 
@@ -476,6 +483,12 @@ async function cmdPair(
     process.exit(1);
   }
 
+  const codeRequest = pairCodeRequest(codeFlags);
+  if (codeRequest?.revoke) {
+    clearPairCode(storage, jsonOutput);
+    return;
+  }
+
   // Pairing before the first serve decides TLS now, so the invite scheme and
   // host match the listener that serve starts later.
   if (!storage.hasOwnerToken()) {
@@ -486,6 +499,17 @@ async function cmdPair(
     if (mode) {
       log(c.green(`  ✓ First run — TLS mode set to ${mode}`));
     }
+  }
+
+  if (codeRequest) {
+    cmdPairCode(storage, codeRequest, {
+      requestedName,
+      hostOverride,
+      jsonOutput,
+      ttlMs,
+      shortHostLabel,
+    });
+    return;
   }
 
   if (jsonOutput) {
@@ -1425,6 +1449,7 @@ export async function runCliMain(args: readonly string[] = process.argv.slice(2)
         flags.host,
         flags.json === "true",
         flags.ttl,
+        flags,
       );
       break;
     }

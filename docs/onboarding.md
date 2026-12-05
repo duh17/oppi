@@ -64,6 +64,15 @@ Oppi then opens **All Sessions**. A server with no workspaces opens **Create Wor
 
 An invite works once and expires after 90 seconds. `oppi pair --ttl <duration>` (for example `--ttl 10m`, up to 30 days) makes a longer one. If pairing fails after it started, make a new invite; do not reuse the old one.
 
+### Pair by code
+
+When you cannot scan or send a link, type a code instead. The server needs an HTTPS address the phone already trusts: a `publicUrl`, Tailscale TLS, or a manual certificate from a trusted authority. A server on a self-signed certificate with no `publicUrl` cannot mint codes; use `oppi pair` there, since its invite pins the certificate.
+
+1. On the server, run `oppi pair --code`. It prints the server address and a code like `7K3M-Q9TD-2XHP`.
+2. In Oppi, pair with a code and type both. Case, spaces and dashes do not matter, and `O`, `I` and `L` read as `0`, `1` and `1`.
+
+A code works once: it is used up when the server accepts the pairing or queues it for approval. It expires after 10 minutes; `--ttl` sets another lifetime, up to 30 days. `--name <label>` lists the device under that label. A new code replaces the previous code, but not an invite link, and the reverse. `oppi pair --code --revoke` clears an unused code, and `oppi token rotate` clears it too. The code prints only in a terminal; `--json` writes `{code, address, expiresAt, preapproved}`.
+
 ## Reach the server from the phone
 
 | Network | Works when | Pair with |
@@ -102,7 +111,7 @@ oppi server uninstall  # the service only
 
 Run `oppi pair` again for each device.
 
-- **Approval.** Once a device is paired, some pairings wait for approval on a paired device: an invite with a lifetime over 90 seconds, a Tailscale pairing, and a pairing approved by a custom [auth module](server-admin.md#auth-module). Paired devices get **Approve New Device?** with the device's name and where it pairs from. The request lasts 2 minutes; a denial or no answer refuses the device. The host and the `oppi` CLI cannot approve, so an agent on the host cannot let a device in.
+- **Approval.** Once a device is paired, some pairings wait for approval on a paired device: an invite or code with a lifetime over 90 seconds, a Tailscale pairing, and a pairing approved by a custom [auth module](server-admin.md#auth-module). Paired devices get **Approve New Device?** with the device's name and where it pairs from. The request lasts 2 minutes; a denial or no answer refuses the device. The host and the `oppi` CLI cannot approve a waiting device. The one exception is decided ahead of time: `oppi pair --code --preapproved` mints a code whose device pairs without approval, whatever its lifetime, for a hand-off when no one can tap Approve (an App Review account, say). Anyone with shell access to the host can run it, as they can mint a 90-second invite.
 - **Alerts.** Every new device sends **New Device Paired** to the other devices that have notifications on.
 - **List and revoke.** Use `oppi devices` and `oppi devices revoke <id>` on the host, or **Server Settings → Paired Devices** in the app. Revoking signs the device out at once. Any paired device can revoke any other. `oppi token rotate` revokes every device.
 - **Turn off Tailscale pairing.** By default, any machine signed in to your Tailscale account can request a pairing. To stop that:

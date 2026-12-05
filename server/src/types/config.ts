@@ -49,8 +49,11 @@ export interface DevicePublicKey {
   y: string;
 }
 
-/** How a device got its pairing approved: a `pt_` invite, a same-user Tailscale invite, or `auth.module`. */
-export type PairingMethod = "invite" | "tailscale" | "custom";
+/**
+ * How a device got its pairing approved: a `pt_` invite, a same-user Tailscale invite, a typed
+ * pairing code (`oppi pair --code`), or `auth.module`.
+ */
+export type PairingMethod = "invite" | "tailscale" | "code" | "custom";
 
 /** Enrollment facts kept with the device record. Absent on devices paired before they existed. */
 export interface DevicePairingInfo {
@@ -59,6 +62,12 @@ export interface DevicePairingInfo {
   source?: string;
   /** Set when an existing device approved this pairing. */
   approvedByDeviceId?: string;
+  /** `code` only: the owner minted the code with `--preapproved`, so no device approved it. */
+  preapproved?: boolean;
+  /** `code` only: the owner's `--name` label, which is also the device record's `name`. */
+  label?: string;
+  /** `code` only, with a label: the name the device itself sent when it paired. */
+  deviceName?: string;
 }
 
 /** Per-device identity stored server-side. Only the public key, never a private key. */
@@ -79,10 +88,31 @@ export interface DeviceRecord {
  * the approval policy needs the issued TTL and whether `/pair/tailscale` minted it.
  */
 export interface PairingTokenOrigin {
-  method: "invite" | "tailscale";
+  method: "invite" | "tailscale" | "code";
   ttlMs: number;
   /** Tailscale login for `tailscale`. */
   source?: string;
+  /** `code` only: the owner waived the approval an existing device would otherwise give. */
+  preapproved?: boolean;
+  /** `code` only: the owner's label for the device that pairs with it. */
+  label?: string;
+}
+
+/**
+ * The outstanding pairing code (`oppi pair --code`), apart from the invite slot so minting one
+ * never replaces the other. Only the code's hash is kept. `inviteToken` is the signed envelope
+ * over `pairingToken` that `POST /pair/code` hands out (a pairing credential, so its key ends in
+ * `Token` for redaction); `/pair` clears the slot once it accepts that token or queues it for
+ * approval.
+ */
+export interface PairingCodeSlot {
+  /** `sha256:<hex>` of the normalized 12-character code. */
+  codeHash: string;
+  pairingToken: string;
+  /** base64url signed invite envelope, the `invite` param of an `oppi://connect` link. */
+  inviteToken: string;
+  expiresAt: number;
+  origin: PairingTokenOrigin;
 }
 
 /** Short-lived access token stored hashed at rest. The server is the only verifier. */
@@ -227,6 +257,8 @@ export interface ServerConfig {
   pairingToken?: string;
   pairingTokenExpiresAt?: number;
   pairingTokenOrigin?: PairingTokenOrigin;
+  /** Outstanding `oppi pair --code` pairing code, separate from the invite slot. */
+  pairingCode?: PairingCodeSlot;
 
   /** Pairing and network auth policy. Requires a server restart. */
   auth?: {

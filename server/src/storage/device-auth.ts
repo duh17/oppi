@@ -41,6 +41,8 @@ export const MAX_OUTSTANDING_CHALLENGES = 10_000;
 export const MAX_CHALLENGES_PER_DEVICE = 4;
 export const MAX_ACTIVE_ACCESS_TOKENS_PER_DEVICE = 8;
 export const MAX_REFRESHES_PER_MINUTE_PER_DEVICE = 12;
+/** At most one `lastUsedAt` config write per device in this window, from ordinary requests. */
+const DEVICE_LAST_USED_WRITE_INTERVAL_MS = 60_000;
 
 type ChallengeNonceState = { deviceId: string; expiresAt: number; used: boolean };
 
@@ -225,11 +227,11 @@ export class DeviceAuthStore {
   }
 
   /**
-   * Validate and consume the outstanding `pt_` invite in one locked write (reloaded from disk,
-   * so a CLI-minted invite counts). `admit` sees how the invite was minted and the active
-   * device count inside that lock; when it refuses, the invite is left in place. A wrong or
-   * expired candidate is `invalid`. An invite from before origins were recorded reports the
-   * longest TTL, so it is treated as a long-lived invite.
+   * Validate and consume the outstanding `pt_` token of the invite slot or the pairing-code slot
+   * in one locked write (reloaded from disk, so a CLI-minted invite or code counts). `admit` sees
+   * how the token was minted and the active device count inside that lock; when it refuses, the
+   * token is left in place. A wrong or expired candidate is `invalid`. An invite from before
+   * origins were recorded reports the longest TTL, so it is treated as a long-lived invite.
    */
   consumePairingToken(
     candidate: string,
@@ -237,31 +239,40 @@ export class DeviceAuthStore {
   ): PairingTokenConsumption {
     let result: PairingTokenConsumption = { status: "invalid" };
     this.configStore.mutate((config) => {
-      if (!config.pairingToken || !secureTokenEquals(candidate, config.pairingToken)) return {};
-      if (
-        typeof config.pairingTokenExpiresAt === "number" &&
-        Date.now() > config.pairingTokenExpiresAt
-      ) {
+      const now = Date.now();
+      const code = config.pairingCode;
+      let origin: PairingTokenOrigin;
+      let cleared: Partial<typeof config>;
+      if (config.pairingToken && secureTokenEquals(candidate, config.pairingToken)) {
+        if (
+          typeof config.pairingTokenExpiresAt === "number" &&
+          now > config.pairingTokenExpiresAt
+        ) {
+          return {};
+        }
+        origin = config.pairingTokenOrigin ?? { method: "invite", ttlMs: MAX_PAIRING_TOKEN_TTL_MS };
+        cleared = {
+          pairingToken: undefined,
+          pairingTokenExpiresAt: undefined,
+          pairingTokenOrigin: undefined,
+        };
+      } else if (code && secureTokenEquals(candidate, code.pairingToken)) {
+        if (now > code.expiresAt) return {};
+        origin = code.origin;
+        cleared = { pairingCode: undefined };
+      } else {
         return {};
       }
-      const origin = config.pairingTokenOrigin ?? {
-        method: "invite",
-        ttlMs: MAX_PAIRING_TOKEN_TTL_MS,
-      };
       const activeDeviceCount = (config.authDevices ?? []).filter(
         (device) => device.revokedAt === undefined,
       ).length;
-      // Decided under the same lock as the consume: a refused invite stays usable.
+      // Decided under the same lock as the consume: a refused token stays usable.
       if (!admit(origin, activeDeviceCount)) {
         result = { status: "refused", origin };
         return {};
       }
       result = { status: "consumed", origin };
-      return {
-        pairingToken: undefined,
-        pairingTokenExpiresAt: undefined,
-        pairingTokenOrigin: undefined,
-      };
+      return cleared;
     });
     return result;
   }
@@ -439,12 +450,30 @@ export class DeviceAuthStore {
     if (!device || device.revokedAt !== undefined) {
       return { ok: false, code: "revoked", deviceId: access.deviceId };
     }
+    if (now - (device.lastUsedAt ?? 0) >= DEVICE_LAST_USED_WRITE_INTERVAL_MS) {
+      this.touchDevice(device.id, now);
+    }
     return {
       ok: true,
       deviceId: device.id,
       scope: device.scope,
       expiresAt: access.expiresAt,
     };
+  }
+
+  /** Record that the device was just used, so device lists show its real last-seen time. */
+  private touchDevice(deviceId: string, now: number): void {
+    this.configStore.mutate((latest) => {
+      const devices = latest.authDevices ?? [];
+      const device = devices.find((item) => item.id === deviceId);
+      if (!device || device.revokedAt !== undefined) return {};
+      if (now - (device.lastUsedAt ?? 0) < DEVICE_LAST_USED_WRITE_INTERVAL_MS) return {};
+      return {
+        authDevices: devices.map((item) =>
+          item.id === deviceId ? { ...item, lastUsedAt: now } : item,
+        ),
+      };
+    });
   }
 
   revokeDevice(deviceId: string): boolean {

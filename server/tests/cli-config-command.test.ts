@@ -75,6 +75,32 @@ describe("config command agent safety", () => {
     expect(JSON.stringify(show.json)).toContain("http://127.0.0.1:7937");
   });
 
+  it("redacts the stored pairing-code invite on get/show", async () => {
+    const dataDir = makeDataDir();
+    const storage = createCliConfigStorage(dataDir);
+    storage.mutateConfig(() => ({
+      pairingCode: {
+        codeHash: "sha256:abc",
+        pairingToken: "pt_secretpairingtoken",
+        inviteToken: "eyJzaWduZWQtaW52aXRlLWVudmVsb3BlIjp0cnVlfQ",
+        expiresAt: Date.now() + 60_000,
+        origin: { method: "code", ttlMs: 60_000 },
+      },
+    }));
+
+    const show = await runCli(["config", "show"], { dataDir, captureHuman: true, forceJson: true });
+    const shown = JSON.stringify(show.json);
+    expect(shown).toContain('"inviteToken":"[REDACTED]"');
+    expect(shown).not.toContain("eyJzaWduZWQtaW52aXRlLWVudmVsb3BlIjp0cnVlfQ");
+
+    const get = await runCli(["config", "get", "pairingCode.inviteToken"], {
+      dataDir,
+      captureHuman: true,
+      forceJson: true,
+    });
+    expect(JSON.stringify(get.json)).not.toContain("eyJzaWduZWQtaW52aXRlLWVudmVsb3BlIjp0cnVlfQ");
+  });
+
   it("keeps captured failures off the process exitCode", async () => {
     const dataDir = makeDataDir();
     const storage = createCliConfigStorage(dataDir);

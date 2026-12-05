@@ -28,7 +28,7 @@ import type {
   StreamAuthRenewResultMessage,
 } from "./types.js";
 import { createLogger } from "./logger.js";
-import { safeErrorMessage } from "./log-utils.js";
+import { deviceLogRef, safeErrorMessage } from "./log-utils.js";
 
 const APP_EVENT_STREAM_PATH = "/app/events/stream";
 const PING_INTERVAL_MS = 30_000;
@@ -214,7 +214,12 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
       );
     }
 
-    log.info("ws.app_event_stream_connected", { connId, path: APP_EVENT_STREAM_PATH });
+    const deviceRef = deviceId !== undefined ? deviceLogRef(deviceId) : undefined;
+    log.info("ws.app_event_stream_connected", {
+      connId,
+      path: APP_EVENT_STREAM_PATH,
+      ...(deviceRef ? { deviceRef } : {}),
+    });
 
     this.ctx.trackConnection(ws);
     const stopPing = startServerPing(ws, APP_EVENT_STREAM_PATH, PING_INTERVAL_MS, metrics, connId);
@@ -264,6 +269,7 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
       );
       log.info("ws.app_event_stream_disconnected", {
         connId,
+        ...(deviceRef ? { deviceRef } : {}),
         code,
         reason: reason?.toString() || undefined,
         sent: msgSent,

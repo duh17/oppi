@@ -5,10 +5,19 @@ import { setTimeout as delay } from "node:timers/promises";
 import type {
   InviteData,
   InvitePayloadV3,
+  PairingCodeSlot,
   PairingTokenOrigin,
   ServerConfig,
   SignedInviteEnvelopeV3,
 } from "./types.js";
+import {
+  DEFAULT_PAIRING_CODE_TTL_MS,
+  formatPairingCode,
+  generatePairingCode,
+  hashPairingCode,
+} from "./pairing-code.js";
+import { generatePairingToken, MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
+import { MAX_DEVICE_NAME_CODE_POINTS, sanitizeDisplayText } from "./storage/device-auth.js";
 import {
   getLocalHostname,
   getLocalIp,
@@ -134,6 +143,8 @@ export interface GenerateInviteOptions {
   pairingOrigin?: Omit<PairingTokenOrigin, "ttlMs">;
   /** Advertise hostOverride even when publicUrl is configured. */
   ignorePublicUrl?: boolean;
+  /** Sign over this token instead of issuing one into the invite slot. */
+  pairingToken?: { token: string; expiresAt: number };
   /**
    * When true and tls.mode=tailscale, validate on-disk certs only.
    * Skips prepareTlsForServer (no renewal lock, no `tailscale cert` / status).
@@ -182,6 +193,7 @@ export function generateInvite(
       name: opts.requestedName?.trim() || shortHostLabel(publicUrl.host),
       pairingTokenTtlMs: opts.pairingTokenTtlMs,
       pairingOrigin: opts.pairingOrigin,
+      pairingToken: opts.pairingToken,
     });
   }
 
@@ -241,6 +253,7 @@ export function generateInvite(
       name,
       pairingTokenTtlMs: opts.pairingTokenTtlMs,
       pairingOrigin: opts.pairingOrigin,
+      pairingToken: opts.pairingToken,
     });
   }
 
@@ -262,7 +275,95 @@ export function generateInvite(
     tlsCertFingerprint,
     pairingTokenTtlMs: opts.pairingTokenTtlMs,
     pairingOrigin: opts.pairingOrigin,
+    pairingToken: opts.pairingToken,
   });
+}
+
+export interface MintedPairingCode {
+  /** Grouped `XXXX-XXXX-XXXX`. */
+  code: string;
+  /** What the person types as the server: the host, with `:port` unless HTTPS on 443. */
+  address: string;
+  /** ISO time after which the code is refused. */
+  expiresAt: string;
+  preapproved: boolean;
+}
+
+export interface PairingCodeStorage extends InviteStorage {
+  setPairingCode(slot: PairingCodeSlot): void;
+}
+
+/**
+ * Mint a pairing code into the code slot, replacing an outstanding code and leaving the invite
+ * slot alone. The slot keeps the code's hash and the invite `POST /pair/code` hands out: the
+ * same signed envelope an `oppi://connect` link carries, over the slot's own pairing token.
+ */
+export function mintPairingCode(
+  storage: PairingCodeStorage,
+  resolveInviteHost: (hostOverride?: string) => string | null,
+  shortHostLabel: (host: string) => string,
+  opts: {
+    ttlMs?: number;
+    preapproved?: boolean;
+    label?: string;
+    hostOverride?: string;
+    requestedName?: string;
+  } = {},
+): MintedPairingCode {
+  // A typed address carries no certificate pin, so the device must trust the origin on its own.
+  const config = storage.getConfig();
+  if (!config.publicUrl && config.tls?.mode === "self-signed") {
+    throw new Error(
+      "Pairing by code needs a CA-trusted HTTPS origin (publicUrl or tls.mode=tailscale); use `oppi pair` for a pinned invite.",
+    );
+  }
+  const ttlMs = Math.max(1_000, opts.ttlMs ?? DEFAULT_PAIRING_CODE_TTL_MS);
+  if (!Number.isFinite(ttlMs) || ttlMs > MAX_PAIRING_TOKEN_TTL_MS) {
+    throw new Error("Pairing code ttl must be finite and at most 30d");
+  }
+  const token = generatePairingToken();
+  const expiresAt = Date.now() + ttlMs;
+  const invite = generateInvite(storage, resolveInviteHost, shortHostLabel, {
+    hostOverride: opts.hostOverride,
+    requestedName: opts.requestedName,
+    pairingToken: { token, expiresAt },
+  });
+  // `/pair/code` is an HTTPS-only bootstrap route: a code for a plaintext server cannot pair.
+  if (invite.scheme !== "https") {
+    throw new Error("Pairing by code needs HTTPS. Set tls.mode or publicUrl first.");
+  }
+  const envelope = new URL(invite.inviteURL).searchParams.get("invite");
+  if (!envelope) throw new Error("Invite has no envelope");
+  const code = generatePairingCode();
+  const preapproved = opts.preapproved === true;
+  // The label becomes a device name, shown on lock screens: one short line.
+  const label =
+    opts.label === undefined
+      ? undefined
+      : sanitizeDisplayText(opts.label, MAX_DEVICE_NAME_CODE_POINTS) || undefined;
+  storage.setPairingCode({
+    codeHash: hashPairingCode(code),
+    pairingToken: token,
+    inviteToken: envelope,
+    expiresAt,
+    origin: {
+      method: "code",
+      ttlMs,
+      ...(preapproved ? { preapproved } : {}),
+      ...(label ? { label } : {}),
+    },
+  });
+  return {
+    code: formatPairingCode(code),
+    address: invite.port === 443 ? invite.host : `${hostForAddress(invite.host)}:${invite.port}`,
+    expiresAt: new Date(expiresAt).toISOString(),
+    preapproved,
+  };
+}
+
+/** An IPv6 literal takes brackets before a port. */
+function hostForAddress(host: string): string {
+  return host.includes(":") ? `[${host}]` : host;
 }
 
 function signInvite(
@@ -275,14 +376,14 @@ function signInvite(
     tlsCertFingerprint?: string;
     pairingTokenTtlMs?: number;
     pairingOrigin?: Omit<PairingTokenOrigin, "ttlMs">;
+    pairingToken?: { token: string; expiresAt: number };
   },
 ): GeneratedInvite {
-  const pairingToken = storage.issuePairingToken(
-    invite.pairingTokenTtlMs ?? 90_000,
-    invite.pairingOrigin,
-  );
+  const pairingToken =
+    invite.pairingToken?.token ??
+    storage.issuePairingToken(invite.pairingTokenTtlMs ?? 90_000, invite.pairingOrigin);
   // Read back the stored deadline so output matches what pairing enforces.
-  const expiresAtMs = storage.getConfig().pairingTokenExpiresAt;
+  const expiresAtMs = invite.pairingToken?.expiresAt ?? storage.getConfig().pairingTokenExpiresAt;
   if (expiresAtMs === undefined) {
     throw new Error("Pairing token was issued without an expiry");
   }

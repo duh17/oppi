@@ -155,6 +155,43 @@ export async function approvePairing(req) {
 - An approved custom pairing still alerts the other devices and waits for [approval](onboarding.md#more-devices) on one of them.
 - Device keys, access tokens, revocation, and the local CLI's socket are not pluggable.
 
+## Pairing codes
+
+On a public server, `oppi pair --code` lets a device pair by typing the server address and a 12-character code ([Pair by code](onboarding.md#pair-by-code)).
+
+```bash
+oppi pair --code                                   # 10 minutes, single use
+oppi pair --code --ttl 14d --preapproved --name "App Review" --json
+oppi pair --code --revoke                          # clear an unused code
+```
+
+- **HTTPS.** The phone reaches the address without a certificate pin, so the server needs an origin it trusts: a `publicUrl`, `tls.mode` `tailscale`, or a `manual` certificate from a trusted authority. On `self-signed` with no `publicUrl`, `oppi pair --code` refuses; use `oppi pair` for a pinned invite.
+- **Guessing.** A code carries 60 random bits. `POST /pair/code` answers every wrong, expired or used code with the same `404 invalid_code`, allows 10 tries a minute per source, and five wrong codes block that source for 2 minutes. A code has no failure count of its own, so a stranger guessing cannot use up the code you gave someone.
+- **Storage.** The server keeps only a hash of the code and never logs it.
+- **Single use.** The code is used up when `/pair` accepts the device or queues it for approval, not when it fetches the invite, so a retry still works.
+- **Approval.** Without `--preapproved`, a code follows the invite rule: once a device is paired, a code that lives over 90 seconds waits for approval on a paired device. `--preapproved` skips that approval. Use it only for a hand-off where no one can approve, and keep the lifetime short.
+- **Revoke.** `oppi pair --code --revoke` clears the unused code. `oppi token rotate` clears it and every invite, and signs out every device.
+
+## Access log
+
+`oppi devices list` shows when each device was last used, to within a minute. The server log records who connected and from where, one JSON line per event:
+
+| Event | When | Fields |
+|---|---|---|
+| `auth.ws_admitted` | a device or the owner opens a live connection | `deviceRef`, `deviceName`, `path`, `peer` |
+| `auth.code_claimed` | a device fetches the invite for a pairing code | `label`, `source` |
+| `auth.code_refused` | a wrong, expired or used code, or too many tries | `reason`, `source` |
+| `auth.device_enrolled` | a device finishes pairing | `name`, `method`, `source` |
+| `auth.unauthorized` | a request with a missing, expired or revoked token | `reason`, `path` |
+
+`deviceRef` is the start of the device id that `oppi devices list` prints; logs never hold a full device id, a token or a pairing code. To read the log on macOS:
+
+```bash
+grep '"event":"auth\.' ~/.config/oppi/server.log
+```
+
+Older days are in the files beside it. On Linux, use `journalctl --user -u oppi | grep '"event":"auth\.'`.
+
 ## Reverse proxy
 
 Run Oppi on a private listener and put your own HTTPS domain in front of it. `host`, `port`, and `tls` describe the listener; `publicUrl` is what the phone uses.

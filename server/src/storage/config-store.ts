@@ -30,6 +30,7 @@ import type {
   DevicePairingInfo,
   DevicePublicKey,
   DurableExtensionSwitches,
+  PairingCodeSlot,
   PairingTokenOrigin,
   PushConfig,
   PushRegistration,
@@ -71,7 +72,7 @@ function normalizeDevicePublicKey(value: unknown): DevicePublicKey | undefined {
   return { kty: "EC", crv: "P-256", x: value.x, y: value.y };
 }
 
-const PAIRING_METHODS = new Set<string>(["invite", "tailscale", "custom"]);
+const PAIRING_METHODS = new Set<string>(["invite", "tailscale", "code", "custom"]);
 
 /** A saved setting's revision: absent reads as 0 (undefined); anything else must be a count. */
 function readSettingRevision(value: unknown, path: string, errors: string[]): number | undefined {
@@ -117,19 +118,46 @@ function normalizeDevicePairingInfo(value: unknown): DevicePairingInfo | undefin
   if (!PAIRING_METHODS.has(value.method)) return undefined;
   const source = optionalNonEmptyString(value.source);
   const approvedByDeviceId = optionalNonEmptyString(value.approvedByDeviceId);
+  const label = optionalNonEmptyString(value.label);
+  const deviceName = optionalNonEmptyString(value.deviceName);
   return {
     method: value.method as DevicePairingInfo["method"],
     ...(source ? { source } : {}),
     ...(approvedByDeviceId ? { approvedByDeviceId } : {}),
+    ...(value.preapproved === true ? { preapproved: true } : {}),
+    ...(label ? { label } : {}),
+    ...(deviceName ? { deviceName } : {}),
   };
 }
 
 function normalizePairingTokenOrigin(value: unknown): PairingTokenOrigin | undefined {
   if (!isRecord(value)) return undefined;
-  if (value.method !== "invite" && value.method !== "tailscale") return undefined;
+  if (value.method !== "invite" && value.method !== "tailscale" && value.method !== "code") {
+    return undefined;
+  }
   if (typeof value.ttlMs !== "number" || !Number.isFinite(value.ttlMs)) return undefined;
   const source = optionalNonEmptyString(value.source);
-  return { method: value.method, ttlMs: value.ttlMs, ...(source ? { source } : {}) };
+  // Only a code carries the owner's waiver; an invite with one would skip approval unasked.
+  const code = value.method === "code";
+  const label = code ? optionalNonEmptyString(value.label) : undefined;
+  return {
+    method: value.method,
+    ttlMs: value.ttlMs,
+    ...(source ? { source } : {}),
+    ...(code && value.preapproved === true ? { preapproved: true } : {}),
+    ...(label ? { label } : {}),
+  };
+}
+
+function normalizePairingCodeSlot(value: unknown): PairingCodeSlot | undefined {
+  if (!isRecord(value)) return undefined;
+  const codeHash = optionalNonEmptyString(value.codeHash);
+  const pairingToken = optionalNonEmptyString(value.pairingToken);
+  const inviteToken = optionalNonEmptyString(value.inviteToken);
+  const origin = normalizePairingTokenOrigin(value.origin);
+  if (!codeHash || !pairingToken || !inviteToken || origin?.method !== "code") return undefined;
+  if (typeof value.expiresAt !== "number" || !Number.isFinite(value.expiresAt)) return undefined;
+  return { codeHash, pairingToken, inviteToken, expiresAt: value.expiresAt, origin };
 }
 
 /**
@@ -316,6 +344,7 @@ function normalizeConfig(
     "pairingToken",
     "pairingTokenExpiresAt",
     "pairingTokenOrigin",
+    "pairingCode",
     "auth",
     "authDevices",
     "authAccessTokens",
@@ -775,6 +804,11 @@ function normalizeConfig(
   if (config.pairingToken && "pairingTokenOrigin" in obj) {
     const origin = normalizePairingTokenOrigin(obj.pairingTokenOrigin);
     if (origin) config.pairingTokenOrigin = origin;
+  }
+
+  if ("pairingCode" in obj) {
+    const slot = normalizePairingCodeSlot(obj.pairingCode);
+    if (slot) config.pairingCode = slot;
   }
 
   if ("auth" in obj) {

@@ -1,7 +1,7 @@
 {
   "_meta": {
     "description": "Every HTTP and WebSocket route server/src/routes/registry.ts declares: method, path template, path params, operationId, surface, auth, and transport. Generated from the registry by server/tests/route-fixtures.ts; server/tests/route-fixtures.test.ts fails when the committed bytes differ. The Apple client's APIClientRouteContractTests requires every request an APIClient endpoint method builds to match a row, so a client path the server does not serve fails there.",
-    "routeCount": 208
+    "routeCount": 209
   },
   "routes": [
     {
@@ -18,6 +18,15 @@
       "path": "/pair",
       "params": [],
       "operationId": "pairDevice",
+      "surface": "admin",
+      "auth": "none",
+      "transport": "http"
+    },
+    {
+      "method": "POST",
+      "path": "/pair/code",
+      "params": [],
+      "operationId": "claimPairingCode",
       "surface": "admin",
       "auth": "none",
       "transport": "http"

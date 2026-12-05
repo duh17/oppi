@@ -239,6 +239,7 @@ export class HttpRequestGate {
     }
     const isDeviceAuthBootstrap =
       (path === "/pair" && method === "POST") ||
+      (path === "/pair/code" && method === "POST") ||
       (path === "/pair/approval-status" && method === "POST") ||
       isTailscalePairInvite ||
       (path === "/auth/challenge" && method === "POST") ||

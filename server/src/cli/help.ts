@@ -195,17 +195,17 @@ const HELP_TOPICS: HelpTopic[] = [
   {
     path: ["pair"],
     title: "Pair",
-    summary: "Generate a signed pairing QR/link for the Oppi iOS app.",
+    summary: "Generate a signed pairing QR/link, or a pairing code, for the Oppi iOS app.",
     usage: "oppi pair [name] [flags]",
     arguments: [{ name: "name", summary: "optional display name for the pairing invite" }],
     flags: [
       { name: "--host", value: "<host>", summary: "hostname/IP encoded in the invite" },
-      { name: "--json", summary: "write the invite payload as JSON" },
-      {
-        name: "--ttl",
-        value: "<duration>",
-        summary: "invite lifetime, 1s to 30d (e.g. 10m, 14d); default 90s",
-      },
+      { name: "--json", summary: "write the invite (or code) payload as JSON" },
+      { name: "--ttl", value: "<duration>", summary: "1s to 30d; default 90s (10m with --code)" },
+      { name: "--code", summary: "mint a code to type with the server address" },
+      { name: "--preapproved", summary: "with --code: no approval on other devices" },
+      { name: "--name", value: "<label>", summary: "with --code: the device's listed name" },
+      { name: "--revoke", summary: "with --code: clear the unused pairing code" },
     ],
     notes: [
       "The QR and link carry the same signed invite.",
@@ -214,9 +214,11 @@ const HELP_TOPICS: HelpTopic[] = [
       "When another device is already paired, an invite with a --ttl over 90s needs approval on that device within 2 minutes of being used; every new device also alerts the paired devices.",
       "When publicUrl is set, the invite advertises that HTTPS origin and omits the origin TLS leaf pin.",
       "--host must not conflict with publicUrl.",
+      "A pairing code needs a CA-trusted HTTPS origin (publicUrl, tls.mode=tailscale, or manual). It is used once /pair accepts it or queues it for approval, and has its own slot: a new code replaces the old code but not an outstanding invite link, and the reverse; `oppi token rotate` clears both. Without --preapproved it follows the invite approval rule. It prints only on a terminal or with --json.",
     ],
     examples: [
       { command: 'oppi pair "Alex"' },
+      { command: 'oppi pair --code --ttl 14d --preapproved --name "App Review" --json' },
       { command: "oppi pair --host mac-studio.local" },
       { command: "oppi pair --json" },
       { command: 'oppi pair "App Review" --ttl 14d --json' },

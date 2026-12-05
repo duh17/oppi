@@ -1,20 +1,25 @@
 import { hostname } from "node:os";
 import { generateId } from "../id.js";
-import type { PairingTokenOrigin, PushRegistration } from "../types.js";
+import { pairingCodeMatches } from "../pairing-code.js";
+import type { PairingCodeSlot, PairingTokenOrigin, PushRegistration } from "../types.js";
 import type { ConfigStore } from "./config-store.js";
 
 /** Longest pairing invite life. Bounds how long a leaked single-use link can pair a device. */
 export const MAX_PAIRING_TOKEN_TTL_MS = 30 * 86_400_000;
+
+export function generatePairingToken(): string {
+  return `pt_${generateId(24)}`;
+}
+
+/** What `POST /pair/code` hands out for a code, or why it refused. */
+export type PairingCodeClaim =
+  { ok: true; invite: string; label?: string } | { ok: false; reason: "unknown" | "expired" };
 
 export class AuthStore {
   constructor(private readonly configStore: ConfigStore) {}
 
   private static generateOwnerToken(): string {
     return `sk_${generateId(24)}`;
-  }
-
-  private static generatePairingToken(): string {
-    return `pt_${generateId(24)}`;
   }
 
   /** The owner token exists: first-run setup has run. No device need have enrolled. */
@@ -51,6 +56,7 @@ export class AuthStore {
       pairingToken: undefined,
       pairingTokenExpiresAt: undefined,
       pairingTokenOrigin: undefined,
+      pairingCode: undefined,
       authDevices: (config.authDevices ?? []).map((device) => ({ ...device, revokedAt })),
       authAccessTokens: [],
       pushRegistrations: [],
@@ -70,7 +76,7 @@ export class AuthStore {
     if (!Number.isFinite(ttlMs) || ttlMs > MAX_PAIRING_TOKEN_TTL_MS) {
       throw new Error("Pairing token ttl must be finite and at most 30d");
     }
-    const pairingToken = AuthStore.generatePairingToken();
+    const pairingToken = generatePairingToken();
     const effectiveTtlMs = Math.max(1_000, ttlMs);
     this.configStore.updateConfig({
       pairingToken,
@@ -91,6 +97,49 @@ export class AuthStore {
       pairingTokenExpiresAt: undefined,
       pairingTokenOrigin: undefined,
     });
+  }
+
+  /** Replace the outstanding pairing code. The invite slot is left alone. */
+  setPairingCode(slot: PairingCodeSlot): void {
+    if (slot.expiresAt - Date.now() > MAX_PAIRING_TOKEN_TTL_MS) {
+      throw new Error("Pairing code ttl must be at most 30d");
+    }
+    this.configStore.updateConfig({ pairingCode: slot });
+  }
+
+  /** Invalidate the outstanding pairing code. False when none was stored. */
+  clearPairingCode(): boolean {
+    let cleared = false;
+    this.configStore.mutate((config) => {
+      if (!config.pairingCode) return {};
+      cleared = true;
+      return { pairingCode: undefined };
+    });
+    return cleared;
+  }
+
+  /**
+   * The signed invite for a typed code, read from disk (the CLI mints codes in another
+   * process). Does not use the code up: a device may fetch the invite again until `/pair`
+   * accepts its token or queues it for approval.
+   */
+  claimPairingCode(candidate: string): PairingCodeClaim {
+    let claim: PairingCodeClaim = { ok: false, reason: "unknown" };
+    this.configStore.mutate((config) => {
+      const slot = config.pairingCode;
+      if (!slot || !pairingCodeMatches(candidate, slot.codeHash)) return {};
+      if (Date.now() > slot.expiresAt) {
+        claim = { ok: false, reason: "expired" };
+        return {};
+      }
+      claim = {
+        ok: true,
+        invite: slot.inviteToken,
+        ...(slot.origin.label ? { label: slot.origin.label } : {}),
+      };
+      return {};
+    });
+    return claim;
   }
 
   getOwnerName(): string {

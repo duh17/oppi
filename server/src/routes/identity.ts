@@ -38,6 +38,12 @@ const PAIRING_COOLDOWN_MS = 120_000;
 const AUTH_BOOTSTRAP_MAX_BYTES = 16 * 1024;
 const CHALLENGE_WINDOW_MS = 60_000;
 const CHALLENGE_MAX_PER_WINDOW = 8;
+/**
+ * `POST /pair/code` per source, wrong or right: room for a retry or two, nowhere near enough to
+ * guess a 60-bit code. Wrong codes also count toward the pairing failure lockout.
+ */
+const PAIR_CODE_WINDOW_MS = 60_000;
+const PAIR_CODE_MAX_PER_WINDOW = 10;
 /** Concurrent `tailscale` proofs; taken before spawn so 503/hangs cannot flood. */
 const TAILSCALE_PROOF_MAX_CONCURRENT = 2;
 
@@ -47,6 +53,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
   const pairingFailuresBySource = new Map<string, number[]>();
   const pairingBlockedUntilBySource = new Map<string, number>();
   const challengeLimiter = new SourceRateLimiter(CHALLENGE_WINDOW_MS, CHALLENGE_MAX_PER_WINDOW);
+  const pairCodeLimiter = new SourceRateLimiter(PAIR_CODE_WINDOW_MS, PAIR_CODE_MAX_PER_WINDOW);
   let tailscaleProofInFlight = 0;
   function currentTrustConfig(): ReturnType<typeof trustConfigFromServerConfig> {
     const config = typeof ctx.storage.getConfig === "function" ? ctx.storage.getConfig() : {};
@@ -206,6 +213,40 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         helpers.error(res, 429, "Too many pending pairing approvals");
         return;
     }
+  }
+
+  /**
+   * A typed pairing code for the signed invite over its pairing token; the device then pairs
+   * with that invite as with a link. Every wrong, expired, or used code gets the same 404, and the
+   * code is never logged.
+   */
+  async function handlePairCode(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    const source = pairingSourceKey(req);
+    const now = Date.now();
+    prunePairingLimiters(now);
+    if (isPairingRateLimited(source, now) || pairCodeLimiter.tooMany(`ip:${source}`, now)) {
+      log.warn("auth.code_refused", { source, reason: "rate_limited" });
+      helpers.error(res, 429, "Too many pairing attempts. Try again later.");
+      return;
+    }
+    const parsed = await parseBootstrapBody<{ code?: unknown }>(req);
+    if (!parsed.ok) {
+      helpers.error(res, parsed.status, parsed.error);
+      return;
+    }
+    const code = parsed.body.code;
+    const claim =
+      typeof code === "string"
+        ? ctx.storage.claimPairingCode(code)
+        : ({ ok: false, reason: "unknown" } as const);
+    if (!claim.ok) {
+      recordPairingFailure(source, now);
+      log.warn("auth.code_refused", { source, reason: claim.reason });
+      helpers.error(res, 404, "invalid_code");
+      return;
+    }
+    log.info("auth.code_claimed", { source, ...(claim.label ? { label: claim.label } : {}) });
+    helpers.json(res, { invite: claim.invite });
   }
 
   /** The device waiting for approval polls here; the first poll after approval enrolls it. */
@@ -841,6 +882,8 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
             ...(device.pairing.approvedByDeviceId
               ? { approvedByDeviceId: device.pairing.approvedByDeviceId }
               : {}),
+            ...(device.pairing.preapproved ? { pairingPreapproved: true } : {}),
+            ...(device.pairing.deviceName ? { pairingDeviceName: device.pairing.deviceName } : {}),
           }
         : {}),
     }));
@@ -903,6 +946,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     }
     if (path === "/pair" && method === "POST") {
       await handlePair(req, res);
+      return true;
+    }
+    if (path === "/pair/code" && method === "POST") {
+      await handlePairCode(req, res);
       return true;
     }
     if (path === "/pair/approval-status" && method === "POST") {

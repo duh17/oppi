@@ -93,7 +93,7 @@ import { ServerDrain } from "./server-drain.js";
 import { PushSender } from "./push/push-sender.js";
 
 import type { Session, Workspace, ServerMessage, ClientMessage, ServerConfig } from "./types.js";
-import { safeErrorMessage } from "./log-utils.js";
+import { deviceLogRef, safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
 import { registerE2EFauxProvider } from "./e2e-faux-provider.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
@@ -120,7 +120,7 @@ import {
   localApiSocketPath,
   type LocalApiSocketBinding,
 } from "./local-api-socket.js";
-import { isDeviceAccessPrincipal } from "./request-principal.js";
+import { isDeviceAccessPrincipal, type RequestPrincipal } from "./request-principal.js";
 import { allowsTrustedPrivateHttpBind, trustConfigFromServerConfig } from "./proxy-config.js";
 import {
   isAllowedRequestOrigin,
@@ -1894,6 +1894,22 @@ export class Server {
     );
   }
 
+  /** The per-device access log: one line for every admitted WebSocket upgrade. */
+  private logWsAdmitted(req: IncomingMessage, path: string, principal: RequestPrincipal): void {
+    const deviceId = isDeviceAccessPrincipal(principal) ? principal.deviceId : undefined;
+    const deviceName =
+      deviceId === undefined
+        ? undefined
+        : this.storage.listDevices().find((device) => device.id === deviceId)?.name;
+    log.info("auth.ws_admitted", {
+      principal: principal.kind,
+      ...(deviceId !== undefined ? { deviceRef: deviceLogRef(deviceId) } : {}),
+      ...(deviceName !== undefined ? { deviceName } : {}),
+      path,
+      peer: this.httpGate.clientIp(req),
+    });
+  }
+
   private authenticateAndUpgrade(
     req: IncomingMessage,
     socket: Duplex,
@@ -1968,6 +1984,7 @@ export class Server {
     const upgradeReceivedAt = Date.now();
     wss.handleUpgrade(req, socket, head, (ws) => {
       this.sockets.admit(ws, principal, gateRequest);
+      this.logWsAdmitted(req, url.pathname, principal);
       if (screensStreamMatch) {
         this.sockets.track(ws);
         ws.on("close", () => this.sockets.untrack(ws));

@@ -7,7 +7,7 @@ import {
   DEFAULT_DATA_DIR,
   type ConfigValidationResult,
 } from "../storage/config-store.js";
-import type { PairingTokenOrigin, ServerConfig } from "../types.js";
+import type { PairingCodeSlot, PairingTokenOrigin, ServerConfig } from "../types.js";
 import type { LocalApiConnection } from "./local-api-client.js";
 
 export interface CliConnectionConfig extends LocalApiConnection {
@@ -24,6 +24,9 @@ export interface CliConfigStorage extends CliConnectionConfig {
   ensurePaired(): string;
   rotateToken(): string;
   issuePairingToken(ttlMs?: number, origin?: Omit<PairingTokenOrigin, "ttlMs">): string;
+  setPairingCode(slot: PairingCodeSlot): void;
+  /** False when no code was outstanding. */
+  clearPairingCode(): boolean;
 }
 
 /**
@@ -135,6 +138,14 @@ export class FileCliConfigStorage implements CliConfigCommandStorage {
 
   issuePairingToken(ttlMs?: number, origin?: Omit<PairingTokenOrigin, "ttlMs">): string {
     return this.authStore.issuePairingToken(ttlMs, origin);
+  }
+
+  setPairingCode(slot: PairingCodeSlot): void {
+    this.authStore.setPairingCode(slot);
+  }
+
+  clearPairingCode(): boolean {
+    return this.authStore.clearPairingCode();
   }
 
   getDefaultConfig(): ServerConfig {

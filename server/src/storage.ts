@@ -16,7 +16,7 @@ import type { AgentCapabilityDefaults } from "./agent-capability-defaults-migrat
 import { iconAssetId } from "./icon-choice.js";
 import { AgentScheduleStore } from "./agent-schedules.js";
 import { syncProgramStatus } from "./program-status.js";
-import { AuthStore } from "./storage/auth-store.js";
+import { AuthStore, type PairingCodeClaim } from "./storage/auth-store.js";
 import {
   DeviceAuthStore,
   type AccessTokenValidation,
@@ -47,6 +47,7 @@ import type {
   CreateWorkspaceRequest,
   DevicePairingInfo,
   DevicePublicKey,
+  PairingCodeSlot,
   PairingTokenOrigin,
   PushRegistration,
   ServerConfig,
@@ -270,6 +271,18 @@ export class Storage {
 
   clearPairingToken(): void {
     this.authStore.clearPairingToken();
+  }
+
+  setPairingCode(slot: PairingCodeSlot): void {
+    this.authStore.setPairingCode(slot);
+  }
+
+  clearPairingCode(): boolean {
+    return this.authStore.clearPairingCode();
+  }
+
+  claimPairingCode(candidate: string): PairingCodeClaim {
+    return this.authStore.claimPairingCode(candidate);
   }
 
   // ─── Device-key auth ───

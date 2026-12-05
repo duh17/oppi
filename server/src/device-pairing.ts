@@ -2,11 +2,13 @@
  * Device pairing after an approver said yes: the approval policy, pending approvals, and
  * enrollment with its alert.
  *
- * Approvers: `invite` consumes the outstanding `pt_` invite and reports how it was minted
- * (`/pair/tailscale` mints `tailscale` invites after its same-user whois proof);
- * `custom` asks the owner's `auth.module`. Every method then runs the same policy: when at
- * least one other active device exists, a long-lived invite (TTL over 90 s), a Tailscale
- * invite, or a custom pairing waits until an existing device signs an approval. Each
+ * Approvers: `invite` consumes the outstanding `pt_` invite or pairing code's token and reports
+ * how it was minted (`/pair/tailscale` mints `tailscale` invites after its same-user whois
+ * proof; `oppi pair --code` mints `code` tokens); `custom` asks the owner's `auth.module`. Every
+ * method then runs the same policy: when at least one other active device exists, a long-lived
+ * invite or code (TTL over 90 s), a Tailscale invite, or a custom pairing waits until an
+ * existing device signs an approval. A code the owner minted `--preapproved` skips that wait:
+ * the owner's CLI on the local socket made the decision an approving device would. Each
  * enrollment pushes a `device_enrolled` alert to the other devices and logs
  * `auth.device_enrolled`.
  *
@@ -50,6 +52,10 @@ export interface PairingGrant {
   method: PairingMethod;
   source?: string;
   ttlMs?: number;
+  /** `code` only: the owner waived approval when minting the code. */
+  preapproved?: boolean;
+  /** `code` only: the owner's label, which becomes the device's name. */
+  label?: string;
 }
 
 export interface PairingCandidate {
@@ -119,7 +125,8 @@ export function pairingApprovalMessage(approvalId: string, keyThumbprint: string
 
 export function pairingNeedsApproval(grant: PairingGrant, otherActiveDevices: number): boolean {
   if (otherActiveDevices === 0) return false;
-  if (grant.method !== "invite") return true;
+  if (grant.method === "code" && grant.preapproved === true) return false;
+  if (grant.method !== "invite" && grant.method !== "code") return true;
   return grant.ttlMs === undefined || grant.ttlMs > SHORT_INVITE_MAX_TTL_MS;
 }
 
@@ -154,7 +161,13 @@ export class DevicePairing {
     this.sweep(this.now());
     const grantFor = (origin: PairingTokenOrigin): PairingGrant => {
       const source = origin.method === "tailscale" ? (origin.source ?? clientIp) : clientIp;
-      return { method: origin.method, ttlMs: origin.ttlMs, ...(source ? { source } : {}) };
+      return {
+        method: origin.method,
+        ttlMs: origin.ttlMs,
+        ...(source ? { source } : {}),
+        ...(origin.method === "code" && origin.preapproved ? { preapproved: true } : {}),
+        ...(origin.method === "code" && origin.label ? { label: origin.label } : {}),
+      };
     };
     const consumed = this.deps.storage.consumePairingToken(
       pairingToken,
@@ -415,21 +428,27 @@ export class DevicePairing {
     grant: PairingGrant,
     approvedByDeviceId?: string,
   ): EnrollResult {
+    // The owner's label names the device; the name the device sent is kept beside it.
+    const name = grant.label ?? candidate.name;
     const result = this.deps.storage.enrollDevice({
       publicKey: candidate.publicKey,
-      name: candidate.name,
+      name,
       pairing: {
         method: grant.method,
         ...(grant.source ? { source: grant.source } : {}),
         ...(approvedByDeviceId ? { approvedByDeviceId } : {}),
+        ...(grant.preapproved ? { preapproved: true } : {}),
+        ...(grant.label ? { label: grant.label, deviceName: candidate.name } : {}),
       },
     });
     // Warn, like revocation: an unexpected enrollment is what an operator watches for.
     log.warn("auth.device_enrolled", {
       device: result.deviceId,
-      name: candidate.name,
+      name,
       method: grant.method,
       source: grant.source,
+      ...(grant.label ? { deviceName: candidate.name } : {}),
+      ...(grant.preapproved ? { preapproved: true } : {}),
       ...(approvedByDeviceId ? { approvedBy: approvedByDeviceId } : {}),
     });
     const enrolledSubject = {
@@ -442,7 +461,7 @@ export class DevicePairing {
         ...enrolledSubject,
         body: fitPushBody(
           enrolledSubject,
-          candidate.name,
+          name,
           ` paired (${describePairing(grant.method, grant.source)}).`,
         ),
       },

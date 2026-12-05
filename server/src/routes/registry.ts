@@ -34,6 +34,14 @@ const rawApiRouteSpecs = [
   { method: "POST", path: "/pair", operationId: "pairDevice", surface: "admin", auth: "none" },
   {
     method: "POST",
+    path: "/pair/code",
+    operationId: "claimPairingCode",
+    surface: "admin",
+    auth: "none",
+    description: "Trade a typed pairing code for the signed invite over its pairing token.",
+  },
+  {
+    method: "POST",
     path: "/pair/tailscale",
     operationId: "issueTailscalePairingInvite",
     surface: "admin",
