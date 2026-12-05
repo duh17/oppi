@@ -240,6 +240,45 @@ struct MarkdownTableColumnLayoutTests {
         #expect(plain.presentation == .clip, "The same short column without a break stays clip text")
     }
 
+    /// Agent-written `<ul><li>` in a cell draws one line per item with a
+    /// hanging indent: the wrapped lines sit under the item's text, not under
+    /// its bullet, and the measured word floor leaves room for that indent.
+    @Test @MainActor func aListCellHangsItsWrappedLinesUnderTheItemText() throws {
+        let fonts = TableInlineText.Fonts.current
+        let source = "| A |\n| - |\n| <ul><li>one<li>a much longer second item that wraps</ul> |\n"
+        guard case .table(let headers, let rows, _)? = parseCommonMark(source).first else {
+            Issue.record("no table: \(source)")
+            return
+        }
+
+        let text = NSMutableAttributedString()
+        TableInlineText.appendCell(
+            rows[0][0],
+            to: text,
+            fonts: fonts,
+            isHeader: false,
+            colors: .measuring,
+            paragraph: MarkdownTableGridLayout.cellParagraphStyle()
+        )
+        #expect(text.string == "• one\n• a much longer second item that wraps")
+
+        let bullet = try #require(TableInlineText.listPrefixWidth(in: "• " as NSString, font: fonts.body))
+        for line in 0 ... 1 {
+            let start = line == 0 ? 0 : ("• one\n" as NSString).length
+            let headIndent = (text.attribute(.paragraphStyle, at: start, effectiveRange: nil)
+                as? NSParagraphStyle)?.headIndent ?? 0
+            #expect(abs(headIndent - bullet) <= 0.5, "line \(line): \(headIndent) vs \(bullet)")
+        }
+
+        // The floor for a wrapped item line leaves room for its indent.
+        let nested = TableInlineText.measure([.text("  • word")], fonts: fonts, isHeader: false)
+        let word = ceil(("word" as NSString).size(withAttributes: [.font: fonts.body]).width)
+        #expect(nested.word >= word + (TableInlineText.listPrefixWidth(in: "  • " as NSString, font: fonts.body) ?? 0) - 1)
+
+        // A list breaks a cell into lines, so the table draws in the grid.
+        #expect(NativeTableBlockView.measureNaturalColumns(headers: headers, rows: rows).breaksLines)
+    }
+
     @Test func wrappingColumnsShareTheSpareWidthUpToTheirContent() {
         let cap = MarkdownTableColumnLayout.maxReadableColumnWidth
         let naturals: [CGFloat] = [100, cap + 600, cap + 200]

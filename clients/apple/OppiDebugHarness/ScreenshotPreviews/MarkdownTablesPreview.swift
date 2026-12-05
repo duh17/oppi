@@ -468,6 +468,38 @@ private final class MarkdownMessageContentController: UIViewController {
     }
 }
 
+// MARK: - Markdown Lists Preview
+
+/// `SCREENSHOT_SCREEN=markdown-lists`: one assistant message whose table cells
+/// hold the list HTML agents write (a bullet list, an ordered list with a
+/// `start`, and a nested list), drawn by the live markdown renderer at the
+/// window's width.
+final class MarkdownListsPreviewController: PreviewRootController {
+    init(root: AppRootEnvironment) {
+        super.init(
+            root: root,
+            themeStore: root.themeStore,
+            content: MarkdownMessageContentController(
+                message: Self.message,
+                scrollIdentifier: "markdownLists.scroll"
+            )
+        )
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    private static let message = """
+    Release checklist
+
+    | Area | Steps |
+    | --- | --- |
+    | Client | <ul><li>Build the app</li><li>Run the unit suites</li></ul> |
+    | Server | <ol start="3"><li>Publish the package</li><li>Restart the server</li></ol> |
+    | Review | <ul><li>Pair with the phone<ul><li>Scan the code</li><li>Open a chat</li></ul></li><li>Send one message</li></ul> |
+    """
+}
+
 /// The preview's staged-comment stash: it takes what the card's action stages.
 @MainActor
 private final class PreviewReviewCommentStash: ReviewCommentStashHandling {

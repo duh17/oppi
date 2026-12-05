@@ -1,0 +1,19 @@
+p19 list attributes read or ignored
+@@@@ source
+| List | Items |
+| --- | --- |
+| Ordered | <ol start="7" class="steps"><li>seven</li><li>eight</li></ol> |
+| Not a number | <ol start="seven"><li>one</li></ol> |
+| Unordered | <ul type="square"><li>a</li></ul> |
+@@@@ tree
+TABLE
+  hdr: T(List) ‖ T(Items)
+  row: T(Ordered) ‖ T(7. )T(seven)⏎⏎T(8. )T(eight)
+  row: T(Not a number) ‖ T(1. )T(one)
+  row: T(Unordered) ‖ T(• )T(a)
+@@@@ render
+TABLE
+  hdr: <b>List</b> ‖ <b>Items</b>
+  row: Ordered ‖ 7. seven⏎8. eight
+  row: Not a number ‖ 1. one
+  row: Unordered ‖ • a

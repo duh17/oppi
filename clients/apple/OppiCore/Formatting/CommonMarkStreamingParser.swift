@@ -50,6 +50,9 @@ struct CommonMarkStreamingParser: Sendable {
 
     private struct State: Sendable {
         var prefixUTF8ByteCount: Int
+        /// Newlines before the prefix ends: a tail parse's lines start after
+        /// them, and the shift costs no rescan of the frozen prefix.
+        var prefixLineCount: Int
         var prefixBlocks: [MarkdownBlock]
         var prefixBlockIDs: [Int]
     }
@@ -130,6 +133,9 @@ struct CommonMarkStreamingParser: Sendable {
             )
             let tailContent = String(content[boundary...])
             let tail = parseCommonMarkTail(tailContent)
+            // cmark numbers a tail's lines from 1; the document's lines go on
+            // after the frozen prefix, and a task item keeps its own line.
+            let tailBlocks = Self.shiftingSourceLines(tail.blocks, by: current.prefixLineCount)
             let tailIDs = Self.byteOffsets(ofLines: tail.blockStartLines, in: tailContent)
                 .map { $0 + current.prefixUTF8ByteCount }
 
@@ -138,15 +144,16 @@ struct CommonMarkStreamingParser: Sendable {
                 previousState: current,
                 tailContent: tailContent,
                 tail: tail,
+                tailBlocks: tailBlocks,
                 tailIDs: tailIDs
             )
-            lastBlock = (tail.blocks.last, tailIDs.last)
+            lastBlock = (tailBlocks.last, tailIDs.last)
 
             return CommonMarkStreamingParseResult(
-                blocks: current.prefixBlocks + tail.blocks,
+                blocks: current.prefixBlocks + tailBlocks,
                 blockIDs: current.prefixBlockIDs + tailIDs,
                 prefixBlocks: current.prefixBlocks,
-                tailBlocks: tail.blocks,
+                tailBlocks: tailBlocks,
                 strategy: .tailOnly,
                 tailUTF8Offset: current.prefixUTF8ByteCount,
                 endsInOpenBlock: tail.endsInOpenBlock
@@ -274,26 +281,27 @@ struct CommonMarkStreamingParser: Sendable {
         previousState: State,
         tailContent: String,
         tail: CommonMarkTailParse,
+        tailBlocks: [MarkdownBlock],
         tailIDs: [Int]
     ) {
         let tailLastBlockLine = tail.lastBlockStartLine
-        guard tail.blocks.count >= 2, tailLastBlockLine > 1 else {
+        guard tailBlocks.count >= 2, tailLastBlockLine > 1 else {
             state = previousState
             return
         }
         if Self.shouldHoldTableOpen(
-            blocks: tail.blocks,
+            blocks: tailBlocks,
             content: tailContent,
             lastBlockLine: tailLastBlockLine
         ) || Self.shouldHoldOrderedListOpen(
-            blocks: tail.blocks,
+            blocks: tailBlocks,
             content: tailContent,
             lastBlockLine: tailLastBlockLine
         ) {
             state = previousState
             return
         }
-        let keep = Self.firstOpenBlock(tail.blocks)
+        let keep = Self.firstOpenBlock(tailBlocks)
         guard keep > 0 else {
             state = previousState
             return
@@ -312,9 +320,41 @@ struct CommonMarkStreamingParser: Sendable {
 
         state = State(
             prefixUTF8ByteCount: newPrefixByteCount,
-            prefixBlocks: previousState.prefixBlocks + tail.blocks.prefix(keep),
+            prefixLineCount: previousState.prefixLineCount
+                + tailContent.utf8.prefix(tailPrefixByteCount).reduce(0) { $1 == 0x0A ? $0 + 1 : $0 },
+            prefixBlocks: previousState.prefixBlocks + tailBlocks.prefix(keep),
             prefixBlockIDs: previousState.prefixBlockIDs + tailIDs.prefix(keep)
         )
+    }
+
+    /// `blocks` with every task item's source line moved by `lineOffset`: a
+    /// parse of a tail numbers its lines from 1, while the document's lines go
+    /// on after the frozen prefix, and a task control edits its own line.
+    private static func shiftingSourceLines(_ blocks: [MarkdownBlock], by lineOffset: Int) -> [MarkdownBlock] {
+        guard lineOffset != 0 else { return blocks }
+        return blocks.map { shiftingSourceLines($0, by: lineOffset) }
+    }
+
+    private static func shiftingSourceLines(_ block: MarkdownBlock, by lineOffset: Int) -> MarkdownBlock {
+        switch block {
+        case .blockQuote(let children):
+            return .blockQuote(shiftingSourceLines(children, by: lineOffset))
+        case .unorderedList(let items):
+            return .unorderedList(items.map { shiftingSourceLines($0, by: lineOffset) })
+        case .orderedList(let start, let items):
+            return .orderedList(start: start, items.map { shiftingSourceLines($0, by: lineOffset) })
+        case .taskList(let items):
+            return .taskList(items.map { item in
+                MarkdownBlock.TaskItem(
+                    checked: item.checked,
+                    content: shiftingSourceLines(item.content, by: lineOffset),
+                    sourceLine: item.sourceLine.map { $0 + lineOffset },
+                    isPartial: item.isPartial
+                )
+            })
+        case .heading, .paragraph, .codeBlock, .thematicBreak, .table, .htmlBlock, .math, .divFence:
+            return block
+        }
     }
 
     private func splitStablePrefix(
@@ -351,6 +391,7 @@ struct CommonMarkStreamingParser: Sendable {
         return (
             State(
                 prefixUTF8ByteCount: byteOffset,
+                prefixLineCount: contentUTF8.prefix(byteOffset).reduce(0) { $1 == 0x0A ? $0 + 1 : $0 },
                 prefixBlocks: prefixBlocks,
                 prefixBlockIDs: Array(ids.prefix(keep))
             ),

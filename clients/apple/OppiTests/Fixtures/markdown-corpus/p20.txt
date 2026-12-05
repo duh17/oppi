@@ -1,0 +1,17 @@
+p20 html table cells keep lists
+@@@@ source
+<table>
+<tr><th>Step</th><th>Detail</th></tr>
+<tr><td>Build</td><td><ul><li>Run the checks</li><li>Read the log</li></ul></td></tr>
+<tr><td>Release</td><td><ol start="3"><li>Tag</li><li>Upload</li></ol></td></tr>
+</table>
+@@@@ tree
+TABLE
+  hdr: T(Step) ‖ T(Detail)
+  row: T(Build) ‖ T(• )T(Run the checks)⏎⏎T(• )T(Read the log)
+  row: T(Release) ‖ T(3. )T(Tag)⏎⏎T(4. )T(Upload)
+@@@@ render
+TABLE
+  hdr: <b>Step</b> ‖ <b>Detail</b>
+  row: Build ‖ • Run the checks⏎• Read the log
+  row: Release ‖ 3. Tag⏎4. Upload

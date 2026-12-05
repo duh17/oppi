@@ -125,6 +125,8 @@ enum DebugHarnessLaunch {
         // and scrolling when they do not fit.
         case "data-tables": return DataTablePreviewController(root: root)
         case "markdown-math": return MarkdownMathPreviewController(root: root)
+        // A table whose cells hold the list HTML agents write.
+        case "markdown-lists": return MarkdownListsPreviewController(root: root)
         case "ask-answer": return AskAnswerPreviewController(root: root)
         // The files, terminal, and audio family: the motion captures, the
         // terminal's three fixture connections, and the script reader.

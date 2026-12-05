@@ -22,7 +22,7 @@ export const MOBILE_OUTPUT_GUIDE = [
   "- ```vega-lite draws a native chart (Altair `chart.to_json()` works) from `data.url` (a workspace CSV/TSV/JSON) or `data.values`. Charts, tables and maps in one message link through shared column names.",
   "- A ::: {layout-ncol=2} line, the blocks, then a ::: line put those blocks side by side; they stack on a phone.",
   "- Inline and display math render, with align, gather, cases, matrices, \\color, \\overset, \\substack and \\tag; \\newcommand, array, multline, \\cancel, \\not and \\textbf show as source.",
-  "- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (tables too), <hr> and hidden <!-- comments -->. Other HTML, footnotes and callouts show as text.",
+  "- Inline HTML renders only <b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub> <sup> <kbd> <mark> <a href>, <br> (tables too), <hr>, <ul> <ol> <li> lists (in table cells too), and hidden <!-- comments -->. Other HTML, footnotes and callouts show as text.",
   "- Linked CSV, HTML, Org, .mmd, GeoJSON and PDF files open in viewers.",
   "- Never link, embed or quote secrets, credentials or private runtime state.",
 ].join("\n");

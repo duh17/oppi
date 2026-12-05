@@ -10,11 +10,18 @@ import Foundation
 /// source lines for review comments and task controls.
 ///
 /// The subset: `<b> <strong> <i> <em> <code> <s> <del> <strike> <u> <ins> <sub>
-/// <sup> <kbd> <mark> <a href>`, `<br>`, a `<hr>` block, and comments, which
-/// are hidden. Attributes are never read, except a link's `href`. An HTML
-/// block made only of subset tags and text reads as a paragraph (`block`).
-/// The parser's own pairing and `MarkdownTableMarkupRewriter`'s HTML cells use
-/// the same `tag` reader.
+/// <sup> <kbd> <mark> <a href>`, `<br>`, a `<hr>` block, `<ul> <ol> <li>`, and
+/// comments, which are hidden. Attributes are never read, except a link's
+/// `href` and an ordered list's `start`. An HTML block made only of subset tags
+/// and text reads as a paragraph (`block`). The parser's own pairing and
+/// `MarkdownTableMarkupRewriter`'s HTML cells use the same `tag` reader.
+///
+/// A list becomes lines, because a cell holds inline content and nothing else:
+/// each item starts a line after a hard break, with a `• ` or `N. ` prefix and
+/// two spaces of indent per level, up to three levels. An item without its
+/// `</li>` closes at the next `<li>` or at the end of its list, as in a browser.
+/// A list in a standalone HTML block stays literal: a list of blocks is a block
+/// Oppi's tree does not have.
 ///
 /// Everything else stays literal text: any other tag (`<script>`, `<details>`,
 /// `<img>`), an open tag that never closes in its run, a close tag with no open
@@ -42,6 +49,9 @@ enum MarkdownInlineHTML {
             case link
             case lineBreak
             case thematicBreak
+            case unorderedList
+            case orderedList
+            case listItem
         }
 
         /// The tag's name in lowercase: a close tag pairs with an open tag of
@@ -52,6 +62,18 @@ enum MarkdownInlineHTML {
         /// `<a href="…">`'s value with entities decoded; nil for any other tag
         /// and for an `<a>` without one.
         let href: String?
+        /// `<ol start="N">` read as a whole integer; nil for any other tag, for
+        /// an `<ol>` without one, and for a value that is not an integer.
+        let start: Int?
+    }
+
+    /// One open tag of the subset, waiting for its close.
+    private struct OpenTag {
+        let tag: Tag
+        /// Its position in the output, where its close puts the element.
+        let index: Int
+        /// How many items of a list have closed in it: the next one's number.
+        var items = 0
     }
 
     /// How an HTML block reads, when it is more than literal text.
@@ -69,17 +91,67 @@ enum MarkdownInlineHTML {
 
     // MARK: - Inline runs
 
+    /// The deepest list that indents its items: deeper items keep its indent.
+    private static let maxListDepth = 3
+
     /// `inlines` with each pair of subset tags made into its element, `<br>`
     /// into a hard break, and comments removed. Anything else is kept as is.
     static func pair(_ inlines: [MarkdownInline]) -> [MarkdownInline] {
         var output: [MarkdownInline] = []
         output.reserveCapacity(inlines.count)
-        /// Open tags not yet closed, with their position in `output`.
-        var open: [(tag: Tag, index: Int)] = []
+        /// Open tags not yet closed, oldest first.
+        var open: [OpenTag] = []
         /// Just after a `<br>`, where HTML collapses the blanks that start a
         /// line. A source line break after the tag stays a second break, as on
         /// GitHub, where a comment's line breaks show too.
         var atLineStart = false
+
+        func isList(_ element: Tag.Element) -> Bool {
+            element == .unorderedList || element == .orderedList
+        }
+
+        /// Closes the tag at `match`, as its close tag or the lack of one asks.
+        func close(at match: Int) {
+            // A list closes the item whose `</li>` never came, as a browser does.
+            if isList(open[match].tag.element) {
+                while open.count > match + 1, open.last?.tag.element == .listItem {
+                    close(at: open.count - 1)
+                }
+            }
+            let tag = open[match].tag
+            let start = open[match].index
+            let children = Array(output[(start + 1)...])
+            output.removeSubrange(start...)
+            switch tag.element {
+            case .listItem:
+                // The enclosing list numbers the item and sets its depth; an
+                // item with no list is a bullet of its own.
+                var level = 1
+                var marker = "• "
+                var isFirstItem = true
+                if let parent = open[..<match].lastIndex(where: { isList($0.tag.element) }) {
+                    level = 1 + open[..<parent].filter { isList($0.tag.element) }.count
+                    if open[parent].tag.element == .orderedList {
+                        marker = "\((open[parent].tag.start ?? 1) + open[parent].items). "
+                    }
+                    isFirstItem = open[parent].items == 0
+                    open[parent].items += 1
+                }
+                if !isFirstItem { output.append(.hardBreak) }
+                let indent = String(repeating: "  ", count: min(level, Self.maxListDepth) - 1)
+                output.append(.text(indent + marker))
+                output.append(contentsOf: children)
+            case .unorderedList, .orderedList:
+                // A list after other content starts on its own line.
+                if !children.isEmpty, !output.isEmpty, output.last != .hardBreak {
+                    output.append(.hardBreak)
+                }
+                output.append(contentsOf: children)
+            default:
+                output.append(contentsOf: element(tag, children: children))
+            }
+            open.removeSubrange(match...)
+        }
 
         for inline in inlines {
             if atLineStart {
@@ -111,7 +183,11 @@ enum MarkdownInlineHTML {
                 output.append(.hardBreak)
                 atLineStart = true
             case .open:
-                open.append((tag, output.count))
+                // HTML closes an open item at the next `<li>`.
+                if tag.element == .listItem, open.last?.tag.element == .listItem {
+                    close(at: open.count - 1)
+                }
+                open.append(OpenTag(tag: tag, index: output.count))
                 output.append(inline)
             case .close:
                 guard let match = open.lastIndex(where: { $0.tag.name == tag.name }) else {
@@ -119,11 +195,7 @@ enum MarkdownInlineHTML {
                     continue
                 }
                 // Tags opened inside it and never closed stay literal inside it.
-                let start = open[match].index
-                let children = Array(output[(start + 1)...])
-                output.removeSubrange(start...)
-                output.append(contentsOf: element(open[match].tag, children: children))
-                open.removeSubrange(match...)
+                close(at: match)
             }
         }
         return output
@@ -140,6 +212,8 @@ enum MarkdownInlineHTML {
         // An anchor without `href` (`<a name="x">`) is its text alone.
         case .link: tag.href.map { [.link(children: children, destination: $0)] } ?? children
         case .lineBreak, .thematicBreak: children
+        // Unreachable: `pair` makes a list's lines as each item and list closes.
+        case .unorderedList, .orderedList, .listItem: children
         }
     }
 
@@ -195,6 +269,10 @@ enum MarkdownInlineHTML {
                     else { return nil }
                     end = UnsafeRawPointer(base).distance(to: close) + 1
                     switch tag.element {
+                    // A list block is a structure Oppi's tree has no case for;
+                    // it shows as the literal HTML it is (an inline list in a
+                    // table cell is paired like any other inline run).
+                    case .unorderedList, .orderedList, .listItem: return nil
                     case .lineBreak: break
                     case .thematicBreak:
                         guard !hasRule else { return nil }
@@ -263,10 +341,11 @@ enum MarkdownInlineHTML {
         if isClose {
             while index < count, isWhitespace(bytes[index]) { index += 1 }
             guard index == count - 1, bytes[index] == UInt8(ascii: ">"), !isVoid else { return nil }
-            return Tag(name: name, element: element, kind: .close, href: nil)
+            return Tag(name: name, element: element, kind: .close, href: nil, start: nil)
         }
 
         var href: String?
+        var start: Int?
         var selfClosing = false
         while true {
             let blankStart = index
@@ -311,12 +390,20 @@ enum MarkdownInlineHTML {
                attributeName.elementsEqual("href".utf8, by: { $0 | 0x20 == $1 }) {
                 href = valueRange.map { decodeEntities(String(decoding: bytes[$0], as: UTF8.self)) } ?? ""
             }
+            // Only an ordered list reads a second attribute, and only an
+            // integer: every other attribute of the subset is ignored.
+            if element == .orderedList, start == nil,
+               attributeName.elementsEqual("start".utf8, by: { $0 | 0x20 == $1 }) {
+                start = valueRange.flatMap {
+                    Int(String(decoding: bytes[$0], as: UTF8.self).trimmingCharacters(in: .whitespaces))
+                }
+            }
         }
 
         // `<b/>` opens nothing in HTML and closes nothing here: literal.
-        if isVoid { return Tag(name: name, element: element, kind: .void, href: nil) }
+        if isVoid { return Tag(name: name, element: element, kind: .void, href: nil, start: nil) }
         guard !selfClosing else { return nil }
-        return Tag(name: name, element: element, kind: .open, href: href)
+        return Tag(name: name, element: element, kind: .open, href: href, start: start)
     }
 
     private static func element(named name: String) -> Tag.Element? {
@@ -333,6 +420,9 @@ enum MarkdownInlineHTML {
         case "a": .link
         case "br": .lineBreak
         case "hr": .thematicBreak
+        case "ul": .unorderedList
+        case "ol": .orderedList
+        case "li": .listItem
         default: nil
         }
     }

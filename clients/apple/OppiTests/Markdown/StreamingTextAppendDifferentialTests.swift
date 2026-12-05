@@ -47,6 +47,11 @@ struct StreamingTextAppendDifferentialTests {
             source: "Press <kbd>Cmd</kbd>, H<sub>2</sub>O, <b>bold <i>both</i></b>, a<br>b, <!-- note --> end.\n\n<mark>open\n"
         ),
         Fixture(
+            name: "list in a table cell closing",
+            source: "| Step | Detail |\n| --- | --- |\n"
+                + "| Build | <ul><li>run the checks<li><b>read</b> the log</ul> |\n\nAfter the table.\n"
+        ),
+        Fixture(
             name: "reader scale mid-stream",
             source: "First paragraph streams at the default size.\n\nSecond paragraph keeps streaming after the scale changes.\n",
             scaleFromUTF8Count: 30

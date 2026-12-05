@@ -1,0 +1,17 @@
+p17 inline li outside a list
+@@@@ source
+A stray item <li>alone</li> in prose.
+
+| Item | Note |
+| --- | --- |
+| x | <li>alone</li> |
+@@@@ tree
+P: T(A stray item )T(• )T(alone)T( in prose.)
+TABLE
+  hdr: T(Item) ‖ T(Note)
+  row: T(x) ‖ T(• )T(alone)
+@@@@ render
+TEXT: A stray item • alone in prose.
+TABLE
+  hdr: <b>Item</b> ‖ <b>Note</b>
+  row: x ‖ • alone

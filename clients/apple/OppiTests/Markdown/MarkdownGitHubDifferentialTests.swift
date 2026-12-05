@@ -9,8 +9,10 @@ import Testing
 /// mode of issues and comments, where a source line break is a line break as
 /// it is in Oppi). Both sides reduce to the same tokens: blocks, text with
 /// HTML's whitespace collapsing, line breaks, and the subset's elements with a
-/// link's `href`. Tags GitHub's sanitizer keeps but Oppi does not support are
-/// absent from the fixtures; the golden corpus pins how Oppi shows those.
+/// link's `href`. A list item is one line that starts with its bullet or its
+/// number, the way Oppi draws a list. Tags GitHub's sanitizer keeps but Oppi
+/// does not support are absent from the fixtures; the golden corpus pins how
+/// Oppi shows those.
 ///
 /// Refresh GitHub's side on purpose, then review the diff:
 /// `clients/apple/scripts/markdown-github-fixtures.sh`.
@@ -30,7 +32,7 @@ struct MarkdownGitHubDifferentialTests {
     }
 
     @Test func everyFixtureIsListed() {
-        #expect(Self.fixtures().count == 14)
+        #expect(Self.fixtures().count == 17)
     }
 
     @Test(arguments: fixtures())
@@ -172,15 +174,29 @@ private enum Canonical {
     ]
 
     private static let blockNames: Set<String> = [
-        "p", "li", "td", "th", "ul", "ol", "table", "thead", "tbody", "tr", "div", "blockquote",
+        "p", "td", "th", "table", "thead", "tbody", "tr", "div", "blockquote",
         "markdown-accessiblity-table", "h1", "h2", "h3", "h4", "h5", "h6", "hr",
     ]
+
+    /// Oppi draws a list as lines (`MarkdownInlineHTML`), so GitHub's
+    /// `<ul> <ol> <li>` lower to the same lines: a break between items, then
+    /// each item's bullet or number. Both sides lose the nested indent here, so
+    /// the corpus and layout tests pin it.
+    private struct ListState {
+        let ordered: Bool
+        let start: Int
+        var items = 0
+    }
 
     static func blocks(html: String) -> [Block] {
         var blocks: [Block] = []
         var current: Block = []
         /// Whether each open `<a>` was kept (it had an `href`).
         var anchors: [Bool] = []
+        var lists: [ListState] = []
+        /// Inside an HTML cell, where Oppi draws a list as lines. A list of
+        /// blocks outside one splits blocks, as it does in a Markdown list.
+        var inCell = false
         func endBlock() {
             let block = normalized(current)
             if !block.isEmpty, !(block.count == 1 && block.first.map(isMarker) == true) {
@@ -200,14 +216,34 @@ private enum Canonical {
             rest = rest[rest.index(after: close)...]
             let isClose = tag.hasPrefix("/")
             let name = String((isClose ? tag.dropFirst() : tag).prefix { $0.isLetter || $0.isNumber || $0 == "-" }).lowercased()
-            if blockNames.contains(name) {
+            let isListTag = name == "ul" || name == "ol" || name == "li"
+            if blockNames.contains(name) || (isListTag && !inCell) {
                 endBlock()
                 if !isClose, name == "hr" { blocks.append([.marker("hr")]) }
                 if !isClose, name.count == 2, name.hasPrefix("h"), let level = name.last, level.isNumber {
                     current = [.marker(name)]
                 }
+                if name == "td" || name == "th" { inCell = !isClose }
             } else if name == "br" {
                 current.append(.lineBreak)
+            } else if name == "ul" || name == "ol" {
+                if isClose {
+                    if !lists.isEmpty { lists.removeLast() }
+                } else {
+                    lists.append(ListState(
+                        ordered: name == "ol",
+                        start: attribute("start", in: tag).flatMap { Int($0) } ?? 1
+                    ))
+                }
+            } else if name == "li" {
+                guard !isClose else { continue }
+                if !normalized(current).isEmpty { current.append(.lineBreak) }
+                if let list = lists.last, list.ordered {
+                    current.append(.text("\(list.start + list.items). "))
+                    lists[lists.count - 1].items += 1
+                } else {
+                    current.append(.text("• "))
+                }
             } else if name == "a" {
                 if isClose {
                     if anchors.popLast() == true { current.append(.close("a")) }

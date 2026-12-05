@@ -1,0 +1,16 @@
+p21 nested lists indent two spaces a level
+@@@@ source
+| Plan | Steps |
+| --- | --- |
+| Day one | <ul><li>Set up<ul><li>Clone the repo</li><li>Install the tools</li></ul></li><li>Smoke test</li></ul> |
+| Deeper | <ul><li>a<ul><li>b<ul><li>c<ul><li>d</li></ul></li></ul></li></ul></li></ul> |
+@@@@ tree
+TABLE
+  hdr: T(Plan) ‖ T(Steps)
+  row: T(Day one) ‖ T(• )T(Set up)⏎⏎T(  • )T(Clone the repo)⏎⏎T(  • )T(Install the tools)⏎⏎T(• )T(Smoke test)
+  row: T(Deeper) ‖ T(• )T(a)⏎⏎T(  • )T(b)⏎⏎T(    • )T(c)⏎⏎T(    • )T(d)
+@@@@ render
+TABLE
+  hdr: <b>Plan</b> ‖ <b>Steps</b>
+  row: Day one ‖ • Set up⏎  • Clone the repo⏎  • Install the tools⏎• Smoke test
+  row: Deeper ‖ • a⏎  • b⏎    • c⏎    • d

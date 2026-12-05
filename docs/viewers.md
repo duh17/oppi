@@ -55,7 +55,7 @@ Markdown renders TeX math: inline `$…$` / `\(…\)`, and block `$$` / `\[ … 
 
 ### HTML in Markdown
 
-Inline styling tags render natively (`<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<ins>`, `<s>`, `<del>`, `<strike>`, `<code>`, `<kbd>`, `<mark>`, `<sub>`, `<sup>`, `<a href>`, `<br>`, `<hr>`); comments are hidden. Nothing executes or loads; other tags and attributes are ignored or shown as text.
+Inline styling tags render natively (`<b>`, `<strong>`, `<i>`, `<em>`, `<u>`, `<ins>`, `<s>`, `<del>`, `<strike>`, `<code>`, `<kbd>`, `<mark>`, `<sub>`, `<sup>`, `<a href>`, `<br>`, `<hr>`); `<ul>`, `<ol>` (with `start`) and `<li>` draw as bulleted or numbered lines, in prose and inside table cells. Comments are hidden. Nothing executes or loads; other tags and attributes are ignored or shown as text.
 
 ### Org files and tasks
 

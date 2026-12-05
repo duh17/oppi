@@ -455,8 +455,8 @@ enum MarkdownTableMarkupRewriter {
         return nil
     }
 
-    /// Drops every tag but the inline-HTML subset's styles and line breaks;
-    /// the text between tags stays.
+    /// Drops every tag but the inline-HTML subset's styles, line breaks and
+    /// lists; the text between tags stays.
     private static func stripTags(_ html: String) -> String {
         var result = ""
         var remaining = html[...]
@@ -468,7 +468,8 @@ enum MarkdownTableMarkupRewriter {
             }
             let tag = remaining[open ... close]
             switch MarkdownInlineHTML.tag(String(tag))?.element {
-            case .lineBreak?, .styled?, .strikethrough?: result += tag
+            case .lineBreak?, .styled?, .strikethrough?, .unorderedList?, .orderedList?, .listItem?:
+                result += tag
             default: break
             }
             remaining = remaining[remaining.index(after: close)...]

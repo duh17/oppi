@@ -338,6 +338,33 @@ struct StreamingMarkdownAppendTests {
         #expect(settled.blocks == parseCommonMark(settledContent))
     }
 
+    /// A task item names its line in the document, so a reader can toggle it.
+    /// cmark numbers a tail's lines from 1, so a task list after a frozen block
+    /// must still report the document's line, not the tail's.
+    @Test func taskItemKeepsItsDocumentLineInTheStreamedTail() {
+        let source = """
+        - [ ] first task
+
+        | Step | Detail |
+        | --- | --- |
+        | Build | <ul><li>one<li>two</li></ul> |
+
+        - [ ] last task
+        """
+        var parser = CommonMarkStreamingParser()
+        var blocks: [MarkdownBlock] = []
+        for prefix in Self.prefixes(of: source, chunkSize: 5) {
+            let parsed = parser.parse(prefix)
+            blocks = parsed.blocks
+            #expect(parsed.blocks == parseCommonMark(prefix), "diverged at \(prefix.utf8.count) bytes")
+        }
+        guard case .taskList(let items)? = blocks.last, let item = items.last else {
+            Issue.record("the last block is not the trailing task list: \(String(reflecting: blocks.last))")
+            return
+        }
+        #expect(item.sourceLine == 7, "line \(item.sourceLine.map(String.init) ?? "nil") of the document")
+    }
+
     /// A fence inside the last list item keeps streaming as a `.codeBlock`, and
     /// the applier only updates that trailing code view while the content still
     /// ends inside the fence: the verdict has to follow the last item down, and

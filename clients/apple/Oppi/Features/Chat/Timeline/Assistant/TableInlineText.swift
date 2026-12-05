@@ -96,21 +96,77 @@ enum TableInlineText {
                 .foregroundColor: colors.text,
                 .paragraphStyle: paragraph,
             ]))
-            return
+        } else {
+            MarkdownInlineRenderer.append(inlines, to: result, style: MarkdownInlineRenderer.Style(
+                font: fonts.body,
+                color: colors.text,
+                linkColor: colors.link,
+                codeFont: fonts.code,
+                codeColor: colors.code,
+                codeBackground: colors.codeBackground,
+                mutedColor: colors.text,
+                palette: colors.palette,
+                paragraph: paragraph,
+                faces: fonts,
+                traits: isHeader ? .bold : []
+            ))
         }
-        MarkdownInlineRenderer.append(inlines, to: result, style: MarkdownInlineRenderer.Style(
-            font: fonts.body,
-            color: colors.text,
-            linkColor: colors.link,
-            codeFont: fonts.code,
-            codeColor: colors.code,
-            codeBackground: colors.codeBackground,
-            mutedColor: colors.text,
-            palette: colors.palette,
-            paragraph: paragraph,
-            faces: fonts,
-            traits: isHeader ? .bold : []
-        ))
+        applyListIndent(to: result, font: isHeader ? fonts.bold : fonts.body)
+    }
+
+    /// A list item's line (`MarkdownInlineHTML` writes lists as lines) hangs
+    /// its wrapped lines under its text, not under its bullet: the indent and
+    /// bullet of the first line are its own, and every line after them indents
+    /// by their width.
+    private static func applyListIndent(to result: NSMutableAttributedString, font: UIFont) {
+        let string = result.string as NSString
+        guard string.length > 0 else { return }
+        var lineStart = 0
+        while lineStart <= string.length {
+            let newline = string.range(
+                of: "\n", range: NSRange(location: lineStart, length: string.length - lineStart)
+            )
+            let lineEnd = newline.location == NSNotFound ? string.length : newline.location
+            let line = string.substring(with: NSRange(location: lineStart, length: lineEnd - lineStart)) as NSString
+            if let indent = listPrefixWidth(in: line, font: font) {
+                // The line break that ends the paragraph carries the style too.
+                let range = NSRange(
+                    location: lineStart, length: lineEnd - lineStart + (newline.location == NSNotFound ? 0 : 1)
+                )
+                result.enumerateAttribute(.paragraphStyle, in: range) { value, run, _ in
+                    let current = (value as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle
+                    let style = current ?? NSMutableParagraphStyle()
+                    style.headIndent = indent
+                    result.addAttribute(.paragraphStyle, value: style, range: run)
+                }
+            }
+            lineStart = lineEnd + 1
+        }
+    }
+
+    /// The drawn width of the indent and bullet a list item's line starts with
+    /// (`"• "`, `"12. "`, with two spaces of indent per nested level before
+    /// it), or nil for a line that starts as prose.
+    static func listPrefixWidth(in line: NSString, font: UIFont) -> CGFloat? {
+        var index = 0
+        while index < line.length, line.character(at: index) == 0x20 { index += 1 }
+        guard index < line.length else { return nil }
+        var markerEnd: Int?
+        if line.character(at: index) == 0x2022 {
+            if index + 1 < line.length, line.character(at: index + 1) == 0x20 { markerEnd = index + 2 }
+        } else {
+            var digits = index
+            while digits < line.length, line.character(at: digits) >= 0x30, line.character(at: digits) <= 0x39 {
+                digits += 1
+            }
+            if digits > index, digits + 1 < line.length, line.character(at: digits) == 0x2E,
+               line.character(at: digits + 1) == 0x20 {
+                markerEnd = digits + 2
+            }
+        }
+        guard let markerEnd else { return nil }
+        let prefix = line.substring(with: NSRange(location: 0, length: markerEnd))
+        return ceil((prefix as NSString).size(withAttributes: [.font: font]).width)
     }
 
     /// A cell's width on one line (its widest line, when a `<br>` breaks it),
@@ -130,7 +186,9 @@ enum TableInlineText {
         let string = text.string as NSString
         guard string.range(of: "\n").location != NSNotFound else {
             let measured = measureLine(text)
-            return (ceil(measured.natural), ceil(measured.word), false)
+            // A list item's wrapped lines also need room for their indent.
+            let indent = (text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0
+            return (ceil(measured.natural), ceil(measured.word + indent), false)
         }
         var natural: CGFloat = 0
         var word: CGFloat = 0
@@ -141,7 +199,8 @@ enum TableInlineText {
             let lineRange = NSRange(location: lineStart, length: lineEnd - lineStart)
             let measured = measureLine(text.attributedSubstring(from: lineRange))
             natural = max(natural, measured.natural)
-            word = max(word, measured.word)
+            let indent = (text.attribute(.paragraphStyle, at: lineStart, effectiveRange: nil) as? NSParagraphStyle)?.headIndent ?? 0
+            word = max(word, measured.word + indent)
             lineStart = lineEnd + 1
         }
         return (ceil(natural), ceil(word), true)

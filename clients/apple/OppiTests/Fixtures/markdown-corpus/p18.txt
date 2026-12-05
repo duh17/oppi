@@ -1,0 +1,16 @@
+p18 list item without its close tag
+@@@@ source
+| Step | Detail |
+| --- | --- |
+| Build | <ul><li>one<li>two</li></ul> |
+| End | <ul><li>one</ul> |
+@@@@ tree
+TABLE
+  hdr: T(Step) ‖ T(Detail)
+  row: T(Build) ‖ T(• )T(one)⏎⏎T(• )T(two)
+  row: T(End) ‖ T(• )T(one)
+@@@@ render
+TABLE
+  hdr: <b>Step</b> ‖ <b>Detail</b>
+  row: Build ‖ • one⏎• two
+  row: End ‖ • one
