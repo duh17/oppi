@@ -1,5 +1,7 @@
 import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import * as c from "../../ansi.js";
+import { expandHome } from "../../path-utils.js";
 import type { Session } from "../../types.js";
 import {
   localApiRequest,
@@ -89,6 +91,10 @@ export async function cmdSession(
 
   try {
     flags = normalizeSessionFlagAliases(mode, flags);
+    if (mode === "import") {
+      await importLocalSession(storage, positional[0], flags, call, output, cwd);
+      return;
+    }
     const rawTargets = sessionTargetsForMode(mode, positional);
     // Exact self-target stays local so managed callers fail before any HTTP call.
     assertNotSelfTargetingSession(rawTargets, callerSessionId);
@@ -557,12 +563,102 @@ export async function cmdSession(
     }
 
     throw new Error(
-      "Usage: oppi session list|get|create|send|abort|wait|read|events|trace|search|inspect|stop|resume|fork|delete|tool-output|trace-page|trace-outline",
+      "Usage: oppi session list|get|create|import|send|abort|wait|read|events|trace|search|inspect|stop|resume|fork|delete|tool-output|trace-page|trace-outline",
     );
   } catch (err: unknown) {
     if (callerContext.signal?.aborted) throw err;
     handleModelResolvingCliError(err, jsonOutput);
   }
+}
+
+/**
+ * Import a terminal Pi session through the same route the app's tap-to-import uses.
+ * The file is the source of identity; a Pi session id resolves to its file.
+ */
+async function importLocalSession(
+  storage: LocalApiConnection,
+  target: string | undefined,
+  flags: Record<string, string>,
+  call: SessionListApiCall,
+  output: SessionCliOutput,
+  cwd: string,
+): Promise<void> {
+  const source = target?.trim();
+  if (!source) throw new Error("session file path or local id is required");
+
+  const workspaceId = flags.workspace?.trim()
+    ? await resolveWorkspaceIdForCli(storage, flags.workspace)
+    : await inferWorkspaceIdFromCwdForCli(storage, cwd);
+  if (!workspaceId) throw new Error("Could not infer workspace from cwd; pass --workspace");
+
+  const piSessionFile = await resolveImportSessionPath(source, workspaceId, call, cwd);
+  const model = await resolveModelFlagForCli(storage, flags.model);
+  const result = await call<{ session: Partial<Session> }>(
+    `/workspaces/${encodeURIComponent(workspaceId)}/sessions`,
+    {
+      method: "POST",
+      body: {
+        piSessionFile,
+        ...(flags.worktree ? { worktreeId: flags.worktree } : {}),
+        ...(flags.name ? { name: flags.name } : {}),
+        ...(model ? { model: model.canonicalId } : {}),
+      },
+    },
+  );
+  const sessionId = result.session.id;
+  if (!sessionId) throw new Error("Server returned no session id");
+
+  output({ session_id: sessionId, workspace_id: workspaceId, source_path: piSessionFile }, () =>
+    printSessionNotice(`imported ${piSessionFile} → ${sessionId}`),
+  );
+}
+
+/**
+ * The JSONL file for a named path, or for a Pi session id: an importable row in the
+ * workspace, else a session already imported from that file (the route then returns it).
+ */
+async function resolveImportSessionPath(
+  source: string,
+  workspaceId: string,
+  call: SessionListApiCall,
+  cwd: string,
+): Promise<string> {
+  if (isSessionFilePath(source)) return resolve(cwd, expandHome(source));
+
+  // Cheap exact lookup first: an already-imported session still resolves by its id.
+  const imported = await call<{ sessions?: Array<Partial<Session>> }>(
+    `/sessions?idPrefix=${encodeURIComponent(source)}`,
+  );
+  const existing = (imported.sessions ?? []).find((session) => session.id === source);
+  const existingPath = existing?.piSessionFile ?? existing?.piSessionFiles?.[0];
+  if (existingPath) return existingPath;
+
+  const query = new URLSearchParams({
+    status: "stopped",
+    sinceMs: "0",
+    untilMs: String(Date.now() + 1),
+  });
+  const local = await call<{
+    stopped?: Array<{ id?: string; path?: string; piSessionId?: string }>;
+  }>(`/workspaces/${encodeURIComponent(workspaceId)}/sessions?${query}`);
+  const importable = (local.stopped ?? []).find(
+    (row) => row.piSessionId === source || row.path === source || row.id === source,
+  );
+  if (importable?.path) return importable.path;
+
+  throw new Error(
+    `No importable Pi session '${source}' in workspace ${workspaceId}. Pass the .jsonl path, or list the workspace with 'oppi session list --workspace <workspace> --json'.`,
+  );
+}
+
+function isSessionFilePath(target: string): boolean {
+  return (
+    target.endsWith(".jsonl") ||
+    target.startsWith("~") ||
+    target.startsWith(".") ||
+    target.includes("/") ||
+    target.includes("\\")
+  );
 }
 
 async function createSession(

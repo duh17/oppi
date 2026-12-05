@@ -122,6 +122,7 @@ describe("oppi help", () => {
       "list",
       "get",
       "create",
+      "import",
       "send",
       "read",
       "events",

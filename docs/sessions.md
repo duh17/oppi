@@ -23,6 +23,17 @@ A session is one conversation with an agent inside a workspace (a folder on your
 
 Swipe or hold a row to pin, stop, resume, lock, or delete it. A workspace's list adds a worktree picker and host Pi sessions you can import. Customize row details, icon size, and thread strips in **Settings → Session Rows**.
 
+### Import a terminal Pi session
+
+A workspace's list shows Pi sessions you started in a terminal whose folder is inside that workspace. Tap one to import it; from the server's Mac, `oppi session import` does the same and prints the session id:
+
+```bash
+oppi session import ~/.pi/agent/sessions/<folder>/<session>.jsonl --workspace <workspace>
+oppi session import <pi-session-id> --workspace <workspace> --json
+```
+
+`--workspace` takes an id or unique name; without it, the CLI infers the workspace from the current directory. `--worktree`, `--name`, and `--model` set the worktree and override the imported session's name or model. The file must be a Pi session JSONL under `~/.pi/agent/sessions/`, and its working directory must be the workspace folder or inside it. `oppi session list --workspace <workspace> --json` shows each importable local session's `pi_session_id`. Importing a file that is already imported returns that session instead of adding a second one. Imported terminal sessions stay Classic.
+
 ### Threads
 
 A session that spawned subagents shows a summary strip under its row (active child dots, waiting child name, counts, and total cost). Tap the row to open the parent chat; tap the strip to expand its children.

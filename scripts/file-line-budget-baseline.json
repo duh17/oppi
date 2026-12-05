@@ -141,9 +141,9 @@
       "reason": "One renderer; the plan keeps it whole."
     },
     "server/src/cli/help.ts": {
-      "budget": 2500,
+      "budget": 2795,
       "owner": "server CLI",
-      "reason": "The help table is also the flag allow-list, so one file stays the source of truth; the plan keeps it whole."
+      "reason": "The help table is also the flag allow-list, so one file stays the source of truth; the plan keeps it whole. Frozen at 2795 after the session import topic and its list note."
     },
     "server/src/routes/registry.ts": {
       "budget": 1503,

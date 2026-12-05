@@ -240,6 +240,9 @@ describe("session list command contract", () => {
       message_count: null,
       pending_asks: 2,
     });
+    expect(compactSessionListRow({ id: "/tmp/tui.jsonl", piSessionId: "pi-1" })).toMatchObject({
+      pi_session_id: "pi-1",
+    });
     expect(sessionWorkspaceMeta({ workspaceName: "Oppi", workspaceId: "ws" })).toBe(
       "workspace Oppi",
     );

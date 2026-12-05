@@ -40,6 +40,7 @@ export function compactSessionListRow(session: SessionListRow): Record<string, u
     last_activity: session.lastActivity ?? session.lastModified ?? null,
     message_count: session.messageCount ?? null,
     pending_asks: session.pendingAskCount ?? 0,
+    ...(session.piSessionId ? { pi_session_id: session.piSessionId } : {}),
   };
 }
 

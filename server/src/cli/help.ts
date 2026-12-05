@@ -1375,12 +1375,13 @@ const HELP_TOPICS: HelpTopic[] = [
     path: ["session"],
     title: "Sessions",
     summary:
-      "List, launch, inspect, steer, wait, resume, fork, and stop Oppi sessions through the local server API.",
+      "List, launch, import, inspect, steer, wait, resume, fork, and stop Oppi sessions through the local server API.",
     usage: "oppi session <subcommand> [flags]",
     subcommands: [
       { name: "list", summary: "list sessions" },
       { name: "get <id>", summary: "show session metadata" },
       { name: "create", summary: "launch a workspace session" },
+      { name: "import <path-or-local-id>", summary: "import a terminal Pi session" },
       { name: "send <id>", summary: "send text; steer a busy turn or queue a follow-up" },
       { name: "abort <id>", summary: "abort the current turn" },
       { name: "wait <id...>", summary: "block until idle or attention" },
@@ -1444,6 +1445,7 @@ const HELP_TOPICS: HelpTopic[] = [
     notes: [
       "Without --workspace, this uses the same recent cross-workspace projection as the app home view.",
       "With --workspace, this uses the workspace session-list projection and includes importable local Pi TUI sessions.",
+      "JSON rows for importable local sessions include pi_session_id, which 'oppi session import' accepts in place of the file path.",
       "Time bounds accept epoch milliseconds, ISO timestamps, local-calendar YYYY-MM-DD dates, or relative ages such as 20m, 36h, and 2d (now minus that duration); --until YYYY-MM-DD includes the whole day.",
       "An explicit --since or --until replaces the default three-day stopped-session window.",
     ],
@@ -2308,6 +2310,51 @@ const HELP_TOPICS: HelpTopic[] = [
       {
         command:
           'oppi session create --agent Reviewer --workspace ws_123 --prompt "Review this" --json',
+      },
+    ],
+  },
+  {
+    path: ["session", "import"],
+    title: "Import a terminal Pi session",
+    summary:
+      "Turn a Pi session started in a terminal into an Oppi session, like tapping it in the app.",
+    usage: "oppi session import <path-or-local-id> [--workspace <workspace>] [flags]",
+    arguments: [
+      {
+        name: "<path-or-local-id>",
+        summary:
+          "Pi session JSONL path, or its Pi session id; a relative path resolves from the current directory",
+      },
+    ],
+    flags: [
+      {
+        name: "--workspace",
+        value: "<workspace>",
+        summary: "workspace id or unique name; inferred from the current directory when omitted",
+      },
+      { name: "--worktree", value: "<id>", summary: "workspace worktree id" },
+      { name: "--name", aliases: ["-n"], value: "<text>", summary: "session name" },
+      {
+        name: "--model",
+        value: "<model>",
+        summary: "model override; fuzzy-matched against enabled Pi models",
+      },
+      { name: "--json", summary: "write the standard JSON envelope" },
+    ],
+    notes: [
+      "The file must be a Pi session JSONL under the server's Pi sessions root (~/.pi/agent/sessions/) whose working directory is the workspace folder or inside it. Imported sessions stay classic.",
+      "Importing a file that is already imported returns its existing session instead of adding another; use this to find a terminal session again.",
+      "JSON output is compact and returns the session id as data.session_id.",
+      "A Pi session id comes from `oppi session list --workspace <workspace> --json` as pi_session_id. Once imported, the same id resolves to the existing session.",
+    ],
+    examples: [
+      {
+        command:
+          "oppi session import ~/.pi/agent/sessions/oppi/2026-08-01T09-00-00-000Z_abc.jsonl --workspace Oppi",
+      },
+      {
+        command:
+          'oppi session import 11111111-1111-4111-8111-111111111111 --workspace ws_123 --name "Recovered session" --json',
       },
     ],
   },
