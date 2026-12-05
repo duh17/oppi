@@ -12,7 +12,7 @@
  * than vitest's 10 s hook limit on a busy disk. Removal is asynchronous and concurrent: a
  * synchronous `rmSync` with retries blocked the event loop.
  */
-import { mkdtempSync } from "node:fs";
+import { existsSync, mkdtempSync } from "node:fs";
 import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,12 +24,30 @@ const fileDirs: string[] = [];
 const testDirs: string[] = [];
 let inTest = false;
 
+const REMOVAL_ATTEMPTS = 5;
+const REMOVAL_RETRY_DELAY_MS = 50;
+
+/**
+ * Remove `dir` and everything under it, verifying that it is really gone.
+ *
+ * A test's stores outlive the test that made them: their open handles go on writing lock and
+ * temporary files, and a SQLite connection re-creates its database files, while the directory
+ * is removed. Bun's `rm` stops at the first entry that is gone before it reaches it and, with
+ * `force`, resolves as if the tree were removed, so what survived stood until the file's temp
+ * guard named it. The removal is the owner's to finish, so it retries; a tree that outlives
+ * every attempt is left where it is for the guard to report, never quietly forgotten.
+ */
+export async function removeTempDir(dir: string): Promise<void> {
+  for (let attempt = 1; attempt <= REMOVAL_ATTEMPTS; attempt += 1) {
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+    if (!existsSync(dir)) return;
+    if (attempt < REMOVAL_ATTEMPTS)
+      await new Promise((resolve) => setTimeout(resolve, REMOVAL_RETRY_DELAY_MS));
+  }
+}
+
 const remove = (dirs: string[]): Promise<unknown> =>
-  Promise.all(
-    dirs
-      .splice(0)
-      .map((dir) => rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })),
-  );
+  Promise.all(dirs.splice(0).map((dir) => removeTempDir(dir)));
 
 beforeEach(() => {
   inTest = true;
