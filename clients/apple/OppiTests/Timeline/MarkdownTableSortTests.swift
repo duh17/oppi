@@ -151,6 +151,109 @@ struct MarkdownTableSortTests {
         #expect(drawn.contains("host") && !drawn.contains("▼") && !drawn.contains("▲"))
     }
 
+    // MARK: - Scroll position
+
+    /// Seven columns of mixed values, wider than a phone: a row label, then
+    /// times, counts, decimals and an empty cell.
+    private static let wideHeaders: [[MarkdownInline]] = ["Measure", "Latest", "7 d", "30 d", "90 d", "1 yr", "Normal"]
+        .map { [.text($0)] }
+    private static let wideRows: [[[MarkdownInline]]] = [
+        ["Start time (mean)", "03:45 (Nov 30)", "02:35", "00:38", "00:25", "00:10", "23:15–01:25"],
+        ["Lap pace (min/mi)", "4:11 (Nov 30)", "4:59", "5:59", "6:15", "5:40", "5:30–6:30"],
+        ["Daily steps", "83 (Dec 1)", "4,701", "10,573", "15,093", "12,400", "8,000–12,000"],
+        ["Flux reading", "53 (Dec 1)", "47.8", "47.4", "49.5", "48.1", "45–50"],
+        ["Start spread (SD, min)", "", "69", "100", "70", "65", "under 60"],
+    ].map { $0.map { [.text($0)] } }
+
+    /// The table inside a page that scrolls vertically, as a file viewer has it,
+    /// with the page scrolled down to the table.
+    private static func mountInPage(
+        headers: [[MarkdownInline]],
+        rows: [[[MarkdownInline]]]
+    ) -> (table: NativeTableBlockView, rows: UIScrollView, page: UIScrollView, window: UIWindow) {
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
+        let page = UIScrollView(frame: window.bounds)
+        window.addSubview(page)
+        window.makeKeyAndVisible()
+        let table = NativeTableBlockView()
+        table.apply(headers: headers, rows: rows, palette: ThemeRuntimeState.currentPalette())
+        page.addSubview(table)
+        table.frame = CGRect(x: 0, y: 800, width: 390, height: table.debugMeasuredHeightForTesting)
+        page.contentSize = CGSize(width: 390, height: 2000)
+        page.contentOffset.y = 700
+        table.layoutIfNeeded()
+        let rowsScroll = timelineAllScrollViews(in: table).first { !($0 is UITextView) }!
+        rowsScroll.layoutIfNeeded()
+        return (table, rowsScroll, page, window)
+    }
+
+    /// Sorting on a column that was off screen keeps the rows where they were
+    /// scrolled sideways, and the page where it was.
+    @Test func aSortOnAnOffScreenColumnKeepsTheSidewaysScrollAndThePage() throws {
+        let (table, rows, page, window) = Self.mountInPage(headers: Self.wideHeaders, rows: Self.wideRows)
+        defer { hideTestWindow(window) }
+        #expect(rows.contentSize.width > rows.bounds.width + 200, "Fixture: the table scrolls sideways")
+
+        let header = try #require(Self.headerButtons(in: table).first { $0.accessibilityIdentifier == "markdown.table.header.3" })
+        #expect(header.frame.minX > rows.bounds.width, "Fixture: 30 d starts off screen")
+        let offset = header.frame.minX - 40
+        rows.contentOffset.x = offset
+
+        header.sendActions(for: .touchUpInside)
+        table.layoutIfNeeded()
+        rows.layoutIfNeeded()
+
+        #expect(table.sort?.column == 3)
+        #expect(try #require(table.debugClipTextForTesting?.string).contains("30 d ▲"))
+        #expect(abs(rows.contentOffset.x - offset) < 0.5, "Sideways scroll kept, got \(rows.contentOffset.x)")
+        #expect(page.contentOffset.y == 700, "The page stays put")
+
+        // The next tap, and the one that restores the table's order, keep it too.
+        Self.headerButtons(in: table)[3].sendActions(for: .touchUpInside)
+        Self.headerButtons(in: table)[3].sendActions(for: .touchUpInside)
+        table.layoutIfNeeded()
+        #expect(table.sort == nil)
+        #expect(abs(rows.contentOffset.x - offset) < 0.5, "Sideways scroll kept, got \(rows.contentOffset.x)")
+        #expect(page.contentOffset.y == 700)
+    }
+
+    /// Scrolled to the last column, a sort that narrows the rows (its glyph goes
+    /// away) leaves the scroll at the new end, not past it.
+    @Test func aKeptScrollStaysInsideRowsThatNarrow() throws {
+        let headers: [[MarkdownInline]] = ["Measure", "Latest", "7 d", "30 d", "90 d", "1 yr", "A long last header"]
+            .map { [.text($0)] }
+        let rows = Self.wideRows.map { Array($0.prefix(6)) + [[.text("1")]] }
+        let (table, scroll, _, window) = Self.mountInPage(headers: headers, rows: rows)
+        defer { hideTestWindow(window) }
+
+        _ = table.sortColumn(6) // largest first: the header grows by its glyph
+        table.layoutIfNeeded()
+        scroll.layoutIfNeeded()
+        let sortedEnd = scroll.contentSize.width - scroll.bounds.width
+        scroll.contentOffset.x = sortedEnd
+
+        _ = table.sortColumn(6)
+        _ = table.sortColumn(6) // the table's own order: no glyph
+        table.layoutIfNeeded()
+        scroll.layoutIfNeeded()
+
+        let end = scroll.contentSize.width - scroll.bounds.width
+        #expect(end < sortedEnd - 1, "Fixture: the rows narrow without the glyph")
+        #expect(abs(scroll.contentOffset.x - end) < 0.5, "At the new end, got \(scroll.contentOffset.x) of \(end)")
+    }
+
+    /// A streamed table that gains a row keeps where it is scrolled sideways.
+    @Test func aRowArrivingKeepsTheSidewaysScroll() {
+        let (table, rows, _, window) = Self.mountInPage(headers: Self.wideHeaders, rows: Array(Self.wideRows.prefix(3)))
+        defer { hideTestWindow(window) }
+        rows.contentOffset.x = 120
+
+        table.apply(headers: Self.wideHeaders, rows: Self.wideRows, palette: ThemeRuntimeState.currentPalette())
+        table.layoutIfNeeded()
+
+        #expect(abs(rows.contentOffset.x - 120) < 0.5, "Sideways scroll kept, got \(rows.contentOffset.x)")
+    }
+
     // MARK: - Grid mode
 
     @Test func theWrapGridHeaderSortsAndReadsItsState() throws {

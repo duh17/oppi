@@ -290,8 +290,18 @@ final class NativeTableBlockView: UIView {
             super.layoutSubviews()
         }
         updateCardWidth()
+        clampHorizontalOffset()
         layoutClipHeaderBar()
         updateOverflowCue()
+    }
+
+    /// A kept sideways scroll stays inside the rows: a header that drops its
+    /// sort glyph, or a redraw for a wider window, can narrow them.
+    private func clampHorizontalOffset() {
+        let maxX = max(0, currentContentWidth() - scrollView.bounds.width)
+        if scrollView.contentOffset.x > maxX {
+            scrollView.contentOffset.x = maxX
+        }
     }
 
     /// Places the clip-mode header buttons over the header row, which is drawn in
@@ -504,10 +514,13 @@ final class NativeTableBlockView: UIView {
         alignments source: [MarkdownTableAlignment?] = [],
         palette: ThemePalette
     ) {
-        // A block handed another table draws it in the table's own order. A
-        // streamed table keeps its header row, so its sort stands.
-        if renderedMode != nil, headers != currentHeaders || source != sourceAlignments {
+        // A block handed another table draws it in the table's own order, from
+        // its first column. A streamed table keeps its header row, so its sort
+        // and the sideways scroll stand, as they do for a sort.
+        let isAnotherTable = renderedMode != nil && (headers != currentHeaders || source != sourceAlignments)
+        if isAnotherTable {
             sort = nil
+            scrollView.contentOffset = .zero
         }
         fullRows = allRows
         let rows = Self.displayedRows(allRows, sort: sort, foldLimit: rowFoldLimit)
@@ -577,10 +590,6 @@ final class NativeTableBlockView: UIView {
             font: fonts.body
         )
 
-        // Only snap horizontal offset when the table body actually changed.
-        if contentChanged {
-            scrollView.contentOffset = .zero
-        }
         // Mode and column widths come from the content and the layout width; a
         // later width change re-plans in `replanIfNeeded`.
         let previousMode = isWrapMode
