@@ -1,8 +1,14 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { setTimeout as sleep } from "node:timers/promises";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { McpCli, type McpCliProcess } from "../src/mcp-cli.js";
 import { makeTempDir } from "./harness/temp-dir.js";
+
+/** The command deadline these cases give the CLI; the timeout cases advance it by hand. */
+const COMMAND_TIMEOUT_MS = 5000;
+/** McpCli's SIGTERM grace before it escalates to SIGKILL. */
+const KILL_GRACE_MS = 1500;
 
 function alive(pid: number): boolean {
   try {
@@ -13,7 +19,37 @@ function alive(pid: number): boolean {
   }
 }
 
+/**
+ * The helper's pid, as soon as Pi starts it. Startup is the host's to decide: measured here
+ * at 0.3 s warm and 1.1 s with sixteen suites spawning at once, and past the 4 s a fixed
+ * wait allowed on a gate host that was building the Apple lanes in parallel. So the helper's
+ * start ends the wait, not a deadline; a CLI that settles without starting one ends it with
+ * the outcome instead.
+ */
+async function helperPid(pidFile: string, settled: Promise<unknown>): Promise<number> {
+  let outcome: unknown;
+  let settledFirst = false;
+  void settled.then((value) => {
+    outcome = value;
+    settledFirst = true;
+  });
+  while (!existsSync(pidFile)) {
+    if (settledFirst) {
+      throw new Error(
+        `Pi MCP CLI settled before starting the server helper: ${JSON.stringify(outcome)}`,
+      );
+    }
+    await sleep(10);
+  }
+  return Number(readFileSync(pidFile, "utf8"));
+}
+
 describe("MCP CLI subprocess supervision", () => {
+  afterEach(() => {
+    // A timeout case that throws leaves its frozen clock in place; the next one needs it back.
+    vi.useRealTimers();
+  });
+
   it.each([
     ["timeout", "default-term", "stdio"],
     ["timeout", "ignore-term", "stdio"],
@@ -49,13 +85,19 @@ describe("MCP CLI subprocess supervision", () => {
       let command: McpCliProcess | undefined;
       let pid: number | undefined;
       try {
-        command = cli.start(["list", "--json"], cli.globalCwd, { timeoutMs: 5000 });
+        // A timeout's clock runs only when this test advances it, so the helper exists
+        // before the deadline can fire and no host load can time the scenario out.
+        if (reason === "timeout") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        command = cli.start(["list", "--json"], cli.globalCwd, { timeoutMs: COMMAND_TIMEOUT_MS });
         // Handle rejection immediately while synchronizing with real fixture startup.
         const result = command.done.catch((error: unknown) => error);
-        await expect.poll(() => existsSync(pidFile), { timeout: 4000 }).toBe(true);
-        pid = Number(readFileSync(pidFile, "utf8"));
+        pid = await helperPid(pidFile, result);
         expect(Number.isSafeInteger(pid) && pid > 1).toBe(true);
         expect(alive(pid)).toBe(true);
+        if (reason === "timeout") {
+          await vi.advanceTimersByTimeAsync(COMMAND_TIMEOUT_MS);
+          await vi.advanceTimersByTimeAsync(KILL_GRACE_MS);
+        }
         // A shutdown interrupts the SIGTERM grace period. Its timer is faked and never
         // advanced, so a shutdown that waited the grace out would never settle.
         if (reason === "shutdown") vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
