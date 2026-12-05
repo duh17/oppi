@@ -1,0 +1,1 @@
+- **Server:** Plugins can add a pin with `oppiHost().pins().add(target, { label? })`, checked as `oppi pin add` checks it, including a plugin's own chat view. See [Plugins](docs/extensions/plugins.md#pin-something).

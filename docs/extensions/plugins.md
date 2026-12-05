@@ -206,8 +206,22 @@ const deploy = defineTool({
 | `oppiHost().execPids(api.env)` | PIDs of commands running in `api.env` (empty in a sandbox) |
 | `oppiHost().deviceHost()` | Hostname paired devices use to reach this server (`publicUrl`, Tailscale, or local name), or `undefined` |
 | `oppiHost().stopSubagent(api, sessionId, context)` | Stops a child session started by this session; returns `false` otherwise |
+| `oppiHost().pins()` | The server's pins: `list()`, `add(target, { label? })`, `reorder(ids)`, `rename(id, label)`, `remove(id)`, `watch(listener)` ([below](#pin-something)) |
 
 For dialogs use `requestUI`; for status, widgets, and transcript cards use `DurableUI` / `DurableInputCards`; for next messages the person may send use `composerSuggestions`; for interactive composer UI write a [chat view](views.md#chat-views).
+
+### Pin something
+
+`oppiHost().pins()` is the server's one pin list, the list **Pinned** shows and `oppi pin` changes. `add(target, { label? })` takes a pane route (`PinRoute`), the shape [`oppi://` links](../deeplinks.md) decode to, checks it as `POST /pins` does, and answers the saved pin:
+
+```ts
+const pin = await oppiHost().pins()?.add(
+  { kind: "browser", url: "https://example.com/status" },
+  { label: "Status" },
+);
+```
+
+A missing file, folder or session, an invalid route, or a label over 40 characters is refused as `oppi pin add` refuses it; a folder already pinned answers its pin. `pin.id` names it in `reorder`, `rename` and `remove`, and `watch` calls back after every change, from any device or the command line. Groups and segments belong to the **Pinned** page, not to a pin ([Pins](../sessions.md#pins)).
 
 ## Suggest next messages
 

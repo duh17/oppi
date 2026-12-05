@@ -356,6 +356,7 @@ export type {
   OppiSkillsHost,
   OppiToolLiveStream,
   OppiUsageHost,
+  PinRoute,
   ResolvedSubagent,
   SchemeReader,
   SchemeView,

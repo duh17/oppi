@@ -47,6 +47,46 @@ describe("oppiHost().pins()", () => {
     ]);
   });
 
+  it("adds a target as POST /pins does, in the list and to watchers, and refuses what the CLI refuses", async () => {
+    const { service, host, events } = pinsOf();
+    const heard: number[] = [];
+    const stop = host.watch(() => heard.push(1));
+
+    const pin = await host.add(
+      { kind: "file", origin: "host", path: "~/a.md", line: null },
+      { label: "  A note " },
+    );
+    expect(pin).toMatchObject({
+      target: { kind: "file", origin: "host", path: "~/a.md", line: null },
+      label: "A note",
+      status: "ok",
+      names: {},
+    });
+    expect((await host.list()).pins.map((entry) => entry.id)).toEqual([pin.id]);
+    // The same route again answers the saved pin and tells no one.
+    expect((await host.add({ kind: "file", origin: "host", path: "~/a.md", line: null })).id).toBe(
+      pin.id,
+    );
+
+    // The target checks are POST /pins': a missing file is a 404, a route no pin names a 400.
+    await expect(
+      host.add({ kind: "file", origin: "host", path: "~/gone.md", line: null }),
+    ).rejects.toMatchObject({ status: 404, message: "Nothing to pin at that path" });
+    // A sidebar view's link has no session; a pin still needs one (older apps read the list).
+    await expect(
+      host.add({ kind: "panel", session: null, workspace: null, id: "sidebar", page: null }),
+    ).rejects.toMatchObject({ status: 400 });
+    await expect(
+      host.add({ kind: "browser", url: "https://example.com" }, { label: "x".repeat(41) }),
+    ).rejects.toMatchObject({ status: 400 });
+
+    expect(heard).toHaveLength(1);
+    expect(events).toEqual([1]);
+    stop();
+    await service.add(file("b"));
+    expect(heard).toHaveLength(1);
+  });
+
   it("reorders the pins it names in the places they held, removes and renames, telling each watcher once", async () => {
     const { service, host, events } = pinsOf();
     const ids: string[] = [];

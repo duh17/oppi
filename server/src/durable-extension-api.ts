@@ -33,6 +33,7 @@ export type { OppiServerMetricsHost, ServerResourceRecord } from "./server-metri
 export type { OppiUsageHost } from "./server-stats.js";
 export type { OppiSessionStreams, SessionStream } from "./live-streams/session-streams.js";
 export type { OppiListedPin, OppiPinsHost } from "./pins-service.js";
+export type { PinRoute } from "./types/pins.js";
 
 /**
  * The host API a plugin reaches through `oppi/v1` (`oppi-v1.ts` re-exports this module) for what
@@ -233,7 +234,7 @@ export interface OppiDurableHost {
    */
   sessionStreams(): OppiSessionStreams | undefined;
   /**
-   * The server's pins, the flat list `oppi pin` and the app change, for a built-in's page of them,
+   * The server's pins, the flat list `oppi pin` and the app change, for a plugin's page of them,
    * and word when it changes. Undefined while the server has none.
    */
   pins(): OppiPinsHost | undefined;

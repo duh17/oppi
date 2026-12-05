@@ -23,8 +23,8 @@ import type {
 } from "./types.js";
 
 /**
- * The server's pins (`<dataDir>/settings/pins.json`) as `GET|POST|PUT /pins` and the built-in
- * plugins (`oppiHost().pins()`) read and change them: one list, each read with what is at each
+ * The server's pins (`<dataDir>/settings/pins.json`), which `GET|POST|PUT /pins` and plugins
+ * (`oppiHost().pins()`) read and change: one list, each read with what is at each
  * target now (`PinStatus`), every change told once to `changed` (the `pins_changed` app event)
  * and to each `watch` listener.
  *
@@ -395,12 +395,18 @@ export interface OppiListedPin extends PinWithStatus {
 
 /**
  * `oppiHost().pins()`: the server's pins, the one flat list `GET|POST|PUT /pins` and `oppi pin`
- * change, for a built-in's page of them. A pin is a pane route; what a built-in keeps about its pins
- * is its own, by pin id.
+ * change, for a plugin's tools, hooks or page of them. A pin is a pane route; what a plugin keeps
+ * about its pins is its own, by pin id.
  */
 export interface OppiPinsHost {
   /** The pins in their order, each with what is at its target now (`status`). */
   list(): Promise<{ readonly revision: number; readonly pins: readonly OppiListedPin[] }>;
+  /**
+   * Adds `target`, the way `POST /pins` does for `oppi pin add`: the same route validation and
+   * the same check of what is there. Answers the saved pin, or the pin already saved for that
+   * folder. `label` names it instead of its target's own name; absent or empty leaves it out.
+   */
+  add(target: PinRoute, options?: { readonly label?: string }): Promise<OppiListedPin>;
   /**
    * Puts the pins `ids` names in that order, in the places they held: every other pin keeps its
    * own. An id the list does not hold is left out.
@@ -421,6 +427,13 @@ export function pinsHost(service: PinsService): OppiPinsHost {
       const { revision, pins } = await service.list();
       return { revision, pins: pins.map((pin) => ({ ...pin, names: service.names(pin.target) })) };
     },
+    add: async (target, options) => {
+      // `options` is spread as given, under the target: POST /pins refuses any key but `label`.
+      const { pinId, pins } = await service.add({ ...options, target });
+      const pin = pins.find((entry) => entry.id === pinId);
+      if (!pin) throw new Error("The pin was not saved");
+      return { ...pin, names: service.names(pin.target) };
+    },
     reorder: async (ids) => void (await service.arrange([...ids])),
     remove: async (id) => void (await service.remove(id)),
     rename: async (id, label) => void (await service.rename(id, label)),
@@ -428,7 +441,7 @@ export function pinsHost(service: PinsService): OppiPinsHost {
   });
 }
 
-/** The running server's pins, for built-ins; one process-wide slot like the Usage one. */
+/** The running server's pins, for plugins; one process-wide slot like the Usage one. */
 let served: OppiPinsHost | undefined;
 
 export function pinsForPlugins(): OppiPinsHost | undefined {
