@@ -2,8 +2,8 @@ import Foundation
 
 /// Turns a selection in a table's drawn text back into table text.
 ///
-/// The clip-mode table is one string of padded cells, tabs, and `│` separators.
-/// Copying that as drawn pastes the padding and the separators. Every cell run
+/// The clip-mode table is one string of padded cells, tabs, and space between
+/// the columns. Copying that as drawn pastes the padding and the gaps. Every cell run
 /// carries its position instead (`.tableCell`), so a selection copies as TSV: the
 /// selected cells, tab-separated, one line per row.
 enum TableSelectionText {

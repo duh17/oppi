@@ -203,6 +203,30 @@ struct PinDocumentPreviewTests {
         #expect(Set(log.dropFirst(4)) == ["GET now.csv"], "the chart's data, and no picture or other file")
     }
 
+    /// A read that did not finish leaves no answer: the next draw asks again,
+    /// instead of the tile keeping its file icon until the app is launched again.
+    @Test func aFailedReadIsAskedAgainOnTheNextDraw() async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let failFirstHead = OSAllocatedUnfairLock(initialState: true)
+        let markdown = Data("# Notes\n\nA line.\n".utf8)
+        let (store, connection, serverId, scope) = try await Self.makeStore(
+            requests: requests, failFirstHead: failFirstHead
+        ) { path in
+            path == "~/notes/again.md" ? (markdown, markdown.count) : nil
+        }
+        defer { scope.end() }
+        let route = PaneRoute.file(.host, path: "~/notes/again.md", line: nil)
+        func read() -> PinPreview? { store.preview(for: route, serverId: serverId, connection: connection, checksPresence: false) }
+
+        _ = read()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !failFirstHead.withLock { $0 } }, "The first read asked")
+        _ = await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { read() == nil }
+
+        _ = read()
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { read()?.image != nil }, "The next draw read again")
+        #expect(requests.withLock { $0 } == ["HEAD again.md", "GET again.md"])
+    }
+
     /// A store over a server whose current-file read answers `file(path)`
     /// (its bytes and stated length, changed three hours ago); everything
     /// else is a 404. `requests` records each file request as `METHOD name`,
@@ -211,11 +235,14 @@ struct PinDocumentPreviewTests {
     private static func makeStore(
         requests: OSAllocatedUnfairLock<[String]>,
         gate: Gate? = nil,
+        failFirstHead: OSAllocatedUnfairLock<Bool>? = nil,
         file: @escaping @Sendable (String) -> (Data, Int)?
     ) async throws -> (PinPreviewStore, ServerConnection, String, TestURLProtocol.RouteScope) {
         let modified = Date().addingTimeInterval(-3 * 3600 - 60)
         let scope = TestURLProtocol.routeScope { request in
-            try Self.answer(request, modified: modified, requests: requests, gate: gate, file: file)
+            try Self.answer(
+                request, modified: modified, requests: requests, gate: gate, failFirstHead: failFirstHead, file: file
+            )
         }
         let client = makeTestURLProtocolClient()
         let serverId = "sha256:pin-documents-\(UUID().uuidString)"
@@ -230,9 +257,14 @@ struct PinDocumentPreviewTests {
         modified: Date,
         requests: OSAllocatedUnfairLock<[String]>,
         gate: Gate?,
+        failFirstHead: OSAllocatedUnfairLock<Bool>? = nil,
         file: (String) -> (Data, Int)?
     ) throws -> (Data, HTTPURLResponse) {
         let url = try #require(request.url)
+        if request.httpMethod == "HEAD", let failFirstHead,
+           failFirstHead.withLock({ first in defer { first = false }; return first }) {
+            throw URLError(.networkConnectionLost)
+        }
         let path = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "path" }?.value
         guard url.path == "/files/current", let path, let (data, length) = file(path) else {
             requests.withLock { $0.append("\(request.httpMethod ?? "") \(url.path)") }

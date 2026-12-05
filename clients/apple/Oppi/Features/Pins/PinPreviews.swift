@@ -79,10 +79,19 @@ final class PinPreviewStore {
             let target = route
             let reads = Self.pageReads(route, serverId: serverId, connection: connection, api: api)
             Task { [weak self] in
+                guard let self else { return }
                 guard let preview = await Self.load(
                     target, serverId: serverId, key: key, checksPresence: checksPresence, api: api, pageReads: reads
-                ) else { return }
-                if self?.previews[key] != preview { self?.previews[key] = preview }
+                ) else {
+                    // A place that can fail transiently gets nothing back when
+                    // its read did not finish (a connection still settling, a
+                    // lost request). That is not the place's answer: forget it,
+                    // so the next draw reads again instead of keeping the file
+                    // icon until the app launches again.
+                    if Self.retriesWhenEmpty(target) { started.remove(key) }
+                    return
+                }
+                if previews[key] != preview { previews[key] = preview }
             }
         }
         return previews[key]
@@ -91,6 +100,17 @@ final class PinPreviewStore {
     /// Reads every preview again the next time it is asked for.
     func refresh() {
         started.removeAll()
+    }
+
+    /// A place whose read answers nothing only when it did not finish: a file's
+    /// 404 is `.missing`, and a folder's is too, so nil is a cancelled or failed
+    /// request. A session asked without presence, and a panel or stream, answers
+    /// nothing as their own answer.
+    nonisolated private static func retriesWhenEmpty(_ route: PaneRoute) -> Bool {
+        switch route {
+        case .file, .hostFiles, .files, .browser: true
+        default: false
+        }
     }
 
     /// What a Markdown or Org page's charts, tables and pictures may read:

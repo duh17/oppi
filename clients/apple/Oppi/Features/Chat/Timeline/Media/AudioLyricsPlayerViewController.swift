@@ -672,6 +672,10 @@ final class AudioCastStripView: UIView {
         for chip in chips {
             chip.setSpeaking(chip.name == name, animated: animated)
         }
+        // A bold name is wider than its regular one, and a chip's frame is set
+        // here, in this strip's layout pass: without one the current chip keeps
+        // its regular width and its name is cut short until the next redraw.
+        setNeedsLayout()
     }
 
     override var intrinsicContentSize: CGSize {

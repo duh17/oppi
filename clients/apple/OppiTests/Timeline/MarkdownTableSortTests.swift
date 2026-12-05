@@ -293,8 +293,8 @@ struct MarkdownTableSortTests {
 
     // MARK: - The header divider
 
-    /// The header divider is a hairline under the header, not a text-height row
-    /// of dashes: the blank line the clip text leaves there is 9 points of air.
+    /// The header divider is a hairline on the header row's bottom, not a
+    /// text-height row of dashes, and not a blank line above the first row.
     @Test func theClipHeaderDividerIsAHairline() throws {
         let (table, window) = Self.mount(headers: Self.headers, rows: Self.rows)
         defer { hideTestWindow(window) }
@@ -309,11 +309,10 @@ struct MarkdownTableSortTests {
         let rows = try #require(timelineAllScrollViews(in: table).first { !($0 is UITextView) })
         #expect(abs(divider.frame.width - rows.contentSize.width) < 1, "As wide as the table")
 
-        // It sits in the blank line between the header text and the first row.
+        // It sits on the header row's bottom, with no empty row under it.
         let headerBottom = table.debugClipHeaderBottomForTesting
         #expect(headerBottom > 0)
-        #expect(divider.frame.minY >= headerBottom, "Below the header row, got \(divider.frame.minY) of \(headerBottom)")
-        #expect(divider.frame.maxY <= headerBottom + MarkdownTableClipText.dividerGapHeight, "Inside the gap")
+        #expect(abs(divider.frame.minY - headerBottom) <= 0.5, "On the header row's bottom, got \(divider.frame.minY) of \(headerBottom)")
     }
 
     /// The wrapping grid already draws a hairline; it stays a hairline.

@@ -884,3 +884,47 @@ private func nestedAudioStripFixture(
         stripFrame: stripFrame
     )
 }
+
+/// The cast strip above an audio script's transcript: each speaker's chip is
+/// measured to its label, and the current speaker's label goes bold.
+@Suite("Audio cast strip")
+@MainActor
+struct AudioCastStripLayoutTests {
+    /// A chip's own horizontal padding: 10 either side, the 8pt dot and 6pt spacing.
+    private static let chipPadding: CGFloat = 34
+
+    /// Turning a speaker bold widens their label. The chip's frame is measured in
+    /// the strip's layout pass, so that pass has to run again for the chip to
+    /// grow; before, the name stayed in its regular-width capsule and was cut
+    /// short ("Te…") until something else laid the strip out.
+    @Test func theSpeakingChipLaysOutForItsBoldNameAtOnce() throws {
+        let strip = AudioCastStripView(style: AudioPlayerChromeStyle())
+        strip.setCast([
+            (name: "Narrator", color: .systemGray),
+            (name: "MAXIMILIAN", color: .systemTeal),
+            (name: "Caleb", color: .systemOrange),
+        ])
+        strip.frame = CGRect(x: 0, y: 0, width: 360, height: 60)
+        strip.layoutIfNeeded()
+
+        let chip = try #require(
+            timelineAllViews(in: strip).first { $0.accessibilityLabel == "MAXIMILIAN" },
+            "The cast strip builds one chip per speaker"
+        )
+        let regularWidth = chip.frame.width
+
+        strip.setSpeaking("MAXIMILIAN")
+        // Only a layout pass that UIKit was asked for runs; without
+        // `setNeedsLayout` the strip keeps the frames it measured at the
+        // regular weight.
+        strip.layoutIfNeeded()
+
+        let bold = UIFont.scaled(.footnote, .semibold)
+        let boldLabel = ("MAXIMILIAN" as NSString).size(withAttributes: [.font: bold]).width
+        #expect(chip.frame.width > regularWidth, "The bold chip is wider than the regular one")
+        #expect(
+            chip.frame.width + 0.5 >= boldLabel + Self.chipPadding,
+            "The bold name fits in its capsule: chip \(chip.frame.width), name \(boldLabel)"
+        )
+    }
+}

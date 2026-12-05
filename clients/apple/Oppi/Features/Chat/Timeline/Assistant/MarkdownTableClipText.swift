@@ -1,7 +1,9 @@
 import UIKit
 
 /// A clip-mode table as one attributed string: tab stops align the columns, so
-/// no cell wraps and a wide table pans sideways.
+/// no cell wraps and a wide table pans sideways. The columns read as one grid,
+/// without a glyph between them: the gaps are plain space, as the wrap grid's
+/// are, and the rule under the header sits on the header row's bottom.
 ///
 /// The string grows by rows. A streamed table appends the rows that arrived
 /// instead of rebuilding every row, and the string is measured by a layout
@@ -15,6 +17,10 @@ final class MarkdownTableClipText {
         let replacement: NSAttributedString
     }
 
+    /// What separates two columns: plain space, as wide as the pipe-marked
+    /// `  │  ` it replaced, so the columns keep their room without drawing a
+    /// mark a reader would take for the document's own text.
+    static let columnSeparator = "     "
     /// Natural single-line width of each column; they set the tab stops.
     let columnWidths: [CGFloat]
     /// Where each column is drawn, left to right, in the text's own coordinates:
@@ -80,7 +86,7 @@ final class MarkdownTableClipText {
         // trailing column also has a right stop a buffer before it, a centered
         // one a center stop at its middle: a \t ahead of the cell places it.
         let leadPadWidth = NativeTableBlockView.measuredTextWidth("  ", font: cellFont)
-        let sepWidth = NativeTableBlockView.measuredTextWidth("  │  ", font: cellFont)
+        let sepWidth = NativeTableBlockView.measuredTextWidth(Self.columnSeparator, font: cellFont)
         // +1 buffer: when content exactly fills the column the cursor sits ON
         // the stop; a \t would then skip to the next one.
         let buffer: CGFloat = 1
@@ -156,10 +162,6 @@ final class MarkdownTableClipText {
 
     // MARK: Rows
 
-    /// Height of the blank line under the header, which the header divider is
-    /// drawn in: the table gets that much air, and no dashes take a whole line.
-    static let dividerGapHeight: CGFloat = 9
-
     private func headerAndSeparator(
         headers: [[MarkdownInline]],
         palette: ThemePalette
@@ -199,8 +201,8 @@ final class MarkdownTableClipText {
                 range: NSRange(location: cellStart, length: result.length - cellStart)
             )
             if index < columnWidths.count - 1 {
-                result.append(NSAttributedString(string: "\t  │  ", attributes: [
-                    .font: cellFont, .foregroundColor: dimColor, .paragraphStyle: paragraph,
+                result.append(NSAttributedString(string: "\t" + Self.columnSeparator, attributes: [
+                    .font: cellFont, .paragraphStyle: paragraph,
                 ]))
             }
         }
@@ -214,17 +216,9 @@ final class MarkdownTableClipText {
             range: NSRange(location: headerStart, length: result.length - headerStart)
         )
 
-        // The header row is followed by a blank line the divider is drawn in:
-        // the block paints a hairline there (`NativeTableBlockView`), not a row
-        // of dashes, and the rule scrolls sideways with the columns.
-        let dividerParagraph = NSMutableParagraphStyle()
-        dividerParagraph.lineBreakMode = .byClipping
-        dividerParagraph.minimumLineHeight = Self.dividerGapHeight
-        dividerParagraph.maximumLineHeight = Self.dividerGapHeight
-        result.append(newline)
-        result.append(NSAttributedString(string: " ", attributes: [
-            .font: cellFont, .paragraphStyle: dividerParagraph,
-        ]))
+        // The header row's bottom carries the rule (`NativeTableBlockView`
+        // paints the hairline there): no blank line, which would read as an
+        // empty row above the first body row.
         return result
     }
 
@@ -256,8 +250,8 @@ final class MarkdownTableClipText {
                 range: NSRange(location: cellStart, length: result.length - cellStart)
             )
             if index < columnCount - 1 {
-                result.append(NSAttributedString(string: "\t  │  ", attributes: [
-                    .font: cellFont, .foregroundColor: dimColor, .paragraphStyle: paragraph,
+                result.append(NSAttributedString(string: "\t" + Self.columnSeparator, attributes: [
+                    .font: cellFont, .paragraphStyle: paragraph,
                 ]))
             }
         }

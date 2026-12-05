@@ -89,8 +89,8 @@ final class NativeTableBlockView: UIView {
     private let clipHeaderBar = UIView()
     private var clipHeaderButtons: [UIButton] = []
 
-    /// The hairline under the header row in clip mode, drawn over the blank line
-    /// the clip text leaves there and scrolling sideways with the columns.
+    /// The hairline under the header row in clip mode, drawn along the header's
+    /// bottom and scrolling sideways with the columns.
     private let clipDivider = UIView()
 
     /// What each column reads as, and nil where sorting it would mean nothing.
@@ -318,7 +318,7 @@ final class NativeTableBlockView: UIView {
 
     /// Places the clip-mode header buttons over the header row, which is drawn in
     /// the text view: one button per column, at the column's own box. The
-    /// divider sits under the row, on the blank line the clip text leaves.
+    /// divider sits on the row's bottom, as the wrap grid's does.
     private func layoutClipHeaderBar() {
         guard !isWrapMode, let clipText, !clipText.columnBoxes.isEmpty,
               let width = tableLabelWidthConstraint?.constant, width > 0
@@ -338,12 +338,7 @@ final class NativeTableBlockView: UIView {
         clipHeaderBar.frame = CGRect(x: 0, y: 0, width: width, height: top + height)
         let hairline = 1 / max(traitCollection.displayScale, 1)
         clipDivider.isHidden = false
-        clipDivider.frame = CGRect(
-            x: 0,
-            y: top + height + (MarkdownTableClipText.dividerGapHeight - hairline) / 2,
-            width: width,
-            height: hairline
-        )
+        clipDivider.frame = CGRect(x: 0, y: top + height, width: width, height: hairline)
         updateClipHeaderButtons(count: clipText.columnBoxes.count)
         for (column, box) in clipText.columnBoxes.enumerated() {
             let button = clipHeaderButtons[column]
@@ -1028,9 +1023,9 @@ final class NativeTableBlockView: UIView {
         include(headerWidths, isHeader: true)
         for row in rowWidths { include(row, isHeader: false) }
 
-        // Match clip-mode padding: lead + trail + separators between columns.
+        // Match clip-mode padding: lead + trail + the gaps between columns.
         let leadPadWidth = measuredTextWidth("  ", font: cellFont)
-        let sepWidth = measuredTextWidth("  │  ", font: cellFont)
+        let sepWidth = measuredTextWidth(MarkdownTableClipText.columnSeparator, font: cellFont)
         let trailPadWidth = leadPadWidth
         let buffer: CGFloat = 1
         let content = colWidths.reduce(0, +) + buffer * CGFloat(colCount)

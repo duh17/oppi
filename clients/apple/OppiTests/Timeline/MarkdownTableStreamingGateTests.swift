@@ -96,7 +96,7 @@ struct MarkdownTableStreamingGateTests {
         #expect(settledLive.debugMeasuredHeightForTesting == freshTable.debugMeasuredHeightForTesting)
         let rowCount = wraps
             ? try Self.gridLayout(settledLive).bodyRowCount
-            : (settledLive.debugClipTextForTesting?.string.split(separator: "\n").count ?? 0) - 2
+            : (settledLive.debugClipTextForTesting?.string.split(separator: "\n").count ?? 0) - 1
         #expect(rowCount == rows.count)
     }
 

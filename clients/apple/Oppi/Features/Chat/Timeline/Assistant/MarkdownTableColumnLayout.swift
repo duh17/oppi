@@ -195,7 +195,7 @@ enum MarkdownTableColumnLayout {
         if !needsGrid, clipContentWidth <= available {
             return contentOnly
         }
-        // Grid gaps are narrower than clip's `  │  ` separators, so a table that
+        // Grid gaps are narrower than clip text's column gaps, so a table that
         // overflows as clip text can still fit as a grid at its natural widths.
         let baseWidth = gridContentWidth(columnWidths: base, gutters: gutters)
         if baseWidth <= available {
@@ -259,7 +259,7 @@ enum MarkdownTableColumnLayout {
     // MARK: - Overflow
 
     /// Right edge of each column in clip text, in content coordinates:
-    /// `  c0 ⟂ c1 ⟂ … ` with `leadPad`, a `buffer` after each column, and
+    /// `  c0   c1   … ` with `leadPad`, a `buffer` after each column, and
     /// `separator` between columns.
     static func clipTrailingEdges(
         columnWidths: [CGFloat],
@@ -303,7 +303,7 @@ enum MarkdownTableColumnLayout {
             return clipTrailingEdges(
                 columnWidths: plan.columnWidths,
                 leadPad: width("  "),
-                separator: width("  │  "),
+                separator: width(MarkdownTableClipText.columnSeparator),
                 buffer: 1
             )
         }

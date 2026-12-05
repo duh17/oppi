@@ -9,9 +9,9 @@ import UIKit
 /// exact multiples of the ASCII advance width. The old character-counting
 /// approach (CJK = 2 columns) produced visible misalignment.
 ///
-/// The fix uses NSTextTab stops so the text system places column
-/// separators at exact pixel positions. This test verifies the `│`
-/// separators appear at the same horizontal offset across all rows.
+/// The fix uses NSTextTab stops so the text system places cells at exact
+/// pixel positions. This test verifies each column's cells share an edge
+/// across all rows.
 @Suite("Table Column Alignment")
 @MainActor
 struct TableColumnAlignmentTests {
@@ -112,7 +112,34 @@ struct TableColumnAlignmentTests {
         let hairline = 1 / max(table.traitCollection.displayScale, 1)
         #expect(abs(rule.frame.height - hairline) < 0.001, "a hairline, got \(rule.frame.height)")
         #expect(abs(rule.frame.width - tableWidth) <= 1, "rule \(rule.frame.width) vs table \(tableWidth)")
-        #expect(rule.frame.minY >= table.debugClipHeaderBottomForTesting, "Under the header row")
+        let headerBottom = table.debugClipHeaderBottomForTesting
+        #expect(abs(rule.frame.minY - headerBottom) <= 0.5, "On the header row's bottom, \(rule.frame.minY) of \(headerBottom)")
+    }
+
+    /// A table that fits its window draws as tab-stop text, not the grid. It
+    /// used to put a box-drawing `│` between columns and leave a blank, ruleless
+    /// line under the header (the old dash rule's line); it now draws clean
+    /// columns with the rule on the header row's bottom, as the grid does.
+    @Test func aClipTableDrawsNoPipesAndItsRuleUnderTheHeader() throws {
+        let (table, window) = Self.mount(
+            headers: [[.text("Measure")], [.text("7 d")], [.text("Normal")], [.text("Flag")]],
+            rows: [
+                [[.text("Asleep (h:mm)")], [.text("6:04")], [.text("6:41–7:51")], [.text("low")]],
+                [[.text("Bedtime")], [.text("00:04")], [.text("22:46–23:54")], [.text("late")]],
+            ]
+        )
+        defer { hideTestWindow(window) }
+
+        let drawn = try #require(table.debugClipTextForTesting, "The table fits the window, so it draws as text")
+        #expect(!drawn.string.contains("│"), "No pipe runs between columns")
+        let divider = table.debugClipDividerForTesting
+        #expect(!divider.isHidden)
+        let headerBottom = table.debugClipHeaderBottomForTesting
+        #expect(headerBottom > 0)
+        #expect(
+            abs(divider.frame.minY - headerBottom) <= 0.5,
+            "The rule sits on the header's bottom, got \(divider.frame.minY) of \(headerBottom)"
+        )
     }
 
     /// The table in a window at a width its columns fit, so it draws as text.
@@ -256,117 +283,34 @@ struct TableColumnAlignmentTests {
         return frames
     }
 
-    /// Assert that all `│` separators in the rendered table align vertically
-    /// within 1pt tolerance (sub-pixel — effectively exact).
+    /// Assert that each column's cells share an edge at the tab stop: their
+    /// left edge in a leading column, their right edge in a trailing one, or
+    /// their middle in a centered one.
     private func assertColumnsAligned(
         headers: [[MarkdownInline]],
-        rows: [[[MarkdownInline]]],
-        file: String = #file,
-        line: Int = #line
-    ) throws {
-        let separatorOffsets = try measureSeparatorOffsets(headers: headers, rows: rows)
-
-        // With tab stops, alignment should be sub-pixel perfect.
-        let tolerance: CGFloat = 1.0
-
-        for col in 0..<separatorOffsets[0].count {
-            let referenceOffset = separatorOffsets[0][col]
-            for row in 1..<separatorOffsets.count {
-                let offset = separatorOffsets[row][col]
-                let diff = abs(offset - referenceOffset)
-                #expect(
-                    diff <= tolerance,
-                    """
-                    Column \(col) separator misaligned: \
-                    row 0 = \(referenceOffset), row \(row) = \(offset), \
-                    diff = \(diff), tolerance = \(tolerance)
-                    """
-                )
-            }
-        }
-    }
-
-    /// Build the table attributed text and measure the horizontal offset of
-    /// each `│` separator on every data line (header + body rows).
-    ///
-    /// Uses `NSLayoutManager` for measurement because `boundingRect` alone
-    /// doesn't account for tab-stop expansion in the paragraph style.
-    private func measureSeparatorOffsets(
-        headers: [[MarkdownInline]],
         rows: [[[MarkdownInline]]]
-    ) throws -> [[CGFloat]] {
-        let palette = ThemePalettes.dark
-        let attrText = try timelineClipTableText(headers: headers, rows: rows, palette: palette)
-
-        // Use TextKit 1 layout manager for precise glyph-position queries.
-        let textStorage = NSTextStorage(attributedString: attrText)
-        let layoutManager = NSLayoutManager()
-        let textContainer = NSTextContainer(
-            size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
-        )
-        textContainer.lineFragmentPadding = 0
-        layoutManager.addTextContainer(textContainer)
-        textStorage.addLayoutManager(layoutManager)
-        layoutManager.ensureLayout(for: textContainer)
-
-        let fullString = attrText.string
-        let nsString = fullString as NSString
-
-        // Identify data lines (those containing │). Skip the separator line.
-        var dataLineRanges: [NSRange] = []
-        var searchStart = 0
-        while searchStart < nsString.length {
-            let lineRange = nsString.lineRange(for: NSRange(location: searchStart, length: 0))
-            let lineStr = nsString.substring(with: lineRange)
-            if lineStr.contains("│") {
-                dataLineRanges.append(lineRange)
+    ) throws {
+        let text = try timelineClipTableText(headers: headers, rows: rows, palette: ThemePalettes.dark)
+        let frames = try cellFrames(in: text)
+        let rowCount = 1 + rows.count
+        let columnCount = headers.count
+        for column in 0 ..< columnCount {
+            let cells = (0 ..< rowCount).compactMap {
+                frames[TableSelectionText.CellPosition(row: $0, column: column)]
             }
-            searchStart = NSMaxRange(lineRange)
-        }
-
-        try #require(
-            dataLineRanges.count == 1 + rows.count,
-            "Expected \(1 + rows.count) data lines, got \(dataLineRanges.count)"
-        )
-
-        // For each data line, find the glyph X position of each │ character.
-        var allOffsets: [[CGFloat]] = []
-
-        for lineRange in dataLineRanges {
-            let lineStr = nsString.substring(with: lineRange)
-            let nsLine = lineStr as NSString
-            var offsets: [CGFloat] = []
-            var pos = 0
-            while pos < nsLine.length {
-                let range = nsLine.range(
-                    of: "│",
-                    range: NSRange(location: pos, length: nsLine.length - pos)
-                )
-                guard range.location != NSNotFound else { break }
-
-                // Character index in the full string.
-                let charIndex = lineRange.location + range.location
-                let glyphIndex = layoutManager.glyphIndexForCharacter(at: charIndex)
-                let glyphRect = layoutManager.boundingRect(
-                    forGlyphRange: NSRange(location: glyphIndex, length: 1),
-                    in: textContainer
-                )
-                offsets.append(round(glyphRect.origin.x))
-
-                pos = range.location + range.length
-            }
-            allOffsets.append(offsets)
-        }
-
-        // Verify all rows have the same number of separators.
-        let sepCount = allOffsets[0].count
-        for (i, offsets) in allOffsets.enumerated() {
-            try #require(
-                offsets.count == sepCount,
-                "Row \(i) has \(offsets.count) separators, expected \(sepCount)"
+            // An empty cell draws no characters, so it has no frame to compare.
+            try #require(!cells.isEmpty, "Column \(column) has a frame in a row")
+            let tolerance: CGFloat = 1
+            let lefts = cells.map(\.minX)
+            let rights = cells.map(\.maxX)
+            let middles = cells.map(\.midX)
+            func spread(_ values: [CGFloat]) -> CGFloat { (values.max() ?? 0) - (values.min() ?? 0) }
+            #expect(
+                spread(lefts) <= tolerance || spread(rights) <= tolerance || spread(middles) <= tolerance,
+                """
+                Column \(column) cells misaligned: lefts \(lefts), rights \(rights), middles \(middles)
+                """
             )
         }
-
-        return allOffsets
     }
 }
