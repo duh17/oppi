@@ -1,0 +1,25 @@
+# systemd system unit for an Oppi review server (dev/review-server.md).
+# Install: copy to /etc/systemd/system/oppi-review.service, adjust User and the paths in
+# ExecStart, put the environment file at /etc/oppi-review/oppi-review.env (mode 0600), then
+#   systemctl daemon-reload && systemctl enable --now oppi-review
+# Reset: systemctl stop oppi-review; review-server.ts reset --no-start (as User, with the same
+# environment); systemctl start oppi-review. The next start re-runs the seeds.
+[Unit]
+Description=Oppi review server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# A dedicated account: the server and its sessions run as this user and can read its files.
+User=oppi-review
+EnvironmentFile=/etc/oppi-review/oppi-review.env
+# `run` prepares the root, serves in the foreground, seeds a fresh root, and stops the server on SIGTERM.
+ExecStart=/usr/local/bin/bun /opt/oppi/scripts/review-server/review-server.ts run
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=60
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

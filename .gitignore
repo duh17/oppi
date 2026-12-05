@@ -22,6 +22,8 @@ clients/apple/*.xcodeproj/
 scripts/*
 !scripts/release/
 !scripts/release/**
+!scripts/review-server/
+!scripts/review-server/**
 !scripts/apple-container-copy-run.sh
 !scripts/duplication-scan.ts
 !scripts/document-edit-guard.ts
