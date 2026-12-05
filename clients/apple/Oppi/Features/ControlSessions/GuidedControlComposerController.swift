@@ -220,7 +220,9 @@ final class GuidedControlComposerController: UIViewController {
         }
         model.reconcileReviewCommentDrawer()
         updateReviewStrip()
-        composer.view.isUserInteractionEnabled = model.acceptsInput
+        // Setup runs from `viewIsAppearing`; the field still takes what is typed while it
+        // does, so the sheet's first taps land and a request typed there is kept.
+        composer.view.isUserInteractionEnabled = model.takesInput
         updateStackedPanel(colors: colors)
         updatePresenters()
     }

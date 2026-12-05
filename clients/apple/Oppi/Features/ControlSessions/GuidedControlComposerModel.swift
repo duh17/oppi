@@ -68,6 +68,11 @@ final class GuidedControlComposerModel {
     private(set) var voiceInputManager: VoiceInputManager?
     private(set) var isInitialized = false
     private(set) var isCreating = false
+    /// A Send is under way before its session exists: waiting for the setup it needs,
+    /// or for the consent ask. Repeat taps and Return do nothing until it ends.
+    private(set) var isSendPending = false
+    /// What the bar shows as sending: the wait before the launch counts too.
+    var isSending: Bool { isSendPending || isCreating }
     var error: String?
     var showModelPicker = false
     /// The control that opened the picker, which its popover points at.
@@ -156,10 +161,17 @@ final class GuidedControlComposerModel {
         Self.offersWorkspaceContext(for: configuration.domain) ? selectedWorkspace : nil
     }
 
-    /// The composer takes input once it is set up and has a server, unless
-    /// its screen holds it back.
+    /// The field takes what is typed whenever a server is there to send it to, unless
+    /// the screen holds the composer back: a request typed while setup still runs is the
+    /// person's, and setup never drops it.
+    var takesInput: Bool {
+        connection.apiClient != nil && !isDisabled
+    }
+
+    /// The composer can start the request: the field takes what is typed and setup
+    /// finished (the model catalog and the workspace are known).
     var acceptsInput: Bool {
-        isInitialized && connection.apiClient != nil && !isDisabled
+        takesInput && isInitialized
     }
 
     /// Whether the pills show: always in the full presentation; in the
@@ -297,7 +309,10 @@ final class GuidedControlComposerModel {
     }
 
     private func initialize() async {
-        request = configuration.initialRequest
+        // A request typed while setup ran is the person's, not the seed's.
+        if request.isEmpty {
+            request = configuration.initialRequest
+        }
 
         if Self.offersWorkspaceContext(for: configuration.domain) {
             let workspaces = workspaces
@@ -343,9 +358,20 @@ final class GuidedControlComposerModel {
     /// Send starts the session only once this device allows the model provider it reaches;
     /// Not Now keeps the request in the bar.
     func send() {
+        // A hardware-keyboard Return reaches Send past the bar's disabled touch block,
+        // and the setup or its consent ask can hold the launch for a while: one Send at
+        // a time, or repeat taps stack consent sheets or start a second session.
+        guard !isSending else { return }
         let connection = connection
+        guard let serverId = connection.currentServerId else { return }
+        isSendPending = true
         Task { @MainActor [weak self] in
-            guard let self, let serverId = connection.currentServerId else { return }
+            defer { self?.isSendPending = false }
+            guard let self else { return }
+            // The field takes the request before the setup finishes; a Send in that moment
+            // waits for the setup it needs instead of dropping the request.
+            await initializeTask?.value
+            guard acceptsInput else { return }
             guard await AISharingConsentPrompt.requestModelSharing(
                 modelId: effectiveModelId,
                 serverId: serverId,

@@ -255,7 +255,16 @@ final class RouterModalSitesUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(input.waitUntilExists(timeout: 10), "The guided composer's input did not appear")
         let send = app.buttons["chat.send"]
         XCTAssertFalse(send.isEnabled, "Send must wait for a request")
+        // The sheet shows the field at once, and the composer takes the request while its
+        // setup still runs: an inert composer drops the tap, and typing then fails with no
+        // keyboard focus. Wait for the bar to stop laying out under the field, tap it, and
+        // require the focus the tap asked for.
+        XCTAssertTrue(waitForSettledHittable(input), "The guided composer's input must settle before a tap")
         input.tap()
+        XCTAssertTrue(
+            waitFor((input.value(forKey: "hasKeyboardFocus") as? Bool) == true),
+            "The guided composer's input must take keyboard focus from the tap"
+        )
         input.typeText("A workspace for my notes")
         XCTAssertTrue(
             waitFor(send.isEnabled),

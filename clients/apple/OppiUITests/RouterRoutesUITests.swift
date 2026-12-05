@@ -664,6 +664,13 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
             app.collectionViews["workspace.sessionList"].waitUntilExists(timeout: 10),
             "The workspace shell did not appear"
         )
+        // The list exists from its first layout; the host pill, with the bar's other
+        // items, is installed by the screen's first state pass, the same call that
+        // applies the rows. Read before that pass, the shell has a list and no pill.
+        XCTAssertTrue(
+            app.buttons["session.nav.rail-2"].waitUntilExists(timeout: 10),
+            "All Sessions never applied its sessions"
+        )
     }
 
     /// Compact: the drawer. Split: the sidebar column, when hidden.

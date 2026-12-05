@@ -16,7 +16,7 @@ extension GuidedControlComposerController: ChatComposerSource {
             pendingRepoPointers: [],
             isBusy: false,
             busyStreamingBehavior: model.streamingBehavior,
-            isSending: model.isCreating,
+            isSending: model.isSending,
             pendingReviewCommentCount: model.reviewCommentPresentation.pendingCount,
             placeholderOverride: model.placeholder,
             allowsEmptySubmit: model.configuration.allowsEmptyRequest,

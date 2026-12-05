@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Oppi
 
 @Suite("Guided control composer workspace context", .serialized)
@@ -27,6 +28,18 @@ struct GuidedControlComposerModelTests {
         return connection
     }
 
+    /// A connection whose requests go to `server`, with its one workspace.
+    private func makeConnection(to server: GuidedLaunchServer) async -> ServerConnection {
+        let connection = ServerConnection()
+        _ = await configureTestConnection(
+            connection,
+            credentials: makeTestCredentials(host: "guided-send.test", fingerprint: "sha256:guided-send"),
+            apiClient: makeTestURLProtocolClient(host: "guided-send.test")
+        )
+        connection.workspaceStore.workspaces = [makeTestWorkspace(id: "guided-send-ws", name: "Send")]
+        return connection
+    }
+
     /// Runs the composer's real setup and waits for it.
     private func appear(_ model: GuidedControlComposerModel) async throws {
         model.appear()
@@ -45,6 +58,101 @@ struct GuidedControlComposerModelTests {
 
         #expect(withWorkspace.showsWorkspacePicker == takesWorkspace)
         #expect(!withoutWorkspace.showsWorkspacePicker)
+    }
+
+    /// A Send made while the composer's setup still runs waits for it, counts as sending
+    /// (the bar's progress and VoiceOver state), and asks consent once and starts one
+    /// session: repeat taps or a hardware Return do nothing meanwhile.
+    @Test func repeatSendsDuringSetupAskOnceAndStartOneSession() async throws {
+        let server = GuidedLaunchServer()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+
+        let connection = await makeConnection(to: server)
+        let serverId = try #require(connection.currentServerId)
+        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
+
+        var targets: [WorkspaceSessionNavTarget] = []
+        let controller = GuidedControlComposerController(
+            configuration: GuidedControlComposerConfiguration(
+                domain: .workspaces,
+                intent: .create,
+                sessionWorkspaceId: "guided-send-ws",
+                placeholder: "Describe it…"
+            ),
+            root: makeTestAppRoot(),
+            connection: { connection },
+            onSessionPrepared: { targets.append($0) }
+        )
+        // The consent sheet presents over the front window's screen: the composer's.
+        let window = makeSceneWindow()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            window.rootViewController?.dismiss(animated: false)
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+        let model = controller.model
+        model.appear()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { server.setupReads >= 1 })
+        #expect(!model.acceptsInput, "Setup still runs while its model list is held")
+        model.request = "A workspace for my notes"
+
+        model.send()
+        model.send()
+        model.send()
+        #expect(model.isSending, "A Send waiting for the setup counts as sending")
+        #expect(controller.composerContent.isSending, "The bar shows the wait as sending")
+
+        server.openSetup()
+        let sheet = try #require(await ConsentSheet.find(in: window))
+        #expect(sheet.title == "Send to Anthropic?")
+        sheet.answer(.allow)
+        #expect(await ConsentSheet.closes(in: window))
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { targets.count == 1 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+            window.rootViewController?.presentedViewController == nil
+        }, "One Send asks once")
+        #expect(server.creates == 1, "Repeat Sends during setup start one session")
+        #expect(targets.count == 1)
+        #expect(model.request.isEmpty, "The request that went out is cleared")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !model.isSending })
+        model.disappear()
+    }
+
+    /// A sheet dismissed while its setup ran sets up again when it reappears; the draft
+    /// typed over the starting request stays: the starting request fills only an empty field.
+    @Test func aDraftTypedBeforeACancelledSetupSurvivesTheNextSetup() async throws {
+        let server = GuidedLaunchServer()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+
+        let connection = await makeConnection(to: server)
+        let model = GuidedControlComposerModel(
+            configuration: GuidedControlComposerConfiguration(
+                domain: .workspaces,
+                intent: .create,
+                initialRequest: "The page's starting request",
+                placeholder: "Describe it…"
+            ),
+            connection: { connection },
+            navigation: SceneNavigation()
+        )
+
+        model.appear()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { server.setupReads >= 1 })
+        #expect(model.request == "The page's starting request")
+        model.request = "My own request"
+        model.disappear()
+        model.appear()
+
+        // The second setup seeds before its model list read.
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { server.setupReads >= 2 })
+        #expect(model.request == "My own request", "The second setup keeps the draft")
+        server.openSetup()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { model.isInitialized })
+        model.disappear()
     }
 
     @Test func agentsComposerWithNoSelectedWorkspaceStillAcceptsInputAndNamesNoWorkspace() async throws {
@@ -191,4 +299,67 @@ private final class RebuildGate {
         continuation?.resume()
         continuation = nil
     }
+}
+
+/// A guided composer's server: it holds the setup's `/models` read until the test opens
+/// it, then answers the launch of `guided-send-ws`, counted so a repeated Send can be seen.
+private final class GuidedLaunchServer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var isSetupOpen = false
+    private var setupWaiters: [@Sendable () -> Void] = []
+    private var setupCount = 0
+    private var createCount = 0
+
+    var setupReads: Int { lock.withLock { setupCount } }
+    var creates: Int { lock.withLock { createCount } }
+
+    func openSetup() {
+        let waiters = lock.withLock {
+            isSetupOpen = true
+            defer { setupWaiters = [] }
+            return setupWaiters
+        }
+        for resume in waiters { resume() }
+    }
+
+    func route(_ request: URLRequest) throws -> (Data, HTTPURLResponse)? {
+        let path = request.url?.path ?? ""
+        switch (request.httpMethod ?? "GET", path) {
+        case ("GET", "/models"):
+            return try models(request)
+        case ("POST", "/workspaces/guided-send-ws/sessions"):
+            lock.withLock { createCount += 1 }
+            return try mockJSONResponse(json: #"{"session":\#(Self.session)}"#, for: request)
+        case ("POST", "/workspaces/guided-send-ws/sessions/s1/resume"),
+             ("GET", "/sessions/s1"):
+            return try mockJSONResponse(json: #"{"session":\#(Self.session)}"#, for: request)
+        case ("POST", "/workspaces/guided-send-ws/sessions/s1/command"):
+            return try mockJSONResponse(json: #"{"messages":[]}"#, for: request)
+        default:
+            return nil
+        }
+    }
+
+    private func models(_ request: URLRequest) throws -> (Data, HTTPURLResponse) {
+        let isOpen = lock.withLock {
+            setupCount += 1
+            return isSetupOpen
+        }
+        if !isOpen {
+            throw TestURLProtocol.Held { [self] resume in
+                let alreadyOpen = lock.withLock {
+                    if isSetupOpen { return true }
+                    setupWaiters.append(resume)
+                    return false
+                }
+                if alreadyOpen { resume() }
+            }
+        }
+        return try mockJSONResponse(
+            json: #"{"models":[{"id":"claude","name":"Claude","provider":"anthropic","contextWindow":200000,"isDefault":true}]}"#,
+            for: request
+        )
+    }
+
+    private static let session = #"{"id":"s1","workspaceId":"guided-send-ws","status":"ready","createdAt":0,"lastActivity":0,"messageCount":0,"tokens":{"input":0,"output":0},"cost":0}"#
 }
