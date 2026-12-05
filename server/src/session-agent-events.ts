@@ -71,6 +71,11 @@ export interface SessionAgentEventState extends EventProcessorSessionState, Turn
   notices: NoticeSettings;
   /** The drop the previous answer reported, so a repeated report does not show twice. */
   lastReasoningDrop?: ReasoningDropSummary;
+  /**
+   * The summary last broadcast, so an unchanged one is not sent again. It lives on the running
+   * session and goes with it: a map keyed by session id kept one per session ever started.
+   */
+  lastSummaryFingerprint?: string;
   cacheMissModelPriceSource?: CacheMissModelPriceSource;
 }
 
@@ -137,7 +142,6 @@ export class SessionAgentEventCoordinator {
 
   private static readonly CHANGE_SUMMARY_TOOL_NAMES = new Set(["edit", "write"]);
 
-  private readonly lastSummaryFingerprintBySession = new Map<string, string>();
   private readonly pendingCanonicalByKey = new Map<
     string,
     PendingCanonicalMessage & { notices?: SessionNotice[] }
@@ -702,7 +706,7 @@ export class SessionAgentEventCoordinator {
   ): void {
     const summary = buildSessionSummary(active.session);
     const fingerprint = sessionSummaryFingerprint(summary);
-    if (this.lastSummaryFingerprintBySession.get(active.session.id) === fingerprint) {
+    if (active.lastSummaryFingerprint === fingerprint) {
       log.debug("session_agent_events.summary_skipped", {
         sessionId: active.session.id,
         reason,
@@ -710,7 +714,7 @@ export class SessionAgentEventCoordinator {
       return;
     }
 
-    this.lastSummaryFingerprintBySession.set(active.session.id, fingerprint);
+    active.lastSummaryFingerprint = fingerprint;
     this.broadcastSessionSummary(key, active, summary, reason);
   }
 

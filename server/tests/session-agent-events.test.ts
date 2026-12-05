@@ -94,7 +94,12 @@ describe("SessionAgentEventCoordinator", () => {
 
   function makeCoordinator(
     active: SessionAgentEventState,
-    options?: { dataDir?: string; handleSessionSettled?: (key: string) => void },
+    options?: {
+      dataDir?: string;
+      handleSessionSettled?: (key: string) => void;
+      /** The running state of the session key, when a test replaces `active` (a restart). */
+      current?: () => SessionAgentEventState;
+    },
   ): {
     broadcast: ReturnType<typeof vi.fn>;
     coordinator: SessionAgentEventCoordinator;
@@ -104,10 +109,10 @@ describe("SessionAgentEventCoordinator", () => {
     const broadcast = vi.fn();
     const resetIdleTimer = vi.fn();
     const updateSessionFromEvent = vi.fn(() => {
-      active.session.status = "ready";
+      (options?.current?.() ?? active).session.status = "ready";
     });
     const coordinator = new SessionAgentEventCoordinator({
-      getActiveSession: vi.fn(() => active),
+      getActiveSession: vi.fn(() => options?.current?.() ?? active),
       eventProcessor: {
         translationContext: vi.fn(() => ({
           sessionId: active.session.id,
@@ -182,6 +187,28 @@ describe("SessionAgentEventCoordinator", () => {
       ([, message]) => message.type === "session_summary",
     );
     expect(summaryBroadcasts).toEqual([["child-1", { type: "session_summary", summary }]]);
+  });
+
+  it("keeps the unchanged-summary check to one run: a restarted session sends its summary again", () => {
+    let current = makeActiveSession({ status: "busy" });
+    const { broadcast, coordinator } = makeCoordinator(current, { current: () => current });
+    const settle = () => {
+      broadcast.mockClear();
+      for (let i = 0; i < 2; i++)
+        coordinator.handlePiEvent(current.session.id, {
+          type: "agent_end",
+          messages: [],
+        } as unknown as SessionBackendEvent);
+      return broadcast.mock.calls.filter(([, message]) => message.type === "session_summary");
+    };
+    expect(settle()).toHaveLength(1);
+
+    // The same session started again: a new runtime state over the same Session record.
+    current = { ...makeActiveSession(), session: current.session };
+    current.session.status = "busy";
+    expect(settle()).toEqual([
+      ["child-1", { type: "session_summary", summary: buildSessionSummary(current.session) }],
+    ]);
   });
 
   it("broadcasts a summary with the compacting program status, then the settled one", () => {

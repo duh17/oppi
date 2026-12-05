@@ -35,6 +35,8 @@ export interface RuntimeSessionStateScaffold<
   notices: NoticeSettings;
   /** The drop the previous answer reported, so a repeated report does not show twice. */
   lastReasoningDrop?: ReasoningDropSummary;
+  /** The summary last broadcast, so an unchanged one is not sent again. */
+  lastSummaryFingerprint?: string;
   cacheMissModelPriceSource?: CacheMissModelPriceSource;
 }
 
