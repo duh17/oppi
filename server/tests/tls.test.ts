@@ -210,14 +210,6 @@ describe("resolveTlsConfig", () => {
     expect(result.enabled).toBe(true);
   });
 
-  it("returns cloudflare mode enabled with optional paths", () => {
-    const config = makeConfig({ tls: { mode: "cloudflare" } });
-    const result = resolveTlsConfig(config, "/data");
-
-    expect(result.mode).toBe("cloudflare");
-    expect(result.enabled).toBe(true);
-  });
-
   it("expands ~ in manual mode paths", () => {
     const config = makeConfig({
       tls: {
@@ -248,7 +240,7 @@ describe("tlsSchemeForConfig", () => {
     expect(tlsSchemeForConfig(makeConfig({ tls: { mode: "disabled" } }))).toBe("http");
   });
 
-  const enabledModes = ["self-signed", "tailscale", "manual", "auto", "cloudflare"] as const;
+  const enabledModes = ["self-signed", "tailscale", "manual", "auto"] as const;
   for (const mode of enabledModes) {
     it(`returns https for ${mode} mode`, () => {
       expect(tlsSchemeForConfig(makeConfig({ tls: { mode } }))).toBe("https");
@@ -610,12 +602,6 @@ describe("prepareTlsForServer", () => {
     const config = makeConfig({ tls: { mode: "auto" }, dataDir: tmpDir });
 
     expect(() => prepareTlsForServer(config, tmpDir)).toThrow(/not implemented/i);
-  });
-
-  it("throws for cloudflare mode with a publicUrl migration message", () => {
-    const config = makeConfig({ tls: { mode: "cloudflare" }, dataDir: tmpDir });
-
-    expect(() => prepareTlsForServer(config, tmpDir)).toThrow(/publicUrl plus proxy\.trustedPeers/);
   });
 
   it("throws for manual mode when cert file does not exist", () => {

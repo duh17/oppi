@@ -101,7 +101,7 @@ describe("Storage config validation", () => {
   });
 
   it.each([
-    { mode: "cloudflare" },
+    { mode: "bogus" },
     { mode: "self-signed", certPath: "" },
     { mode: "disabled", certPath: "", allowInsecureNetworkHttp: true },
   ])(
@@ -1145,8 +1145,8 @@ describe("Storage config validation", () => {
     expect(persisted.proxy?.trustedPeers).toEqual(["127.0.0.1/32"]);
   });
 
-  it("rejects tls.mode=cloudflare with a publicUrl migration message", () => {
-    const result = Storage.validateConfig(
+  it("rejects tls.mode=cloudflare with the same unknown-mode error as any other mode", () => {
+    const cloudflare = Storage.validateConfig(
       {
         ...Storage.getDefaultConfig(dir),
         tls: { mode: "cloudflare" },
@@ -1154,8 +1154,19 @@ describe("Storage config validation", () => {
       dir,
       true,
     );
-    expect(result.valid).toBe(false);
-    expect(result.errors.some((e) => e.includes("publicUrl"))).toBe(true);
-    expect(result.errors.some((e) => e.includes("proxy.trustedPeers"))).toBe(true);
+    const unknown = Storage.validateConfig(
+      {
+        ...Storage.getDefaultConfig(dir),
+        tls: { mode: "bogus" },
+      },
+      dir,
+      true,
+    );
+
+    expect(cloudflare.valid).toBe(false);
+    expect(cloudflare.errors).toEqual(unknown.errors);
+    expect(cloudflare.errors).toEqual([
+      "config.tls.mode: expected one of auto|tailscale|self-signed|manual|disabled",
+    ]);
   });
 });

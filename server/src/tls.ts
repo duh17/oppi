@@ -17,7 +17,6 @@ import { networkInterfaces } from "node:os";
 import { dirname, join } from "node:path";
 import { createSecureContext } from "node:tls";
 import { expandHome } from "./path-utils.js";
-import { CLOUDFLARE_TLS_MODE_MIGRATION } from "./proxy-config.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
 import type { ServerConfig, TlsMode } from "./types.js";
 
@@ -190,9 +189,6 @@ export function prepareTlsForServer(
     return resolved;
   }
 
-  if (resolved.mode === "cloudflare") {
-    throw new Error(CLOUDFLARE_TLS_MODE_MIGRATION);
-  }
   if (resolved.mode === "auto") {
     throw new Error(
       'TLS mode "auto" is not implemented yet. Use tls.mode=tailscale|self-signed|manual|disabled for now.',

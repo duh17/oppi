@@ -1,9 +1,5 @@
 import { BlockList, isIP } from "node:net";
 
-/** User-facing migration for the non-working tls.mode=cloudflare placeholder. */
-export const CLOUDFLARE_TLS_MODE_MIGRATION =
-  "tls.mode=cloudflare is not supported. Terminate TLS at your reverse proxy and set publicUrl plus proxy.trustedPeers. See docs/server-admin.md.";
-
 export type ParsedPublicUrl = {
   /** Normalized https URL without a trailing slash. Port omitted when 443. */
   href: string;

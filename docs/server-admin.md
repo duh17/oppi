@@ -248,7 +248,6 @@ Rules:
 - `proxy.trustedPeers` lists the proxy's address as Oppi sees it (usually loopback or a private IP), not the phone's.
 - The proxy must overwrite `X-Forwarded-For` and `X-Forwarded-Proto: https`, not append to them.
 - Do not publish the backend port, and do not disable the proxy's certificate check of the backend.
-- `tls.mode=cloudflare` is not supported. Terminate TLS at the proxy.
 - Tailscale pairing is unavailable while `publicUrl` is set.
 - A browser login or JavaScript challenge in front of Oppi, such as Cloudflare Access, is not supported.
 

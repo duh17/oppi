@@ -1,0 +1,1 @@
+- **Server:** The unsupported `tls.mode` value `cloudflare` is gone; a config that still sets it now fails validation as an unknown mode. Terminate TLS at your reverse proxy and set `publicUrl` plus `proxy.trustedPeers`.

@@ -2,7 +2,7 @@
 
 import type { PushConfig, PushRegistration } from "./push.js";
 
-export type TlsMode = "auto" | "tailscale" | "cloudflare" | "self-signed" | "manual" | "disabled";
+export type TlsMode = "auto" | "tailscale" | "self-signed" | "manual" | "disabled";
 
 export interface TlsConfig {
   mode: TlsMode;

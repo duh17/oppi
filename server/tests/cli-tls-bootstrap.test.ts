@@ -302,8 +302,8 @@ describe("first-run tls bootstrap (serve, pair, init)", () => {
   }, 60_000);
 
   it.each([
-    { tls: { mode: "cloudflare" }, trustedProxy: false, field: "mode" },
-    { tls: { mode: "cloudflare" }, trustedProxy: true, field: "mode" },
+    { tls: { mode: "bogus" }, trustedProxy: false, field: "mode" },
+    { tls: { mode: "bogus" }, trustedProxy: true, field: "mode" },
     { tls: { mode: "self-signed", certPath: "" }, trustedProxy: false, field: "certPath" },
   ])(
     "refuses to start with an invalid tls block and names the fix: $tls, proxy=$trustedProxy",
@@ -406,7 +406,7 @@ describe("first-run tls bootstrap (serve, pair, init)", () => {
     }
   }, 60_000);
 
-  it.each([{ mode: "disabled" }, { mode: "cloudflare" }, { mode: "self-signed", certPath: "" }])(
+  it.each([{ mode: "disabled" }, { mode: "bogus" }, { mode: "self-signed", certPath: "" }])(
     "host with an owner token: `oppi init --yes --force` keeps the tls block: %j",
     (tls) => {
       const initDir = makeTempDir("oppi-cli-init-paired-tls-");

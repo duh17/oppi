@@ -22,7 +22,7 @@ Legacy `dt_` tokens are unsupported and rejected by ordinary HTTP/WS. There is n
 
 ## Transport
 
-Configure TLS for network HTTP/WebSocket transport as self-signed (with leaf-certificate pinning in the iOS app and Share extension), Tailscale (Let's Encrypt via `tailscale cert`), manual cert, or disabled. `auto` and `cloudflare` modes are rejected. For a reverse proxy, terminate public TLS at the proxy and set `publicUrl` plus `proxy.trustedPeers`; do not use `tls.mode=cloudflare`. Self-signed mode auto-generates certificate material and embeds the **leaf** certificate fingerprint in the pairing payload. A configured pin is authoritative. Tailscale hosts and public-domain hosts without a pin use the system CA. Raw IPs and `.local` names without a pin are rejected.
+Configure TLS for network HTTP/WebSocket transport as self-signed (with leaf-certificate pinning in the iOS app and Share extension), Tailscale (Let's Encrypt via `tailscale cert`), manual cert, or disabled. The `auto` mode is rejected. For a reverse proxy, terminate public TLS at the proxy and set `publicUrl` plus `proxy.trustedPeers`. Self-signed mode auto-generates certificate material and embeds the **leaf** certificate fingerprint in the pairing payload. A configured pin is authoritative. Tailscale hosts and public-domain hosts without a pin use the system CA. Raw IPs and `.local` names without a pin are rejected.
 
 Remote Apple/server routing uses authenticated HTTPS/WSS, including HTTPS through Tailscale and a configured public reverse proxy.
 

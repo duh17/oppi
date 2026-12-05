@@ -118,7 +118,6 @@ Modes:
 | `self-signed` | Auto-generates cert material under `~/.config/oppi/tls/self-signed/`. Client must trust the CA.                                                                                                                                                                                                                                                                                           |
 | `manual`      | Uses `certPath` and `keyPath` you provide. Both are required.                                                                                                                                                                                                                                                                                                                             |
 | `auto`        | **Not implemented** (throws at startup in `tls.ts`). Leave `tls.mode` unset/`disabled` on first run to let Oppi pick `tailscale` or `self-signed` automatically. |
-| `cloudflare`  | **Rejected.** Not a supported TLS mode. Terminate TLS at your reverse proxy and set `publicUrl` plus `proxy.trustedPeers`. See [Reverse proxy](../../docs/server-admin.md#reverse-proxy). |
 
 For Tailscale fallback, “locally valid” means the leaf parses, the current time
 falls within its complete validity interval, it has an exact Tailnet DNS SAN,

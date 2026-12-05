@@ -13,11 +13,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createLogger } from "../logger.js";
-import {
-  CLOUDFLARE_TLS_MODE_MIGRATION,
-  parsePublicUrl,
-  parseTrustedPeers,
-} from "../proxy-config.js";
+import { parsePublicUrl, parseTrustedPeers } from "../proxy-config.js";
 import { writeFileAtomic } from "./atomic-file.js";
 import { extractAutoTitle, hasAutoTitle } from "./auto-title-extension-migration.js";
 import { carryOverLegacyMobileOutputGuide } from "./mobile-output-guide-migration.js";
@@ -679,12 +675,6 @@ function normalizeConfig(
     }
 
     const validModes = new Set(["auto", "tailscale", "self-signed", "manual", "disabled"]);
-
-    if (value.mode === "cloudflare") {
-      errors.push(`${path}.mode: ${CLOUDFLARE_TLS_MODE_MIGRATION}`);
-      changed = true;
-      return null;
-    }
 
     if (typeof value.mode !== "string" || !validModes.has(value.mode)) {
       errors.push(`${path}.mode: expected one of auto|tailscale|self-signed|manual|disabled`);
