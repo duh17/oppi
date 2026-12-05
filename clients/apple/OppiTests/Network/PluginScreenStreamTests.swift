@@ -17,13 +17,16 @@ struct PluginScreenStreamTests {
     )
 
     private func makeStream(factory: ScriptedScreenSocketFactory, timing: PluginScreenStream.Timing = fast) -> PluginScreenStream {
-        PluginScreenStream(
+        let endpoint = PluginScreenStream.Endpoint(
             url: URL(string: "wss://127.0.0.1:7749/screens/stream")!,
             token: { "test-token" },
             renewer: nil,
             tlsCertFingerprint: nil,
             tlsServerName: nil,
-            tailnetRoute: .direct,
+            tailnetRoute: .direct
+        )
+        return PluginScreenStream(
+            endpoint: { endpoint },
             timing: timing,
             webSocketFactory: factory.makeTransport
         )
@@ -135,6 +138,19 @@ struct PluginScreenStreamTests {
         #expect(socket.isCanceled, "nothing watches and no result is due: the socket closes")
     }
 
+    @Test func aFailureRunWritesOneWarningAndOneRecoveryEntry() {
+        var log = PluginScreenStream.AttemptLog()
+
+        // Offline at the backoff cap: every attempt fails the same way, one line is enough.
+        let offline = (0 ..< 5).compactMap { _ in log.record(opened: false) }
+        #expect(offline == [.failure])
+
+        // The first frame after the run is the one recovery entry; a later run logs again.
+        #expect(log.record(opened: true) == .recovered)
+        #expect(log.record(opened: true) == nil)
+        #expect(log.record(opened: false) == .failure)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func reconnectReplacesTheSocketAndKeepsTheWatches() async throws {
         let factory = ScriptedScreenSocketFactory(pings: [.succeed, .succeed])
@@ -165,6 +181,7 @@ enum ScriptedPing {
 @MainActor
 /// The stream's sockets, scripted; `PluginScreenRunningWorkTests` drives a page over one too.
 final class ScriptedScreenSocketFactory {
+    private(set) var requests: [URLRequest] = []
     private(set) var sockets: [ScriptedScreenSocket] = []
     private var pings: [ScriptedPing]
 
@@ -174,8 +191,16 @@ final class ScriptedScreenSocketFactory {
 
     func makeTransport(for request: URLRequest) -> PersistentWebSocketTransport {
         let socket = ScriptedScreenSocket(ping: pings.isEmpty ? .succeed : pings.removeFirst())
+        requests.append(request)
         sockets.append(socket)
         return socket.transport
+    }
+
+    /// The request the stream opened at `index`, once it has opened it.
+    func request(_ index: Int) async throws -> URLRequest {
+        let opened = await waitForMainActorCondition(timeout: .seconds(5)) { requests.count > index }
+        try #require(opened, "socket \(index) never opened: \(requests.compactMap(\.url?.absoluteString))")
+        return requests[index]
     }
 
     /// The socket the stream opened at `index`, once it has opened it.

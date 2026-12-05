@@ -137,6 +137,8 @@ enum ClientLogUploadService {
         "Lifecycle",
         "Memory",
         "Network",
+        // The plugin screen stream's reconnects, drops and the recovery after a failure run.
+        "PluginScreenStream",
         "StreamSession",
         // Bounded capture-start/first-audio evidence distinguishes HFP from fallback.
         "VoiceInput",

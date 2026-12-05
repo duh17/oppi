@@ -112,9 +112,15 @@ struct ChatViewsTests {
     func theChatWatchesItsIndexWhileItShowsAndAnEndedIndexHasNoViews() async throws {
         let connection = ServerConnection()
         let factory = ScriptedScreenSocketFactory(pings: [])
+        let screenURL = try #require(URL(string: "wss://127.0.0.1:7749/screens/stream"))
         let stream = PluginScreenStream(
-            url: try #require(URL(string: "wss://127.0.0.1:7749/screens/stream")),
-            token: { "test-token" }, renewer: nil, tlsCertFingerprint: nil, tlsServerName: nil, tailnetRoute: .direct,
+            endpoint: {
+                PluginScreenStream.Endpoint(
+                    url: screenURL,
+                    token: { "test-token" }, renewer: nil, tlsCertFingerprint: nil,
+                    tlsServerName: nil, tailnetRoute: .direct
+                )
+            },
             webSocketFactory: factory.makeTransport
         )
         PluginScreenStream._installForTesting(stream, for: connection)

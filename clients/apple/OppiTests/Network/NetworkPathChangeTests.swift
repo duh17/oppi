@@ -33,6 +33,36 @@ struct ServerConnectionNetworkPathChangeTests {
         #expect(await conn.apiClient?.baseURL.absoluteString == "https://my-server.tail00000.ts.net:7749")
     }
 
+    // MARK: - Plugin Screen Stream
+
+    @Test(.timeLimit(.minutes(1)))
+    func pathChangeMovesThePluginScreenSocketOntoThePairedRoute() async throws {
+        let (conn, _) = await makeConnectionOnLAN()
+        let factory = ScriptedScreenSocketFactory(pings: [])
+        conn._pluginScreenWebSocketFactoryForTesting = factory.makeTransport
+        defer { conn._pluginScreenWebSocketFactoryForTesting = nil }
+
+        let stream = try #require(PluginScreenStream.shared(for: conn))
+        let watch = stream.watch(entry: "test.entry", scope: "server", page: "list") { _ in }
+        let lan = try await factory.request(0)
+        #expect(lan.url?.host == "192.168.1.42", "The first socket opens on the discovered LAN host")
+        #expect(lan.url?.path == "/screens/stream")
+
+        conn.handleNetworkPathChange()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            conn.transportPath == .paired && !conn.route.isTransportDemoting
+        })
+
+        let paired = try await factory.request(1)
+        #expect(paired.url?.host == "my-server.tail00000.ts.net",
+                "The rebuilt route must move the plugin screen socket off the dead LAN host")
+        #expect(paired.url?.scheme == "wss")
+        #expect(paired.url?.port == 7749)
+        #expect(await waitForMainActorCondition { factory.sockets.count > 1 && factory.sockets[1].watched == ["list"] },
+                "The watch is sent again on the new socket")
+        stream.unwatch(watch)
+    }
+
     // MARK: - Reconnect Decisions by WS Status
 
     @Test func reconnecting_forcesImmediateReconnect() async {

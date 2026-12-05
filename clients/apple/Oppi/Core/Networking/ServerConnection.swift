@@ -352,6 +352,8 @@ final class ServerConnection {
     /// Test seam: observe app-event stream start without opening a real socket.
     var _startAppEventStreamForTesting: ((URL) -> Void)?
     var _appEventWebSocketFactoryForTesting: ((URLRequest) -> PersistentWebSocketTransport)?
+    /// Test seam: the plugin screens' socket transport, from its next connect.
+    var _pluginScreenWebSocketFactoryForTesting: ((URLRequest) -> PersistentWebSocketTransport)?
     /// Test seam: the focused session socket's transport, used from the next transport setup.
     var _focusedWebSocketFactoryForTesting: ((URLRequest) -> PersistentWebSocketTransport)?
     /// Test seam: each live stream viewer's socket transport, from its next connect.
@@ -598,6 +600,12 @@ final class ServerConnection {
             route.forgetInstalledClient()
         }
         apiClient = client
+        // A committed route carries a new address and auth session. The plugin screens' stream
+        // reads both on each attempt, so reconnecting it here moves every watch onto this route;
+        // a socket left on the old one would retry it until the app relaunches.
+        if client != nil {
+            PluginScreenStream.existing(for: self)?.reconnect()
+        }
         iconAssetCache?.removeAll()
         let serverId = currentServerId
         iconAssetCache = client.map { IconAssetCache(apiClient: $0, serverId: serverId) }

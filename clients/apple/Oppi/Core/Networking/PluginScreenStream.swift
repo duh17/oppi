@@ -36,6 +36,43 @@ final class PluginScreenStream {
         var backoff: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8), .seconds(15)]
     }
 
+    /// Which attempts of a reconnecting stream belong in the uploaded client log. A connect
+    /// failure repeats for as long as the network is away, so only the run's first failure is
+    /// written, and the first frame after a run writes one recovery line.
+    struct AttemptLog {
+        enum Event: Equatable {
+            case failure
+            case recovered
+        }
+
+        private var failureLogged = false
+
+        /// The line this attempt adds, if any: `.failure` once per failure run, `.recovered` on
+        /// the first frame after one. `opened` is true once a frame came.
+        mutating func record(opened: Bool) -> Event? {
+            if opened {
+                guard failureLogged else { return nil }
+                failureLogged = false
+                return .recovered
+            }
+            guard !failureLogged else { return nil }
+            failureLogged = true
+            return .failure
+        }
+    }
+
+    /// The stream's route and access, read before every connect attempt. A network path change
+    /// moves the server (LAN to Tailscale) and its route rebuild replaces the auth session while
+    /// the screens keep watching, so neither may be captured when the stream is made.
+    struct Endpoint {
+        let url: URL
+        let token: @Sendable () async throws -> String
+        let renewer: StreamAuthRenewer?
+        let tlsCertFingerprint: String?
+        let tlsServerName: String?
+        let tailnetRoute: TailnetTransportRoute.Snapshot
+    }
+
     private struct Watch {
         let entry: String
         let scope: String
@@ -48,13 +85,14 @@ final class PluginScreenStream {
     /// own connection is alive.
     private static var streams: [ObjectIdentifier: WeakStream] = [:]
 
-    private let url: URL
-    private let token: @Sendable () async throws -> String
-    private let renewer: StreamAuthRenewer?
-    private let session: URLSession
-    private let webSocketFactory: (URLRequest) -> PersistentWebSocketTransport
+    private let endpoint: @MainActor () -> Endpoint?
+    private let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)?
     private let timing: Timing
     private var socket: PersistentWebSocketTransport?
+    /// The current attempt's URLSession, when the transport is not a test's factory. It carries
+    /// the attempt's route and trust delegate, so a session from an older route is not reused.
+    private var session: URLSession?
+    private var renewer: StreamAuthRenewer?
     private var loop: Task<Void, Never>?
     /// The socket's keepalive; it drops the socket when a pong does not come.
     private var keepAlive: Task<Void, Never>?
@@ -65,30 +103,17 @@ final class PluginScreenStream {
     private var nextId = 0
     /// Backgrounded: no socket until `resume`, the watches kept for it.
     private var suspended = false
+    /// This reconnect loop's log decisions; a new loop starts a new failure run.
+    private var attemptLog = AttemptLog()
 
     init(
-        url: URL,
-        token: @escaping @Sendable () async throws -> String,
-        renewer: StreamAuthRenewer?,
-        tlsCertFingerprint: String?,
-        tlsServerName: String?,
-        tailnetRoute: TailnetTransportRoute.Snapshot,
+        endpoint: @escaping @MainActor () -> Endpoint?,
         timing: Timing = Timing(),
         webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
     ) {
-        self.url = url
-        self.token = token
-        self.renewer = renewer
+        self.endpoint = endpoint
         self.timing = timing
-        let session = URLSession(
-            configuration: TailnetTransportRoute.defaultSessionConfiguration(route: tailnetRoute),
-            delegate: PinnedServerTrustDelegate(pinnedLeafFingerprint: tlsCertFingerprint, expectedServerName: tlsServerName),
-            delegateQueue: nil
-        )
-        self.session = session
-        self.webSocketFactory = webSocketFactory ?? { request in
-            PersistentWebSocketTransport(task: session.webSocketTask(with: request))
-        }
+        self.webSocketFactory = webSocketFactory
     }
 
     isolated deinit {
@@ -96,7 +121,7 @@ final class PluginScreenStream {
         keepAlive?.cancel()
         renewer?.stop()
         socket?.cancel(.goingAway, nil)
-        session.invalidateAndCancel()
+        session?.invalidateAndCancel()
     }
 
     /// The stream of `connection`'s server, made on first use.
@@ -218,6 +243,7 @@ final class PluginScreenStream {
 
     private func startIfNeeded() {
         guard loop == nil, !suspended, !watches.isEmpty else { return }
+        attemptLog = AttemptLog()
         loop = Task { [weak self] in
             var failures = 0
             while !Task.isCancelled {
@@ -239,8 +265,11 @@ final class PluginScreenStream {
         keepAlive?.cancel()
         keepAlive = nil
         renewer?.stop()
+        renewer = nil
         socket?.cancel(.goingAway, nil)
         socket = nil
+        session?.invalidateAndCancel()
+        session = nil
         sending = nil
         failCalls()
     }
@@ -282,15 +311,47 @@ final class PluginScreenStream {
         await WebSocketPingDeadline.wait(timeout: timing.pingTimeout) { socket.sendPing($0) } == .succeeded
     }
 
-    /// One connection: every watch sent again, then frames until it closes. True once a frame came.
+    /// One connection on the endpoint that is current now: every watch sent again, then frames
+    /// until it closes. True once a frame came.
     private func runOnce() async -> Bool {
-        guard let token = try? await token(), !token.isEmpty, !Task.isCancelled else { return false }
-        var request = URLRequest(url: url)
+        guard let endpoint = endpoint() else {
+            logFailure("Plugin screen stream has no route", endpoint: nil)
+            return false
+        }
+        let token: String
+        do {
+            token = try await endpoint.token()
+        } catch {
+            guard !Task.isCancelled else { return false }
+            logFailure(
+                "Plugin screen stream auth failed",
+                endpoint: endpoint,
+                level: .error,
+                metadata: ClientLog.networkErrorMetadata(error)
+            )
+            return false
+        }
+        guard !token.isEmpty, !Task.isCancelled else {
+            if token.isEmpty, !Task.isCancelled {
+                logFailure("Plugin screen stream has no access token", endpoint: endpoint)
+            }
+            return false
+        }
+        var request = URLRequest(url: endpoint.url)
         ServerAuthorization.apply(token: token, to: &request)
-        let socket = webSocketFactory(request)
+        let (socket, attemptSession) = makeSocket(for: request, endpoint: endpoint)
+        session?.invalidateAndCancel()
+        session = attemptSession
         self.socket = socket
         socket.resume()
-        renewer?.start(token: token, send: { text in try await socket.send(.string(text)) }, onRenewed: { _ in })
+        let attemptRenewer = endpoint.renewer
+        renewer?.stop()
+        renewer = attemptRenewer
+        attemptRenewer?.start(
+            token: token,
+            send: { text in try await socket.send(.string(text)) },
+            onRenewed: { _ in }
+        )
         keepAlive = Task { [weak self, timing] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: timing.pingInterval)
@@ -306,11 +367,18 @@ final class PluginScreenStream {
             if self.socket?.identity == socket.identity {
                 keepAlive?.cancel()
                 keepAlive = nil
-                renewer?.stop()
                 self.socket = nil
                 failCalls()
                 // It stayed open only for a result: nothing watches, so it is done.
                 stopWhenIdle()
+            }
+            if self.renewer === attemptRenewer {
+                renewer?.stop()
+                renewer = nil
+            }
+            if self.session === attemptSession {
+                session?.invalidateAndCancel()
+                session = nil
             }
             socket.cancel(.goingAway, nil)
         }
@@ -322,13 +390,72 @@ final class PluginScreenStream {
             while !Task.isCancelled {
                 guard case .string(let text) = try await socket.receive(),
                       let message = try? JSONDecoder().decode(PluginScreenServerMessage.self, from: Data(text.utf8)) else { continue }
-                opened = true
+                if !opened {
+                    opened = true
+                    if attemptLog.record(opened: true) == .recovered {
+                        log("Plugin screen stream recovered", endpoint: endpoint, level: .info)
+                    }
+                }
                 deliver(message)
             }
         } catch {
             logger.info("Plugin screen stream closed: \(error.localizedDescription, privacy: .public)")
+            guard !Task.isCancelled else { return opened }
+            logFailure(
+                opened ? "Plugin screen stream closed" : "Plugin screen stream connect failed",
+                endpoint: endpoint,
+                metadata: ClientLog.networkErrorMetadata(error)
+            )
         }
         return opened
+    }
+
+    /// One socket on `endpoint`: a test's factory when given, otherwise a session routed and
+    /// pinned as the attempt's endpoint says. A session keeps the configuration and trust
+    /// delegate it was built with, so one built for an older route cannot be reused.
+    private func makeSocket(
+        for request: URLRequest,
+        endpoint: Endpoint
+    ) -> (socket: PersistentWebSocketTransport, session: URLSession?) {
+        if let webSocketFactory {
+            return (webSocketFactory(request), nil)
+        }
+        let session = URLSession(
+            configuration: TailnetTransportRoute.defaultSessionConfiguration(route: endpoint.tailnetRoute),
+            delegate: PinnedServerTrustDelegate(
+                pinnedLeafFingerprint: endpoint.tlsCertFingerprint,
+                expectedServerName: endpoint.tlsServerName
+            ),
+            delegateQueue: nil
+        )
+        return (PersistentWebSocketTransport(task: session.webSocketTask(with: request)), session)
+    }
+
+    /// A connect or auth failure in the uploaded client log, once per failure run: the retries
+    /// behind it write nothing, or at the backoff cap they would flood the log every 15 s.
+    private func logFailure(
+        _ message: String,
+        endpoint: Endpoint?,
+        level: ClientLogLevel = .warning,
+        metadata extra: [String: String] = [:]
+    ) {
+        guard attemptLog.record(opened: false) == .failure else { return }
+        log(message, endpoint: endpoint, level: level, metadata: extra)
+    }
+
+    /// One line in the uploaded client log: host class, not the address, and the error's domain
+    /// and code, not its message (which can name a host or path).
+    private func log(
+        _ message: String,
+        endpoint: Endpoint?,
+        level: ClientLogLevel,
+        metadata extra: [String: String] = [:]
+    ) {
+        var metadata = ClientLog.endpointMetadata(endpoint?.url, prefix: "pluginStream")
+        metadata["streamRole"] = "screens"
+        if let endpoint { metadata["socksGeneration"] = String(endpoint.tailnetRoute.generation) }
+        for (key, value) in extra { metadata[key] = value }
+        ClientLog.record(level, category: "PluginScreenStream", message: message, metadata: metadata)
     }
 
     private func deliver(_ message: PluginScreenServerMessage) {
@@ -356,12 +483,26 @@ private struct WeakStream {
 
 extension ServerConnection {
     /// The plugin screens' stream of this server: pinned and routed as the connection's other
-    /// sockets, its access renewed as theirs is.
+    /// sockets, its access renewed as theirs is. Every attempt reads the current route and
+    /// access, so a rebuilt route moves the socket without a new stream.
     func makePluginScreenStream() -> PluginScreenStream? {
+        guard endpointSelection != nil, credentials != nil else { return nil }
+        #if DEBUG
+        let webSocketFactory = _pluginScreenWebSocketFactoryForTesting
+        #else
+        let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
+        #endif
+        return PluginScreenStream(
+            endpoint: { [weak self] in self?.pluginScreenStreamEndpoint() },
+            webSocketFactory: webSocketFactory
+        )
+    }
+
+    private func pluginScreenStreamEndpoint() -> PluginScreenStream.Endpoint? {
         guard let selection = endpointSelection, let credentials,
               let url = PluginScreenStream.url(baseURL: selection.baseURL) else { return nil }
         let access = streamAccess(role: "screens")
-        return PluginScreenStream(
+        return PluginScreenStream.Endpoint(
             url: url,
             token: access.token,
             renewer: access.renewer,

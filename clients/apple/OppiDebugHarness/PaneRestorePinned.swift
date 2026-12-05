@@ -19,9 +19,13 @@ enum PaneRestorePinned {
     /// Serves the page to `connection`'s screens.
     static func serve(on connection: ServerConnection) {
         guard let url = URL(string: "wss://pane-restore.invalid/screens/stream") else { return }
-        let stream = PluginScreenStream(
+        let endpoint = PluginScreenStream.Endpoint(
             url: url, token: { "preview" }, renewer: nil, tlsCertFingerprint: nil, tlsServerName: nil,
-            tailnetRoute: .direct, webSocketFactory: { _ in
+            tailnetRoute: .direct
+        )
+        let stream = PluginScreenStream(
+            endpoint: { endpoint },
+            webSocketFactory: { _ in
                 let socket = PinnedPageSocket()
                 Self.socket = socket
                 return socket.transport
