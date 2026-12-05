@@ -739,7 +739,7 @@ describe("durable-native threads", () => {
         "nine children done",
       );
       expect(drawnHeadings(await rows())).toEqual(["Working", "Recent"]);
-      let shown = drawnRows(await rows());
+      const shown = drawnRows(await rows());
       expect(shown).toHaveLength(10);
       expect(shown[0]).toBe(byName("C0").id);
       expect(JSON.stringify(drawnPage(await rows()))).not.toContain("oppi://thread");
@@ -755,18 +755,17 @@ describe("durable-native threads", () => {
       await until(() => f.storage.getSession(again.id)?.status === "stopped", "the child to stop");
       await f.manager.startSession(again.id, f.workspace);
       await f.manager.sendPrompt(again.id, "AGAIN please");
-      // Two working, that one among them: a child that ends late can count as working a moment.
+      // Two working, that one among them: a child that ends late can count as working a moment,
+      // so wait for the exact first two rows, not just the count: the finish of a late child can
+      // otherwise slip between the wait and what it promises and sort before the restarted child
+      // (its interrupted run ended earlier than the new one began).
       await until(async () => {
         const now = await rows();
         return (
           widgetChrome(now).subtitle === "2 working" &&
-          now.find((row) => row.id === again.id)?.state === "running"
+          drawnRows(now).slice(0, 2).join() === [byName("C0").id, again.id].join()
         );
       }, "two working");
-      shown = drawnRows(await rows());
-      // The oldest run first: C0, then the one that started again.
-      expect(shown.slice(0, 2)).toEqual([byName("C0").id, again.id]);
-
       slowGate.open();
       againGate.open();
       await until(async () => !pillShown(await rows()), "all done: the pill goes away");
@@ -1173,6 +1172,7 @@ describe("durable-native threads", () => {
       live?.detach();
       commits.detach();
     };
+    const openedAt = Date.now();
     close = open();
     // A write takes the partial as it is, so the line can be cut mid-word ("progress li").
     const lines = answer.split("\n");
@@ -1185,15 +1185,18 @@ describe("durable-native threads", () => {
     close();
     pill();
     unsubscribe();
-    // The answer streamed through many `pi.live` commits; the row followed in a few writes.
+    // The answer streamed through many `pi.live` commits, and the row followed in a few writes.
+    // A write pass begins at least 2 s after the previous one began (the interval the title
+    // names), so however long the stream itself took, that many writes must fit in the time from
+    // opening the page to the last write: `floor(elapsed / 2 s) + 1`, with slack for timer
+    // jitter. Load can only delay a pass, never add one, so the bound loosens under load instead
+    // of failing. The literal, not the plugin's constant: a test reading the same constant would
+    // widen its own bound with a shorter throttle and could not see one.
     expect(liveChanges).toBeGreaterThan(10);
-    const gaps = widgetWrites.slice(1).map((at, index) => at - widgetWrites[index]!);
-    // Every write but the last (the pill going away, the busy edge) waited out the interval. Passes are spaced
-    // from their start, so a slower commit before a faster one shortens the gap between commits
-    // a little; per-delta writes would be 100 ms apart.
     expect(widgetWrites.length).toBeGreaterThanOrEqual(3);
-    for (const gap of gaps.slice(0, -1))
-      expect(gap).toBeGreaterThanOrEqual(ACTIVITY_INTERVAL_MS - 500);
+    expect(widgetWrites.length).toBeLessThanOrEqual(
+      Math.floor((widgetWrites.at(-1)! - openedAt) / 2_000) + 3,
+    );
   }, 30_000);
 
   it("shows a child stopped before its first answer as done, not working", async () => {

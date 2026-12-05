@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KeyedMutex } from "../src/keyed-mutex.js";
+import { KeyedMutex, KeyedReadWriteLock } from "../src/keyed-mutex.js";
 
 function deferred(): { promise: Promise<void>; resolve: () => void } {
   let resolve!: () => void;
@@ -16,6 +16,10 @@ async function flush(): Promise<void> {
 /** Number of keys the owner still tracks (private state, read only to prove nothing leaks). */
 function trackedKeys(mutex: KeyedMutex): number {
   return (mutex as unknown as { entries: Map<string, unknown> })["entries"].size;
+}
+
+function trackedReadWriteKeys(lock: KeyedReadWriteLock): number {
+  return (lock as unknown as { entries: Map<string, unknown> })["entries"].size;
 }
 
 describe("KeyedMutex", () => {
@@ -95,5 +99,78 @@ describe("KeyedMutex", () => {
 
     expect(peak).toBe(1);
     expect(trackedKeys(mutex)).toBe(0);
+  });
+});
+
+describe("KeyedReadWriteLock", () => {
+  it("runs readers of one key together", async () => {
+    const lock = new KeyedReadWriteLock();
+    const gate = deferred();
+    let readers = 0;
+    let peak = 0;
+    const read = async (): Promise<void> => {
+      readers += 1;
+      peak = Math.max(peak, readers);
+      await gate.promise;
+      readers -= 1;
+    };
+
+    const calls = [lock.withRead("k", read), lock.withRead("k", read), lock.withRead("k", read)];
+    await flush();
+    expect(readers).toBe(3);
+    gate.resolve();
+    await Promise.all(calls);
+
+    expect(peak).toBe(3);
+    expect(trackedReadWriteKeys(lock)).toBe(0);
+  });
+
+  it("runs a writer alone, after the readers before it and before the ones after it", async () => {
+    const lock = new KeyedReadWriteLock();
+    const gate = deferred();
+    const events: string[] = [];
+
+    const first = lock.withRead("k", async () => {
+      await gate.promise;
+      events.push("read before");
+    });
+    const writer = lock.withWrite("k", async () => {
+      events.push("write");
+    });
+    const later = lock.withRead("k", async () => {
+      events.push("read after");
+    });
+    await flush();
+    expect(events).toEqual([]);
+
+    gate.resolve();
+    await Promise.all([first, writer, later]);
+    expect(events).toEqual(["read before", "write", "read after"]);
+    expect(trackedReadWriteKeys(lock)).toBe(0);
+  });
+
+  it("runs calls of different keys together, and releases one that throws", async () => {
+    const lock = new KeyedReadWriteLock();
+    const gate = deferred();
+    const events: string[] = [];
+
+    const writer = lock.withWrite("one", async () => {
+      await gate.promise;
+      events.push("writer");
+      throw new Error("boom");
+    });
+    const failed = expect(writer).rejects.toThrow("boom");
+    const reader = lock.withRead("two", async () => {
+      events.push("reader");
+      return "ok";
+    });
+    // Another key's reader does not wait for `one`'s writer.
+    await expect(reader).resolves.toBe("ok");
+    expect(events).toEqual(["reader"]);
+
+    gate.resolve();
+    await failed;
+    expect(events).toEqual(["reader", "writer"]);
+    expect(trackedReadWriteKeys(lock)).toBe(0);
   });
 });

@@ -228,6 +228,17 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     // worktree could never be removed to unblock this delete.
     if (workspace && workspace.runtime !== "sandbox") {
       const dataDir = ctx.storage.getDataDir();
+      // A create claims the workspace before its first await and holds the catalog's add lock
+      // while git writes the new worktree; the claim is already a reason to refuse, so do not
+      // wait on that add only to find it.
+      if (workspaceHasPendingWorktreeClaim(wsId)) {
+        helpers.error(
+          res,
+          409,
+          "Workspace has Oppi-managed worktrees; remove them before deleting the workspace",
+        );
+        return;
+      }
       const listed = await listWorkspaceWorktrees(workspace, { dataDir });
       // Create holds a workspace sentinel before its first await, and the
       // per-id key only once the id is known. A stale catalog misses both,

@@ -100,13 +100,10 @@ exec ${JSON.stringify(realGit)} "$@"
 }
 
 /**
- * Run every `git worktree add` with a post-checkout hook, so the hook runs inside git's add, after
- * the new `.git/worktrees/<id>` exists. Each hook marks itself active, waits up to a second for
- * another add to become active too, and logs how many were active. Two adds of one repository that
- * share that window are the ones that can read each other's half-written `commondir`.
- */
-/**
- * A git whose `worktree add` runs a post-checkout hook that logs how many adds are inside it.
+ * A git whose `worktree add` runs a post-checkout hook that logs how many adds are inside it, so
+ * the hook runs inside git's add, after the new `.git/worktrees/<id>` exists. Two adds of one
+ * repository that share that window are the ones that can read each other's half-written
+ * `commondir`.
  *
  * `window`: each add stays 0.3 s, then logs who else is inside. Adds the code serializes always
  * log 1; a broken lock would let adds started together overlap and log more. One sleep, not a
@@ -158,6 +155,36 @@ exec ${JSON.stringify(realGit)} "$@"
 
 function activeAddCounts(stateDir: string): number[] {
   return readFileSync(join(stateDir, "active-log"), "utf8").trim().split("\n").map(Number);
+}
+
+/**
+ * A git that holds `worktree add` before it writes anything, and marks a listing that ran
+ * `worktree list` while the add was held, so a test can see whether a listing read the
+ * repository's records while the add was writing them.
+ */
+function installListWaitGit(bin: string, stateDir: string): void {
+  const realGit = execFileSync("/bin/sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  const state = JSON.stringify(stateDir);
+  writeFileSync(
+    join(bin, "git"),
+    `#!/bin/sh
+state=${state}
+if [ "$1" = "rev-parse" ] && [ -f "$state/add-window" ]; then
+  touch "$state/list-identity"
+fi
+if [ "$1" = "worktree" ] && [ "$2" = "list" ]; then
+  if [ -f "$state/add-window" ] && [ ! -f "$state/release-add" ]; then
+    touch "$state/list-violation"
+  fi
+fi
+if [ "$1" = "worktree" ] && [ "$2" = "add" ]; then
+  touch "$state/add-window"
+  while [ ! -f "$state/release-add" ]; do sleep 0.02; done
+fi
+exec ${JSON.stringify(realGit)} "$@"
+`,
+  );
+  chmodSync(join(bin, "git"), 0o755);
 }
 
 function makeGitWorkspace(): { root: string; linkedPath: string; workspace: Workspace } {
@@ -869,6 +896,49 @@ describe("workspace worktrees", async () => {
     }
   }, 30_000);
 
+  it("lists worktrees only after an add has written the repository's records", async () => {
+    const { workspace } = makeGitWorkspace();
+    const dataDir = mkdtempSync(join(tmpdir(), "oppi-worktrees-list-lock-"));
+    roots.push(dataDir);
+    const bin = mkdtempSync(join(tmpdir(), "oppi-worktrees-list-lock-bin-"));
+    roots.push(bin);
+    const state = mkdtempSync(join(tmpdir(), "oppi-worktrees-list-lock-state-"));
+    roots.push(state);
+    installListWaitGit(bin, state);
+    const previousPath = process.env.PATH;
+    process.env.PATH = `${bin}${delimiter}${previousPath ?? ""}`;
+    let creating: ReturnType<typeof createWorkspaceWorktree> | undefined;
+    let listing: ReturnType<typeof listWorkspaceWorktrees> | undefined;
+    try {
+      // The create holds the write side of the repository's add lock while its add waits here.
+      // A listing that does not take the read side reads `.git/worktrees` mid-add and fails
+      // ("failed to read .git/worktrees/<id>/commondir"), which a session start reads as its
+      // worktree gone.
+      creating = createWorkspaceWorktree(workspace, { branch: "subagent/locked" }, { dataDir });
+      await vi.waitFor(() => expect(existsSync(join(state, "add-window"))).toBe(true), {
+        timeout: 10_000,
+      });
+      listing = listWorkspaceWorktrees(workspace, { dataDir });
+      // The listing reads the repository's identity before it can list. Wait for that read: the
+      // add is still parked with everything the listing can do without the read lock done, so a
+      // listing that skipped the lock goes on to `worktree list` and marks the violation.
+      await vi.waitFor(() => expect(existsSync(join(state, "list-identity"))).toBe(true), {
+        timeout: 10_000,
+      });
+      writeFileSync(join(state, "release-add"), "1");
+      const [created, listed] = await Promise.all([creating, listing]);
+      // It ran after the add: `worktree list` never ran while the add held the repository, which
+      // the shim would have marked, and the worktree the add made is in it.
+      expect(existsSync(join(state, "list-violation"))).toBe(false);
+      expect(listed.find((worktree) => worktree.id === created.id)).toBeDefined();
+    } finally {
+      writeFileSync(join(state, "release-add"), "1");
+      await creating?.catch(() => undefined);
+      await listing?.catch(() => undefined);
+      process.env.PATH = previousPath;
+    }
+  }, 30_000);
+
   it("lets the event loop run while git lists worktrees", async () => {
     const bin = mkdtempSync(join(tmpdir(), "oppi-worktrees-slow-git-"));
     roots.push(bin);
@@ -879,6 +949,9 @@ describe("workspace worktrees", async () => {
 sleep 0.4
 if [ "$1" = "rev-parse" ]; then
   printf '%s\\n' "$PWD"
+  case "$*" in
+    *--git-common-dir*) printf '%s\\n' "$PWD/.git" ;;
+  esac
   exit 0
 fi
 if [ "$1" = "worktree" ]; then

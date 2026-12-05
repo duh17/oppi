@@ -11,7 +11,7 @@ import {
 } from "./git-safe.js";
 import { HttpStatusError } from "./http-status-error.js";
 import { resolveHostPath } from "./host.js";
-import { KeyedMutex } from "./keyed-mutex.js";
+import { KeyedMutex, KeyedReadWriteLock } from "./keyed-mutex.js";
 import { isPathWithinRoot } from "./path-utils.js";
 import { DEFAULT_DATA_DIR } from "./storage/config-store.js";
 import type {
@@ -115,18 +115,55 @@ async function runGitOrThrow(cwd: string, args: string[], statusCode = 409): Pro
  * The key is the common dir, which every workspace and linked worktree of a repository shares;
  * other repositories run in parallel.
  */
-const worktreeMetadataLocks = new KeyedMutex();
+const worktreeWrites = new KeyedMutex();
 
-async function withWorktreeMetadataLock<T>(
+/**
+ * Listings of a repository beside its adds. An add's new `.git/worktrees/<id>` is half-written
+ * until git finishes it, and a `git worktree list` running then fails with "failed to read
+ * .git/worktrees/<id>/commondir" (then falls back to the main checkout, which a session start
+ * reads as its worktree gone). A listing does not conflict with another listing, and must not
+ * wait for a removal, whose delete can take minutes and whose pending id the catalog hides.
+ */
+const worktreeAdds = new KeyedReadWriteLock();
+
+/**
+ * One add of a repository at a time, and no listing while it runs: git's add writes the new
+ * worktree's record and then checks its files out, all under this lock.
+ */
+async function withWorktreeAddLock<T>(workspaceRoot: string, fn: () => Promise<T>): Promise<T> {
+  const key = await worktreeCommonDir(workspaceRoot);
+  return worktreeWrites.withLock(key, () => worktreeAdds.withWrite(key, fn));
+}
+
+/** One add or remove of a repository at a time. A removal never holds a listing. */
+async function withWorktreeRemovalLock<T>(workspaceRoot: string, fn: () => Promise<T>): Promise<T> {
+  return worktreeWrites.withLock(await worktreeCommonDir(workspaceRoot), fn);
+}
+
+/** The read side of the add lock, for a caller that already read the repository's common dir. */
+function withWorktreeRecordsRead<T>(commonDir: string, fn: () => Promise<T>): Promise<T> {
+  return worktreeAdds.withRead(safeRealpath(commonDir), fn);
+}
+
+/**
+ * A read of the repository's worktree records: it may run beside other reads and beside a
+ * removal, but never beside an add writing its entry.
+ */
+async function withWorktreeMetadataReadLock<T>(
   workspaceRoot: string,
   fn: () => Promise<T>,
 ): Promise<T> {
+  return withWorktreeRecordsRead(await worktreeCommonDir(workspaceRoot), fn);
+}
+
+/** The key for one repository: every workspace and linked worktree of it shares this common dir. */
+async function worktreeCommonDir(workspaceRoot: string): Promise<string> {
   const commonDir = await runGitOrThrow(workspaceRoot, [
     "rev-parse",
     "--path-format=absolute",
     "--git-common-dir",
   ]);
-  return worktreeMetadataLocks.withLock(safeRealpath(commonDir.trim()), fn);
+  return safeRealpath(commonDir.trim());
 }
 
 async function runGitAsync(cwd: string, args: string[], timeout: number): Promise<GitResult> {
@@ -349,12 +386,39 @@ export async function listWorkspaceWorktrees(
     );
   }
 
-  const rootOut = await runGit(workspacePath, ["rev-parse", "--show-toplevel"]);
-  if (!rootOut) {
+  // One git read for both: the root to list at, and the common dir every worktree of the
+  // repository shares, which is the add lock's key.
+  const identityOut = await runGit(workspacePath, [
+    "rev-parse",
+    "--show-toplevel",
+    "--path-format=absolute",
+    "--git-common-dir",
+  ]);
+  const [rootOut, commonDirOut] = identityOut?.trim().split("\n") ?? [];
+  if (!rootOut || !commonDirOut) {
     return withSessionCounts([await fallbackMainWorktree(workspacePath, false)], options);
   }
 
-  const workspaceRoot = safeRealpath(rootOut.trim());
+  const workspaceRoot = safeRealpath(rootOut);
+  // `git worktree list` reads every entry in `.git/worktrees`, which an add writes without a lock
+  // (see `withWorktreeAddLock`). A listing that ran during another spawn's add failed with
+  // "failed to read .git/worktrees/<id>/commondir" and fell back to the main checkout, so a
+  // session start that read it found its worktree gone. Take the read side of the add lock.
+  return withWorktreeRecordsRead(commonDirOut, () =>
+    listWorktreesAt(workspace, workspaceRoot, options),
+  );
+}
+
+/**
+ * The worktrees of `workspaceRoot` as git lists them, without the add lock: only a caller that
+ * already holds its write side (a create, which lists the worktree it just added) may call this,
+ * as the lock is not reentrant. Everyone else uses `listWorkspaceWorktrees`.
+ */
+async function listWorktreesAt(
+  workspace: Workspace,
+  workspaceRoot: string,
+  options: ListWorkspaceWorktreesOptions,
+): Promise<WorkspaceWorktree[]> {
   const listed = await runGitResult(workspaceRoot, ["worktree", "list", "--porcelain"]);
   if (listed.status !== 0) {
     if (options.listingFailure === "throw") {
@@ -640,11 +704,14 @@ export async function createWorkspaceWorktree(
     const args = branchAlreadyExists
       ? ["worktree", "add", target.path, branch]
       : ["worktree", "add", "-b", branch, target.path, base];
-    // The listing reads every entry in `.git/worktrees` too, so it stays inside the lock.
-    const created = await withWorktreeMetadataLock(workspaceRoot, async () => {
+    // Git's whole add runs under the write side, its checkout included: the add writes the new
+    // worktree's record and then the checkout runs, so a listing started meanwhile waits for the
+    // add instead of reading a half-written record. A listing reads every entry in
+    // `.git/worktrees` too, so it stays inside the lock, after the add.
+    const created = await withWorktreeAddLock(workspaceRoot, async () => {
       await runGitOrThrow(workspaceRoot, args);
       return (
-        await listWorkspaceWorktrees(workspace, {
+        await listWorktreesAt(workspace, workspaceRoot, {
           dataDir: options.dataDir,
           includePendingRemovals: true,
         })
@@ -787,11 +854,15 @@ export async function restoreWorkspaceWorktree(
 
   // A checkout deleted without `git worktree remove` is still registered: git knows its branch,
   // and refuses the path until the registration goes.
-  const listed = await runGitResult(workspaceRoot, ["worktree", "list", "--porcelain"]);
-  if (listed.status !== 0) throw new WorkspaceWorktreeError(409, "Worktree inspection failed");
-  const registered = parseWorktreePorcelain(listed.stdout).find(
-    (record) => dataDirManagedWorktreeId(options.dataDir, workspace.id, record.path) === id,
-  );
+  // The add below writes the metadata records; this read takes the reader side of the add lock,
+  // or a restore that ran during another spawn's add could fail to read them.
+  const registered = await withWorktreeMetadataReadLock(workspaceRoot, async () => {
+    const listed = await runGitResult(workspaceRoot, ["worktree", "list", "--porcelain"]);
+    if (listed.status !== 0) throw new WorkspaceWorktreeError(409, "Worktree inspection failed");
+    return parseWorktreePorcelain(listed.stdout).find(
+      (record) => dataDirManagedWorktreeId(options.dataDir, workspace.id, record.path) === id,
+    );
+  });
   // Refused before git runs: `git worktree add -b` creates the branch first and only then fails
   // on a path that holds files, which would leave a branch nobody asked for. An empty directory
   // is fine, git checks out into it.
@@ -834,7 +905,7 @@ export async function restoreWorkspaceWorktree(
   }
 
   if (registered) {
-    const unregistered = await withWorktreeMetadataLock(workspaceRoot, () =>
+    const unregistered = await withWorktreeRemovalLock(workspaceRoot, () =>
       runGitResult(workspaceRoot, ["worktree", "remove", "--force", registered.path]),
     );
     if (unregistered.status !== 0) {
@@ -1122,7 +1193,7 @@ export async function removeWorkspaceWorktree(
     }
 
     // Held for the whole delete: git reads the other entries before it and drops this one after.
-    const removed = await withWorktreeMetadataLock(workspaceRoot, () =>
+    const removed = await withWorktreeRemovalLock(workspaceRoot, () =>
       runGitAsync(
         workspaceRoot,
         ["worktree", "remove", ...(options.force ? ["--force"] : []), worktree.path],

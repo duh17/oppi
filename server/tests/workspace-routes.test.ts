@@ -25,7 +25,11 @@ import type {
   WorkspaceReviewDiffResponse,
   WorkspaceWorktree,
 } from "../src/types.js";
-import { createWorkspaceWorktree, hasManagedWorkspaceWorktreeDirectory } from "../src/worktrees.js";
+import {
+  createWorkspaceWorktree,
+  hasManagedWorkspaceWorktreeDirectory,
+  workspaceHasPendingWorktreeClaim,
+} from "../src/worktrees.js";
 import { makeRequest, makeResponse } from "./harness/route-test-helpers.js";
 
 function git(cwd: string, args: string[]): string {
@@ -798,13 +802,20 @@ describe("workspaces module", () => {
         },
         { timeout: 10_000 },
       );
-      const created = await createWorkspaceWorktree(
+      // The create claims its worktree while the delete's catalog read is held, then waits for
+      // that read before its add (a listing and an add exclude each other). The delete's re-check
+      // after the await must see the claim, which the stale catalog does not.
+      const creating = createWorkspaceWorktree(
         workspace,
         { branch: "feature/during-delete" },
         { dataDir },
       );
+      await vi.waitFor(() => expect(workspaceHasPendingWorktreeClaim(workspace.id)).toBe(true), {
+        timeout: 10_000,
+      });
       writeFileSync(join(stateDir, "release-list"), "1");
       expect(await deleting).toBe(true);
+      const created = await creating;
 
       const catalogInput = readFileSync(join(stateDir, "list-stdout"), "utf8");
       expect(catalogInput).not.toContain(created.path);
