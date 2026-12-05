@@ -154,6 +154,8 @@ final class AgentNativeEditViewController: ListScreenController<
     // MARK: - Sections
 
     override func sections() -> [ListSection<Section, Item>] {
+        // A server that runs no classic sessions starts every session durable: no engine to require.
+        let offersEngine = draft.connection.classicSessionsAvailable
         var sections: [ListSection<Section, Item>] = [
             .init(.identity, header: "Identity", items: [.name, .description]),
             .init(
@@ -189,8 +191,11 @@ final class AgentNativeEditViewController: ListScreenController<
             .init(
                 .constraints,
                 header: "Launch Constraints",
-                footer: "Only compatible workspaces appear when this Agent starts. Durable starts every session of this Agent on the durable engine, which the server must offer. The server enforces the same restrictions for API and scheduled launches.",
-                items: [.runtime, .engine, .workspaceMode] + (draft.workspaceConstraintMode == .exact ? [.workspaces] : [])
+                footer: "Only compatible workspaces appear when this Agent starts. "
+                    + (offersEngine ? "Durable starts every session of this Agent on the durable engine, which the server must offer. " : "")
+                    + "The server enforces the same restrictions for API and scheduled launches.",
+                items: [.runtime] + (offersEngine ? [.engine] : []) + [.workspaceMode]
+                    + (draft.workspaceConstraintMode == .exact ? [.workspaces] : [])
             ),
         ]
         if draft.error != nil {

@@ -117,6 +117,9 @@ final class SessionInboxViewController: UIViewController {
             guard let self, let item = item(for: session) else { return }
             Task { await self.setRunning(true, item) }
         },
+        resumes: { [weak self] session in
+            self?.item(for: session)?.connection.resumes(session) ?? true
+        },
         delete: { [weak self] session in
             guard let self, let item = item(for: session),
                   let routeScope = SessionInboxSessionRouting.routeScope(for: session) else { return nil }

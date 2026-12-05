@@ -821,7 +821,7 @@ enum SessionListRowMenus {
         // UIContextualAction has no public accessibilityIdentifier: UI tests
         // find these by their visible titles after the swipe.
         if isStopped {
-            if canResume(session) {
+            if canResume(session, actions) {
                 buttons.append(swipeButton("Resume", symbol: "play.fill", color: palette.ui.green) {
                     actions.resume(session)
                 })
@@ -864,7 +864,7 @@ enum SessionListRowMenus {
             },
         ]
         if session.status == .stopped {
-            if canResume(session) {
+            if canResume(session, actions) {
                 main.append(menuAction("Resume", symbol: "play.circle", id: "session.resume.\(session.id)") {
                     actions.resume(session)
                 })
@@ -902,9 +902,9 @@ enum SessionListRowMenus {
         return UIMenu(children: groups)
     }
 
-    /// Incognito sessions cannot resume.
-    private static func canResume(_ session: Session) -> Bool {
-        session.status == .stopped && session.ephemeral != true
+    /// Incognito sessions cannot resume, nor can a session its server no longer runs.
+    private static func canResume(_ session: Session, _ actions: SessionListRowActions) -> Bool {
+        session.status == .stopped && session.ephemeral != true && actions.resumes(session)
     }
 
     /// Lock never asks; Unlock removes the lock and asks for device authentication.

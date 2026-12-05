@@ -369,6 +369,12 @@ final class ChatViewController: UIViewController {
         session?.status == .stopped
     }
 
+    /// Whether this session resumes, or forks, on its server (`ServerConnection.resumes`): not a
+    /// classic one on a server that runs no classic sessions. True until the session loads.
+    var resumesHere: Bool {
+        session.map(connection.resumes) ?? true
+    }
+
     /// The Agent's chat style on this device when it has one, else Settings →
     /// Chat → Style, at every width.
 

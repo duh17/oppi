@@ -614,9 +614,10 @@ final class ChatFooterBelowView: UIView {
 // MARK: - Stopped session
 
 /// A stopped session's footer, in place of the composer: a rule, "Session
-/// ended" with its token and cost totals, and Resume Session.
+/// ended" with its token and cost totals, and Resume Session when the server can resume it.
 final class ChatStoppedFooterView: UIView {
     weak var chat: ChatViewController?
+    private var resumeRow: UIView?
     private let rule = UIView()
     private let icon = UIImageView()
     private let endedLabel = ExtensionChromeFont.label(.subheadline)
@@ -645,6 +646,7 @@ final class ChatStoppedFooterView: UIView {
         resumeButton.clipsToBounds = true
         resumeButton.addAction(UIAction { [weak chat] _ in chat?.resumeSession() }, for: .touchUpInside)
         let resumeRow = footerInset(resumeButton)
+        self.resumeRow = resumeRow
 
         let stack = UIStackView(arrangedSubviews: [rule, summary, resumeRow])
         stack.axis = .vertical
@@ -684,6 +686,7 @@ final class ChatStoppedFooterView: UIView {
         tokensLabel.isHidden = totalTokens <= 0
         costLabel.text = session.map { SessionFormatting.costString($0.cost) }
         costLabel.isHidden = (session?.cost ?? 0) <= 0
+        resumeRow?.setHiddenIfChanged(!chat.resumesHere)
 
         let isResuming = chat.actionHandler.isResuming
         let onGreen = ThemeColorContrast.foreground(for: palette.green)

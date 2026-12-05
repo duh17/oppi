@@ -20,12 +20,15 @@ private enum EngineCapability {
     static let classicDefault = #","sessionEngines":{"version":1,"default":"classic"}"#
     /// A server from before `sessionEngines`, with Durable Sessions on. Off, it sends nothing.
     static let olderServerOn = #","durableSessions":{"version":1}"#
+    /// A durable-only server: Durable is the one engine it runs.
+    static let durableOnly = #","sessionEngines":{"version":1,"default":"durable","engines":["durable"]}"#
 }
 
 @Suite("Durable Sessions")
 struct DurableSessionsTests {
     private func decide(
         offered: Bool,
+        classicOffered: Bool = true,
         durableDefault: Bool = false,
         incognito: Bool = false,
         chose engine: SessionEngine? = nil,
@@ -34,6 +37,7 @@ struct DurableSessionsTests {
     ) -> DurableSessions.LaunchDecision {
         DurableSessions.launchDecision(
             serverOffersDurable: offered,
+            serverOffersClassic: classicOffered,
             durableByDefault: durableDefault,
             incognito: incognito,
             chosenEngine: engine,
@@ -138,6 +142,47 @@ struct DurableSessionsTests {
         #expect(try !offersDurable(EngineCapability.classicDefault + EngineCapability.olderServerOn))
     }
 
+    @Test func aServerWithoutClassicLaunchesDurableWithNoPillAndNamesNoEngine() {
+        for chose in [nil, SessionEngine.classic] {
+            for durableDefault in [false, true] {
+                let launch = decide(offered: true, classicOffered: false, durableDefault: durableDefault, chose: chose)
+                #expect(launch.engine == .durable)
+                #expect(!launch.showsPill)
+                #expect(!launch.canToggle)
+                #expect(launch.requestedEngine == nil, "the server's default is durable")
+                #expect(!launch.blocksLaunch)
+            }
+        }
+        // A saved Agent still loading holds the launch there too.
+        #expect(decide(offered: true, classicOffered: false, agent: .pending).blocksLaunch)
+    }
+
+    @Test func aServerThatRunsOnlyDurableLeavesOutClassicAndClassicResume() throws {
+        let classic = makeTestSession(status: .stopped)
+        var durable = classic
+        durable.engine = .durable
+
+        // No `engines` (every server that runs both, and every older one): both are offered.
+        let bothListed = #","sessionEngines":{"version":1,"default":"durable","engines":["classic","durable"]}"#
+        for extra in [EngineCapability.durableDefault, EngineCapability.classicDefault, "", bothListed] {
+            let full = try #require(serverInfo(capabilities: extra).capabilities)
+            #expect(full.offersClassicSessions)
+            #expect(full.resumes(classic))
+            #expect(full.resumes(durable))
+        }
+
+        let durableOnly = try #require(serverInfo(capabilities: EngineCapability.durableOnly).capabilities)
+        #expect(!durableOnly.offersClassicSessions)
+        #expect(!durableOnly.resumes(classic))
+        #expect(durableOnly.resumes(durable))
+        #expect(durableOnly.offersDurableSessions)
+
+        // A saved Durable Sessions switch keeps the engines the server runs.
+        var saved = durableOnly
+        saved.noteDurableSessions(true)
+        #expect(!saved.offersClassicSessions)
+    }
+
     /// A save of the server's Durable Sessions switch moves the offer at once, on a current
     /// server and on an older one, whichever way it started.
     @Test(arguments: [EngineCapability.durableDefault, EngineCapability.classicDefault, EngineCapability.olderServerOn, ""])
@@ -213,6 +258,47 @@ struct DurableSessionsServerShapeTests {
             #expect(create["engine"] == nil, "no pill, no engine: the server's default applies")
         }
         _ = await routes.settle()
+    }
+
+    /// Quick Session against a durable-only server offers neither the engine pill nor Incognito;
+    /// without a profile both stay as they were.
+    @Test(arguments: [(EngineCapability.durableOnly, false), (EngineCapability.durableDefault, true), ("", true)])
+    func quickSessionOffersIncognitoAndClassicOnlyWhereTheServerRunsThem(capability: String, offered: Bool) async throws {
+        let root = try await makeTestAppRoot(
+            readyServerId: "sha256:durable-only-\(UUID().uuidString)",
+            apiClient: makeTestURLProtocolClient(host: "durable-only.test"),
+            serverInfo: serverInfo(capabilities: capability)
+        )
+        let model = QuickSessionModel(root: root)
+        model.selectedWorkspace = makeTestWorkspace()
+
+        #expect(model.offersIncognito == offered)
+        model.toggleIncognito()
+        #expect(model.launchesIncognito == offered)
+        if !offered {
+            #expect(!model.engineDecision.showsPill)
+            #expect(model.engine == .durable)
+            model.toggleEngine()
+            #expect(model.engine == .durable, "no Classic to switch to")
+        }
+    }
+
+    /// A durable launch never expands a prompt template, so Quick Session offers its Skills only;
+    /// a classic launch offers both.
+    @Test(arguments: [(EngineCapability.durableOnly, SessionEngine.durable), ("", .classic)])
+    func quickSessionOffersPromptTemplatesOnlyToAClassicLaunch(capability: String, engine: SessionEngine) async throws {
+        let root = try await makeTestAppRoot(
+            readyServerId: "sha256:slash-\(UUID().uuidString)",
+            apiClient: makeTestURLProtocolClient(host: "slash.test"),
+            serverInfo: serverInfo(capabilities: capability)
+        )
+        let model = QuickSessionModel(root: root)
+        model.selectedWorkspace = makeTestWorkspace()
+        model.promptTemplateSlashCommands = [SlashCommand(name: "review", description: nil, source: .prompt)]
+        model.skillSlashCommands = [SlashCommand(name: "skill:lint", description: nil, source: .skill)]
+
+        #expect(model.engine == engine)
+        #expect(model.slashCommands.map(\.name) == (engine == .durable ? ["skill:lint"] : ["review", "skill:lint"]))
     }
 
     /// URLSession hands a protocol a request body as a stream.

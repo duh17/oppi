@@ -72,6 +72,7 @@ function makeService(
     activeSessions?: Session[];
     pendingCounts?: Record<string, number>;
     dataDir?: string;
+    durableOnly?: boolean;
   } = {},
 ): {
   service: SessionListService;
@@ -121,6 +122,7 @@ function makeService(
       ...session,
       contextWindow: session.contextWindow ?? 200_000,
     }),
+    durableOnly: options.durableOnly ?? false,
   };
 
   return { service: new SessionListService(deps), deps };
@@ -464,6 +466,39 @@ describe("SessionListService", () => {
         expect(discoverLocalSessions).toHaveBeenCalledTimes(1);
       });
     });
+
+    it("lists and scans no terminal Pi sessions under the durable-only profile", async () => {
+      const nowMs = Date.now();
+      // A stale catalog that holds an importable session in the workspace's folder.
+      localSessionState.snapshot = {
+        sessions: [
+          makeLocalSession({
+            path: "/tmp/project/tui.jsonl",
+            cwd: "/tmp/project",
+            lastModified: nowMs - 500,
+          }),
+        ],
+      } as typeof localSessionState.snapshot;
+      const { service } = makeService({ durableOnly: true });
+      const workspace = makeWorkspace({ hostMount: "/tmp/project" });
+
+      const rows = await service.listWorkspaceSessionRows({
+        workspace,
+        statuses: new Set(["stopped"]),
+        timeRange: { sinceMs: nowMs - 1_000, untilMs: nowMs },
+        nowMs,
+      });
+      const buckets = await service.listWorkspaceStoppedSessionBuckets({
+        workspace,
+        beforeMs: nowMs,
+        nowMs,
+      });
+
+      expect(rows.stopped).toEqual([]);
+      expect(buckets.buckets).toEqual([]);
+      await new Promise((resolve) => setImmediate(resolve));
+      expect(discoverLocalSessions).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -491,6 +526,7 @@ describe("older-history day sections across daylight-saving changes", () => {
         getPendingUIRequestMessages: () => [],
       },
       ensureSessionContextWindow: (session) => session,
+      durableOnly: false,
     });
   });
 

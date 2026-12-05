@@ -318,7 +318,8 @@ extension ChatViewController {
     }
 
     func presentComposer() {
-        guard activeComposerAskRequest == nil else { return }
+        // A stopped session's composer sends by resuming it, which its server may not do.
+        guard activeComposerAskRequest == nil, !isStopped || resumesHere else { return }
         AppHaptics.toolbarExpansion()
         model.showComposer = true
     }
@@ -367,10 +368,11 @@ extension ChatViewController {
         revealComposer()
     }
 
-    /// Shows the expanded composer for a stopped session, else focuses the
-    /// inline one.
+    /// Shows the expanded composer for a stopped session it can resume, else
+    /// focuses the inline one.
     private func revealComposer() {
         if isStopped {
+            guard resumesHere else { return }
             model.showComposer = true
         } else if !model.showComposer {
             composer.requestFocus()

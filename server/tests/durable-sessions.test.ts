@@ -71,7 +71,7 @@ import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
 import { createSessionRoutes } from "../src/routes/sessions.js";
 import type { RouteContext } from "../src/routes/types.js";
-import type { ServerMessage, Session } from "../src/types.js";
+import type { ServerConfig, ServerMessage, Session } from "../src/types.js";
 import {
   makeRequest,
   makeResponse,
@@ -165,6 +165,8 @@ async function fixture(
   options?: {
     /** `experimental.serverDurable`, true unless given; "unset" leaves it out of the config. */
     serverDurable?: boolean | "unset";
+    /** The server's `profile`; unset unless given. */
+    profile?: ServerConfig["profile"];
     tokensPerSecond?: number;
     git?: boolean;
     /**
@@ -238,6 +240,7 @@ async function fixture(
         : { serverDurable: options?.serverDurable ?? true }),
       durableExtensions: featuresOn(),
     },
+    ...(options?.profile ? { profile: options.profile } : {}),
   }));
   const workspace = storage.createWorkspace({
     name: "Durable threads",
@@ -5604,6 +5607,89 @@ describe("durable engine on create requests", () => {
     const capabilities = (await route(f, "GET", "/server/info")).body.capabilities;
     expect(capabilities.sessionEngines).toEqual({ version: 1, default: "durable" });
     expect(capabilities).not.toHaveProperty("durableSessions");
+  });
+
+  describe("under the durable-only profile", () => {
+    // Durable Sessions off in the config: the profile turns it on regardless.
+    const durableOnly = () => fixture([], { serverDurable: false, profile: "durable-only" });
+
+    it("starts every create durable and says Durable is its only engine", async () => {
+      const f = await durableOnly();
+      expect(await createdDurable(f, { name: "Engine omitted" })).toBe(true);
+      expect(await createdDurable(f, { name: "Engine durable", engine: "durable" })).toBe(true);
+
+      const info = await route(f, "GET", "/server/info");
+      expect(info.body.capabilities.sessionEngines).toEqual({
+        version: 1,
+        default: "durable",
+        engines: ["durable"],
+      });
+      expect(info.body.capabilities).not.toHaveProperty("profile");
+    });
+
+    it("applies a profile written while the server runs only at the next restart", async () => {
+      const f = await fixture([]);
+      f.storage.mutateConfig(() => ({ profile: "durable-only" }));
+
+      const info = await route(f, "GET", "/server/info");
+      expect(info.body.capabilities.sessionEngines).toEqual({ version: 1, default: "durable" });
+      expect(await createdDurable(f, { name: "Still classic", engine: "classic" })).toBe(false);
+    });
+
+    it.each([
+      { what: "a classic create", body: { engine: "classic" }, says: "classic engine is off" },
+      { what: "an Incognito create", body: { ephemeral: true }, says: "Incognito sessions" },
+      {
+        what: "an Incognito create that names durable",
+        body: { ephemeral: true, engine: "durable" },
+        says: "Incognito sessions",
+      },
+      {
+        what: "a terminal Pi session import",
+        body: { piSessionFile: "/tmp/never-read.jsonl" },
+        says: "Imported terminal Pi sessions",
+      },
+    ])("refuses $what before saving a session", async ({ body, says }) => {
+      const f = await durableOnly();
+      const before = f.storage.listSessions().length;
+      const created = await route(f, "POST", `/workspaces/${f.workspace.id}/sessions`, {
+        prompt: "Should not start",
+        ...body,
+      });
+      expect(created.status).toBe(409);
+      expect(created.body.error).toContain(says);
+      expect(created.body.error).toContain("durable-only");
+      expect(f.storage.listSessions()).toHaveLength(before);
+    });
+
+    it("refuses to resume a classic session it already holds", async () => {
+      const f = await durableOnly();
+      const classic = f.storage.createSession("Classic from before", "faux/faux-1");
+      classic.workspaceId = f.workspace.id;
+      classic.status = "stopped";
+      f.storage.saveSession(classic);
+
+      const resumed = await route(
+        f,
+        "POST",
+        `/workspaces/${f.workspace.id}/sessions/${classic.id}/resume`,
+      );
+      expect(resumed.status).toBe(409);
+      expect(resumed.body.error).toContain("classic engine is off");
+      expect(f.storage.getSession(classic.id)?.status).toBe("stopped");
+      expect(f.manager.getActiveSession(classic.id)).toBeUndefined();
+
+      const before = f.storage.listSessions().length;
+      const forked = await route(
+        f,
+        "POST",
+        `/workspaces/${f.workspace.id}/sessions/${classic.id}/fork`,
+        { entryId: "any-entry" },
+      );
+      expect(forked.status).toBe(409);
+      expect(forked.body.error).toContain("classic engine is off");
+      expect(f.storage.listSessions()).toHaveLength(before);
+    });
   });
 
   it("keeps what the durable engine cannot carry classic when no engine is named", async () => {

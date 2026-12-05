@@ -5,6 +5,7 @@ import {
   revisionConflictBody,
   type RevisionedEnabled,
 } from "../settings/config-settings.js";
+import { DurableOnlyError } from "../server-profile.js";
 import { SettingValidationError, validateSetting } from "../settings/registry.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
@@ -13,7 +14,8 @@ import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
  * saved like every revisioned setting (an optional `baseRevision`, a 409 `revision_conflict` when
  * it is stale). A save applies at once: the engine a create that names none gets, whether one may
  * name durable, and `capabilities.sessionEngines` in `/server/info` all follow without a restart. `oppi config set`
- * still applies at the next restart, so `enabled` is always what the running server does.
+ * still applies at the next restart, so `enabled` is always what the running server does. Under the
+ * `durable-only` profile it reads on, and a save that turns it off is refused.
  */
 export function createDurableSessionsSettingsRoutes(
   ctx: RouteContext,
@@ -34,6 +36,11 @@ export function createDurableSessionsSettingsRoutes(
       const body = await helpers.parseBody<Record<string, unknown>>(req, { maxBytes: 1024 });
       try {
         const patch = validateSetting("durableSessions", body);
+        if (patch.enabled === false && ctx.sessions.durableOnly) {
+          const refusal = new DurableOnlyError("durableSessionsOff");
+          helpers.error(res, refusal.status, refusal.message);
+          return true;
+        }
         const result = applySetting(
           ctx.storage,
           "durableSessions",

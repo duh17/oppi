@@ -152,6 +152,19 @@ Choosing an engine:
 
 Both engines support branching via **Outline → Tree** (Classic can also summarize the previous branch) and forking into a new session.
 
+### Durable-only servers
+
+A server set up with `oppi config set profile durable-only` (and a restart) runs only durable sessions, for a deploy such as a cloud container with no terminal Pi. Durable Sessions is always on there, and the app leaves out what the server cannot run:
+
+- no **Durable / Classic** pill in Quick Session, no **Engine** constraint in the Agent editor, and no **Durable Sessions** switches in **Server Settings**;
+- no **Incognito** pill;
+- no terminal Pi sessions to import in a workspace's list, and `oppi session import` is refused;
+- no Oppi Mirror: a terminal Pi cannot connect;
+- no **Resume** or fork of a classic session the server already had, which still opens to read;
+- no Pi extensions without a plugin in **Settings → Extensions** or an Agent's plugin list, since only Classic loads them.
+
+Nothing is deleted: remove `profile` from `config.json` and restart to get it all back.
+
 ### Composer pills: Subagents, Jobs, and Live
 
 Durable sessions show live status pills above the composer (built as [chat views](extensions/views.md#chat-views)):

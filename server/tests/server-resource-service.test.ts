@@ -729,6 +729,41 @@ describe("ServerResourceService mutations and skill details", () => {
     });
   });
 
+  it("lists no Pi extension without a plugin on a durable-only server", async () => {
+    const fixture = makeFixture();
+    for (const name of ["classic-only", "with-plugin"]) {
+      const dir = join(fixture.agentDir, "extensions", name);
+      mkdirSync(dir, { recursive: true });
+      writeFileSync(join(dir, "index.ts"), "export default function () {}\n");
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify({ name, pi: { extensions: ["./index.ts"] } }),
+      );
+      if (name === "with-plugin") writeFileSync(join(dir, "server.ts"), "export default {};\n");
+    }
+    const listed = async (durableOnly: boolean) => {
+      const service = new ServerResourceService({
+        dataDir: fixture.dataDir,
+        agentDir: fixture.agentDir,
+        plugins: {
+          durableOnly,
+          listPlugins: async () => {
+            throw new Error("no plugin host in this test");
+          },
+          setPluginEnabled: async () => undefined,
+          setPluginRemoved: async () => undefined,
+        },
+      });
+      const rows = (await service.listExtensions({ plugins: true })).extensions;
+      return rows.map((row) => row.name);
+    };
+
+    // No session there loads `classic-only`; the packages with a plugin (Auto-Name's too) stay.
+    expect(await listed(true)).toEqual(["auto-name", "with-plugin"]);
+    // Without the profile the classic extension is listed as before.
+    expect(await listed(false)).toEqual(["auto-name", "classic-only", "with-plugin"]);
+  });
+
   it("reads skill detail through a symlinked user skill directory", async () => {
     const fixture = makeFixture();
     const externalSkills = join(fixture.root, "external-skills");
@@ -920,6 +955,17 @@ describe("which rows a saved Agent may name", () => {
     const marked = withAgentSelectable(row({ kinds: ["plugin", "pi-extension"] }));
     expect(marked.agentSelectable).toBe(true);
     expect(marked.agentSelectableForDurable).toBeUndefined();
+  });
+
+  it("offers no Pi extension without a plugin on a server that runs no classic sessions", () => {
+    const classicOnly = withAgentSelectable(row({}), false);
+    expect(classicOnly.agentSelectable).toBeUndefined();
+    expect(classicOnly.agentSelectableForDurable).toBeUndefined();
+
+    // A package with both entries is still a choice, which every session there runs durable.
+    const both = withAgentSelectable(row({ kinds: ["plugin", "pi-extension"] }), false);
+    expect(both.agentSelectable).toBeUndefined();
+    expect(both.agentSelectableForDurable).toBe(true);
   });
 
   it("leaves a toggle's package to its switch", () => {

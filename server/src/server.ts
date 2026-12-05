@@ -1825,6 +1825,14 @@ export class Server {
       return;
     }
     if (url.pathname === "/mirror/v1/bridge") {
+      // The durable-only profile runs no Mirror: a terminal Pi bridge would start a classic session.
+      if (this.sessions.durableOnly) {
+        writeUpgradeErrorResponse(socket, "HTTP/1.1 404 Not Found", {
+          Connection: "close",
+          "Content-Length": "0",
+        });
+        return;
+      }
       this.localWss.handleUpgrade(req, socket, head, (ws) => {
         this.sockets.track(ws);
         ws.on("close", () => this.sockets.untrack(ws));

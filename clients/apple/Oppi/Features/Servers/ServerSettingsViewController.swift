@@ -237,12 +237,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 footer: String(localized: "Off by default. When on, this server samples its CPU, memory, disk, and GPU every 30 seconds for the Server Metrics page, and keeps the samples for 30 days."),
                 items: settingRows(SettingsCatalog.serverMetricsEnabled, .serverMetrics) { .settingFailure($0) }
             ),
-            ListSection(
-                .durableSessions,
-                footer: SettingsCatalog.durableSessionsEnabled.copy.footer,
-                items: settingRows(SettingsCatalog.durableSessionsEnabled, .durableSessions) { .settingFailure($0) }
-            ),
-        ]
+        ] + durableSessionsSection
         // A server without push, with the Live Activity experiment off, has nothing to notify with.
         let notificationSection: [ListSection<Section, Item>] = notificationItems.isEmpty ? [] : [ListSection(
             .notifications,
@@ -295,12 +290,29 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     /// This device's default engine, shown under the server's switch while it is on: it
     /// changes nothing on a server that offers no durable sessions.
     private var startDurableSection: [ListSection<Section, Item>] {
-        guard settings?.read(SettingsCatalog.durableSessionsEnabled).current == true else { return [] }
+        guard offersEngineChoice,
+              settings?.read(SettingsCatalog.durableSessionsEnabled).current == true else { return [] }
         return [ListSection(
             .startDurable,
             footer: SettingsCatalog.startSessionsAsDurable.copy.footer,
             scope: .device,
             items: [.startDurable]
+        )]
+    }
+
+    /// Whether this server lets anyone choose an engine: one that runs no classic sessions
+    /// (`capabilities.profile`) keeps Durable Sessions on, so neither switch would do anything.
+    private var offersEngineChoice: Bool {
+        model.info?.capabilities?.offersClassicSessions ?? true
+    }
+
+    /// The server's Durable Sessions switch, where the server offers an engine choice.
+    private var durableSessionsSection: [ListSection<Section, Item>] {
+        guard offersEngineChoice else { return [] }
+        return [ListSection(
+            .durableSessions,
+            footer: SettingsCatalog.durableSessionsEnabled.copy.footer,
+            items: settingRows(SettingsCatalog.durableSessionsEnabled, .durableSessions) { .settingFailure($0) }
         )]
     }
 

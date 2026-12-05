@@ -26,6 +26,7 @@ import { normalizeSessionWorktreeId, resolveWorkspaceWorktree } from "../worktre
 import { admitSessionRoute } from "../session-route-scope.js";
 import { parseClientCommand } from "../session-command-parse.js";
 import { reservedLaunchKeyError } from "../reserved-launch-keys.js";
+import { durableOnlyCreateRefusal } from "../server-profile.js";
 import { isThinkingLevel } from "../thinking-levels.js";
 import { piToolListError } from "../pi-global-config.js";
 
@@ -193,6 +194,15 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     );
     if ("error" in requestedEngine) {
       helpers.error(res, requestedEngine.status, requestedEngine.error);
+      return;
+    }
+    const profileRefusal = durableOnlyCreateRefusal(ctx.sessions.durableOnly, {
+      engine: requestedEngine.engine,
+      ephemeral: body.ephemeral === true,
+      piSessionFile: Boolean(body.piSessionFile),
+    });
+    if (profileRefusal) {
+      helpers.error(res, profileRefusal.status, profileRefusal.message);
       return;
     }
     if (body.piSessionFile && requestedEngine.engine === "durable") {
@@ -451,6 +461,16 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     const entryId = body.entryId?.trim() || "";
     if (!entryId) {
       helpers.error(res, 400, "entryId required");
+      return;
+    }
+    // A classic source forks into a classic session, which a durable-only server does not run:
+    // refuse before the Pi file is copied.
+    const forkRefusal =
+      sourceSession.serverDurable === undefined
+        ? durableOnlyCreateRefusal(ctx.sessions.durableOnly, { engine: "classic" })
+        : undefined;
+    if (forkRefusal) {
+      helpers.error(res, forkRefusal.status, forkRefusal.message);
       return;
     }
 

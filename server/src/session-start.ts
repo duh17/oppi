@@ -29,6 +29,7 @@ import { applyLifecycle, isStopping } from "./session-lifecycle-state.js";
 import { viewSessionBound } from "./plugin-views.js";
 import type { SessionMessageQueueStore } from "./session-queue.js";
 import { workspaceMountRoot } from "./session-work-root.js";
+import { DurableOnlyError } from "./server-profile.js";
 import type { Storage } from "./storage.js";
 import type { Session, Workspace } from "./types.js";
 import type { WorkspaceRuntime, WorkspaceSessionIdentity } from "./workspace-runtime.js";
@@ -75,6 +76,8 @@ export interface SessionStartCoordinatorDeps {
   durableHarness: () => Promise<DurableHarness>;
   /** Whether ordinary durable sessions are on now (`SessionManager.durableSessionsAvailable`). */
   durableSessionsAvailable: () => boolean;
+  /** The `durable-only` profile, latched at startup (`SessionManager.durableOnly`): no classic start. */
+  durableOnly: boolean;
   onUIBridgeReady?: (key: string, bridge: SdkUiBridge | undefined) => void;
   hasUI?: (key: string) => boolean;
   liveVoiceExtension?: (sessionId: string) => InlineExtension | undefined;
@@ -152,6 +155,11 @@ export class SessionStartCoordinator {
           throw new Error("Server durable sandbox sessions require a sandbox workspace");
         }
         const useDurable = usesDurableEngine(session);
+        // The one gate every classic start passes: a create, a resume, an import, a schedule run,
+        // a promoted Mirror session, and a restart's resume of a running classic session.
+        if (!useDurable && this.deps.durableOnly) {
+          throw new DurableOnlyError("classic");
+        }
         if (useDurable && durableStoreId(session) === undefined) {
           throw new Error(DURABLE_STORE_MISSING);
         }

@@ -132,6 +132,9 @@ export interface AccessTokenRecord {
  */
 export type ServerFeature = "schedules" | "mcp" | "liveStreams";
 
+/** A narrower server for a deploy that cannot run all of Oppi (`server-profile.ts`). */
+export type ServerProfile = "durable-only";
+
 export interface ServerConfig {
   configVersion?: number;
   port: number;
@@ -200,6 +203,14 @@ export interface ServerConfig {
    * tells apps through `features_changed`) or `oppi config set features…` (at the next restart).
    */
   features?: Partial<Record<ServerFeature, boolean>>;
+
+  /**
+   * What this server runs (`server-profile.ts`). Unset: everything. `durable-only`: Durable is the
+   * only engine; classic, Incognito, terminal Pi session import, and the Oppi Mirror bridge are
+   * off, and `/server/info` says so in `capabilities.sessionEngines.engines`. Needs a server
+   * restart.
+   */
+  profile?: ServerProfile;
 
   /**
    * Runtime switches that began as experiments and keep their stored names. Each needs a server

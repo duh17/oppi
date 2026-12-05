@@ -95,9 +95,10 @@ describe("PUT /server/metrics/settings", () => {
 
 describe("/server/durable-sessions/settings", () => {
   /** The route over a stand-in for the SessionManager's running switch, latched like the real one. */
-  function durable(startedOn = false) {
+  function durable(startedOn = false, durableOnly = false) {
     let running = startedOn;
     const sessions = {
+      durableOnly,
       durableSessionsAvailable: () => running,
       setDurableSessionsAvailable: (enabled: boolean) => {
         running = enabled;
@@ -155,6 +156,16 @@ describe("/server/durable-sessions/settings", () => {
     expect((await route("PUT", { enabled: "yes" })).status).toBe(400);
     expect((await route("PUT", { enabled: true, baseRevision: -1 })).status).toBe(400);
     expect(running()).toBe(true);
+  });
+
+  it("refuses to turn Durable Sessions off under the durable-only profile", async () => {
+    const { route, running } = durable(true, true);
+
+    const refused = await route("PUT", { enabled: false });
+    expect(refused.status).toBe(409);
+    expect(refused.json.error).toContain("durable-only");
+    expect(running()).toBe(true);
+    expect(new Storage(dataDir).getConfig().experimental?.serverDurable).toBeUndefined();
   });
 
   it("reports what the running server does when config.json says otherwise", async () => {

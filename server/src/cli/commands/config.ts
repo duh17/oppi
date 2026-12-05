@@ -45,6 +45,10 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
     type: "boolean",
     desc: "Durable Sessions: true makes new sessions that name no engine start durable, and --engine classic stays available (default false: every new session is classic; restart, or toggle live in the app's Server Settings). Existing durable sessions keep working when off",
   },
+  profile: {
+    type: "string",
+    desc: "Server profile: durable-only runs only durable sessions and turns off classic, Incognito, terminal Pi session import, and Oppi Mirror (default unset: everything; restart)",
+  },
   features: {
     type: "json",
     desc: `Feature switches JSON object (${SERVER_FEATURES.join(", ")}; restart, or switch live in the app's Server Settings)`,
@@ -293,6 +297,7 @@ export function cmdConfig(
             key === "proxy" ||
             key.startsWith("proxy.") ||
             key.startsWith("experimental.") ||
+            key === "profile" ||
             key === "features" ||
             key.startsWith("features.") ||
             key.startsWith("liveStreams.") ||

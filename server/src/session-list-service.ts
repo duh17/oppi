@@ -101,6 +101,8 @@ export interface SessionListServiceDeps {
     "getActiveSession" | "getActiveSessionIds" | "getPendingUIRequestMessages"
   >;
   ensureSessionContextWindow: (session: Session) => Session;
+  /** The `durable-only` profile, latched at startup (`SessionManager.durableOnly`). */
+  durableOnly: boolean;
 }
 
 /**
@@ -307,10 +309,15 @@ export class SessionListService {
     });
   }
 
+  /**
+   * Terminal Pi sessions this workspace's folder can import. None under the `durable-only` profile,
+   * which never reads Pi's session files: an import would run on the classic engine.
+   */
   private async listWorkspaceImportableSessions(
     workspace: Workspace,
     worktreeId?: string,
   ): Promise<LocalSessionCatalogSnapshot> {
+    if (this.deps.durableOnly) return { sessions: [] };
     const knownPiSessionIdentities = await this.collectKnownPiSessionIdentities();
     const snapshot = listCatalogedLocalSessions(knownPiSessionIdentities, {
       dataDir: this.deps.storage.getDataDir(),
@@ -337,6 +344,7 @@ export class SessionListService {
     lastScannedAt: number | undefined,
     nowMs: number,
   ): void {
+    if (this.deps.durableOnly) return;
     if (lastScannedAt !== undefined && nowMs - lastScannedAt < LOCAL_SESSION_CATALOG_MAX_AGE_MS) {
       return;
     }

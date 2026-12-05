@@ -94,6 +94,7 @@ function makeDeps(session: Session): SessionStartCoordinatorDeps & {
     // These sessions are classic; nothing awaits the harness.
     durableHarness: new Promise<never>(() => {}),
     durableSessionsAvailable: () => false,
+    durableOnly: false,
     persistedStatuses,
   };
 

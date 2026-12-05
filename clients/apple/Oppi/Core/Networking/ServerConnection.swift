@@ -179,6 +179,13 @@ final class ServerConnection {
     /// Durable Sessions is on (`capabilities.sessionEngines`, or an older server's
     /// `durableSessions`): Quick Session offers the engine pill and names the engine it shows.
     var durableSessionsAvailable: Bool { serverCapabilities?.offersDurableSessions == true }
+    /// The server runs classic sessions, Incognito included (`capabilities.sessionEngines.engines`).
+    /// On until capabilities load, and on every server that lists no engines.
+    var classicSessionsAvailable: Bool { serverCapabilities?.offersClassicSessions ?? true }
+    /// Whether `session` can be resumed here: durable always, classic while the server runs it.
+    func resumes(_ session: Session) -> Bool {
+        serverCapabilities?.resumes(session) ?? true
+    }
     /// The server reads messages aloud (`capabilities.speech`, `POST /speech`).
     var speechAvailable: Bool { serverCapabilities?.speech?.version ?? 0 >= 1 }
     /// A Live Voice call can start (`capabilities.liveVoice`): the server's backend is ready.

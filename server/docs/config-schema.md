@@ -167,6 +167,12 @@ Controls client-side preprocessing for image attachments before upload.
 | ------------------- | ------- | ------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `images.autoResize` | boolean | `true` | When `true`, clients resize oversized image attachments before upload to fit a 2000 px max dimension and about a 4.5 MB base64 budget, the same limits Pi applies before a model sees the image. Uploads are smaller and the prompt starts sooner, but the session keeps the resized copy. When `false`, clients upload original image bytes where possible and Pi resizes the model's copy on the server. |
 
+### Profile
+
+| Setting   | Type   | Default | Description |
+| --------- | ------ | ------- | ----------- |
+| `profile` | string | unset   | What this server runs. Unset: everything. `"durable-only"`: Durable is the only engine, whatever `experimental.serverDurable` says. Creating, resuming, or importing a classic session, an Incognito session, a schedule that names `engine: "classic"`, and turning Durable Sessions off answer `409`; the Oppi Mirror bridge (`/mirror/v1/bridge`) answers `404`; terminal Pi session files under `~/.pi/agent/sessions` are never listed; and Pi extensions without a [plugin](../../docs/extensions/plugins.md) never load, so the extension list and Agent choices leave them out. `/server/info` reports it as `capabilities.sessionEngines.engines: ["durable"]`, and the app hides those entry points. Nothing is deleted: remove the key and restart to get it all back. Any other value is a config error. Read at startup. |
+
 ### File editing
 
 | Setting                 | Type    | Default | Description |

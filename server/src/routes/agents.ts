@@ -28,6 +28,7 @@ import { createLogger } from "../logger.js";
 import { safeErrorMessage } from "../log-utils.js";
 import type { ChatAttachmentRef, Session } from "../types.js";
 import { reservedLaunchKeyError } from "../reserved-launch-keys.js";
+import { durableOnlyCreateRefusal } from "../server-profile.js";
 import { normalizeSessionWorktreeId } from "../worktrees.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import { isRecord } from "../json-shape.js";
@@ -205,6 +206,14 @@ export function createAgentRoutes(ctx: RouteContext, helpers: RouteHelpers): Rou
       );
       if ("error" in requestedEngine) {
         helpers.error(res, requestedEngine.status, requestedEngine.error);
+        return true;
+      }
+      const profileRefusal = durableOnlyCreateRefusal(ctx.sessions.durableOnly, {
+        engine: requestedEngine.engine,
+        ephemeral: body.ephemeral === true,
+      });
+      if (profileRefusal) {
+        helpers.error(res, profileRefusal.status, profileRefusal.message);
         return true;
       }
       if (durableUnsupported && requestedEngine.engine === "durable") {

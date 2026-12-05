@@ -26,6 +26,7 @@ import { parsePushSuites } from "../push/suites.js";
 import { isRevision } from "../settings/revision.js";
 import { parseRelayOrigins } from "../push/relay-origin.js";
 import { parseFeaturePatch } from "../server-features.js";
+import { isServerProfile, SERVER_PROFILES } from "../server-profile.js";
 import type {
   DevicePairingInfo,
   DevicePublicKey,
@@ -335,6 +336,7 @@ function normalizeConfig(
     "serverMetrics",
     "mobileOutputGuide",
     "features",
+    "profile",
     "experimental",
     "tls",
     "publicUrl",
@@ -436,6 +438,14 @@ function normalizeConfig(
       errors.push(`config.features: ${features}`);
     } else {
       config.features = features;
+    }
+  }
+
+  if (obj.profile !== undefined) {
+    if (isServerProfile(obj.profile)) {
+      config.profile = obj.profile;
+    } else {
+      errors.push(`config.profile: expected one of ${SERVER_PROFILES.join(", ")}`);
     }
   }
 

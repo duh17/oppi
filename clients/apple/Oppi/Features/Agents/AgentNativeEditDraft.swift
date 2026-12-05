@@ -314,8 +314,10 @@ final class AgentNativeEditDraft {
         var choices = availablePlugins.map { plugin in
             let tools = pluginTools(plugin)
             // A plugin with no classic entry is listed on every Agent and says why it cannot be
-            // chosen yet: naming it in a classic session would fail the launch.
+            // chosen yet: naming it in a classic session would fail the launch. A server that runs
+            // no classic sessions starts every Agent durable, so there it is always choosable.
             let durableOnly = plugin.agentSelectableForDurable == true && requiredEngine != .durable
+                && connection.classicSessionsAvailable
             return AgentCapabilityChoice(
                 name: pluginName(plugin),
                 title: plugin.name,

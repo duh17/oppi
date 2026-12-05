@@ -580,9 +580,12 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // "classic" while it is off, when naming durable answers 409. It replaces
         // `durableSessions`, under which an omitted engine meant classic: Build 59 and older
         // omit it for a Classic launch, so they must not be offered the choice any more.
+        // `engines` lists the engines this server runs, sent only when it runs fewer than both:
+        // `["durable"]` under the durable-only profile. A client reads a missing `engines` as both.
         sessionEngines: {
           version: 1,
           default: defaultSessionEngine(ctx.sessions.durableSessionsAvailable()),
+          ...(ctx.sessions.durableOnly ? { engines: ["durable"] } : {}),
         },
         // `attach` on a durable session's focused stream sends snapshot/update. Every server
         // streams durable conversations: a bound durable session keeps running with the flag off.

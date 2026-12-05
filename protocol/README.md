@@ -67,6 +67,8 @@ The server sends every client the current shapes: user-message images as `media[
 
 `POST /workspaces/:id/sessions` and `POST /agents/:id/sessions` take `engine: "classic" | "durable"`. Without it the session starts on `capabilities.sessionEngines.default` from `/server/info`: `"durable"` while Durable Sessions is on, `"classic"` while it is off; a request durable cannot carry (`ephemeral`, `piSessionFile`) is always classic. Builds 56 to 59 omit `engine` for a Classic launch and offer the choice only under `capabilities.durableSessions`, which is no longer sent: against this server they show no engine pill and their sessions follow the default.
 
+`capabilities.sessionEngines.engines` lists the engines the server runs, and is sent only when that is fewer than both: `{ version: 1, default: "durable", engines: ["durable"] }` under the `durable-only` config profile. A client reads a missing `engines` as both. A server without `classic` runs no Incognito session (classic only) and refuses a classic, Incognito, or imported create, a classic resume or fork, and a classic schedule with `409`. An app from before `engines` still shows those entry points, and the server's `409` says why each fails.
+
 ## Updating
 
 Ordinary protocol tests never write tracked JSON. They build the canonical examples in memory and fail when the committed bytes differ. The conversation stream golden is not compared by any server test; it changes only when regenerated. To deliberately regenerate the fixtures, run:

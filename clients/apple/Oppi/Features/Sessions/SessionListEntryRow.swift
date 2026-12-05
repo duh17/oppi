@@ -11,6 +11,9 @@ struct SessionListRowActions {
     let toggleStoppedMembers: (SessionThreadStoppedFold) -> Void
     let stop: (Session) -> Void
     let resume: (Session) -> Void
+    /// Whether the row's server can resume the session (`ServerConnection.resumes`): a server
+    /// that runs no classic sessions offers no Resume on one.
+    var resumes: (Session) -> Bool = { _ in true }
     /// Nil when this list cannot delete the session.
     let delete: (Session) -> (() -> Void)?
     /// The row's lock scope; nil when the list has no server.

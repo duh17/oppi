@@ -805,7 +805,7 @@ const rawApiRouteSpecs = [
     auth: "none",
     transport: "websocket",
     description:
-      "The oppi-mirror Pi extension's bridge. Owner Unix socket only; 404 on the network.",
+      "The oppi-mirror Pi extension's bridge. Owner Unix socket only; 404 on the network and under the durable-only profile.",
   },
   {
     method: "GET",

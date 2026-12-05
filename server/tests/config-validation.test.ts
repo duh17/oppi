@@ -58,6 +58,26 @@ describe("Storage config validation", () => {
     expect(result.errors).toContain("config.experimental.serverDurable: expected boolean");
   });
 
+  it("reads the durable-only profile, and rejects a profile it does not know", () => {
+    const valid = Storage.validateConfig(
+      { ...Storage.getDefaultConfig(dir), profile: "durable-only" },
+      dir,
+      true,
+    );
+    expect(valid.valid).toBe(true);
+    expect(valid.config?.profile).toBe("durable-only");
+    expect(Storage.getDefaultConfig(dir).profile).toBeUndefined();
+
+    // `oppi config validate` names a misspelled profile, which the server would otherwise ignore.
+    const misspelled = Storage.validateConfig(
+      { ...Storage.getDefaultConfig(dir), profile: "durable_only" },
+      dir,
+      false,
+    );
+    expect(misspelled.valid).toBe(false);
+    expect(misspelled.errors).toContain("config.profile: expected one of durable-only");
+  });
+
   it("backfills self-signed TLS for a paired config that predates the tls key", () => {
     const { tls: _tls, ...legacy } = Storage.getDefaultConfig(dir);
     const paired = Storage.validateConfig({ ...legacy, token: "sk_legacy" }, dir, false);

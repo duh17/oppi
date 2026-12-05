@@ -226,6 +226,19 @@ struct ServerInfo: Codable, Sendable, Equatable {
             return durableSessions?.version ?? 0 >= 1
         }
 
+        /// The server runs classic sessions (`sessionEngines.engines`): Quick Session may launch
+        /// Classic or Incognito (classic only), and a stopped classic session resumes. False on a
+        /// server whose only engine is Durable; a server that lists no engines runs both.
+        var offersClassicSessions: Bool {
+            sessionEngines?.engines?.contains(SessionEngine.classic.rawValue) ?? true
+        }
+
+        /// Whether `session` can be resumed on this server: a durable one always, a classic one
+        /// (a terminal mirror's included) only while the server runs classic sessions.
+        func resumes(_ session: Session) -> Bool {
+            session.engine == .durable || offersClassicSessions
+        }
+
         /// The Durable Sessions setting as the server stored it, in the shape this server
         /// reports it, so an older server is never read as one that starts an unnamed create
         /// durable.
@@ -233,7 +246,8 @@ struct ServerInfo: Codable, Sendable, Equatable {
             if let sessionEngines {
                 self.sessionEngines = SessionEnginesCapability(
                     version: sessionEngines.version,
-                    default: (on ? SessionEngine.durable : .classic).rawValue
+                    default: (on ? SessionEngine.durable : .classic).rawValue,
+                    engines: sessionEngines.engines
                 )
             } else {
                 durableSessions = on ? CapabilityVersion(version: 1) : nil
@@ -245,6 +259,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         let version: Int
         /// Kept as sent, so an engine this app does not know still decodes.
         let `default`: String
+        /// The engines this server runs, kept as sent. Missing (every server that runs both, and
+        /// every older one) means both; `["durable"]` on a durable-only server.
+        var engines: [String]? = nil
 
         static let durable = Self(version: 1, default: SessionEngine.durable.rawValue)
 

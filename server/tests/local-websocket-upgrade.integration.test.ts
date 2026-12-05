@@ -8,7 +8,7 @@ import { WebSocket, type RawData } from "ws";
 
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
-import type { Session } from "../src/types.js";
+import type { ServerConfig, Session } from "../src/types.js";
 
 describe("owner-socket WebSocket upgrades", () => {
   let dataDir = "";
@@ -89,6 +89,15 @@ describe("owner-socket WebSocket upgrades", () => {
     }
   });
 
+  it("refuses the local mirror bridge under the durable-only profile", async () => {
+    const ctx = await startLocalServer({ profile: "durable-only" });
+    const ws = connectUnixWebSocket({
+      socketPath: ctx.socketPath,
+      path: "/mirror/v1/bridge",
+    });
+    await expect(waitForUpgradeRejection(ws)).resolves.toMatchObject({ statusCode: 404 });
+  });
+
   it("closes focused local upgrades that fail workspace scope checks", async () => {
     const ctx = await startLocalServer();
     const { workspace, session } = createStoredSession(ctx.storage);
@@ -145,7 +154,7 @@ describe("owner-socket WebSocket upgrades", () => {
     await expect(waitForUpgradeRejection(ws)).resolves.toMatchObject({ statusCode: 404 });
   });
 
-  async function startLocalServer(): Promise<{
+  async function startLocalServer(config: Partial<ServerConfig> = {}): Promise<{
     storage: Storage;
     token: string;
     socketPath: string;
@@ -157,6 +166,7 @@ describe("owner-socket WebSocket upgrades", () => {
       host: "127.0.0.1",
       port: 0,
       tls: { mode: "tailscale" },
+      ...config,
     }));
     const originalPath = process.env.PATH;
     process.env.PATH = dataDir;

@@ -52,8 +52,11 @@ enum DurableSessions {
     /// user's pill choice for this one launch and wins over the default. A selected Agent's
     /// `requiredEngine` (launch constraint) wins over both. With Durable Sessions off on the
     /// server the launch is Classic, and the server refuses a durable-only Agent with its reason.
+    /// A server that runs no classic sessions (`serverOffersClassic` false, a durable-only profile)
+    /// launches Durable with no pill: there is nothing to choose, and the server's default is durable.
     static func launchDecision(
         serverOffersDurable: Bool,
+        serverOffersClassic: Bool = true,
         durableByDefault: Bool,
         incognito: Bool = false,
         chosenEngine: SessionEngine?,
@@ -62,6 +65,14 @@ enum DurableSessions {
     ) -> LaunchDecision {
         guard serverOffersDurable else {
             return LaunchDecision(engine: .classic, showsPill: false, fixedReason: nil, blocksLaunch: false)
+        }
+        guard serverOffersClassic else {
+            return LaunchDecision(
+                engine: .durable,
+                showsPill: false,
+                fixedReason: agentResolution.blockReason,
+                blocksLaunch: agentResolution.blockReason != nil
+            )
         }
         if let reason = agentResolution.blockReason {
             return LaunchDecision(engine: .classic, showsPill: true, fixedReason: reason, blocksLaunch: true)

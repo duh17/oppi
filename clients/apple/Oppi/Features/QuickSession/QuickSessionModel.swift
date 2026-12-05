@@ -184,6 +184,7 @@ final class QuickSessionModel {
     var engineDecision: DurableSessions.LaunchDecision {
         DurableSessions.launchDecision(
             serverOffersDurable: selectedServerConnection()?.durableSessionsAvailable == true,
+            serverOffersClassic: selectedServerConnection()?.classicSessionsAvailable ?? true,
             durableByDefault: durableByDefault,
             incognito: launchesIncognito,
             chosenEngine: chosenEngine,
@@ -192,9 +193,10 @@ final class QuickSessionModel {
         )
     }
 
-    /// The Incognito pill shows, and its choice applies, only for a plain Pi launch.
+    /// The Incognito pill shows, and its choice applies, only for a plain Pi launch on a server
+    /// that runs classic sessions (Incognito is classic only).
     var offersIncognito: Bool {
-        selectedAgentId == nil
+        selectedAgentId == nil && selectedServerConnection()?.classicSessionsAvailable ?? true
     }
 
     var launchesIncognito: Bool {
@@ -288,8 +290,10 @@ final class QuickSessionModel {
         return worktrees.first { $0.id == resolvedId }
     }
 
+    /// The composer's `/` commands for the launch's engine: a durable session never expands a
+    /// prompt template, so it offers Skills only.
     var slashCommands: [SlashCommand] {
-        promptTemplateSlashCommands + skillSlashCommands
+        (engineDecision.engine == .durable ? [] : promptTemplateSlashCommands) + skillSlashCommands
     }
 
     /// The error's recovery actions.

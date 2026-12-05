@@ -26,6 +26,7 @@ Paths use dot notation. `oppi config set` with no arguments lists the supported 
 | `push.mode`, `push.relays` | [Push](#push) |
 | `features`, `features.<name>` | The [feature switches](settings.md#feature-switches): `schedules`, `mcp`, `liveStreams` |
 | `experimental.serverDurable` | `true` starts new sessions on the [durable engine](sessions.md#durable-sessions); unset or `false` (the default) starts every new session on Classic |
+| `profile` | `durable-only` runs [only durable sessions](sessions.md#durable-only-servers), for a cloud deploy: no Classic, Incognito, terminal Pi session import, or Oppi Mirror. Unset (the default) runs everything |
 | `serverMetrics.enabled` | Sample CPU, memory, disk, and GPU for the app's **Server Metrics** page |
 | `uploadStore.maxFileBytes`, `uploadStore.maxTurnBytes` | [Attachment](#attachment-uploads) caps |
 | `images.autoResize` | Phones resize images over 2000 px before upload (default `true`) |

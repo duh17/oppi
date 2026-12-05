@@ -194,6 +194,32 @@ describe("schedule routes", () => {
     ).toEqual(["Nightly", "Other"]);
   });
 
+  it("refuses a schedule that names the classic engine under the durable-only profile", async () => {
+    const durableOnly = { ...ctx, sessions: { ...ctx.sessions, durableOnly: true } };
+    const dispatch = createScheduleRoutes(durableOnly as RouteContext, helpers);
+    const action = { type: "new_session", workspaceId: workspace.id, prompt: "go" };
+    const create = (engine?: string) =>
+      dispatch({
+        method: "POST",
+        path: "/schedules",
+        url: new URL("https://localhost/schedules"),
+        req: requestBody({
+          name: engine ?? "default",
+          trigger: { type: "every", intervalMs: 3_600_000, timeZone: "UTC" },
+          action: { ...action, ...(engine ? { engine } : {}) },
+        }),
+        res: {} as ServerResponse,
+      });
+
+    await create("classic");
+    await create();
+
+    expect(errors).toHaveLength(1);
+    expect(errors[0]?.status).toBe(409);
+    expect(errors[0]?.message).toContain("durable-only");
+    expect(store.listScheduleSummaries().map((schedule) => schedule.name)).toEqual(["default"]);
+  });
+
   it("runs a new-session schedule through AgentLaunchService idempotently", async () => {
     const schedule = store.createSchedule({
       name: "Morning check",

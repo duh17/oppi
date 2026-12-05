@@ -101,6 +101,8 @@ export interface SessionCoordinatorBundleDeps {
   durableHarness: () => Promise<DurableHarness>;
   /** Whether ordinary durable sessions are on now (`SessionManager.durableSessionsAvailable`). */
   durableSessionsAvailable: () => boolean;
+  /** The `durable-only` profile, latched at startup (`SessionManager.durableOnly`). */
+  durableOnly: boolean;
   onUIBridgeReady?: (key: string, bridge: SdkUiBridge | undefined) => void;
   hasUI?: (key: string) => boolean;
   takeStartupUIRequests?: (
@@ -165,6 +167,7 @@ export function createSessionCoordinatorBundle(
     runtimeManager: deps.runtimeManager,
     durableHarness: deps.durableHarness,
     durableSessionsAvailable: deps.durableSessionsAvailable,
+    durableOnly: deps.durableOnly,
     eventRingCapacity: deps.eventRingCapacity,
     getSkillPathResolver: () => deps.getSkillPathResolver(),
     getBuiltinPluginFacts: deps.getBuiltinPluginFacts,

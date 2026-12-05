@@ -155,6 +155,9 @@ final class WorkspaceDetailViewController: UIViewController {
         resume: { [weak self] session in
             Task { await self?.setRunning(true, session) }
         },
+        resumes: { [weak self] session in
+            self?.connection?.resumes(session) ?? true
+        },
         delete: { [weak self] session in
             { [weak self] in self?.confirmDelete(session) }
         },

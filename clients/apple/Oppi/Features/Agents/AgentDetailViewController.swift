@@ -225,9 +225,13 @@ final class AgentDetailViewController: ListScreenController<AgentDetailViewContr
         }
 
         if let constraints = definition.launchConstraints {
+            // A server that runs no classic sessions has no engine to require.
+            let engine: [Item] = connection.classicSessionsAvailable
+                ? [.value(title: "Engine", value: constraints.requiredEngine?.rawValue.capitalized ?? "Any")]
+                : []
             sections.append(ListSection(.constraints, header: "Launch Constraints", items: [
                 .value(title: "Runtime", value: constraints.requiredRuntime?.rawValue.capitalized ?? "Any"),
-                .value(title: "Engine", value: constraints.requiredEngine?.rawValue.capitalized ?? "Any"),
+            ] + engine + [
                 .value(title: "Workspaces", value: allowedWorkspaceNames(constraints.allowedWorkspaceIds)),
             ]))
         }

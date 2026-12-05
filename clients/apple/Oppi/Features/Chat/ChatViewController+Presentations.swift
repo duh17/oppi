@@ -512,6 +512,9 @@ extension ChatViewController {
         // A durable session's tree is its branches, each a conversation of its own: the
         // branch left keeps its history, so a switch summarizes nothing.
         let durable = session?.engine == .durable
+        // A fork runs on its source's engine: no fork of a classic session where the server runs
+        // no classic sessions.
+        let canFork = resumesHere
         return SessionOutlineViewController(
             items: reducer.items,
             toolArgsStore: reducer.toolArgsStore,
@@ -532,7 +535,7 @@ extension ChatViewController {
                     return outcome == .reached
                 }
             },
-            onFork: { [weak self] in self?.forkFromMessage($0) },
+            onFork: canFork ? { [weak self] in self?.forkFromMessage($0) } : nil,
             onNavigateTreeNode: { [weak self] request in try await self?.navigateFromTree(request) },
             allowsBranchSummary: { [weak self] in await self?.requestAISharing() ?? false },
             offersBranchSummary: !durable,

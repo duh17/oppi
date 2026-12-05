@@ -1,0 +1,2 @@
+- **Server:** `oppi config set profile durable-only` runs a server with only durable sessions, for a cloud deploy: Classic, Incognito, terminal Pi session import, and Oppi Mirror are turned off and refused, Pi extensions without a plugin leave the extension list, and nothing is deleted. See [Durable-only servers](docs/sessions.md#durable-only-servers).
+- **Client:** Against a durable-only server, the app hides the Classic and Incognito pills, the Engine constraint, the Durable Sessions switches, and Resume and fork on classic sessions.

@@ -1,7 +1,7 @@
 import { lstatSync, mkdirSync, readdirSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { withAgentChoices } from "./agent-selectable-plugins.js";
+import { listedExtensions, withAgentChoices } from "./agent-selectable-plugins.js";
 import { canonicalRealPath, expandHome, isPathWithinRoot } from "./path-utils.js";
 
 import {
@@ -170,8 +170,9 @@ export interface ServerPluginSummary {
   kept: boolean;
 }
 
-/** The plugin host's side of the extension list (`SessionManager`). */
+/** The plugin host's side of the extension list (`SessionManager`), and its durable-only profile. */
 export interface ServerPluginCatalog {
+  readonly durableOnly: boolean;
   listPlugins(): Promise<PluginCatalog>;
   /** Turn the installed extension `name` on or off for workspace sessions. */
   setPluginEnabled(name: string, enabled: boolean): Promise<void>;
@@ -351,7 +352,7 @@ export class ServerResourceService {
         : []),
     ].sort(compareSummaries);
     return {
-      extensions: withAgentChoices(rows).map(copyExtensionSummary),
+      extensions: listedExtensions(rows, !this.plugins?.durableOnly).map(copyExtensionSummary),
       builtInTools: builtInToolSummaries(this.catalogCwd),
       optionalTools: optionalTools.map(copyToolSummary),
       ...(withPluginRows && plugins.failure !== undefined
@@ -660,7 +661,7 @@ export class ServerResourceService {
    */
   private asAgentChoice(row: ServerExtensionSummary, plugins: PluginRows): ServerExtensionSummary {
     const builtIns = [...plugins.own].map(([id, plugin]) => pluginRow(id, plugin, this.agentDir));
-    const [marked = row] = withAgentChoices([row, ...builtIns]);
+    const [marked = row] = withAgentChoices([row, ...builtIns], !this.plugins?.durableOnly);
     return marked;
   }
 

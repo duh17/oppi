@@ -99,6 +99,7 @@ import { enabledSources, type HostedSource } from "./sources.js";
 import { loadDurableHarness, type ServerLiveStreams } from "./session-durable-harness.js";
 import type { AgentBuiltinPluginFact } from "./agent-capabilities.js";
 import { readConfigSetting } from "./settings/config-settings.js";
+import { isDurableOnly } from "./server-profile.js";
 import {
   durableSessionConversations,
   durableStoreId,
@@ -126,9 +127,15 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   private readonly config: ServerConfig;
   /**
    * `experimental.serverDurable` as this server runs it: read at startup, then set by the
-   * Durable Sessions setting's save (`setDurableSessionsAvailable`).
+   * Durable Sessions setting's save (`setDurableSessionsAvailable`). Always on when `durableOnly`.
    */
   private durableSessionsOn: boolean;
+  /**
+   * The `durable-only` profile (`server-profile.ts`), latched from config at startup: every
+   * reader (routes, the start gate, the session list, the Mirror upgrade, `/server/info`) reads
+   * this, so a config edit while the server runs changes nothing until it restarts.
+   */
+  readonly durableOnly: boolean;
   private readonly runtimeManager: WorkspaceRuntime;
 
   /** Injected by the server to resolve context window for a model ID. */
@@ -197,7 +204,9 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     if (metrics) this.opsMetrics = metrics;
     const config = storage.getConfig();
     this.config = config;
-    this.durableSessionsOn = readConfigSetting(config, "durableSessions").enabled;
+    this.durableOnly = isDurableOnly(config);
+    this.durableSessionsOn =
+      this.durableOnly || readConfigSetting(config, "durableSessions").enabled;
     // Every server runs the Harness: plugin screens and the extension list read it, and a bound
     // durable session keeps resuming with `experimental.serverDurable` off. The flag decides only
     // new sessions: the engine a create that names none gets, whether one may name durable, and
@@ -243,6 +252,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       config,
       durableHarness: () => this.durableHarness,
       durableSessionsAvailable: () => this.durableSessionsAvailable(),
+      durableOnly: this.durableOnly,
       runtimeManager,
       active: this.active,
       mobileRenderers: this.mobileRenderers,
@@ -666,7 +676,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
    * is refused. Read from config at startup and changed live by the Durable Sessions setting;
    * already-bound durable sessions run either way.
    * Every server runs the Harness (plugin screens, the extension list, bound durable sessions),
-   * so nothing else follows it.
+   * so nothing else follows it. Always on under the `durable-only` profile.
    */
   durableSessionsAvailable(): boolean {
     return this.durableSessionsOn;
@@ -674,7 +684,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
 
   /** Applies a saved Durable Sessions setting to new creates, without a restart. */
   setDurableSessionsAvailable(enabled: boolean): void {
-    this.durableSessionsOn = enabled;
+    this.durableSessionsOn = this.durableOnly || enabled;
   }
 
   /** Discover and load every plugin again into the Harness registry. */

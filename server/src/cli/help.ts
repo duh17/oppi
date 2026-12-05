@@ -419,6 +419,11 @@ const HELP_TOPICS: HelpTopic[] = [
       { name: "maxSessionsGlobal", summary: "number; global concurrent session limit" },
       { name: "runtimePathEntries", summary: "JSON array; runtime PATH entries" },
       { name: "runtimeEnv.<NAME>", summary: "string; one runtime environment variable" },
+      {
+        name: "profile",
+        summary:
+          "string; durable-only runs only durable sessions: no classic, Incognito, Pi session import, or Mirror (restart)",
+      },
       { name: "tls.mode", summary: "string; disabled, self-signed, tailscale, or manual" },
       { name: "tls.certPath", summary: "string; manual TLS certificate path" },
       {

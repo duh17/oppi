@@ -51,6 +51,7 @@ export function createSessionListRouteHandlers(
     storage: ctx.storage,
     sessionRuntimes: ctx.sessionRuntimes,
     ensureSessionContextWindow: ctx.ensureSessionContextWindow,
+    durableOnly: ctx.sessions.durableOnly,
   });
 
   /** Full-text search across session content. */

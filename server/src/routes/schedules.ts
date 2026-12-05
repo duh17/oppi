@@ -24,6 +24,8 @@ import type {
 import { safeErrorMessage } from "../log-utils.js";
 import { recordScheduleRun } from "../schedule-run-metrics.js";
 import { featureOn } from "../server-features.js";
+import { DurableOnlyError } from "../server-profile.js";
+import { answerStatusError } from "./http.js";
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 
 const MANUAL_RUN_LEASE_MS = 10 * 60_000;
@@ -73,6 +75,7 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
           );
         }
       } catch (error) {
+        if (answerStatusError(helpers, res, error)) return true;
         if (error instanceof ScheduleIdempotencyConflictError) {
           helpers.json(
             res,
@@ -142,6 +145,7 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         }
         helpers.json(res, { schedule: schedules.getScheduleSummary(updated.id) });
       } catch (error) {
+        if (answerStatusError(helpers, res, error)) return true;
         if (error instanceof ScheduleVersionConflictError) {
           helpers.json(
             res,
@@ -441,6 +445,9 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     const workspace = ctx.storage.getWorkspace(action.workspaceId);
     if (!workspace) throw new Error("Workspace not found");
     if (action.type === "new_session") {
+      if (action.engine === "classic" && ctx.sessions.durableOnly) {
+        throw new DurableOnlyError("classic");
+      }
       if (!action.agentId) return action;
       const agent = ctx.storage.getAgentDefinitionStore().resolveAgent(action.agentId);
       if (!agent || agent.status === "archived") throw new Error("Agent not found");
