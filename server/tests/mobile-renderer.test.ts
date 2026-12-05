@@ -466,6 +466,16 @@ describe("bash renderer", () => {
     expect(segs).toBeUndefined(); // empty segments → undefined (no badge needed)
   });
 
+  it("renderResult reads the exit code from the status line Pi ends a failed run with", () => {
+    expect(textOf(reg.renderResult("bash", undefined, true, "boom\n\nCommand exited with code 3"))).toBe(
+      "exit 3",
+    );
+    // The phrase inside the output, not as the closing status line, is not the run's code.
+    expect(
+      textOf(reg.renderResult("bash", undefined, true, "Command exited with code 3\nthen it timed out")),
+    ).toBe("exit ?");
+  });
+
   it("renderResult shows non-zero exit code even without isError", () => {
     const segs = reg.renderResult("bash", { exitCode: 1 }, false);
     expect(textOf(segs)).toBe("exit 1");

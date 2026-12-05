@@ -103,6 +103,7 @@ import {
   PromptContextJournal,
 } from "./prompt-context-journal.js";
 import { createNotifyExtension } from "./session-notify-extension.js";
+import { shareCommands } from "./session-share.js";
 import type { SessionNotifyPort } from "./session-push-notifier.js";
 import {
   DEFAULT_MOBILE_OUTPUT_GUIDE_SETTINGS,
@@ -362,15 +363,10 @@ const BUILTIN_SLASH_COMMANDS: readonly SessionCommandDescriptor[] = [
     description: "Reload extensions, skills, prompts, and context files",
     source: "builtin",
   },
-  {
-    name: "share",
-    description: "Share session as an auto-redacted secret GitHub gist",
-    source: "builtin",
-  },
 ];
 
 function collectSessionCommands(session: AgentSession): { commands: SessionCommandDescriptor[] } {
-  const commands: SessionCommandDescriptor[] = [...BUILTIN_SLASH_COMMANDS];
+  const commands: SessionCommandDescriptor[] = [...BUILTIN_SLASH_COMMANDS, ...shareCommands()];
 
   for (const command of session.extensionRunner?.getRegisteredCommands() ?? []) {
     commands.push({

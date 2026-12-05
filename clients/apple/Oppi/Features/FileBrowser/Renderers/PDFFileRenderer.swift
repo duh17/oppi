@@ -37,7 +37,7 @@ final class PDFFileRenderer: FileRenderer {
         pdf.displayMode = .singlePageContinuous
         pdf.displayDirection = .vertical
         pdf.backgroundColor = .clear
-        pdf.document = document
+        pdf.documentAwaitingSize = document
         pdf.accessibilityIdentifier = "fileViewer.pdf"
         if let selection = host.readerSelectionContext {
             pdf.reviewCommentRouter = selection.dispatcher
@@ -71,6 +71,37 @@ final class PDFFileRenderer: FileRenderer {
 final class ReviewCommentPDFView: PDFView {
     var reviewCommentRouter: ReviewCommentSelectionRouter?
     var reviewCommentSourceContext: ReviewCommentSourceContext?
+    /// The document to show once the view has a size, opened at the top of
+    /// page 1. PDFKit places the pages over its first layout passes, and its
+    /// own `go(to:)` and `goToFirstPage` leave page 1 part-way down (or float
+    /// it below a gap), so the opening scroll waits for those passes and then
+    /// puts its scroll view at the top.
+    var documentAwaitingSize: PDFDocument?
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let documentAwaitingSize, bounds.width > 0, bounds.height > 0 else { return }
+        self.documentAwaitingSize = nil
+        document = documentAwaitingSize
+        DispatchQueue.main.async { [weak self] in
+            guard let scroll = self?.pageScrollView else { return }
+            scroll.setContentOffset(
+                CGPoint(x: scroll.contentOffset.x, y: -scroll.adjustedContentInset.top),
+                animated: false
+            )
+        }
+    }
+
+    /// The scroll view PDFKit draws the pages in.
+    private var pageScrollView: UIScrollView? {
+        var queue = subviews
+        while !queue.isEmpty {
+            let view = queue.removeFirst()
+            if let scroll = view as? UIScrollView { return scroll }
+            queue += view.subviews
+        }
+        return nil
+    }
 
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)

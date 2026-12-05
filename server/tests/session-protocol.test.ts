@@ -71,6 +71,18 @@ describe("normalizeCommandError", () => {
   it("handles whitespace-only error string", () => {
     expect(normalizeCommandError("compact", "   ")).toBe("");
   });
+
+  it("keeps a share failure's reason instead of the generic error", () => {
+    const reason =
+      "[share:gh_not_installed] GitHub CLI (gh) is not installed. Install it from https://cli.github.com/";
+    expect(normalizeCommandError("share_session", reason)).toBe(reason);
+  });
+
+  it("still hides a raw JSON array payload", () => {
+    expect(normalizeCommandError("share_session", '[{"foo":1}]')).toBe(
+      "Something went wrong. Please try again.",
+    );
+  });
 });
 
 describe("normalizeUserFacingError", () => {

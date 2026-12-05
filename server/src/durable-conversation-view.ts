@@ -159,11 +159,13 @@ function renderToolResult(
   message: Extract<Message, { role: "toolResult" }>,
   rawDetails: unknown,
   details: unknown,
+  output: string,
 ): ConversationToolResultView {
   const resultSegments = renderers.renderResult(
     message.toolName,
     details,
     message.isError === true,
+    output,
   );
   const outputPresentation = renderers.outputPresentation(message.toolName, rawDetails);
   const display = resolveToolDisplay(message.toolName, undefined, rawDetails);
@@ -403,9 +405,10 @@ export function projectEntry(
     const model: ConversationMessageView[] = [];
     for (const message of entry.model) {
       // The stored tool result ends with the diagnostics block pi-durable adds for the model.
-      const projected = projectMessage(clientToolResult(message, entry.data), scope);
+      const client = clientToolResult(message, entry.data);
+      const projected = projectMessage(client, scope);
       model.push(projected);
-      if (message.role !== "toolResult") continue;
+      if (message.role !== "toolResult" || client?.role !== "toolResult") continue;
       // Trace history normalizes audio and strips server-private paths at the client
       // boundary; so does the stream. A tool that hands its clip over by local path or base64
       // (`audio_presentation`) is stored first, as classic stores it as the event arrives
@@ -440,7 +443,8 @@ export function projectEntry(
         : [];
       const details = media.length ? { ...(asRecord(sanitized) ?? {}), media } : sanitized;
       if (details !== undefined) projected.details = details;
-      view.toolResult = renderToolResult(renderers, message, raw, details);
+      const output = client.content.flatMap((block) => (block.type === "text" ? [block.text] : []));
+      view.toolResult = renderToolResult(renderers, message, raw, details, output.join(""));
     }
     view.model = model;
     const calls = entry.model.flatMap((message) =>

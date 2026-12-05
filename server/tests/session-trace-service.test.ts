@@ -387,6 +387,44 @@ describe("SessionTraceService", () => {
     expect(toolResult?.resultSegments?.map((segment) => segment.text).join("")).toBe("2 results");
   });
 
+  it("shows a failed Pi bash run's exit code from the session file", async () => {
+    const dataDir = tempDir("oppi-session-trace-bash-exit-");
+    const tracePath = join(dataDir, "trace.jsonl");
+    // What Pi's bash stores for a failed run: the code only in the text's status line.
+    writeJsonl(tracePath, [
+      {
+        type: "message",
+        id: "assistant-1",
+        parentId: null,
+        timestamp: "2026-05-03T00:00:01.000Z",
+        message: {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "tc-bash", name: "bash", arguments: { command: "npm test" } }],
+        },
+      },
+      {
+        type: "message",
+        id: "result-1",
+        parentId: "assistant-1",
+        timestamp: "2026-05-03T00:00:02.000Z",
+        message: {
+          role: "toolResult",
+          toolCallId: "tc-bash",
+          toolName: "bash",
+          content: [{ type: "text", text: "1 failing\n\nCommand exited with code 2" }],
+          isError: true,
+        },
+      },
+    ]);
+    const session = makeSession({ piSessionFile: tracePath });
+    const { service } = makeService({ dataDir, storedSession: session });
+
+    const result = await service.getSessionWithTrace({ session, includePresentationSegments: true });
+    const toolResult = result.trace.find((event) => event.type === "toolResult");
+
+    expect(toolResult?.resultSegments).toEqual([{ text: "exit 2", style: "error" }]);
+  });
+
   it("returns stored image metadata instead of truncated inline image bytes in trace pages", async () => {
     const dataDir = tempDir("oppi-session-trace-page-image-");
     const traceDir = join(dataDir, "ws-1", "sessions", "sess-1", "agent", "sessions", "--work--");

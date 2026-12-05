@@ -628,20 +628,21 @@ final class ChatBarItems {
             : UIAction(title: "Edit Agent", image: UIImage(systemName: "person.crop.circle")) { [weak chat] _ in
                 chat?.openSessionAgentPage()
             }
-        let share = UIAction(title: "Share Session", image: UIImage(systemName: "square.and.arrow.up")) { [weak chat] _ in
-            chat?.shareSessionFromTitleMenu()
-        }
-        if !chat.hasShareSlashCommand { share.attributes = .disabled }
-        let actions: [UIMenuElement] = [
+        var actions: [UIMenuElement] = [
             UIAction(title: "Copy Session ID", image: UIImage(systemName: "doc.on.doc")) { [weak chat] _ in
                 chat?.copySessionID()
             },
             UIAction(title: "Rename", image: UIImage(systemName: "pencil")) { [weak chat] _ in
                 chat?.presentRenameAlert()
             },
-            share,
-            agentItem,
         ]
+        // The server lists `/share` only while it can publish one.
+        if chat.hasShareSlashCommand {
+            actions.append(UIAction(title: "Share Session", image: UIImage(systemName: "square.and.arrow.up")) { [weak chat] _ in
+                chat?.shareSessionFromTitleMenu()
+            })
+        }
+        actions.append(agentItem)
         return UIMenu(children: [UIMenu(title: chat.sessionDisplayName, options: .displayInline, children: actions)])
     }
 

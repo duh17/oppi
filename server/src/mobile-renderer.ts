@@ -41,7 +41,8 @@ export interface MobileToolRenderer {
   inputPresentation?: ToolInputPresentation;
   outputPresentation?: ToolOutputPresentation;
   renderCall(args: Record<string, unknown>): StyledSegment[];
-  renderResult(details: unknown, isError: boolean): StyledSegment[];
+  /** `output` is the result's text as the model read it, live and in history alike. */
+  renderResult(details: unknown, isError: boolean, output?: string): StyledSegment[];
 }
 
 export class MobileRendererRegistry {
@@ -131,11 +132,16 @@ export class MobileRendererRegistry {
   }
 
   /** Render result segments, returning undefined if no renderer or on error. */
-  renderResult(toolName: string, details: unknown, isError: boolean): StyledSegment[] | undefined {
+  renderResult(
+    toolName: string,
+    details: unknown,
+    isError: boolean,
+    output?: string,
+  ): StyledSegment[] | undefined {
     const renderer = this.renderers.get(toolName);
     if (!renderer) return undefined;
     try {
-      return validatedSegments(renderer.renderResult(details, isError), (reason) =>
+      return validatedSegments(renderer.renderResult(details, isError, output), (reason) =>
         this.warnInvalidRenderer(toolName, "result", reason),
       );
     } catch (error) {
@@ -226,7 +232,8 @@ export class MobileRendererRegistry {
         if (typeof renderCall === "function" && typeof renderResult === "function") {
           this.renderers.set(toolName, {
             renderCall: (args) => renderCall(args) as StyledSegment[],
-            renderResult: (details, isError) => renderResult(details, isError) as StyledSegment[],
+            renderResult: (details, isError, output) =>
+              renderResult(details, isError, output) as StyledSegment[],
             ...(candidate?.inputPresentation !== undefined
               ? { inputPresentation: candidate.inputPresentation as ToolInputPresentation }
               : {}),

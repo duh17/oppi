@@ -1,8 +1,9 @@
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 
 import { SessionCommandCoordinator, type CommandSessionState } from "../src/session-commands.js";
 import { SdkBackend } from "../src/sdk-backend.js";
+import { shareAvailability } from "../src/session-share.js";
 import type { Session } from "../src/types.js";
 
 function makeSession(id = "s1"): Session {
@@ -290,7 +291,32 @@ describe("SessionCommandCoordinator", () => {
     });
   });
 
+  it("lists /share only while the server can publish a share", async () => {
+    const agentSession = {
+      promptTemplates: [],
+      resourceLoader: { getSkills: () => ({ skills: [] }) },
+    } as unknown as AgentSession;
+    const { coordinator } = makeCoordinator(agentSession);
+    const names = async () =>
+      (
+        (await coordinator.sendCommandAsync("s1", { type: "get_commands" })) as {
+          commands: Array<{ name: string }>;
+        }
+      ).commands.map((command) => command.name);
+
+    const available = vi.spyOn(shareAvailability, "available").mockReturnValue(false);
+    try {
+      expect(await names()).toEqual(["reload"]);
+      available.mockReturnValue(true);
+      expect(await names()).toEqual(["reload", "share"]);
+    } finally {
+      available.mockRestore();
+    }
+  });
+
   it("supports get_commands passthrough", async () => {
+    const available = vi.spyOn(shareAvailability, "available").mockReturnValue(true);
+    onTestFinished(() => available.mockRestore());
     const agentSession = {
       extensionRunner: {
         getRegisteredCommands: () => [

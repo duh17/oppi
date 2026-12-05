@@ -130,6 +130,13 @@ export function validatedSegments(
 
 const bashCommandSummaryMaxCharacters = 200;
 
+/**
+ * The status line Pi's `bash` ends a failed run's text with (`Command exited with code N`), which
+ * pi-durable's bash reports too. Classic Pi keeps the code nowhere else in a stored result: its
+ * `details` hold only truncation facts, and `structuredContent` is not written to the session file.
+ */
+const bashExitStatus = /(?:^|\n)Command exited with code (\d+)\s*$/;
+
 // ─── Built-in Renderers ───
 
 const bash: MobileToolRenderer = {
@@ -140,9 +147,10 @@ const bash: MobileToolRenderer = {
       { text: cmd, style: "accent" },
     ];
   },
-  renderResult(details: unknown, isError) {
+  renderResult(details: unknown, isError, output) {
     const payload = asRecord(details);
-    const code = num(payload?.exitCode);
+    const status = output === undefined ? null : bashExitStatus.exec(output);
+    const code = num(payload?.exitCode) ?? (status ? Number(status[1]) : undefined);
     if (isError || (typeof code === "number" && code !== 0)) {
       return [{ text: `exit ${code ?? "?"}`, style: "error" }];
     }

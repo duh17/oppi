@@ -61,7 +61,7 @@ With an empty composer during a turn, the main button is **Stop**. When the agen
 
 In a durable session, a plugin such as [`composer-suggestions`](settings.md#extensions) can suggest up to 3 next messages, shown as chips above the empty composer while the chat is idle. A tap puts the text in the composer to edit; it never sends. Typing or sending hides them.
 
-Tap a tool row to inspect command, output, diff, or file; double-tap for full screen. Tap the chat title for **Copy Session ID**, **Rename** (or enable [`auto-name`](settings.md#extensions)), **Share Session** (previews redactions first), and **Edit Agent** / **Pi Settings**.
+Tap a tool row to inspect command, output, diff, or file; double-tap for full screen. Tap the chat title for **Copy Session ID**, **Rename** (or enable [`auto-name`](settings.md#extensions)), **Share Session** (previews redactions first; shown when the server has GitHub CLI installed and signed in, since a share is a secret gist), and **Edit Agent** / **Pi Settings**.
 
 ## Siri, Shortcuts, and the share sheet
 

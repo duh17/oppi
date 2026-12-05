@@ -1,0 +1,1 @@
+- **Client/Server:** **Share Session** appears in a chat's title menu only when the server can publish a share (GitHub CLI installed and signed in), and a failed share shows the server's reason instead of "Something went wrong".

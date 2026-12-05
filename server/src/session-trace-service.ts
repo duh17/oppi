@@ -621,7 +621,7 @@ export function withMobileRenderSegments(
       const details = sanitizeToolResultDetails(event.details).details;
       const resultSegments =
         includeSegments && tool
-          ? renderers.renderResult(tool, details, event.isError === true)
+          ? renderers.renderResult(tool, details, event.isError === true, event.output)
           : undefined;
       const outputPresentation = tool
         ? renderers.outputPresentation(tool, event.details)

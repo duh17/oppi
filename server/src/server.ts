@@ -34,6 +34,7 @@ import { ExtensionProviderCatalog } from "./extension-model-discovery.js";
 import type { ProgramStatusSync } from "./program-status.js";
 import { appAlertsForPending } from "./session-attention.js";
 import { SessionPushNotifier } from "./session-push-notifier.js";
+import { shareAvailability } from "./session-share.js";
 import { LiveActivityNotifier } from "./live-activity-notifier.js";
 import { FileLiveActivityStateStore, liveActivityStatePath } from "./live-activity-state-store.js";
 import { clearServerStopRequest, consumeServerStopRequest } from "./server-stop-marker.js";
@@ -1201,6 +1202,8 @@ export class Server {
       log.warn("startup.security.warning", { warning });
     }
 
+    // Sessions list `/share` only once this check says GitHub CLI can publish a gist.
+    void shareAvailability.refresh();
     await this.sessions.expectDurableModelRuntime();
     await this.initializeModelServices();
 

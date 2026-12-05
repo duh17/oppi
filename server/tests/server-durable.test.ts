@@ -74,6 +74,7 @@ import { readDurableSessionEntries, readDurableTrace } from "../src/durable-hist
 import { DurableBranchesDoc } from "../src/durable-branches.js";
 import { SessionAgentEventCoordinator } from "../src/session-agent-events.js";
 import { SessionStopCoordinator } from "../src/session-stop.js";
+import { shareAvailability } from "../src/session-share.js";
 import { SessionMessageQueueCoordinator } from "../src/session-queue.js";
 import {
   queueOrphanedSessionsForRestart,
@@ -3648,6 +3649,7 @@ describe("server durable managed runtime", () => {
   });
 
   it("presents AGENTS files and Skills like an SDK session, expands /skill:, and reloads them", async () => {
+    vi.spyOn(shareAvailability, "available").mockReturnValue(true);
     const prompts: string[] = [];
     const users: string[] = [];
     const capture =

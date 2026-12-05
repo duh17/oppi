@@ -84,10 +84,12 @@ export default {
     renderCall(args) {
       return [{ text: "$ ", style: "bold" }, { text: String(args.command ?? ""), style: "accent" }];
     },
-    renderResult(details, isError) { return []; },
+    renderResult(details, isError, output) { return []; },
   },
 };
 ```
+
+`renderResult` gets the result's `details`, whether it failed, and its text as the model read it (`output`), in a live chat and in history alike.
 
 | Field | Values |
 |---|---|

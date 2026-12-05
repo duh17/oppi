@@ -45,6 +45,7 @@ export type {
 
 const DEFAULT_SHARE_VIEWER_URL = "https://pi.dev/session/";
 const GH_AUTH_STATUS_TIMEOUT_MS = 10_000;
+const SHARE_AVAILABILITY_TTL_MS = 5 * 60_000;
 
 interface GhCommandResult {
   stdout: string;
@@ -212,6 +213,54 @@ async function defaultEnsureGhAuthenticated(): Promise<void> {
     }
     throw shareError("share_unknown", String(error));
   }
+}
+
+/**
+ * Whether this server can publish a share: GitHub CLI installed and signed in. Sessions list
+ * the `/share` command only while it can, and clients offer Share from that list. The check
+ * runs `gh auth status` in the background and is repeated after five minutes; until its first
+ * answer, sharing reads as unavailable.
+ */
+class ShareAvailability {
+  private ready = false;
+  private checkedAt = 0;
+  private probing: Promise<void> | undefined;
+
+  available(): boolean {
+    if (Date.now() - this.checkedAt >= SHARE_AVAILABILITY_TTL_MS) {
+      void this.refresh();
+    }
+    return this.ready;
+  }
+
+  refresh(): Promise<void> {
+    this.probing ??= defaultEnsureGhAuthenticated()
+      .then(
+        () => true,
+        () => false,
+      )
+      .then((ready) => {
+        this.ready = ready;
+        this.checkedAt = Date.now();
+        this.probing = undefined;
+      });
+    return this.probing;
+  }
+}
+
+export const shareAvailability = new ShareAvailability();
+
+/** The `/share` command a session lists while this server can publish a share. */
+export function shareCommands(): ReturnType<AgentBackend["commands"]>["commands"] {
+  return shareAvailability.available()
+    ? [
+        {
+          name: "share",
+          description: "Share session as an auto-redacted secret GitHub gist",
+          source: "builtin",
+        },
+      ]
+    : [];
 }
 
 async function defaultCreateSecretGist(htmlPath: string): Promise<GhCommandResult> {

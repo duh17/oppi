@@ -84,9 +84,16 @@ struct ChatTitleIconTests {
         let items = try #require(sessionMenuItems(of: control))
         #expect(items.header == "Review the icon work", "the header names the whole session")
         #expect(
-            items.actions == ["Copy Session ID", "Rename", "Share Session", "Edit Agent"],
-            "the menu offers what the title can do: \(items.actions)"
+            items.actions == ["Copy Session ID", "Rename", "Edit Agent"],
+            "without the server's /share command the menu offers no Share: \(items.actions)"
         )
+
+        host.chat.chatState.slashCommands = [SlashCommand(name: "share", description: "Share session", source: .builtin)]
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            host.window.layoutIfNeeded()
+            return sessionMenuItems(of: control)?.actions
+                == ["Copy Session ID", "Rename", "Share Session", "Edit Agent"]
+        }, "a server that can share lists /share, and the menu offers Share Session")
     }
 
     @Test func theMenuOpensTheAgentAndNamesPiForPiSessions() async throws {

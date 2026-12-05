@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { shareCommands } from "./session-share.js";
 import { readFile } from "node:fs/promises";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
 import {
@@ -1862,11 +1863,7 @@ export class DurableBackend implements AgentBackend {
           description: "Manually compact the session context",
           source: "builtin",
         },
-        {
-          name: "share",
-          description: "Share session as an auto-redacted secret GitHub gist",
-          source: "builtin",
-        },
+        ...shareCommands(),
         ...this.resources.skills.map((skill) => ({
           name: `skill:${skill.name}`,
           description: skill.description,

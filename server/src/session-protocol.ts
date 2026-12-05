@@ -235,9 +235,10 @@ function knownCodeOnlyErrorMessage(details: NormalizedErrorDetails): string | nu
 
 function looksLikeStructuredErrorText(value: string): boolean {
   const trimmed = value.trim();
+  // A JSON array, not bracketed prose such as `[share:gh_not_installed] GitHub CLI …`.
   return (
     trimmed.startsWith("{") ||
-    trimmed.startsWith("[") ||
+    /^\[\s*[[{"\]]/.test(trimmed) ||
     /"(?:error|message|code|type)"\s*:/.test(trimmed)
   );
 }
@@ -1298,6 +1299,7 @@ function translateEvent(event: AgentSessionEvent, ctx: TranslationContext): Serv
         event.toolName,
         details,
         !!event.isError,
+        finalText,
       );
       const outputPresentation = ctx.mobileRenderers.outputPresentation(
         event.toolName,
