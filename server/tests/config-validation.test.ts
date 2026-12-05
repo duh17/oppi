@@ -475,7 +475,7 @@ describe("Storage config validation", () => {
     });
   });
 
-  it.each(["openai", "openai-codex"])("rejects removed ASR provider %s", (provider) => {
+  it.each(["openai-codex"])("rejects removed ASR provider %s", (provider) => {
     const result = Storage.validateConfig(
       {
         ...Storage.getDefaultConfig(dir),
@@ -485,10 +485,10 @@ describe("Storage config validation", () => {
       true,
     );
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain("config.asr.provider: expected http or xai");
+    expect(result.errors).toContain("config.asr.provider: expected http, openai, or xai");
   });
 
-  it.each(["openai", "openai-codex"])(
+  it.each(["openai-codex"])(
     "does not turn removed %s into HTTP dictation on startup",
     (provider) => {
       writeFileSync(
@@ -517,7 +517,30 @@ describe("Storage config validation", () => {
       true,
     );
     expect(result.valid).toBe(false);
-    expect(result.errors).toContain("config.asr.provider: expected http or xai");
+    expect(result.errors).toContain("config.asr.provider: expected http, openai, or xai");
+  });
+
+  it("preserves an openai ASR provider with its model provider and language", () => {
+    const result = Storage.validateConfig(
+      {
+        ...Storage.getDefaultConfig(dir),
+        asr: {
+          provider: "openai",
+          modelProvider: "openrouter",
+          sttModel: "openai/whisper-large-v3-turbo",
+          language: "en",
+        },
+      },
+      dir,
+      true,
+    );
+    expect(result.valid).toBe(true);
+    expect(result.config?.asr).toEqual({
+      provider: "openai",
+      modelProvider: "openrouter",
+      sttModel: "openai/whisper-large-v3-turbo",
+      language: "en",
+    });
   });
 
   it("keeps a valid read-aloud config and never enables one from invalid tts", () => {
@@ -528,19 +551,104 @@ describe("Storage config validation", () => {
     expect(valid.valid).toBe(true);
     expect(valid.config?.tts).toEqual({ endpoint: "http://127.0.0.1:7938", voice: "elena" });
 
+    const openai = validate({
+      provider: "openai",
+      modelProvider: "openrouter",
+      model: "microsoft/mai-voice-2.1-flash",
+      voice: "en-US-Harper:MAI-Voice-2.1-Flash",
+      sampleRate: 24000,
+      responseFormat: "wav",
+    });
+    expect(openai.valid).toBe(true);
+    expect(openai.config?.tts).toEqual({
+      provider: "openai",
+      modelProvider: "openrouter",
+      model: "microsoft/mai-voice-2.1-flash",
+      voice: "en-US-Harper:MAI-Voice-2.1-Flash",
+      sampleRate: 24000,
+      responseFormat: "wav",
+    });
+
     for (const [tts, error] of [
       [
-        { provider: "openai", endpoint: "http://127.0.0.1:7938" },
-        "config.tts.provider: expected http, yuwp, or xai",
+        { provider: "http", endpoint: "http://127.0.0.1:7938" },
+        "config.tts.provider: expected openai, yuwp, or xai",
       ],
       [{ endpoint: "127.0.0.1:7938" }, "config.tts.endpoint: expected http(s) URL"],
-      [{ provider: "http" }, "config.tts.endpoint: required for provider http"],
+      [
+        { provider: "openai" },
+        "config.tts.endpoint: required for provider openai without modelProvider",
+      ],
+      [{ provider: "yuwp" }, "config.tts.endpoint: required for provider yuwp"],
       [{ provider: "xai", speed: 2 }, "config.tts.speed: unknown key"],
+      [
+        { provider: "openai", modelProvider: "openrouter", sampleRate: 7 },
+        "config.tts.sampleRate: expected an integer from 8000 to 48000",
+      ],
+      [
+        { provider: "openai", modelProvider: "openrouter", responseFormat: "mp3" },
+        "config.tts.responseFormat: expected pcm or wav",
+      ],
     ] as const) {
       const result = validate(tts);
       expect(result.valid, error).toBe(false);
       expect(result.errors).toContain(error);
     }
+  });
+
+  it("migrates tts http to openai with a /v1 base URL once", () => {
+    const raw = {
+      ...Storage.getDefaultConfig(dir),
+      configVersion: 4,
+      tts: { provider: "http", endpoint: "http://127.0.0.1:7938/", voice: "elena" },
+    };
+    const result = Storage.validateConfig(raw, dir, true);
+    expect(result.valid).toBe(true);
+    expect(result.config?.configVersion).toBe(5);
+    expect(result.config?.tts).toEqual({
+      provider: "openai",
+      endpoint: "http://127.0.0.1:7938/v1",
+      voice: "elena",
+      responseFormat: "wav",
+    });
+
+    const alreadyVersioned = Storage.validateConfig(
+      {
+        ...Storage.getDefaultConfig(dir),
+        configVersion: 4,
+        tts: { provider: "http", endpoint: "https://openrouter.ai/api/v1" },
+      },
+      dir,
+      true,
+    );
+    expect(alreadyVersioned.config?.tts?.endpoint).toBe("https://openrouter.ai/api/v1");
+  });
+
+  it("migrates endpoint-only read aloud but leaves an api.x.ai endpoint as xai", () => {
+    const migrated = Storage.validateConfig(
+      {
+        ...Storage.getDefaultConfig(dir),
+        configVersion: 4,
+        tts: { endpoint: "http://127.0.0.1:7938" },
+      },
+      dir,
+      true,
+    );
+    expect(migrated.config?.tts).toEqual({
+      endpoint: "http://127.0.0.1:7938/v1",
+      responseFormat: "wav",
+    });
+
+    const xai = Storage.validateConfig(
+      {
+        ...Storage.getDefaultConfig(dir),
+        configVersion: 4,
+        tts: { endpoint: "https://api.x.ai" },
+      },
+      dir,
+      true,
+    );
+    expect(xai.config?.tts).toEqual({ endpoint: "https://api.x.ai" });
   });
 
   it("omits asr when not present in config", () => {

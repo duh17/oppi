@@ -1,0 +1,1 @@
+- **Server:** Read aloud's OpenAI-compatible backend is now `tts.provider: openai` and streams `pcm` as the host returns it, using a Pi model provider's key and base URL (`tts.modelProvider`) or a keyless local `tts.endpoint`. `tts.responseFormat: "wav"` supports hosts without `pcm`; cloud hosts need `tts.model` and usually `tts.voice`. See [Voice](docs/server-admin.md#voice).

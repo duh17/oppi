@@ -290,24 +290,31 @@ export interface ServerConfig {
   pushRegistrations?: PushRegistration[];
 
   /**
-   * Read-aloud (text-to-speech) for chat messages. Enabled by `provider: "xai"`
-   * or a non-empty `endpoint`. Changes need a server restart: the running server
-   * serves its loaded config, and apps read `capabilities.speech` on connect.
+   * Read-aloud (text-to-speech) for chat messages. Enabled by `provider: "xai"`,
+   * a non-empty `endpoint`, or a `modelProvider` that resolves one. Changes need a
+   * server restart: the running server serves its loaded config, and apps read
+   * `capabilities.speech` on connect.
    */
   tts?: {
     /**
-     * Vendor. Omitted means infer from endpoint: api.x.ai is xai, else http.
-     * yuwp streams audio as it is synthesized; http waits for each passage's WAV.
+     * Vendor. Omitted means infer from endpoint: api.x.ai is xai, else openai.
+     * yuwp streams NDJSON audio; openai streams OpenAI PCM speech.
      */
-    provider?: "http" | "yuwp" | "xai";
-    /** Base URL. http/yuwp: the speech server. xai: defaults to https://api.x.ai. */
+    provider?: "openai" | "yuwp" | "xai";
+    /** Pi model provider whose credential and base URL read aloud uses. */
+    modelProvider?: string;
+    /** Base URL. openai: an OpenAI-style base URL including its version (`…/v1`). yuwp: the speech server. xai: defaults to https://api.x.ai. */
     endpoint?: string;
-    /** Model id for the http or yuwp backend. Omitted lets the backend choose. */
+    /** Model id for the openai or yuwp backend. Cloud hosts require one; a local server may choose. */
     model?: string;
-    /** Voice id. Omitted lets the backend choose its default voice. */
+    /** Voice id. Omitted lets the backend choose its default voice; cloud hosts usually require one. */
     voice?: string;
     /** BCP-47 language for xai. Defaults to `auto`. */
     language?: string;
+    /** openai `pcm` playback rate in Hz. Defaults to 24000 mono. */
+    sampleRate?: number;
+    /** openai response body: `pcm` (default, streamed) or `wav` (decoded with its header's rate). */
+    responseFormat?: "pcm" | "wav";
   };
 
   /**
@@ -318,10 +325,14 @@ export interface ServerConfig {
     /** Explicit backend. Omitted with a non-empty sttEndpoint means "http". */
     backend?: "http";
     /** STT vendor. Omitted means infer from sttEndpoint, else Yuwp/http. */
-    provider?: "http" | "xai";
+    provider?: "http" | "openai" | "xai";
+    /** Pi model provider whose credential and base URL an openai backend uses. */
+    modelProvider?: string;
     sttEndpoint?: string;
-    /** Model id for the HTTP/Yuwp backend. */
+    /** Model id for the HTTP/Yuwp or openai backend. */
     sttModel?: string;
+    /** BCP-47 language for openai transcription, when known. */
+    language?: string;
     /**
      * Live Voice media: local Yuwp ASR + TTS, Grok Voice (xAI realtime speech), or
      * OpenRouter (HTTP transcription and speech with the OpenRouter model credential).

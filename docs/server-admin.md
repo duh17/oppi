@@ -73,24 +73,37 @@ Three features use a voice backend. The app offers each only while its backend i
 
 | Feature | Config | Backends |
 |---|---|---|
-| Server dictation | `asr.provider`, `asr.sttEndpoint`, `asr.sttModel` | A Yuwp-compatible streaming endpoint, or `asr.provider: xai` with your xAI credential |
-| Read aloud | `tts.provider`, `tts.endpoint`, `tts.model`, `tts.voice`, `tts.language` | `yuwp`, `http` (OpenAI-compatible `POST /v1/audio/speech` returning WAV), or `xai` |
+| Server dictation | `asr.provider`, `asr.modelProvider`, `asr.sttEndpoint`, `asr.sttModel`, `asr.language` | A Yuwp-compatible streaming endpoint, `asr.provider: xai` with your xAI credential, or `asr.provider: openai` with any OpenAI-compatible host (OpenRouter, OpenAI, Groq, a local speaches/mlx-audio server) |
+| Read aloud | `tts.provider`, `tts.modelProvider`, `tts.endpoint`, `tts.model`, `tts.voice`, `tts.language`, `tts.sampleRate`, `tts.responseFormat` | `yuwp`, `openai` (OpenAI-compatible `POST /audio/speech`, streamed PCM or a decoded WAV), or `xai` |
 | Live Voice | `asr.liveVoiceBackend` | `yuwp` (uses `asr.sttEndpoint` and `tts`), `grok-voice`, or `openrouter` |
 
 ```bash
-# Dictation: a local Yuwp server, or xAI
+# Dictation: choose one backend
 oppi config set asr.sttEndpoint http://127.0.0.1:7936
 oppi config set asr.provider xai
+oppi config set asr '{"provider":"openai","modelProvider":"openrouter","sttModel":"openai/whisper-large-v3-turbo"}'
 
-# Read aloud: a local Yuwp server, or a Grok voice
+# Read aloud: choose one backend
 oppi config set tts '{"provider":"yuwp","endpoint":"http://127.0.0.1:7938","voice":"elena"}'
 oppi config set tts '{"provider":"xai","voice":"eve"}'
+oppi config set tts '{"provider":"openai","modelProvider":"openrouter","model":"microsoft/mai-voice-2.1-flash"}'
+
+# A keyless local OpenAI-compatible server takes the base URL including /v1
+# Add responseFormat wav for a host that only returns WAV; its header sets the rate.
+oppi config set asr '{"provider":"openai","sttEndpoint":"http://127.0.0.1:8000/v1"}'
+oppi config set tts '{"provider":"openai","endpoint":"http://127.0.0.1:8880/v1","responseFormat":"wav"}'
 
 oppi server restart
 ```
 
 - Dictation and read aloud need a restart. Live Voice reads its config at each call.
+- An `openai` backend with `modelProvider` reads **Ready** when that Pi model provider has a credential; there is no network probe. Its target names the host and model, such as `openrouter.ai · openai/whisper-large-v3-turbo`, so About This Server and AI-sharing consent show where audio goes.
+- A `modelProvider` the server does not know (a typo, or a provider an extension has not registered yet) reads **Not set up** with `Unknown model provider <id>`, so the app never offers a backend that would fail when it connects.
 - An HTTP backend counts as reachable when its origin answers any HTTP response, so a wrong path still reads **Ready** and a wrong port reads **Not reachable**. A cloud backend reads **Ready** once it has a credential.
+- Server dictation through `openai` has no live partials: text appears after each pause, about 800 ms plus one transcription request. Cancelling a take aborts uploads in flight.
+- Read aloud through `openai` requests `pcm` and streams it as the host produces it. `tts.sampleRate` is the playback rate, 24000 mono by default; set it to what your host's `pcm` returns. A host without `pcm` keeps working with `tts.responseFormat: "wav"`: the complete WAV is decoded and its own rate is used. Configs migrated from `http` keep `wav`.
+- A cloud `openai` host requires `tts.model` and usually `tts.voice`. Without a model, read aloud reads **Not set up** instead of offering a control whose every request would fail.
+- The OpenAI adapter's endpoint is a base URL **including `/v1`**. An existing `tts.provider: http` config is migrated once to `openai`, with `/v1` added to its endpoint (no dual-read of `http`).
 - Live Voice on `yuwp` checks Yuwp's Live Voice route (`/v1/realtime`) instead of the origin. A Yuwp from before that route still serves dictation, but Live Voice reads **Not reachable** with "Update Yuwp" until Yuwp is updated.
 - When the server offers no dictation backend, the mic records on-device even with the engine set to **Server**.
 - A voice extension reads its own endpoint from `runtimeEnv`, for example `oppi config set runtimeEnv.TTS_BASE_URL http://127.0.0.1:7937`.

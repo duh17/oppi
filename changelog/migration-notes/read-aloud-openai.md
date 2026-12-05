@@ -1,0 +1,1 @@
+- **Server:** An existing `tts.provider: http` migrates once to `openai`, and its endpoint becomes the OpenAI-style base URL (`/v1` is added when missing). It keeps `responseFormat: "wav"`, so it requests the same WAV audio as before; `http` is no longer read, so a hand-written config with `provider: http` fails validation with the new allowed values.

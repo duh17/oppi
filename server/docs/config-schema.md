@@ -142,22 +142,27 @@ Configures routing for server-side dictation to an external STT backend.
 
 | Setting           | Type   | Default | Description                                                                                                                                                                                |
 | ----------------- | ------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `asr.provider`    | string | `http`  | STT vendor: `http` (Yuwp session API) or `xai`. Omitted infers `xai` from `api.x.ai`, else HTTP/Yuwp. Invalid providers fail validation and disable dictation on startup. |
-| `asr.sttEndpoint` | string | -       | STT backend base URL. Required for Yuwp/`http`. Optional override for xAI (`https://api.x.ai`). A non-empty value with a valid provider, or `provider: xai`, enables server dictation. Oppi does not persist dictation audio locally. Leftover `asr.backend: pi-extension` and `asr.extension` values are ignored on load. |
-| `asr.sttModel`    | string | -       | HTTP/Yuwp model id; defaults to the bundled Qwen3 ASR id. xAI's official STT API does not take a model id.                                       |
+| `asr.provider`    | string | `http`  | STT vendor: `http` (Yuwp session API), `openai` (OpenAI-compatible transcription), or `xai`. Omitted infers `xai` from `api.x.ai`, else HTTP/Yuwp. Invalid providers fail validation and disable dictation on startup. |
+| `asr.modelProvider` | string | -     | Pi model provider id for an `openai` backend, such as `openrouter`, `openai`, `groq`, or a `models.json` provider. Its key resolves as model keys do (Pi `auth.json`, stored key, or its API-key environment variable); its base URL is the provider's, with a `models.json` override first. The config never holds the key. A provider the runtime does not know keeps dictation off (`not_configured` with `Unknown model provider …`) instead of failing when the app connects. |
+| `asr.sttEndpoint` | string | -       | STT backend base URL. Required for Yuwp/`http`. For `openai` without `modelProvider`, an OpenAI-style base URL **including `/v1`** for a keyless local server. Optional override for xAI (`https://api.x.ai`). A non-empty value with a valid provider, or `provider: xai`/`openai`, enables server dictation. Oppi does not persist dictation audio locally. Leftover `asr.backend: pi-extension` and `asr.extension` values are ignored on load. |
+| `asr.sttModel`    | string | -       | HTTP/Yuwp or openai model id; defaults to the bundled Qwen3 ASR id for Yuwp, `openai/whisper-large-v3-turbo` for `openai` + `modelProvider: openrouter`, else `whisper-1`. xAI's official STT API does not take a model id. |
+| `asr.language`    | string | -       | `openai` only: BCP-47 language sent with each upload. Omitted lets the host detect it. |
 | `asr.liveVoiceBackend` | string | `yuwp` | Live Voice media for a call on a session. The session's agent answers with its `speak` tool. `yuwp` uses local ASR (`asr.sttEndpoint`), sends the session one message each time the user pauses, and speaks with the read-aloud `tts` engine and voice (silent without `tts`). `grok-voice` uses xAI realtime speech with the server's xAI sign-in or API key: Grok listens, passes what the user asks to the session, and says the agent's `speak` text. It speaks in `tts.voice` when `tts` uses xAI, else `eve`. `openrouter` uses OpenRouter's HTTP transcription and speech endpoints with the server's OpenRouter credential (stored API key or `OPENROUTER_API_KEY`), ignores `asr.sttEndpoint` and `tts`, and sends the session one message each time the user pauses ([OpenRouter Live Voice](asr.md#live-voice-openrouter)). Each new call reads `asr` and `tts` from disk, so Live Voice changes need no restart; server dictation and read aloud still do. |
 
 ### Read aloud
 
-Text-to-speech for the speaker under an assistant reply, and the voice of a local Live Voice call. Setting `tts.provider` to `xai`, or a non-empty `tts.endpoint`, turns it on. Read-aloud changes need a server restart; Live Voice picks up `tts` on its next call. See [Read aloud](../../docs/server-admin.md#voice).
+Text-to-speech for the speaker under an assistant reply, and the voice of a local Live Voice call. Setting `tts.provider` to `xai`, `openai` with a `modelProvider` or `endpoint`, or a non-empty `tts.endpoint`, turns it on. Read-aloud changes need a server restart; Live Voice picks up `tts` on its next call. See [Read aloud](../../docs/server-admin.md#voice).
 
 | Setting        | Type   | Default | Description |
 | -------------- | ------ | ------- | ----------- |
-| `tts.provider` | string | -       | `yuwp` (Yuwp `POST /v1/audio/speech` with `stream: true`; audio streams while each passage is synthesized), `http` (OpenAI-compatible `POST /v1/audio/speech` returning WAV per passage), or `xai` (Grok voice). Omitted infers `xai` from an `api.x.ai` endpoint, else `http`. Any other value fails validation and leaves read aloud off. |
-| `tts.endpoint` | string | -       | Speech server base URL (`http` or `https`). Required for `http` and `yuwp`; `xai` defaults to `https://api.x.ai`. |
-| `tts.model`    | string | -       | Model id sent to an `http` or `yuwp` backend. Omitted lets the backend choose. |
-| `tts.voice`    | string | -       | Voice id, such as a saved Yuwp voice or a Grok voice like `eve`. Omitted uses the backend's default voice. |
+| `tts.provider` | string | -       | `yuwp` (Yuwp `POST /v1/audio/speech` with `stream: true`; audio streams while each passage is synthesized), `openai` (OpenAI-compatible `POST /audio/speech` requesting `pcm` by default, or `wav`, streamed as it arrives), or `xai` (Grok voice). Omitted infers `xai` from an `api.x.ai` endpoint, else `openai`. Any other value fails validation and leaves read aloud off. |
+| `tts.modelProvider` | string | -    | Pi model provider id for an `openai` backend. Its key resolves as model keys do and its base URL is the provider's (`models.json` override first, else Pi's default). With no `tts.model`, health keeps read aloud off (`not_configured`), because cloud hosts reject every request without one. |
+| `tts.endpoint` | string | -       | `openai`: an OpenAI-style base URL **including `/v1`**, used when `modelProvider` is unset (a keyless local server). `yuwp`: the Yuwp speech server. `xai`: defaults to `https://api.x.ai`. |
+| `tts.model`    | string | -       | Model id sent to an `openai` or `yuwp` backend. Cloud hosts require one; a keyless local server may choose its own. |
+| `tts.voice`    | string | -       | Voice id, such as a saved Yuwp voice, a host's voice name, or a Grok voice like `eve`. Omitted uses the backend's default voice; cloud hosts usually require one. |
 | `tts.language` | string | `auto`  | `xai` only: BCP-47 language code, or `auto`. |
+| `tts.sampleRate` | number | `24000` | `openai` with `responseFormat: "pcm"` only: playback rate of the host's mono 16-bit `pcm`. |
+| `tts.responseFormat` | string | `pcm` | `openai` only: `pcm` (raw 16-bit mono at `sampleRate`, streamed as it arrives) or `wav` (a complete body decoded from its own header, including its rate). Configs migrated from the old `http` provider keep `wav`. |
 
 ### Images
 
@@ -225,6 +230,8 @@ Examples:
 ```bash
 oppi config get asr.sttEndpoint
 oppi config set asr.sttEndpoint http://127.0.0.1:7936
+oppi config set asr '{"provider":"openai","modelProvider":"openrouter","sttModel":"openai/whisper-large-v3-turbo"}'
+oppi config set tts '{"provider":"openai","modelProvider":"openrouter","model":"microsoft/mai-voice-2.1-flash"}'
 oppi config set asr.liveVoiceBackend yuwp
 oppi config set images.autoResize false
 oppi config set oppiDocsPrompt.enabled true

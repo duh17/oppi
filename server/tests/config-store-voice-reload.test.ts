@@ -24,13 +24,13 @@ describe("ConfigStore.readVoiceConfig", () => {
     const cli = new ConfigStore(dataDir);
     cli.updateConfig({
       asr: { sttEndpoint: "http://127.0.0.1:7936", liveVoiceBackend: "yuwp" },
-      tts: { provider: "http", endpoint: "http://127.0.0.1:7938", voice: "elena" },
+      tts: { provider: "openai", endpoint: "http://127.0.0.1:7938/v1", voice: "elena" },
     });
 
     expect(server.getConfig().asr?.liveVoiceBackend).toBe("grok-voice");
     expect(server.readVoiceConfig()).toEqual({
       asr: { sttEndpoint: "http://127.0.0.1:7936", liveVoiceBackend: "yuwp" },
-      tts: { provider: "http", endpoint: "http://127.0.0.1:7938", voice: "elena" },
+      tts: { provider: "openai", endpoint: "http://127.0.0.1:7938/v1", voice: "elena" },
     });
   });
 

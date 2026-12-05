@@ -1,0 +1,273 @@
+/**
+ * Dictation through an OpenAI-compatible `POST {baseUrl}/audio/transcriptions`.
+ *
+ * The phone streams 16 kHz PCM; there are no live partials here. The server cuts
+ * utterances at pauses with the shared energy segmenter and uploads each closed one as
+ * a WAV multipart request, so text appears segment by segment. `stop` flushes the open
+ * tail and resolves the final transcript; `dispose` (cancel) aborts uploads in flight.
+ *
+ * Served by OpenAI, OpenRouter, Groq, Together, and local servers such as speaches,
+ * Kokoro-FastAPI and mlx-audio. The base URL includes its version (`…/v1`).
+ */
+
+import { createLogger } from "./logger.js";
+import {
+  SttSessionCreateError,
+  type SttFinalTranscript,
+  type SttProvider,
+  type SttStartOptions,
+  type SttStartResult,
+  type SttTranscriptUpdate,
+} from "./stt-provider.js";
+import { EnergyVoiceSegmenter, pcm16kToWav } from "./voice-segmenter.js";
+
+const log = createLogger({ base: { component: "openai_stt_provider" } });
+
+/**
+ * A pause that ends a dictation utterance. Shorter than Live Voice's two-second turn:
+ * dictation text settles sooner, and a mid-sentence breath does not split the take.
+ */
+export const DICTATION_SILENCE_MS = 800;
+/**
+ * One upload's bound. OpenRouter's upstreams time out after 60 s of processing; 30 s
+ * leaves room under that while the phone still waits for a segment's text.
+ */
+const TRANSCRIPTION_TIMEOUT_MS = 30_000;
+/** Keeps a host prompt bounded; the app's consented hint list is already capped in bytes. */
+const MAX_PROMPT_CHARS = 1_000;
+
+export interface OpenAiSttOptions {
+  /**
+   * OpenAI-style base URL including its version, e.g. `https://openrouter.ai/api/v1`.
+   * A function resolves it at each `start()`, so a provider whose runtime entry appears
+   * after the take's manager was built is still found.
+   */
+  baseUrl: string | (() => string | undefined);
+  model: string;
+  /** BCP-47 language when known; omitted lets the backend detect it. */
+  language?: string;
+  /** Resolves the host credential. Omitted for a keyless local server. */
+  resolveApiKey?: () => Promise<string | undefined>;
+  fetchFn?: typeof globalThis.fetch;
+  silenceDurationMs?: number;
+  transcriptionTimeoutMs?: number;
+}
+
+/** What the upload sends besides the audio. */
+interface UploadForm {
+  model: string;
+  language?: string;
+  prompt?: string;
+}
+
+export class OpenAiSttProvider implements SttProvider {
+  readonly name = "openai";
+  readonly model: string;
+  private readonly baseUrlOption: string | (() => string | undefined);
+  /** This take's resolved base URL; empty until a start finds one. */
+  private baseUrl = "";
+  private readonly language: string | undefined;
+  private readonly resolveApiKey: (() => Promise<string | undefined>) | undefined;
+  private readonly fetchFn: typeof globalThis.fetch;
+  private readonly silenceDurationMs: number;
+  private readonly transcriptionTimeoutMs: number;
+
+  private tokenCb: ((update: SttTranscriptUpdate) => void) | null = null;
+  private segmenter: EnergyVoiceSegmenter | undefined;
+  private form: UploadForm | undefined;
+  /** Resolved once per take; undefined for a keyless local server. */
+  private apiKey: string | undefined;
+  /** Audio that arrived while `start` was still resolving the credential. */
+  private pendingPcm: Buffer[] = [];
+  /** Settled text from every uploaded segment, joined in the order spoken. */
+  private committedText = "";
+  /** Serializes uploads so text is committed in order even when a host is slow. */
+  private chain: Promise<void> = Promise.resolve();
+  /** The take's requests; aborted by dispose and by a newer start. */
+  private takeAbort = new AbortController();
+  private stopped = false;
+  private disposed = false;
+  private authFailed = false;
+  private uploadFailed = false;
+
+  constructor(options: OpenAiSttOptions) {
+    this.baseUrlOption = options.baseUrl;
+    this.model = options.model;
+    this.language = options.language?.trim() || undefined;
+    this.resolveApiKey = options.resolveApiKey;
+    this.fetchFn = options.fetchFn ?? globalThis.fetch;
+    this.silenceDurationMs = options.silenceDurationMs ?? DICTATION_SILENCE_MS;
+    this.transcriptionTimeoutMs = options.transcriptionTimeoutMs ?? TRANSCRIPTION_TIMEOUT_MS;
+  }
+
+  async start(options?: SttStartOptions): Promise<SttStartResult> {
+    this.takeAbort.abort();
+    this.takeAbort = new AbortController();
+    this.committedText = "";
+    this.stopped = false;
+    this.disposed = false;
+    this.authFailed = false;
+    this.uploadFailed = false;
+    this.chain = Promise.resolve();
+    this.pendingPcm = [];
+    // The previous take's segmenter must not receive this take's opening audio while the
+    // base URL and credential resolve; feedAudio parks it in pendingPcm instead.
+    this.segmenter = undefined;
+    const prompt = promptFromContext(options?.contextualStrings);
+    this.form = {
+      model: this.model,
+      ...(this.language ? { language: this.language } : {}),
+      ...(prompt ? { prompt } : {}),
+    };
+    this.apiKey = undefined;
+    const baseUrl = (
+      typeof this.baseUrlOption === "function" ? this.baseUrlOption() : this.baseUrlOption
+    )
+      ?.trim()
+      .replace(/\/+$/, "");
+    if (!baseUrl) throw new SttSessionCreateError({ category: "config" });
+    this.baseUrl = baseUrl;
+
+    if (this.resolveApiKey) {
+      const key = (await this.resolveApiKey())?.trim();
+      if (!key) throw new SttSessionCreateError({ category: "auth" });
+      this.apiKey = key;
+    }
+
+    this.segmenter = new EnergyVoiceSegmenter(
+      { silenceDurationMs: this.silenceDurationMs },
+      {
+        speechStarted: () => undefined,
+        utterance: (pcm) => this.enqueue(pcm),
+      },
+    );
+    const pending = this.pendingPcm;
+    this.pendingPcm = [];
+    for (const pcm of pending) this.segmenter.feedAudio(pcm);
+    return { contextApplied: prompt !== undefined };
+  }
+
+  feedAudio(pcm: Buffer): void {
+    if (this.stopped || this.disposed || this.authFailed) return;
+    if (!this.segmenter) {
+      this.pendingPcm.push(pcm);
+      return;
+    }
+    this.segmenter.feedAudio(pcm);
+  }
+
+  onToken(cb: (update: SttTranscriptUpdate) => void): void {
+    this.tokenCb = cb;
+  }
+
+  async stop(): Promise<SttFinalTranscript> {
+    this.stopped = true;
+    // What the caller said after the last pause is still uploaded.
+    if (this.segmenter?.hasOpenUtterance) this.segmenter.cut("call_stop");
+    await this.chain;
+    if (this.authFailed) throw new SttSessionCreateError({ category: "auth" });
+    return {
+      text: this.committedText,
+      committedText: this.committedText,
+      ...(this.uploadFailed ? { incomplete: "stt_audio_lost" as const } : {}),
+    };
+  }
+
+  /** Cancel: drop buffered audio and abort uploads in flight. */
+  async dispose(): Promise<void> {
+    this.disposed = true;
+    this.stopped = true;
+    this.segmenter = undefined;
+    this.pendingPcm = [];
+    this.takeAbort.abort();
+    this.chain = Promise.resolve();
+  }
+
+  // ─── Internals ───
+
+  private enqueue(pcm: Buffer): void {
+    const take = this.takeAbort.signal;
+    this.chain = this.chain
+      .then(() => this.upload(pcm, take))
+      .catch((error: unknown) => {
+        this.uploadFailed = true;
+        log.warn("openai_stt.transcription.failed", {
+          error: error instanceof Error ? error.message : String(error),
+        });
+      });
+  }
+
+  /** One WAV upload. Records a failure; never rejects the take. */
+  private async upload(pcm: Buffer, take: AbortSignal): Promise<void> {
+    const form = this.form;
+    if (!form || this.disposed || this.authFailed || take.aborted) return;
+
+    const body = new FormData();
+    body.append(
+      "file",
+      new Blob([new Uint8Array(pcm16kToWav(pcm))], { type: "audio/wav" }),
+      "audio.wav",
+    );
+    body.append("model", form.model);
+    if (form.language) body.append("language", form.language);
+    if (form.prompt) body.append("prompt", form.prompt);
+
+    try {
+      const apiKey = this.apiKey;
+      const response = await this.fetchFn(`${this.baseUrl}/audio/transcriptions`, {
+        method: "POST",
+        headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : undefined,
+        body,
+        signal: AbortSignal.any([take, AbortSignal.timeout(this.transcriptionTimeoutMs)]),
+      });
+      if (take.aborted || this.disposed) {
+        await response.body?.cancel().catch(() => undefined);
+        return;
+      }
+      if (response.status === 401 || response.status === 403) {
+        await response.body?.cancel().catch(() => undefined);
+        this.authFailed = true;
+        return;
+      }
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined);
+        this.uploadFailed = true;
+        log.warn("openai_stt.transcription.failed", { status: response.status });
+        return;
+      }
+      const data = (await response.json()) as { text?: unknown };
+      if (take.aborted || this.disposed) return;
+      const text = typeof data.text === "string" ? data.text.trim() : "";
+      if (typeof data.text !== "string") {
+        this.uploadFailed = true;
+        return;
+      }
+      if (!text) return;
+      this.committedText = this.committedText ? `${this.committedText} ${text}` : text;
+      this.tokenCb?.({ text: this.committedText, committedText: this.committedText });
+    } catch (error) {
+      if (take.aborted || this.disposed) return;
+      this.uploadFailed = true;
+      log.warn("openai_stt.transcription.failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+}
+
+/**
+ * The consented phrases as a prompt for the host. Empty hints send no prompt; the cap
+ * never splits a phrase.
+ */
+function promptFromContext(contextualStrings: readonly string[] | undefined): string | undefined {
+  if (!contextualStrings || contextualStrings.length === 0) return undefined;
+  const phrases: string[] = [];
+  let length = 0;
+  for (const phrase of contextualStrings) {
+    const next = length + (phrases.length > 0 ? 2 : 0) + phrase.length;
+    if (next > MAX_PROMPT_CHARS) break;
+    phrases.push(phrase);
+    length = next;
+  }
+  return phrases.length > 0 ? phrases.join(", ") : undefined;
+}

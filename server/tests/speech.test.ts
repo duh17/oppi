@@ -7,6 +7,8 @@ import { createSpeechRoutes } from "../src/routes/speech.js";
 import type { RouteContext } from "../src/routes/types.js";
 import {
   decodeWavToPcm16,
+  isSpeechEnabled,
+  resolveTtsProvider,
   speakableText,
   speechPassages,
   type SpeechBackendObserver,
@@ -38,6 +40,13 @@ async function readJson(req: IncomingMessage): Promise<Record<string, unknown>> 
   return JSON.parse(Buffer.concat(chunks).toString("utf8")) as Record<string, unknown>;
 }
 
+/** 16-bit mono PCM. */
+function pcm16(values: number[]): Buffer {
+  const out = Buffer.alloc(values.length * 2);
+  values.forEach((value, index) => out.writeInt16LE(value, index * 2));
+  return out;
+}
+
 /** Float32 mono WAV with a JUNK chunk before fmt, the way Yuwp writes it. */
 function float32Wav(samples: number[], sampleRate = 44_100): Buffer {
   const junk = Buffer.alloc(8 + 28);
@@ -63,20 +72,16 @@ function float32Wav(samples: number[], sampleRate = 44_100): Buffer {
   return Buffer.concat([header, junk, fmt, data]);
 }
 
-function pcm16(values: number[]): Buffer {
-  const out = Buffer.alloc(values.length * 2);
-  values.forEach((value, index) => out.writeInt16LE(value, index * 2));
-  return out;
-}
-
 async function speechServer(
   tts: TtsConfig | undefined,
-  xaiKey?: string,
+  auth?: string,
   observer?: SpeechBackendObserver,
+  providerBaseUrl?: (providerId: string) => string | undefined,
 ): Promise<string> {
   const ctx = {
     storage: { getConfig: () => ({ tts }) },
-    getProviderAuth: async () => (xaiKey ? { auth: { apiKey: xaiKey } } : undefined),
+    getProviderAuth: async () => (auth ? { auth: { apiKey: auth } } : undefined),
+    getProviderBaseUrl: providerBaseUrl,
     voiceBackendHealth: observer,
   } as unknown as RouteContext;
   const route = createSpeechRoutes(ctx, createRouteHelpers());
@@ -92,6 +97,16 @@ async function speechServer(
     );
   });
 }
+
+describe("read-aloud provider", () => {
+  it("infers openai from an endpoint and never reads the retired http provider", () => {
+    expect(resolveTtsProvider({ endpoint: "http://127.0.0.1:8880/v1" })).toBe("openai");
+    expect(resolveTtsProvider({ endpoint: "https://api.x.ai" })).toBe("xai");
+    const retired = { provider: "http", endpoint: "http://127.0.0.1:8880/v1" } as never;
+    expect(resolveTtsProvider(retired)).toBeUndefined();
+    expect(isSpeechEnabled(retired)).toBe(false);
+  });
+});
 
 describe("read-aloud text", () => {
   it("speaks prose, link labels, and list items, but not code, images, or URLs", () => {
@@ -182,10 +197,14 @@ describe("POST /speech", () => {
     const backend = await listen(async (req, res) => {
       const body = await readJson(req);
       requests.push({ path: req.url, ...body });
-      res.writeHead(200, { "Content-Type": "audio/wav" });
-      res.end(float32Wav([requests.length / 10]));
+      res.writeHead(200, { "Content-Type": "audio/pcm" });
+      res.end(pcm16([requests.length]));
     });
-    const server = await speechServer({ endpoint: backend, model: "drama3", voice: "elena" });
+    const server = await speechServer({
+      endpoint: `${backend}/v1`,
+      model: "drama3",
+      voice: "elena",
+    });
     const text = [
       "First paragraph is short.",
       "",
@@ -200,21 +219,96 @@ describe("POST /speech", () => {
 
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("audio/pcm; codecs=s16le");
-    expect(response.headers.get("x-oppi-sample-rate")).toBe("44100");
+    expect(response.headers.get("x-oppi-sample-rate")).toBe("24000");
     expect(response.headers.get("x-oppi-channels")).toBe("1");
     expect(requests.length).toBeGreaterThan(1);
     expect(requests[0]).toMatchObject({
       path: "/v1/audio/speech",
       model: "drama3",
       voice: "elena",
-      response_format: "wav",
+      response_format: "pcm",
       input: expect.stringContaining("First paragraph is short."),
     });
-    expect(body).toEqual(
-      Buffer.concat(
-        requests.map((_, index) => decodeWavToPcm16(float32Wav([(index + 1) / 10])).pcm),
-      ),
+    expect(body).toEqual(Buffer.concat(requests.map((_, index) => pcm16([index + 1]))));
+  });
+
+  it("decodes a WAV body with the rate from its header when responseFormat is wav", async () => {
+    const requests: Record<string, unknown>[] = [];
+    const backend = await listen(async (req, res) => {
+      const body = await readJson(req);
+      requests.push({ path: req.url, ...body });
+      res.writeHead(200, { "Content-Type": "audio/wav" });
+      res.end(float32Wav([requests.length / 10]));
+    });
+    const server = await speechServer({
+      endpoint: `${backend}/v1`,
+      model: "drama3",
+      voice: "elena",
+      responseFormat: "wav",
+    });
+
+    const response = await fetch(`${server}/speech`, {
+      method: "POST",
+      body: JSON.stringify({ text: "Hello there." }),
+    });
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-oppi-sample-rate")).toBe("44100");
+    expect(Buffer.from(await response.arrayBuffer())).toEqual(
+      decodeWavToPcm16(float32Wav([0.1])).pcm,
     );
+    expect(requests).toEqual([
+      {
+        path: "/v1/audio/speech",
+        model: "drama3",
+        input: "Hello there.",
+        voice: "elena",
+        response_format: "wav",
+      },
+    ]);
+  });
+
+  it("streams OpenAI PCM chunks with the provider's Bearer as they arrive", async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let seen: { auth?: string; path?: string; body?: Record<string, unknown> } = {};
+    const backend = await listen(async (req, res) => {
+      seen = { auth: req.headers.authorization, path: req.url, body: await readJson(req) };
+      res.writeHead(200, { "Content-Type": "audio/pcm" });
+      res.write(pcm16([1]));
+      await gate;
+      res.end(pcm16([2]));
+    });
+    const server = await speechServer(
+      { provider: "openai", modelProvider: "openrouter", model: "voice-model", voice: "v" },
+      "sk-or-test",
+      undefined,
+      () => `${backend}/api/v1`,
+    );
+
+    const response = await fetch(`${server}/speech`, {
+      method: "POST",
+      body: JSON.stringify({ text: "Hello there." }),
+    });
+    const reader = response.body!.getReader();
+    const opening = await reader.read();
+    expect(Buffer.from(opening.value!)).toEqual(pcm16([1]));
+    release();
+    const chunks = [Buffer.from(opening.value!)];
+    for (let next = await reader.read(); !next.done; next = await reader.read()) {
+      chunks.push(Buffer.from(next.value));
+    }
+
+    expect(response.headers.get("x-oppi-sample-rate")).toBe("24000");
+    expect(Buffer.concat(chunks)).toEqual(pcm16([1, 2]));
+    expect(seen.auth).toBe("Bearer sk-or-test");
+    expect(seen.path).toBe("/api/v1/audio/speech");
+    expect(seen.body).toEqual({
+      model: "voice-model",
+      input: "Hello there.",
+      voice: "v",
+      response_format: "pcm",
+    });
   });
 
   it("plays Yuwp audio as it streams, before the passage finishes synthesizing", async () => {
@@ -354,7 +448,7 @@ describe("POST /speech", () => {
     });
     const cases: Array<[TtsConfig | undefined, unknown, number, string]> = [
       [undefined, { text: "Hi." }, 404, "not configured"],
-      [{ endpoint: failing }, { text: "Hi." }, 502, "model not loaded"],
+      [{ endpoint: failing }, { text: "Hi." }, 502, "TTS backend returned 500"],
       [{ endpoint: failing }, { text: "```\ncode only\n```" }, 400, "Nothing to read"],
       [{ endpoint: failing }, { nope: true }, 400, "Expected text"],
     ];

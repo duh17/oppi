@@ -466,15 +466,20 @@ describe("continuous voice media", () => {
   });
 
   it("speaks with the read-aloud voice at the phone's 24 kHz whatever rate the engine uses", async () => {
-    // Drama 3 returns 44.1 kHz float WAV; played as 24 kHz it would sound slow and low.
+    // An OpenAI-compatible host returning 44.1 kHz PCM; played as 24 kHz it would sound slow and low.
     const engineRate = 44_100;
     const requests: Record<string, unknown>[] = [];
     const fetchFn = (async (_url: string, init: RequestInit) => {
       requests.push(JSON.parse(String(init.body)) as Record<string, unknown>);
-      return new Response(floatMonoWav(new Array(engineRate / 10).fill(0.25), engineRate));
+      return new Response(monoPcm16(new Array(engineRate / 10).fill(0.25)));
     }) as unknown as typeof fetch;
     const tts = new ReadAloudLiveVoiceTts(
-      { provider: "http", endpoint: "http://127.0.0.1:7938", voice: "elena" },
+      {
+        provider: "openai",
+        endpoint: "http://127.0.0.1:7938/v1",
+        voice: "elena",
+        sampleRate: engineRate,
+      },
       { fetchFn },
     );
 
@@ -487,7 +492,7 @@ describe("continuous voice media", () => {
     }
 
     const pcm = Buffer.concat(chunks);
-    expect(requests).toEqual([expect.objectContaining({ voice: "elena" })]);
+    expect(requests).toEqual([expect.objectContaining({ voice: "elena", response_format: "pcm" })]);
     expect(pcm.length / 2).toBe(LIVE_VOICE_PLAYBACK_SAMPLE_RATE / 10);
     expect(pcm.readInt16LE(0)).toBe(Math.round(0.25 * 32767));
     expect(pcm.readInt16LE(pcm.length - 2)).toBe(Math.round(0.25 * 32767));
@@ -1187,24 +1192,10 @@ class GateableTtsPort implements LiveVoiceTtsPort {
   }
 }
 
-function floatMonoWav(samples: number[], sampleRate: number): Buffer {
-  const header = Buffer.alloc(44);
-  header.write("RIFF", 0);
-  header.writeUInt32LE(36 + samples.length * 4, 4);
-  header.write("WAVE", 8);
-  header.write("fmt ", 12);
-  header.writeUInt32LE(16, 16);
-  header.writeUInt16LE(3, 20);
-  header.writeUInt16LE(1, 22);
-  header.writeUInt32LE(sampleRate, 24);
-  header.writeUInt32LE(sampleRate * 4, 28);
-  header.writeUInt16LE(4, 32);
-  header.writeUInt16LE(32, 34);
-  header.write("data", 36);
-  header.writeUInt32LE(samples.length * 4, 40);
-  const data = Buffer.alloc(samples.length * 4);
-  samples.forEach((sample, index) => data.writeFloatLE(sample, index * 4));
-  return Buffer.concat([header, data]);
+function monoPcm16(samples: number[]): Buffer {
+  const pcm = Buffer.alloc(samples.length * 2);
+  samples.forEach((sample, index) => pcm.writeInt16LE(Math.round(sample * 32767), index * 2));
+  return pcm;
 }
 
 function abortError(): Error {

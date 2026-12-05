@@ -2,16 +2,17 @@
  * Read-aloud synthesis for chat messages (`POST /speech`).
  *
  * `tts.provider` picks the backend:
- *   yuwp — Yuwp's `POST {endpoint}/v1/audio/speech` with `stream: true`, so audio
- *          arrives while the passage is still being synthesized.
- *   http — OpenAI-compatible `POST {endpoint}/v1/audio/speech` returning WAV
- *          (a local OpenAI-compatible server and similar).
- *   xai  — Grok `POST {endpoint}/v1/tts` with raw PCM output.
- *          Docs: https://docs.x.ai/developers/model-capabilities/audio/text-to-speech
+ *   yuwp   — Yuwp's `POST {endpoint}/v1/audio/speech` with `stream: true`, so audio
+ *            arrives while the passage is still being synthesized.
+ *   openai — OpenAI-compatible `POST {baseUrl}/audio/speech` requesting `pcm` (the
+ *            default) or `wav` when `tts.responseFormat` is set, delivered as the host
+ *            produces it (OpenAI, OpenRouter, Groq, or a local server).
+ *   xai    — Grok `POST {endpoint}/v1/tts` with raw PCM output.
+ *            Docs: https://docs.x.ai/developers/model-capabilities/audio/text-to-speech
  *
  * A message is read as short passages synthesized in order, so playback starts
  * after the first passage instead of after the whole message. Every provider's
- * audio is normalized to 16-bit little-endian PCM at the provider's own rate.
+ * audio is 16-bit little-endian PCM at the provider's own rate.
  */
 
 import { resolveSttBearerToken, type SttGetAuth } from "./create-stt-provider.js";
@@ -22,6 +23,8 @@ export type TtsConfig = NonNullable<ServerConfig["tts"]>;
 export type TtsProviderId = NonNullable<TtsConfig["provider"]>;
 
 export const DEFAULT_XAI_TTS_ENDPOINT = "https://api.x.ai";
+/** OpenRouter documents `pcm` from its speech models as 24 kHz mono. */
+export const DEFAULT_OPENAI_TTS_SAMPLE_RATE = 24_000;
 /** xAI's unary limit; also a sane bound for one read-aloud request. */
 export const SPEECH_MAX_TEXT_CHARS = 60_000;
 const XAI_PCM_SAMPLE_RATE = 24_000;
@@ -39,17 +42,19 @@ export interface PcmAudio {
 export class SpeechError extends HttpStatusError {}
 
 export function resolveTtsProvider(tts: TtsConfig | undefined): TtsProviderId | undefined {
-  if (tts?.provider === "http" || tts?.provider === "yuwp" || tts?.provider === "xai") {
-    return tts.provider;
+  if (tts?.provider !== undefined) {
+    return tts.provider === "openai" || tts.provider === "yuwp" || tts.provider === "xai"
+      ? tts.provider
+      : undefined;
   }
   const endpoint = tts?.endpoint?.trim();
   if (!endpoint) return undefined;
   try {
     if (new URL(endpoint).hostname.toLowerCase() === "api.x.ai") return "xai";
   } catch {
-    return "http";
+    return "openai";
   }
-  return "http";
+  return "openai";
 }
 
 /**
@@ -59,7 +64,10 @@ export function resolveTtsProvider(tts: TtsConfig | undefined): TtsProviderId | 
 export function isSpeechEnabled(tts: TtsConfig | undefined): boolean {
   const provider = resolveTtsProvider(tts);
   if (provider === "xai") return true;
-  return (provider === "http" || provider === "yuwp") && (tts?.endpoint?.trim().length ?? 0) > 0;
+  if (provider === "openai") {
+    return Boolean(tts?.modelProvider?.trim() || tts?.endpoint?.trim());
+  }
+  return provider === "yuwp" && (tts?.endpoint?.trim().length ?? 0) > 0;
 }
 
 // ─── Text ───
@@ -275,7 +283,9 @@ export interface SpeechDeps {
   fetchFn?: typeof globalThis.fetch;
   getAuth?: SttGetAuth;
   /** Test seam for credentials; production resolves Pi/Oppi provider auth. */
-  resolveApiKey?: (providerId: "xai") => Promise<string | undefined>;
+  resolveApiKey?: (providerId: string) => Promise<string | undefined>;
+  /** A Pi model provider's base URL, as the runtime resolves it. */
+  providerBaseUrl?: (providerId: string) => string | undefined;
   observer?: SpeechBackendObserver;
 }
 
@@ -288,15 +298,16 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
     throw new SpeechError(404, "Read aloud is not configured on this server");
   }
   const fetchFn = deps.fetchFn ?? globalThis.fetch;
+  const resolveApiKey = async (providerId: string): Promise<string | undefined> =>
+    (deps.resolveApiKey
+      ? await deps.resolveApiKey(providerId)
+      : await resolveSttBearerToken(providerId, { getAuth: deps.getAuth })
+    )?.trim();
 
   if (provider === "xai") {
     const endpoint = (tts.endpoint?.trim() || DEFAULT_XAI_TTS_ENDPOINT).replace(/\/+$/, "");
     return async function* (text, signal) {
-      const apiKey = (
-        deps.resolveApiKey
-          ? await deps.resolveApiKey("xai")
-          : await resolveSttBearerToken("xai", { getAuth: deps.getAuth })
-      )?.trim();
+      const apiKey = await resolveApiKey("xai");
       if (!apiKey) throw new SpeechError(503, "No xAI credentials for read aloud");
       const response = await fetchFn(`${endpoint}/v1/tts`, {
         method: "POST",
@@ -318,9 +329,83 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
     };
   }
 
+  if (provider === "openai") {
+    const modelProvider = tts.modelProvider?.trim();
+    const baseUrl = (modelProvider ? deps.providerBaseUrl?.(modelProvider) : tts.endpoint)
+      ?.trim()
+      .replace(/\/+$/, "");
+    if (!baseUrl) {
+      throw new SpeechError(
+        503,
+        modelProvider
+          ? `Unknown model provider "${modelProvider}" for read aloud`
+          : "Read aloud openai provider requires tts.endpoint or tts.modelProvider",
+      );
+    }
+    const sampleRate = tts.sampleRate ?? DEFAULT_OPENAI_TTS_SAMPLE_RATE;
+    const responseFormat = tts.responseFormat ?? "pcm";
+    return async function* (text, signal) {
+      // A keyless local server (speaches, Kokoro-FastAPI, mlx-audio) sends no Authorization.
+      const apiKey = modelProvider ? await resolveApiKey(modelProvider) : undefined;
+      if (modelProvider && !apiKey) {
+        throw new SpeechError(503, `No credentials for ${modelProvider} read aloud`);
+      }
+      let response: Response;
+      try {
+        response = await fetchFn(`${baseUrl}/audio/speech`, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+          },
+          body: JSON.stringify({
+            ...(tts.model ? { model: tts.model } : {}),
+            input: text,
+            ...(tts.voice ? { voice: tts.voice } : {}),
+            response_format: responseFormat,
+          }),
+          signal,
+        });
+      } catch (error) {
+        if (signal.aborted) throw error;
+        deps.observer?.connectFailed(baseUrl, error);
+        throw new SpeechError(503, `Read aloud backend at ${baseUrl} is not reachable`);
+      }
+      if (!response.ok) {
+        // The error body can echo the text read; only the status is kept.
+        await response.body?.cancel().catch(() => undefined);
+        deps.observer?.requestFailed(baseUrl, `TTS backend returned ${response.status}`);
+        throw new SpeechError(502, `TTS backend returned ${response.status}`);
+      }
+      if (!response.body) throw new SpeechError(502, "TTS backend returned no audio stream");
+      if (responseFormat === "wav") {
+        // A WAV body carries its own rate and channel count; decode it whole.
+        try {
+          const audio = decodeWavToPcm16(Buffer.from(await response.arrayBuffer()));
+          deps.observer?.requestSucceeded(baseUrl);
+          yield audio;
+        } catch (error) {
+          if (!signal.aborted) {
+            deps.observer?.requestFailed(baseUrl, "TTS backend could not synthesize");
+          }
+          throw error;
+        }
+        return;
+      }
+      try {
+        yield* openAiSpeechStream(response.body, sampleRate);
+        deps.observer?.requestSucceeded(baseUrl);
+      } catch (error) {
+        if (!signal.aborted) {
+          deps.observer?.requestFailed(baseUrl, "TTS backend could not synthesize");
+        }
+        throw error;
+      }
+    };
+  }
+
   const endpoint = (tts.endpoint ?? "").trim().replace(/\/+$/, "");
   const observer = deps.observer;
-  const streaming = provider === "yuwp";
   return async function* (text, signal) {
     let response: Response;
     try {
@@ -331,7 +416,7 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
           ...(tts.model ? { model: tts.model } : {}),
           input: text,
           ...(tts.voice ? { voice: tts.voice } : {}),
-          ...(streaming ? { stream: true } : { response_format: "wav" }),
+          stream: true,
         }),
         signal,
       });
@@ -341,11 +426,11 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
       throw new SpeechError(503, `Read aloud backend at ${endpoint} is not reachable`);
     }
     try {
-      if (streaming && response.ok) {
+      if (response.ok) {
         if (!response.body) throw new SpeechError(502, "TTS backend returned no audio stream");
         yield* yuwpSpeechStream(response.body);
       } else {
-        yield decodeWavToPcm16(await readOk(response, "TTS backend"));
+        await readOk(response, "TTS backend");
       }
       observer?.requestSucceeded(endpoint);
     } catch (error) {
@@ -363,6 +448,25 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
       throw error;
     }
   };
+}
+
+/**
+ * OpenAI-compatible speech with `response_format: "pcm"`: raw 16-bit little-endian mono
+ * at the configured rate, passed on as the host produces it. A network chunk can split a
+ * sample, so the odd byte waits for the next chunk.
+ */
+async function* openAiSpeechStream(
+  body: ReadableStream<Uint8Array>,
+  sampleRate: number,
+): AsyncGenerator<PcmAudio> {
+  let odd: Buffer | undefined;
+  for await (const chunk of body) {
+    let bytes = Buffer.from(chunk);
+    if (odd) bytes = Buffer.concat([odd, bytes]);
+    const even = bytes.length - (bytes.length % 2);
+    odd = even < bytes.length ? bytes.subarray(even) : undefined;
+    if (even > 0) yield { sampleRate, channels: 1, pcm: bytes.subarray(0, even) };
+  }
 }
 
 /** The backend reported a synthesis failure inside a stream; its text can echo the input. */

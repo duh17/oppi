@@ -64,6 +64,8 @@ export interface RouteContext {
   getProviderQuotasStatus?: () => Promise<ProviderQuotasStatus>;
   /** Configured provider credentials (API key or refreshed OAuth token), e.g. xAI for read aloud. */
   getProviderAuth?: SttGetAuth;
+  /** A Pi model provider's base URL, as Pi resolves models.json over its built-in defaults. */
+  getProviderBaseUrl?: (providerId: string) => string | undefined;
   /**
    * Voice backend states behind `capabilities.dictationStream`/`speech`/`liveVoice` and
    * `voiceBackends`; also told how each read-aloud request went.

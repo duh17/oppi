@@ -624,7 +624,7 @@ describe("Grok Voice media", () => {
     expect(grokVoiceFromTts({ endpoint: "https://api.x.ai", voice: "ara" })).toBe("ara");
     // A Yuwp voice name means nothing to xAI.
     expect(
-      grokVoiceFromTts({ provider: "http", endpoint: "http://127.0.0.1:7938", voice: "elena" }),
+      grokVoiceFromTts({ provider: "openai", endpoint: "http://127.0.0.1:7938", voice: "elena" }),
     ).toBe("eve");
     expect(grokVoiceFromTts({ provider: "xai" })).toBe("eve");
     expect(grokVoiceFromTts(undefined)).toBe("eve");

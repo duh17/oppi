@@ -141,7 +141,7 @@ import { ServerUpdateService } from "./server-update.js";
 import type { ServerRestartMode } from "./types/server-update.js";
 import { DictationManager } from "./dictation-manager.js";
 import {
-  DEFAULT_DICTATION_CONFIG,
+  defaultSttModel,
   isDictationStreamEnabled,
   resolveAsrProvider,
   type DictationConfig,
@@ -614,10 +614,14 @@ export class Server {
       this.dictationConfig = {
         backend: "http",
         provider,
+        ...(asr?.modelProvider ? { modelProvider: asr.modelProvider } : {}),
         sttEndpoint: asr?.sttEndpoint,
         sttModel:
           asr?.sttModel?.trim() ||
-          (provider === "xai" ? DEFAULT_XAI_STT_MODEL : DEFAULT_DICTATION_CONFIG.sttModel),
+          (provider === "xai"
+            ? DEFAULT_XAI_STT_MODEL
+            : defaultSttModel(provider, asr?.modelProvider)),
+        ...(asr?.language ? { language: asr.language } : {}),
       };
     }
     // Same sources each feature uses: dictation and read aloud the loaded config, Live Voice
@@ -626,6 +630,7 @@ export class Server {
       loadedConfig: () => this.storage.getConfig(),
       voiceConfig: () => this.storage.readVoiceConfig(),
       getAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
+      providerBaseUrl: (providerId) => this.modelRuntime?.getProvider(providerId)?.baseUrl,
     });
     this.voiceMediaCoordinator = new VoiceCallMediaCoordinator({
       createAdapter: ({ callId, sessionId }) => this.createLiveVoiceMediaAdapter(callId, sessionId),
@@ -1143,6 +1148,7 @@ export class Server {
       getModelCatalog: () => this.models.getAll(),
       getProviderQuotasStatus: () => this.providerQuotas.status(),
       getProviderAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
+      getProviderBaseUrl: (providerId) => this.modelRuntime?.getProvider(providerId)?.baseUrl,
       voiceBackendHealth: this.voiceBackendHealth,
       searchIndex: this.searchIndex ?? undefined,
       appEvents: this.appEventStreamMux,
@@ -1624,6 +1630,7 @@ export class Server {
     return new DictationManager(
       createSttProvider(this.dictationConfig, {
         getAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
+        providerBaseUrl: (providerId) => this.modelRuntime?.getProvider(providerId)?.baseUrl,
       }),
       this.opsMetrics,
     );

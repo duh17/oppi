@@ -43,6 +43,7 @@ export function createSpeechRoutes(ctx: RouteContext, helpers: RouteHelpers): Ro
 
       const speech = await startSpeech(ctx.storage.getConfig().tts, text, abort.signal, {
         getAuth: ctx.getProviderAuth,
+        providerBaseUrl: ctx.getProviderBaseUrl,
         observer: ctx.voiceBackendHealth,
       });
       if (abort.signal.aborted) return true;

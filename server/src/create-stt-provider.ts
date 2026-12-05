@@ -1,12 +1,16 @@
 /**
  * Choose the STT adapter for a dictation take.
  *
- * Yuwp keeps the stateful session API. xAI STT uses existing Pi/Oppi provider
- * credentials (`ModelRuntime.getAuth`, same store as models).
+ * Yuwp keeps the stateful session API. xAI STT and OpenAI-compatible dictation use
+ * existing Pi/Oppi provider credentials (`ModelRuntime.getAuth`, same store as models);
+ * their base URL is the provider's, as Pi resolves it from `models.json` and its built-in
+ * catalog. An OpenAI-compatible endpoint with no `modelProvider` is a keyless local
+ * server.
  */
 
 import { readStoredCredential } from "@earendil-works/pi-coding-agent";
 import { resolveAsrProvider, type DictationConfig } from "./dictation-types.js";
+import { OpenAiSttProvider } from "./openai-stt-provider.js";
 import { StreamingSttProvider, type SttProvider } from "./stt-provider.js";
 import {
   DEFAULT_XAI_STT_ENDPOINT,
@@ -16,10 +20,14 @@ import {
 } from "./xai-stt-provider.js";
 
 /** Voice providers that authenticate with the server's model-provider credentials. */
-export type SttAuthProviderId = "xai" | "openrouter";
+export type SttAuthProviderId = string;
 
-/** Each provider's environment-variable key, as Pi reads it for models. */
-const ENV_API_KEYS: Record<SttAuthProviderId, string> = {
+/**
+ * Environment-variable keys the voice adapters read directly, for when Pi's `getAuth`
+ * is not available (CLI tests, a fresh process). Pi's own provider catalog also knows
+ * each provider's env key, so the server resolves those through `getAuth` first.
+ */
+const ENV_API_KEYS: Record<string, string> = {
   xai: "XAI_API_KEY",
   openrouter: "OPENROUTER_API_KEY",
 };
@@ -28,12 +36,16 @@ export type SttGetAuth = (
   providerId: SttAuthProviderId,
 ) => Promise<{ auth?: { apiKey?: string } } | undefined>;
 
+/** A Pi model provider's base URL, as the runtime resolves `models.json` over its defaults. */
+export type SttGetProviderBaseUrl = (providerId: SttAuthProviderId) => string | undefined;
+
 export interface CreateSttProviderDeps {
   fetchFn?: typeof globalThis.fetch;
   resolveApiKey?: (
     providerId: SttAuthProviderId,
   ) => string | undefined | Promise<string | undefined>;
   getAuth?: SttGetAuth;
+  providerBaseUrl?: SttGetProviderBaseUrl;
   createWebSocket?: SttWebSocketFactory;
 }
 
@@ -54,7 +66,8 @@ function storedBearer(providerId: string): string | undefined {
 export function resolveSttProviderApiKey(providerId: SttAuthProviderId): string | undefined {
   const primary = storedBearer(providerId);
   if (primary) return primary;
-  return process.env[ENV_API_KEYS[providerId]]?.trim() || undefined;
+  const envKey = ENV_API_KEYS[providerId];
+  return envKey ? process.env[envKey]?.trim() || undefined : undefined;
 }
 
 /** Pi/Oppi provider auth first (API key or refreshed OAuth access token), then stored/env fallback. */
@@ -78,18 +91,16 @@ export async function resolveSttBearerToken(
 }
 
 /**
- * Whether a configured voice provider has its credentials: xAI needs a sign-in,
- * stored key, or XAI_API_KEY; OpenRouter a stored key or OPENROUTER_API_KEY; an HTTP backend
- * needs only its endpoint. `VoiceBackendHealth` reports a cloud backend without one as
- * `needs_credentials`, so the app never shows a voice control that would fail for a missing
- * login.
+ * Whether a configured voice provider has its credentials: a sign-in, stored key, or one
+ * of the fixed API-key environment variables above. `VoiceBackendHealth` reports a cloud
+ * backend without one as `needs_credentials`, so the app never shows a voice control that
+ * would fail for a missing login.
  */
 export async function hasVoiceProviderCredential(
-  provider: "http" | SttAuthProviderId,
+  providerId: SttAuthProviderId,
   getAuth?: SttGetAuth,
 ): Promise<boolean> {
-  if (provider === "http") return true;
-  return (await resolveSttBearerToken(provider, { getAuth })) !== undefined;
+  return (await resolveSttBearerToken(providerId, { getAuth })) !== undefined;
 }
 
 export function createSttProvider(
@@ -97,7 +108,7 @@ export function createSttProvider(
   deps: CreateSttProviderDeps = {},
 ): SttProvider {
   const provider = resolveAsrProvider(config);
-  if (!provider) throw new Error("STT provider must be http or xai");
+  if (!provider) throw new Error("STT provider must be http, openai, or xai");
   const resolveApiKey = (
     providerId: SttAuthProviderId,
   ): string | undefined | Promise<string | undefined> => {
@@ -111,6 +122,20 @@ export function createSttProvider(
       model: config.sttModel || DEFAULT_XAI_STT_MODEL,
       resolveApiKey: () => resolveApiKey("xai"),
       createWebSocket: deps.createWebSocket,
+    });
+  }
+
+  if (provider === "openai") {
+    const modelProvider = config.modelProvider?.trim();
+    // Resolved at each take: health refuses an unknown provider, and a manager built
+    // before the model runtime was ready must not throw inside the WebSocket upgrade.
+    return new OpenAiSttProvider({
+      baseUrl: () =>
+        modelProvider ? deps.providerBaseUrl?.(modelProvider) : config.sttEndpoint?.trim(),
+      model: config.sttModel,
+      language: config.language,
+      ...(modelProvider ? { resolveApiKey: async () => resolveApiKey(modelProvider) } : {}),
+      fetchFn: deps.fetchFn,
     });
   }
 

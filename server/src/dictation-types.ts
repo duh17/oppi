@@ -7,18 +7,22 @@
 
 // ─── Config ───
 
-export type AsrProviderId = "http" | "xai";
+export type AsrProviderId = "http" | "openai" | "xai";
 
 export interface DictationConfig {
   /** Explicit backend. Omitted with a non-empty sttEndpoint means "http". */
   backend?: "http";
   /** STT vendor. Omitted means infer from sttEndpoint, else Yuwp/http. */
   provider?: AsrProviderId;
-  /** STT backend endpoint for the HTTP backend. */
+  /** Pi model provider whose credential and base URL an openai backend uses. */
+  modelProvider?: string;
+  /** STT backend endpoint for the HTTP backend or a keyless openai backend. */
   sttEndpoint?: string;
 
   /** Model to request from the STT backend. */
   sttModel: string;
+  /** BCP-47 language for openai transcription, when known. */
+  language?: string;
 }
 
 /** Resolve the STT vendor from explicit asr.provider or well-known API hosts. */
@@ -30,7 +34,7 @@ export function resolveAsrProvider(
       }
     | undefined,
 ): AsrProviderId | undefined {
-  if (asr?.provider === "xai" || asr?.provider === "http") {
+  if (asr?.provider === "xai" || asr?.provider === "http" || asr?.provider === "openai") {
     return asr.provider;
   }
   if (asr?.provider !== undefined) return undefined;
@@ -52,6 +56,7 @@ export function isDictationStreamEnabled(
         backend?: string;
         extension?: string;
         provider?: string;
+        modelProvider?: string;
         sttEndpoint?: string;
       }
     | undefined,
@@ -59,7 +64,24 @@ export function isDictationStreamEnabled(
   const provider = resolveAsrProvider(asr);
   if (!provider) return false;
   if (provider === "xai") return true;
+  if (provider === "openai") {
+    return Boolean(asr?.modelProvider?.trim() || asr?.sttEndpoint?.trim());
+  }
   return typeof asr?.sttEndpoint === "string" && asr.sttEndpoint.trim().length > 0;
+}
+
+/**
+ * Model an openai backend requests when `asr.sttModel` is unset. OpenRouter serves
+ * OpenAI's Whisper under its provider prefix; elsewhere OpenAI's own id is the safe choice.
+ */
+export function defaultSttModel(
+  provider: AsrProviderId | undefined,
+  modelProvider: string | undefined,
+): string {
+  if (provider === "openai") {
+    return modelProvider?.trim() === "openrouter" ? "openai/whisper-large-v3-turbo" : "whisper-1";
+  }
+  return DEFAULT_DICTATION_CONFIG.sttModel;
 }
 
 export const DEFAULT_DICTATION_CONFIG: DictationConfig = {

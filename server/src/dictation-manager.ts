@@ -330,7 +330,12 @@ export class DictationManager {
           status: "error",
           error_kind: "stt",
         });
-        this.send({ type: "dictation_error", error: `STT failed: ${errorMsg}`, fatal: true });
+        this.send({
+          type: "dictation_error",
+          // A provider error's message is already written for the user.
+          error: err instanceof SttSessionCreateError ? errorMsg : `STT failed: ${errorMsg}`,
+          fatal: true,
+        });
         return;
       }
 

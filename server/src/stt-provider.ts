@@ -99,6 +99,7 @@ export type SttSessionCreateErrorCategory =
   | "invalid_response"
   | "network"
   | "auth"
+  | "config"
   /** The speech service answers but has no realtime route: a Yuwp from before Live Voice. */
   | "realtime_unsupported";
 
@@ -112,6 +113,8 @@ function sttSessionCreateMessage(category: SttSessionCreateErrorCategory, status
       return "Speech recognition is unavailable. Check that the speech service is running, then try again.";
     case "auth":
       return "Speech recognition was not accepted by the speech service. Check its credentials, then try again.";
+    case "config":
+      return "Dictation is not set up on this server. Check its voice settings, then try again.";
     case "http_error":
       return `Speech recognition could not start${status !== undefined ? ` (HTTP ${status})` : ""}. Try again.`;
     case "invalid_response":

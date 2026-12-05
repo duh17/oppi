@@ -40,9 +40,15 @@ describe("isDictationStreamEnabled", () => {
     expect(isDictationStreamEnabled({ sttEndpoint: "  " })).toBe(false);
   });
 
-  it("only enables xai without sttEndpoint", () => {
+  it("enables openai with a model provider or endpoint, and xai without one", () => {
     expect(isDictationStreamEnabled({ provider: "openai-codex" })).toBe(false);
     expect(isDictationStreamEnabled({ provider: "openai" })).toBe(false);
+    expect(isDictationStreamEnabled({ provider: "openai", modelProvider: "openrouter" })).toBe(
+      true,
+    );
+    expect(
+      isDictationStreamEnabled({ provider: "openai", sttEndpoint: "http://127.0.0.1:8000/v1" }),
+    ).toBe(true);
     expect(
       isDictationStreamEnabled({ provider: "openai-codex", sttEndpoint: "https://api.openai.com" }),
     ).toBe(false);
@@ -146,7 +152,11 @@ describe("Server HTTP dictation boot enablement", () => {
     ["no asr", undefined, false],
     ["an http endpoint", { sttEndpoint: "http://127.0.0.1:7936" }, true],
     ["provider xai", { provider: "xai" }, true],
-    ["an invalid provider", { provider: "openai", sttEndpoint: "http://127.0.0.1:7936" }, false],
+    [
+      "an invalid provider",
+      { provider: "openai-codex", sttEndpoint: "http://127.0.0.1:7936" },
+      false,
+    ],
   ] as const)("reports serverDictationAvailable for %s", (_name, asr, expected) => {
     const dataDir = tempDir("oppi-stt-available-");
     writeFileSync(

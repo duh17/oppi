@@ -108,18 +108,38 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
   },
   asr: { type: "json", desc: "ASR config JSON object" },
   "asr.backend": { type: "string", desc: "STT backend: http" },
-  "asr.provider": { type: "string", desc: "STT provider: http or xai" },
-  "asr.sttEndpoint": { type: "string", desc: "STT backend base URL" },
+  "asr.provider": { type: "string", desc: "STT provider: http, openai, or xai" },
+  "asr.modelProvider": {
+    type: "string",
+    desc: "Pi model provider for an openai STT backend (key and base URL)",
+  },
+  "asr.sttEndpoint": {
+    type: "string",
+    desc: "STT backend base URL (Yuwp, or an OpenAI-style URL including /v1)",
+  },
   "asr.sttModel": { type: "string", desc: "STT model id" },
+  "asr.language": { type: "string", desc: "BCP-47 language for openai transcription" },
   tts: { type: "json", desc: "Read-aloud (TTS) config JSON object" },
-  "tts.provider": { type: "string", desc: "TTS provider: http, yuwp, or xai" },
+  "tts.provider": { type: "string", desc: "TTS provider: openai, yuwp, or xai" },
+  "tts.modelProvider": {
+    type: "string",
+    desc: "Pi model provider for an openai TTS backend (key and base URL)",
+  },
   "tts.endpoint": {
     type: "string",
-    desc: "TTS base URL (http: OpenAI-compatible server; yuwp: Yuwp TTS)",
+    desc: "TTS base URL (openai: includes /v1; yuwp: Yuwp TTS)",
   },
-  "tts.model": { type: "string", desc: "TTS model id (http, yuwp)" },
+  "tts.model": { type: "string", desc: "TTS model id (openai, yuwp)" },
   "tts.voice": { type: "string", desc: "TTS voice id" },
   "tts.language": { type: "string", desc: "TTS language for xai (BCP-47 or auto)" },
+  "tts.sampleRate": {
+    type: "number",
+    desc: "openai PCM playback rate in Hz (default 24000, mono)",
+  },
+  "tts.responseFormat": {
+    type: "string",
+    desc: "openai response format: pcm (default, streamed) or wav (decoded with its rate)",
+  },
   "asr.liveVoiceBackend": {
     type: "string",
     desc: "Live Voice media backend: yuwp, grok-voice, or openrouter",

@@ -3,7 +3,7 @@
 Oppi provides two dictation paths:
 
 1. **On-device dictation** — Apple local speech recognition on iPhone.
-2. **Server dictation** — iPhone audio streams to Oppi server, and Oppi forwards it to the configured STT backend ([Yuwp](https://github.com/duh17/yuwp) or xAI/Grok).
+2. **Server dictation** — iPhone audio streams to Oppi server, and Oppi forwards it to the configured STT backend ([Yuwp](https://github.com/duh17/yuwp), xAI/Grok, or any OpenAI-compatible transcription host).
 
 ASR is configured globally in Oppi server through `~/.config/oppi/config.json`, not as a workspace extension.
 
@@ -30,30 +30,46 @@ Message flow:
 2. iOS sends `dictation_start` as a text frame.
 3. iOS streams PCM audio frames, 16 kHz, 16-bit mono, as binary WebSocket messages.
 4. Oppi server forwards audio to the STT backend.
-5. Oppi server sends incremental `dictation_result` updates from Yuwp or xAI.
+5. Oppi server sends `dictation_result` updates from Yuwp or xAI as they stream, or one per closed segment from an OpenAI-compatible host.
 6. iOS sends `dictation_stop`.
 7. Oppi server sends `dictation_final`.
 
 ## Choose a server STT backend
 
-Set `asr.provider` to `xai`, or set a non-empty Yuwp-compatible `asr.sttEndpoint`, to enable server dictation. Unset those keys to turn it off. Leftover `asr.backend: pi-extension` and `asr.extension` values are ignored on load.
+Set `asr.provider` to `xai` or `openai`, or set a non-empty Yuwp-compatible `asr.sttEndpoint`, to enable server dictation. Unset those keys to turn it off. Leftover `asr.backend: pi-extension` and `asr.extension` values are ignored on load.
 
-OpenAI batch dictation is not supported. `asr.provider: openai` and `openai-codex` fail config validation and disable dictation on startup, including when an endpoint is set. Replace the ASR configuration with Yuwp/http or xAI. Codex model access, login, and quotas are unchanged.
+`asr.provider: openai` uses an OpenAI-compatible transcription host. It takes its key and base URL from a Pi model provider you already set up, or a keyless local endpoint:
 
-```bash
-oppi config set asr.sttEndpoint http://127.0.0.1:7936
-oppi config validate
+```json
+{
+  "asr": {
+    "provider": "openai",
+    "modelProvider": "openrouter",
+    "sttModel": "openai/whisper-large-v3-turbo"
+  }
+}
 ```
 
 ```json
 {
   "asr": {
-    "sttEndpoint": "http://127.0.0.1:7936"
+    "provider": "openai",
+    "sttEndpoint": "http://127.0.0.1:8000/v1",
+    "sttModel": "Systran/faster-whisper-small"
   }
 }
 ```
 
-`GET /server/info` advertises `dictationStream` only while dictation is `ready`: `asr.provider` is `xai` with an xAI credential, or a non-empty HTTP `asr.sttEndpoint` answers the server's reachability probe. Otherwise the app records on-device. See [Voice backend health](../../docs/server-admin.md#voice). An endpoint that goes down between probes is a fatal `dictation_error` after the client starts dictation.
+- `asr.modelProvider` is a Pi model provider id (`openrouter`, `openai`, `groq`, or one from `models.json`). The key is the one models use: Pi `auth.json`, a stored API key, or that provider's API-key environment variable. The base URL is the provider's, as Pi resolves it: a `models.json` override first, else Pi's built-in endpoint (`https://openrouter.ai/api/v1` for `openrouter`). The config never holds a key. The base URL is resolved when a take starts, so a provider registered after the server started is still found; a provider the runtime never learns leaves dictation off in health (`not_configured`, `Unknown model provider <id>`) and a take that reaches it fails with a fatal `dictation_error` instead of dropping the socket.
+- Without `modelProvider`, `asr.sttEndpoint` is an OpenAI-style base URL **including its version** (`…/v1`) for a keyless local server such as speaches, Kokoro-FastAPI, or mlx-audio.
+- `asr.sttModel` is required by most hosts. It defaults to `openai/whisper-large-v3-turbo` for `modelProvider: openrouter`, else `whisper-1`.
+- `asr.language` is an optional BCP-47 code. Omitted lets the host detect the language.
+
+Oppi does not send `asr.provider: openai` audio as live partials. It buffers the phone's 16 kHz, 16-bit mono PCM and cuts an utterance after an 800 ms pause: shorter than Live Voice's two-second turn so dictation settles sooner, while a mid-sentence breath does not split the take. A segment is capped at 30 seconds. Each closed segment is uploaded as a WAV multipart request (`file`, `model`, `language` when set, and `prompt` with the Dictation Dictionary phrases the phone consented to send), and its text is appended to `committedText`. `dictation_stop` flushes the open tail and sends the final transcript. A 401 or 403 from the host is a fatal `dictation_error`; cancelling aborts uploads in flight.
+
+OpenRouter serves Whisper Turbo for about $0.012 per hour of speech through Groq and DeepInfra, and its `POST /audio/transcriptions` accepts the same multipart shape.
+
+`GET /server/info` advertises `dictationStream` only while dictation is `ready`: `asr.provider` is `xai` or `openai` with a credential for its `modelProvider` (or, without one, an endpoint that answers the server's reachability probe), or a non-empty HTTP `asr.sttEndpoint` answers the probe. For `openai`, the detail also names the requested model (the `asr.sttModel` value, or its default). Otherwise the app records on-device. See [Voice backend health](../../docs/server-admin.md#voice). An endpoint that goes down between probes is a fatal `dictation_error` after the client starts dictation.
 
 Restart the Oppi server after changing `asr`.
 
@@ -190,6 +206,10 @@ oppi config validate
 
 Optional `asr.sttEndpoint` overrides the default `https://api.x.ai`. Proxies must support the WebSocket STT API to keep live partials.
 
+### OpenAI-compatible
+
+`asr.provider: openai` with `asr.modelProvider` reaches any OpenAI-compatible transcription host Pi already has a provider for: OpenRouter, OpenAI, Groq, Together, or a custom `models.json` provider. The review server's `models.json` can point `openrouter` at an internal egress host, and dictation inherits that base URL and key with no separate speech key. Without `modelProvider`, `asr.sttEndpoint` is a keyless local base URL including `/v1`.
+
 ## Audio retention
 
 Oppi server does not persist dictation audio locally. Configure archival or replay fixtures in your STT backend.
@@ -199,4 +219,5 @@ Oppi server does not persist dictation audio locally. Configure archival or repl
 - If server dictation is unavailable, switch the iOS Dictation Engine to **On-device** to verify the microphone and permissions.
 - For Yuwp, run `curl -sf <sttEndpoint>/v1/info` from the Mac that runs Oppi server.
 - For xAI, confirm Pi/Oppi provider auth for `xai`, or `XAI_API_KEY` on the Oppi server host.
+- For an OpenAI-compatible host, confirm Pi/Oppi provider auth for `asr.modelProvider` (or its environment variable), and that `asr.sttEndpoint` includes `/v1` when you use one.
 - Check Oppi server logs for `dictation_error` and STT HTTP failures.

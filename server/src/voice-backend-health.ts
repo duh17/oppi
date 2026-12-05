@@ -22,7 +22,11 @@
  */
 
 import { hasVoiceProviderCredential, type SttGetAuth } from "./create-stt-provider.js";
-import { isDictationStreamEnabled, resolveAsrProvider } from "./dictation-types.js";
+import {
+  defaultSttModel,
+  isDictationStreamEnabled,
+  resolveAsrProvider,
+} from "./dictation-types.js";
 import { realtimeTranscriptionRoute } from "./realtime-transcription.js";
 import {
   isSpeechEnabled,
@@ -58,6 +62,8 @@ export interface VoiceBackendHealthDeps {
   /** Voice settings on disk now: each Live Voice call reads them. */
   voiceConfig: () => VoiceConfig;
   getAuth?: SttGetAuth;
+  /** A Pi model provider's base URL, as the runtime resolves models.json over its defaults. */
+  providerBaseUrl?: (providerId: string) => string | undefined;
   fetchFn?: typeof globalThis.fetch;
   now?: () => number;
   /** How long a reachability result stays fresh. */
@@ -180,6 +186,14 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     const provider = resolveAsrProvider(asr);
     if (!provider || !isDictationStreamEnabled(asr)) return { state: "not_configured" };
     if (provider === "xai") return this.xaiHealth();
+    if (provider === "openai") {
+      return this.openAiHealth({
+        modelProvider: asr?.modelProvider,
+        endpoint: asr?.sttEndpoint,
+        // The server requests this model when sttModel is empty; name what actually runs.
+        model: asr?.sttModel?.trim() || defaultSttModel(provider, asr?.modelProvider),
+      });
+    }
     return this.httpHealth(asr?.sttEndpoint ?? "");
   }
 
@@ -187,7 +201,64 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     const provider = resolveTtsProvider(tts);
     if (!provider || !isSpeechEnabled(tts)) return { state: "not_configured" };
     if (provider === "xai") return this.xaiHealth();
+    if (provider === "openai") {
+      const modelProvider = tts?.modelProvider?.trim();
+      // A cloud host rejects every request without a model; a keyless local server may
+      // choose its own, so only the provider-backed case needs one here.
+      const missingModel =
+        modelProvider && !tts?.model?.trim()
+          ? `Set tts.model for ${modelProvider} read aloud`
+          : undefined;
+      return this.openAiHealth({
+        modelProvider: tts?.modelProvider,
+        endpoint: tts?.endpoint,
+        model: tts?.model,
+        ...(missingModel ? { missingModel } : {}),
+      });
+    }
     return this.httpHealth(tts?.endpoint ?? "");
+  }
+
+  /**
+   * OpenAI-compatible backends: a `modelProvider` is a cloud service, ready when its base URL
+   * and credential resolve; a provider the runtime does not know is `not_configured`, because
+   * no request could reach it. An endpoint-only backend is a local server and gets the
+   * reachability probe. The target names the host and model so About This Server and
+   * AI-sharing consent show where audio goes.
+   */
+  private async openAiHealth(opts: {
+    modelProvider?: string;
+    endpoint?: string;
+    model?: string;
+    /** Cloud read aloud needs a model; its detail when one is missing. */
+    missingModel?: string;
+  }): Promise<BackendHealth> {
+    const modelProvider = opts.modelProvider?.trim();
+    if (modelProvider) {
+      const baseUrl = this.deps.providerBaseUrl?.(modelProvider)?.trim();
+      const target = providerTarget(modelProvider, baseUrl, opts.model);
+      if (!baseUrl) {
+        return {
+          state: "not_configured",
+          target,
+          detail: `Unknown model provider ${modelProvider}`,
+        };
+      }
+      if (opts.missingModel) {
+        return { state: "not_configured", target, detail: opts.missingModel };
+      }
+      const credentialed = await hasVoiceProviderCredential(modelProvider, this.deps.getAuth);
+      return credentialed
+        ? { state: "ready", target }
+        : {
+            state: "needs_credentials",
+            target,
+            detail: `Set an API key for ${modelProvider}`,
+          };
+    }
+    const health = this.httpHealth(opts.endpoint ?? "");
+    const model = opts.model?.trim();
+    return health.target && model ? { ...health, target: `${health.target} · ${model}` } : health;
   }
 
   /**
@@ -347,13 +418,31 @@ function stateReason(state: VoiceBackendState): string {
 }
 
 function httpAsrEndpoint(asr: VoiceConfig["asr"]): string | undefined {
-  return resolveAsrProvider(asr) === "http" && isDictationStreamEnabled(asr)
-    ? asr?.sttEndpoint
-    : undefined;
+  const provider = resolveAsrProvider(asr);
+  if (!isDictationStreamEnabled(asr)) return undefined;
+  if (provider === "http") return asr?.sttEndpoint;
+  if (provider === "openai" && !asr?.modelProvider?.trim()) return asr?.sttEndpoint;
+  return undefined;
 }
 
 function httpTtsEndpoint(tts: VoiceConfig["tts"]): string | undefined {
-  return resolveTtsProvider(tts) !== "xai" && isSpeechEnabled(tts) ? tts?.endpoint : undefined;
+  if (!isSpeechEnabled(tts)) return undefined;
+  const provider = resolveTtsProvider(tts);
+  if (provider === "yuwp") return tts?.endpoint;
+  if (provider === "openai" && !tts?.modelProvider?.trim()) return tts?.endpoint;
+  return undefined;
+}
+
+/** `openrouter.ai · openai/whisper-large-v3-turbo`; the provider id when its URL is unknown. */
+function providerTarget(providerId: string, baseUrl: string | undefined, model?: string): string {
+  let host = providerId;
+  try {
+    if (baseUrl) host = new URL(baseUrl).host;
+  } catch {
+    // A malformed base URL still names the provider.
+  }
+  const trimmed = model?.trim();
+  return trimmed ? `${host} · ${trimmed}` : host;
 }
 
 /** The origin probe for an http(s) endpoint; the cache key real requests report under. */

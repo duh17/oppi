@@ -143,7 +143,7 @@ describe("voice backend health in GET /server/info", () => {
     const tts = await deadEndpoint();
     const owner = health(
       {
-        loaded: { asr: { sttEndpoint: asr.url }, tts: { provider: "http", endpoint: tts.url } },
+        loaded: { asr: { sttEndpoint: asr.url }, tts: { provider: "openai", endpoint: tts.url } },
         voice: { asr: { liveVoiceBackend: "grok-voice" } },
       },
       { getAuth: signedOut },
@@ -182,7 +182,7 @@ describe("voice backend health in GET /server/info", () => {
         loaded: {
           // Leftover pi-extension keys and removed OpenAI providers name no backend.
           asr: { backend: "pi-extension", extension: "x" } as unknown as VoiceConfig["asr"],
-          tts: { provider: "http" },
+          tts: { provider: "openai" },
         },
         voice: { asr: { liveVoiceBackend: "yuwp", sttEndpoint: "  " } },
       }),
@@ -204,7 +204,7 @@ describe("voice backend health in GET /server/info", () => {
       // Accept the request and never answer.
     });
     const owner = health(
-      { loaded: { tts: { provider: "http", endpoint: hanging.url } } },
+      { loaded: { tts: { provider: "openai", endpoint: hanging.url } } },
       { timeoutMs: 400 },
     );
 
@@ -227,7 +227,7 @@ describe("voice backend health in GET /server/info", () => {
     let now = 1_000_000;
     const dead = await deadEndpoint();
     const owner = health(
-      { loaded: { tts: { provider: "http", endpoint: dead.url } } },
+      { loaded: { tts: { provider: "openai", endpoint: dead.url } } },
       { now: () => now, ttlMs: 15_000 },
     );
     await owner.refresh();
@@ -259,7 +259,9 @@ describe("voice backend health in GET /server/info", () => {
 
   it("never echoes an endpoint that is not an http(s) URL", async () => {
     const info = await serverInfo(
-      health({ loaded: { tts: { provider: "http", endpoint: "ws://user:token@voice.lan:7938" } } }),
+      health({
+        loaded: { tts: { provider: "openai", endpoint: "ws://user:token@voice.lan:7938" } },
+      }),
     );
     expect(feature(info, "speech")).toEqual({
       feature: "speech",
@@ -278,7 +280,7 @@ describe("voice backend health in GET /server/info", () => {
       res.end();
     });
     const owner = health(
-      { loaded: { tts: { provider: "http", endpoint: `${tts.url}/some/path` } } },
+      { loaded: { tts: { provider: "openai", endpoint: `${tts.url}/some/path` } } },
       { now: () => now, ttlMs: 15_000 },
     );
     await owner.refresh();
@@ -362,6 +364,119 @@ describe("voice backend health in GET /server/info", () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
+  it("offers OpenAI dictation and speech exactly while their model provider has a credential", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    let auth: VoiceBackendHealthDeps["getAuth"] = signedOut;
+    const fetchFn = vi.fn<typeof fetch>(() => Promise.reject(new Error("no network")));
+    const owner = health(
+      {
+        loaded: {
+          asr: {
+            provider: "openai",
+            modelProvider: "openrouter",
+          },
+          tts: {
+            provider: "openai",
+            modelProvider: "openrouter",
+            model: "microsoft/mai-voice-2.1-flash",
+            voice: "en-US-Harper:MAI-Voice-2.1-Flash",
+          },
+        },
+      },
+      {
+        getAuth: (id) => auth!(id),
+        providerBaseUrl: (id) => (id === "openrouter" ? "https://openrouter.ai/api/v1" : undefined),
+        fetchFn,
+      },
+    );
+
+    const out = await serverInfo(owner);
+    expect(feature(out, "dictation")).toMatchObject({
+      state: "needs_credentials",
+      target: "openrouter.ai · openai/whisper-large-v3-turbo",
+    });
+    expect(feature(out, "speech")).toMatchObject({
+      state: "needs_credentials",
+      target: "openrouter.ai · microsoft/mai-voice-2.1-flash",
+    });
+    expect(out.capabilities).toEqual({});
+
+    auth = async () => ({ auth: { apiKey: "sk-or-test" } });
+    const ready = await serverInfo(owner);
+    expect(ready.voiceBackends.map((entry) => entry.state)).toEqual([
+      "ready",
+      "ready",
+      "not_configured",
+    ]);
+    expect(ready.capabilities).toEqual({
+      dictationStream: { version: 1 },
+      speech: { version: 1 },
+    });
+    await owner.refresh();
+    expect(fetchFn).not.toHaveBeenCalled();
+  });
+
+  it("does not offer a backend whose model provider the runtime does not know", async () => {
+    vi.stubEnv("MYHOST_API_KEY", "sk-would-be-found");
+    const owner = health(
+      {
+        loaded: {
+          asr: { provider: "openai", modelProvider: "myhost", sttModel: "whisper-test" },
+          tts: {
+            provider: "openai",
+            modelProvider: "myhost",
+            voice: "v",
+          },
+        },
+      },
+      {
+        // A credential without a base URL cannot serve a request.
+        getAuth: async () => ({ auth: { apiKey: "sk-myhost" } }),
+        providerBaseUrl: () => undefined,
+      },
+    );
+
+    const info = await serverInfo(owner);
+    expect(feature(info, "dictation")).toMatchObject({
+      state: "not_configured",
+      target: "myhost · whisper-test",
+      detail: "Unknown model provider myhost",
+    });
+    expect(feature(info, "speech")).toMatchObject({
+      state: "not_configured",
+      target: "myhost",
+      detail: "Unknown model provider myhost",
+    });
+    expect(info.capabilities).toEqual({});
+  });
+
+  it("does not offer cloud read aloud without a model", async () => {
+    vi.stubEnv("OPENROUTER_API_KEY", "");
+    const owner = health(
+      {
+        loaded: {
+          tts: {
+            provider: "openai",
+            modelProvider: "openrouter",
+            voice: "en-US-Harper:MAI-Voice-2.1-Flash",
+          },
+        },
+      },
+      {
+        getAuth: async () => ({ auth: { apiKey: "sk-or-test" } }),
+        providerBaseUrl: () => "https://openrouter.ai/api/v1",
+      },
+    );
+
+    const info = await serverInfo(owner);
+    expect(feature(info, "speech")).toMatchObject({
+      state: "not_configured",
+      target: "openrouter.ai",
+      detail: "Set tts.model for openrouter read aloud",
+    });
+    expect(info.capabilities).toEqual({});
+  });
+
   it("offers OpenRouter Live Voice exactly while an OpenRouter credential exists", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "");
     const requested: string[] = [];
@@ -409,7 +524,7 @@ describe("voice backend health in GET /server/info", () => {
     const voice = await deadEndpoint();
     const voiceConfig: VoiceConfig = {
       asr: { liveVoiceBackend: "yuwp", sttEndpoint: asr.url },
-      tts: { provider: "http", endpoint: voice.url },
+      tts: { provider: "openai", endpoint: voice.url },
     };
     const owner = health({ voice: voiceConfig });
     await owner.refresh();
@@ -514,7 +629,7 @@ describe("voice backend health from real read-aloud requests", () => {
 
   async function readAloud(owner: VoiceBackendHealth, endpoint: string) {
     const route = createSpeechRoutes(
-      routeContext(owner, { provider: "http", endpoint }),
+      routeContext(owner, { provider: "openai", endpoint }),
       createRouteHelpers(),
     );
     const speech = await backend((req, res) => {
@@ -539,7 +654,7 @@ describe("voice backend health from real read-aloud requests", () => {
     };
     const tts = await backend((req, res) => reply(req, res));
     const owner = health(
-      { loaded: { tts: { provider: "http", endpoint: tts.url } } },
+      { loaded: { tts: { provider: "openai", endpoint: tts.url } } },
       { now: () => now },
     );
     await owner.refresh();
@@ -595,7 +710,7 @@ describe("voice backend health from real read-aloud requests", () => {
     });
     const probes: Promise<Response>[] = [];
     const owner = health(
-      { loaded: { tts: { provider: "http", endpoint: tts.url } } },
+      { loaded: { tts: { provider: "openai", endpoint: tts.url } } },
       {
         fetchFn: (input, init) => {
           const probe = fetch(input, init);
@@ -628,7 +743,7 @@ describe("voice backend health from real read-aloud requests", () => {
   it("marks Live Voice unavailable when a call's reply cannot reach the voice", async () => {
     const asr = await backend();
     const voice = await backend();
-    const tts = { provider: "http" as const, endpoint: voice.url };
+    const tts = { provider: "openai" as const, endpoint: voice.url };
     const owner = health({
       voice: { asr: { liveVoiceBackend: "yuwp", sttEndpoint: asr.url }, tts },
     });

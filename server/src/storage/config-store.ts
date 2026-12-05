@@ -24,6 +24,7 @@ import { carryOverLegacyMobileOutputGuide } from "./mobile-output-guide-migratio
 import { parsePushEvents } from "../push/events.js";
 import { parsePushSuites } from "../push/suites.js";
 import { isRevision } from "../settings/revision.js";
+import { migrateReadAloudConfig, parseReadAloudConfig } from "./read-aloud-config.js";
 import { parseRelayOrigins } from "../push/relay-origin.js";
 import { parseFeaturePatch } from "../server-features.js";
 import { isServerProfile, SERVER_PROFILES } from "../server-profile.js";
@@ -43,8 +44,13 @@ export const DEFAULT_DATA_DIR = join(homedir(), ".config", "oppi");
 /**
  * Version 4 has no migration step: some config.json files already carry it, so the next step
  * takes 5 and still reaches them.
+ *
+ * Version 5 renames read aloud's `http` adapter to `openai` and appends `/v1` to its endpoint,
+ * matching the OpenAI-style base URL the adapter now takes.
  */
-const CONFIG_VERSION = 4;
+const CONFIG_VERSION = 5;
+/** The config version from which read aloud uses the `openai` adapter. */
+const OPENAI_TTS_CONFIG_VERSION = 5;
 /** The config version from which a bare durable session is plain Pi (`normalizeConfig`). */
 const MINIMAL_DEFAULTS_CONFIG_VERSION = 3;
 /**
@@ -543,6 +549,14 @@ function normalizeConfig(
     config.configVersion = MINIMAL_DEFAULTS_CONFIG_VERSION;
     changed = true;
   }
+  // Version 5: read aloud's `http` adapter is the OpenAI adapter, now named `openai`, and its
+  // endpoint is the OpenAI-style base URL including `/v1`. An old endpoint-only config inferred
+  // `http` too, so it gets the same base URL; an `api.x.ai` endpoint inferred xai and stays.
+  if ((configVersion ?? 0) < OPENAI_TTS_CONFIG_VERSION) {
+    if (isRecord(obj.tts)) migrateReadAloudConfig(obj.tts);
+    config.configVersion = OPENAI_TTS_CONFIG_VERSION;
+    changed = true;
+  }
 
   const port = readNumber("port", { min: 0 });
   if (port !== undefined && port <= 65_535) {
@@ -948,7 +962,9 @@ function normalizeConfig(
       "sttEndpoint",
       "backend",
       "provider",
+      "modelProvider",
       "sttModel",
+      "language",
       "liveVoiceBackend",
     ]);
     const retiredAsrKeys = new Set(["extension"]);
@@ -990,10 +1006,19 @@ function normalizeConfig(
       asrConfig.sttEndpoint = asr.sttEndpoint.trim();
     }
     if ("provider" in asr) {
-      if (asr.provider === "http" || asr.provider === "xai") {
+      if (asr.provider === "http" || asr.provider === "xai" || asr.provider === "openai") {
         asrConfig.provider = asr.provider;
       } else {
-        errors.push("config.asr.provider: expected http or xai");
+        errors.push("config.asr.provider: expected http, openai, or xai");
+        changed = true;
+      }
+    }
+    for (const key of ["modelProvider", "language"] as const) {
+      const value = asr[key];
+      if (typeof value === "string") {
+        if (value.trim().length > 0) asrConfig[key] = value.trim();
+      } else if (value !== undefined) {
+        errors.push(`config.asr.${key}: expected string`);
         changed = true;
       }
     }
@@ -1026,49 +1051,11 @@ function normalizeConfig(
       errors.push("config.tts: expected object");
       changed = true;
     } else {
-      const tts = obj.tts;
-      const allowedTtsKeys = new Set(["provider", "endpoint", "model", "voice", "language"]);
-      if (strictUnknown) {
-        for (const key of Object.keys(tts)) {
-          if (!allowedTtsKeys.has(key)) errors.push(`config.tts.${key}: unknown key`);
-        }
-      }
-      const ttsConfig: NonNullable<ServerConfig["tts"]> = {};
-      let validTts = true;
-      if ("provider" in tts && tts.provider !== undefined) {
-        if (tts.provider === "http" || tts.provider === "yuwp" || tts.provider === "xai") {
-          ttsConfig.provider = tts.provider;
-        } else {
-          errors.push("config.tts.provider: expected http, yuwp, or xai");
-          changed = true;
-          validTts = false;
-        }
-      }
-      for (const key of ["endpoint", "model", "voice", "language"] as const) {
-        const value = tts[key];
-        if (typeof value === "string") {
-          if (value.trim().length > 0) ttsConfig[key] = value.trim();
-        } else if (value !== undefined) {
-          errors.push(`config.tts.${key}: expected string`);
-          changed = true;
-        }
-      }
-      if (ttsConfig.endpoint) {
-        try {
-          const url = new URL(ttsConfig.endpoint);
-          if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("protocol");
-        } catch {
-          errors.push("config.tts.endpoint: expected http(s) URL");
-          changed = true;
-          validTts = false;
-        }
-      }
-      if ((ttsConfig.provider === "http" || ttsConfig.provider === "yuwp") && !ttsConfig.endpoint) {
-        errors.push(`config.tts.endpoint: required for provider ${ttsConfig.provider}`);
-        changed = true;
-      }
+      const parsed = parseReadAloudConfig(obj.tts, strictUnknown);
+      errors.push(...parsed.errors);
+      if (parsed.changed) changed = true;
       // An invalid provider or endpoint must not silently enable another backend.
-      if (validTts && Object.keys(ttsConfig).length > 0) config.tts = ttsConfig;
+      if (parsed.config) config.tts = parsed.config;
     }
   }
 

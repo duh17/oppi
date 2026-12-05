@@ -68,10 +68,10 @@ describe("oppi config", () => {
     return secrets;
   }
 
-  it.each(["openai", "openai-codex"])("rejects removed STT provider %s", (provider) => {
+  it.each(["openai-codex"])("rejects removed STT provider %s", (provider) => {
     const result = run(["config", "set", "asr.provider", provider]);
     expect(result.exitCode).toBe(1);
-    expect(`${result.stdout}${result.stderr}`).toContain("expected http or xai");
+    expect(`${result.stdout}${result.stderr}`).toContain("expected http, openai, or xai");
   });
 
   it("config show displays config", () => {
@@ -130,6 +130,11 @@ describe("oppi config", () => {
     expect(run(["config", "get", "asr.provider"]).stdout.trim()).toBe("xai");
     run(["config", "set", "asr.sttModel", "yuwp-model"]);
     expect(run(["config", "get", "asr.sttModel"]).stdout.trim()).toBe("yuwp-model");
+    run(["config", "set", "tts.responseFormat", "wav"]);
+    expect(run(["config", "get", "tts.responseFormat"]).stdout.trim()).toBe("wav");
+    const badFormat = run(["config", "set", "tts.responseFormat", "mp3"]);
+    expect(badFormat.exitCode).toBe(1);
+    expect(`${badFormat.stdout}${badFormat.stderr}`).toContain("expected pcm or wav");
     const setExtension = run(["config", "set", "asr.extension", "@earendil-works/pi-transcribe"]);
     expect(setExtension.exitCode).toBe(1);
     expect(`${setExtension.stdout}${setExtension.stderr}`).toContain("Unknown config key");

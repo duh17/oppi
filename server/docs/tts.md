@@ -1,5 +1,7 @@
 # Voice replies / TTS
 
+This page covers an extension's audio replies. Built-in **Read aloud** (`tts.*`) is a server setting: its `openai` adapter streams OpenAI-compatible `pcm` (the default) from `POST {baseUrl}/audio/speech` as it arrives, or decodes a complete `wav` body when `tts.responseFormat` is `wav`, using a Pi model provider's key and base URL when `tts.modelProvider` is set. Cloud hosts require `tts.model` and usually `tts.voice`; without a model, health keeps the feature off. Configure it in [Server admin → Voice](../../docs/server-admin.md#voice); the settings are in [Config schema](config-schema.md#read-aloud).
+
 Oppi defines only a **generic audio reply contract**. It does not require a specific TTS provider, voice catalog, or synthesis workflow. An extension does its own synthesis, then hands Oppi plain JSON: a tool result `details` object for the voice card, and optional live audio events for low-latency playback. There is no helper module to import.
 
 ## Voice card: `audio_presentation` details
