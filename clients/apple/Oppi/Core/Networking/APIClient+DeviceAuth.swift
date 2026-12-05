@@ -131,6 +131,20 @@ extension APIClient {
         return try JSONDecoder().decode(TailscalePairingInvite.self, from: data)
     }
 
+    /// Trade a typed pairing code for the server's signed invite: the same
+    /// base64url envelope an `oppi://connect?v=3&invite=…` link carries.
+    /// Unauthenticated; the address is trusted through the system CA store.
+    func claimPairingCode(_ code: String) async throws -> String {
+        struct Body: Encodable { let code: String }
+        struct Claimed: Decodable { let invite: String }
+        let (data, response) = try await requestNoAuth("POST", path: "/pair/code", body: Body(code: code))
+        try checkStatus(response, data: data)
+        guard let claimed = try? JSONDecoder().decode(Claimed.self, from: data) else {
+            throw APIError.invalidResponse
+        }
+        return claimed.invite
+    }
+
     private func requestNoAuth<T: Encodable>(_ method: String, path: String, body: T) async throws -> (Data, URLResponse) {
         var req = try URLRequest(url: makeURL(path: path))
         req.httpMethod = method

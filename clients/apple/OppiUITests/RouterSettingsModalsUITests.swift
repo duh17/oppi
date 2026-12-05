@@ -817,8 +817,34 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
         manual.tap()
         XCTAssertTrue(entry.waitUntilExists(timeout: 5), "Manual entry did not reopen after the swipe")
         let connect = app.buttons["onboarding.manual.connect"]
-        XCTAssertFalse(connect.isEnabled, "Connect needs a pairing link")
+        XCTAssertFalse(connect.isEnabled, "Connect needs an address and code, or a pairing link")
+
+        // One method at a time, Code first.
+        let method = app.segmentedControls["onboarding.manual.method"]
+        XCTAssertTrue(method.waitUntilExists(timeout: 5), "Manual entry offers Code and Link")
         let link = app.textFields["onboarding.manual.link"]
+        XCTAssertFalse(link.exists, "Code is the default and shows no link field")
+
+        // An address and code pair over HTTPS only: http is flagged and Connect stays off.
+        let address = app.textFields["onboarding.manual.address"]
+        let code = app.textFields["onboarding.manual.code"]
+        let insecure = "http://review.example.test"
+        address.tap()
+        address.typeText(insecure)
+        let codeProblem = app.descendants(matching: .any)["onboarding.manual.codeProblem"]
+        XCTAssertTrue(codeProblem.waitUntilExists(timeout: 5), "An http address must be flagged")
+        address.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: insecure.count))
+        address.typeText("https://review.example.test")
+        XCTAssertTrue(codeProblem.waitUntilGone(timeout: 5), "An https address clears the notice")
+        XCTAssertFalse(connect.isEnabled, "Connect needs a code too")
+        code.tap()
+        code.typeText("abcd-efgh-jkmn")
+        XCTAssertTrue(connect.isEnabled, "A complete address and code enable Connect")
+
+        method.buttons["Link"].tap()
+        XCTAssertTrue(link.waitUntilExists(timeout: 5), "Link shows the link field")
+        XCTAssertFalse(address.exists, "Link hides the address and code")
+        XCTAssertFalse(connect.isEnabled, "Connect acts on the shown method: the link is empty")
         link.tap()
         link.typeText(
             "oppi://connect?v=3&payload=%7B%22v%22:3,%22host%22:%22127.0.0.1%22,%22port%22:1,"
@@ -830,6 +856,11 @@ final class RouterSettingsModalsUITests: XCTestCase, PreviewUITestCase {
         )
         XCTAssertFalse(connect.isEnabled, "An unsigned link must not enable Connect")
         XCTAssertTrue(entry.exists, "Manual entry stays open on an unsigned link")
+
+        method.buttons["Code"].tap()
+        XCTAssertTrue(code.waitUntilExists(timeout: 5), "Code shows the address and code again")
+        XCTAssertEqual(code.value as? String, "abcd-efgh-jkmn", "The code keeps its text")
+        XCTAssertTrue(connect.isEnabled, "The kept address and code enable Connect again")
         XCTAssertFalse(app.descendants(matching: .any)["onboarding.failure"].exists, "Nothing was sent, so nothing failed")
         assertRunning()
     }

@@ -272,13 +272,7 @@ struct SettingsKitTests {
         let window = try show(page)
         defer { hideTestWindow(window); window.rootViewController = nil }
 
-        var found: UITextField?
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            page.view.layoutIfNeeded()
-            found = Self.textField(withIdentifier: "onboarding.manual.link", in: page.collectionView)
-            return found != nil
-        })
-        let link = try #require(found)
+        let link = try await Self.choose(.link, in: page, field: "onboarding.manual.link")
         #expect(link.becomeFirstResponder())
         // A field's configure restores its placeholder, so the test stamps its own:
         // a placeholder that survives a pass is a row the kit left alone.
@@ -325,6 +319,39 @@ struct SettingsKitTests {
         #expect(link.text == unsigned)
         #expect(page.indexPath(for: .link) != nil, "the field row stays where it was")
         #expect(connected == nil, "nothing is paired while the link is unsigned")
+    }
+
+    /// Manual entry shows one method at a time, each keeping its text, and
+    /// Return acts on the field's own method: a signed link typed under Link
+    /// does not pair from an unfinished code, and does from the link's field.
+    @Test("Return in a manual entry field acts on that field's method")
+    func manualEntryReturnActsOnTheShownMethod() async throws {
+        var connected: [ServerCredentials] = []
+        let page = ManualEntryViewController(deviceModel: "iPhone") { _, credentials in connected.append(credentials) }
+        let window = try show(page)
+        defer { hideTestWindow(window); window.rootViewController = nil }
+
+        let invite = try PairingCodeEntryTests.signedInvite(host: "review.example.test", pairingToken: "pt_link")
+        let link = try await Self.choose(.link, in: page, field: "onboarding.manual.link")
+        #expect(page.indexPath(for: .address) == nil, "Link shows the link alone")
+        link.text = "oppi://connect?v=3&invite=\(invite.envelope)"
+        link.sendActions(for: .editingChanged)
+
+        let code = try await Self.choose(.code, in: page, field: "onboarding.manual.code")
+        #expect(page.indexPath(for: .link) == nil, "Code shows the address and code alone")
+        code.text = "ABCD-EFGH"
+        code.sendActions(for: .editingChanged)
+        code.sendActions(for: .editingDidEndOnExit)
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(connected.isEmpty, "Return under Code must not pair the link")
+
+        let linkAgain = try await Self.choose(.link, in: page, field: "onboarding.manual.link")
+        #expect(linkAgain.text == "oppi://connect?v=3&invite=\(invite.envelope)", "the link keeps its text")
+        linkAgain.sendActions(for: .editingDidEndOnExit)
+        #expect(connected.map(\.pairingToken) == ["pt_link"])
+
+        let codeAgain = try await Self.choose(.code, in: page, field: "onboarding.manual.code")
+        #expect(codeAgain.text == "ABCD-EFGH", "the code keeps its text")
     }
 
     @Test("A page shows a header only on the sections it names")
@@ -382,11 +409,41 @@ struct SettingsKitTests {
     }
 
     private static func textField(withIdentifier identifier: String, in view: UIView) -> UITextField? {
-        if let field = view as? UITextField, field.accessibilityIdentifier == identifier { return field }
+        control(UITextField.self, withIdentifier: identifier, in: view)
+    }
+
+    private static func control<Control: UIView>(_ type: Control.Type, withIdentifier identifier: String, in view: UIView) -> Control? {
+        if let control = view as? Control, control.accessibilityIdentifier == identifier { return control }
         for subview in view.subviews {
-            if let found = textField(withIdentifier: identifier, in: subview) { return found }
+            if let found = control(type, withIdentifier: identifier, in: subview) { return found }
         }
         return nil
+    }
+
+    /// Picks `method` in manual entry's switch, as a tap does, and returns its `field` once shown.
+    private static func choose(
+        _ method: ManualEntryViewController.Method,
+        in page: ManualEntryViewController,
+        field identifier: String
+    ) async throws -> UITextField {
+        var switcher: UISegmentedControl?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            switcher = control(UISegmentedControl.self, withIdentifier: "onboarding.manual.method", in: page.collectionView)
+            return switcher != nil
+        })
+        let control = try #require(switcher)
+        if control.selectedSegmentIndex != method.rawValue {
+            control.selectedSegmentIndex = method.rawValue
+            control.sendActions(for: .valueChanged)
+        }
+        var found: UITextField?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            page.view.layoutIfNeeded()
+            found = textField(withIdentifier: identifier, in: page.collectionView)
+            return found != nil
+        })
+        return try #require(found)
     }
 
     /// The field's selected characters, as offsets from the start of its text.

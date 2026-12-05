@@ -1,4 +1,6 @@
+import CryptoKit
 import Foundation
+import os
 import Testing
 @testable import Oppi
 
@@ -558,6 +560,214 @@ struct InviteBootstrapServiceTests {
         coordinator._initialLANEndpointForTesting = { _ in nil }
         coordinator._serverInfoBootstrapForTesting = { _, _ in pairingTestServerInfo() }
         return coordinator
+    }
+}
+
+@MainActor
+@Suite("PairingCodeEntry", .serialized)
+struct PairingCodeEntryTests {
+    private let server = URL(string: "https://review.example.test")!
+
+    @Test func addressesBecomeHTTPSServerURLs() {
+        let cases: [(String, PairingCodeEntry.Address)] = [
+            ("review.example.test", .server(URL(string: "https://review.example.test")!)),
+            ("  https://review.example.test/ ", .server(URL(string: "https://review.example.test")!)),
+            ("HTTPS://review.example.test", .server(URL(string: "https://review.example.test")!)),
+            ("review.example.test:8443", .server(URL(string: "https://review.example.test:8443")!)),
+            ("192.168.1.20:7749", .server(URL(string: "https://192.168.1.20:7749")!)),
+            ("", .incomplete),
+            ("https://", .incomplete),
+            ("http://review.example.test", .insecure),
+            ("HTTP://review.example.test:7749", .insecure),
+            ("ftp://review.example.test", .invalid),
+            ("review.example.test/oppi", .invalid),
+            ("review.example.test?x=1", .invalid),
+            ("user@review.example.test", .invalid),
+            ("review.example.test:0", .invalid),
+            ("review example.test", .invalid),
+        ]
+        for (text, expected) in cases {
+            #expect(PairingCodeEntry.address(text) == expected, "\(text)")
+        }
+    }
+
+    @Test func codesNormalizeToTwelveCrockfordCharacters() {
+        let cases: [(String, PairingCodeEntry.Code)] = [
+            ("ABCD-EFGH-JKMN", .valid("ABCDEFGHJKMN")),
+            ("abcd efgh jkmn", .valid("ABCDEFGHJKMN")),
+            (" abcdefghjkmn ", .valid("ABCDEFGHJKMN")),
+            ("oOiI-lL01-2345", .valid("001111012345")),
+            ("", .incomplete),
+            ("ABCD-EFGH", .incomplete),
+            ("ABCD-EFGH-JKMN-P", .invalid),
+            ("ABCD-EFGH-JKMU", .invalid),
+            ("ABCD_EFGH_JKMN", .invalid),
+        ]
+        for (text, expected) in cases {
+            #expect(PairingCodeEntry.code(text) == expected, "\(text)")
+        }
+    }
+
+    @Test func invalidCodeSaysSo() async throws {
+        let scope = TestURLProtocol.routeScope { request in
+            Self.respond(to: request, status: 404, json: #"{"error":"invalid_code"}"#)
+        }
+        defer { scope.end() }
+
+        await #expect(throws: PairingCodeEntry.invalidCodeFailure) {
+            _ = try await PairingCodeEntry.claim(code: "ABCDEFGHJKMN", at: server, using: claimClient())
+        }
+        #expect(PairingCodeEntry.invalidCodeFailure.message == "That code isn’t valid. Check it, or ask for a new one.")
+    }
+
+    /// A server without the code route answers 404 too, but not `invalid_code`:
+    /// that server needs an update, not a new code.
+    @Test func otherNotFoundIsAServerError() async throws {
+        let scope = TestURLProtocol.routeScope { request in
+            Self.respond(to: request, status: 404, json: #"{"error":"Not found"}"#)
+        }
+        defer { scope.end() }
+
+        await #expect(throws: InviteBootstrapError(
+            message: "This server doesn’t support pairing codes yet. Update Oppi on the server, or use a pairing link.",
+            recovery: .serverSetup
+        )) {
+            _ = try await PairingCodeEntry.claim(code: "ABCDEFGHJKMN", at: server, using: claimClient())
+        }
+    }
+
+    @Test func rateLimitAsksToWait() async throws {
+        let scope = TestURLProtocol.routeScope { request in
+            Self.respond(to: request, status: 429, json: #"{"error":"rate_limited"}"#)
+        }
+        defer { scope.end() }
+
+        await #expect(throws: PairingCodeEntry.tooManyTriesFailure) {
+            _ = try await PairingCodeEntry.claim(code: "ABCDEFGHJKMN", at: server, using: claimClient())
+        }
+        #expect(PairingCodeEntry.tooManyTriesFailure.message == "Too many tries. Wait a minute and try again.")
+    }
+
+    @Test func unreachableServerUsesThePairingWording() async throws {
+        let scope = TestURLProtocol.routeScope { _ in throw URLError(.cannotFindHost) }
+        defer { scope.end() }
+
+        await #expect(throws: InviteBootstrapError(
+            message: "Could not reach review.example.test. Check the address, VPN, or network and try again.",
+            recovery: .reachability
+        )) {
+            _ = try await PairingCodeEntry.claim(code: "ABCDEFGHJKMN", at: server, using: claimClient())
+        }
+    }
+
+    /// The claimed invite is the `invite` of an `oppi://connect` link, so it
+    /// pairs through the same bootstrap as a pasted link.
+    @Test func claimTradesTheCodeForTheSignedInvite() async throws {
+        let invite = try Self.signedInvite(host: "review.example.test", pairingToken: "pt_from_code")
+        let sent = OSAllocatedUnfairLock<(request: URLRequest, body: Data)?>(initialState: nil)
+        let scope = TestURLProtocol.routeScope { request in
+            let body = Self.bodyData(request)
+            sent.withLock { $0 = (request, body) }
+            return Self.respond(to: request, status: 200, json: #"{"invite":"\#(invite.envelope)"}"#)
+        }
+        defer { scope.end() }
+
+        let credentials = try await PairingCodeEntry.claim(code: "ABCDEFGHJKMN", at: server, using: claimClient())
+        let (request, body) = try #require(sent.withLock { $0 })
+        #expect(request.httpMethod == "POST")
+        #expect(request.url?.absoluteString == "https://review.example.test/pair/code")
+        #expect(request.value(forHTTPHeaderField: "Authorization") == nil)
+        #expect(try JSONDecoder().decode([String: String].self, from: body) == ["code": "ABCDEFGHJKMN"])
+        #expect(credentials.host == "review.example.test")
+        #expect(credentials.pairingToken == "pt_from_code")
+        #expect(credentials.normalizedServerFingerprint == invite.fingerprint)
+    }
+
+    /// An invite for another host or port than the typed address is refused:
+    /// pairing would trust a server the person did not name. Case does not matter.
+    @Test func inviteForAnotherServerIsRefused() async throws {
+        let cases: [(host: String, port: Int, address: String?)] = [
+            ("other.example.test", 443, "other.example.test"),
+            ("review.example.test", 8443, "review.example.test:8443"),
+            ("Review.Example.TEST", 443, nil),
+        ]
+        for (host, port, address) in cases {
+            let invite = try Self.signedInvite(host: host, port: port, pairingToken: "pt_from_code")
+            let scope = TestURLProtocol.routeScope { request in
+                Self.respond(to: request, status: 200, json: #"{"invite":"\#(invite.envelope)"}"#)
+            }
+            defer { scope.end() }
+
+            if let address {
+                await #expect(throws: PairingCodeEntry.otherServerFailure(address: address)) {
+                    _ = try await PairingCodeEntry.claim(code: "ABCDEFGHJKMN", at: server, using: claimClient())
+                }
+            } else {
+                let credentials = try await PairingCodeEntry.claim(code: "ABCDEFGHJKMN", at: server, using: claimClient())
+                #expect(credentials.host == host)
+            }
+        }
+        #expect(
+            PairingCodeEntry.otherServerFailure(address: "other.example.test").message
+                == "This code is for other.example.test. Type other.example.test as the address, or use the pairing link."
+        )
+    }
+
+    @Test func undecodableInviteIsAnInvalidResponse() async throws {
+        let scope = TestURLProtocol.routeScope { request in
+            Self.respond(to: request, status: 200, json: #"{"invite":"not-an-envelope"}"#)
+        }
+        defer { scope.end() }
+
+        await #expect(throws: InviteBootstrapService.invalidResponseFailure) {
+            _ = try await PairingCodeEntry.claim(code: "ABCDEFGHJKMN", at: server, using: claimClient())
+        }
+    }
+
+    private func claimClient() -> APIClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: configuration)
+        return APIClient(baseURL: server, token: "", configuration: configuration)
+    }
+
+    private nonisolated static func respond(to request: URLRequest, status: Int, json: String) -> (Data, HTTPURLResponse) {
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: nil, headerFields: nil)!
+        return (Data(json.utf8), response)
+    }
+
+    /// URLSession hands a protocol a request body as a stream.
+    private nonisolated static func bodyData(_ request: URLRequest) -> Data {
+        if let body = request.httpBody { return body }
+        guard let stream = request.httpBodyStream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            guard count > 0 else { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+
+    /// A v3 invite envelope signed the way the server signs one, base64url-encoded:
+    /// the `invite` of an `oppi://connect?v=3&invite=…` link.
+    static func signedInvite(host: String, port: Int = 443, pairingToken: String) throws -> (envelope: String, fingerprint: String) {
+        let key = Curve25519.Signing.PrivateKey()
+        let publicKey = key.publicKey.rawRepresentation
+        let fingerprint = "sha256:\(Data(SHA256.hash(data: publicKey)).base64URLEncodedString)"
+        let payload = try JSONSerialization.data(withJSONObject: [
+            "v": 3, "host": host, "port": port, "scheme": "https", "token": "",
+            "pairingToken": pairingToken, "name": "Review", "fingerprint": fingerprint,
+        ] as [String: Any])
+        let envelope = try JSONSerialization.data(withJSONObject: [
+            "v": 3,
+            "signedPayload": payload.base64URLEncodedString,
+            "publicKey": publicKey.base64URLEncodedString,
+            "signature": try key.signature(for: payload).base64URLEncodedString,
+        ] as [String: Any])
+        return (envelope.base64URLEncodedString, fingerprint)
     }
 }
 

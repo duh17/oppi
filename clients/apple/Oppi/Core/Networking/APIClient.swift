@@ -117,11 +117,14 @@ actor APIClient: ClientLogUploading {
         self.init(environment: environment, sessionConfiguration: nil, availabilityObserver: availabilityObserver)
     }
 
+    /// `followsRedirects` false makes a 3xx the answer: an unauthenticated
+    /// request to a typed address must not be carried to another server.
     init(
         baseURL: URL,
         token: String,
         tlsCertFingerprint: String? = nil,
-        availabilityObserver: APIClientAvailabilityObserver? = nil
+        availabilityObserver: APIClientAvailabilityObserver? = nil,
+        followsRedirects: Bool = true
     ) {
         self.init(
             environment: OppiClientEnvironment(
@@ -130,7 +133,8 @@ actor APIClient: ClientLogUploading {
                 pinnedCertificateFingerprint: tlsCertFingerprint
             ),
             sessionConfiguration: nil,
-            availabilityObserver: availabilityObserver
+            availabilityObserver: availabilityObserver,
+            followsRedirects: followsRedirects
         )
     }
 
@@ -150,7 +154,8 @@ actor APIClient: ClientLogUploading {
         token: String,
         configuration: URLSessionConfiguration,
         tlsCertFingerprint: String? = nil,
-        availabilityObserver: APIClientAvailabilityObserver? = nil
+        availabilityObserver: APIClientAvailabilityObserver? = nil,
+        followsRedirects: Bool = true
     ) {
         self.init(
             environment: OppiClientEnvironment(
@@ -159,7 +164,8 @@ actor APIClient: ClientLogUploading {
                 pinnedCertificateFingerprint: tlsCertFingerprint
             ),
             sessionConfiguration: configuration,
-            availabilityObserver: availabilityObserver
+            availabilityObserver: availabilityObserver,
+            followsRedirects: followsRedirects
         )
     }
 
@@ -169,7 +175,8 @@ actor APIClient: ClientLogUploading {
     private init(
         environment: OppiClientEnvironment,
         sessionConfiguration: URLSessionConfiguration?,
-        availabilityObserver: APIClientAvailabilityObserver?
+        availabilityObserver: APIClientAvailabilityObserver?,
+        followsRedirects: Bool = true
     ) {
         self.tailnetRoute = .forHost(environment.baseURL.host)
         self.environment = environment
@@ -179,7 +186,8 @@ actor APIClient: ClientLogUploading {
         self.availabilityObserver = availabilityObserver
         trustDelegate = PinnedServerTrustDelegate(
             pinnedLeafFingerprint: environment.pinnedCertificateFingerprint,
-            expectedServerName: environment.tlsServerName
+            expectedServerName: environment.tlsServerName,
+            followsRedirects: followsRedirects
         )
 
         let config: URLSessionConfiguration

@@ -14,7 +14,8 @@ enum OnboardingIdlePairingCTA: Equatable {
     case setUpComputer
     /// The QR code `oppi pair` shows on a computer that already runs the server.
     case scanQR
-    /// A pasted pairing link or `oppi pair --json` output.
+    /// A server address and pairing code, or a pasted pairing link or
+    /// `oppi pair --json` output.
     case enterManually
 
     /// Scanning needs a camera, so without one the screen offers set-up and
