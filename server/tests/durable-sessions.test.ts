@@ -46,7 +46,7 @@ import { ACTIVITY_INTERVAL_MS, WATCH_INVOCATION_MS } from "../plugins/subagents/
 import { collected } from "./helpers/collected.js";
 import { OppiAgentDoc } from "../src/durable-agent.js";
 import { createWorkspaceWorktree, listWorkspaceWorktrees } from "../src/worktrees.js";
-import { CONTEXT_NOTE_ENTRY_KIND } from "../src/durable-session-access.js";
+import { CONTEXT_NOTE_ENTRY_KIND } from "../src/durable-ui.js";
 import { DurableThreads } from "../src/durable-threads.js";
 import { DurableHarness, DurableRuntime, SessionHost } from "../src/durable-harness.js";
 import { durableStoreDir, durableStoreSqlitePath } from "../src/durable-store.js";
@@ -5645,9 +5645,9 @@ describe("durable engine on create requests", () => {
         says: "Incognito sessions",
       },
       {
-        what: "a terminal Pi session import",
-        body: { piSessionFile: "/tmp/never-read.jsonl" },
-        says: "Imported terminal Pi sessions",
+        what: "a terminal Pi session import that names classic",
+        body: { piSessionFile: "/tmp/never-read.jsonl", engine: "classic" },
+        says: "classic engine is off",
       },
     ])("refuses $what before saving a session", async ({ body, says }) => {
       const f = await durableOnly();

@@ -1001,7 +1001,7 @@ export interface ConversationEntryView {
   kind: string;
   /**
    * Model messages with the fields clients read; tool-result `details` are sanitized like
-   * trace history. Absent on input cards.
+   * trace history. Absent on input cards, context-note cards, and hidden entries.
    */
   model?: ConversationMessageView[];
   /** Assistant entries: presentation by tool call id. */
@@ -1010,12 +1010,16 @@ export interface ConversationEntryView {
   toolResult?: ConversationToolResultView;
   /**
    * Shown as this card instead of its content: an extension-generated input (`inputCard`),
-   * or an entry without model messages whose `data.card` is a valid card.
+   * an entry without model messages whose `data.card` is a valid card, or a context note
+   * (`oppi.context-note`) with one, such as an imported Pi custom message or branch summary.
    */
   card?: ConversationEntryCard;
   /** The card replaces an extension-generated input, whose text is not sent. */
   inputCard?: true;
-  /** Never shown: a partial answer from an attempt that was retried. Carries no content. */
+  /**
+   * Never shown: a partial answer from an attempt that was retried, or a context note Pi itself
+   * hides (`data.display` false). Carries no content.
+   */
   hidden?: true;
   /** User-role input another agent session sent (`oppi.agent-message`), validated like the trace. */
   origin?: MessageOrigin;

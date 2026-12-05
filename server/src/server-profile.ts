@@ -7,7 +7,8 @@
  *
  * `durable-only`: Durable is the only engine. Durable Sessions is on whatever
  * `experimental.serverDurable` says; creating, resuming, or importing a classic session, an
- * Incognito session (classic only), and a schedule that names classic are refused; the Oppi Mirror
+ * Incognito session (classic only), and a schedule that names classic are refused (a Pi session
+ * file imports as a durable copy); the Oppi Mirror
  * bridge answers 404; the Pi session-file catalog is never scanned; and Pi extensions without a
  * plugin are left out of the extension list, since only the classic engine loads them.
  * `/server/info` says so with `capabilities.sessionEngines.engines: ["durable"]`, and the app hides
@@ -28,15 +29,13 @@ export function isDurableOnly(config: Pick<ServerConfig, "profile">): boolean {
 }
 
 /** What a durable-only server refuses, and why, in the words a client shows. */
-export type DurableOnlyRefusal = "classic" | "incognito" | "piSessionImport" | "durableSessionsOff";
+export type DurableOnlyRefusal = "classic" | "incognito" | "durableSessionsOff";
 
 const REFUSALS: Record<DurableOnlyRefusal, string> = {
   classic:
     "This server runs only durable sessions (profile durable-only); the classic engine is off",
   incognito:
     "Incognito sessions run only on the classic engine, which is off on this server (profile durable-only)",
-  piSessionImport:
-    "Imported terminal Pi sessions run only on the classic engine, which is off on this server (profile durable-only)",
   durableSessionsOff:
     "Durable Sessions stays on: this server runs only durable sessions (profile durable-only)",
 };
@@ -50,16 +49,15 @@ export class DurableOnlyError extends HttpStatusError {
 
 /**
  * Why a durable-only server (`durableOnly`) refuses a session create whose engine is resolved, or
- * undefined when it runs it (or the server has no profile). Incognito and an import name
- * themselves, not the engine, so the error says what the caller asked for.
+ * undefined when it runs it (or the server has no profile). Incognito names itself, not the
+ * engine, so the error says what the caller asked for.
  */
 export function durableOnlyCreateRefusal(
   durableOnly: boolean,
-  request: { engine: SessionEngine; ephemeral?: boolean; piSessionFile?: boolean },
+  request: { engine: SessionEngine; ephemeral?: boolean },
 ): DurableOnlyError | undefined {
   if (!durableOnly) return undefined;
   if (request.ephemeral) return new DurableOnlyError("incognito");
-  if (request.piSessionFile) return new DurableOnlyError("piSessionImport");
   if (request.engine === "classic") return new DurableOnlyError("classic");
   return undefined;
 }

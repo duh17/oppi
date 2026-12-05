@@ -1,4 +1,4 @@
-import type { TranscriptCard } from "./transcript-card.js";
+import { sanitizeTranscriptCard, type TranscriptCard } from "./transcript-card.js";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import { bool, obj, opt, str } from "@earendil-works/pi-schema";
@@ -19,6 +19,29 @@ import {
 // Structural Pi/Oppi UI payloads. No classic factory or server runtime is loaded.
 // Re-export the pure helper; classic trace imports it without loading Durable.
 export { sanitizeTranscriptCard, type TranscriptCard } from "./transcript-card.js";
+
+/**
+ * A note from the server in a conversation's context. Its message is user-role, as the model
+ * reads it, but it is not `pi.user`: it starts no turn and is nobody's input.
+ */
+export const CONTEXT_NOTE_ENTRY_KIND = "oppi.context-note";
+
+/**
+ * How a context note shows instead of its user-role text, as classic shows the Pi entry it came
+ * from (`durable-pi-import.ts`): not at all when `data.display` is false, or as its `data.card`.
+ * Undefined for any other entry, which shows its own content.
+ */
+export function contextNoteDisplay(
+  kind: string,
+  data: unknown,
+): { hidden: true } | { card: TranscriptCard & { kind: "custom" } } | undefined {
+  if (kind !== CONTEXT_NOTE_ENTRY_KIND || !data || typeof data !== "object" || Array.isArray(data))
+    return undefined;
+  const record = data as Record<string, unknown>;
+  if (record.display === false) return { hidden: true };
+  const card = sanitizeTranscriptCard(record.card);
+  return card ? { card } : undefined;
+}
 
 export type UIRequest = {
   id: string;

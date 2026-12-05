@@ -1,5 +1,5 @@
 import { existsSync, realpathSync } from "node:fs";
-import { access, readFile, realpath, rm, unlink } from "node:fs/promises";
+import { access, open, readFile, realpath, rm, unlink } from "node:fs/promises";
 import { resolve } from "node:path";
 
 import {
@@ -27,7 +27,14 @@ import {
 import { safeErrorMessage } from "./log-utils.js";
 import { isRequiredModelUnavailableError } from "./model-resolution.js";
 import { createLogger } from "./logger.js";
+import {
+  MAX_PI_IMPORT_FILE_BYTES,
+  PiSessionFileError,
+  readPiSessionHistory,
+  type PiSessionHistory,
+} from "./durable-pi-import.js";
 import { DURABLE_WORKTREE_RESTORED_REQUEST_ID_PREFIX } from "./durable-request-ids.js";
+import { isDurableStoreId } from "./durable-store.js";
 import type { DurableSessionAccess } from "./durable-session-access.js";
 import type { SessionRuntimes } from "./runtime-router.js";
 import { forkPiSessionFrom, resolveSdkSessionCwdAsync } from "./sdk-backend.js";
@@ -80,6 +87,27 @@ const pendingWorktreeRestoreNotes = new Map<string, { id: string; text: string }
 
 /** Restores in flight, by workspace and worktree id. Module-wide, as the service has several instances. */
 const worktreeRestores = new KeyedMutex();
+
+/** Pi session imports in flight, by the file header's session id. Module-wide, like restores. */
+const piSessionImports = new KeyedMutex();
+
+/** Identity fields from a Pi session JSONL header (its first line). */
+function parseLocalSessionHeader(content: string): { cwd: string; sessionId?: string } | null {
+  const end = content.indexOf("\n");
+  const firstLine = end < 0 ? content : content.slice(0, end);
+  if (!firstLine) return null;
+  try {
+    const header = JSON.parse(firstLine) as Record<string, unknown>;
+    const cwd = typeof header.cwd === "string" ? header.cwd : "";
+    if (!cwd) return null;
+    return {
+      cwd,
+      ...(typeof header.id === "string" ? { sessionId: header.id } : {}),
+    };
+  } catch {
+    return null;
+  }
+}
 
 /** What a restored subagent reads before its next turn: where its worktree came from. */
 function worktreeRestoredNote(restored: RestoredWorkspaceWorktree): string {
@@ -205,6 +233,7 @@ export interface SessionLifecycleServiceDeps {
       | "deleteUnusedServerDurableStore"
       | "abortServerDurableWork"
       | "subagentWorktreeRecord"
+      | "importPiSessionHistory"
     >;
     /** Whether the note is now in the session's context; false while it cannot be written yet. */
     appendContextNote(sessionId: string, note: { id: string; text: string }): Promise<boolean>;
@@ -393,20 +422,35 @@ export class SessionLifecycleService {
     };
   }
 
+  /**
+   * Import a terminal Pi session file. Classic adopts the file as a disconnected mirror that a
+   * terminal and the app both continue. Durable copies its current branch into a new durable
+   * conversation as finished history (`durable-pi-import.ts`) and never touches the file again.
+   * Either way, a Pi session id already imported returns its session, and imports of one Pi
+   * session run one at a time: a second waits for the first, then returns the first's session
+   * (or imports anew when the first failed and deleted it).
+   */
   async importLocalSession(params: {
     workspace: Workspace;
     piSessionFile: string;
     name?: string;
     model?: string;
     worktreeId?: string;
+    engine?: SessionEngine;
   }): Promise<ImportLocalSessionResult> {
     const validation = validateLocalSessionPath(params.piSessionFile);
     if ("error" in validation) {
       throw new SessionLifecycleError(`Invalid session file: ${validation.error}`, 400);
     }
 
+    // A durable import reads the whole file, once and capped, before anything is stored.
+    const content =
+      params.engine === "durable" ? await this.readPiSessionFile(validation.path) : undefined;
     // Read identity and CWD from the JSONL header for alignment/coalescing.
-    const localHeader = await this.readLocalSessionHeader(validation.path);
+    const localHeader =
+      content === undefined
+        ? await this.readLocalSessionHeader(validation.path)
+        : parseLocalSessionHeader(content);
     if (!localHeader?.cwd) {
       throw new SessionLifecycleError("Cannot read session CWD from file", 400);
     }
@@ -418,20 +462,42 @@ export class SessionLifecycleService {
       );
     }
 
-    // Extract name and first message from the local session JSONL.
-    const localMeta = await this.readLocalSessionMeta(validation.path);
-    const existingSession = this.findImportedSession({
-      path: validation.path,
-      sessionId: localHeader.sessionId,
-    });
+    return piSessionImports.withLock(localHeader.sessionId ?? validation.path, () =>
+      this.importCheckedLocalSession(params, validation.path, localHeader, content),
+    );
+  }
+
+  private async importCheckedLocalSession(
+    params: Parameters<SessionLifecycleService["importLocalSession"]>[0],
+    path: string,
+    localHeader: { cwd: string; sessionId?: string },
+    content: string | undefined,
+  ): Promise<ImportLocalSessionResult> {
+    // Extract name and first message from the local JSONL session.
+    const localMeta = await this.readLocalSessionMeta(path);
+    const existingSession = this.findImportedSession({ path, sessionId: localHeader.sessionId });
+    if (existingSession?.serverDurable) {
+      // A durable copy keeps its own place; this only finishes an import a crash cut short.
+      await this.completeDurableImport(
+        existingSession,
+        existingSession.workspaceId ?? params.workspace.id,
+        this.parsePiHistory(content ?? (await this.readPiSessionFile(path))),
+      );
+      return {
+        session: this.deps.ensureSessionContextWindow(
+          this.deps.storage.getSession(existingSession.id) ?? existingSession,
+        ),
+        created: false,
+      };
+    }
     if (existingSession) {
       existingSession.workspaceId = params.workspace.id;
       if (params.worktreeId) {
         existingSession.worktreeId = params.worktreeId;
       }
-      existingSession.piSessionFile = validation.path;
+      existingSession.piSessionFile = path;
       existingSession.piSessionFiles = Array.from(
-        new Set([...(existingSession.piSessionFiles ?? []), validation.path]),
+        new Set([...(existingSession.piSessionFiles ?? []), path]),
       );
       if (!existingSession.firstMessage && localMeta?.firstMessage) {
         existingSession.firstMessage = localMeta.firstMessage.slice(0, 200);
@@ -460,9 +526,22 @@ export class SessionLifecycleService {
     if (!localHeader.sessionId) {
       throw new SessionLifecycleError("Cannot read session identity from file", 400);
     }
-    const session = this.deps.storage.createSession(sessionName, modelSelection.model, {
-      id: localHeader.sessionId,
-    });
+    // Parsed before any row exists, so a file this import cannot read leaves nothing behind.
+    const history = content === undefined ? undefined : this.parsePiHistory(content);
+    if (history && !isDurableStoreId(localHeader.sessionId)) {
+      throw new SessionLifecycleError(
+        `Pi session id ${localHeader.sessionId} cannot name a durable session`,
+        400,
+      );
+    }
+    // Without a requested model, a durable copy names the branch's last model, as Pi restores
+    // it; its start keeps it while that provider is signed in, else takes the default
+    // (`seedModel`).
+    const session = this.deps.storage.createSession(
+      sessionName,
+      modelSelection.model ?? history?.model,
+      { id: localHeader.sessionId },
+    );
 
     session.workspaceId = params.workspace.id;
     if (params.worktreeId) {
@@ -471,12 +550,16 @@ export class SessionLifecycleService {
     if (localMeta?.firstMessage) {
       session.firstMessage = localMeta.firstMessage.slice(0, 200);
     }
-    session.piSessionFile = validation.path;
-    session.piSessionFiles = [validation.path];
-    session.runtime = "pi-tui";
-    // A terminal's Pi session: no runtime here until its bridge says hello.
-    applyLifecycle(session, "runtime_ended");
-    session.mirror = { status: "disconnected" };
+    if (history) {
+      session.serverDurable = { storeId: session.id };
+    } else {
+      session.piSessionFile = path;
+      session.piSessionFiles = [path];
+      session.runtime = "pi-tui";
+      // A terminal's Pi session: no runtime here until its bridge says hello.
+      applyLifecycle(session, "runtime_ended");
+      session.mirror = { status: "disconnected" };
+    }
     if (modelSelection.source === "request" && modelSelection.model) {
       session.model = modelSelection.model;
       const now = Date.now();
@@ -498,10 +581,78 @@ export class SessionLifecycleService {
     this.deps.storage.saveSession(session);
     invalidateLocalSessionsCache({ dataDir: this.deps.storage.getDataDir() });
 
+    if (history) {
+      try {
+        await this.completeDurableImport(session, params.workspace.id, history);
+      } catch (error: unknown) {
+        await this.deps.sessions.stopSession(session.id).catch(() => {});
+        this.deps.storage.deleteSession(session.id);
+        await this.deps.sessions.durableAccess
+          .deleteUnusedServerDurableStore(session.id)
+          .catch(() => {});
+        if (isRequiredModelUnavailableError(error))
+          throw new SessionLifecycleError(safeErrorMessage(error), 409);
+        throw error;
+      }
+      return {
+        session: this.deps.ensureSessionContextWindow(
+          this.deps.storage.getSession(session.id) ?? session,
+        ),
+        created: true,
+      };
+    }
+
     return {
       session: this.deps.ensureSessionContextWindow(session),
       created: true,
     };
+  }
+
+  /** The whole file a durable import copies, refused (413) over `MAX_PI_IMPORT_FILE_BYTES`. */
+  private async readPiSessionFile(path: string): Promise<string> {
+    const file = await open(path, "r");
+    try {
+      const { size } = await file.stat();
+      if (size > MAX_PI_IMPORT_FILE_BYTES)
+        throw new SessionLifecycleError(
+          `The Pi session file is ${Math.ceil(size / 1024 / 1024)} MB; a durable import takes files up to ${MAX_PI_IMPORT_FILE_BYTES / 1024 / 1024} MB`,
+          413,
+        );
+      return await file.readFile("utf8");
+    } finally {
+      await file.close();
+    }
+  }
+
+  private parsePiHistory(content: string): PiSessionHistory {
+    try {
+      return readPiSessionHistory(content);
+    } catch (error: unknown) {
+      if (error instanceof PiSessionFileError)
+        throw new SessionLifecycleError(`Invalid session file: ${error.message}`, 400);
+      throw error;
+    }
+  }
+
+  /**
+   * Bind the durable session to a new conversation the way any durable session starts (its
+   * model, tools, and prompt resolved by the durable backend), stop it again, then commit the
+   * Pi history into the still empty conversation, with no session attached to react to it.
+   */
+  private async completeDurableImport(
+    session: Session,
+    workspaceId: string,
+    history: PiSessionHistory,
+  ): Promise<void> {
+    if (session.serverDurable?.conversationId === undefined) {
+      // The stored workspace: a worktree import's own folder comes from the session's worktree.
+      await this.deps.sessions.startSession(
+        session.id,
+        this.deps.storage.getWorkspace(workspaceId),
+      );
+      await this.deps.sessions.stopSession(session.id);
+    }
+    await this.deps.sessions.durableAccess.importPiSessionHistory(session.id, history);
   }
 
   async forkSession(params: {
@@ -1056,16 +1207,7 @@ export class SessionLifecycleService {
     filePath: string,
   ): Promise<{ cwd: string; sessionId?: string } | null> {
     try {
-      const content = await readFile(filePath, "utf8");
-      const firstLine = content.split("\n")[0];
-      if (!firstLine) return null;
-      const header = JSON.parse(firstLine) as Record<string, unknown>;
-      const cwd = typeof header.cwd === "string" ? header.cwd : "";
-      if (!cwd) return null;
-      return {
-        cwd,
-        ...(typeof header.id === "string" ? { sessionId: header.id } : {}),
-      };
+      return parseLocalSessionHeader(await readFile(filePath, "utf8"));
     } catch {
       return null;
     }

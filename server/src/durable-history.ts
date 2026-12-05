@@ -35,7 +35,7 @@ import {
 } from "./trace-paging.js";
 import { readSessionTraceOutlineFromEntries, type TraceOutlineResult } from "./trace-outline.js";
 import type { MobileRendererRegistry } from "./mobile-renderer.js";
-import { sanitizeTranscriptCard } from "./durable-ui.js";
+import { contextNoteDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
 import {
   asCacheMissAssistantMessage,
   replayCacheMissHistory,
@@ -238,11 +238,14 @@ async function projectEntries(
         : await isRecoveredPartial(entry, harness, records)
     )
       continue;
+    const note = contextNoteDisplay(entry.kind, entry.data);
+    if (note && "hidden" in note) continue;
     const message = withNestedCalls(clientToolResult(entry.model?.[0], entry.data));
     const timestamp = new Date(message?.timestamp ?? 0).toISOString();
     const data = entry.data;
     const card =
       inputCards.entries.get(entry.id) ??
+      note?.card ??
       (!entry.model?.length
         ? sanitizeTranscriptCard(
             data && typeof data === "object" && !Array.isArray(data) ? data.card : undefined,

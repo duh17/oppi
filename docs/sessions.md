@@ -32,7 +32,12 @@ oppi session import ~/.pi/agent/sessions/<folder>/<session>.jsonl --workspace <w
 oppi session import <pi-session-id> --workspace <workspace> --json
 ```
 
-`--workspace` takes an id or unique name; without it, the CLI infers the workspace from the current directory. `--worktree`, `--name`, and `--model` set the worktree and override the imported session's name or model. The file must be a Pi session JSONL under `~/.pi/agent/sessions/`, and its working directory must be the workspace folder or inside it. `oppi session list --workspace <workspace> --json` shows each importable local session's `pi_session_id`. Importing a file that is already imported returns that session instead of adding a second one. Imported terminal sessions stay Classic.
+`--workspace` takes an id or unique name; without it, the CLI infers the workspace from the current directory. `--worktree`, `--name`, and `--model` set the worktree and override the imported session's name or model. The file must be a Pi session JSONL under `~/.pi/agent/sessions/`, and its working directory must be the workspace folder or inside it. `oppi session list --workspace <workspace> --json` shows each importable local session's `pi_session_id`. Importing a file that is already imported returns that session instead of adding a second one.
+
+An import is **Classic** unless you pass `--engine durable` or the server is [durable-only](#durable-only-servers), whatever **Durable Sessions** says:
+
+- **Classic** keeps the file as the session's own: the terminal and the app can both continue it.
+- **Durable** copies the file's current branch into a new durable session as finished history: messages, tool calls and their results (diffs, Ask answers), images, and compactions show as they were recorded, and no model runs. Each answer keeps the model that wrote it; your next message uses `--model`, else the model the branch last used while you are signed in to its provider, else the server's default model. Pi custom messages and branch summaries show as notices, and what Pi hides stays hidden. Files over 64 MB are refused. The file is never changed, and a later terminal turn does not reach the copy. Pi's own prompt, model and thinking-level switches, extension state, and labels are not copied, nor are branches you left.
 
 ### Threads
 
@@ -141,7 +146,8 @@ New sessions run on **Classic** (Pi's own runtime) unless **Durable Sessions** i
 A **durable** session (**∞** badge) saves each turn as it executes and resumes interrupted work after a server restart without resending your message. Stay on Classic for:
 
 - **Pi extensions** without a [plugin](extensions/plugins.md) (durable sessions run plugins, not Pi extensions or Pi prompt templates).
-- **Incognito** sessions and sessions imported from terminal Pi (always Classic).
+- **Incognito** sessions.
+- **Terminal Pi sessions** you want to keep continuing from the terminal (a durable import is a copy).
 
 Choosing an engine:
 
@@ -158,7 +164,7 @@ A server set up with `oppi config set profile durable-only` (and a restart) runs
 
 - no **Durable / Classic** pill in Quick Session, no **Engine** constraint in the Agent editor, and no **Durable Sessions** switches in **Server Settings**;
 - no **Incognito** pill;
-- no terminal Pi sessions to import in a workspace's list, and `oppi session import` is refused;
+- no terminal Pi sessions to import in a workspace's list; `oppi session import` brings a session file in as a durable copy;
 - no Oppi Mirror: a terminal Pi cannot connect;
 - no **Resume** or fork of a classic session the server already had, which still opens to read;
 - no Pi extensions without a plugin in **Settings → Extensions** or an Agent's plugin list, since only Classic loads them.

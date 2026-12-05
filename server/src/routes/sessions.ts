@@ -184,13 +184,15 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
       engine?: unknown;
     }>(req);
     // What the durable engine cannot carry stays classic when the request names no engine, and is
-    // refused when it names durable.
+    // refused when it names durable. An import that names no engine stays classic too, except on
+    // a durable-only server, where it is a durable copy.
     const durableUnsupported = durableUnsupportedFeature({ ephemeral: body.ephemeral === true });
     const requestedEngine = parseRequestedEngine(
       body.engine,
       () => ctx.sessions.durableSessionsAvailable(),
       undefined,
-      Boolean(body.piSessionFile) || durableUnsupported !== undefined,
+      (Boolean(body.piSessionFile) && !ctx.sessions.durableOnly) ||
+        durableUnsupported !== undefined,
     );
     if ("error" in requestedEngine) {
       helpers.error(res, requestedEngine.status, requestedEngine.error);
@@ -199,14 +201,9 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     const profileRefusal = durableOnlyCreateRefusal(ctx.sessions.durableOnly, {
       engine: requestedEngine.engine,
       ephemeral: body.ephemeral === true,
-      piSessionFile: Boolean(body.piSessionFile),
     });
     if (profileRefusal) {
       helpers.error(res, profileRefusal.status, profileRefusal.message);
-      return;
-    }
-    if (body.piSessionFile && requestedEngine.engine === "durable") {
-      helpers.error(res, 400, "Imported Pi sessions stay classic; omit engine");
       return;
     }
     if (durableUnsupported && requestedEngine.engine === "durable") {
@@ -279,6 +276,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
           name: body.name,
           model: requestedModel,
           worktreeId: worktreeSelection.worktreeId,
+          engine: requestedEngine.engine,
         });
         await ctx.searchIndex?.indexSession(result.session.id);
         ctx.appEvents?.emitSessionImported(result.session);

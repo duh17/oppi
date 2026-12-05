@@ -791,6 +791,33 @@ describe("POST /workspaces/:id/sessions", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("imports as classic when Durable Sessions is on and the request names no engine", async () => {
+    const root = getPiSessionsRoot();
+    const dir = mkdtempSync(join(root, "oppi-import-durable-on-"));
+    const jsonl = join(dir, "session.jsonl");
+    const mock = createMockContext(makeWorkspace({ hostMount: dir }));
+    mock.sessions.durableSessionsAvailable = () => true;
+
+    try {
+      writeFileSync(
+        jsonl,
+        `${JSON.stringify({ type: "session", version: 3, id: "pi-durable-on-1", timestamp: "2026-05-03T00:00:00.000Z", cwd: dir })}\n`,
+      );
+
+      await dispatchCreate(mock, { piSessionFile: jsonl });
+
+      expect(mock.errors).toEqual([]);
+      expect(mock.responses[0]!.status).toBe(201);
+      const saved = mock.storage.saveSession.mock.calls[0]![0] as Session;
+      expect(saved.serverDurable).toBeUndefined();
+      expect(saved.piSessionFile).toBe(jsonl);
+      expect(saved.runtime).toBe("pi-tui");
+      expect(mock.sessions.startSession).not.toHaveBeenCalled();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("POST /workspaces/:id/sessions/:sessionId/fork", () => {

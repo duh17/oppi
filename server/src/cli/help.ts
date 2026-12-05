@@ -2356,12 +2356,20 @@ const HELP_TOPICS: HelpTopic[] = [
       {
         name: "--model",
         value: "<model>",
-        summary: "model override; fuzzy-matched against enabled Pi models",
+        summary:
+          "model override; fuzzy-matched against enabled Pi models. A durable import's new turns use it, else the branch's last model while its provider is signed in, else the server's default model",
+      },
+      {
+        name: "--engine",
+        value: "<classic|durable>",
+        summary:
+          "classic keeps the file as a session the terminal can continue; durable copies its history into a new durable session. Default: classic, or durable on a durable-only server",
       },
       { name: "--json", summary: "write the standard JSON envelope" },
     ],
     notes: [
-      "The file must be a Pi session JSONL under the server's Pi sessions root (~/.pi/agent/sessions/) whose working directory is the workspace folder or inside it. Imported sessions stay classic.",
+      "The file must be a Pi session JSONL under the server's Pi sessions root (~/.pi/agent/sessions/) whose working directory is the workspace folder or inside it.",
+      "A durable import copies the messages of the file's current branch (tool calls and results, images, compactions) as finished history: no model call runs, and the file is never changed. Answers keep the model that wrote them. A durable-only server imports this way. Files over 64 MB are refused.",
       "Importing a file that is already imported returns its existing session instead of adding another; use this to find a terminal session again.",
       "JSON output is compact and returns the session id as data.session_id.",
       "A Pi session id comes from `oppi session list --workspace <workspace> --json` as pi_session_id. Once imported, the same id resolves to the existing session.",

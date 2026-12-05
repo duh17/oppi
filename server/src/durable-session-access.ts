@@ -13,6 +13,8 @@ import { Subagents } from "../plugins/subagents/contract.js";
 import { trustedSessionAttachmentSourceRoots } from "./chat-attachments.js";
 import type { DurableToolRows } from "./durable-classic-events.js";
 import type { DurableHarness } from "./durable-harness.js";
+import type { PiSessionHistory } from "./durable-pi-import.js";
+import { CONTEXT_NOTE_ENTRY_KIND } from "./durable-ui.js";
 import { createDurableSearchSource } from "./durable-search-source.js";
 import { HttpStatusError } from "./http-status-error.js";
 import type { MobileRendererRegistry } from "./mobile-renderer.js";
@@ -45,12 +47,6 @@ export interface DurableSessionAccessDeps {
   /** A running session's notices; undefined when it is not running. */
   notices: (sessionId: string) => NoticeSource | undefined;
 }
-
-/**
- * A note from the server in a conversation's context. Its message is user-role, as the model
- * reads it, but it is not `pi.user`: it starts no turn and is nobody's input.
- */
-export const CONTEXT_NOTE_ENTRY_KIND = "oppi.context-note";
 
 export class DurableSessionAccess {
   constructor(private readonly deps: DurableSessionAccessDeps) {}
@@ -308,6 +304,24 @@ export class DurableSessionAccess {
       return true;
     });
     return wrote === true;
+  }
+
+  /**
+   * Commit an imported Pi session's history into the session's empty durable conversation as
+   * finished entries (`durable-pi-import.ts`). Importing the same history again writes nothing.
+   */
+  async importPiSessionHistory(sessionId: string, history: PiSessionHistory): Promise<void> {
+    const done = await this.withDurableConversation(sessionId, async (harness, id) => {
+      const { appendPiSessionHistory } = await import("./durable-pi-import.js");
+      const conversation = await harness.conversation(id, BACKGROUND_CONTEXT);
+      if (!conversation) throw new Error(`Server durable conversation ${id} is missing`);
+      await conversation.commit(
+        (tx) => appendPiSessionHistory(tx, id, history),
+        BACKGROUND_CONTEXT,
+      );
+      return true;
+    });
+    if (!done) throw new Error("A Pi session import requires a bound durable conversation");
   }
 
   durableSearchSource(): DurableSearchSource {

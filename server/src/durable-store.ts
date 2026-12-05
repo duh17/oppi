@@ -69,8 +69,12 @@ export function durableStoreLockPath(dataDir: string, storeId: string): string {
   return join(durableStoreDir(dataDir, storeId), LOCK_DIR);
 }
 
+export function isDurableStoreId(storeId: string): boolean {
+  return STORE_ID.test(storeId);
+}
+
 export function assertDurableStoreId(storeId: string): void {
-  if (!STORE_ID.test(storeId)) throw new Error(`Invalid durable store id: ${storeId}`);
+  if (!isDurableStoreId(storeId)) throw new Error(`Invalid durable store id: ${storeId}`);
 }
 
 /** Remove closed store `storeId`: its SQLite file, with every conversation in it, and meta.json. */

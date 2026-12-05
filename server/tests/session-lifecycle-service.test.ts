@@ -32,6 +32,7 @@ import {
   SessionLifecycleError,
   SessionLifecycleService,
   SessionWorktreeGoneError,
+  type ImportLocalSessionResult,
   type SessionLifecycleServiceDeps,
 } from "../src/session-lifecycle-service.js";
 import { getPiSessionsRoot } from "../src/local-sessions.js";
@@ -127,6 +128,8 @@ function makeService(
     workspace?: Workspace;
     dataDir?: string;
     onStartSession?: () => void;
+    /** Awaited by each `startSession` call, after `onStartSession`. */
+    startSessionHandler?: () => Promise<void>;
     saveSessionErrorAtCall?: number;
     sendPromptHandler?: () => Promise<void>;
     /** What a spawning parent recorded of the session's worktree. */
@@ -165,7 +168,10 @@ function makeService(
       ? { ...options.forkSession, name, model }
       : makeSession({ id: createOptions?.id ?? "fork-1", name, model }),
   );
-  const deleteSession = vi.fn(() => true);
+  const deleteSession = vi.fn((sessionId: string) => {
+    persistedSessions.delete(sessionId);
+    return true;
+  });
   const deleteSearchIndexSession = vi.fn();
   let fallbackDataDir: string | undefined;
   const getDataDir = vi.fn(
@@ -242,6 +248,7 @@ function makeService(
   });
   const startSession = vi.fn(async () => {
     options.onStartSession?.();
+    await options.startSessionHandler?.();
     if (options.startSessionError) throw options.startSessionError;
     return options.started ?? makeSession({ status: "ready" });
   });
@@ -276,6 +283,7 @@ function makeService(
         deleteUnusedServerDurableStore: vi.fn(async () => false),
         abortServerDurableWork: vi.fn(async () => {}),
         subagentWorktreeRecord: vi.fn(async () => options.worktreeRecord),
+        importPiSessionHistory: vi.fn(async () => {}),
       },
       appendContextNote,
       sendPrompt,
@@ -1677,6 +1685,81 @@ describe("SessionLifecycleService", () => {
         );
         expect(result.created).toBe(true);
         expect(result.session).toMatchObject({ id: "pi-session-1", contextWindow: 200_000 });
+      } finally {
+        rmSync(piSessionDir, { recursive: true, force: true });
+        rmSync(workspaceDir, { recursive: true, force: true });
+      }
+    });
+
+    it("runs concurrent durable imports of one Pi session one at a time", async () => {
+      const piSessionsRoot = getPiSessionsRoot();
+      mkdirSync(piSessionsRoot, { recursive: true });
+      const piSessionDir = mkdtempSync(join(piSessionsRoot, "oppi-lifecycle-import-"));
+      const workspaceDir = makeTempDir("oppi-lifecycle-workspace-");
+      const jsonlPath = join(piSessionDir, "session.jsonl");
+      writeFileSync(
+        jsonlPath,
+        [
+          JSON.stringify({ type: "session", id: "pi-concurrent-1", cwd: workspaceDir }),
+          JSON.stringify({
+            type: "message",
+            id: "u",
+            parentId: null,
+            message: { role: "user", content: "Hello import" },
+          }),
+          "",
+        ].join("\n"),
+      );
+      // The import that takes the lock first fails its start once the other has had every chance
+      // to run. Each import reads the file before it takes the lock, so either may be first.
+      let release!: () => void;
+      const released = new Promise<void>((resolve) => (release = resolve));
+      let starts = 0;
+      const { service, createSession, startSession, getPersistedSession } = makeService({
+        startSessionHandler: async () => {
+          starts += 1;
+          if (starts > 1) return;
+          await released;
+          throw new Error("simulated start failure");
+        },
+      });
+      const params = {
+        workspace: makeWorkspace({ hostMount: workspaceDir }),
+        piSessionFile: jsonlPath,
+        engine: "durable" as const,
+      };
+
+      try {
+        const results = Promise.allSettled([
+          service.importLocalSession(params),
+          service.importLocalSession(params),
+        ]);
+        await vi.waitFor(() => expect(startSession).toHaveBeenCalledTimes(1));
+        await new Promise((resolve) => setTimeout(resolve, 50));
+        // The other import still waits for the lock.
+        expect(createSession).toHaveBeenCalledTimes(1);
+        release();
+
+        const settled = await results;
+        const failed = settled.filter(
+          (result): result is PromiseRejectedResult => result.status === "rejected",
+        );
+        const imported = settled.filter(
+          (result): result is PromiseFulfilledResult<ImportLocalSessionResult> =>
+            result.status === "fulfilled",
+        );
+        expect(failed).toHaveLength(1);
+        expect(failed[0]?.reason).toMatchObject({ message: "simulated start failure" });
+        // The other waited for the failed one, then imported anew instead of returning the row
+        // the failed import deleted.
+        expect(imported[0]?.value).toMatchObject({
+          created: true,
+          session: { id: "pi-concurrent-1" },
+        });
+        expect(createSession).toHaveBeenCalledTimes(2);
+        expect(getPersistedSession("pi-concurrent-1")?.serverDurable).toEqual({
+          storeId: "pi-concurrent-1",
+        });
       } finally {
         rmSync(piSessionDir, { recursive: true, force: true });
         rmSync(workspaceDir, { recursive: true, force: true });

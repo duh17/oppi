@@ -591,7 +591,15 @@ async function importLocalSession(
     : await inferWorkspaceIdFromCwdForCli(storage, cwd);
   if (!workspaceId) throw new Error("Could not infer workspace from cwd; pass --workspace");
 
-  const piSessionFile = await resolveImportSessionPath(source, workspaceId, call, cwd);
+  const resolved = await resolveImportSessionPath(source, workspaceId, call, cwd);
+  if ("sessionId" in resolved) {
+    // A durable copy keeps no file: its Pi session id is its session id.
+    output({ session_id: resolved.sessionId, workspace_id: workspaceId }, () =>
+      printSessionNotice(`already imported → ${resolved.sessionId}`),
+    );
+    return;
+  }
+  const piSessionFile = resolved.path;
   const model = await resolveModelFlagForCli(storage, flags.model);
   const result = await call<{ session: Partial<Session> }>(
     `/workspaces/${encodeURIComponent(workspaceId)}/sessions`,
@@ -602,6 +610,7 @@ async function importLocalSession(
         ...(flags.worktree ? { worktreeId: flags.worktree } : {}),
         ...(flags.name ? { name: flags.name } : {}),
         ...(model ? { model: model.canonicalId } : {}),
+        ...(flags.engine ? { engine: flags.engine } : {}),
       },
     },
   );
@@ -615,15 +624,16 @@ async function importLocalSession(
 
 /**
  * The JSONL file for a named path, or for a Pi session id: an importable row in the
- * workspace, else a session already imported from that file (the route then returns it).
+ * workspace, else a session already imported from that file (the route then returns it), or
+ * the durable session already imported under that id.
  */
 async function resolveImportSessionPath(
   source: string,
   workspaceId: string,
   call: SessionListApiCall,
   cwd: string,
-): Promise<string> {
-  if (isSessionFilePath(source)) return resolve(cwd, expandHome(source));
+): Promise<{ path: string } | { sessionId: string }> {
+  if (isSessionFilePath(source)) return { path: resolve(cwd, expandHome(source)) };
 
   // Cheap exact lookup first: an already-imported session still resolves by its id.
   const imported = await call<{ sessions?: Array<Partial<Session>> }>(
@@ -631,7 +641,8 @@ async function resolveImportSessionPath(
   );
   const existing = (imported.sessions ?? []).find((session) => session.id === source);
   const existingPath = existing?.piSessionFile ?? existing?.piSessionFiles?.[0];
-  if (existingPath) return existingPath;
+  if (existingPath) return { path: existingPath };
+  if (existing?.id && existing.serverDurable) return { sessionId: existing.id };
 
   const query = new URLSearchParams({
     status: "stopped",
@@ -644,7 +655,7 @@ async function resolveImportSessionPath(
   const importable = (local.stopped ?? []).find(
     (row) => row.piSessionId === source || row.path === source || row.id === source,
   );
-  if (importable?.path) return importable.path;
+  if (importable?.path) return { path: importable.path };
 
   throw new Error(
     `No importable Pi session '${source}' in workspace ${workspaceId}. Pass the .jsonl path, or list the workspace with 'oppi session list --workspace <workspace> --json'.`,

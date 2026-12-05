@@ -37,7 +37,7 @@ graph TD
 
 ## Engines
 
-A managed session runs on classic (`sdk-backend.ts`), Pi's own runtime and the default, or opt-in durable (`durable-backend.ts`), both behind `AgentBackend`. **Classic is fixes-only:** session features land on durable, and classic changes only to fix a bug or follow Pi. It also carries what durable cannot: Incognito, imported Pi sessions, Pi extensions without a plugin. Rules: [Server durable](architecture-server/runtime.md#server-durable).
+A managed session runs on classic (`sdk-backend.ts`), Pi's own runtime and the default, or opt-in durable (`durable-backend.ts`), both behind `AgentBackend`. **Classic is fixes-only:** session features land on durable, and classic changes only to fix a bug or follow Pi. It also carries what durable cannot: Incognito, a terminal Pi session the terminal keeps continuing, Pi extensions without a plugin. Rules: [Server durable](architecture-server/runtime.md#server-durable).
 
 ## Session lifecycle
 
