@@ -6,7 +6,6 @@ In-repo guides for people and agents changing Oppi. Public user docs live in [`d
 - [Server architecture](architecture-server.md): routes, streams, runtime ownership, storage, protocol boundary
 - [Client architecture](architecture-client.md): Apple stores, transports, chat timeline
 - [Networking](networking.md): HTTPS/WSS routing, pairing trust, embedded Tailscale
-- [Review server](review-server.md): an isolated second server for review and demos, its isolation guarantees and leaks
 - [Rex client](rex.md): the app's Rex module boundary, API revisions, and the upstream watch
 - [Telemetry](telemetry.md): diagnostics policy, catalog, storage, review commands
 - [Testing](testing/README.md): server, Apple, simulator, E2E, coverage, and gate commands

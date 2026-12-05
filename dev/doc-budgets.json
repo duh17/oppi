@@ -1,10 +1,6 @@
 {
   "maxParagraphChars": 1200,
   "docs": {
-    "dev/review-server.md": {
-      "words": 800,
-      "reason": "Review-server commands, seed hook contract, model access, and the isolation table with what stays shared (~690 words; headroom max(15%, 100 words))."
-    },
     "dev/rex.md": {
       "words": 570,
       "reason": "Rex client owner and wire boundary, revision and fail-soft rules, and the upstream watch procedure (~470 words; headroom max(15%, 100 words))."
