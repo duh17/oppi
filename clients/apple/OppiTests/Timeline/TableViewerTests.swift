@@ -186,6 +186,7 @@ struct TableViewerTests {
         #expect(header.accessibilityActivate(), "A VoiceOver activation runs the same action as a tap")
         grid.layoutIfNeeded()
 
+        // 0.5, 99.95 and 0.0 are plain decimals, so they read as numbers.
         #expect(view.sort == TableSort(column: 2, direction: .descending, kind: .number))
         #expect(try toolCell(grid, row: 1).accessibilityLabel == "tool, row 1, lint", "99.95% first")
         #expect((try #require(grid.cellForItem(at: IndexPath(item: 2, section: 0)))).accessibilityValue == "Sorted descending")
@@ -216,5 +217,44 @@ struct TableViewerTests {
         #expect(view.copyText(.tsv).hasPrefix("tool\tcalls\terr_pct\nbuild\t1702\t0.5"))
         _ = view.sortColumn(1)
         #expect(view.copyText(.tsv) == "tool\tcalls\terr_pct\nbuild\t1702\t0.5\ntest\t120\t0.0\nlint\t9\t99.95")
+    }
+
+    /// The header's rule is a hairline under the header cell, past its text.
+    @Test func theHeaderDividerIsAHairline() throws {
+        let (view, grid, window) = try makeCountGrid()
+        defer { window.isHidden = true }
+
+        let header = try #require(grid.cellForItem(at: IndexPath(item: 1, section: 0)))
+        let divider = try #require(header.contentView.subviews.first { !($0 is UILabel) })
+        #expect(!divider.isHidden)
+        let hairline = 1 / max(view.traitCollection.displayScale, 1)
+        grid.layoutIfNeeded()
+        #expect(abs(divider.frame.height - hairline) < 0.001, "A hairline, got \(divider.frame.height)")
+        #expect(abs(divider.frame.maxY - header.contentView.bounds.maxY) < 0.5, "Under the header cell")
+    }
+
+    /// A column of short unrelated values offers no sort: no button, no arrow,
+    /// and a tap that selects nothing.
+    @Test func aColumnWithNothingToSortIsNotAButton() throws {
+        let csv = "measure,latest\nStart time (mean),03:45 (Nov 30)\nLap pace (min/mi),4:11 (Nov 30)\nDaily steps,83 (Dec 1)\nFlux reading,53 (Dec 1)\nStart spread (SD, min),"
+        let plan = try #require(DelimitedTableViewerPlan.opening(path: "measures.csv", text: csv))
+        let view = DelimitedTableRenderView(plan: plan, palette: palette)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 420, height: 400))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        view.layoutIfNeeded()
+        defer { window.isHidden = true }
+        let grid = try #require(timelineAllViews(in: view).compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+
+        for column in 0 ..< 2 {
+            let header = try #require(grid.cellForItem(at: IndexPath(item: column, section: 0)))
+            #expect(!header.accessibilityTraits.contains(.button), "Column \(column) is no button")
+            #expect(header.accessibilityIdentifier == nil)
+            #expect(!view.collectionView(grid, shouldSelectItemAt: IndexPath(item: column, section: 0)))
+            #expect(!view.sortColumn(column))
+        }
+        #expect(view.sort == nil)
     }
 }

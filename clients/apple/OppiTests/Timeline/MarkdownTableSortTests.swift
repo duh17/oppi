@@ -153,16 +153,29 @@ struct MarkdownTableSortTests {
 
     // MARK: - Scroll position
 
-    /// Seven columns of mixed values, wider than a phone: a row label, then
-    /// times, counts, decimals and an empty cell.
-    private static let wideHeaders: [[MarkdownInline]] = ["Measure", "Latest", "7 d", "30 d", "90 d", "1 yr", "Normal"]
+    /// The health page's shape: one measure a row, and every value column a mix
+    /// of times, counts and decimals. Kept synthetic; no real page is copied.
+    private static let mixedHeaders: [[MarkdownInline]] = ["Measure", "Latest", "7 d", "30 d", "90 d", "1 yr", "Normal"]
         .map { [.text($0)] }
-    private static let wideRows: [[[MarkdownInline]]] = [
+    private static let mixedRows: [[[MarkdownInline]]] = [
         ["Start time (mean)", "03:45 (Nov 30)", "02:35", "00:38", "00:25", "00:10", "23:15–01:25"],
         ["Lap pace (min/mi)", "4:11 (Nov 30)", "4:59", "5:59", "6:15", "5:40", "5:30–6:30"],
         ["Daily steps", "83 (Dec 1)", "4,701", "10,573", "15,093", "12,400", "8,000–12,000"],
         ["Flux reading", "53 (Dec 1)", "47.8", "47.4", "49.5", "48.1", "45–50"],
         ["Start spread (SD, min)", "", "69", "100", "70", "65", "under 60"],
+    ].map { $0.map { [.text($0)] } }
+
+    /// Eight columns of plain values, wider than a phone: long row labels, then
+    /// counts and a size, so a tapped column can start off screen.
+    private static let wideHeaders: [[MarkdownInline]] = [
+        "Surface", "Requests served", "Calls", "7 d", "30 d", "90 d", "1 yr", "Peak memory",
+    ].map { [.text($0)] }
+    private static let wideRows: [[[MarkdownInline]]] = [
+        ["Session hydration on a cold start of the app", "1,248,400", "120,400", "235,500", "341,000", "410,000", "520,000", "1.2 GB"],
+        ["Streaming reconnect after a dropped socket", "912,000", "98,000", "105,000", "130,000", "175,000", "190,000", "820 MB"],
+        ["Timeline fold of a very long message", "470,100", "50,100", "60,200", "78,000", "91,000", "104,000", "640 MB"],
+        ["Table sort of a wide Markdown table", "330,000", "40,000", "42,000", "48,000", "52,000", "58,000", "480 MB"],
+        ["File search over a whole workspace", "210,000", "21,000", "26,000", "30,000", "35,000", "38,000", "310 MB"],
     ].map { $0.map { [.text($0)] } }
 
     /// The table inside a page that scrolls vertically, as a file viewer has it,
@@ -195,8 +208,10 @@ struct MarkdownTableSortTests {
         #expect(rows.contentSize.width > rows.bounds.width + 200, "Fixture: the table scrolls sideways")
 
         let header = try #require(Self.headerButtons(in: table).first { $0.accessibilityIdentifier == "markdown.table.header.3" })
-        #expect(header.frame.minX > rows.bounds.width, "Fixture: 30 d starts off screen")
+        #expect(header.frame.minX > rows.bounds.width, "Fixture: the 7 d column starts off screen")
         let offset = header.frame.minX - 40
+        #expect(offset < rows.contentSize.width - rows.bounds.width,
+                "Fixture: the table scrolls past the tapped column, offset \(offset) of \(rows.contentSize.width) in \(rows.bounds.width)")
         rows.contentOffset.x = offset
 
         header.sendActions(for: .touchUpInside)
@@ -204,7 +219,7 @@ struct MarkdownTableSortTests {
         rows.layoutIfNeeded()
 
         #expect(table.sort?.column == 3)
-        #expect(try #require(table.debugClipTextForTesting?.string).contains("30 d ▲"))
+        #expect(try #require(table.debugClipTextForTesting?.string).contains("7 d ▼"))
         #expect(abs(rows.contentOffset.x - offset) < 0.5, "Sideways scroll kept, got \(rows.contentOffset.x)")
         #expect(page.contentOffset.y == 700, "The page stays put")
 
@@ -252,6 +267,65 @@ struct MarkdownTableSortTests {
         table.layoutIfNeeded()
 
         #expect(abs(rows.contentOffset.x - 120) < 0.5, "Sideways scroll kept, got \(rows.contentOffset.x)")
+    }
+
+    // MARK: - No sort
+
+    /// The health page's shape: one measure a row, and every value a different
+    /// mix of times, counts and decimals. No column has an order that would mean
+    /// anything, so no header sorts, shows an arrow, or takes a tap.
+    @Test func aTableOfShortUnrelatedValuesSortsNothing() throws {
+        let (table, window) = Self.mount(headers: Self.mixedHeaders, rows: Self.mixedRows)
+        defer { hideTestWindow(window) }
+
+        for column in Self.mixedHeaders.indices {
+            #expect(!table.sortColumn(column), "Column \(column) has no order to offer")
+        }
+        #expect(table.sort == nil)
+        let drawn = try #require(table.debugClipTextForTesting?.string)
+        #expect(!drawn.contains("▲") && !drawn.contains("▼"))
+
+        let buttons = Self.headerButtons(in: table)
+        #expect(buttons.count == Self.mixedHeaders.count, "The header row is still drawn")
+        #expect(buttons.allSatisfy { !$0.isUserInteractionEnabled })
+        #expect(buttons.allSatisfy { !$0.isAccessibilityElement }, "VoiceOver is offered no button")
+    }
+
+    // MARK: - The header divider
+
+    /// The header divider is a hairline under the header, not a text-height row
+    /// of dashes: the blank line the clip text leaves there is 9 points of air.
+    @Test func theClipHeaderDividerIsAHairline() throws {
+        let (table, window) = Self.mount(headers: Self.headers, rows: Self.rows)
+        defer { hideTestWindow(window) }
+
+        let drawn = try #require(table.debugClipTextForTesting?.string)
+        #expect(!drawn.contains("─"), "The dashes are gone")
+
+        let divider = table.debugClipDividerForTesting
+        #expect(!divider.isHidden)
+        let hairline = 1 / max(table.traitCollection.displayScale, 1)
+        #expect(abs(divider.frame.height - hairline) < 0.001, "A hairline, got \(divider.frame.height)")
+        let rows = try #require(timelineAllScrollViews(in: table).first { !($0 is UITextView) })
+        #expect(abs(divider.frame.width - rows.contentSize.width) < 1, "As wide as the table")
+
+        // It sits in the blank line between the header text and the first row.
+        let headerBottom = table.debugClipHeaderBottomForTesting
+        #expect(headerBottom > 0)
+        #expect(divider.frame.minY >= headerBottom, "Below the header row, got \(divider.frame.minY) of \(headerBottom)")
+        #expect(divider.frame.maxY <= headerBottom + MarkdownTableClipText.dividerGapHeight, "Inside the gap")
+    }
+
+    /// The wrapping grid already draws a hairline; it stays a hairline.
+    @Test func theWrapGridHeaderDividerIsAHairline() throws {
+        let (table, window) = Self.mount(headers: Self.gridHeaders, rows: Self.gridRows)
+        defer { hideTestWindow(window) }
+
+        let grid = table.debugGridViewForTesting
+        let layout = try #require(grid.layout)
+        let hairline = 1 / max(grid.traitCollection.displayScale, 1)
+        #expect(abs(layout.separatorHeight - hairline) < 0.001, "A hairline, got \(layout.separatorHeight)")
+        #expect(layout.separatorOrigin > 0, "Under the header row")
     }
 
     // MARK: - Grid mode

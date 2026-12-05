@@ -83,36 +83,51 @@ struct TableColumnAlignmentTests {
     }
 
     /// The rule under the header spans the table: it ended short of the right
-    /// edge when its dash width was rounded up before counting the dashes.
+    /// edge when its dash width was rounded up before counting the dashes. It is
+    /// a hairline the block draws along the table's own width now, not a row of
+    /// dashes in the drawn text, so this reads the drawn rule and the text it
+    /// left behind.
     @Test(arguments: [
         ["Area", "Owner"],
         ["Run", "Images", "Avg KB", "Total MB", "p50 ms", "p95 ms"],
     ])
     func headerRuleSpansTheTable(headerTexts: [String]) throws {
-        let text = try timelineClipTableText(
+        let (table, window) = Self.mount(
             headers: headerTexts.map { [.text($0)] },
-            rows: [headerTexts.map { [.text("\($0) value")] }],
-            palette: ThemePalettes.dark
+            rows: [headerTexts.map { [.text("\($0) value")] }]
         )
-        let storage = NSTextStorage(attributedString: text)
-        let layoutManager = NSLayoutManager()
-        let container = NSTextContainer(size: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude))
-        container.lineFragmentPadding = 0
-        storage.addLayoutManager(layoutManager)
-        layoutManager.addTextContainer(container)
-        layoutManager.ensureLayout(for: container)
+        defer { hideTestWindow(window) }
 
-        var lineWidths: [CGFloat] = []
-        layoutManager.enumerateLineFragments(forGlyphRange: NSRange(location: 0, length: layoutManager.numberOfGlyphs)) { _, used, _, _, _ in
-            lineWidths.append(used.width)
-        }
-        try #require(lineWidths.count >= 3, "header, rule, and a row")
+        let text = try #require(table.debugClipTextForTesting, "The table draws as tab-stop text, not a wrapping grid")
+        #expect(!text.string.contains("─"), "The rule is not a row of dashes any more")
+
         // The table's width: its last tab stop plus the trailing pad.
         let style = try #require(text.attribute(.paragraphStyle, at: 0, effectiveRange: nil) as? NSParagraphStyle)
         let lastStop = try #require(style.tabStops.last).location
         let pad = ("  " as NSString).size(withAttributes: [.font: AppFont.messageBody]).width
         let tableWidth = lastStop + ceil(pad)
-        #expect(abs(lineWidths[1] - tableWidth) <= 1, "rule \(lineWidths[1]) vs table \(tableWidth)")
+
+        let rule = table.debugClipDividerForTesting
+        #expect(!rule.isHidden, "The header draws its rule")
+        let hairline = 1 / max(table.traitCollection.displayScale, 1)
+        #expect(abs(rule.frame.height - hairline) < 0.001, "a hairline, got \(rule.frame.height)")
+        #expect(abs(rule.frame.width - tableWidth) <= 1, "rule \(rule.frame.width) vs table \(tableWidth)")
+        #expect(rule.frame.minY >= table.debugClipHeaderBottomForTesting, "Under the header row")
+    }
+
+    /// The table in a window at a width its columns fit, so it draws as text.
+    private static func mount(
+        headers: [[MarkdownInline]],
+        rows: [[[MarkdownInline]]]
+    ) -> (table: NativeTableBlockView, window: UIWindow) {
+        let table = NativeTableBlockView()
+        table.apply(headers: headers, rows: rows, palette: ThemePalettes.dark)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 900, height: 400))
+        window.addSubview(table)
+        window.makeKeyAndVisible()
+        table.frame = CGRect(x: 0, y: 0, width: 900, height: table.debugMeasuredHeightForTesting)
+        table.layoutIfNeeded()
+        return (table, window)
     }
 
     // MARK: - Numbers align on their trailing edge

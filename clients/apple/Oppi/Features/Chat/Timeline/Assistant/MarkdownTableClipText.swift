@@ -104,11 +104,7 @@ final class MarkdownTableClipText {
         paragraph.tabStops = tabStops
 
         // The trailing pad is as wide as the leading one.
-        storage.append(headerAndSeparator(
-            headers: headers,
-            palette: palette,
-            totalWidth: (tabStops.last?.location ?? 0) + leadPadWidth
-        ))
+        storage.append(headerAndSeparator(headers: headers, palette: palette))
     }
 
     var bodyRowCount: Int { bodyRowStarts.count }
@@ -160,10 +156,13 @@ final class MarkdownTableClipText {
 
     // MARK: Rows
 
+    /// Height of the blank line under the header, which the header divider is
+    /// drawn in: the table gets that much air, and no dashes take a whole line.
+    static let dividerGapHeight: CGFloat = 9
+
     private func headerAndSeparator(
         headers: [[MarkdownInline]],
-        palette: ThemePalette,
-        totalWidth: CGFloat
+        palette: ThemePalette
     ) -> NSAttributedString {
         let result = NSMutableAttributedString()
         let headerColor = palette.ui.cyan
@@ -215,23 +214,17 @@ final class MarkdownTableClipText {
             range: NSRange(location: headerStart, length: result.length - headerStart)
         )
 
-        // Separator line, exactly the table's total width: the dashes that fit,
-        // with the remainder spread between them as kerning. The dash width is
-        // measured unrounded; rounding it up left the rule a dash in nine short.
-        let dashWidth = ("─" as NSString).size(withAttributes: [.font: cellFont]).width
-        let separatorCharCount = max(1, Int(totalWidth / dashWidth))
-        let kern = (totalWidth - CGFloat(separatorCharCount) * dashWidth) / CGFloat(separatorCharCount)
-        // The separator has no tab stops so its dashes are not eaten by tabs.
-        let separatorParagraph = NSMutableParagraphStyle()
-        separatorParagraph.lineBreakMode = .byClipping
-        separatorParagraph.lineSpacing = 5
+        // The header row is followed by a blank line the divider is drawn in:
+        // the block paints a hairline there (`NativeTableBlockView`), not a row
+        // of dashes, and the rule scrolls sideways with the columns.
+        let dividerParagraph = NSMutableParagraphStyle()
+        dividerParagraph.lineBreakMode = .byClipping
+        dividerParagraph.minimumLineHeight = Self.dividerGapHeight
+        dividerParagraph.maximumLineHeight = Self.dividerGapHeight
         result.append(newline)
-        result.append(NSAttributedString(
-            string: String(repeating: "─", count: separatorCharCount),
-            attributes: [
-                .font: cellFont, .foregroundColor: dimColor, .paragraphStyle: separatorParagraph, .kern: kern,
-            ]
-        ))
+        result.append(NSAttributedString(string: " ", attributes: [
+            .font: cellFont, .paragraphStyle: dividerParagraph,
+        ]))
         return result
     }
 

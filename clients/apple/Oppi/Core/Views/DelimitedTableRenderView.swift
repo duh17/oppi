@@ -32,6 +32,17 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// The column the grid is sorted by and which way, from a header tap; nil
     /// draws the table's own order. The rows themselves never move.
     private(set) var sort: TableSort?
+    /// What each column reads as, and nil where a header sort would mean
+    /// nothing. Read once, on the first header that asks: the rows do not change
+    /// under a sort.
+    private lazy var columnKinds: [TableValueKind?] = (0 ..< plan.table.columnCount).map { column in
+        let context = TableValueContext()
+        return TableSort.kind(
+            of: plan.table.rows.map { column < $0.count ? $0[column] : "" },
+            header: column < plan.table.headers.count ? plan.table.headers[column] : nil,
+            context: context
+        )
+    }
     /// `rowOrder[position]` is the body row drawn at `position`.
     private var rowOrder: [Int]
     /// The grid drew again (a header tap changed the sort): the host's card width
@@ -106,14 +117,16 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         return plan.table.reordered(rowOrder)
     }
 
-    /// Sorts by `column`'s header: descending, ascending, then the table's own
-    /// order. The whole table sorts, not the rows on screen: a capped grid shows
-    /// the first rows of the sorted set.
+    /// Sorts by `column`'s header: largest or newest first for every kind but
+    /// words, then the other way, then the table's own order. The whole table
+    /// sorts, not the rows on screen: a capped grid shows the first rows of the
+    /// sorted set. A column sorting would mean nothing for stays as it is.
     @discardableResult
     func sortColumn(_ column: Int) -> Bool {
         let rows = plan.table.rows
-        guard column >= 0, column < plan.table.columnCount else { return false }
-        let kind = TableSort.kind(of: rows.map { column < $0.count ? $0[column] : "" })
+        guard column >= 0, column < plan.table.columnCount, column < columnKinds.count,
+              let kind = columnKinds[column]
+        else { return false }
         sort = TableSort.afterTap(sort, column: column, kind: kind)
         rowOrder = sort?.order(rowCount: rows.count) { row in
             column < rows[row].count ? rows[row][column] : ""
@@ -386,15 +399,19 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         cell.accessibilityValue = nil
         cell.onActivate = nil
         if item.isHeader {
-            // Every header sorts its column: a tap and an accessibility
-            // activation run the same owner action.
+            // Every sortable header sorts its column: a tap and an accessibility
+            // activation run the same owner action. A column sorting would mean
+            // nothing for is not a control.
             cell.accessibilityLabel = title
-            cell.accessibilityTraits = [.header, .button]
-            cell.accessibilityIdentifier = "dataTable.header.\(column)"
-            if let sort, sort.column == column {
-                cell.accessibilityValue = sort.stateDescription
+            let sortable = column < columnKinds.count && columnKinds[column] != nil
+            cell.accessibilityTraits = sortable ? [.header, .button] : .header
+            if sortable {
+                cell.accessibilityIdentifier = "dataTable.header.\(column)"
+                if let sort, sort.column == column {
+                    cell.accessibilityValue = sort.stateDescription
+                }
+                cell.onActivate = { [weak self] in self?.sortColumn(column) ?? false }
             }
-            cell.onActivate = { [weak self] in self?.sortColumn(column) ?? false }
         } else if let dataRow = item.dataRow {
             cell.accessibilityLabel = "\(title), row \(item.row), \(item.text)"
             cell.accessibilityTraits = allowsCellDetail ? .button : .staticText
@@ -422,7 +439,11 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         let item = cellContent(at: indexPath.item)
-        if item.isHeader || onActivateRow != nil { return true }
+        if item.isHeader {
+            let column = indexPath.item % max(plan.table.columnCount, 1)
+            return column < columnKinds.count && columnKinds[column] != nil
+        }
+        if onActivateRow != nil { return true }
         guard allowsCellDetail else { return false }
         return !item.text.isEmpty
     }
@@ -470,6 +491,9 @@ private final class DelimitedTableCell: UICollectionViewCell {
     static let reuseID = "delimited-table-cell"
     private let label = UILabel()
     private let divider = UIView()
+    /// The header's rule: a hairline, not a point, so it reads as a line and not
+    /// as a band under the header.
+    private var dividerHeight: NSLayoutConstraint?
     /// The grid row this cell shows; 0 is the header.
     private(set) var row = 0
     /// The table's own body row it shows, which a sort may have drawn elsewhere.
@@ -485,6 +509,8 @@ private final class DelimitedTableCell: UICollectionViewCell {
         divider.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(label)
         contentView.addSubview(divider)
+        let hairline = divider.heightAnchor.constraint(equalToConstant: 1)
+        dividerHeight = hairline
         NSLayoutConstraint.activate([
             label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
             label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
@@ -492,7 +518,7 @@ private final class DelimitedTableCell: UICollectionViewCell {
             divider.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             divider.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
             divider.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            divider.heightAnchor.constraint(equalToConstant: 1),
+            hairline,
         ])
         isAccessibilityElement = true
     }
@@ -522,6 +548,7 @@ private final class DelimitedTableCell: UICollectionViewCell {
         setHighlighted(false, palette: palette)
         divider.isHidden = !isHeader
         divider.backgroundColor = palette.ui.comment.withAlphaComponent(0.25)
+        dividerHeight?.constant = 1 / max(traitCollection.displayScale, 1)
     }
 
     /// A highlighted body row draws in the accent tint over its band.

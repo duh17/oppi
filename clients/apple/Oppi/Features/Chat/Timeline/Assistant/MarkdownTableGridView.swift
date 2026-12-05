@@ -163,6 +163,11 @@ final class MarkdownTableGridView: UIView {
             accessibilityCells = nil
         }
     }
+    /// The columns whose header sorts: a column sorting would mean nothing for
+    /// has no button and no sort action, for a finger and for VoiceOver alike.
+    var sortableColumns: Set<Int> = [] {
+        didSet { accessibilityCells = nil }
+    }
     /// The sort the header row was drawn with: which column's button is pressed
     /// and what it says.
     var sortState: TableSort? {
@@ -356,7 +361,9 @@ final class MarkdownTableGridView: UIView {
     }
 
     @objc private func handleHeaderTap(_ recognizer: UITapGestureRecognizer) {
-        guard let column = headerColumn(at: recognizer.location(in: self)) else { return }
+        guard let column = headerColumn(at: recognizer.location(in: self)),
+              sortableColumns.contains(column)
+        else { return }
         onHeaderTap?(column)
     }
 
@@ -367,7 +374,7 @@ final class MarkdownTableGridView: UIView {
         guard gestureRecognizer === headerTap else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
-        return headerColumn(at: gestureRecognizer.location(in: self)) != nil
+        return headerColumn(at: gestureRecognizer.location(in: self)).map(sortableColumns.contains) ?? false
     }
 
     // MARK: Accessibility
@@ -399,7 +406,7 @@ final class MarkdownTableGridView: UIView {
                 element.accessibilityLabel = text.string.trimmingCharacters(in: .whitespacesAndNewlines)
                 element.accessibilityFrameInContainerSpace = layout.cellFrame(row: row, column: column)
                 var traits: UIAccessibilityTraits = row == 0 ? .header : .staticText
-                if row == 0, onHeaderTap != nil {
+                if row == 0, onHeaderTap != nil, sortableColumns.contains(column) {
                     // A header sorts its column: a tap and an accessibility
                     // activation run the same owner action.
                     traits.insert(.button)

@@ -85,8 +85,17 @@ final class NativeTableBlockView: UIView {
     /// Clip-mode headers as buttons. The text view draws the header row and is
     /// one accessibility element, so a transparent button over each column's box
     /// is the header: a tap on it, and a VoiceOver activation, sort the table.
+    /// A column sorting would mean nothing for has no button at all.
     private let clipHeaderBar = UIView()
     private var clipHeaderButtons: [UIButton] = []
+
+    /// The hairline under the header row in clip mode, drawn over the blank line
+    /// the clip text leaves there and scrolling sideways with the columns.
+    private let clipDivider = UIView()
+
+    /// What each column reads as, and nil where sorting it would mean nothing.
+    /// Read again whenever the table's content changes.
+    private var columnKinds: [TableValueKind?] = []
 
     /// Card width constraint — shrinks to content or expands to parent width,
     /// whichever is smaller.
@@ -223,7 +232,10 @@ final class NativeTableBlockView: UIView {
         cardView.addSubview(scrollView)
         scrollView.addSubview(tableLabel)
         scrollView.addSubview(gridView)
+        scrollView.addSubview(clipDivider)
         scrollView.addSubview(clipHeaderBar)
+        clipDivider.isHidden = true
+        clipDivider.translatesAutoresizingMaskIntoConstraints = true
 
         tableLabel.delegate = self
         tableLabel.copyTextProvider = { TableSelectionText.text(in: $0, range: $1) }
@@ -305,22 +317,33 @@ final class NativeTableBlockView: UIView {
     }
 
     /// Places the clip-mode header buttons over the header row, which is drawn in
-    /// the text view: one button per column, at the column's own box.
+    /// the text view: one button per column, at the column's own box. The
+    /// divider sits under the row, on the blank line the clip text leaves.
     private func layoutClipHeaderBar() {
         guard !isWrapMode, let clipText, !clipText.columnBoxes.isEmpty,
               let width = tableLabelWidthConstraint?.constant, width > 0
         else {
             clipHeaderBar.isHidden = true
+            clipDivider.isHidden = true
             return
         }
         let top = tableLabel.textContainerInset.top
         let height = clipText.headerHeight
         guard height > 0 else {
             clipHeaderBar.isHidden = true
+            clipDivider.isHidden = true
             return
         }
         clipHeaderBar.isHidden = false
         clipHeaderBar.frame = CGRect(x: 0, y: 0, width: width, height: top + height)
+        let hairline = 1 / max(traitCollection.displayScale, 1)
+        clipDivider.isHidden = false
+        clipDivider.frame = CGRect(
+            x: 0,
+            y: top + height + (MarkdownTableClipText.dividerGapHeight - hairline) / 2,
+            width: width,
+            height: hairline
+        )
         updateClipHeaderButtons(count: clipText.columnBoxes.count)
         for (column, box) in clipText.columnBoxes.enumerated() {
             let button = clipHeaderButtons[column]
@@ -350,6 +373,11 @@ final class NativeTableBlockView: UIView {
         let name = column < currentHeaders.count ? plainText(from: currentHeaders[column]) : ""
         button.accessibilityLabel = name.isEmpty ? String(localized: "Column \(column + 1)") : name
         button.accessibilityValue = sort?.column == column ? sort?.stateDescription : nil
+        // A column that sorts nothing is not a control: a tap on it does
+        // nothing, and VoiceOver skips it rather than offering a button.
+        let sortable = columnKind(column) != nil
+        button.isUserInteractionEnabled = sortable
+        button.isAccessibilityElement = sortable
     }
 
     private func updateOverflowCue() {
@@ -505,6 +533,11 @@ final class NativeTableBlockView: UIView {
     private(set) var debugRenderCountForTesting = 0
     var debugGridViewForTesting: MarkdownTableGridView { gridView }
     var debugClipTextForTesting: NSAttributedString? { tableLabel.attributedText }
+    var debugClipDividerForTesting: UIView { clipDivider }
+    /// The bottom of the drawn header row, from the top of the table.
+    var debugClipHeaderBottomForTesting: CGFloat {
+        tableLabel.textContainerInset.top + (clipText?.headerHeight ?? 0)
+    }
     var debugMeasuredHeightForTesting: CGFloat { cachedOrMeasureTableHeight() }
     #endif
 
@@ -569,6 +602,7 @@ final class NativeTableBlockView: UIView {
         currentHeaders = headers
         currentDrawnHeaders = drawnHeaders
         currentRows = rows
+        refreshColumnKinds()
         currentPalette = palette
         let columnCount = Self.columnCount(headers: headers, rows: rows)
         alignmentDetector.replaceRows(keeping: unchangedRows, with: rows, columnCount: columnCount)
@@ -615,24 +649,41 @@ final class NativeTableBlockView: UIView {
         if updateChrome(palette: palette) { notifyHeightMayHaveChanged() }
     }
 
-    /// Sorts by a column, the way a tap on its header does: largest first for
-    /// numbers and dates and A→Z for text, then the other way, then the table's
-    /// own order. Every row sorts, so a folded table shows the first of the
-    /// sorted set; the table itself never moves, and copy or the viewer take the
-    /// order on screen.
+    /// Sorts by a column, the way a tap on its header does: largest or newest
+    /// first for every kind but words, then the other way, then the table's own
+    /// order. Every row sorts, so a folded table shows the first of the sorted
+    /// set; the table itself never moves, and copy or the viewer take the order
+    /// on screen. A column sorting would mean nothing for stays as it is.
     @discardableResult
     func sortColumn(_ column: Int) -> Bool {
         guard let palette = currentPalette, !fullRows.isEmpty else { return false }
-        let columns = Self.columnCount(headers: currentHeaders, rows: fullRows)
-        guard column >= 0, column < columns else { return false }
-        let kind = TableSort.kind(of: (0 ..< fullRows.count).map { row in
-            column < fullRows[row].count ? plainText(from: fullRows[row][column]) : ""
-        })
+        guard let kind = columnKind(column) else { return false }
         sort = TableSort.afterTap(sort, column: column, kind: kind)
         // Draws the rows in their new order, with the header's glyph; the table's
         // own data stays as it came.
         apply(headers: currentHeaders, rows: fullRows, alignments: sourceAlignments, palette: palette)
         return true
+    }
+
+    /// What `column` reads as, and nil where a header sort would mean nothing:
+    /// a column of short values in many different shapes. Read from every row,
+    /// not the ones drawn, so a folded table still sorts by what it holds.
+    func columnKind(_ column: Int) -> TableValueKind? {
+        guard column >= 0, column < columnKinds.count else { return nil }
+        return columnKinds[column]
+    }
+
+    /// Reads every column again: the rows changed, so what a column is can too.
+    private func refreshColumnKinds() {
+        let columns = Self.columnCount(headers: currentHeaders, rows: fullRows)
+        let context = TableValueContext()
+        columnKinds = (0 ..< columns).map { column in
+            TableSort.kind(
+                of: fullRows.map { column < $0.count ? plainText(from: $0[column]) : "" },
+                header: column < currentHeaders.count ? plainText(from: currentHeaders[column]) : nil,
+                context: context
+            )
+        }
     }
 
     /// The rows drawn: the whole table in the sorted order, then folded to
@@ -731,6 +782,8 @@ final class NativeTableBlockView: UIView {
         isWrapMode = false
         tableLabel.isHidden = false
         gridView.isHidden = true
+        clipDivider.isHidden = true
+        clipDivider.backgroundColor = palette.ui.comment.withAlphaComponent(0.25)
         NSLayoutConstraint.deactivate(gridViewContentConstraints)
         NSLayoutConstraint.activate(tableLabelContentConstraints)
         if modeChanged {
@@ -836,6 +889,7 @@ final class NativeTableBlockView: UIView {
         )
         gridView.linkTextColor = style.link
         gridView.headerTitles = currentHeaders.map { plainText(from: $0) }
+        gridView.sortableColumns = Set((0 ..< columnWidths.count).filter { columnKind($0) != nil })
         gridView.sortState = sort
         gridView.setLayout(layout)
         gridViewWidthConstraint?.constant = layout.contentWidth

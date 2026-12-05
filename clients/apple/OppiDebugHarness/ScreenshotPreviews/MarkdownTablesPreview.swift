@@ -360,7 +360,7 @@ final class MarkdownMathPreviewController: PreviewRootController {
 }
 
 /// One assistant message drawn by the live markdown renderer at the window's width.
-private final class MarkdownMessageContentController: UIViewController {
+final class MarkdownMessageContentController: UIViewController {
     private let scrollView = UIScrollView()
     private let markdown = AssistantMarkdownContentView()
     private let message: String

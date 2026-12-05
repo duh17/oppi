@@ -46,7 +46,7 @@ Reading a file is an owner action gated by device pairing:
 ### Tables
 
 - Columns follow delimiter colons (`:---`, `:---:`, `---:`); all-number columns right-align.
-- Tap a column header to sort (numbers and dates descending first, text A→Z first, then reversed, then original order; empty cells last). Works on Markdown, Org, CSV/TSV blocks, embedded `![[laps.csv]]`, query results, and `.csv` viewers.
+- Tap a column header to sort by what the column holds: numbers, sizes (`1.2 MB`), durations (`4:59`, `1h 20m`, `250 ms`), dates (`2026-11-26`, `Nov 30`, `Dec 1, 2026`, `30.11.2026` in your locale's order, `yesterday`, `9:41 am`), percentages, versions in a version column (`1.10` after `1.9`), ticks and yes/no, and otherwise words A→Z. A cell that leads with a value (`83 (Dec 1)`) sorts by that value, and a header word settles a cell two kinds read (`Duration` makes `4:59` a lap, `Start time` a clock time). Largest or newest first for every kind but words, then reversed, then the table's own order; blanks last. A column of short unrelated values — a measure name per row — has no order to offer, so its header shows no arrow and does not sort. Works on Markdown, Org, CSV/TSV blocks, embedded `![[laps.csv]]`, query results, and `.csv` viewers.
 - Chat tables over 20 rows show the first 20 with **Show N more rows** (sorting covers all rows). Touch and hold for **View Full Screen**, **Copy as Markdown**, and **Copy as TSV** (copies the current sort without editing the file).
 
 ### Math
