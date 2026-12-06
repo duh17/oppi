@@ -12,8 +12,8 @@
     "secondaryCategory": "PRODUCTIVITY"
   },
   "appInfoLocalization": {
-    "name": "Oppi: Mobile Pi Coding Agent",
-    "subtitle": "Self-hosted AI coding agents",
+    "name": "Oppi: A Pi-rate Home",
+    "subtitle": null,
     "privacyPolicyUrl": "https://github.com/duh17/oppi/blob/main/docs/privacy.md"
   },
   "ageRatingDeclaration": {
