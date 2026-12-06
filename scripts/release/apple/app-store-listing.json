@@ -49,7 +49,7 @@
     "releaseType": "MANUAL"
   },
   "appStoreVersionLocalization": {
-    "keywords": "ai,agent,coding,self-hosted,developer,code review,git,programming,ssh,tailscale,llm,pi",
+    "keywords": "ai,agent,coding,self-hosted,developer,code review,git,programming,ssh,tailscale,llm",
     "promotionalText": "Run AI coding agents on your own Mac or Linux machine and keep up with them from iPhone and iPad: approve risky steps, answer questions, and review changes.",
     "supportUrl": "https://github.com/duh17/oppi/blob/main/docs/support.md",
     "marketingUrl": "https://github.com/duh17/oppi",
