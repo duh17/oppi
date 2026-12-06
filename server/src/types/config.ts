@@ -138,7 +138,7 @@ export interface AccessTokenRecord {
  * Server behaviour the owner turns off for every device. The list with its order is
  * `SERVER_FEATURES`.
  */
-export type ServerFeature = "schedules" | "mcp" | "liveStreams";
+export type ServerFeature = "schedules" | "mcp" | "liveStreams" | "providerAuth";
 
 /** A narrower server for a deploy that cannot run all of Oppi (`server-profile.ts`). */
 export type ServerProfile = "durable-only";

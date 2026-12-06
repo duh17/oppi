@@ -265,6 +265,11 @@ export class ProviderAuthManager {
     return snapshot;
   }
 
+  /** Cancels every sign-in still running (Provider Sign-In turned off); none saves a credential. */
+  cancelActiveFlows(reason: string): void {
+    for (const flowId of this.flowStore.activeFlowIds()) this.cancelFlow(flowId, reason);
+  }
+
   async setApiKey(providerId: string, key: string): Promise<void> {
     const normalizedProviderId = providerId.trim();
     const normalizedKey = key.trim();

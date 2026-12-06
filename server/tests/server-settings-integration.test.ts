@@ -155,7 +155,12 @@ describe("settings through a running server", () => {
   it("switches features: on by default except Live Streams, an old app's Plain Pi still saves, apps hear each change", async () => {
     const info = async () =>
       ((await (await request("GET", "/server/info")).json()) as { features: unknown }).features;
-    expect(await info()).toEqual({ schedules: true, mcp: true, liveStreams: false });
+    expect(await info()).toEqual({
+      schedules: true,
+      mcp: true,
+      liveStreams: false,
+      providerAuth: true,
+    });
     // The first read starts the plugins' load, whose end apps hear too: let it end first.
     await vi.waitFor(
       async () =>
@@ -166,7 +171,7 @@ describe("settings through a running server", () => {
     const events = await openAppEvents();
     try {
       // An older app's Plain Pi sends every switch it knows, the retired ones too.
-      const allOff = { schedules: false, mcp: false, liveStreams: false };
+      const allOff = { schedules: false, mcp: false, liveStreams: false, providerAuth: false };
       const plain = await request("PUT", "/server/features", {
         ...allOff,
         agents: false,
@@ -206,6 +211,7 @@ describe("settings through a running server", () => {
       schedules: false,
       mcp: true,
       liveStreams: true,
+      providerAuth: false,
     });
   }, 30_000);
 

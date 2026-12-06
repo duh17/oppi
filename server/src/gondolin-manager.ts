@@ -19,6 +19,7 @@ import {
   type ReadonlyMount,
   type SkillMount,
 } from "./gondolin-ops.js";
+import { probeQemu } from "./host-facilities.js";
 import { resolveHostPath } from "./host.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
@@ -917,22 +918,9 @@ export class GondolinManager {
 }
 
 /**
- * Check whether QEMU is available on the host.
- * Returns true if `qemu-system-aarch64` (or `qemu-system-x86_64` on Intel) is found in PATH.
+ * Check whether QEMU is available on the host: `qemu-system-aarch64` (or `qemu-system-x86_64` on
+ * Intel) on PATH answers `--version` (`probeQemu`, which bounds each run).
  */
 export async function isQemuAvailable(): Promise<boolean> {
-  const { execFile } = await import("node:child_process");
-  const { promisify } = await import("node:util");
-  const execFileAsync = promisify(execFile);
-
-  // Try aarch64 first (Apple Silicon), fall back to x86_64
-  for (const arch of ["aarch64", "x86_64"]) {
-    try {
-      await execFileAsync(`qemu-system-${arch}`, ["--version"]);
-      return true;
-    } catch {
-      // Not found, try next
-    }
-  }
-  return false;
+  return (await probeQemu()) === "installed";
 }

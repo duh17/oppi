@@ -247,7 +247,7 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
         .empty(
             title: String(localized: "No Rex Yet"),
             systemImage: "rectangle.split.3x1",
-            message: String(localized: "Turn on Find Rex on Your Tailnet, or add a Rex by its Tailscale name, in Rex settings (⚙︎). A saved SSH host's Rex shows here too.")
+            message: String(localized: "Rex connects from this device to your own computers over Tailscale or SSH. Turn on Find Rex on Your Tailnet, or add a Rex by its Tailscale name, in Rex settings (⚙︎); a saved Terminal host's Rex shows here too.")
         )
     }
 

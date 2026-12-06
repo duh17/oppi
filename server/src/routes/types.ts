@@ -23,6 +23,7 @@ import type { DevicePairing } from "../device-pairing.js";
 import type { ServerResourceRecord } from "../server-metrics-history.js";
 import type { SttGetAuth } from "../create-stt-provider.js";
 import type { VoiceBackendHealth } from "../voice-backend-health.js";
+import type { HostFacilities } from "../host-facilities.js";
 import type { LiveStreams } from "../live-streams/live-streams.js";
 import type { PinsService } from "../pins-service.js";
 import type { RenderPreviewBroker } from "../render-preview.js";
@@ -71,6 +72,12 @@ export interface RouteContext {
    * `voiceBackends`; also told how each read-aloud request went.
    */
   voiceBackendHealth: VoiceBackendHealth;
+  /**
+   * What the host offers beside Oppi as last read (`host-facilities.ts`), behind
+   * `capabilities.host`; undefined before the first read. Never waits on a probe. Optional so route
+   * tests can omit it; without an answer `/server/info` sends no `host`.
+   */
+  hostFacilities?: () => HostFacilities | undefined;
   searchIndex?: SearchIndex;
   appEvents?: AppEventEmitter;
   serverStartedAt: number;

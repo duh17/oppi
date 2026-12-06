@@ -33,6 +33,14 @@ extension ConnectionCoordinator {
         return connection
     }
 
+    /// `SCREENSHOT_HOST_OFF=sandbox`: a server whose host lacks those facilities
+    /// (`capabilities.host`); unset, the server does not say, which offers all of them.
+    static func previewHostCapability() -> ServerInfo.HostCapability? {
+        guard let value = ProcessInfo.processInfo.environment["SCREENSHOT_HOST_OFF"] else { return nil }
+        let off = Set(value.split(separator: ",").map(String.init))
+        return .init(version: 1, sandbox: !off.contains("sandbox"))
+    }
+
     private static func previewServerInfo(durableSessions: Bool, serverMenu: [PluginScreenSidebarEntry]?) -> ServerInfo {
         var capabilities = ServerInfo.Capabilities(
             sessionStream: .init(version: 1),
@@ -53,6 +61,7 @@ extension ConnectionCoordinator {
         let environment = ProcessInfo.processInfo.environment
         let off = environment["SCREENSHOT_FEATURES_OFF"]?.split(separator: ",") ?? []
         let on = environment["SCREENSHOT_FEATURES_ON"]?.split(separator: ",") ?? []
+        capabilities.host = previewHostCapability()
         var info = ServerInfo(
             name: "Preview",
             version: ServerReleaseVersion.minimumSupported,

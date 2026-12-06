@@ -119,7 +119,8 @@ One owner per layout question. `userInterfaceIdiom` is never a layout signal: th
 
 ## Server features and Experiments
 
-- **Rule:** a server switch (`ServerFeature`: Schedules, MCP, Live Streams) turns off server behaviour for every device; only what the server runs has one. A surface the app only shows has none: Edit Sidebar and Top Bar hide it per device. A device Experiment (Settings → Experiments) only hides an unfinished feature.
+- **Rule:** a server switch (`ServerFeature`: Schedules, MCP, Live Streams, Provider Sign-In) turns off server behaviour for every device; only what the server runs has one. A surface the app only shows has none: Edit Sidebar and Top Bar hide it per device. A device Experiment (Settings → Experiments) only hides an unfinished feature.
+- **Host facilities:** `capabilities.host` is what the server probed on its host: QEMU (`sandbox`). `ServerConnection.sandboxAvailable` hides the Sandbox switch and Agent runtime where it is false; a server that sends no `host` has it. Terminal and Rex are not gated on the server: they dial hosts saved on this device (`SSHDial`, Rex routes), never through the server's machine.
 - **Reading:** `ServerConnection.offers(_:)` is the one answer, from `ServerInfo.appCapabilities`; a key the server leaves out reads as its default. Entry points read the switch of the server they belong to.
 - **Changes:** `features_changed` re-reads `/server/info`; a save from this device updates the connection at once (`liveServerAfterWrite`). The switches are toggle rows in `ServerSettingsViewController`.
 

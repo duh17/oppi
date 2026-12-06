@@ -19,7 +19,8 @@
     "features": {
       "schedules": true,
       "mcp": true,
-      "liveStreams": true
+      "liveStreams": true,
+      "providerAuth": true
     },
     "sidebar": [
       {

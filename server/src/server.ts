@@ -154,6 +154,7 @@ import {
 import { GrokVoiceMediaAdapter, grokVoiceFromTts } from "./grok-live-voice.js";
 import { OpenRouterLiveTranscription, OpenRouterLiveVoiceTts } from "./openrouter-live-voice.js";
 import { VoiceBackendHealth } from "./voice-backend-health.js";
+import { HostFacilityReader } from "./host-facilities.js";
 import { RealtimeTranscriptionClient, realtimeTranscriptionUrl } from "./realtime-transcription.js";
 import { DictationDictionaryStore, dictionaryHost } from "./storage/dictation-dictionary-store.js";
 import { DEFAULT_XAI_STT_MODEL } from "./xai-stt-provider.js";
@@ -492,6 +493,8 @@ export class Server {
   private voiceMediaCoordinator!: VoiceCallMediaCoordinator;
   /** Whether each voice feature's backend can serve; behind /server/info voice capabilities. */
   private voiceBackendHealth!: VoiceBackendHealth;
+  /** QEMU on this host, as last read; behind /server/info `capabilities.host`. */
+  private readonly hostFacilities = new HostFacilityReader();
   // Dictation pipeline source for ASR streams; set at boot only when dictation is enabled.
   private dictationConfig: DictationConfig | undefined;
   private uploadGcTimer: ReturnType<typeof setInterval> | null = null;
@@ -1152,6 +1155,7 @@ export class Server {
       getProviderAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
       getProviderBaseUrl: (providerId) => this.modelRuntime?.getProvider(providerId)?.baseUrl,
       voiceBackendHealth: this.voiceBackendHealth,
+      hostFacilities: () => this.hostFacilities.current(),
       searchIndex: this.searchIndex ?? undefined,
       appEvents: this.appEventStreamMux,
       featuresChanged: () => {
@@ -1160,6 +1164,10 @@ export class Server {
         void this.liveStreams.sync();
         // A tick now sees the Schedules switch flip at the moment it flipped.
         void this.scheduleRunner.runOnce();
+        // Provider Sign-In off ends the sign-ins still running: none of them saves a credential.
+        if (!featureOn(this.storage.getConfig(), "providerAuth")) {
+          this.providerAuth.cancelActiveFlows("Provider sign-in was turned off on this server");
+        }
       },
       serverStartedAt,
       serverVersion: Server.VERSION,
@@ -1251,6 +1259,7 @@ export class Server {
       this.resumeSessionsAfterRestartInBackground();
       // One-shot probes so the first /server/info rarely reads `checking`; no timer.
       void this.voiceBackendHealth.refresh();
+      void this.hostFacilities.refresh();
 
       // Background: warm the search index without monopolizing the event loop.
       if (this.searchIndex) {

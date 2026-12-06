@@ -483,6 +483,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     // and answering). Cached state: this never waits on a probe.
     const voiceBackends = await ctx.voiceBackendHealth.entries();
     const voiceReady = readyVoiceFeatures(voiceBackends);
+    const host = ctx.hostFacilities?.();
     const features = serverFeatures(config);
     // Plugin views whose feature and extension are on: what is loaded now. The first request
     // starts the plugins' load and never waits for it; until it ends the lists are empty and the
@@ -621,6 +622,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // An app may declare itself a render provider (`render_provider` on the app-event
         // stream) and answer `render_requested` (`/render/requests`, protocol/render-preview.json).
         renderPreview: { version: 1 },
+        // What the host offers beside Oppi as last probed (`host-facilities.ts`): QEMU for sandbox
+        // workspaces. The app hides the Sandbox switch while `sandbox` is false; an app reads a
+        // server that sends no `host` (or none yet) as having it.
+        host: host ? { version: 1, ...host } : undefined,
       },
       // Each voice feature's backend state, for About This Server → Voice.
       voiceBackends,

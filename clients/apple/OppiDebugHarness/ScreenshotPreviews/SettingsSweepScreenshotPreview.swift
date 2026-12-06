@@ -369,6 +369,10 @@ final class SettingsSweepPreviewController: PreviewRootController {
             // the Router and Metrics previews build theirs.
             coordinator.activatePreviewServer(server, apiClient: client)
         } else {
+            // A page on the preview connection reads the host facilities from it.
+            if let host = ConnectionCoordinator.previewHostCapability() {
+                connection.setHostCapabilityForTesting(host)
+            }
             coordinator.installPreviewConnection(connection, serverId: server.id)
         }
 

@@ -11,7 +11,7 @@ brew install qemu                 # macOS
 sudo apt install qemu-system-arm  # Debian/Ubuntu on ARM64
 ```
 
-In the app, create a workspace, turn on **Sandbox**, and pick a project folder, or leave it empty for `~/sandbox/<slug>` on the host. The first session boots the VM. The agent sees the folder at `/workspace/<slug>`; host paths are not in its prompt.
+The app shows the **Sandbox** switch only on a server whose host has QEMU. In the app, create a workspace, turn on **Sandbox**, and pick a project folder, or leave it empty for `~/sandbox/<slug>` on the host. The first session boots the VM. The agent sees the folder at `/workspace/<slug>`; host paths are not in its prompt.
 
 ## What the VM can reach
 

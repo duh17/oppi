@@ -478,7 +478,9 @@ final class AgentNativeEditViewController: ListScreenController<
             )
         case .runtime:
             let runtime = draft.requiredRuntime
-            let options: [WorkspaceRuntime?] = [nil, .host, .sandbox]
+            // Sandbox only where the server's host can boot one, unless the Agent already needs it.
+            let sandbox = runtime == .sandbox || draft.connection.sandboxAvailable
+            let options: [WorkspaceRuntime?] = [nil, .host] + (sandbox ? [.sandbox] : [])
             cell.configure(
                 title: "Runtime",
                 identifier: "agent.nativeEdit.requiredRuntime",

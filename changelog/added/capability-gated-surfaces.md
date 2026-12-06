@@ -1,0 +1,2 @@
+- **Client:** The new workspace **Sandbox** switch shows only when the server's host has QEMU, so a hosted server no longer offers sandbox VMs it cannot boot. The empty Terminal and Rex pages say they connect from this device to your own computer.
+- **Server:** A **Provider Sign-In** switch in Server Settings (`features.providerAuth`) turns off sign-in, API keys, and sign-out for a server whose providers are set up outside Oppi, and ends sign-ins still running; **Model Providers** then says so instead of offering **Connect**.

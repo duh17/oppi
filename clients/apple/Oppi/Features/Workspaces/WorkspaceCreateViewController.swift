@@ -173,7 +173,7 @@ final class WorkspaceCreateViewController: ListScreenController<
 
         if model.isGuidedFirstWorkspace { add(.intro, [.intro]) }
         if model.oppiConnection != nil { add(.oppi, [.createWithOppi]) }
-        add(.sandbox, [.sandbox])
+        if model.offersSandbox { add(.sandbox, [.sandbox]) }
         switch model.step {
         case .pickProject:
             add(.entry, model.sandboxMode ? [.manual] : [.manual, .blank])

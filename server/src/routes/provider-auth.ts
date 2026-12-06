@@ -1,6 +1,7 @@
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import type { ProviderAuthLaunchMode } from "../provider-auth/types.js";
 import { answerStatusError } from "./http.js";
+import { featureOn } from "../server-features.js";
 
 const LAUNCH_MODES = new Set<ProviderAuthLaunchMode>(["server_browser", "phone_browser", "none"]);
 
@@ -22,6 +23,20 @@ export function createProviderAuthRoutes(
   return async ({ method, path, req, res }) => {
     if (!path.startsWith("/provider-auth")) {
       return false;
+    }
+    // The Provider Sign-In switch off: this server's credentials are set up outside Oppi, so
+    // nothing here signs in, saves a key, or signs out. Reads and cancelling a sign-in still answer.
+    if (
+      method !== "GET" &&
+      parseFlowSubresource(path, "cancel") === null &&
+      !featureOn(ctx.storage.getConfig(), "providerAuth")
+    ) {
+      helpers.error(
+        res,
+        409,
+        "Provider sign-in is turned off on this server. Turn it on in Server Settings.",
+      );
+      return true;
     }
 
     try {

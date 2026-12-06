@@ -240,7 +240,12 @@ describe("config command agent safety", () => {
       runCli(["config", "set", key, value], { dataDir, captureHuman: true, forceJson: true });
     const features = () => createCliConfigStorage(dataDir).getConfig().features;
     expect(serverFeatures({ features: features() })).toEqual(SERVER_FEATURE_DEFAULTS);
-    expect(SERVER_FEATURE_DEFAULTS).toEqual({ schedules: true, mcp: true, liveStreams: false });
+    expect(SERVER_FEATURE_DEFAULTS).toEqual({
+      schedules: true,
+      mcp: true,
+      liveStreams: false,
+      providerAuth: true,
+    });
 
     const off = await set("features", '{"schedules":false,"mcp":false}');
     expect(off.json).toMatchObject({ ok: true, data: { restartHint: expect.any(String) } });
@@ -249,6 +254,7 @@ describe("config command agent safety", () => {
       schedules: false,
       mcp: false,
       liveStreams: true,
+      providerAuth: true,
     });
 
     // The presets and the retired switches are gone, and a switch the server lacks changes
@@ -260,6 +266,7 @@ describe("config command agent safety", () => {
       schedules: false,
       mcp: false,
       liveStreams: true,
+      providerAuth: true,
     });
   });
 

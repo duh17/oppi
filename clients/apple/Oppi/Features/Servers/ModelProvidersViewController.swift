@@ -6,6 +6,10 @@ import UIKit
 /// screen follows it and reloads. A live sign-in stays with the server that
 /// started it.
 ///
+/// A server with Provider Sign-In off (`ServerFeature.providerAuth`) sets its
+/// providers up outside Oppi: the page lists the connected ones with their usage,
+/// offers no Connect, sign-in or sign-out, and says why in one line.
+///
 /// Usage reloads on appearance, pull to refresh, a return to the foreground,
 /// and after a credential change, so the even-pace tick on each bar reflects
 /// the current time.
@@ -18,7 +22,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     let target: ModelProvidersNavTarget
 
     enum Section: Hashable, Sendable {
-        case signInAttempt, state, connected, available, error
+        case signInAttempt, state, connected, available, signInOff, error
     }
 
     enum Item: Hashable, Sendable {
@@ -26,7 +30,25 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         case onboarding
         case provider(String)
         case allConnected
+        /// Provider Sign-In is off on this server: the one line that says so.
+        case signInOff
         case error
+    }
+
+    /// The provider groups under the page's state row, by provider id: Connected and Available
+    /// while the server takes sign-ins; with Provider Sign-In off, the connected providers (no
+    /// group when there are none) and the line that says sign-in is off, in place of Available.
+    static func providerGroups(
+        connected: [String], available: [String], signInOn: Bool
+    ) -> [(section: Section, items: [Item])] {
+        guard signInOn else {
+            let connectedGroup = connected.isEmpty ? [] : [(Section.connected, connected.map(Item.provider))]
+            return connectedGroup + [(.signInOff, [.signInOff])]
+        }
+        return [
+            (.connected, connected.isEmpty ? [.onboarding] : connected.map(Item.provider)),
+            (.available, available.isEmpty ? [.allConnected] : available.map(Item.provider)),
+        ]
     }
 
     private let root: AppRootEnvironment
@@ -261,6 +283,12 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         flowAttempt.map { !$0.isSettled } ?? false
     }
 
+    /// The visible server takes sign-ins, keys, and sign-outs (`ServerFeature.providerAuth`); on
+    /// until its capabilities load.
+    private var signInOn: Bool {
+        loadConnection()?.offers(.providerAuth) ?? true
+    }
+
     override func sections() -> [ListSection<Section, Item>] {
         // Without a server there is nothing to list: the page is its state.
         guard server != nil else { return [] }
@@ -273,17 +301,21 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         // A failure hides the provider groups: what they would list is the load
         // that failed, and the row says so above them.
         if loadFailure == nil, ProviderConfigurationPresentation(state: setupState).showsProviderSections {
-            let connected = connectedProviders.map { Item.provider($0.id) }
-            sections.append(ListSection(
-                .connected,
-                header: "Connected",
-                footer: connectedFooterText,
-                items: connected.isEmpty ? [.onboarding] : connected
-            ))
-            let available = availableProviders.map { Item.provider($0.id) }
-            sections.append(ListSection(
-                .available, header: "Available", items: available.isEmpty ? [.allConnected] : available
-            ))
+            let groups = Self.providerGroups(
+                connected: connectedProviders.map(\.id),
+                available: availableProviders.map(\.id),
+                signInOn: signInOn
+            )
+            for group in groups {
+                switch group.section {
+                case .connected:
+                    sections.append(ListSection(.connected, header: "Connected", footer: connectedFooterText, items: group.items))
+                case .available:
+                    sections.append(ListSection(.available, header: "Available", items: group.items))
+                default:
+                    sections.append(ListSection(group.section, items: group.items))
+                }
+            }
         }
         // A credential change or a sign-in that failed is the page's own error,
         // not the load's: it is a line of its own, with nothing to retry.
@@ -332,10 +364,11 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
                 AnyHashable(provider.maskedKey), AnyHashable(provider.supportsApiKey), AnyHashable(provider.oauth != nil),
                 AnyHashable(quota?.fetchedAt), AnyHashable(quota?.error),
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
+                AnyHashable(signInOn),
             ])
         case .error:
             return AnyHashable([AnyHashable(errorMessage)])
-        case .onboarding, .allConnected:
+        case .onboarding, .allConnected, .signInOff:
             return AnyHashable(0)
         }
     }
@@ -395,6 +428,12 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             content.text = "All providers are currently connected"
             content.textProperties.color = palette.ui.comment
             cell.contentConfiguration = content
+        case .signInOff:
+            ListScreen.staticRow(cell, identifier: "server.modelProviders.signInOff")
+            var content = UIListContentConfiguration.cell()
+            content.text = String(localized: "Provider sign-in is off on this server. Its providers are set up outside Oppi.")
+            content.textProperties.color = palette.ui.comment
+            cell.contentConfiguration = content
         case .error:
             ListScreen.staticRow(cell, identifier: "server.modelProviders.error")
             let message = errorMessage
@@ -442,6 +481,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     // MARK: - Row actions
 
     private func rowAction(for provider: ProviderAuthProviderStatus) -> ProviderRowAction {
+        guard signInOn else { return .noAction }
         if actionInFlightId == provider.id { return .busy }
         let signIn = UIAction(
             title: provider.authenticated ? "Sign In Again" : "Sign In",

@@ -232,6 +232,14 @@ export class ProviderAuthFlowStore {
     return this.markTerminal(flowId, "cancelled", reason);
   }
 
+  /** The flows still running. */
+  activeFlowIds(): string[] {
+    this.prune();
+    return [...this.flows.values()]
+      .filter((record) => !isTerminalProviderAuthStatus(record.snapshot.status))
+      .map((record) => record.flowId);
+  }
+
   /**
    * Deletes terminal records past their retention. Expiry is the creation
    * timer's alone, so a read never settles a flow the timer has not.

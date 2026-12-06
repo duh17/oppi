@@ -8,8 +8,10 @@
  *
  * Readers: the schedule runner starts no runs while `schedules` is off (and the app hides
  * Schedules), new sessions load no MCP tools while `mcp` is off, a built-in sidebar entry is
- * listed only while its feature is on (`plugin-views.ts`, `screens-stream.ts`), and the RTMP
- * ingest binds only while `liveStreams` is on (`live-streams/live-streams.ts`).
+ * listed only while its feature is on (`plugin-views.ts`, `screens-stream.ts`), the RTMP
+ * ingest binds only while `liveStreams` is on (`live-streams/live-streams.ts`), and while
+ * `providerAuth` is off the provider sign-in routes refuse every credential change
+ * (`routes/provider-auth.ts`), for a server whose providers are set up outside Oppi.
  */
 import type { ServerConfig, ServerFeature } from "./types.js";
 import { isRecord } from "./json-shape.js";
@@ -19,6 +21,7 @@ export const SERVER_FEATURES = [
   "schedules",
   "mcp",
   "liveStreams",
+  "providerAuth",
 ] as const satisfies readonly ServerFeature[];
 
 /** Opt-in switches: off until the owner turns them on. Live Streams opens a loopback listener. */

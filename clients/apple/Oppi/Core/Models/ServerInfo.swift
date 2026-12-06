@@ -202,6 +202,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `render_provider` on the app-event stream and the `/render/requests` routes: the server
         /// can ask this app to draw a preview (`RenderPreviewController`). Below v1 the app sends nothing.
         var renderPreview: CapabilityVersion? = nil
+        /// What the server's host offers beside Oppi: QEMU for sandbox workspaces. Nil from a
+        /// server that does not say, which offers it as before.
+        var host: HostCapability? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).
@@ -217,6 +220,13 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// the server does not list it.
         func offers(_ feature: ServerFeature) -> Bool {
             features?[feature.rawValue] ?? feature.isOnByDefault
+        }
+
+        /// The server's host can boot a sandbox VM (`host.sandbox`); a server that does not say
+        /// (or has not read its host yet) can.
+        var offersSandbox: Bool {
+            guard let host, host.version >= 1 else { return true }
+            return host.sandbox
         }
 
         /// Durable Sessions is on, so Quick Session offers the engine pill: `sessionEngines`, or
@@ -267,6 +277,12 @@ struct ServerInfo: Codable, Sendable, Equatable {
 
         /// Durable Sessions is on: new sessions start durable, and Quick Session offers Classic.
         var offersDurable: Bool { version >= 1 && self.default == SessionEngine.durable.rawValue }
+    }
+
+    /// `capabilities.host`: each facility as the server last probed its host.
+    struct HostCapability: Codable, Sendable, Equatable {
+        let version: Int
+        let sandbox: Bool
     }
 
     struct InternalURLViewsCapability: Codable, Sendable, Equatable {

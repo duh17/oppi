@@ -56,22 +56,23 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Mobile Output Guide**, **Oppi Docs Hint**, **Oppi CLI Hint** | Optional prompt additions (all off on a new server) |
 | **Server Metrics** | Samples CPU, memory, disk, and GPU every 30 s (kept 30 days in `diagnostics/telemetry/`; override with `OPPI_SERVER_METRICS_RETENTION_DAYS`). Off by default. |
 | **Durable Sessions** | Off by default (new sessions are Classic). On: new sessions start [durable](sessions.md#durable-sessions), with a per-device **Start Sessions as Durable** toggle underneath. |
-| **Schedules**, **MCP Servers**, **Live Streams** | Server-wide [feature switches](#feature-switches) |
+| **Schedules**, **MCP Servers**, **Live Streams**, **Provider Sign-In** | Server-wide [feature switches](#feature-switches) |
 | **Notifications** | **Push Notifications** and **Live Activities** for this server *(this device)* ([Notifications](notifications.md)) |
 | **Lock Server** | Require Face ID / Touch ID / passcode before showing this server *(this device)* |
 | **Remove Server** | Unpair this device after you confirm (deletes nothing on the server). To reconnect, the device needs a new pairing code or link. |
 
 ### Feature switches
 
-Three switches in **Server Settings** toggle server features immediately for every paired device (from the host: `oppi config set features.<name> true|false` and restart):
+Four switches in **Server Settings** toggle server features immediately for every paired device (from the host: `oppi config set features.<name> true|false` and restart):
 
 | Switch | Behavior |
 |---|---|
 | **Schedules** | Off hides **Schedules** and pauses scheduled runs; back on resumes at the next slot |
 | **MCP Servers** | Off hides **MCP Servers** and stops new sessions from loading MCP servers |
 | **Live Streams** | Off on a new server; on allows local RTMP publishing ([Live streams](live-streams.md)) |
+| **Provider Sign-In** | Off hides **Connect** in **Model Providers**, and the server takes no new sign-in, API key, or sign-out; for a server whose providers are set up outside Oppi |
 
-Other sidebar places (Agents, Skills, Extensions, Terminal, Rex) are always available; hide them per device with **Edit Sidebar**.
+Other sidebar places (Agents, Skills, Extensions, Terminal, Rex) are always available; hide them per device with **Edit Sidebar**. Terminal and Rex connect from this device to your own computers, so they work with any server. The **Sandbox** switch for a new workspace appears only when the server's host has QEMU ([Sandbox workspaces](sandbox.md)).
 
 ## Workspace Settings
 

@@ -77,6 +77,7 @@ describe("provider auth routes", () => {
     const routes = new RouteHandler({
       providerAuth,
       sessions: makeRouteSessions(),
+      storage: configured({}),
     } as unknown as RouteContext);
     const res = makeResponse();
 
@@ -111,6 +112,7 @@ describe("provider auth routes", () => {
     const routes = new RouteHandler({
       providerAuth,
       sessions: makeRouteSessions(),
+      storage: configured({}),
     } as unknown as RouteContext);
     const res = makeResponse();
 
@@ -125,4 +127,68 @@ describe("provider auth routes", () => {
     expect(res.statusCode).toBe(200);
     expect(providerAuth.submitManualCode).toHaveBeenCalledWith("flow-1", "code=abc");
   });
+
+  it("refuses every credential change while Provider Sign-In is off, and still lists providers and cancels a sign-in", async () => {
+    const providerAuth = {
+      getStatus: vi.fn(async () => [{ id: "openai", name: "OpenAI", supportsApiKey: true }]),
+      cancelFlow: vi.fn(() => ({ flowId: "flow-1", status: "cancelled" })),
+      startFlow: vi.fn(),
+      setApiKey: vi.fn(async () => undefined),
+      removeCredential: vi.fn(async () => undefined),
+    } as unknown as RouteContext["providerAuth"];
+    const routes = new RouteHandler({
+      providerAuth,
+      sessions: makeRouteSessions(),
+      storage: configured({ features: { providerAuth: false } }),
+      refreshModelCatalog: vi.fn(async () => undefined),
+    } as unknown as RouteContext);
+
+    const writes: Array<[string, string, unknown]> = [
+      ["POST", "/provider-auth/flows", { providerId: "openai", launchMode: "phone_browser" }],
+      ["PUT", "/provider-auth/api-key", { providerId: "openai", key: "sk-test" }],
+      ["DELETE", "/provider-auth/openai", undefined],
+    ];
+    for (const [method, path, body] of writes) {
+      const res = makeResponse();
+      await routes.dispatch(
+        method,
+        path,
+        new URL(`http://localhost${path}`),
+        makeRequest(body) as never,
+        res as never,
+      );
+      expect(res.statusCode, `${method} ${path}`).toBe(409);
+      expect(JSON.parse(res.body)).toMatchObject({
+        error: expect.stringContaining("Provider sign-in is turned off"),
+      });
+    }
+    expect(providerAuth.startFlow).not.toHaveBeenCalled();
+    expect(providerAuth.setApiKey).not.toHaveBeenCalled();
+    expect(providerAuth.removeCredential).not.toHaveBeenCalled();
+
+    const status = makeResponse();
+    await routes.dispatch(
+      "GET",
+      "/provider-auth/status",
+      new URL("http://localhost/provider-auth/status"),
+      makeRequest() as never,
+      status as never,
+    );
+    expect(status.statusCode).toBe(200);
+
+    const cancel = makeResponse();
+    await routes.dispatch(
+      "POST",
+      "/provider-auth/flows/flow-1/cancel",
+      new URL("http://localhost/provider-auth/flows/flow-1/cancel"),
+      makeRequest({}) as never,
+      cancel as never,
+    );
+    expect(cancel.statusCode).toBe(200);
+    expect(providerAuth.cancelFlow).toHaveBeenCalledWith("flow-1", undefined);
+  });
 });
+
+function configured(config: Record<string, unknown>): RouteContext["storage"] {
+  return { getConfig: () => config } as unknown as RouteContext["storage"];
+}

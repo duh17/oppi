@@ -137,6 +137,12 @@ final class WorkspaceCreateModel {
         return connection
     }
 
+    /// The sheet offers the Sandbox switch: the server's host can boot a sandbox VM
+    /// (`ServerConnection.sandboxAvailable`), or the switch is already on.
+    var offersSandbox: Bool {
+        sandboxMode || coordinator.connectionOrStandIn(for: server.id).sandboxAvailable
+    }
+
     /// Store scoped to the server this sheet creates on; an empty stand-in
     /// until that server has a connection, never another server's list.
     private var targetWorkspaceStore: WorkspaceStore {

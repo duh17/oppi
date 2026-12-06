@@ -392,7 +392,9 @@ describe("ProviderAuthManager", () => {
         error: "Flow expired",
       });
       expect(manager.getFlow(started.flowId).status).toBe("expired");
-      expect(() => manager.submitManualCode(started.flowId, "late")).toThrowError(ProviderAuthError);
+      expect(() => manager.submitManualCode(started.flowId, "late")).toThrowError(
+        ProviderAuthError,
+      );
       expect(manager.listProviders().map((provider) => provider.id)).toEqual(["openai-codex"]);
     } finally {
       vi.useRealTimers();
@@ -616,5 +618,41 @@ describe("ProviderAuthManager", () => {
     expect(() => manager.submitManualCode(started.flowId, "unused")).toThrowError(
       ProviderAuthError,
     );
+  });
+
+  it("ends every running sign-in when Provider Sign-In turns off, saving no credential", async () => {
+    const providers = [
+      makeProvider("openai-codex", "ChatGPT (Codex)"),
+      makeProvider("anthropic", "Anthropic"),
+    ];
+    const commit = createCommitGate();
+    // Each sign-in waits for the person, then saves unless it was stopped meanwhile.
+    const awaitingPerson: LoginBehavior = async (_type, interaction) => {
+      interaction.notify({ type: "auth_url", url: "https://auth.example.com/authorize" });
+      await commit.promise;
+      if (interaction.signal?.aborted) throw new Error("Login aborted");
+      return oauthCredential();
+    };
+    const runtime = new FakeModelRuntime(providers, {
+      "openai-codex": awaitingPerson,
+      anthropic: awaitingPerson,
+    });
+    const manager = new ProviderAuthManager({ modelRuntime: runtime });
+    const first = manager.startFlow("openai-codex", "none");
+    const second = manager.startFlow("anthropic", "phone_browser");
+    await waitFor(() => manager.getFlow(second.flowId).status === "awaiting_external");
+
+    manager.cancelActiveFlows("Provider sign-in was turned off on this server");
+    commit.resolve();
+    await Promise.resolve();
+    await Promise.resolve();
+
+    for (const flow of [first, second]) {
+      expect(manager.getFlow(flow.flowId)).toMatchObject({
+        status: "cancelled",
+        error: "Provider sign-in was turned off on this server",
+      });
+    }
+    expect((await manager.getStatus()).filter((provider) => provider.authenticated)).toEqual([]);
   });
 });

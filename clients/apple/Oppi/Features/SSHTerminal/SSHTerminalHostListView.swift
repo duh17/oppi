@@ -191,7 +191,7 @@ final class SSHTerminalHostListViewController:
             // the action and says what saving one gives you.
             content.text = "Add Host"
             content.textProperties.color = palette.ui.blue
-            content.secondaryText = "No saved hosts yet. Enter a host, port, and user, then connect."
+            content.secondaryText = "No saved hosts yet. Terminal connects from this device to your own computer over SSH or Tailscale: enter its host, port, and user."
             content.secondaryTextProperties.numberOfLines = 0
             cell.accessibilityIdentifier = "sshTerminal.host.add"
         case .host:

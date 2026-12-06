@@ -206,6 +206,8 @@ enum ProviderRowAction {
     case menu(UIMenu)
     /// A bordered button: one action, or a menu of connect choices.
     case connect(title: String, enabled: Bool, menu: UIMenu?, action: (() -> Void)?)
+    /// Nothing to do here: the server takes no sign-in (Provider Sign-In is off).
+    case noAction
 }
 
 /// A provider in Model Providers: its mark, name, and credential status, the
@@ -362,6 +364,9 @@ private final class ProviderRowContentView: UIView, UIContentView {
         actionButton.isHidden = false
         onAction = nil
         switch action {
+        case .noAction:
+            actionButton.isHidden = true
+            setMenu(nil, providerId: providerId)
         case .busy:
             actionButton.isHidden = true
             setMenu(nil, providerId: providerId)

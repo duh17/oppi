@@ -246,6 +246,9 @@ final class ServerConnection {
     func offers(_ feature: ServerFeature) -> Bool {
         serverCapabilities?.offers(feature) ?? true
     }
+    /// The server's host can boot a sandbox VM (`capabilities.host.sandbox`): on until capabilities
+    /// load, as a feature is, and on every server that does not say.
+    var sandboxAvailable: Bool { serverCapabilities?.offersSandbox ?? true }
     /// The plugin entry that serves `feature`'s page in `scope` (`server` or `workspace`), when
     /// the server has one: how a native screen links to a feature that is a plugin page.
     func pluginEntry(for feature: ServerFeature, scope: String) -> PluginScreenSidebarEntry? {
@@ -2272,6 +2275,15 @@ final class ServerConnection {
         capabilities.agentCapabilities = offered
             ? ServerInfo.CapabilityVersion(version: 2)
             : nil
+        serverCapabilities = capabilities
+    }
+
+    /// What the server's host has (`capabilities.host`), on whatever capabilities the connection
+    /// holds.
+    func setHostCapabilityForTesting(_ host: ServerInfo.HostCapability) {
+        var capabilities = serverCapabilities
+            ?? ServerInfo.Capabilities(sessionStream: nil, dictationStream: nil, appEventStream: nil)
+        capabilities.host = host
         serverCapabilities = capabilities
     }
 

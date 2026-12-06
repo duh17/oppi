@@ -100,7 +100,9 @@ Untrusted JSON (parsed files, wire payloads, Pi and provider events) narrows thr
 
 Revisioned saves: responses carry `revision`; a stale `baseRevision` answers `409 { code: "revision_conflict", current }` and changes nothing. The config-stored settings (Server Metrics, Durable Sessions, Mobile Output Guide, the prompt hints) save through `applySetting` in `settings/config-settings.ts`, under the config lock; without `baseRevision` that is last-writer-wins, but the Mobile Output Guide route requires it. `oppi config set` does not bump a revision.
 
-Feature switches (`server-features.ts`: `schedules`, `mcp`, `liveStreams`) are unrevisioned; a change calls `RouteContext.featuresChanged`. Server readers: the schedule runner, `mcpEnabled` in both session backends, the RTMP ingest, and built-in view placements (`placement.feature`; `ownerViewProblem` refuses it in owner plugins). `RETIRED_FEATURES` skips names an older app still sends.
+Feature switches (`server-features.ts`: `schedules`, `mcp`, `liveStreams`, `providerAuth`) are unrevisioned; a change calls `RouteContext.featuresChanged`. Server readers: the schedule runner, `mcpEnabled` in both session backends, the RTMP ingest, the provider sign-in routes (every write but a cancel answers 409 while `providerAuth` is off, and turning it off cancels the sign-ins still running), and built-in view placements (`placement.feature`; `ownerViewProblem` refuses it in owner plugins). `RETIRED_FEATURES` skips names an older app still sends.
+
+Host facilities (`host-facilities.ts`) are probed, never configured: QEMU for sandbox workspaces (`probeQemu`, which `isQemuAvailable` shares; a run that fails or times out counts as present). `/server/info` sends them as `capabilities.host` and never waits for the probe: it answers with the last read and starts the next, so a host change shows at the next `/server/info` read.
 
 ### Route registry
 
