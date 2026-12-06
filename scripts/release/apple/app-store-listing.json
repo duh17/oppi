@@ -109,7 +109,7 @@
       "6. Quick Session > Guide, ask: \"Chart data/releases.csv and ask me which release to look at, then have two subagents review src/.\" A live chart, an Ask card and subagent threads follow.",
       "Health and Training pages show synthetic data; Oppi does not use HealthKit. The demo server has no internet access, so web lookups fail there.",
       "",
-      "NEEDS THE USER'S OWN SERVER: Terminal, Rex, Sandbox workspaces, Model Providers sign-in, voice (Live Voice, server dictation, read aloud) and local models appear when the user's own server provides them; the demo server doesn't, so Oppi hides them or says why. Set Up a Computer (SSH or Tailscale install) and push also need the user's computer. Video of these: <FILL: demo video URL>",
+      "NEEDS THE USER'S OWN COMPUTER: Terminal and Rex connect from the device to it; until one is added, their pages say how. Sandbox workspaces, Model Providers sign-in, voice (Live Voice, server dictation, read aloud) and local models appear when the user's own server provides them; the demo server doesn't, so Oppi hides them or says why. So do Set Up a Computer and push. Video of these: <FILL: demo video URL>",
       "",
       "OFF BY DEFAULT (Settings > Experiments)",
       "- Live Voice: hands-free voice with the agent, in the app (no CallKit or VoIP); the audio background mode keeps it going while locked. While off, its control and Siri phrase open the composer, which says so.",
