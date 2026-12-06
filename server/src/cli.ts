@@ -893,10 +893,10 @@ async function cmdDevices(
       console.log("");
       process.exit(1);
     }
+    const path = `/auth/devices/${encodeURIComponent(id)}`;
+    let revoked: { pairingCodeRevoked?: boolean };
     try {
-      await localApiRequest(connection, `/auth/devices/${encodeURIComponent(id)}`, {
-        method: "DELETE",
-      });
+      revoked = await localApiRequest<typeof revoked>(connection, path, { method: "DELETE" });
     } catch (error) {
       console.log(c.red(`  Error: could not revoke device ${id}: ${safeErrorMessage(error)}`));
       console.log("");
@@ -905,6 +905,9 @@ async function cmdDevices(
     console.log(
       c.green(`  ✓ Revoked device ${id}. Its access tokens are invalidated immediately.`),
     );
+    if (revoked.pairingCodeRevoked) {
+      console.log(c.green("  ✓ Also revoked the pairing code that paired it."));
+    }
     console.log("");
     return;
   }

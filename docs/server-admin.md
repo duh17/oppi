@@ -197,15 +197,17 @@ On a public server, `oppi pair --code` lets a device pair by typing the server a
 ```bash
 oppi pair --code                                   # 10 minutes, single use
 oppi pair --code --ttl 14d --preapproved --name "App Review" --json
-oppi pair --code --revoke                          # clear an unused code
+oppi pair --code --ttl 7d --preapproved --max-uses 3  # up to 3 devices
+oppi pair --code --revoke                          # clear the code
 ```
 
 - **HTTPS.** The phone reaches the address without a certificate pin, so the server needs an origin it trusts: a `publicUrl`, `tls.mode` `tailscale`, or a `manual` certificate from a trusted authority. On `self-signed` with no `publicUrl`, `oppi pair --code` refuses; use `oppi pair` for a pinned invite.
 - **Guessing.** A code carries 60 random bits. `POST /pair/code` answers every wrong, expired or used code with the same `404 invalid_code`, allows 10 tries a minute per source, and five wrong codes block that source for 2 minutes. A code has no failure count of its own, so a stranger guessing cannot use up the code you gave someone.
 - **Storage.** The server keeps only a hash of the code and never logs it.
-- **Single use.** The code is used up when `/pair` accepts the device or queues it for approval, not when it fetches the invite, so a retry still works.
-- **Approval.** Without `--preapproved`, a code follows the invite rule: once a device is paired, a code that lives over 90 seconds waits for approval on a paired device. `--preapproved` skips that approval. Use it only for a hand-off where no one can approve, and keep the lifetime short.
-- **Revoke.** `oppi pair --code --revoke` clears the unused code. `oppi token rotate` clears it and every invite, and signs out every device.
+- **Uses.** A code pairs one device unless `--max-uses <n>` (1 to 10) lets it pair more. Each device that `/pair` accepts or queues for approval spends one use; fetching the invite does not, so a retry still works. The count is kept under the same lock that accepts the device, so devices pairing at once never exceed it. Each device gets its own identity, listed and revoked on its own in `oppi devices list`. A device key the code already paired cannot pair with it again: the server refuses it as a used code and spends no use. The expiry applies whatever uses are left, and `oppi status` shows the uses left.
+- **Approval.** Without `--preapproved`, a single-use code follows the invite rule: once a device is paired, a code that lives over 90 seconds waits for approval on a paired device. A code for more than one device waits for that approval for every device once one is paired, whatever its lifetime. `--preapproved` skips approval. Use it only for a hand-off where no one can approve, and keep the lifetime short.
+- **Limits.** Every device a code pairs has full access, and the cap of 10 is the most a code can add. Without `--preapproved`, a paired device sees and approves each one after the first. With `--preapproved`, no one does: anyone holding the code pairs until it runs out of uses or expires. Give a preapproved code only the uses and lifetime the hand-off needs.
+- **Revoke.** `oppi pair --code --revoke` clears the code, so it pairs no more devices; devices it already paired stay paired. `oppi devices revoke` on a device the code paired also clears the code if it is still outstanding, so whoever holds the code or its saved invite cannot pair again; `oppi devices revoke` says when it did. `oppi token rotate` clears the code and every invite, and signs out every device.
 
 ## Access log
 

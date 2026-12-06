@@ -297,8 +297,9 @@ export class Storage {
   consumePairingToken(
     candidate: string,
     admit?: (origin: PairingTokenOrigin, activeDeviceCount: number) => boolean,
+    devicePublicKey?: DevicePublicKey,
   ): PairingTokenConsumption {
-    return this.deviceAuthStore.consumePairingToken(candidate, admit);
+    return this.deviceAuthStore.consumePairingToken(candidate, admit, devicePublicKey);
   }
 
   enrollDevice(input: {
@@ -321,7 +322,7 @@ export class Storage {
     return this.deviceAuthStore.validateAccessToken(candidate);
   }
 
-  revokeDevice(deviceId: string): boolean {
+  revokeDevice(deviceId: string): { pairingCodeRevoked: boolean } | null {
     return this.deviceAuthStore.revokeDevice(deviceId);
   }
 

@@ -206,7 +206,12 @@ const HELP_TOPICS: HelpTopic[] = [
       { name: "--code", summary: "mint a code to type with the server address" },
       { name: "--preapproved", summary: "with --code: no approval on other devices" },
       { name: "--name", value: "<label>", summary: "with --code: the device's listed name" },
-      { name: "--revoke", summary: "with --code: clear the unused pairing code" },
+      {
+        name: "--max-uses",
+        value: "<n>",
+        summary: "with --code: devices the code pairs, 1 to 10; default 1",
+      },
+      { name: "--revoke", summary: "with --code: clear the pairing code" },
     ],
     notes: [
       "The QR and link carry the same signed invite.",
@@ -215,11 +220,12 @@ const HELP_TOPICS: HelpTopic[] = [
       "When another device is already paired, an invite with a --ttl over 90s needs approval on that device within 2 minutes of being used; every new device also alerts the paired devices.",
       "When publicUrl is set, the invite advertises that HTTPS origin and omits the origin TLS leaf pin.",
       "--host must not conflict with publicUrl.",
-      "A pairing code needs a CA-trusted HTTPS origin (publicUrl, tls.mode=tailscale, or manual). It is used once /pair accepts it or queues it for approval, and has its own slot: a new code replaces the old code but not an outstanding invite link, and the reverse; `oppi token rotate` clears both. Without --preapproved it follows the invite approval rule. It prints only on a terminal or with --json.",
+      "A pairing code needs a CA-trusted HTTPS origin (publicUrl, tls.mode=tailscale, or manual). Each time /pair accepts it or queues it for approval it spends one use; after --max-uses (default 1) it is gone, and its expiry still applies. Each device gets its own identity and pairs once per key. --revoke, expiry, or revoking a device it paired stops further uses but keeps the devices it paired; `oppi status` shows the uses left. It has its own slot: a new code replaces the old code but not an outstanding invite link, and the reverse; `oppi token rotate` clears both. Without --preapproved, a single-use code follows the invite approval rule, and a code for several devices needs approval for each one once a device is paired. It prints only on a terminal or with --json.",
     ],
     examples: [
       { command: 'oppi pair "Alex"' },
       { command: 'oppi pair --code --ttl 14d --preapproved --name "App Review" --json' },
+      { command: "oppi pair --code --ttl 7d --preapproved --max-uses 3" },
       { command: "oppi pair --host mac-studio.local" },
       { command: "oppi pair --json" },
       { command: 'oppi pair "App Review" --ttl 14d --json' },

@@ -84,6 +84,7 @@ describe("config command agent safety", () => {
         pairingToken: "pt_secretpairingtoken",
         inviteToken: "eyJzaWduZWQtaW52aXRlLWVudmVsb3BlIjp0cnVlfQ",
         expiresAt: Date.now() + 60_000,
+        usesLeft: 1,
         origin: { method: "code", ttlMs: 60_000 },
       },
     }));

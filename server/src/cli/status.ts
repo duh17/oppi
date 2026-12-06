@@ -177,13 +177,35 @@ export function getLocalIp(): string | null {
   return null;
 }
 
+/** The outstanding, unexpired `oppi pair --code` code: its uses left and expiry. */
+function pendingPairingCode(
+  config: Pick<ServerConfig, "pairingCode">,
+  now: number = Date.now(),
+): PairingCodeStatus | undefined {
+  const slot = config.pairingCode;
+  if (!slot || now > slot.expiresAt) return undefined;
+  return {
+    usesLeft: slot.usesLeft,
+    maxUses: slot.origin.maxUses ?? 1,
+    expiresAt: new Date(slot.expiresAt).toISOString(),
+  };
+}
+
+interface PairingCodeStatus {
+  usesLeft: number;
+  maxUses: number;
+  expiresAt: string;
+}
+
 export function cmdStatus(storage: CliConnectionConfig, jsonOutput = false): void {
   const config = storage.getConfig();
+  const pairingCode = pendingPairingCode(config);
   const data = {
     status: {
       paired: storage.isPaired(),
       // An unexpired invite is outstanding; minting another would replace it.
       pairingInvitePending: hasPendingPairingInvite(config),
+      ...(pairingCode ? { pairingCode } : {}),
       dataDir: storage.getDataDir(),
       server: {
         host: config.host,
@@ -209,6 +231,7 @@ function renderStatus(
   status: {
     paired: boolean;
     pairingInvitePending: boolean;
+    pairingCode?: PairingCodeStatus;
     dataDir: string;
     server: {
       host?: string;
@@ -266,6 +289,12 @@ function renderStatus(
     writeHumanLine(c.dim("  Run 'oppi pair'"));
   } else {
     writeHumanLine(`  Status:   ${c.green("Paired")}`);
+  }
+  const code = status.pairingCode;
+  if (code) {
+    writeHumanLine(
+      `  Code:     ${code.usesLeft} of ${code.maxUses} ${code.maxUses === 1 ? "use" : "uses"} left, expires ${new Date(code.expiresAt).toLocaleString()}`,
+    );
   }
   writeHumanLine("");
 }

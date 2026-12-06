@@ -279,7 +279,7 @@ describe("push registration storage", () => {
     register(phone);
     register(ipad, "kid-ipad", "osp1.r.p.ipad");
 
-    expect(storage.revokeDevice(phone)).toBe(true);
+    expect(storage.revokeDevice(phone)).toEqual({ pairingCodeRevoked: false });
 
     expect(storage.getPushRegistrations().map((entry) => entry.deviceId)).toEqual([ipad]);
     expect(register(phone)).toBe(false);

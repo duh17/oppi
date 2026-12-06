@@ -904,8 +904,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     const cardEnded = pushRegistration
       ? (ctx.endLiveActivityCard?.(deviceId) ?? Promise.resolve()).catch(() => undefined)
       : Promise.resolve();
-    // Removes the device's push registration in the same write.
-    if (!ctx.storage.revokeDevice(deviceId)) {
+    // Removes the device's push registration, and the code that paired it, in the same write.
+    const revoked = ctx.storage.revokeDevice(deviceId);
+    if (!revoked) {
       helpers.error(res, 404, "Unknown or already-revoked device");
       return;
     }
@@ -913,9 +914,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     if (pushRegistration) {
       void cardEnded.then(() => ctx.push?.sender.releasePermission(pushRegistration));
     }
-    log.warn("auth.device_revoked", { device: deviceId });
+    const codeRevoked = revoked.pairingCodeRevoked ? { pairingCodeRevoked: true } : {};
+    log.warn("auth.device_revoked", { device: deviceId, ...codeRevoked });
     ctx.onDeviceRevoked?.(deviceId);
-    helpers.json(res, { ok: true });
+    helpers.json(res, { ok: true, ...codeRevoked });
   }
 
   function handleAuthRotate(req: IncomingMessage, res: ServerResponse): void {

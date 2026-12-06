@@ -226,7 +226,7 @@ describe("in-band stream access renewal", { timeout: 60_000 }, () => {
     const device = enroll();
     const other = enroll();
     const revoked = enroll();
-    expect(storage.revokeDevice(revoked.id)).toBe(true);
+    expect(storage.revokeDevice(revoked.id)).toEqual({ pairingCodeRevoked: false });
     const expired = mintToken(device);
     const connectedAt = Date.now();
     setDeadline(device.token, 3_000);

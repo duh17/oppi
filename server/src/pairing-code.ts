@@ -1,7 +1,8 @@
 /**
  * Pairing codes (`oppi pair --code`): 12 Crockford base32 characters, 60 random bits, typed on
  * the device with the server address. `POST /pair/code` trades the code for the signed invite
- * over the code slot's pairing token; enrolling with that token uses the code up.
+ * over the code slot's pairing token; each enrollment with that token spends one of the code's
+ * uses (one by default, up to `MAX_PAIRING_CODE_USES`), and the last one clears the slot.
  *
  * Only the code's hash is stored and compared. There is no per-code failure count: an attacker
  * who could burn a code by guessing wrong would lock out the person it was minted for. Guessing
@@ -15,6 +16,12 @@ const ALPHABET = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 const PAIRING_CODE_LENGTH = 12;
 /** Long enough to type a code and an address on a phone. */
 export const DEFAULT_PAIRING_CODE_TTL_MS = 10 * 60_000;
+/**
+ * Most devices one code may pair (`--max-uses`). One paired device already has full access, so
+ * the bound does not change what a leaked code grants; it caps how many devices the owner must
+ * find and revoke afterwards. Ten covers a review panel or a small team's hand-off.
+ */
+export const MAX_PAIRING_CODE_USES = 10;
 
 /** A fresh code, ungrouped. */
 export function generatePairingCode(): string {

@@ -227,7 +227,7 @@ describe("config store auth concurrency", () => {
     expect(devices.listDevices().map((device) => device.id)).toEqual([enrolled.deviceId]);
     expect(configFingerprint(configPath)).toBe(before);
 
-    expect(devices.revokeDevice("dev_unknown")).toBe(false);
+    expect(devices.revokeDevice("dev_unknown")).toBeNull();
     expect(configFingerprint(configPath)).toBe(before);
   });
 
@@ -248,7 +248,7 @@ describe("config store auth concurrency", () => {
     expect(configFingerprint(configPath)).not.toBe(fingerprint);
 
     fingerprint = configFingerprint(configPath);
-    expect(devices.revokeDevice(enrolled.deviceId)).toBe(true);
+    expect(devices.revokeDevice(enrolled.deviceId)).toEqual({ pairingCodeRevoked: false });
     expect(configFingerprint(configPath)).not.toBe(fingerprint);
 
     fingerprint = configFingerprint(configPath);

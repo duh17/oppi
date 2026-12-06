@@ -3,7 +3,7 @@
 import * as c from "../../ansi.js";
 import { SHORT_INVITE_MAX_TTL_MS } from "../../device-pairing.js";
 import { mintPairingCode, resolveInviteHost } from "../../invite.js";
-import { DEFAULT_PAIRING_CODE_TTL_MS } from "../../pairing-code.js";
+import { DEFAULT_PAIRING_CODE_TTL_MS, MAX_PAIRING_CODE_USES } from "../../pairing-code.js";
 import type { CliConfigStorage } from "../connection-config.js";
 import { writeHumanLine } from "../output.js";
 
@@ -13,12 +13,14 @@ export interface PairCodeFlags {
   preapproved?: string;
   revoke?: string;
   name?: string;
+  "max-uses"?: string;
 }
 
 export interface PairCodeRequest {
   revoke: boolean;
   preapproved: boolean;
   label?: string;
+  maxUses?: number;
 }
 
 function pairUsageError(message: string): never {
@@ -34,7 +36,9 @@ export function pairCodeRequest(flags: PairCodeFlags): PairCodeRequest | undefin
     }
   }
   if (flags.code === undefined) {
-    const stray = (["preapproved", "revoke", "name"] as const).find((f) => flags[f] !== undefined);
+    const stray = (["preapproved", "revoke", "name", "max-uses"] as const).find(
+      (f) => flags[f] !== undefined,
+    );
     if (stray) pairUsageError(`--${stray} works only with --code`);
     return undefined;
   }
@@ -42,19 +46,34 @@ export function pairCodeRequest(flags: PairCodeFlags): PairCodeRequest | undefin
   if (flags.name !== undefined && (flags.name === "true" || !label)) {
     pairUsageError('--name needs a label, like --name "Alex\'s iPhone"');
   }
+  const usesFlag = flags["max-uses"];
+  const maxUses = usesFlag === undefined ? undefined : Number(usesFlag);
+  if (
+    maxUses !== undefined &&
+    (!/^\d+$/.test(usesFlag ?? "") || maxUses < 1 || maxUses > MAX_PAIRING_CODE_USES)
+  ) {
+    pairUsageError(
+      `--max-uses takes a whole number from 1 to ${MAX_PAIRING_CODE_USES} (got "${usesFlag}")`,
+    );
+  }
   return {
     revoke: flags.revoke === "true",
     preapproved: flags.preapproved === "true",
     ...(label ? { label } : {}),
+    ...(maxUses !== undefined ? { maxUses } : {}),
   };
 }
 
-/** `--code --revoke`: clear the unused code; an outstanding invite link is left alone. */
+/**
+ * `--code --revoke`: clear the code so it pairs no more devices. Devices it already paired and an
+ * outstanding invite link are left alone.
+ */
 export function clearPairCode(storage: CliConfigStorage, jsonOutput: boolean): void {
   const cleared = storage.clearPairingCode();
   if (jsonOutput) process.stdout.write(JSON.stringify({ cleared }, null, 2) + "\n");
-  else if (cleared) writeHumanLine(c.green("  ✓ Cleared the unused pairing code."));
-  else writeHumanLine(c.dim("  No pairing code was outstanding."));
+  else if (cleared) {
+    writeHumanLine(c.green("  ✓ Cleared the pairing code. Devices it paired stay paired."));
+  } else writeHumanLine(c.dim("  No pairing code was outstanding."));
 }
 
 export function cmdPairCode(
@@ -86,6 +105,7 @@ export function cmdPairCode(
         requestedName: options.requestedName,
         preapproved: request.preapproved,
         ...(request.label ? { label: request.label } : {}),
+        ...(request.maxUses !== undefined ? { maxUses: request.maxUses } : {}),
       },
     );
   } catch (err: unknown) {
@@ -100,10 +120,21 @@ export function cmdPairCode(
   writeHumanLine(`  Server:  ${c.bold(minted.address)}`);
   writeHumanLine(`  Code:    ${c.bold(minted.code)}`);
   writeHumanLine("");
-  writeHumanLine(c.dim(`  Single use. Expires ${new Date(minted.expiresAt).toLocaleString()}.`));
+  const uses = minted.maxUses === 1 ? "Single use" : `Pairs up to ${minted.maxUses} devices`;
+  writeHumanLine(c.dim(`  ${uses}. Expires ${new Date(minted.expiresAt).toLocaleString()}.`));
   if (minted.preapproved) {
     writeHumanLine(
-      c.yellow("  Pre-approved: the device pairs without approval on your other devices."),
+      c.yellow(
+        minted.maxUses === 1
+          ? "  Pre-approved: the device pairs without approval on your other devices."
+          : "  Pre-approved: each device pairs without approval on your other devices.",
+      ),
+    );
+  } else if (minted.maxUses > 1) {
+    writeHumanLine(
+      c.yellow(
+        "  Once a device is paired, a paired device must approve each new one within 2 minutes.",
+      ),
     );
   } else if (
     storage.isPaired() &&
@@ -114,5 +145,6 @@ export function cmdPairCode(
     );
   }
   writeHumanLine(c.dim("  A new code replaces this one; 'oppi pair --code --revoke' clears it."));
+  writeHumanLine(c.dim("  'oppi status' shows its uses left."));
   writeHumanLine("");
 }

@@ -13,6 +13,7 @@ import {
 import { homedir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { createLogger } from "../logger.js";
+import { MAX_PAIRING_CODE_USES } from "../pairing-code.js";
 import { parsePublicUrl, parseTrustedPeers } from "../proxy-config.js";
 import { writeFileAtomic } from "./atomic-file.js";
 import { extractAutoTitle, hasAutoTitle } from "./auto-title-extension-migration.js";
@@ -123,6 +124,7 @@ function normalizeDevicePairingInfo(value: unknown): DevicePairingInfo | undefin
   const approvedByDeviceId = optionalNonEmptyString(value.approvedByDeviceId);
   const label = optionalNonEmptyString(value.label);
   const deviceName = optionalNonEmptyString(value.deviceName);
+  const codeId = optionalNonEmptyString(value.codeId);
   return {
     method: value.method as DevicePairingInfo["method"],
     ...(source ? { source } : {}),
@@ -130,6 +132,7 @@ function normalizeDevicePairingInfo(value: unknown): DevicePairingInfo | undefin
     ...(value.preapproved === true ? { preapproved: true } : {}),
     ...(label ? { label } : {}),
     ...(deviceName ? { deviceName } : {}),
+    ...(codeId ? { codeId } : {}),
   };
 }
 
@@ -143,12 +146,21 @@ function normalizePairingTokenOrigin(value: unknown): PairingTokenOrigin | undef
   // Only a code carries the owner's waiver; an invite with one would skip approval unasked.
   const code = value.method === "code";
   const label = code ? optionalNonEmptyString(value.label) : undefined;
+  const codeId = code ? optionalNonEmptyString(value.codeId) : undefined;
+  // A malformed count drops the origin, and with it the code: a code must never pair more
+  // devices than it was minted for. Absent means a single-use code from before counts.
+  if (code && value.maxUses !== undefined && !isPairingCodeUseCount(value.maxUses)) {
+    return undefined;
+  }
+  const maxUses = code && isPairingCodeUseCount(value.maxUses) ? value.maxUses : 1;
   return {
     method: value.method,
     ttlMs: value.ttlMs,
     ...(source ? { source } : {}),
     ...(code && value.preapproved === true ? { preapproved: true } : {}),
     ...(label ? { label } : {}),
+    ...(codeId ? { codeId } : {}),
+    ...(maxUses > 1 ? { maxUses } : {}),
   };
 }
 
@@ -160,7 +172,16 @@ function normalizePairingCodeSlot(value: unknown): PairingCodeSlot | undefined {
   const origin = normalizePairingTokenOrigin(value.origin);
   if (!codeHash || !pairingToken || !inviteToken || origin?.method !== "code") return undefined;
   if (typeof value.expiresAt !== "number" || !Number.isFinite(value.expiresAt)) return undefined;
-  return { codeHash, pairingToken, inviteToken, expiresAt: value.expiresAt, origin };
+  // A slot stored before codes had uses is single-use; a malformed count drops the code.
+  const usesLeft = value.usesLeft ?? 1;
+  if (!isPairingCodeUseCount(usesLeft) || usesLeft > (origin.maxUses ?? 1)) return undefined;
+  return { codeHash, pairingToken, inviteToken, expiresAt: value.expiresAt, usesLeft, origin };
+}
+
+function isPairingCodeUseCount(value: unknown): value is number {
+  return (
+    Number.isInteger(value) && (value as number) >= 1 && (value as number) <= MAX_PAIRING_CODE_USES
+  );
 }
 
 /**

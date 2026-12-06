@@ -68,6 +68,8 @@ export interface DevicePairingInfo {
   label?: string;
   /** `code` only, with a label: the name the device itself sent when it paired. */
   deviceName?: string;
+  /** `code` only: the code that paired it, so revoking the device clears that code. */
+  codeId?: string;
 }
 
 /** Per-device identity stored server-side. Only the public key, never a private key. */
@@ -96,14 +98,18 @@ export interface PairingTokenOrigin {
   preapproved?: boolean;
   /** `code` only: the owner's label for the device that pairs with it. */
   label?: string;
+  /** `code` only: the code's id, recorded on every device it pairs. */
+  codeId?: string;
+  /** `code` only: how many devices it pairs (`--max-uses`); absent means 1. */
+  maxUses?: number;
 }
 
 /**
  * The outstanding pairing code (`oppi pair --code`), apart from the invite slot so minting one
  * never replaces the other. Only the code's hash is kept. `inviteToken` is the signed envelope
  * over `pairingToken` that `POST /pair/code` hands out (a pairing credential, so its key ends in
- * `Token` for redaction); `/pair` clears the slot once it accepts that token or queues it for
- * approval.
+ * `Token` for redaction); each time `/pair` accepts that token or queues it for approval it
+ * spends one use, and it clears the slot with the last.
  */
 export interface PairingCodeSlot {
   /** `sha256:<hex>` of the normalized 12-character code. */
@@ -112,6 +118,8 @@ export interface PairingCodeSlot {
   /** base64url signed invite envelope, the `invite` param of an `oppi://connect` link. */
   inviteToken: string;
   expiresAt: number;
+  /** Devices it may still pair, 1 to `origin.maxUses`; 1 for a slot stored before it existed. */
+  usesLeft: number;
   origin: PairingTokenOrigin;
 }
 

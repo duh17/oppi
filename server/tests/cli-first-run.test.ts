@@ -87,6 +87,52 @@ describe("status --json pairing state", () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it("mints a code with --max-uses and shows its uses left", () => {
+    const dir = makeTempDir("oppi-cli-status-code-");
+    try {
+      const env = { OPPI_DATA_DIR: dir };
+      const storage = new Storage(dir);
+      storage.ensurePaired();
+      storage.mutateConfig(() => ({ publicUrl: "https://oppi.example.com" }));
+
+      for (const [flags, message] of [
+        [["--max-uses", "3"], "--max-uses works only with --code"],
+        [["--code", "--max-uses", "11"], '--max-uses takes a whole number from 1 to 10 (got "11")'],
+        [["--code", "--max-uses", "2x"], '--max-uses takes a whole number from 1 to 10 (got "2x")'],
+      ] as const) {
+        const refused = run(["pair", ...flags, "--json"], env);
+        expect(refused.exitCode).toBe(1);
+        expect(refused.stderr).toContain(message);
+      }
+      expect(new Storage(dir).getConfig().pairingCode).toBeUndefined();
+
+      const minted = run(["pair", "--code", "--preapproved", "--max-uses", "3", "--json"], env);
+      expect(minted.exitCode).toBe(0);
+      expect(JSON.parse(minted.stdout)).toMatchObject({ preapproved: true, maxUses: 3 });
+
+      const codeStatus = () =>
+        (
+          JSON.parse(run(["status", "--json"], env).stdout) as {
+            data: { status: { pairingCode?: { usesLeft: number; maxUses: number } } };
+          }
+        ).data.status.pairingCode;
+      expect(codeStatus()).toMatchObject({ usesLeft: 3, maxUses: 3 });
+
+      const { publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+      // The CLI wrote the code in another process; a fresh Storage reads it from disk.
+      const latest = new Storage(dir);
+      const enrolled = latest.enrollViaPairing(latest.getConfig().pairingCode!.pairingToken, {
+        publicKey: publicKey.export({ format: "jwk" }),
+        name: "Phone",
+      });
+      expect(enrolled).not.toBeNull();
+      expect(codeStatus()).toMatchObject({ usesLeft: 2, maxUses: 3 });
+      expect(stripAnsi(run(["status"], env).stdout)).toContain("Code:     2 of 3 uses left");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe.skipIf(logSkip(!hasOpenSSL, "cli-first-run serve", "openssl is not available"))(

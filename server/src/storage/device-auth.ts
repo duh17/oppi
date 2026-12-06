@@ -228,14 +228,18 @@ export class DeviceAuthStore {
 
   /**
    * Validate and consume the outstanding `pt_` token of the invite slot or the pairing-code slot
-   * in one locked write (reloaded from disk, so a CLI-minted invite or code counts). `admit` sees
-   * how the token was minted and the active device count inside that lock; when it refuses, the
-   * token is left in place. A wrong or expired candidate is `invalid`. An invite from before
-   * origins were recorded reports the longest TTL, so it is treated as a long-lived invite.
+   * in one locked write (reloaded from disk, so a CLI-minted invite or code counts). A code spends
+   * one use per consume and is cleared with its last, so concurrent pairings never exceed the
+   * uses it was minted with. A `devicePublicKey` the same code already enrolled is a replay: it
+   * is `invalid`, like a used code, and spends nothing. `admit` sees how the token was minted and
+   * the active device count inside that lock; when it refuses, the token is left in place. A
+   * wrong or expired candidate is `invalid`. An invite from before origins were recorded reports
+   * the longest TTL, so it is treated as a long-lived invite.
    */
   consumePairingToken(
     candidate: string,
     admit: (origin: PairingTokenOrigin, activeDeviceCount: number) => boolean = () => true,
+    devicePublicKey?: DevicePublicKey,
   ): PairingTokenConsumption {
     let result: PairingTokenConsumption = { status: "invalid" };
     this.configStore.mutate((config) => {
@@ -258,8 +262,23 @@ export class DeviceAuthStore {
         };
       } else if (code && secureTokenEquals(candidate, code.pairingToken)) {
         if (now > code.expiresAt) return {};
+        const codeId = code.origin.codeId;
+        if (
+          devicePublicKey &&
+          codeId &&
+          (config.authDevices ?? []).some(
+            (device) =>
+              device.pairing?.codeId === codeId &&
+              device.publicKey.x === devicePublicKey.x &&
+              device.publicKey.y === devicePublicKey.y,
+          )
+        ) {
+          return {};
+        }
         origin = code.origin;
-        cleared = { pairingCode: undefined };
+        cleared = {
+          pairingCode: code.usesLeft > 1 ? { ...code, usesLeft: code.usesLeft - 1 } : undefined,
+        };
       } else {
         return {};
       }
@@ -287,13 +306,17 @@ export class DeviceAuthStore {
   ): EnrollResult | null {
     const publicKey = parseDevicePublicKey(deviceInput.publicKey);
     if (!publicKey) return null;
-    const consumed = this.consumePairingToken(candidate);
+    const consumed = this.consumePairingToken(candidate, undefined, publicKey);
     if (consumed.status !== "consumed") return null;
     const origin = consumed.origin;
     return this.enrollDevice({
       publicKey,
       name: normalizeDeviceName(deviceInput.name),
-      pairing: { method: origin.method, ...(origin.source ? { source: origin.source } : {}) },
+      pairing: {
+        method: origin.method,
+        ...(origin.source ? { source: origin.source } : {}),
+        ...(origin.codeId ? { codeId: origin.codeId } : {}),
+      },
     });
   }
 
@@ -476,13 +499,22 @@ export class DeviceAuthStore {
     });
   }
 
-  revokeDevice(deviceId: string): boolean {
-    let changed = false;
+  /**
+   * Revoke a device. When the pairing code that paired it is still outstanding, clear that code in
+   * the same write, so whoever holds it cannot pair again. Null for an unknown or already-revoked
+   * device.
+   */
+  revokeDevice(deviceId: string): { pairingCodeRevoked: boolean } | null {
+    let result: { pairingCodeRevoked: boolean } | null = null;
     this.configStore.mutate((config) => {
       const target = (config.authDevices ?? []).find((device) => device.id === deviceId);
       if (!target || target.revokedAt !== undefined) return {};
-      changed = true;
+      const codeId = target.pairing?.codeId;
+      const pairingCodeRevoked =
+        codeId !== undefined && config.pairingCode?.origin.codeId === codeId;
+      result = { pairingCodeRevoked };
       return {
+        ...(pairingCodeRevoked ? { pairingCode: undefined } : {}),
         authDevices: (config.authDevices ?? []).map((device) =>
           device.id === deviceId ? { ...device, revokedAt: Date.now() } : device,
         ),
@@ -495,7 +527,7 @@ export class DeviceAuthStore {
         ),
       };
     });
-    return changed;
+    return result;
   }
 
   listDevices(): DeviceRecord[] {

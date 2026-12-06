@@ -44,7 +44,7 @@ describe("Storage pairing", () => {
     if (!enrollment) throw new Error("pairing failed");
     expect(storage.isPaired()).toBe(true);
 
-    expect(storage.revokeDevice(storage.listDevices()[0]!.id)).toBe(true);
+    expect(storage.revokeDevice(storage.listDevices()[0]!.id)).toEqual({ pairingCodeRevoked: false });
     expect(storage.isPaired()).toBe(false);
     expect(storage.hasOwnerToken()).toBe(true);
   });

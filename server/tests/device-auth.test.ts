@@ -326,13 +326,13 @@ describe("per-device revocation", () => {
     const first = enroll();
     const second = enroll();
 
-    expect(storage.revokeDevice(first.deviceId)).toBe(true);
+    expect(storage.revokeDevice(first.deviceId)).toEqual({ pairingCodeRevoked: false });
     expect(storage.validateAccessToken(first.accessToken)).toEqual({
       ok: false,
       code: "unknown_token",
     });
     expect(storage.validateAccessToken(second.accessToken).ok).toBe(true);
-    expect(storage.revokeDevice(first.deviceId)).toBe(false); // idempotent
+    expect(storage.revokeDevice(first.deviceId)).toBeNull(); // idempotent
   });
 });
 

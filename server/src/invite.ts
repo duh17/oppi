@@ -15,7 +15,9 @@ import {
   formatPairingCode,
   generatePairingCode,
   hashPairingCode,
+  MAX_PAIRING_CODE_USES,
 } from "./pairing-code.js";
+import { generateId } from "./id.js";
 import { generatePairingToken, MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
 import { MAX_DEVICE_NAME_CODE_POINTS, sanitizeDisplayText } from "./storage/device-auth.js";
 import {
@@ -287,6 +289,8 @@ export interface MintedPairingCode {
   /** ISO time after which the code is refused. */
   expiresAt: string;
   preapproved: boolean;
+  /** How many devices the code pairs before it is used up. */
+  maxUses: number;
 }
 
 export interface PairingCodeStorage extends InviteStorage {
@@ -306,6 +310,8 @@ export function mintPairingCode(
     ttlMs?: number;
     preapproved?: boolean;
     label?: string;
+    /** Devices the code may pair, 1 (the default) to `MAX_PAIRING_CODE_USES`. */
+    maxUses?: number;
     hostOverride?: string;
     requestedName?: string;
   } = {},
@@ -320,6 +326,10 @@ export function mintPairingCode(
   const ttlMs = Math.max(1_000, opts.ttlMs ?? DEFAULT_PAIRING_CODE_TTL_MS);
   if (!Number.isFinite(ttlMs) || ttlMs > MAX_PAIRING_TOKEN_TTL_MS) {
     throw new Error("Pairing code ttl must be finite and at most 30d");
+  }
+  const maxUses = opts.maxUses ?? 1;
+  if (!Number.isInteger(maxUses) || maxUses < 1 || maxUses > MAX_PAIRING_CODE_USES) {
+    throw new Error(`Pairing code uses must be a whole number from 1 to ${MAX_PAIRING_CODE_USES}`);
   }
   const token = generatePairingToken();
   const expiresAt = Date.now() + ttlMs;
@@ -346,11 +356,14 @@ export function mintPairingCode(
     pairingToken: token,
     inviteToken: envelope,
     expiresAt,
+    usesLeft: maxUses,
     origin: {
       method: "code",
       ttlMs,
+      codeId: `pc_${generateId(16)}`,
       ...(preapproved ? { preapproved } : {}),
       ...(label ? { label } : {}),
+      ...(maxUses > 1 ? { maxUses } : {}),
     },
   });
   return {
@@ -358,6 +371,7 @@ export function mintPairingCode(
     address: invite.port === 443 ? invite.host : `${hostForAddress(invite.host)}:${invite.port}`,
     expiresAt: new Date(expiresAt).toISOString(),
     preapproved,
+    maxUses,
   };
 }
 

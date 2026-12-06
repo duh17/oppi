@@ -7,7 +7,8 @@
  * proof; `oppi pair --code` mints `code` tokens); `custom` asks the owner's `auth.module`. Every
  * method then runs the same policy: when at least one other active device exists, a long-lived
  * invite or code (TTL over 90 s), a Tailscale invite, or a custom pairing waits until an
- * existing device signs an approval. A code the owner minted `--preapproved` skips that wait:
+ * existing device signs an approval, and so does each device a code for several devices
+ * (`--max-uses`) pairs, whatever its TTL. A code the owner minted `--preapproved` skips that wait:
  * the owner's CLI on the local socket made the decision an approving device would. Each
  * enrollment pushes a `device_enrolled` alert to the other devices and logs
  * `auth.device_enrolled`.
@@ -56,6 +57,10 @@ export interface PairingGrant {
   preapproved?: boolean;
   /** `code` only: the owner's label, which becomes the device's name. */
   label?: string;
+  /** `code` only: the code's id, recorded on the device. */
+  codeId?: string;
+  /** `code` only: how many devices the code pairs; absent means 1. */
+  maxUses?: number;
 }
 
 export interface PairingCandidate {
@@ -126,6 +131,9 @@ export function pairingApprovalMessage(approvalId: string, keyThumbprint: string
 export function pairingNeedsApproval(grant: PairingGrant, otherActiveDevices: number): boolean {
   if (otherActiveDevices === 0) return false;
   if (grant.method === "code" && grant.preapproved === true) return false;
+  // A code for several devices is a standing grant: a paired device approves each one, whatever
+  // the code's lifetime.
+  if (grant.method === "code" && (grant.maxUses ?? 1) > 1) return true;
   if (grant.method !== "invite" && grant.method !== "code") return true;
   return grant.ttlMs === undefined || grant.ttlMs > SHORT_INVITE_MAX_TTL_MS;
 }
@@ -167,12 +175,15 @@ export class DevicePairing {
         ...(source ? { source } : {}),
         ...(origin.method === "code" && origin.preapproved ? { preapproved: true } : {}),
         ...(origin.method === "code" && origin.label ? { label: origin.label } : {}),
+        ...(origin.method === "code" && origin.codeId ? { codeId: origin.codeId } : {}),
+        ...(origin.method === "code" && origin.maxUses ? { maxUses: origin.maxUses } : {}),
       };
     };
     const consumed = this.deps.storage.consumePairingToken(
       pairingToken,
       (origin, activeDeviceCount) =>
         !pairingNeedsApproval(grantFor(origin), activeDeviceCount) || this.hasQueueRoom(),
+      candidate.publicKey,
     );
     if (consumed.status === "invalid") return { kind: "invalid" };
     if (consumed.status === "refused") return this.busy(consumed.origin.method);
@@ -439,6 +450,7 @@ export class DevicePairing {
         ...(approvedByDeviceId ? { approvedByDeviceId } : {}),
         ...(grant.preapproved ? { preapproved: true } : {}),
         ...(grant.label ? { label: grant.label, deviceName: candidate.name } : {}),
+        ...(grant.codeId ? { codeId: grant.codeId } : {}),
       },
     });
     // Warn, like revocation: an unexpected enrollment is what an operator watches for.

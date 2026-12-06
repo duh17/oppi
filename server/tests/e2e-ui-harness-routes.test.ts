@@ -240,7 +240,7 @@ describe("E2E UI harness routes", () => {
         expect.arrayContaining(["Lab Throwaway", "Lab Bystander"]),
       );
 
-      expect(storage.revokeDevice(throwaway.deviceId)).toBe(true);
+      expect(storage.revokeDevice(throwaway.deviceId)).toEqual({ pairingCodeRevoked: false });
       expect(storage.validateAccessToken(throwaway.accessToken).ok).toBe(false);
       expect(storage.validateAccessToken(bystander.accessToken).ok).toBe(true);
 
