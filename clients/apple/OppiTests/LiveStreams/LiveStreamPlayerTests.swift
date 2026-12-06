@@ -448,6 +448,35 @@ struct LiveStreamPlayerTests {
         #expect(player.phase == .idle)
     }
 
+    /// AVKit offers Picture in Picture only to an app with an active `.playback` audio session,
+    /// and a stream with no sound never takes one for its own sound: Picture in Picture takes it
+    /// before it starts, and keeps it while it shows, though the stream's own sound comes and goes.
+    @Test(.timeLimit(.minutes(1)))
+    func pictureInPictureOfASilentStreamTakesThePlaybackSession() async throws {
+        let session = AVAudioSession.sharedInstance()
+        try session.setCategory(.soloAmbient)
+        let sockets = ScriptedStreamSockets()
+        let player = makePlayer(sockets)
+        player.setActive(true)
+        let socket = try await sockets.socket(0)
+        socket.hello(live: true)
+        for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
+        #expect(await waitForMainActorCondition { player.phase == .live })
+        #expect(!player.hasAudio)
+        #expect(session.category == .soloAmbient, "a silent stream on screen takes no session")
+
+        #expect(player.preparePictureInPicture())
+        #expect(session.category == .playback)
+        player.setPictureInPicture(true)
+        player.setActive(false)
+        #expect(session.category == .playback)
+
+        player.setPictureInPicture(false)
+        player.releasePictureInPictureSession()
+        #expect(AudioPlayerService.externalPlaybackOwner == nil)
+        try session.setCategory(.soloAmbient)
+    }
+
     // MARK: Sound
 
     /// A publish with audio, as the relay sends one to a viewer that subscribed to it.

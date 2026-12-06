@@ -6,7 +6,9 @@ import UIKit
 /// in the floating window and holds the player (`LiveStreamPlayer.setPictureInPicture`), so the
 /// stream keeps playing off screen, in other sessions, and with the app in the background (the
 /// `audio` background mode covers Picture in Picture). It plays the stream's sound, and its pause
-/// and play are the lock screen's. Starting another replaces it; closing it lets go of the
+/// and play are the lock screen's. It holds the playback audio session from the start, sound or
+/// not, since AVKit offers Picture in Picture only with one active
+/// (`LiveStreamPlayer.preparePictureInPicture`). Starting another replaces it; closing it lets go of the
 /// stream, which disconnects unless its view shows it.
 ///
 /// The window shows only the pictures the layer gets, so a state with words in place of a
@@ -31,6 +33,10 @@ final class LiveStreamPictureInPicture: NSObject {
         let reopen: @MainActor () -> Void
         /// The attempts to start, until the window says it will.
         var starting: Task<Void, Never>?
+        /// Starts asked of the controller while it said it was possible.
+        var attempts = 0
+        /// Logs each change of the controller's `isPictureInPicturePossible`.
+        var possible: NSKeyValueObservation?
         var started = false
         /// The pause the window's button last showed.
         var windowShowsPaused = false
@@ -66,6 +72,13 @@ final class LiveStreamPictureInPicture: NSObject {
     ) {
         guard Self.isSupported, !player.isInPictureInPicture, let layer = picture.displayLayer else { return }
         stop()
+        ClientLog.info("LiveStreams", "Picture in Picture start requested", metadata: Self.context(player, picture))
+        guard player.preparePictureInPicture() else {
+            var metadata = Self.context(player, picture)
+            metadata["reason"] = "audio_session"
+            ClientLog.warning("LiveStreams", "Picture in Picture not possible", metadata: metadata)
+            return
+        }
         let playback = LiveStreamPictureInPicturePlayback(player: player)
         let controller = AVPictureInPictureController(
             contentSource: AVPictureInPictureController.ContentSource(sampleBufferDisplayLayer: layer, playbackDelegate: playback)
@@ -80,6 +93,10 @@ final class LiveStreamPictureInPicture: NSObject {
         self.session = session
         generation += 1
         let current = generation
+        session.possible = controller.observe(\.isPictureInPicturePossible, options: [.initial, .new]) { @Sendable [weak self] _, change in
+            let possible = change.newValue ?? false
+            Task { @MainActor in self?.possibilityChanged(possible, current) }
+        }
         // A new controller takes a moment to settle: a start right after it is made fails
         // quietly, even when it already says it is possible, and calls no delegate. So it tries
         // a few times, then lets go.
@@ -87,11 +104,17 @@ final class LiveStreamPictureInPicture: NSObject {
             for delay in [100, 300, 300, 300, 500, 500] {
                 try? await Task.sleep(for: .milliseconds(delay))
                 guard let self, let session = self.session, current == self.generation, !session.started else { return }
-                if session.controller.isPictureInPicturePossible { session.controller.startPictureInPicture() }
+                if session.controller.isPictureInPicturePossible {
+                    session.attempts += 1
+                    session.controller.startPictureInPicture()
+                }
             }
             try? await Task.sleep(for: .milliseconds(500))
             guard let self, let session = self.session, current == self.generation, !session.started else { return }
-            ClientLog.warning("LiveStreams", "Picture in Picture did not start")
+            var metadata = Self.context(session.player, session.picture)
+            metadata["possible"] = session.controller.isPictureInPicturePossible ? "1" : "0"
+            metadata["attempts"] = String(session.attempts)
+            ClientLog.warning("LiveStreams", "Picture in Picture did not start", metadata: metadata)
             self.release(session)
         }
     }
@@ -107,8 +130,39 @@ final class LiveStreamPictureInPicture: NSObject {
         guard self.session === session else { return }
         self.session = nil
         session.starting?.cancel()
+        session.possible?.invalidate()
         // The player lets go of what the window kept: a card, or a paused picture no view shows.
         session.player.setPictureInPicture(false)
+        session.player.releasePictureInPictureSession()
+    }
+
+    /// AVKit says no reason when Picture in Picture is not possible: the log carries what
+    /// decides it on this side (the audio session, the scene, the stream).
+    private func possibilityChanged(_ possible: Bool, _ current: Int) {
+        guard let session, current == generation else { return }
+        ClientLog.info(
+            "LiveStreams",
+            possible ? "Picture in Picture possible" : "Picture in Picture not possible",
+            metadata: Self.context(session.player, session.picture)
+        )
+    }
+
+    private static func context(_ player: LiveStreamPlayer, _ picture: LiveStreamPictureView) -> [String: String] {
+        let scene: String = switch picture.window?.windowScene?.activationState {
+        case .foregroundActive: "active"
+        case .foregroundInactive: "inactive"
+        case .background: "background"
+        case .unattached: "unattached"
+        case nil: "none"
+        @unknown default: "unknown"
+        }
+        return [
+            "surface": player.surface,
+            "phase": LiveStreamStatus.kind(player.phase),
+            "has_audio": player.hasAudio ? "1" : "0",
+            "audio_category": AVAudioSession.sharedInstance().category.rawValue,
+            "scene": scene,
+        ]
     }
 
     /// Draws the player's state in the window while it has words in place of a picture, and
@@ -140,16 +194,26 @@ extension LiveStreamPictureInPicture: @preconcurrency AVPictureInPictureControll
         follow(generation)
     }
 
+    func pictureInPictureControllerDidStartPictureInPicture(_ controller: AVPictureInPictureController) {
+        guard let session, session.controller === controller else { return }
+        ClientLog.info("LiveStreams", "Picture in Picture started", metadata: Self.context(session.player, session.picture))
+    }
+
     func pictureInPictureController(
         _ controller: AVPictureInPictureController,
         failedToStartPictureInPictureWithError error: any Error
     ) {
-        ClientLog.warning("LiveStreams", "Picture in Picture did not start", metadata: ["error": error.localizedDescription])
+        let nsError = error as NSError
+        ClientLog.warning("LiveStreams", "Picture in Picture failed to start", metadata: [
+            "error_domain": nsError.domain,
+            "error_code": String(nsError.code),
+        ])
         guard let session, session.controller === controller else { return }
         release(session)
     }
 
     func pictureInPictureControllerDidStopPictureInPicture(_ controller: AVPictureInPictureController) {
+        ClientLog.info("LiveStreams", "Picture in Picture stopped")
         guard let session, session.controller === controller else { return }
         release(session)
     }

@@ -1,0 +1,1 @@
+- **Client:** Picture in Picture starts for a live stream with no sound, such as an ffmpeg test pattern. Before, tapping its button in the stream viewer or a live view's menu did nothing.

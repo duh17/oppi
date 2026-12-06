@@ -171,6 +171,9 @@ final class LiveStreamPlayer {
     /// What the lock screen shows now, so it is written only when that changes.
     @ObservationIgnored private var nowPlaying: Sound?
     @ObservationIgnored private var captureReleaseObserver: UUID?
+    /// Picture in Picture holds the playback session for this stream, sound or not
+    /// (`preparePictureInPicture`).
+    @ObservationIgnored private var holdsPictureInPictureSession = false
 
     /// One active period, for its `app.live_stream_visit` event.
     private struct Visit {
@@ -278,6 +281,26 @@ final class LiveStreamPlayer {
         if active, !isFinal, visit == nil { visit = Visit() }
     }
 
+    /// Takes the playback audio session for Picture in Picture before it starts. AVKit offers
+    /// Picture in Picture only to an app whose `.playback` session is active, and a stream with no
+    /// sound never activates one for its own sound: without this its window never becomes possible
+    /// and a start does nothing, with no error. False when the session cannot be had.
+    func preparePictureInPicture() -> Bool {
+        guard Self.activateSession() else { return false }
+        holdsPictureInPictureSession = true
+        return true
+    }
+
+    /// Picture in Picture let go of the stream, or never started: the session goes back to
+    /// other apps unless sound in the app still plays on it.
+    func releasePictureInPictureSession() {
+        guard holdsPictureInPictureSession else { return }
+        holdsPictureInPictureSession = false
+        guard !holdsSoundSlot, AudioPlayerService.externalPlaybackOwner == nil,
+              AudioPlayerService.activePlaybackOwner?.hasActivePlayback != true else { return }
+        Self.deactivateSession()
+    }
+
     /// Picture in Picture's pause and play; nothing outside it. Its pause pauses the sound too.
     func setPlaybackPaused(_ paused: Bool) {
         guard isInPictureInPicture else { return }
@@ -353,7 +376,8 @@ final class LiveStreamPlayer {
                 captureReleaseObserver = nil
                 nowPlaying = nil
                 playout.setSound(false)
-                if owned { Self.deactivateSession() }
+                // Picture in Picture still needs the session after the sound ends.
+                if owned, !holdsPictureInPictureSession { Self.deactivateSession() }
             }
         }
         let audible = holds && sound == .on && active && audioConfigured && !playout.audioFailed
