@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-01_
+_Last updated: 2026-12-05_
 
 This policy describes the current Oppi Apple client and the Oppi server that you run yourself. Oppi is a native client for a paired, self-hosted Oppi server. That server runs Pi through its SDK; Pi does not ship a server mode. Oppi provides no hosted account service, central session store, or Oppi-operated external analytics service. Its only hosted service is the optional push relay described under [Push notifications](#push-notifications). Pi may collect its own install or update telemetry outside this policy; see Pi's documentation.
 
@@ -19,6 +19,7 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 - Before your content first goes to one of those services, the app names it, says what is sent, and asks; nothing is sent until you tap **Allow**. See [AI sharing consent](#ai-sharing-consent).
 - Public builds upload diagnostics only after you enable **Settings → Privacy & Security → Send Diagnostics**, and they go to your paired server, not a hosted Oppi service.
 - Push notifications and Live Activities are off until you turn them on for a server, and a server operator can turn push off for that server. When on, alert content is encrypted on your server to a key only your device holds; a push relay and Apple carry it without being able to read it. See [Push notifications](#push-notifications).
+- Signing in to Tailscale in the app (optional) makes the app its own device on your tailnet, registered with Tailscale. See [Tailscale](#tailscale).
 - Remote connections use authenticated HTTPS/WSS, including LAN and Tailscale HTTPS. The network path can see ordinary connection metadata such as IP addresses, hostnames, timing, and traffic volume.
 - Unsaved workspace file edits are kept as protected draft files in the app's sandbox until the paired server confirms the save, or until you choose Use Disk Version.
 - Removing a server from the app removes its local pairing credential and the session history, lists, and file indexes cached for it on this device. It does not delete the server, workspace files, session history on the server, provider data, or backups.
@@ -29,6 +30,10 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 2. **The paired server and the services it contacts.** The server stores session and workspace state and can send prompts, attachments, and generated content to the providers you configure.
 
 The person who operates the paired server controls its filesystem, backups, configuration, Pi session files, workspace directories, provider credentials, and diagnostics. Oppi cannot delete data held by a model provider, speech or voice backend, network provider, operating-system backup, or another server operator.
+
+## What Oppi's developer receives
+
+Oppi's developer receives data only through the optional push relay: this device's push token, App Attest key, and Live Activity tokens, as [Push notifications](#push-notifications) describes. The relay uses them only to deliver your notifications and enforce their limits. It does not link them to your identity or use them for tracking or advertising. Prompts, files, session history, and diagnostics go to your paired server and the services it uses, which Oppi's developer cannot access. The app includes no analytics, advertising, or crash-reporting service. Crash reports you choose to share with app developers in iOS come through Apple, under Apple's privacy policy.
 
 ## Information you choose to use with Oppi
 
@@ -171,6 +176,10 @@ Calendar Events is an experiment, off until you turn on **Settings → Experimen
 An event's details leave the device in one case: you touch and hold the event, choose **Schedule Agent…**, and save the schedule. The new schedule's prompt holds the event's title, time, location, calendar name, and notes (cut to 4,000 characters), which you can edit before you save. Saving sends the prompt to your server, which stores it with the schedule. When the schedule runs, the server sends the prompt to its model provider, after the same [AI sharing consent](#ai-sharing-consent) as any other prompt. Deleting the schedule deletes its prompt from the server, not what a run already sent.
 
 Turn the experiment off to stop reading, or remove Oppi's calendar access in iOS Settings → Apps → Oppi → Calendars.
+
+## Tailscale
+
+Oppi's Tailscale connection is off until you choose **Connect to Tailscale** (in **Settings → Tailscale** or **Set Up a Computer**) and sign in to your own Tailscale account. Oppi then runs its own Tailscale node in the app, named `oppi-ios`, which joins your tailnet as a separate device. Like any Tailscale device, it registers with Tailscale's coordination server: its node keys, its name, its operating system, and the network addresses at which peers can reach it. Tailscale's privacy policy and your Tailscale account settings apply. Traffic to your other devices is encrypted end to end, and Tailscale's relays can carry it when there is no direct path. The node does not upload logs to Tailscale. Its keys and sign-in state stay in the app's container and are excluded from device backups. **Disconnect** in **Settings → Tailscale** stops the node; to delete its registration, remove the device from your tailnet in Tailscale's admin console.
 
 ## Terminal
 
