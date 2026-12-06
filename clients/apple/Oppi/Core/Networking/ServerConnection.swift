@@ -530,6 +530,8 @@ final class ServerConnection {
         // A terminal answer stops every automatic fallback: only configuring the
         // route again brings its client back.
         if route.hasFailedClosed { return .offline }
+        // The server stopped answering in the foreground: it gets its time to wake.
+        if route.wake.isWaking { return .waking(serverName: unpairedServerName) }
         // An attempt really is outstanding or scheduled: a rebuild between its
         // teardown and its commit, a setup pass running now, or a failure the
         // timer retries. A pass that failed otherwise waits for a foreground or
@@ -539,6 +541,14 @@ final class ServerConnection {
             || route.isConfiguringTransport
             || route.canRetryInitialTransportOnTimer
         return attemptIsComing ? .reconnecting : .offline
+    }
+
+    /// The server stopped answering while the app is in front, and still has its
+    /// time to wake (`ServerWakeWindow`): screens that hold saved data say they
+    /// are connecting to it. A refused pairing or a terminal answer is never waking.
+    var isWakingServer: Bool {
+        if case .waking = availability { return true }
+        return false
     }
 
     var isFocusedSessionStreamRecovering: Bool {
@@ -2137,6 +2147,9 @@ final class ServerConnection {
             currentTokenProvider: currentTokenProvider,
             refreshTokenProvider: refreshTokenProvider,
             authRenewer: .forSession(httpAuthSession, streamRole: "app_event_stream"),
+            reconnectDelay: { [wake = route.wake] in
+                wake.retryDelay(seconds: WebSocketRecoveryPolicy.reconnectDelay(attempt: $0))
+            },
             webSocketFactory: webSocketFactory
         )
         client.onTransportHealthFailure = { @MainActor [weak self, weak client] failure in
@@ -2172,6 +2185,7 @@ final class ServerConnection {
         }
 
         appEventStreamConnectedAt = Date()
+        route.wake.serverAnswered()
         appEventListRepair.streamConnected()
         // Pushes sent while the stream was down are lost, and a Git screen
         // restored before the client existed is still waiting.
@@ -2379,6 +2393,9 @@ extension ServerConnection: ServerRouteHost {
             authSession: httpAuthSession,
             authRenewer: .forSession(httpAuthSession, streamRole: "focused_session"),
             tailnetRoute: route.configuredTailnetRoute,
+            reconnectDelay: { [wake = route.wake] in
+                wake.retryDelay(seconds: WebSocketRecoveryPolicy.reconnectDelay(attempt: $0))
+            },
             webSocketFactory: focusedWebSocketFactory
         )
         wsClient.onTransportHealthFailure = { @MainActor [weak self, weak wsClient] failure in

@@ -88,6 +88,12 @@ actor ManualRetryClock {
         guard !sleepers.isEmpty else { return }
         sleepers.removeFirst().continuation.resume()
     }
+
+    /// Ends the newest sleep, leaving older ones (a longer timer) waiting.
+    func fireLast() {
+        guard !sleepers.isEmpty else { return }
+        sleepers.removeLast().continuation.resume()
+    }
 }
 
 /// True once `condition` holds; false after five seconds, so a regression
@@ -1953,6 +1959,95 @@ struct ConnectionCoordinatorTests {
         #expect(bootstrapCalls == 3)
         #expect(await clock.pendingCount == 0, "success must end the retry loop")
         coordinator.connection(for: server.id)?.disconnectAppEventStream()
+    }
+
+    /// A sleeping server takes 36–80 s to answer. In the foreground the setup
+    /// retries keep a short wait, so the first pass after the server wakes
+    /// connects within the cap of its waking, with no tap.
+    @Test func aServerThatAnswersOnlyAfterFortySecondsConnectsWithinTheForegroundCap() async {
+        let (coordinator, _) = makeCoordinator()
+        let server = makeServer(id: "sha256:setup-cold-wake", name: "Sleepy", host: "studio.tail1234.ts.net")
+        coordinator.serverStore.addOrUpdate(server)
+        coordinator.activatePairedServerShell(server)
+        let clock = ManualRetryClock()
+        coordinator.initialSetupRetrySleep = { try await clock.sleep($0) }
+        coordinator.sceneDidBecomeActive()
+        // Time passes only in the retry waits; the server answers from 40 s on.
+        var now = Duration.zero
+        let wakesAt = Duration.seconds(40)
+        var connectedAt: Duration?
+        let info = successfulServerInfo()
+        coordinator._serverInfoBootstrapForTesting = { _, _ in
+            guard now >= wakesAt else { throw URLError(.timedOut) }
+            connectedAt = now
+            return info
+        }
+
+        await coordinator.prepareSelectedServerShell(for: server)
+        var retries = 0
+        while coordinator.connection(for: server.id)?.apiClient == nil, retries < 100 {
+            guard await clock.waitForSleepers(1), let wait = await clock.delays.last else { break }
+            now += wait
+            await clock.fire()
+            retries += 1
+            // The pass this wait started connects, or arms the next wait.
+            for _ in 0..<2_500 {
+                if coordinator.connection(for: server.id)?.apiClient != nil { break }
+                if await clock.pendingCount > 0 { break }
+                try? await Task.sleep(for: .milliseconds(2))
+            }
+        }
+
+        #expect(coordinator.connection(for: server.id)?.apiClient != nil, "the server must connect with no tap")
+        let waits = await clock.delays
+        #expect(waits.allSatisfy { $0 <= .seconds(2) }, "foreground waits stay short: \(waits)")
+        #expect(connectedAt.map { $0 - wakesAt <= .seconds(2) } == true, "connected at \(String(describing: connectedAt))")
+        coordinator.sceneDidResignActive()
+        coordinator.connection(for: server.id)?.disconnectAppEventStream()
+    }
+
+    /// Past its 90 s to wake, a server that never answered falls back to the
+    /// offline state it had before: no waking words, and the usual backoff.
+    @Test func aServerThatStaysAsleepPastItsWakeWindowFallsBackToTheUsualBackoff() async {
+        let (coordinator, _) = makeCoordinator()
+        let server = makeServer(id: "sha256:setup-stays-asleep", name: "Sleepy", host: "studio.tail1234.ts.net")
+        coordinator.serverStore.addOrUpdate(server)
+        let connection = coordinator.activatePairedServerShell(server)
+        let clock = ManualRetryClock()
+        coordinator.initialSetupRetrySleep = { try await clock.sleep($0) }
+        let windowClock = ManualRetryClock()
+        connection.route.wake.sleep = { try await windowClock.sleep($0) }
+        coordinator.sceneDidBecomeActive()
+        coordinator._serverInfoBootstrapForTesting = { _, _ in throw URLError(.timedOut) }
+
+        await coordinator.prepareSelectedServerShell(for: server)
+        #expect(connection.availability == .waking(serverName: "Sleepy"))
+        #expect(connection.availability.unavailableTitle == "Connecting to Sleepy… (waking up)")
+        // Five retries inside the window: each waits the cap at most.
+        #expect(await clock.waitForSleepers(1))
+        for retry in 1...5 {
+            await clock.fire()
+            #expect(await clock.waitForSleepers(1), "retry \(retry) armed the next wait")
+        }
+        #expect(await clock.delays.allSatisfy { $0 <= ServerWakeWindow.retryCap })
+
+        // The window runs out with no answer.
+        #expect(await windowClock.delays == [ServerWakeWindow.length])
+        await windowClock.fire()
+        #expect(await waitUntilOnMain { !connection.route.wake.isWaking })
+        #expect(connection.availability == .reconnecting, "the timer still retries, as before")
+        await clock.fire()
+        #expect(await clock.waitForSleepers(1))
+        #expect(await clock.delays.last == ServerRouteController.setupRetryDelay(attempt: 6))
+
+        // A new foreground gives the server a new window.
+        coordinator.sceneDidResignActive()
+        #expect(await clock.waitForCancelled(1))
+        coordinator.sceneDidBecomeActive()
+        #expect(await clock.waitForSleepers(1))
+        await clock.fire()
+        #expect(await waitUntilOnMain { connection.route.wake.isWaking })
+        coordinator.sceneDidResignActive()
     }
 
     @Test func setupRetryDelayDoublesFromOneSecondAndCapsAtThirty() {

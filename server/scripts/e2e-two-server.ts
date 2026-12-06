@@ -5,8 +5,8 @@
  * The ordinary clients/apple/scripts/e2e.sh run owns the first server; this wrapper owns only the second.
  *
  * The test reaches this wrapper through a per-run fixture file (TwoServerFixture in the E2E target):
- * the first server's port, a URL that mints a fresh invite for the second server, and a URL that
- * stops it. The invite is minted when the test asks for it, not up front: the run waits on a
+ * the first server's port, a URL that mints a fresh invite for the second server, a URL that
+ * stops it, and a URL that holds it asleep (SIGSTOP) for `?seconds=N` before it answers again. The invite is minted when the test asks for it, not up front: the run waits on a
  * machine-wide build slot and a cold build first, so an invite minted before that outlives its
  * lifetime on a busy machine and the second pairing fails with "expired or already used".
  *
@@ -39,9 +39,11 @@ let second: ChildProcess | undefined;
 let first: ChildProcess | undefined;
 let approver: ChildProcess | undefined;
 let stoppedForTest = false;
-// The iOS test to run against the two servers: `<class>` or `<class>/<test>`. Only the offline journey asks the harness to stop the second.
+// The iOS test to run against the two servers: `<class>` or `<class>/<test>`. The offline journey
+// must ask the harness to stop the second, the wake journey to hold it asleep.
 const testSelector = process.env.TWO_SERVER_TEST ?? "OfflinePairedServerE2ETests";
-const needsOfflineTransition = testSelector.split("/")[0] === "OfflinePairedServerE2ETests";
+const requiredControl = ({ OfflinePairedServerE2ETests: "stop", ServerWakeE2ETests: "sleep" } as Record<string, string>)[testSelector.split("/")[0]];
+const controlsUsed = new Set<string>();
 let failed = true;
 const controlPath = `/two-server/${randomUUID()}`;
 
@@ -81,6 +83,8 @@ async function stopSecond(): Promise<void> {
   if (!child || child.exitCode !== null || child.signalCode !== null) return;
   await new Promise<void>((ok) => {
     child.once("exit", () => ok());
+    // One held asleep handles SIGTERM only once it runs again.
+    child.kill("SIGCONT");
     child.kill("SIGTERM");
     setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL"); }, 5000).unref();
   });
@@ -111,12 +115,25 @@ const control = createServer(async (request, response) => {
     }
     return;
   }
+  const url = new URL(request.url ?? "/", "http://control");
+  const seconds = Number(url.searchParams.get("seconds"));
+  if (request.method === "POST" && url.pathname === `${controlPath}/sleep` && !stoppedForTest
+    && Number.isFinite(seconds) && seconds > 0 && seconds <= 300 && second?.pid !== undefined) {
+    // A sleeping server: connections reach it, nothing answers until it wakes `seconds` later.
+    controlsUsed.add("sleep");
+    const child = second;
+    child.kill("SIGSTOP");
+    setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill("SIGCONT"); }, seconds * 1000).unref();
+    response.writeHead(200).end("asleep");
+    return;
+  }
   if (request.method !== "POST" || request.url !== `${controlPath}/stop` || stoppedForTest) {
     response.writeHead(404).end();
     return;
   }
   // The UI calls this only after it has verified both servers are paired.
   stoppedForTest = true;
+  controlsUsed.add("stop");
   await stopSecond();
   response.writeHead(200).end("offline");
 });
@@ -221,7 +238,7 @@ try {
   // device: a test makes the session only that server has. They live in the
   // run's own 0600 file beside the invite, and go with it.
   await writeFile(fixturePath, JSON.stringify({
-    inviteURL: `${controlURL}/invite`, stopURL: `${controlURL}/stop`,
+    inviteURL: `${controlURL}/invite`, stopURL: `${controlURL}/stop`, sleepURL: `${controlURL}/sleep`,
     baseURL: `https://127.0.0.1:${secondPort}`, token: access,
   }), { mode: 0o600 });
   // e2e.sh binds this port a short while from now; claim it as late as possible.
@@ -237,8 +254,9 @@ try {
     },
   });
   const exit = await new Promise<number>((ok, fail) => { first?.once("error", fail); first?.once("exit", (code) => ok(code ?? 1)); });
-  failed = exit !== 0 || (needsOfflineTransition && !stoppedForTest);
-  if (needsOfflineTransition && !stoppedForTest) console.error("[two-server] test did not request offline transition");
+  const missedControl = requiredControl !== undefined && !controlsUsed.has(requiredControl);
+  failed = exit !== 0 || missedControl;
+  if (missedControl) console.error(`[two-server] test did not ask the harness to ${requiredControl} the second server`);
   if (exit !== 0) console.error(`[two-server] e2e.sh exited ${exit}`);
 } catch (error) {
   console.error("[two-server]", error);

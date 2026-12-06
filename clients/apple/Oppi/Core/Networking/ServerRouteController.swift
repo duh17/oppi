@@ -145,6 +145,9 @@ final class ServerRouteController {
     @ObservationIgnored private var rebuildRetry: (attempt: Int, task: Task<Void, Never>?)?
     /// The server was removed: a pass still in flight must not arm another wait.
     @ObservationIgnored private var rebuildRetryEnded = false
+    /// Whether the server stopped answering in the foreground and gets its time to
+    /// wake: it shortens every automatic retry wait of this connection.
+    let wake = ServerWakeWindow()
 
     /// 1, 2, 4, 8, 16 s, then 30 s: the wait before an automatic retry of a
     /// setup pass that failed for a reason waiting can clear.
@@ -417,6 +420,7 @@ final class ServerRouteController {
             }
             transportFailureDisposition = .retryable
             retryableFailureIsTransient = lastError.map(ServerRouteFailure.isTransient) ?? false
+            if retryableFailureIsTransient { wake.serverDidNotAnswer() }
             logger.warning("HTTPS candidate pass exhausted")
             return false
         } catch is CancellationError {
@@ -466,7 +470,7 @@ final class ServerRouteController {
             return
         }
         let attempt = rebuildRetry?.attempt ?? 0
-        let delay = Self.setupRetryDelay(attempt: attempt)
+        let delay = wake.retryDelay(Self.setupRetryDelay(attempt: attempt))
         let task = Task { @MainActor [weak self] in
             guard let sleep = self?.rebuildRetrySleep else { return }
             do { try await sleep(delay) } catch { return }
@@ -538,6 +542,7 @@ final class ServerRouteController {
     ) {
         persistentStreamGeneration &+= 1
         endRebuildRetry()
+        wake.serverAnswered()
         transportFailureDisposition = nil
         retryableFailureIsTransient = false
         configuredTailnetRoute = apiClient.tailnetRoute
@@ -667,6 +672,9 @@ final class ServerRouteController {
             return
         }
 
+        // A connected stream is the server answering; with none, it may be asleep.
+        if !host.hasConnectedPersistentStream { wake.serverDidNotAnswer() }
+
         // One failed HTTP operation is not stream-health evidence. A healthy
         // LAN WebSocket remains installed; the operation itself is never replayed.
         if host.transportPath == .lan, host.hasConnectedPersistentStream {
@@ -705,6 +713,7 @@ final class ServerRouteController {
         guard expectedGeneration == nil || expectedGeneration == persistentStreamGeneration else {
             return
         }
+        wake.serverDidNotAnswer()
         let route = failedRoute ?? Self.routeCandidateKind(for: host.transportPath)
 
         if persistentHealthRecoveryTask != nil {

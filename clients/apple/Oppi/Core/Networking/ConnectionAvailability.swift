@@ -7,6 +7,10 @@ enum ConnectionAvailability: Equatable {
     /// teardown and its commit, a setup pass running, or a failure that waits
     /// retry.
     case reconnecting
+    /// The server stopped answering while the app is in front, and still has its
+    /// time to wake (`ServerWakeWindow`): retries run every few seconds, and the
+    /// screen says it is connecting to that server.
+    case waking(serverName: String)
     /// Nothing is coming without the person: a terminal answer, a failure only a
     /// boundary or a Retry restarts, or no server behind the connection at all.
     case offline

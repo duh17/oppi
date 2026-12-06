@@ -59,6 +59,9 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         /// The server refused this device's pairing: in place of `stale` and `unavailable`,
         /// whose Retry is refused again.
         case unpaired
+        /// The server is waking (`ServerConnection.isWakingServer`): in place of `loading`,
+        /// `stale` and `unavailable`, since the app retries on its own.
+        case waking
         case noServer
         case newWorkspace
     }
@@ -309,16 +312,19 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                 isPreparing: coordinator.preparingServerIds.contains(serverId)
             )
             let isUnpaired = connection?.devicePairing == .rejected
+            let isWaking = connection?.isWakingServer == true
             switch availability {
             case .loading:
-                model.mainItems.append(.loading)
+                model.mainItems.append(isWaking ? .waking : .loading)
             case .unavailable:
-                model.mainItems.append(isUnpaired ? .unpaired : .unavailable)
+                model.mainItems.append(isUnpaired ? .unpaired : isWaking ? .waking : .unavailable)
             case .empty:
                 model.mainItems.append(.empty)
             case .available:
                 if isUnpaired {
                     model.mainItems.append(.unpaired)
+                } else if isWaking {
+                    model.mainItems.append(.waking)
                 } else if connection == nil
                     || connection?.serverHealth(forServer: serverId).transportState == .disconnected
                     || workspaceStore?.lastSyncFailed == true {
@@ -499,6 +505,13 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
                 symbol: "key.slash", color: palette.ui.red, margins: 8
             )
             cell.accessibilityIdentifier = "workspace.sidebar.unpaired"
+        case .waking:
+            configureNotice(
+                cell, text: ConnectionAvailability.wakingTitle(serverName: model.server?.name ?? ""),
+                symbol: WorkingMarkView.symbolName, color: palette.ui.comment, margins: 8,
+                symbolColor: palette.ui.blue
+            )
+            cell.accessibilityIdentifier = "workspace.sidebar.waking"
         case .noServer:
             configureNotice(cell, text: "No server selected", symbol: nil, color: palette.ui.comment, margins: 12)
         case .newWorkspace:
@@ -558,7 +571,8 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         text: String,
         symbol: String?,
         color: UIColor,
-        margins: CGFloat
+        margins: CGFloat,
+        symbolColor: UIColor? = nil
     ) {
         var content = UIListContentConfiguration.cell()
         content.text = text
@@ -567,7 +581,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
         content.textProperties.numberOfLines = 0
         if let symbol {
             content.image = UIImage(systemName: symbol)
-            content.imageProperties.tintColor = color
+            content.imageProperties.tintColor = symbolColor ?? color
             content.imageToTextPadding = 8
         }
         content.directionalLayoutMargins = NSDirectionalEdgeInsets(top: margins, leading: 8, bottom: margins, trailing: 8)
@@ -669,7 +683,7 @@ final class WorkspaceSidebarViewController: UIViewController, NavigationBarHidin
             setNeedsUpdateProperties()
         case .newWorkspace:
             presentCreateWorkspace()
-        case .loading, .unavailable, .empty, .stale, .unpaired, .noServer:
+        case .loading, .unavailable, .empty, .stale, .unpaired, .waking, .noServer:
             break
         }
     }

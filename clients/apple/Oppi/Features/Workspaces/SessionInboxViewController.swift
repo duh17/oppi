@@ -320,6 +320,7 @@ final class SessionInboxViewController: UIViewController {
             showsPushDiscovery: showsPushDiscovery,
             refreshFailed: connection.map { $0.workspaceStore.lastSyncFailed || $0.sessionStore.lastSyncFailed } ?? false,
             isUnpaired: connection?.devicePairing == .rejected,
+            isWaking: connection?.isWakingServer == true,
             transportUnavailable: activeServerId.flatMap { id in
                 connection.map { connection in
                     SessionInboxTransportAvailability.isUnavailable(
@@ -739,9 +740,12 @@ final class SessionInboxViewController: UIViewController {
         }
 
         // A refused pairing is why the data is cached, and pulling to retry is refused again.
+        // A waking server is retried on its own: the list says so instead of Pull to retry.
         if !data.isEmpty, let server = state.selectedServer {
             if state.isUnpaired {
                 next.appendSection(.cachedWarning, item: .unpaired, row: .unpaired(server))
+            } else if state.isWaking {
+                next.appendSection(.cachedWarning, item: .waking, row: .waking(serverName: server.name))
             } else if state.refreshFailed {
                 next.appendSection(.cachedWarning, item: .cachedWarning, row: .cachedWarning(serverName: server.name))
             }
@@ -800,6 +804,7 @@ final class SessionInboxViewController: UIViewController {
     private func emptyState(_ state: InboxState) -> EmptyState {
         guard state.activeServerId != nil else { return .noServers }
         if state.isUnpaired, let server = state.selectedServer { return .unpaired(server) }
+        if state.isWaking, let server = state.selectedServer { return .waking(serverName: server.name) }
         if state.isSyncing, let server = state.selectedServer {
             return .loading(serverName: server.name)
         }
@@ -843,6 +848,15 @@ final class SessionInboxViewController: UIViewController {
             content.textProperties.color = palette.ui.orange
             cell.contentConfiguration = content
             cell.accessibilityIdentifier = "workspace.sessionList.cachedWarning"
+        case .waking(let serverName):
+            var content = UIListContentConfiguration.cell()
+            content.image = UIImage(systemName: WorkingMarkView.symbolName)
+            content.imageProperties.tintColor = palette.ui.blue
+            content.text = ConnectionAvailability.wakingTitle(serverName: serverName)
+            content.textProperties.font = .preferredFont(forTextStyle: .subheadline)
+            content.textProperties.color = palette.ui.comment
+            cell.contentConfiguration = content
+            cell.accessibilityIdentifier = "workspace.sessionList.waking"
         case .unpaired(let server):
             UnpairedServerState.configureNoticeRow(
                 cell, server: server, root: root, palette: palette,
@@ -876,6 +890,11 @@ final class SessionInboxViewController: UIViewController {
             )
         case .loading(let serverName):
             return .loading(String(localized: "Refreshing \(serverName)…"))
+        case .waking(let serverName):
+            return .empty(
+                title: ConnectionAvailability.wakingTitle(serverName: serverName),
+                systemImage: WorkingMarkView.symbolName
+            )
         case .unavailable(let serverName, let afterRetry):
             return .failed(
                 title: String(localized: "Server Data Unavailable"),
@@ -1238,6 +1257,8 @@ private extension SessionInboxViewController {
         let refreshFailed: Bool
         /// The server refused this device's pairing (`ServerConnection.devicePairing`).
         let isUnpaired: Bool
+        /// The server is waking (`ServerConnection.isWakingServer`).
+        let isWaking: Bool
         let transportUnavailable: Bool
         let isSyncing: Bool
     }
@@ -1272,6 +1293,7 @@ private extension SessionInboxViewController {
         case pushDiscovery
         case cachedWarning
         case unpaired
+        case waking
         case searching
         case noMatches
         case empty
@@ -1288,6 +1310,7 @@ private extension SessionInboxViewController {
         case pushDiscovery(serverId: String, status: PushDiscoveryCardConfiguration.Status)
         case cachedWarning(serverName: String)
         case unpaired(PairedServer)
+        case waking(serverName: String)
         case searching
         case noMatches(query: String)
         case empty(EmptyState)
@@ -1296,6 +1319,7 @@ private extension SessionInboxViewController {
     enum EmptyState: Equatable {
         case noServers
         case loading(serverName: String)
+        case waking(serverName: String)
         case unavailable(serverName: String, afterRetry: Bool)
         case unpaired(PairedServer)
         case noActiveSessions(serverName: String)

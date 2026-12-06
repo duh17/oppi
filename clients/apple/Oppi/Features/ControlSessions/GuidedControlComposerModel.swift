@@ -206,7 +206,10 @@ final class GuidedControlComposerModel {
     /// reconnecting instead of asking the person to connect.
     var placeholder: String {
         guard connection.apiClient == nil else { return configuration.placeholder }
-        if connection.availability == .reconnecting { return ConnectionAvailability.reconnecting.unavailableTitle }
+        switch connection.availability {
+        case .reconnecting, .waking: return connection.availability.unavailableTitle
+        case .offline, .unpaired: break
+        }
         return "Connect to use guided \(configuration.domain.title.lowercased()) setup"
     }
 

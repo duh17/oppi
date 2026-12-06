@@ -111,9 +111,17 @@ extension ConnectionAvailability {
     var unavailableTitle: String {
         switch self {
         case .reconnecting: String(localized: "Reconnecting to the server…")
+        case .waking(let serverName): Self.wakingTitle(serverName: serverName)
         case .offline: String(localized: "Server is offline")
         case .unpaired(let serverName): DevicePairingState.unpairedTitle(serverName: serverName)
         }
+    }
+
+    /// What every surface says while its server wakes: "Connecting to Studio… (waking up)".
+    static func wakingTitle(serverName: String) -> String {
+        let name = serverName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return String(localized: "Connecting to the server… (waking up)") }
+        return String(localized: "Connecting to \(name)… (waking up)")
     }
 }
 

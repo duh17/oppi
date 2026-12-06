@@ -80,6 +80,9 @@ final class WebSocketClient {
 
     private let pingInterval: Duration
     private let pingTimeout: Duration
+    /// The wait before reconnect attempt N (`WebSocketRecoveryPolicy.reconnectDelay`, or
+    /// the connection's shorter one while its server wakes).
+    private let reconnectWait: @MainActor (Int) -> TimeInterval
     private let waitForConnectionTimeout: Duration
     private let sendTimeout: Duration
 
@@ -112,8 +115,10 @@ final class WebSocketClient {
         pingTimeout: Duration = WebSocketRecoveryPolicy.pingTimeout,
         waitForConnectionTimeout: Duration = .seconds(3),
         sendTimeout: Duration = .seconds(5),
+        reconnectDelay: @escaping @MainActor (Int) -> TimeInterval = WebSocketRecoveryPolicy.reconnectDelay,
         webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
     ) {
+        self.reconnectWait = reconnectDelay
         self.tailnetRoute = tailnetRoute ?? .forHost(preferredEndpoint?.baseURL.host ?? credentials.host)
         self.credentials = credentials
         self.authSession = authSession
@@ -964,7 +969,7 @@ final class WebSocketClient {
         // A prolonged network outage must not silently turn that intent off.
         let nextAttempt = WebSocketRecoveryPolicy.nextReconnectAttempt(after: attempt)
         status = .reconnecting(attempt: nextAttempt)
-        let delay = Self.reconnectDelay(attempt: nextAttempt)
+        let delay = reconnectWait(nextAttempt)
         if WebSocketRecoveryPolicy.shouldReportUnhealthyReconnect(attempt: nextAttempt),
            let onTransportHealthFailure {
             let reportingConnectionID = connectionID

@@ -367,7 +367,7 @@ final class ConnectionCoordinator {
         if let existing = connections[server.id] {
             return existing
         }
-        let staged = ServerConnection(seenStorage: seenStorage)
+        let staged = makeConnection()
         initializeStores(for: staged, serverId: server.id)
         connections[server.id] = staged
         return staged
@@ -535,7 +535,7 @@ final class ConnectionCoordinator {
             return existing
         }
 
-        let connection = ServerConnection(seenStorage: seenStorage)
+        let connection = makeConnection()
         // Feed verified discovery into the HTTPS endpoint selection before initial configuration.
         connection.route.setDiscoveredLANEndpoint(initialLANEndpoint)
         guard await configureConnection(
@@ -1234,9 +1234,17 @@ final class ConnectionCoordinator {
     /// reports each scene phase change.
     private var sceneIsActive = false
 
+    /// A connection whose server wake window (`ServerWakeWindow`) follows the scene.
+    private func makeConnection() -> ServerConnection {
+        let connection = ServerConnection(seenStorage: seenStorage)
+        connection.route.wake.sceneIsActive = sceneIsActive
+        return connection
+    }
+
     /// The scene is active: resume the waits that going inactive stopped.
     func sceneDidBecomeActive() {
         sceneIsActive = true
+        for connection in connections.values { connection.route.wake.sceneIsActive = true }
         for serverId in initialSetupRetries.keys { armInitialSetupRetry(serverId) }
     }
 
@@ -1244,6 +1252,7 @@ final class ConnectionCoordinator {
     /// its place in the backoff and resumes when the scene is active again.
     func sceneDidResignActive() {
         sceneIsActive = false
+        for connection in connections.values { connection.route.wake.sceneIsActive = false }
         for serverId in initialSetupRetries.keys {
             initialSetupRetries[serverId]?.task?.cancel()
             initialSetupRetries[serverId]?.task = nil
@@ -1273,7 +1282,8 @@ final class ConnectionCoordinator {
 
     private func armInitialSetupRetry(_ serverId: String) {
         guard sceneIsActive, let retry = initialSetupRetries[serverId], retry.task == nil else { return }
-        let delay = ServerRouteController.setupRetryDelay(attempt: retry.attempt)
+        let ladder = ServerRouteController.setupRetryDelay(attempt: retry.attempt)
+        let delay = connections[serverId]?.route.wake.retryDelay(ladder) ?? ladder
         initialSetupRetries[serverId]?.task = Task { @MainActor [weak self] in
             do { try await self?.initialSetupRetrySleep(delay) } catch { return }
             // A wait that ends as the scene goes inactive is stale: its entry

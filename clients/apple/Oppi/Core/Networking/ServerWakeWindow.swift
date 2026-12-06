@@ -1,0 +1,92 @@
+import Foundation
+
+/// The time a server that stopped answering gets to wake up while the app is in
+/// front. A sleeping Mac takes 36–80 s to answer again; for `length` after the
+/// first attempt it did not answer, every automatic retry of this connection
+/// waits at most `retryCap`, and screens say they are connecting to it instead
+/// of showing saved data with no word. Past `length` the retries go back to
+/// their usual backoff and screens to their offline state. A server that
+/// answers closes the window; the window opens only while the scene is active.
+@MainActor @Observable
+final class ServerWakeWindow {
+    nonisolated static let length: Duration = .seconds(90)
+    nonisolated static let retryCap: Duration = .seconds(2)
+
+    /// The server has not answered since an attempt failed, in the foreground,
+    /// less than `length` ago.
+    private(set) var isWaking = false
+
+    /// Set by `ConnectionCoordinator` on every scene change. Going inactive closes
+    /// the window; the next foreground opens a new one on its first failure.
+    @ObservationIgnored var sceneIsActive = false {
+        didSet { if !sceneIsActive { close(spent: false) } }
+    }
+
+    /// The waits for `length` and between `watch` probes; tests replace it.
+    @ObservationIgnored var sleep: @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+
+    @ObservationIgnored private var expiry: Task<Void, Never>?
+    @ObservationIgnored private var watcher: Task<Void, Never>?
+    /// This foreground's window ran out with no answer: no new one opens until
+    /// the server answers or the scene comes back.
+    @ObservationIgnored private var spent = false
+
+    /// An attempt got no answer the waiting can change (unreachable, timed out, 5xx).
+    func serverDidNotAnswer() {
+        guard sceneIsActive, !isWaking, !spent else { return }
+        isWaking = true
+        expiry = Task { [weak self] in
+            guard let sleep = self?.sleep else { return }
+            do { try await sleep(Self.length) } catch { return }
+            guard !Task.isCancelled else { return }
+            self?.close(spent: true)
+        }
+    }
+
+    func serverAnswered() { close(spent: false) }
+
+    /// While the window is open, asks `probe` every `retryCap`. The first answer
+    /// closes the window and runs `answered`; closing the window ends the watch.
+    /// For a connection whose own requests and streams hold for their full
+    /// timeout against a sleeping server.
+    func watch(
+        probe: @escaping @MainActor () async -> Bool,
+        answered: @escaping @MainActor () async -> Void
+    ) {
+        guard isWaking, watcher == nil else { return }
+        let sleep = sleep
+        watcher = Task { [weak self] in
+            while !Task.isCancelled {
+                do { try await sleep(Self.retryCap) } catch { return }
+                guard !Task.isCancelled, self?.isWaking == true else { return }
+                guard await probe() else { continue }
+                guard !Task.isCancelled else { return }
+                // Not cancelled by the close: `answered` runs its requests in this task.
+                self?.watcher = nil
+                self?.close(spent: false)
+                await answered()
+                return
+            }
+        }
+    }
+
+    /// `delay`, or `retryCap` while the server is waking.
+    func retryDelay(_ delay: Duration) -> Duration {
+        isWaking ? min(delay, Self.retryCap) : delay
+    }
+
+    /// `retryDelay(_:)` in seconds, for the streams' reconnect waits.
+    func retryDelay(seconds: TimeInterval) -> TimeInterval {
+        let cap = Double(Self.retryCap.components.seconds)
+        return isWaking ? min(seconds, cap) : seconds
+    }
+
+    private func close(spent: Bool) {
+        expiry?.cancel()
+        expiry = nil
+        watcher?.cancel()
+        watcher = nil
+        self.spent = spent
+        if isWaking { isWaking = false }
+    }
+}

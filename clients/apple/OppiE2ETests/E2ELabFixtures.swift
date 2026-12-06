@@ -804,6 +804,9 @@ struct TwoServerFixture {
     private let inviteURL: URL
     /// POST here to stop the second server; the reply comes after it exited.
     let stopURL: URL
+    /// POST here with `?seconds=N` to hold the second server asleep: connections
+    /// reach it, and nothing answers until it wakes N seconds later.
+    private let sleepURL: URL?
     /// The second server's own API and the token its bootstrap device was
     /// issued, for a session only that server has.
     private let api: (baseURL: URL, token: String)?
@@ -820,7 +823,8 @@ struct TwoServerFixture {
         }
         let api = fields["baseURL"].flatMap(URL.init(string:))
             .flatMap { url in fields["token"].map { (baseURL: url, token: $0) } }
-        return TwoServerFixture(inviteURL: invite, stopURL: stop, api: api)
+        let sleep = fields["sleepURL"].flatMap(URL.init(string:))
+        return Self(inviteURL: invite, stopURL: stop, sleepURL: sleep, api: api)
     }
 
     /// A session on the second server's one workspace, made over its own API:
@@ -912,6 +916,21 @@ struct TwoServerFixture {
             throw Unavailable(description: "The harness did not mint a second-server invite")
         }
         return invite
+    }
+
+    /// Holds the second server asleep for `seconds`; the reply comes at once.
+    func holdSecondServerAsleep(seconds: Int) async throws {
+        guard let sleepURL, var components = URLComponents(url: sleepURL, resolvingAgainstBaseURL: false) else {
+            throw Unavailable(description: "the fixture names no sleep control")
+        }
+        components.queryItems = [URLQueryItem(name: "seconds", value: String(seconds))]
+        guard let url = components.url else { throw Unavailable(description: "bad sleep control URL") }
+        var request = URLRequest(url: url)
+        request.httpMethod = "POST"
+        let (_, response) = try await URLSession.shared.data(for: request)
+        guard (response as? HTTPURLResponse)?.statusCode == 200 else {
+            throw Unavailable(description: "The harness did not hold the second server asleep")
+        }
     }
 
     func stopSecondServer() async throws {

@@ -216,6 +216,7 @@ extension ServerConnection {
                 self.syncAllWorkspaceSummariesFromLocalState()
                 guard let syncToken,
                       self.sessionStore.markSyncSucceeded(ifOwned: syncToken) else { return }
+                self.route.wake.serverAnswered()
                 self.syncScreenAwake()
                 self.syncLiveActivityState()
                 let cachedSessions = self.sessionStore.listProjectionSessions
@@ -514,25 +515,62 @@ extension ServerConnection {
         } while foregroundRecoveryRequestedAgain
     }
 
+    /// A server asleep since the app left holds every request and stream for its
+    /// full timeout (15–60 s) before anything fails. Ask it with the short
+    /// unauthenticated probe first, without waiting: one that does not answer opens
+    /// its wake window, so screens say it is waking, and the probe asks again every
+    /// few seconds; its first answer reopens the streams and lists at once.
+    private func noteSleepingServerAtForeground() {
+        guard route.wake.sceneIsActive, let selection = endpointSelection, let credentials else { return }
+        let route = route
+        let probe: @MainActor () async -> Bool = {
+            await route.automaticRouteReachabilityProbe(selection, credentials, route.configuredTailnetRoute)
+        }
+        Task { @MainActor [weak self] in
+            guard await !probe() else { return }
+            route.wake.serverDidNotAnswer()
+            route.wake.watch(probe: probe) { await self?.recoverAfterServerWoke() }
+        }
+    }
+
+    /// The server answers again: requests and sockets that went out while it
+    /// slept may still be waiting out their timeouts, so start fresh ones.
+    private func recoverAfterServerWoke() async {
+        guard apiClient != nil else { return }
+        reopenFocusedStreamIfBound()
+        if appEventStreamAvailable, appEventStreamTransportState != .connected {
+            // A new socket reads the lists once its handshake lands.
+            disconnectAppEventStream()
+            startAppEventStreamIfAvailable()
+        } else {
+            await refreshWorkspaceAndSessionLists(force: true)
+        }
+    }
+
+    /// A chat's bound stream waiting out a reconnect backoff, or stopped, opens again now.
+    private func reopenFocusedStreamIfBound() {
+        guard focusedSessionId != nil, focusedStreamBinder.isBound else { return }
+        if case .reconnecting = wsClient?.status {
+            wsClient?.cancelReconnectBackoff()
+            streamConsumptionTask?.cancel()
+            streamConsumptionTask = nil
+        }
+        if wsClient?.status == .disconnected || streamConsumptionTask == nil {
+            connectStream()
+        }
+    }
+
     private func recoverAtForeground() async {
         await route.retryLANAtForegroundBoundary()
         if apiClient == nil {
             await route.reevaluateNetworkEndpointAtBoundary()
         }
         guard let apiClient else { return }
+        noteSleepingServerAtForeground()
 
         // 0. If a chat session owns a prepared bound stream, keep that focused transport alive.
         // Home/workspace-list refreshes and pre-stream session focus stay HTTP-only.
-        if focusedSessionId != nil, focusedStreamBinder.isBound {
-            if case .reconnecting = wsClient?.status {
-                wsClient?.cancelReconnectBackoff()
-                streamConsumptionTask?.cancel()
-                streamConsumptionTask = nil
-            }
-            if wsClient?.status == .disconnected || streamConsumptionTask == nil {
-                connectStream()
-            }
-        }
+        reopenFocusedStreamIfBound()
 
         // 1. Make capability discovery part of foreground recovery so a cold
         // workspace/session list can start the global app-event stream without

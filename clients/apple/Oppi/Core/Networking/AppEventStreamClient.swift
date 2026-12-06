@@ -51,7 +51,7 @@ final class AppEventStreamClient {
     private let refreshTokenProvider: (@Sendable () async throws -> String)?
     private let trustDelegate: PinnedServerTrustDelegate
     private let urlSession: URLSession
-    private let reconnectDelay: @Sendable (Int) -> TimeInterval
+    private let reconnectDelay: @MainActor (Int) -> TimeInterval
     private let webSocketFactory: (URLRequest) -> PersistentWebSocketTransport
     private let diagnosticRemoteIdentity: String?
     private let pingInterval: Duration
@@ -96,7 +96,7 @@ final class AppEventStreamClient {
         authRenewer: StreamAuthRenewer? = nil,
         pingInterval: Duration = WebSocketRecoveryPolicy.pingInterval,
         pingTimeout: Duration = WebSocketRecoveryPolicy.pingTimeout,
-        reconnectDelay: @escaping @Sendable (Int) -> TimeInterval = WebSocketRecoveryPolicy.reconnectDelay,
+        reconnectDelay: @escaping @MainActor (Int) -> TimeInterval = WebSocketRecoveryPolicy.reconnectDelay,
         onTransportHealthFailure: (@MainActor @Sendable (PersistentStreamHealthFailure) async -> Void)? = nil,
         webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
     ) {
