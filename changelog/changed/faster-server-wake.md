@@ -1,0 +1,1 @@
+- **Server:** After a restart the server accepts connections right away and brings sessions that were open back in the background, several at a time. Opening or messaging one of them brings it back first instead of waiting for the rest; until then it shows as starting.

@@ -1142,7 +1142,9 @@ export class Server {
       serverResources: this.serverResources,
       providerAuth: this.providerAuth,
       mcp: this.mcp,
-      ensureSessionContextWindow: (session) => this.models.ensureSessionContextWindow(session),
+      // Routes show a session startup has not restored yet as `starting`.
+      ensureSessionContextWindow: (session) =>
+        this.sessions.presentRestoring(this.models.ensureSessionContextWindow(session)),
       resolveWorkspaceForSession: (session) => this.resolveWorkspaceForSession(session),
       refreshModelCatalog: (options) => this.refreshModelCatalog(options),
       getModelCatalog: () => this.models.getAll(),
@@ -1278,7 +1280,9 @@ export class Server {
     queueOrphanedSessionsForRestart(this.storage);
     // Render preview pages an earlier run kept: their requests ended with it.
     this.renderPreview.removeLeftovers();
-    await this.sessions.resumeDurableSessions();
+    // Name the durable stores to restore; they come back in the background once the server
+    // listens, and a request for one of their sessions restores its store first.
+    await this.sessions.planDurableRestore();
     // Heal stale persisted contextWindow fallbacks: it saves sessions, so it waits for ownership.
     this.models.healPersistedSessionContextWindows();
     this.localApiServer.on("upgrade", (req, socket, head) => {
@@ -1603,14 +1607,19 @@ export class Server {
   private resumeSessionsAfterRestartInBackground(): void {
     const lifecycle = this.sessionLifecycle();
     const state = { cancelled: false, done: Promise.resolve() };
-    state.done = resumeSessionsAfterRestart({
-      storage: this.storage,
-      lifecycle,
-      sendPrompt: (sessionId, text) => this.sessions.sendPrompt(sessionId, text),
-      sendFollowUp: (sessionId, text) => this.sessions.sendFollowUp(sessionId, text),
-      reportsLostWork: (sessionId) => this.sessions.restartHold.reportsLostWork(sessionId),
-      cancelled: () => state.cancelled,
-    }).then(
+    const cancelled = (): boolean => state.cancelled;
+    state.done = Promise.all([
+      this.sessions.resumeDurableSessions(cancelled),
+      resumeSessionsAfterRestart({
+        storage: this.storage,
+        lifecycle,
+        sendPrompt: (sessionId, text) => this.sessions.sendPrompt(sessionId, text),
+        sendFollowUp: (sessionId, text) => this.sessions.sendFollowUp(sessionId, text),
+        reportsLostWork: (sessionId) => this.sessions.restartHold.reportsLostWork(sessionId),
+        cancelled,
+        skip: (sessionId) => this.sessions.restoresDurably(sessionId),
+      }),
+    ]).then(
       () => {
         if (!state.cancelled) this.heldDelivery.start(lifecycle);
       },

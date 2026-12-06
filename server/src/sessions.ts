@@ -23,7 +23,11 @@ import type { HeldTurnInput } from "./agent-runtime-transport.js";
 import type { BackendRunState } from "./agent-backend.js";
 import { SessionRestartHold } from "./session-restart-hold.js";
 import { managedSessionMessageOrigin } from "./cli/managed-session-message.js";
-import { abandonQueuedResume, openQueuedStores } from "./session-restart-resume.js";
+import {
+  abandonQueuedResume,
+  openQueuedStore,
+  RESTORE_CONCURRENCY,
+} from "./session-restart-resume.js";
 import type {
   ChatAttachmentRef,
   MessageQueueState,
@@ -124,6 +128,18 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   private readonly starting = new StartingRegistry();
   /** Callers of `withIncomingWork` per session whose work has not committed yet. */
   private readonly incomingWork = new Map<string, number>();
+  /**
+   * Durable stores a restart left sessions queued in, each with its bound sessions, until its
+   * restore ends (`planDurableRestore`). One restore runs per store: the background pass and a
+   * client asking for one of its sessions share it, and the client's starts it at once.
+   */
+  private readonly durableRestores = new Map<
+    string,
+    { sessions: Session[]; run?: Promise<void> }
+  >();
+  private durableRestorePlan?: Promise<void>;
+  /** The sessions of `durableRestores`' stores, until their store's restore ends. */
+  private readonly restoringSessions = new Set<string>();
   private readonly config: ServerConfig;
   /**
    * `experimental.serverDurable` as this server runs it: read at startup, then set by the
@@ -400,8 +416,17 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     return sessionId;
   }
 
-  /** Starts a session. Concurrent callers share one start; a stop before it registers wins. */
+  /**
+   * Starts a session. Concurrent callers share one start; a stop before it registers wins. A
+   * session whose durable store startup has not restored yet waits for that store's restore,
+   * which starts now if the background pass has not reached it.
+   */
   async startSession(sessionId: string, workspace?: Workspace): Promise<Session> {
+    await this.awaitDurableRestore(sessionId);
+    return this.startSessionNow(sessionId, workspace);
+  }
+
+  private async startSessionNow(sessionId: string, workspace?: Workspace): Promise<Session> {
     const key = this.sessionKey(sessionId);
     this.ensureMobileRenderersLoaded();
     const startWorkspace = workspace ?? this.resolveStoredWorkspace(sessionId);
@@ -545,6 +570,8 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   ): Promise<void | HeldTurnInput> {
     const held = this.restartHold.hold(sessionId, message, opts);
     if (held) return held;
+    // Input to a session startup has not restored yet waits for it, and restores it first.
+    await this.awaitDurableRestore(sessionId);
     const key = this.sessionKey(sessionId);
     // Another session's message (`oppi session send`, `oppi session create`) is stored as that
     // session's, so people see its card instead of a bubble of their own. Context items lead
@@ -586,6 +613,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       requestId?: string;
     },
   ): Promise<void> {
+    await this.awaitDurableRestore(sessionId);
     const key = this.sessionKey(sessionId);
     await this.inputCoordinator.sendSteer(key, message, opts);
     this.claimFromRestartResume(sessionId);
@@ -608,6 +636,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   ): Promise<void | HeldTurnInput> {
     const held = this.restartHold.hold(sessionId, message, opts, true);
     if (held) return held;
+    await this.awaitDurableRestore(sessionId);
     const key = this.sessionKey(sessionId);
     await this.inputCoordinator.sendFollowUp(key, message, opts);
     this.claimFromRestartResume(sessionId);
@@ -1149,25 +1178,141 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
     }
   }
 
-  /** Attach every crash-resumed projection before enabling each store's scheduler. */
-  async resumeDurableSessions(): Promise<void> {
+  /**
+   * Name the durable stores startup restores: those holding a session queued to resume. Runs
+   * before the server accepts connections, so only these stores hold their scheduler until
+   * restored, and a client's start of one of their sessions waits for its store's restore.
+   */
+  planDurableRestore(): Promise<void> {
+    this.durableRestorePlan ??= this.planDurableRestoreNow();
+    return this.durableRestorePlan;
+  }
+
+  private async planDurableRestoreNow(): Promise<void> {
     const runtime = await this.durableHarness;
     runtime.startupHeld = true;
-    const bound = this.storage
-      .listSessions()
-      .filter((session) => hasServerDurableBinding(session) && durableStoreId(session));
     const queued = new Set(this.storage.listRestartResume().map((entry) => entry.sessionId));
-    const storeIds = new Set<string>();
-    for (const session of bound) {
+    const byStore = new Map<string, Session[]>();
+    for (const session of this.storage.listSessions()) {
       const storeId = durableStoreId(session);
-      if (storeId && queued.has(session.id)) storeIds.add(storeId);
+      if (storeId === undefined || !hasServerDurableBinding(session)) continue;
+      const sessions = byStore.get(storeId);
+      if (sessions) sessions.push(session);
+      else byStore.set(storeId, [session]);
     }
-    if (!storeIds.size) {
-      await runtime.finishStartup();
-      return;
+    for (const [storeId, sessions] of byStore) {
+      if (!sessions.some((session) => queued.has(session.id))) continue;
+      this.durableRestores.set(storeId, { sessions });
+      for (const session of sessions) this.restoringSessions.add(session.id);
     }
-    const unusable = await openQueuedStores(runtime, storeIds, (hosts) => this.fenceStopped(hosts));
+    runtime.restoring = (storeId) => this.durableRestores.has(storeId);
+  }
+
+  /** Whether startup still restores this session (its store's restore resumes it). */
+  restoresDurably(sessionId: string): boolean {
+    return this.restoringSessions.has(sessionId);
+  }
+
+  /**
+   * How clients see `session`: one startup has yet to restore reads `starting`, so a supervisor's
+   * wait does not take its stored `stopped` for a settled session. Its stored row is unchanged.
+   */
+  presentRestoring(session: Session): Session {
+    if (!this.restoresDurably(session.id)) return session;
+    const queued = this.storage.listRestartResume().some((entry) => entry.sessionId === session.id);
+    return queued ? { ...session, status: "starting" } : session;
+  }
+
+  /** Wait for the restore of the session's durable store, starting it now when it is pending. */
+  private async awaitDurableRestore(sessionId: string): Promise<void> {
+    if (!this.durableRestores.size) return;
+    const storeId = durableStoreId(this.storage.getSession(sessionId) ?? {});
+    if (storeId !== undefined) await this.restoreDurableStore(storeId);
+  }
+
+  /**
+   * Restore every planned durable store, `RESTORE_CONCURRENCY` at a time, then open every
+   * store's scheduler. Once `cancelled` (server shutdown) it starts no further store; those not
+   * reached stay queued for the next start.
+   */
+  async resumeDurableSessions(cancelled: () => boolean = () => false): Promise<void> {
+    await this.planDurableRestore();
+    const runtime = await this.durableHarness;
+    const startedAt = Date.now();
+    const stores = this.durableRestores.size;
+    const stopped = (): boolean => this.closed || cancelled();
+    const order = [...this.durableRestores.keys()];
+    const worker = async (): Promise<void> => {
+      for (let storeId = order.shift(); storeId !== undefined; storeId = order.shift()) {
+        if (stopped()) return;
+        await this.restoreDurableStore(storeId);
+      }
+    };
+    try {
+      await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
+      // A restore a client started on demand may still run.
+      await Promise.all([...this.durableRestores.values()].map((restore) => restore.run));
+    } finally {
+      // A later call plans again from the queue as it is then.
+      this.durableRestorePlan = undefined;
+      if (!stopped()) await this.finishDurableStartup(runtime);
+    }
+    if (stores > 0)
+      log.info("sessions.durable_restore_complete", { stores, elapsedMs: Date.now() - startedAt });
+  }
+
+  /**
+   * Open every store's scheduler. A store still held (opened before startup named its stores, or
+   * one whose restore failed) is fenced first; one that cannot be fenced is closed, never left to
+   * run work no session is attached to.
+   */
+  private async finishDurableStartup(runtime: DurableHarness): Promise<void> {
+    for (const host of runtime.openHosts().filter((open) => open.isResumeHeld)) {
+      try {
+        await this.fenceStopped([host]);
+      } catch (error) {
+        log.error("sessions.durable_startup_fence_failed", {
+          storeId: host.storeId,
+          error: safeErrorMessage(error),
+        });
+        await host.close().catch(() => undefined);
+      }
+    }
+    await runtime.finishStartup();
+  }
+
+  /** Restore store `storeId` once; later callers share that run. Resolves at once when not pending. */
+  private restoreDurableStore(storeId: string): Promise<void> {
+    const restore = this.durableRestores.get(storeId);
+    if (!restore) return Promise.resolve();
+    restore.run ??= this.restoreDurableStoreNow(storeId, restore.sessions)
+      .catch((error: unknown) => {
+        log.error("sessions.durable_restore_failed", { storeId, error: safeErrorMessage(error) });
+        // Shutdown keeps the queue for the next start.
+        if (this.closed) return;
+        // Sessions already attached are back. The rest stay stopped with the reason; the store
+        // stays held until startup fences it (`finishDurableStartup`).
+        const queued = new Set(this.storage.listRestartResume().map((entry) => entry.sessionId));
+        for (const session of restore.sessions) {
+          if (!queued.has(session.id)) continue;
+          if (this.isActive(session.id)) this.storage.clearRestartResume(session.id);
+          else abandonQueuedResume(this.storage, session.id, error);
+        }
+      })
+      .finally(() => {
+        this.durableRestores.delete(storeId);
+        for (const session of restore.sessions) this.restoringSessions.delete(session.id);
+      });
+    return restore.run;
+  }
+
+  /** Attach the store's crash-resumed projections before enabling its scheduler. */
+  private async restoreDurableStoreNow(storeId: string, bound: readonly Session[]): Promise<void> {
+    const runtime = await this.durableHarness;
+    const opened = await openQueuedStore(runtime, storeId, (hosts) => this.fenceStopped(hosts));
     for (const session of bound) {
+      // Shutdown keeps every entry still queued for the next start.
+      if (this.closed) return;
       // Only a workspace session resumes: a former Oppi Control row, which has none, stays stopped.
       const workspace = session.workspaceId
         ? this.storage.getWorkspace(session.workspaceId)
@@ -1175,17 +1320,18 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
       if (!workspace) continue;
       if (!this.storage.listRestartResume().some((entry) => entry.sessionId === session.id))
         continue;
-      const storeFailure = unusable.get(durableStoreId(session) ?? "");
-      if (storeFailure !== undefined) {
-        abandonQueuedResume(this.storage, session.id, storeFailure);
+      if (opened) {
+        abandonQueuedResume(this.storage, session.id, opened.failure);
         continue;
       }
       try {
-        await this.startSession(session.id, workspace);
+        await this.startSessionNow(session.id, workspace);
       } catch (error) {
+        if (this.closed) return;
         abandonQueuedResume(this.storage, session.id, error);
       }
     }
+    if (this.closed) return;
     for (;;) {
       const pending = new Set(this.storage.listRestartResume().map((entry) => entry.sessionId));
       const attachedStops = bound.filter((session) => {
@@ -1194,12 +1340,14 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
         );
         return this.isActive(session.id) && (!pending.has(session.id) || workspaceGone);
       });
-      await this.fenceStopped(runtime.openHosts());
+      const host = runtime.host(storeId);
+      if (host) await this.fenceStopped([host]);
       if (!attachedStops.length) break;
       for (const session of attachedStops) await this.stopSession(session.id);
     }
+    if (this.closed) return;
     for (const session of bound) this.storage.clearRestartResume(session.id);
-    await runtime.finishStartup();
+    await runtime.host(storeId)?.releaseResume();
   }
 
   async stopAll(): Promise<void> {

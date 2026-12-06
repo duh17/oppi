@@ -1270,7 +1270,7 @@ export class SessionHost {
     this.idleCloseTimer = undefined;
   }
 
-  private maybeClose(): void {
+  maybeClose(): void {
     if (
       this.runtime.startupHeld ||
       this.runtime.shuttingDown ||
@@ -1329,6 +1329,12 @@ export class DurableHarness {
   private runSettings?: HarnessSettings;
   /** The manager `runSettings` reads live. Writes reach every conversation and persist to user settings. */
   private runPolicy?: SettingsManager;
+  /**
+   * Whether startup still restores store `storeId`, once its owner names the stores
+   * (`SessionManager.planDurableRestore`): until then every store opened during startup holds
+   * its scheduler, and after only those it restores do.
+   */
+  restoring?: (storeId: string) => boolean;
   private bindings: DurableHarnessBindings = {};
   private shared?: Promise<{
     models: ModelRuntime;
@@ -1709,7 +1715,7 @@ export class DurableHarness {
       };
       writeStoreMeta(directory, stored);
     }
-    const host = new SessionHost(this, storeId, directory, stored, this.startupHeld);
+    const host = new SessionHost(this, storeId, directory, stored, this.holdsResume(storeId));
     this.hosts.set(storeId, host);
     await host.open().catch((error: unknown) => {
       // Never opened: not a store the runtime serves (a fence or close would retry it).
@@ -1735,15 +1741,23 @@ export class DurableHarness {
     const directory = durableStoreDir(this.dataDir, storeId);
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     writeStoreMeta(directory, meta);
-    const host = new SessionHost(this, storeId, directory, meta, this.startupHeld);
+    const host = new SessionHost(this, storeId, directory, meta, this.holdsResume(storeId));
     host.bindOpenedHarness(opened.harness, opened.storage, opened.models);
     this.hosts.set(storeId, host);
     return host;
   }
 
+  private holdsResume(storeId: string): boolean {
+    return this.startupHeld && (this.restoring?.(storeId) ?? true);
+  }
+
   async finishStartup(): Promise<void> {
     this.startupHeld = false;
-    await Promise.all([...this.hosts.values()].map((host) => host.releaseResume()));
+    this.restoring = undefined;
+    const hosts = [...this.hosts.values()];
+    await Promise.all(hosts.map((host) => host.releaseResume()));
+    // Startup kept idle stores open; close the ones nothing uses now.
+    for (const host of hosts) host.maybeClose();
   }
 
   /** Close every open store. */

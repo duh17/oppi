@@ -40,7 +40,7 @@ Sandbox conversations persist `oppi.execution-runtime` and attach `GondolinExecu
 
 ### Startup, restart, and failure
 
-- Startup reopens queued stores, fences non-active conversations with scheduler paused, then resumes (rechecking queue after awaits so explicit stops/deletes win). Unopenable/corrupt/missing stores are unqueued, stopped with a session warning, and never fail startup; stale-locked stores retry once the dead holder's lock expires. Prompts during startup fail retryably.
+- After listening, startup restores queued stores in parallel: each reopens, fences non-active conversations with its scheduler paused, attaches its sessions, resumes. Starts and input restore their store first; routes show its sessions `starting`. Unopenable stores are unqueued with a warning; stale-locked ones retry once the lock expires.
 - Crashes and graceful restarts continue the original submission without a continuation prompt; unsafe tools cut off by a crash report interruption and never rerun.
 - Past its Stop deadline (`DurableBackend.captureEmergencyDisposalForStop`), `RunningToolCalls` (`durable-running-calls.ts`) abandons calls ignoring `AbortSignal` and kills their `NodeExecutionEnv` commands so Stop never hangs on `Conversation.abort`.
 - Run failures (`pi.live.runFailure`, excluding Stop / `nothing_to_answer`) and faulted tasks (scanned via `Storage.scanTasks` with `oppi.failure-cards` high-water mark) commit once as display-only failure cards under `oppi-failure:`.

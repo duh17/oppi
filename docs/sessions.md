@@ -185,4 +185,4 @@ Durable `read` also accepts read-only internal URLs (scoped to the current works
 
 ## After a server restart
 
-Running sessions resume automatically when the server restarts: durable sessions continue their interrupted turn, while Classic sessions receive a short continuation prompt (your own message or **Stop** takes priority). Incognito and Mirror sessions do not resume. For zero-interruption restarts, see [Restart](server-admin.md#restart).
+Running sessions resume automatically when the server restarts: durable sessions continue their interrupted turn, while Classic sessions receive a short continuation prompt (your own message or **Stop** takes priority). The server accepts connections before they are back and resumes them in the background; opening one resumes it first. Incognito and Mirror sessions do not resume. For zero-interruption restarts, see [Restart](server-admin.md#restart).

@@ -80,7 +80,13 @@ import {
   queueOrphanedSessionsForRestart,
   recordLiveSessionsForRestart,
 } from "../src/session-restart-resume.js";
-import type { ChatAttachmentRef, PromptContextItem, ServerMessage, Session } from "../src/types.js";
+import type {
+  ChatAttachmentRef,
+  PromptContextItem,
+  ServerMessage,
+  Session,
+  Workspace,
+} from "../src/types.js";
 import { renderPromptContext } from "../src/prompt-context.js";
 import type { ProgramStatusSync } from "../src/program-status.js";
 import type { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
@@ -301,6 +307,13 @@ async function crashImage(
   return crashed;
 }
 
+type RestoreStart = (sessionId: string, workspace?: Workspace) => Promise<Session>;
+
+/** The start a startup restore makes for each queued session, for `vi.spyOn` to wrap. */
+function restoreStarts(manager: SessionManager): { startSessionNow: RestoreStart } {
+  return manager as unknown as { startSessionNow: RestoreStart };
+}
+
 /** Enrolled as an `engine: "durable"` create leaves it: durable, not yet bound. */
 function createDurableSession(storage: Storage, name: string): Session {
   const session = storage.createSession(name, "faux/faux-1");
@@ -444,7 +457,8 @@ async function crashedQueuedTools(f: Awaited<ReturnType<typeof fixture>>) {
       context,
     );
     session.workspaceId = index === 0 ? f.workspace.id : secondWorkspace.id;
-    session.serverDurable = { storeId: session.id, conversationId: conversation.id };
+    // One store, as the one Harness `mockDurableOpen` serves: startup restores both together.
+    session.serverDurable = { storeId: sessions[0]!.id, conversationId: conversation.id };
     session.status = "busy";
     f.storage.saveSession(session);
     tasks.push(
@@ -2522,15 +2536,17 @@ describe("server durable managed runtime", () => {
         managers.push(restarted);
         let end!: Promise<ServerMessage>;
         let retriedPartial!: Promise<ServerMessage>;
-        const start = restarted.startSession.bind(restarted);
-        vi.spyOn(restarted, "startSession").mockImplementation(async (id, workspace) => {
-          const result = await start(id, workspace);
-          observed = observe(restarted, id);
-          end = observed.next((message) => message.type === "agent_end");
-          if (mode === "crash-then-stop")
-            retriedPartial = observed.next((message) => message.type === "text_delta");
-          return result;
-        });
+        const start = restoreStarts(restarted).startSessionNow.bind(restarted);
+        vi.spyOn(restoreStarts(restarted), "startSessionNow").mockImplementation(
+          async (id, workspace) => {
+            const result = await start(id, workspace);
+            observed = observe(restarted, id);
+            end = observed.next((message) => message.type === "agent_end");
+            if (mode === "crash-then-stop")
+              retriedPartial = observed.next((message) => message.type === "text_delta");
+            return result;
+          },
+        );
         await restarted.resumeDurableSessions();
         if (mode === "crash-then-stop") {
           await retriedPartial;
@@ -3240,31 +3256,45 @@ describe("server durable managed runtime", () => {
       const f = await fixture([]);
       const crashed = await crashedQueuedTools(f);
       const [a, b] = crashed.sessions;
-      const start = f.manager.startSession.bind(f.manager);
-      vi.spyOn(f.manager, "startSession").mockImplementation(async (id, workspace) => {
-        const result = await start(id, workspace);
-        expect(id).toBe(a!.id);
-        if (action === "stop") await f.manager.stopSession(a!.id);
-        else {
-          await expect(
-            f.manager.sendPrompt(a!.id, "Launch input during startup", {
-              clientTurnId: "startup-launch",
-            }),
-          ).rejects.toMatchObject({ code: "server_durable_startup_pending", retryable: true });
-          expect(f.storage.listRestartResume().map((entry) => entry.sessionId)).toContain(a!.id);
-        }
-        // If a broken stop enabled scheduling, join B's already-enabled work
-        // before resolving B's workspace. Never enable a paused scheduler here.
-        if ((await crashed.harness.inspect(context)).scheduling === "running")
-          await crashed.harness.waitForTask(crashed.tasks[1]!, context);
-        expect(crashed.effects).toEqual([]);
-        expect((await crashed.harness.inspect(context)).scheduling).toBe("paused");
-        // It existed at the first fence and disappears after A has been exposed.
-        f.storage.deleteWorkspace(crashed.secondWorkspace.id);
-        expect(f.storage.listRestartResume().map((entry) => entry.sessionId)).toContain(b!.id);
-        return result;
-      });
+      // Input sent while the store restores waits for the restore instead of being refused.
+      let prompted: Promise<unknown> | undefined;
+      let promptSettled = false;
+      const start = restoreStarts(f.manager).startSessionNow.bind(f.manager);
+      vi.spyOn(restoreStarts(f.manager), "startSessionNow").mockImplementation(
+        async (id, workspace) => {
+          const result = await start(id, workspace);
+          expect(id).toBe(a!.id);
+          if (action === "stop") await f.manager.stopSession(a!.id);
+          else {
+            prompted = f.manager
+              .sendPrompt(a!.id, "Launch input during startup", {
+                clientTurnId: "startup-launch",
+              })
+              .then(
+                () => undefined,
+                (error: unknown) => error,
+              )
+              .finally(() => {
+                promptSettled = true;
+              });
+            expect(f.storage.listRestartResume().map((entry) => entry.sessionId)).toContain(a!.id);
+          }
+          // If a broken stop enabled scheduling, join B's already-enabled work
+          // before resolving B's workspace. Never enable a paused scheduler here.
+          if ((await crashed.harness.inspect(context)).scheduling === "running")
+            await crashed.harness.waitForTask(crashed.tasks[1]!, context);
+          expect(crashed.effects).toEqual([]);
+          expect((await crashed.harness.inspect(context)).scheduling).toBe("paused");
+          // It existed at the first fence and disappears after A has been exposed.
+          f.storage.deleteWorkspace(crashed.secondWorkspace.id);
+          expect(f.storage.listRestartResume().map((entry) => entry.sessionId)).toContain(b!.id);
+          expect(promptSettled).toBe(false);
+          return result;
+        },
+      );
       await f.manager.resumeDurableSessions();
+      if (action !== "stop")
+        expect(await prompted).not.toMatchObject({ code: "server_durable_startup_pending" });
       await Promise.all(crashed.tasks.map((id) => crashed.harness.waitForTask(id, context)));
       expect(crashed.effects).toEqual(action === "stop" ? [] : [a!.serverDurable!.conversationId]);
       expect(f.manager.isActive(b!.id)).toBe(false);
@@ -3395,6 +3425,186 @@ describe("server durable managed runtime", () => {
 
     expect(restarted.isActive(f.session.id)).toBe(true);
     expect(storage.getSession(f.session.id)?.warnings ?? []).toEqual([]);
+  });
+
+  it("restores a client's session first, once, while the background restore is busy", async () => {
+    const f = await fixture([fauxAssistantMessage("Back already")]);
+    // Enough other stores to keep every background worker busy.
+    const others = Array.from({ length: 4 }, (_, index) => {
+      const session = createDurableSession(f.storage, `Queued ${index}`);
+      session.workspaceId = f.workspace.id;
+      f.storage.saveSession(session);
+      return session;
+    });
+    for (const session of [f.session, ...others])
+      await f.manager.startSession(session.id, f.workspace);
+    recordLiveSessionsForRestart(
+      f.storage,
+      [f.session, ...others].map((session) => f.manager.getActiveSession(session.id)!),
+    );
+    await f.manager.close();
+    managers.splice(managers.indexOf(f.manager), 1);
+
+    const storage = new Storage(f.dir);
+    // Least recent, so the background pass reaches the tapped session last.
+    storage.saveSession({ ...storage.getSession(f.session.id)!, lastActivity: 1 });
+    let releaseOthers!: () => void;
+    const othersReleased = new Promise<void>((resolve) => {
+      releaseOthers = resolve;
+    });
+    const openHost = DurableHarness.prototype.openHost;
+    vi.spyOn(DurableHarness.prototype, "openHost").mockImplementation(async function (
+      this: DurableHarness,
+      ...args
+    ) {
+      if (args[0] !== f.session.id) await othersReleased;
+      return openHost.apply(this, args);
+    });
+    const create = vi.spyOn(DurableBackend, "create");
+    const restarted = new SessionManager(storage);
+    managers.push(restarted);
+    const background = restarted.resumeDurableSessions();
+
+    // The app opens the session twice at once (a reconnect racing the tap).
+    const [first, second] = await Promise.all([
+      restarted.startSession(f.session.id, f.workspace),
+      restarted.startSession(f.session.id, f.workspace),
+    ]);
+    expect(first).toBe(second);
+    expect(others.some((session) => restarted.isActive(session.id))).toBe(false);
+    // Its store is restored, so input is admitted while the others still wait.
+    const observed = observe(restarted, f.session.id);
+    const end = observed.next((message) => message.type === "agent_end");
+    await restarted.sendPrompt(f.session.id, "Still there?");
+    await end;
+    observed.unsubscribe();
+
+    releaseOthers();
+    await background;
+    expect([f.session, ...others].every((session) => restarted.isActive(session.id))).toBe(true);
+    const started = create.mock.calls.map(([options]) => options.session.id);
+    expect(started.filter((id) => id === f.session.id)).toHaveLength(1);
+    expect(storage.listRestartResume()).toEqual([]);
+  });
+
+  /** A restarted manager over `f`'s queued session, whose store opens only once released. */
+  async function restartWithBlockedStore(f: Awaited<ReturnType<typeof fixture>>) {
+    await f.manager.startSession(f.session.id, f.workspace);
+    recordLiveSessionsForRestart(f.storage, [f.manager.getActiveSession(f.session.id)!]);
+    await f.manager.close();
+    managers.splice(managers.indexOf(f.manager), 1);
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let reached!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    const openHost = DurableHarness.prototype.openHost;
+    vi.spyOn(DurableHarness.prototype, "openHost").mockImplementation(async function (
+      this: DurableHarness,
+      ...args
+    ) {
+      if (args[0] === f.session.id) {
+        reached();
+        await released;
+      }
+      return openHost.apply(this, args);
+    });
+    const storage = new Storage(f.dir);
+    const restarted = new SessionManager(storage);
+    managers.push(restarted);
+    return { storage, restarted, release, blocked };
+  }
+
+  it("delivers input sent to a session once its restore ends", async () => {
+    const f = await fixture([fauxAssistantMessage("Back with an answer")]);
+    const { restarted, release, blocked } = await restartWithBlockedStore(f);
+    const background = restarted.resumeDurableSessions();
+    await blocked;
+
+    const sent = restarted.sendPrompt(f.session.id, "Are you back?").then(
+      () => "sent",
+      (error: unknown) => String(error),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(restarted.isActive(f.session.id)).toBe(false);
+    release();
+
+    expect(await sent).toBe("sent");
+    await background;
+    await vi.waitFor(async () => {
+      const history = await restarted.runCommand(f.session.id, { type: "get_messages" });
+      expect(JSON.stringify(history)).toContain("Back with an answer");
+    });
+  });
+
+  it("keeps the restart queue when the server closes during a restore", async () => {
+    const f = await fixture([]);
+    const { storage, restarted, release, blocked } = await restartWithBlockedStore(f);
+    const background = restarted.resumeDurableSessions();
+    await blocked;
+
+    await restarted.close();
+    managers.splice(managers.indexOf(restarted), 1);
+    release();
+    await background;
+
+    expect(storage.listRestartResume().map((entry) => entry.sessionId)).toEqual([f.session.id]);
+    expect(storage.getSession(f.session.id)?.warnings ?? []).toEqual([]);
+  });
+
+  it("finishes startup when a store's restore throws after attaching", async () => {
+    const f = await fixture([]);
+    const broken = createDurableSession(f.storage, "Restore throws");
+    broken.workspaceId = f.workspace.id;
+    f.storage.saveSession(broken);
+    await f.manager.startSession(f.session.id, f.workspace);
+    await f.manager.startSession(broken.id, f.workspace);
+    // A stopped session of the same store: each fence of it has work to abort.
+    const leftover = createDurableSession(f.storage, "Stopped in the same store");
+    leftover.serverDurable = { storeId: broken.id, conversationId: 99 };
+    f.storage.saveSession(leftover);
+    recordLiveSessionsForRestart(f.storage, [
+      f.manager.getActiveSession(f.session.id)!,
+      f.manager.getActiveSession(broken.id)!,
+    ]);
+    await f.manager.close();
+    managers.splice(managers.indexOf(f.manager), 1);
+
+    const storage = new Storage(f.dir);
+    const restarted = new SessionManager(storage);
+    managers.push(restarted);
+    // The fence after the session attached fails once; the restore throws there.
+    let thrown = false;
+    const fences: string[] = [];
+    const abort = SessionHost.prototype.abortConversations;
+    vi.spyOn(SessionHost.prototype, "abortConversations").mockImplementation(function (
+      this: SessionHost,
+      ...args
+    ) {
+      if (this.storeId === broken.id) {
+        fences.push(restarted.isActive(broken.id) ? "attached" : "before");
+        if (!thrown && restarted.isActive(broken.id)) {
+          thrown = true;
+          return Promise.reject(new Error("fence failed after attach"));
+        }
+      }
+      return abort.apply(this, args);
+    });
+    await restarted.resumeDurableSessions();
+
+    expect(thrown).toBe(true);
+    expect(storage.listRestartResume()).toEqual([]);
+    expect(restarted.isActive(f.session.id)).toBe(true);
+    expect(restarted.isActive(broken.id)).toBe(true);
+    // Startup fenced the store again before it released it, and finished.
+    expect(fences.filter((fence) => fence === "attached")).toHaveLength(2);
+    const runtime = await (restarted as unknown as { durableHarness: Promise<DurableHarness> })
+      .durableHarness;
+    expect(runtime.startupHeld).toBe(false);
+    expect(runtime.openHosts().some((host) => host.isResumeHeld)).toBe(false);
   });
 
   it.each(["prompt", "steer", "follow-up"])(
@@ -6226,11 +6436,13 @@ describe("server durable managed runtime", () => {
       .listSessions()
       .filter((session) => session.serverDurable?.conversationId !== undefined);
     const stopped = ordered[1]!;
-    const start = f.manager.startSession.bind(f.manager);
-    const starts = vi.spyOn(f.manager, "startSession").mockImplementation(async (id, workspace) => {
-      await f.manager.stopSession(stopped.id);
-      return start(id, workspace);
-    });
+    const start = restoreStarts(f.manager).startSessionNow.bind(f.manager);
+    const starts = vi
+      .spyOn(restoreStarts(f.manager), "startSessionNow")
+      .mockImplementation(async (id, workspace) => {
+        await f.manager.stopSession(stopped.id);
+        return start(id, workspace);
+      });
     await f.manager.resumeDurableSessions();
     expect(starts.mock.calls.map(([id]) => id)).toEqual([ordered[0]!.id]);
     expect(f.manager.isActive(stopped.id)).toBe(false);
@@ -6405,13 +6617,15 @@ describe("server durable managed runtime", () => {
       savedAtResume.push(storage.getSession(f.session.id)?.status);
       return resume.call(this);
     });
-    const start = restarted.startSession.bind(restarted);
-    vi.spyOn(restarted, "startSession").mockImplementation(async (sessionId, workspace) => {
-      const session = await start(sessionId, workspace);
-      observed = observe(restarted, sessionId);
-      end = observed.next((message) => message.type === "agent_end");
-      return session;
-    });
+    const start = restoreStarts(restarted).startSessionNow.bind(restarted);
+    vi.spyOn(restoreStarts(restarted), "startSessionNow").mockImplementation(
+      async (sessionId, workspace) => {
+        const session = await start(sessionId, workspace);
+        observed = observe(restarted, sessionId);
+        end = observed.next((message) => message.type === "agent_end");
+        return session;
+      },
+    );
     try {
       await restarted.resumeDurableSessions();
       await generationStarted;
@@ -6504,13 +6718,15 @@ describe("server durable managed runtime", () => {
     managers.push(restarted);
     let observed!: ReturnType<typeof observe>;
     let end!: Promise<ServerMessage>;
-    const start = restarted.startSession.bind(restarted);
-    vi.spyOn(restarted, "startSession").mockImplementation(async (id, workspace) => {
-      const result = await start(id, workspace);
-      observed = observe(restarted, id);
-      end = observed.next((message) => message.type === "agent_end");
-      return result;
-    });
+    const start = restoreStarts(restarted).startSessionNow.bind(restarted);
+    vi.spyOn(restoreStarts(restarted), "startSessionNow").mockImplementation(
+      async (id, workspace) => {
+        const result = await start(id, workspace);
+        observed = observe(restarted, id);
+        end = observed.next((message) => message.type === "agent_end");
+        return result;
+      },
+    );
     await restarted.resumeDurableSessions();
     await end;
     const history = (await restarted.runCommand(f.session.id, { type: "get_messages" })) as {

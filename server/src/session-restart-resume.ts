@@ -9,7 +9,8 @@
  * - After a crash or SIGKILL, startup finds sessions still stored as running
  *   and queues them while marking them stopped.
  *
- * Startup then resumes each queued session once. A session that was mid-turn
+ * Startup then resumes each queued session once, in the background once the server accepts
+ * connections, `RESTORE_CONCURRENCY` at a time. A session that was mid-turn
  * gets a continuation prompt so the agent picks the work back up. So does an
  * idle one that comes back holding a notice about work the restart killed (a
  * background job it was waiting on): that notice rides on the next turn, and
@@ -61,6 +62,12 @@ type RestartStorage = Pick<
 >;
 
 const PROGRAM_STATUS_BACKFILL_MIGRATION = "program_status_backfill_v1";
+
+/**
+ * How many queued sessions (or durable stores) startup brings back at once: enough that a wake
+ * with many open sessions does not wait on each in turn, few enough not to spike its load.
+ */
+export const RESTORE_CONCURRENCY = 4;
 
 /**
  * A session being terminated was on its way out; do not bring it back. One whose turn was
@@ -171,30 +178,42 @@ export interface RestartResumeDeps {
   reportsLostWork: (sessionId: string) => boolean;
   /** Stop before the next entry; server shutdown sets this. */
   cancelled?: () => boolean;
+  /** Entries another owner resumes (the durable store restore); left queued for it. */
+  skip?: (sessionId: string) => boolean;
 }
 
 export type RestartResumeOutcome = "continued" | "resumed" | "skipped" | "failed";
 
-/** Resume queued sessions one at a time so a restart does not spike startup load. */
+/**
+ * Resume queued sessions, `RESTORE_CONCURRENCY` at a time. A client that opens one first
+ * starts it itself; its resume here then finds it running.
+ */
 export async function resumeSessionsAfterRestart(
   deps: RestartResumeDeps,
 ): Promise<Array<{ sessionId: string; outcome: RestartResumeOutcome; reason?: string }>> {
   const results: Array<{ sessionId: string; outcome: RestartResumeOutcome; reason?: string }> = [];
-  // Re-read the queue each time: a client start while earlier entries were
-  // resuming removes that session's entry.
-  for (;;) {
-    if (deps.cancelled?.()) break;
-    const [entry] = deps.storage.listRestartResume();
-    if (!entry) break;
-    const result = await resumeOne(deps, entry);
-    // Shutdown mid-resume keeps the entry (and wasBusy) for the next start.
-    if (deps.cancelled?.()) break;
-    deps.storage.clearRestartResume(entry.sessionId);
-    results.push({ sessionId: entry.sessionId, ...result });
-    const fields = { sessionId: entry.sessionId, wasBusy: entry.wasBusy, ...result };
-    if (result.outcome === "failed") log.error("session_restart.resume_failed", fields);
-    else log.info("session_restart.resumed", fields);
-  }
+  const taken = new Set<string>();
+  const worker = async (): Promise<void> => {
+    for (;;) {
+      if (deps.cancelled?.()) return;
+      // Re-read the queue each time: input sent to a session while earlier entries were
+      // resuming removes its entry.
+      const entry = deps.storage
+        .listRestartResume()
+        .find((queued) => !taken.has(queued.sessionId) && !deps.skip?.(queued.sessionId));
+      if (!entry) return;
+      taken.add(entry.sessionId);
+      const result = await resumeOne(deps, entry);
+      // Shutdown mid-resume keeps the entry (and wasBusy) for the next start.
+      if (deps.cancelled?.()) return;
+      deps.storage.clearRestartResume(entry.sessionId);
+      results.push({ sessionId: entry.sessionId, ...result });
+      const fields = { sessionId: entry.sessionId, wasBusy: entry.wasBusy, ...result };
+      if (result.outcome === "failed") log.error("session_restart.resume_failed", fields);
+      else log.info("session_restart.resumed", fields);
+    }
+  };
+  await Promise.all(Array.from({ length: RESTORE_CONCURRENCY }, worker));
   // Always logged, even with nothing queued: restart tooling waits for it.
   const count = (outcome: RestartResumeOutcome): number =>
     results.filter((result) => result.outcome === outcome).length;
@@ -376,57 +395,48 @@ async function continueAfterRestart(
 }
 
 /**
- * Open the stores of queued sessions and run `fence` on each. A store that cannot open
- * (corrupt, locked, missing) or fence must not stop the server from starting; it is returned
- * with its error so its sessions can be abandoned. A store whose fence failed is closed, never
- * left to run its interrupted work unfenced.
+ * Open the store of queued sessions and run `fence` on it. A store that cannot open (corrupt,
+ * locked, missing) or fence must not stop the server from starting; its error is returned so
+ * its sessions can be abandoned. A store whose fence failed is closed, never left to run its
+ * interrupted work unfenced.
  *
  * A locked store is opened again once its lock goes stale. Startup owns the data directory, so
  * the holder is a server that just crashed (a restart can beat its last refresh by up to the
  * stale window), not a live one; abandoning would stop a session that only had to wait.
  */
-export async function openQueuedStores(
-  runtime: Pick<DurableHarness, "host" | "openHost" | "openHosts">,
-  storeIds: Iterable<string>,
+export async function openQueuedStore(
+  runtime: Pick<DurableHarness, "host" | "openHost">,
+  storeId: string,
   fence: (hosts: readonly SessionHost[]) => Promise<void>,
-): Promise<Map<string, unknown>> {
-  const unusable = new Map<string, unknown>();
-  const drop = async (storeId: string, error: unknown): Promise<void> => {
-    unusable.set(storeId, error);
+): Promise<{ failure: unknown } | undefined> {
+  const drop = async (failure: unknown): Promise<{ failure: unknown }> => {
     await runtime
       .host(storeId)
       ?.close()
       .catch(() => undefined);
+    return { failure };
   };
-  const locked = new Map<string, string>();
-  for (const storeId of storeIds) {
-    try {
-      await runtime.openHost(storeId);
-    } catch (error) {
-      const { code, lockPath } = error as { code?: unknown; lockPath?: unknown };
-      if (code === "durable_store_locked" && typeof lockPath === "string")
-        locked.set(storeId, lockPath);
-      else await drop(storeId, error);
-    }
-  }
-  for (const [storeId, lockPath] of locked) {
+  let host: SessionHost;
+  try {
+    host = await runtime.openHost(storeId);
+  } catch (error) {
+    const { code, lockPath } = error as { code?: unknown; lockPath?: unknown };
+    if (code !== "durable_store_locked" || typeof lockPath !== "string") return drop(error);
     // proper-lockfile takes a lock strictly older than the stale window: wait just past it.
     const staleInMs = durableStoreLockStaleInMs(lockPath);
     if (staleInMs > 0) await new Promise((resolve) => setTimeout(resolve, staleInMs + 50));
     try {
-      await runtime.openHost(storeId);
-    } catch (error) {
-      await drop(storeId, error);
+      host = await runtime.openHost(storeId);
+    } catch (retryError) {
+      return drop(retryError);
     }
   }
-  for (const host of runtime.openHosts()) {
-    try {
-      await fence([host]);
-    } catch (error) {
-      await drop(host.storeId, error);
-    }
+  try {
+    await fence([host]);
+  } catch (error) {
+    return drop(error);
   }
-  return unusable;
+  return undefined;
 }
 
 /**
