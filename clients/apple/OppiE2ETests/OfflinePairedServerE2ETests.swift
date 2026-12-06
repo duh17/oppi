@@ -88,9 +88,7 @@ final class OfflinePairedServerE2ETests: E2ETestCase {
         XCTAssertTrue(remove.exists, "Cancellation removed the pairing")
         tap(remove, named: "Remove Server again")
         XCTAssertTrue(app.staticTexts["Remove Offline E2E?"].waitForExistence(timeout: 5))
-        // The row is also labelled "Remove Server"; the sheet's action is the button of that name that is not the row.
-        let confirm = app.buttons.matching(NSPredicate(format: "label == %@ AND identifier != %@", "Remove Server", "server.remove")).firstMatch
-        tap(confirm, named: "confirm local removal")
+        tap(app.buttons.matching(identifier: "server.remove.confirm").firstMatch, named: "confirm local removal")
         XCTAssertTrue(first.waitForExistence(timeout: 15), "Removal did not return to the remaining connected server")
         tap(first, named: "remaining server picker")
         XCTAssertFalse(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Offline E2E")).firstMatch.exists, "Removed pairing remained selectable")

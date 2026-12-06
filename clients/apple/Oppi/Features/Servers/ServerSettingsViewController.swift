@@ -623,22 +623,27 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     }
 
     private func configureRemove(_ cell: SettingsActionRowCell) {
-        let name = current.name
-        let isLast = removingLastServer
         cell.configure(
             title: String(localized: "Remove Server"),
             systemImage: "trash",
             tint: .destructive,
             identifier: "server.remove",
-            confirmation: .init(
-                title: isLast ? String(localized: "Remove only paired server?") : String(localized: "Remove \(name)?"),
-                message: isLast
-                    ? String(localized: "This is the only paired server on this device. Removing it deletes its cached sessions and files from this device and returns you to onboarding. You'll need to pair again before using the app.")
-                    : String(localized: "This removes the server and its cached sessions and files from this device. It does not delete anything on the server, and you can pair it again later."),
-                actionTitle: isLast ? String(localized: "Remove Last Server") : String(localized: "Remove Server"),
-                style: .actionSheet
-            )
+            confirmation: Self.removal(serverName: current.name, isLastServer: removingLastServer)
         ) { [weak self] in self?.removeServer() }
+    }
+
+    /// What asks before Remove Server: this device's pairing ends, so coming back takes a
+    /// new pairing code or link, as a first pairing does.
+    static func removal(serverName: String, isLastServer: Bool) -> Confirmation {
+        Confirmation(
+            title: isLastServer ? String(localized: "Remove only paired server?") : String(localized: "Remove \(serverName)?"),
+            message: isLastServer
+                ? String(localized: "This is the only paired server on this device. Removing it deletes its cached sessions and files from this device and returns you to onboarding. To reconnect, this device will need a new pairing code or link.")
+                : String(localized: "This removes the server and its cached sessions and files from this device. It does not delete anything on the server. To reconnect, this device will need a new pairing code or link."),
+            actionTitle: isLastServer ? String(localized: "Remove Last Server") : String(localized: "Remove Server"),
+            style: .actionSheet,
+            actionIdentifier: "server.remove.confirm"
+        )
     }
 
     // MARK: - Selection

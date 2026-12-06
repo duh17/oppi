@@ -59,7 +59,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Schedules**, **MCP Servers**, **Live Streams** | Server-wide [feature switches](#feature-switches) |
 | **Notifications** | **Push Notifications** and **Live Activities** for this server *(this device)* ([Notifications](notifications.md)) |
 | **Lock Server** | Require Face ID / Touch ID / passcode before showing this server *(this device)* |
-| **Remove Server** | Unpair this device (deletes nothing on the server) |
+| **Remove Server** | Unpair this device after you confirm (deletes nothing on the server). To reconnect, the device needs a new pairing code or link. |
 
 ### Feature switches
 

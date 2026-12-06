@@ -33,7 +33,8 @@ final class WorkspaceShellPreviewController: PreviewRootController {
         name: "mac-mini",
         host: "mac-mini.invalid",
         fingerprint: "sha256:rail-inbox-preview-mini",
-        badge: .macMini
+        badge: .macMini,
+        sortOrder: 1
     )
     private static let workspace = Workspace(
         id: "oppi",
@@ -48,8 +49,14 @@ final class WorkspaceShellPreviewController: PreviewRootController {
     )
 
     private static func makeCoordinator() -> ConnectionCoordinator {
-        let coordinator = ConnectionCoordinator(serverStore: ServerStore())
-        coordinator.serverStore.replaceServersForPreview([server, otherServer])
+        // Loaded from memory, never written to the Keychain, so Server Settings' Remove
+        // Server removes a pairing here as it does in the app.
+        let serverStore = ServerStore(
+            loadServers: { .init(records: [server, otherServer], unreadableIds: []) },
+            saveServer: { _, _ in }
+        )
+        serverStore.load()
+        let coordinator = ConnectionCoordinator(serverStore: serverStore)
         // Sampling on, so the host pill offers Server Metrics beside Usage (its route smoke).
         let connection = coordinator.activatePreviewServer(server, apiClient: liveStreamsClient(), serverMenu: [
             PluginScreenSidebarEntry(
@@ -98,7 +105,8 @@ final class WorkspaceShellPreviewController: PreviewRootController {
         name: String = "mac-studio",
         host: String = "mac-studio.invalid",
         fingerprint: String = "sha256:rail-inbox-preview",
-        badge: ServerBadgeIcon? = nil
+        badge: ServerBadgeIcon? = nil,
+        sortOrder: Int = 0
     ) -> PairedServer {
         let leaf = "\(fingerprint)-leaf"
         guard var server = PairedServer(from: ServerCredentials(
@@ -109,7 +117,7 @@ final class WorkspaceShellPreviewController: PreviewRootController {
             scheme: .https,
             serverFingerprint: fingerprint,
             tlsCertFingerprint: leaf
-        )) else {
+        ), sortOrder: sortOrder) else {
             preconditionFailure("rail inbox preview server")
         }
         server.badgeIcon = badge

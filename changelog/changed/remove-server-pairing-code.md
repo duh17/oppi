@@ -1,0 +1,1 @@
+- **Client:** **Server Settings → Remove Server** now says, before you confirm, that this device will need a new pairing code or link to reconnect.
