@@ -1,0 +1,1 @@
+- **Server:** Turning a plugin on or off with `oppi extensions enable|disable` or **Extensions** now applies to an open durable session at its next `/reload` (**Reload** in a chat's Context panel), not only once the session reopens. A plugin turned off no longer keeps running, or showing its UI, in a reloaded chat.

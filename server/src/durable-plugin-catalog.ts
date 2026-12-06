@@ -264,7 +264,7 @@ export class DurablePluginCatalog {
    * Whether workspace sessions select the durable extension `name`, built-in or from a Pi package
    * (`experimental.durableExtensions.disabled`, read at each use). A disabled extension stays
    * installed, so its pending tasks still find their definition; new sessions leave it out and a
-   * bound one drops it at its next attach. A required built-in is always on; one that ships off is on only while `enabled` lists it.
+   * bound one drops it at its next attach or `/reload`. A required built-in is always on; one that ships off is on only while `enabled` lists it.
    */
   isExtensionEnabled(name: string): boolean {
     const builtIn = this.bundled.find((plugin) => plugin.extension.name === name);

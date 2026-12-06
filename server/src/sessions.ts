@@ -720,7 +720,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   /**
    * Enable or disable the installed durable extension `name` in the server config: in
    * `experimental.durableExtensions.enabled` for a built-in that ships off, else in `disabled`.
-   * New sessions follow at once; a bound session at its next attach. A required built-in stays on
+   * New sessions follow at once; a bound session at its next attach or `/reload`. A required built-in stays on
    * whatever the config says.
    */
   async setPluginEnabled(name: string, enabled: boolean): Promise<void> {

@@ -228,7 +228,7 @@ export interface ServerConfig {
     serverDurableRevision?: number;
     /**
      * Durable extensions workspace sessions leave out or add, by extension name. Read at each use,
-     * no restart; a bound session follows at its next attach. Write it with
+     * no restart; a bound session follows at its next attach or `/reload`. Write it with
      * `oppi extensions enable|disable`, which the running server sees.
      */
     durableExtensions?: DurableExtensionSwitches;

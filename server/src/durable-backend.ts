@@ -23,13 +23,12 @@ import {
   type InboxState,
   type UsageState,
   type EntryRecord,
-  type Extension,
   ProviderDoc,
 } from "@earendil-works/pi-durable";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { imageLimits } from "@earendil-works/pi-durable/tools";
-import { CodingTools, FitImages, modelImages } from "./coding-tools.js";
+import { modelImages } from "./coding-tools.js";
 import {
   getCurrentSystemMessage,
   getCurrentSystemPrompt,
@@ -151,6 +150,7 @@ import {
 import { DurableUIProjection } from "./durable-ui-projection.js";
 import type { ExtensionUIResponsePayload } from "./extension-ui-contract.js";
 import { DurableMcp } from "./durable-mcp.js";
+import { selectBoundExtensions, selectedPackageExtensions } from "./durable-extension-selection.js";
 import { McpToolCache, mcpToolCachePath } from "./mcp-tool-cache.js";
 import { sandboxMcpForWorkspace } from "./sandbox-mcp.js";
 import { expandSkillCommand, loadDurableProjectResources } from "./durable-project-resources.js";
@@ -337,6 +337,8 @@ export class DurableBackend implements AgentBackend {
   private readonly shownRunErrors = new Set<string>();
   /** Unregisters this attachment from Live Voice call-state changes. */
   private detachLiveVoice?: () => void;
+  /** Selects in the conversation the extensions switched on now, as an attach does. */
+  private reselectExtensions!: () => Promise<void>;
   /** Live Voice selection commits, in the order calls attached and detached. */
   private liveVoiceSelection: Promise<void> = Promise.resolve();
 
@@ -469,16 +471,12 @@ export class DurableBackend implements AgentBackend {
       hostExtensionIds,
       ...(compiled ? { compiled } : {}),
     });
-    // Owner plugins this runtime allows, or the exact selection the session launched with.
-    const exact = launched.doc?.extensions?.packages;
-    const packageExtensions = exact
-      ? host.runtime.loadedPackages
-          .filter(
-            (loaded) =>
-              exact.includes(loaded.name) && host.runtime.isExtensionEnabled(loaded.extension.name),
-          )
-          .map((loaded) => loaded.extension)
-      : host.runtime.packageExtensionsFor(sandbox ? "sandbox" : "host", hostExtensionIds);
+    const packageExtensions = selectedPackageExtensions(
+      host,
+      launched.doc,
+      sandbox,
+      hostExtensionIds,
+    );
     // Of those, the opted-in host-only ones run on the host: the sandbox prompt names their tools.
     const hostTools = host.runtime.loadedPackages
       .filter(
@@ -574,7 +572,7 @@ export class DurableBackend implements AgentBackend {
         piTools: resolvedPiTools,
         piSettings,
         launched,
-        packageExtensions,
+        hostExtensionIds,
         sandboxEnv,
         resources,
         loadResources,
@@ -683,8 +681,8 @@ export class DurableBackend implements AgentBackend {
       /** The session's effective Pi settings, as its Pi Tools setting is read. */
       piSettings: SettingsManager;
       launched: LaunchedAs;
-      /** The owner plugins' extensions this attach selects. */
-      packageExtensions: readonly Extension[];
+      /** Host-only owner plugins a sandbox workspace opted into. */
+      hostExtensionIds: readonly string[];
       sandboxEnv: GondolinExecutionEnv | undefined;
       resources: PresentedResources;
       loadResources: () => Promise<PresentedResources>;
@@ -692,24 +690,23 @@ export class DurableBackend implements AgentBackend {
     },
   ): Promise<DurableBackend> {
     const { harness, models, session, host } = options;
-    const { hostCwd, cwd, mcp, resources, launched, packageExtensions } = target;
+    const { hostCwd, cwd, mcp, resources, launched } = target;
     const workspace = options.workspace;
     const sandbox = workspace?.runtime === "sandbox";
     const id = session.serverDurable?.conversationId;
-    // A child without the `allowNestedDelegation` grant has no `subagent` tool.
-    const spawn = launched.spawn;
-    // Asked again on every attach: push may have turned on or off since the last one.
-    const notifies = host.runtime.offersNotify(session.id);
-    // A read-only Agent is offered codemode only through an admitted MCP server.
-    const codemode = launched.doc?.extensions?.codemode !== false;
-    // A saved Agent's session launched before Agents chose built-ins has none recorded.
-    const attached = host.runtime.attachedBuiltIns(
-      sandbox ? "sandbox" : "host",
-      spawn,
-      notifies,
-      launched.doc?.builtIns ?? (launched.doc?.agent ? "allowed" : undefined),
-    );
-    const builtIns = [...attached, ...(codemode ? [host.runtime.codemode] : [])];
+    // What an attach and `/reload` select in the bound conversation, from its stored document.
+    const selectExtensions = (
+      bound: Conversation,
+      doc: OppiAgentState | undefined,
+    ): Promise<void> =>
+      selectBoundExtensions(bound, host, {
+        doc,
+        sessionId: session.id,
+        sandbox,
+        hostExtensionIds: target.hostExtensionIds,
+        mcp,
+        piTools: target.piTools,
+      });
     let conversation: Conversation;
     if (id !== undefined) {
       const existing = await harness.conversation(id as ConversationId, BACKGROUND_CONTEXT);
@@ -750,44 +747,7 @@ export class DurableBackend implements AgentBackend {
         base: target.basePrompt,
         workspacePrompt: workspace?.systemPrompt,
       });
-      // Bound conversations store exact extension/tool names. Enroll the native
-      // UI ports and this attachment's MCP extension too, without overriding
-      // their launch tool policy.
-      await conversation.configure(
-        {
-          extensions: {
-            // `fit-images` too: a conversation bound before it joined the defaults gets it.
-            add: [FitImages, ...builtIns, ...packageExtensions, ...(mcp?.selection ?? [])],
-            // The host default selection includes all three.
-            remove: [
-              ...(spawn || !host.runtime.sessionsExtension ? [] : [host.runtime.sessionsExtension]),
-              ...(notifies || !host.runtime.notifyExtension ? [] : [host.runtime.notifyExtension]),
-              ...(codemode ? [] : [host.runtime.codemode]),
-            ],
-          },
-        },
-        BACKGROUND_CONTEXT,
-      );
-      const agent = await conversation.agent(BACKGROUND_CONTEXT);
-      // The conversation's stored policy, so a tool its Agent turned off is not added back.
-      const policy = launched.doc?.tools;
-      const selected = new Set(agent.tools.map((tool) => tool.name));
-      // As Pi's `/reload`: a tool the Pi Tools setting newly enables joins; one it no longer
-      // enables stays until the session ends.
-      const additions = [CodingTools, ...builtIns, ...packageExtensions]
-        .flatMap((extension) => extension.tools ?? [])
-        .filter(
-          (tool) => !selected.has(tool.name) && toolAllowed(policy, tool.name, target.piTools),
-        );
-      // Append names instead of rewriting the list from resolved tools: MCP tools a
-      // previous attachment offered are not registered until their servers reconnect.
-      if (additions.length)
-        await conversation.commit(async (tx) => {
-          const state = await tx.doc(AgentDoc, conversation.id);
-          if (!Array.isArray(state.tools)) return;
-          for (const tool of additions)
-            if (!state.tools.includes(tool.name)) state.tools.push(tool.name);
-        }, BACKGROUND_CONTEXT);
+      await selectExtensions(conversation, launched.doc);
     } else {
       // `launchedAs` resolves the agent of every conversation an attach creates.
       const created = launched.created;
@@ -893,12 +853,13 @@ export class DurableBackend implements AgentBackend {
       backend.ui = await DurableUIProjection.create(harness, conversation, options.onEvent, () => {
         void backend.dropStaleSuggestions();
       });
-      // Last, so nothing after it can fail with the toggle registered. The attach's `{ add }`
-      // edit above dropped any `oppi.live-voice` a previous attachment left; this puts it back
-      // when a call is attached now.
-      backend.detachLiveVoice = host.runtime.boundLiveVoice?.attachRuntime(session.id, (attached) =>
-        backend.selectLiveVoice(attached),
-      );
+      backend.reselectExtensions = async () =>
+        selectExtensions(
+          conversation,
+          await harness.snapshot(OppiAgentDoc, conversation.id, BACKGROUND_CONTEXT),
+        );
+      // Last, so nothing after it can fail with the toggle registered.
+      backend.followLiveVoice();
       return backend;
     } catch (error) {
       await events.stop();
@@ -1402,6 +1363,19 @@ export class DurableBackend implements AgentBackend {
     await this.host.closeMcp(this.session.id);
   }
   /**
+   * Follow Live Voice call-state changes, starting with the current one. A selection edit (an
+   * attach's, a `/reload`'s) drops any `oppi.live-voice` a previous one left; this puts it back
+   * while a call is attached.
+   */
+  private followLiveVoice(): void {
+    this.detachLiveVoice?.();
+    this.detachLiveVoice = this.host.runtime.boundLiveVoice?.attachRuntime(
+      this.session.id,
+      (attached) => this.selectLiveVoice(attached),
+    );
+  }
+
+  /**
    * Select `oppi.live-voice` while a call is attached, so the agent has `speak` and the call's
    * prompt section; drop it when the call ends. pi-durable resolves the agent before each model
    * request, so a run already in progress gets the change at its next model call. Commits run in
@@ -1773,6 +1747,10 @@ export class DurableBackend implements AgentBackend {
     await syncProjectContext(this.conversation, resources);
     this.resources = resources;
     await this.host.runtime.reloadPluginsOrThrow();
+    this.assertOpen();
+    // A plugin turned on or off since the attach: as an attach, select what is on now.
+    await this.reselectExtensions();
+    this.followLiveVoice();
     return { success: true };
   }
   /**

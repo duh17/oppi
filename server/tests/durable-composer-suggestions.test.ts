@@ -116,6 +116,8 @@ async function fixture(options: { plugin: boolean; child?: boolean }) {
   const conversationId = (): ConversationId =>
     storage.getSession(session.id)!.serverDurable!.conversationId as ConversationId;
   return Object.assign(f, {
+    manager,
+    sessionId: session.id,
     /** One turn, resolved once it has ended. */
     async turn(prompt: string): Promise<void> {
       const ended = new Promise<void>((resolve) => {
@@ -229,6 +231,34 @@ describe("composer-suggestions plugin", () => {
     await vi.waitFor(() => expect(f.sideCalls).toHaveLength(2));
     // The message took the first turn's suggestions down, and `NONE` set none.
     expect(await f.shown()).toBeUndefined();
+  });
+
+  it("stops suggesting in an open chat once turned off and the chat reloads, and starts again once on", async () => {
+    const f = await fixture({ plugin: true });
+    await f.turn("Fix the flaky login test");
+    await vi.waitFor(() => expect(f.sideCalls).toHaveLength(1));
+
+    await f.manager.setPluginEnabled("composer-suggestions", false);
+    await f.manager.runCommand(f.sessionId, { type: "reload" });
+    await f.turn("Thanks");
+
+    await f.manager.setPluginEnabled("composer-suggestions", true);
+    await f.manager.runCommand(f.sessionId, { type: "reload" });
+    await f.turn("Ship it");
+    await vi.waitFor(async () =>
+      expect(await f.shown()).toEqual(["Run the tests", "Show me the diff"]),
+    );
+    // One side call per turn while on; none for the turn while off.
+    const asked = f.sideCalls.map((call) =>
+      textOf(call.messages.find((message) => message.role === "user")),
+    );
+    expect(asked).toEqual([
+      suggestionPrompt({
+        user: "Fix the flaky login test",
+        reply: "Reply to: Fix the flaky login test",
+      }),
+      suggestionPrompt({ user: "Ship it", reply: "Reply to: Ship it" }),
+    ]);
   });
 });
 

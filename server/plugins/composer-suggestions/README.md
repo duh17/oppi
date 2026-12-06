@@ -6,7 +6,7 @@ It fills Oppi's generic composer suggestions slot (`oppiHost().composerSuggestio
 
 ## Turn it on
 
-**Extensions → composer-suggestions → Enabled** in the app, or `oppi extensions enable composer-suggestions`. New durable sessions pick it up at once; an open one at its next attach.
+**Extensions → composer-suggestions → Enabled** in the app, or `oppi extensions enable composer-suggestions`. New durable sessions pick it up at once; an open one at its next attach or `/reload`.
 
 ## When it suggests
 
