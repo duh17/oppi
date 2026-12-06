@@ -37,6 +37,13 @@ struct PluginScreenEditOrderTests {
         #expect(order.changes(from: page).isEmpty)
     }
 
+    @Test func aSectionIdListedTwiceKeepsItsFirstSection() throws {
+        let page = try Self.page([("docs", true, ["a", "b"]), ("docs", true, ["c"])])
+        let order = PluginScreenEditOrder(page)
+        #expect(order.items(in: page.sections[0], of: page) == ["a", "b"])
+        #expect(order.section(of: "a") == "docs" && order.section(of: "c") == nil)
+    }
+
     @Test func aMoveWithinASectionSendsThatSectionWhole() throws {
         let page = try Self.page(Self.groups)
         var order = PluginScreenEditOrder(page)

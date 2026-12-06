@@ -99,12 +99,13 @@ final class ChatViewDrawerBody: UIView {
     }
 
     /// As tall as the page's rows, however few: a folded section alone is its header. Until the list
-    /// has laid out rows, the drawer keeps the height it has.
+    /// has laid out rows, the drawer keeps the height it has. The height is whole device pixels
+    /// (`ceiledToPixel`), so the list it sizes never stands between two of them.
     override func updateConstraints() {
         if let page, page.collectionView.contentSize.height > 0 {
             let list = page.collectionView
             let content = list.contentSize.height + list.adjustedContentInset.top + list.adjustedContentInset.bottom
-            let next = min(content, maxHeight)
+            let next = min(content, maxHeight).ceiledToPixel(scale: traitCollection.displayScale)
             if abs(height.constant - next) > 0.5 { height.constant = next }
         }
         super.updateConstraints()

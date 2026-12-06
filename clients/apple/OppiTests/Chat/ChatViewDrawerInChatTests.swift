@@ -96,6 +96,8 @@ struct ChatViewDrawerInChatTests {
             return abs(body.bounds.height - content) < 1
         }
         #expect(fits, "the drawer \(body.bounds.height) pt for a page of \(list.contentSize.height) pt")
+        let pixels = body.bounds.height * body.traitCollection.displayScale
+        #expect(abs(pixels.rounded() - pixels) < 0.0001, "the drawer stands between pixels: \(body.bounds.height) pt")
         // Folded, the section shows its header and no row, so the drawer is its header's height.
         let items = page.dataSource?.snapshot().itemIdentifiers ?? []
         let shown = items.contains { slot in

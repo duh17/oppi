@@ -7,11 +7,15 @@ struct PluginScreenEditOrder: Equatable {
     /// Item ids by section id, for the page's reorderable sections only.
     private(set) var sections: [String: [String]]
 
-    /// The page's own order.
+    /// The page's own order. A section id the page lists twice keeps its first section's items, as
+    /// the list shows that one (`ListScreenController`).
     init(_ page: PluginScreenPage) {
-        sections = [String: [String]](uniqueKeysWithValues: page.sections.filter { $0.reorderable == true }.map { section in
-            (section.id, section.rows.filter { $0.kind == "item" }.map(\.id))
-        })
+        sections = [String: [String]](
+            page.sections.filter { $0.reorderable == true }.map { section in
+                (section.id, section.rows.filter { $0.kind == "item" }.map(\.id))
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
     }
 
     /// Whether Edit moves items in `section`.

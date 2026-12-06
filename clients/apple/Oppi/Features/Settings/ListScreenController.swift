@@ -379,7 +379,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     private(set) lazy var collectionView: UICollectionView = {
         // One section at a time: the page says which show a header. Everything
         // else is the kit's list, so the theme's `bg` shows behind the cards.
-        let layout = UICollectionViewCompositionalLayout { [weak self] index, environment in
+        let layout = ListScreenLayout { [weak self] index, environment in
             // A section the page lays out itself (a grid) keeps its own shape; every
             // other section is the kit's list of rows.
             if let section = self?.dataSource?.sectionIdentifier(for: index),
@@ -1076,8 +1076,18 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// carries it (`stateSection()`). A section that comes out with nothing in it
     /// — no rows, no state, no heading, no footer — is dropped: an empty card is a
     /// gap between the rows, not information.
+    ///
+    /// A section or row whose id the page lists twice shows once, where it is first: the list
+    /// keys its sections and rows by id, and UIKit stops the app on an id it is given twice.
     private func stateSections() -> [ListSection<Section, Item>] {
-        var sections = sections()
+        var shownSections = Set<Section>()
+        var shownItems = Set<Item>()
+        var sections = sections().compactMap { section -> ListSection<Section, Item>? in
+            guard shownSections.insert(section.id).inserted else { return nil }
+            var section = section
+            section.items = section.items.filter { shownItems.insert($0).inserted }
+            return section
+        }
         if let stateSection = stateSection(),
            let index = sections.firstIndex(where: { $0.id == stateSection }) {
             sections[index].state = stateRow(hasContent: hasContent(), isLoading: isLoading, failure: loadFailure)
@@ -1382,6 +1392,31 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         let count = collectionView.numberOfItems(inSection: originalIndexPath.section)
         let item = proposedIndexPath.section < originalIndexPath.section ? 0 : max(0, count - 1)
         return IndexPath(item: item, section: originalIndexPath.section)
+    }
+}
+
+/// A list page's layout: the kit's compositional layout, where a self-sized row, header or footer
+/// that measures one device pixel shorter than it stands keeps its height. UIKit rounds a measure to
+/// the nearest pixel before the layout sees it, so a measure that wanders within a pixel (text a
+/// hair either side of a half pixel) comes out on the pixel line above it, then the one below, and
+/// each is a change UIKit lays out again, without end (`UICollectionViewFeedbackLoopDebugger`'s
+/// "stuck in its update loop"). Keeping the taller line settles it where rounding the measure up
+/// would, and never cuts a row short; a row that really shrinks by one pixel keeps that pixel.
+/// On iOS 27.3 a running job's live row in the Jobs drawer is suspected of such a loop.
+private final class ListScreenLayout: UICollectionViewCompositionalLayout {
+    override func shouldInvalidateLayout(
+        forPreferredLayoutAttributes preferredAttributes: UICollectionViewLayoutAttributes,
+        withOriginalAttributes originalAttributes: UICollectionViewLayoutAttributes
+    ) -> Bool {
+        // The same attributes go on to the invalidation and to the row, so both keep the height.
+        let scale = collectionView?.traitCollection.displayScale ?? 0
+        let shrink = originalAttributes.size.height - preferredAttributes.size.height
+        if scale > 0, shrink > 0, shrink * scale < 1.001 {
+            preferredAttributes.size.height = originalAttributes.size.height
+        }
+        return super.shouldInvalidateLayout(
+            forPreferredLayoutAttributes: preferredAttributes, withOriginalAttributes: originalAttributes
+        )
     }
 }
 
