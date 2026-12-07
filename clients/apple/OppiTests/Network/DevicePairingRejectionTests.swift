@@ -32,7 +32,8 @@ struct DevicePairingRejectionTests {
         host: String = Self.host,
         accessToken: String = "at_expired",
         expiresAt: Int64 = 0,
-        refreshChallenge: DeviceAuthChallenge? = nil
+        refreshChallenge: DeviceAuthChallenge? = nil,
+        tlsCertFingerprint: String? = nil
     ) -> ServerCredentials {
         ServerCredentials(
             host: host,
@@ -41,6 +42,7 @@ struct DevicePairingRejectionTests {
             name: Self.serverName,
             scheme: .https,
             serverFingerprint: Self.serverId,
+            tlsCertFingerprint: tlsCertFingerprint,
             deviceCredential: DeviceCredential(
                 deviceId: deviceId,
                 accessToken: accessToken,
@@ -108,6 +110,75 @@ struct DevicePairingRejectionTests {
         #expect(connection.availability == .unpaired(serverName: Self.serverName))
         #expect(connection.availability.unavailableTitle == "Not Paired with Studio")
         #expect(connection.unreachableRemedy == .pairAgain)
+    }
+
+    /// On the LAN and paired routes alike the device is refused: a refusal on the
+    /// first candidate ends the pass, so the second's failure neither drops the
+    /// refusal nor arms a retry the server would refuse again.
+    @Test func aRefusalOnTheLANEndsTheRoutePassAtTheUnpairedState() async throws {
+        let info = Self.serverInfoJSON
+        let lanHost = "192.168.1.42"
+        let pairedChallenges = OSAllocatedUnfairLock(initialState: 0)
+        let scope = scope { host, route in
+            switch (host, route) {
+            case (lanHost, "POST /auth/challenge"): return Self.unknownDevice
+            case (Self.host, "POST /auth/challenge"):
+                pairedChallenges.withLock { $0 += 1 }
+                return (503, "<html>Service Unavailable</html>")
+            case (_, "GET /server/info"): return (200, info)
+            default: return nil
+            }
+        }
+        defer { scope.end() }
+        let connection = makeConnection()
+        connection.route.networkPathType = { "wifi" }
+        _ = connection.route.setDiscoveredLANEndpoint(LANDiscoveredEndpoint(
+            host: lanHost,
+            port: 7749,
+            serverFingerprintPrefix: "refused",
+            tlsCertFingerprintPrefix: "TLSPIN"
+        ))
+
+        let configured = await connection.route.configureForUse(
+            credentials: credentials(tlsCertFingerprint: "sha256:TLSPINABCDEF"),
+            apiClientFactory: { environment, _ in makeTestURLProtocolClient(host: environment.baseURL.host ?? "") },
+            serverInfoBootstrap: { client, _ in try await client.serverInfo() }
+        )
+
+        #expect(!configured)
+        #expect(await waitForMainActorCondition { connection.devicePairing == .rejected })
+        #expect(connection.availability == .unpaired(serverName: Self.serverName))
+        #expect(!connection.route.canRetryInitialTransportOnTimer, "no retry is armed against a refused device")
+        #expect(pairedChallenges.withLock { $0 } == 0, "the refusal ends the pass before the paired route")
+        _ = await scope.settle()
+    }
+
+    /// The device-key session's callbacks do not keep the connection alive: a
+    /// connection let go is freed with its session.
+    @Test func aConnectionWithADeviceKeySessionIsFreedOnceReleased() async throws {
+        let info = Self.serverInfoJSON
+        let scope = scope { _, route in
+            switch route {
+            case "POST /auth/challenge": Self.unknownDevice
+            case "GET /server/info": (200, info)
+            default: nil
+            }
+        }
+        defer { scope.end() }
+        weak var released: ServerConnection?
+        do {
+            let connection = makeConnection()
+            let configured = await configure(
+                connection,
+                client: makeTestURLProtocolClient(host: Self.host),
+                credentials: credentials()
+            )
+            #expect(!configured)
+            #expect(await waitForMainActorCondition { connection.devicePairing == .rejected })
+            released = connection
+        }
+        _ = await scope.settle()
+        #expect(await waitForMainActorCondition { released == nil }, "the released connection is freed")
     }
 
     /// A refresh signed over a cached challenge, refused as the server refuses a revoked device.
@@ -373,6 +444,52 @@ struct DevicePairingRejectionTests {
             return screen.watchId != nil
         }, "paired again, the page watches again")
         #expect(screen.stream === stream, "on the same stream, which reads its route per attempt")
+    }
+
+    /// A cold launch the server refuses commits no route: Pair Again still opens
+    /// pairing for the server the screen is about.
+    @Test func pairAgainAfterAColdLaunchRefusalOpensPairing() async throws {
+        let info = Self.serverInfoJSON
+        let scope = scope { _, route in
+            switch route {
+            case "POST /auth/challenge": Self.unknownDevice
+            case "GET /server/info": (200, info)
+            default: nil
+            }
+        }
+        defer { scope.end() }
+        let server = try #require(PairedServer(from: credentials()))
+        let store = ServerStore()
+        store.replaceServersForPreview([server])
+        let coordinator = ConnectionCoordinator(serverStore: store)
+        coordinator._initialLANEndpointForTesting = { _ in nil }
+        coordinator._apiClientFactoryForTesting = { _, _ in makeTestURLProtocolClient(host: Self.host) }
+        let root = makeTestAppRoot(coordinator: coordinator)
+        // The launch path: the saved server's shell first, then its route.
+        let connection = coordinator.activatePairedServerShell(server)
+        _ = await coordinator.ensureConnectionReady(for: server)
+        #expect(await waitForMainActorCondition { connection.devicePairing == .rejected })
+
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIViewController()
+        window.makeKeyAndVisible()
+        root.navigation.window = window
+        defer { hideTestWindow(window) }
+        guard case .unpaired(_, let pairAgain, _) = UnpairedServerState.loadState(connection: connection, root: root) else {
+            Issue.record("a refused pairing shows the unpaired state")
+            return
+        }
+
+        pairAgain.run()
+
+        #expect(await waitForMainActorCondition {
+            let presented = window.rootViewController?.presentedViewController
+            return presented is OnboardingViewController
+                || (presented as? UINavigationController)?.viewControllers.first is OnboardingViewController
+        }, "Pair Again opens pairing")
+        window.rootViewController?.dismiss(animated: false)
+        _ = await scope.settle()
     }
 
     @Test func theServerRowReadsNotPairedInsteadOfConnecting() async throws {

@@ -420,6 +420,9 @@ final class ServerRouteController {
                         pendingLANPromotion = false
                     }
                     lastError = error
+                    // The device's refusal is the server's, so every route gets it: end the
+                    // pass here, before the next candidate replaces the refused auth session.
+                    if case DeviceAuthError.pairingRefused = error { break }
                     continue
                 }
             }

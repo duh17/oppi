@@ -258,6 +258,27 @@ struct PluginScreenForegroundResumeTests {
         rig.stream.unwatch(rig.watch)
     }
 
+    /// A route torn down without a new one commits no client: the page's socket closes with
+    /// it instead of retrying the old route, and the next commit sends its watch again.
+    @Test(.timeLimit(.minutes(1)))
+    func aRouteWithoutAClientClosesTheSocketAndTheNextCommitWatchesAgain() async throws {
+        let rig = try await makeWatchingPage()
+
+        await failRoutePass(rig)
+
+        #expect(rig.first.isCanceled, "no client: the socket on the old route closes")
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) {
+            rig.factory.sockets.count == 1
+        }, "no route: nothing reconnects")
+
+        await commitRoute(rig)
+
+        let resumed = try await rig.factory.socket(1)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { resumed.watched == ["list"] },
+                "\(resumed.sent) sockets \(rig.factory.sockets.count)")
+        rig.stream.unwatch(rig.watch)
+    }
+
     @Test(.timeLimit(.minutes(1)))
     func retryAfterAForegroundWithoutARouteReopensTheSocketOnceTheRouteCommits() async throws {
         let rig = try await makeWatchingPage()

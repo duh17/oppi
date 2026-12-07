@@ -332,7 +332,7 @@ final class ChatFooterAboveView: UIView {
                         identifier: "chat.unpaired.pairAgain"
                     ) { [weak chat] in
                         guard let chat, let root = chat.root,
-                              let serverId = chat.connection.currentServerId,
+                              let serverId = chat.connection.unpairedServerId,
                               let server = root.coordinator.serverStore.server(for: serverId) else { return }
                         PairAgainFlow.present(for: server, root: root)
                     }

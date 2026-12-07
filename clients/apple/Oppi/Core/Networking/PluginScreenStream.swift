@@ -188,6 +188,12 @@ final class PluginScreenStream {
         startIfNeeded()
     }
 
+    /// The connection has no route: the socket closes and nothing reconnects, so no attempt
+    /// retries a route that is gone. The watches stay; the next `reconnect` sends them again.
+    func disconnect() {
+        closeSocket()
+    }
+
     /// The app goes to the background: the socket closes with `goingAway`, so the server does not
     /// wait out its ping, and the watches stay for `resume`. A result still due is lost with it.
     func prepareForBackground() {

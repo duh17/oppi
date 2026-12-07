@@ -581,16 +581,18 @@ final class ServerConnection {
                 credential: credential,
                 key: try loadDeviceKey(),
                 transport: client,
-                onRefresh: { result in
+                // The session lives on this connection (`httpAuthSession`, and the client's
+                // auth box): its callbacks hold the connection weakly, or neither is freed.
+                onRefresh: { [weak self] result in
                     Task { @MainActor in
-                        guard self.authSessionAttachment === attachment else { return }
+                        guard let self, self.authSessionAttachment === attachment else { return }
                         self.clearDevicePairingRejection()
                         self.route.deviceCredentialDidChange?(result)
                     }
                 },
-                onRejected: { code in
+                onRejected: { [weak self] code in
                     Task { @MainActor in
-                        guard self.authSessionAttachment === attachment else { return }
+                        guard let self, self.authSessionAttachment === attachment else { return }
                         self.devicePairingWasRejected(code: code)
                     }
                 }
@@ -606,6 +608,11 @@ final class ServerConnection {
     /// The name the unpaired state names: the committed route's server, or the
     /// one the attempt in flight is for.
     var unpairedServerName: String { credentials?.name ?? pairingServerName ?? "" }
+
+    /// The server the unpaired state's Pair Again opens: the committed route's, or,
+    /// when a refusal came before any route committed (a cold launch), the server
+    /// whose stores the coordinator bound this connection to.
+    var unpairedServerId: String? { currentServerId ?? workspaceStore.activeServerId }
 
     /// The server refused this device's pairing (`DeviceAuthError.pairingRefused`):
     /// every screen shows the unpaired state and nothing retries behind its back.
@@ -680,8 +687,11 @@ final class ServerConnection {
         // A committed route carries a new address and auth session. The plugin screens' stream
         // reads both on each attempt, so reconnecting it here moves every watch onto this route;
         // a socket left on the old one would retry it until the app relaunches.
+        // No client means no route: the socket closes and its watches wait for the next one.
         if client != nil {
             PluginScreenStream.existing(for: self)?.reconnect()
+        } else {
+            PluginScreenStream.existing(for: self)?.disconnect()
         }
         iconAssetCache?.removeAll()
         let serverId = currentServerId

@@ -11,7 +11,7 @@ enum UnpairedServerState {
     /// `connection`'s refused pairing, or nil while the pairing holds.
     static func loadState(connection: ServerConnection, root: AppRootEnvironment) -> LoadState? {
         guard connection.devicePairing == .rejected else { return nil }
-        return loadState(serverId: connection.currentServerId, serverName: connection.unpairedServerName, root: root)
+        return loadState(serverId: connection.unpairedServerId, serverName: connection.unpairedServerName, root: root)
     }
 
     /// The state for a screen that already knows the server refused this device.
