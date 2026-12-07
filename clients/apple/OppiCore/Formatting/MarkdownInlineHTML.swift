@@ -19,9 +19,11 @@ import Foundation
 /// A list becomes lines, because a cell holds inline content and nothing else:
 /// each item starts a line after a hard break, with a `• ` or `N. ` prefix and
 /// two spaces of indent per level, up to three levels. An item without its
-/// `</li>` closes at the next `<li>` or at the end of its list, as in a browser.
-/// A list in a standalone HTML block stays literal: a list of blocks is a block
-/// Oppi's tree does not have.
+/// `</li>` closes at the next `<li>` of its list or at the end of its list, as
+/// in a browser; a tag opened in it and never closed stays literal in it. What
+/// follows a list starts a line of its own, and blanks between a list's tags
+/// are not text. A list in a standalone HTML block stays literal: a list of
+/// blocks is a block Oppi's tree does not have.
 ///
 /// Everything else stays literal text: any other tag (`<script>`, `<details>`,
 /// `<img>`), an open tag that never closes in its run, a close tag with no open
@@ -63,7 +65,8 @@ enum MarkdownInlineHTML {
         /// and for an `<a>` without one.
         let href: String?
         /// `<ol start="N">` read as a whole integer; nil for any other tag, for
-        /// an `<ol>` without one, and for a value that is not an integer.
+        /// an `<ol>` without one, and for a value that is not an integer or is
+        /// past 32 bits, which a browser ignores too.
         let start: Int?
     }
 
@@ -105,17 +108,30 @@ enum MarkdownInlineHTML {
         /// line. A source line break after the tag stays a second break, as on
         /// GitHub, where a comment's line breaks show too.
         var atLineStart = false
+        /// Just after a list closed: what follows starts a line of its own, as
+        /// it does after a browser's block.
+        var afterList = false
 
         func isList(_ element: Tag.Element) -> Bool {
             element == .unorderedList || element == .orderedList
         }
 
+        /// Appends content, on a line of its own just after a list.
+        func append(_ inline: MarkdownInline) {
+            if afterList {
+                afterList = false
+                if output.last != .hardBreak { output.append(.hardBreak) }
+            }
+            output.append(inline)
+        }
+
         /// Closes the tag at `match`, as its close tag or the lack of one asks.
         func close(at match: Int) {
-            // A list closes the item whose `</li>` never came, as a browser does.
+            // A list closes the items whose `</li>` never came, as a browser
+            // does, even inside a tag that never closed.
             if isList(open[match].tag.element) {
-                while open.count > match + 1, open.last?.tag.element == .listItem {
-                    close(at: open.count - 1)
+                while let item = open[(match + 1)...].lastIndex(where: { $0.tag.element == .listItem }) {
+                    close(at: item)
                 }
             }
             let tag = open[match].tag
@@ -147,6 +163,7 @@ enum MarkdownInlineHTML {
                     output.append(.hardBreak)
                 }
                 output.append(contentsOf: children)
+                afterList = !children.isEmpty
             default:
                 output.append(contentsOf: element(tag, children: children))
             }
@@ -154,41 +171,61 @@ enum MarkdownInlineHTML {
         }
 
         for inline in inlines {
+            // Blanks between a list's tags, and the blanks a list leaves before
+            // what follows it, are not text.
+            if afterList || open.last.map({ isList($0.tag.element) }) == true {
+                if inline == .softBreak { continue }
+                if case .text(let text) = inline {
+                    // HTML's blanks only: a no-break space is text.
+                    let trimmed = text.drop(while: { $0 == " " || $0 == "\t" || $0 == "\n" })
+                    if trimmed.isEmpty { continue }
+                    if afterList, trimmed.startIndex != text.startIndex {
+                        append(.text(String(trimmed)))
+                        continue
+                    }
+                }
+            }
             if atLineStart {
                 atLineStart = false
                 if case .text(let text) = inline {
                     let trimmed = text.drop(while: { $0 == " " || $0 == "\t" })
                     if trimmed.isEmpty { continue }
                     if trimmed.startIndex != text.startIndex {
-                        output.append(.text(String(trimmed)))
+                        append(.text(String(trimmed)))
                         continue
                     }
                 }
             }
             guard case .html(let raw) = inline else {
-                output.append(inline)
+                append(inline)
                 continue
             }
             if isComment(raw) { continue }
             guard let tag = tag(raw) else {
-                output.append(inline)
+                append(inline)
                 continue
             }
             switch tag.kind {
             case .void:
                 guard tag.element == .lineBreak else {
-                    output.append(inline)
+                    append(inline)
                     continue
                 }
-                output.append(.hardBreak)
+                append(.hardBreak)
                 atLineStart = true
             case .open:
-                // HTML closes an open item at the next `<li>`.
-                if tag.element == .listItem, open.last?.tag.element == .listItem {
-                    close(at: open.count - 1)
+                if tag.element == .listItem || isList(tag.element) {
+                    // A list and an item start their own lines when they close.
+                    afterList = false
                 }
-                open.append(OpenTag(tag: tag, index: output.count))
-                output.append(inline)
+                // HTML closes the open item of the same list at the next `<li>`.
+                if tag.element == .listItem,
+                   let item = open.lastIndex(where: { $0.tag.element == .listItem || isList($0.tag.element) }),
+                   open[item].tag.element == .listItem {
+                    close(at: item)
+                }
+                append(inline)
+                open.append(OpenTag(tag: tag, index: output.count - 1))
             case .close:
                 guard let match = open.lastIndex(where: { $0.tag.name == tag.name }) else {
                     output.append(inline)
@@ -395,8 +432,8 @@ enum MarkdownInlineHTML {
             if element == .orderedList, start == nil,
                attributeName.elementsEqual("start".utf8, by: { $0 | 0x20 == $1 }) {
                 start = valueRange.flatMap {
-                    Int(String(decoding: bytes[$0], as: UTF8.self).trimmingCharacters(in: .whitespaces))
-                }
+                    Int32(String(decoding: bytes[$0], as: UTF8.self).trimmingCharacters(in: .whitespaces))
+                }.map(Int.init)
             }
         }
 

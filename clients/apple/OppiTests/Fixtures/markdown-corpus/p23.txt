@@ -1,0 +1,32 @@
+p23 html list edges in table cells
+@@@@ source
+| Case | Cell |
+| --- | --- |
+| Text after | Intro<ul><li>a</li></ul>Outro |
+| Item open in a tag | <ul><li><b>bold<li>second</ul> |
+
+<table>
+<tr><th>Step</th><th>Detail</th></tr>
+<tr><td>Build</td><td>
+<ul>
+<li>Run</li>
+<li>Read</li>
+</ul>
+</td></tr>
+</table>
+@@@@ tree
+TABLE
+  hdr: T(Case) ‖ T(Cell)
+  row: T(Text after) ‖ T(Intro)⏎⏎T(• )T(a)⏎⏎T(Outro)
+  row: T(Item open in a tag) ‖ T(• )HTML(<b>)T(bold)⏎⏎T(• )T(second)
+TABLE
+  hdr: T(Step) ‖ T(Detail)
+  row: T(Build) ‖ T(• )T(Run)⏎⏎T(• )T(Read)
+@@@@ render
+TABLE
+  hdr: <b>Case</b> ‖ <b>Cell</b>
+  row: Text after ‖ Intro⏎• a⏎Outro
+  row: Item open in a tag ‖ • <b>bold⏎• second
+TABLE
+  hdr: <b>Step</b> ‖ <b>Detail</b>
+  row: Build ‖ • Run⏎• Read

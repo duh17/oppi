@@ -1,0 +1,13 @@
+p22 ordered list start past the integer range
+@@@@ source
+| List | Items |
+| --- | --- |
+| Huge | <ol start="9223372036854775807"><li>a</li><li>b</li></ol> |
+@@@@ tree
+TABLE
+  hdr: T(List) ‖ T(Items)
+  row: T(Huge) ‖ T(1. )T(a)⏎⏎T(2. )T(b)
+@@@@ render
+TABLE
+  hdr: <b>List</b> ‖ <b>Items</b>
+  row: Huge ‖ 1. a⏎2. b

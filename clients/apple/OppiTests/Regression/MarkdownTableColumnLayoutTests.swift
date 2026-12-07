@@ -279,6 +279,23 @@ struct MarkdownTableColumnLayoutTests {
         #expect(NativeTableBlockView.measureNaturalColumns(headers: headers, rows: rows).breaksLines)
     }
 
+    /// A cell that ends in `<br>` ends in a line break: measuring it reads its
+    /// lines, and the empty one after the break has no width to add.
+    @Test @MainActor func aCellEndingInALineBreakMeasuresItsLines() {
+        let source = "| A | B |\n| - | - |\n| one<br> | <br> |\n"
+        guard case .table(let headers, let rows, _)? = parseCommonMark(source).first else {
+            Issue.record("no table: \(source)")
+            return
+        }
+        let fonts = TableInlineText.Fonts.current
+        let one = TableInlineText.measure([.text("one")], fonts: fonts, isHeader: false)
+        let broken = TableInlineText.measure(rows[0][0], fonts: fonts, isHeader: false)
+        #expect(broken.breaksLines)
+        #expect(broken.natural == one.natural)
+        #expect(TableInlineText.measure(rows[0][1], fonts: fonts, isHeader: false).natural == 0)
+        #expect(NativeTableBlockView.measureNaturalColumns(headers: headers, rows: rows).breaksLines)
+    }
+
     @Test func wrappingColumnsShareTheSpareWidthUpToTheirContent() {
         let cap = MarkdownTableColumnLayout.maxReadableColumnWidth
         let naturals: [CGFloat] = [100, cap + 600, cap + 200]

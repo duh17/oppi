@@ -193,7 +193,8 @@ enum TableInlineText {
         var natural: CGFloat = 0
         var word: CGFloat = 0
         var lineStart = 0
-        while lineStart <= string.length {
+        // The empty line after a final break (`a<br>`) has no width to add.
+        while lineStart < string.length {
             let newline = string.range(of: "\n", range: NSRange(location: lineStart, length: string.length - lineStart))
             let lineEnd = newline.location == NSNotFound ? string.length : newline.location
             let lineRange = NSRange(location: lineStart, length: lineEnd - lineStart)
