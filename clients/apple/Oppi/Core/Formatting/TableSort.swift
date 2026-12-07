@@ -58,9 +58,9 @@ struct TableSort: Equatable {
     /// The column is the reader that reads the majority of its non-blank cells
     /// (`majority`). Cells a reader cannot read do not stop it: they draw after
     /// the ones it can. A column whose cells no reader reads as one thing — a
-    /// measure name per row, a batch of unrelated values — reads as nothing when
-    /// it is mostly short cells of many different shapes (`isJumble`), so its
-    /// header sorts nothing and shows no arrow.
+    /// time here, a count or a decimal there — reads as nothing when it is
+    /// mostly short values that lead with a number (`isJumble`), so its header
+    /// sorts nothing and shows no arrow. Words, paths and names sort A→Z.
     ///
     /// Two readers can read the same cells: "4:59" is a clock time and a lap,
     /// "1,024" is a number and a size in bytes, and a dotted value is a version
@@ -107,38 +107,15 @@ struct TableSort: Equatable {
     /// A cell this short is a value, not a sentence.
     private static let shortCell = 20
 
-    /// Whether a column of otherwise unreadable cells is a jumble: mostly short
-    /// cells, and no one shape for the majority of them. A measure name per row
-    /// ("Start time (mean)", "Lap pace (min/mi)", "Daily steps") is one; a column
-    /// of words of one shape ("build", "lint", "test") is not, and sorts.
+    /// Whether a column no reader names is a jumble of values: the majority of
+    /// its cells are short and lead with a number ("02:35", "4,701", "83 (Dec 1)",
+    /// "45–50") that no one reader reads. Words, file paths, model names and
+    /// branches are not values, however differently they are shaped, and sort.
     private static func isJumble(_ values: [String], needed: Int) -> Bool {
-        let short = values.filter { $0.count <= shortCell }.count
-        guard short >= needed else { return false }
-        var shapes: [String: Int] = [:]
-        for value in values { shapes[Self.shape(of: value), default: 0] += 1 }
-        return (shapes.values.max() ?? 0) < needed
-    }
-
-    /// What a cell looks like with its words and numbers generalized: "Nov 30"
-    /// and "Dec 1" share a shape, "4:11 (Nov 30)" and "02:35" do not.
-    static func shape(of cell: String) -> String {
-        var shape = ""
-        for character in cell.lowercased() {
-            let next: Character = if character.isLetter {
-                "w"
-            } else if character.isWholeNumber {
-                "0"
-            } else if character.isWhitespace {
-                " "
-            } else {
-                character
-            }
-            // A run of words, digits or spaces is one mark: a longer name says
-            // nothing about the value it names.
-            if let last = shape.last, last == next, "w0 ".contains(next) { continue }
-            shape.append(next)
+        let numeric = values.reduce(0) { count, value in
+            value.count <= shortCell && TableNumber.leading(value[...], multiplies: false) != nil ? count + 1 : count
         }
-        return shape
+        return numeric >= needed
     }
 
     /// The rows' order under this sort: entry `i` is the table row drawn in

@@ -34,7 +34,7 @@ struct DateValueReader: TableValueReader {
     func value(ofCell text: String, in context: TableValueContext) -> TableValue? {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        if let instant = Self.isoInstant(trimmed) { return .number(instant) }
+        if let instant = Self.isoInstant(trimmed, in: context) { return .number(instant) }
         if let clock = Self.twelveHourClock(trimmed) { return .number(clock) }
         if let relative = Self.relativeInstant(trimmed, in: context) { return .number(relative) }
         if let named = Self.monthNameInstant(trimmed, in: context) { return .number(named) }
@@ -46,8 +46,9 @@ struct DateValueReader: TableValueReader {
 
     /// "2026-11-26", with an optional `T` or space time and a zone, or a bare
     /// time of day ("9:41", "09:41:07.5"). Nil for anything else, so a range or
-    /// a date in words is not read here.
-    private static func isoInstant(_ text: String) -> Double? {
+    /// a date in words is not read here. A date with no zone is in the
+    /// reader's, as a date in words is; one with a zone is where it says.
+    private static func isoInstant(_ text: String, in context: TableValueContext) -> Double? {
         var scanner = InstantScanner(text)
         guard !scanner.isAtEnd else { return nil }
         // The date, then the time if one follows it.
@@ -56,30 +57,40 @@ struct DateValueReader: TableValueReader {
            let month = scanner.fixed(2),
            scanner.take("-"),
            let day = scanner.fixed(2) {
-            guard (1 ... 12).contains(month), (1 ... 31).contains(day) else { return nil }
-            var seconds = Double(daysSince1970(year: year, month: month, day: day)) * 86_400
+            var time: Double = 0
             // "T" or a space opens the time of day.
             if scanner.take("T") || scanner.take(" ") {
-                guard let time = scanner.timeOfDay() else { return nil }
-                seconds += time
+                guard let clock = scanner.timeOfDay() else { return nil }
+                time = clock
             }
-            if let zone = scanner.zone() { seconds -= Double(zone) }
-            return scanner.isAtEnd ? seconds : nil
+            let zone = scanner.zone()
+            guard scanner.isAtEnd else { return nil }
+            var calendar = context.calendar
+            if let zone {
+                guard let fixed = TimeZone(secondsFromGMT: zone) else { return nil }
+                calendar.timeZone = fixed
+            }
+            return instant(year: year, month: month, day: day, seconds: time, in: calendar)
         }
         guard let time = scanner.timeOfDay(), scanner.isAtEnd else { return nil }
         return time
     }
 
-    /// Days from 1970-01-01 to a Gregorian date, in UTC.
-    private static func daysSince1970(year: Int, month: Int, day: Int) -> Int {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .current
+    /// `seconds` into a Gregorian day in `calendar`'s zone, or nil for a day its
+    /// month does not have ("2026-02-31").
+    private static func instant(year: Int, month: Int, day: Int, seconds: Double, in calendar: Calendar) -> Double? {
+        let whole = Int(seconds)
         var components = DateComponents()
         components.year = year
         components.month = month
         components.day = day
-        guard let date = calendar.date(from: components) else { return 0 }
-        return Int((date.timeIntervalSince1970 / 86_400).rounded(.down))
+        components.hour = whole / 3_600
+        components.minute = whole % 3_600 / 60
+        components.second = whole % 60
+        guard let date = calendar.date(from: components),
+              calendar.component(.day, from: date) == day, calendar.component(.month, from: date) == month
+        else { return nil }
+        return date.timeIntervalSince1970 + seconds - Double(whole)
     }
 
     /// "9:41 am", "12:00 PM", "7:05 p.m." as seconds into the day.
@@ -127,7 +138,10 @@ struct DateValueReader: TableValueReader {
         }
         let words = rest.split(separator: " ")
         let counted = forward ? words.count == 2 : words.count == 3 && words[2] == "ago"
-        guard counted, let count = Double(words[0]), let unit = relatives[String(words[1])] else { return nil }
+        // A count is a number of units: "nan" and "inf" parse, and are not.
+        guard counted, let count = Double(words[0]), count.isFinite, count >= 0,
+              let unit = relatives[String(words[1])]
+        else { return nil }
         let offset = count * unit
         return context.now.addingTimeInterval(forward ? offset : -offset).timeIntervalSince1970
     }
@@ -177,6 +191,7 @@ struct DateValueReader: TableValueReader {
 
     /// "11/30/2026" in en_US, "30/11/2026" in en_GB and "30.11.2026" in de_DE:
     /// three numbers split by one repeated mark, read in the locale's own order.
+    /// Spaces are not a mark: "10 11 12" is three numbers.
     private static func numericDateInstant(_ text: String, in context: TableValueContext) -> Double? {
         var groups: [Int] = []
         var separators: [Character] = []
@@ -186,7 +201,7 @@ struct DateValueReader: TableValueReader {
                 digits.append(character)
                 continue
             }
-            guard ["/", ".", "-", " "].contains(character), !digits.isEmpty else { return nil }
+            guard ["/", ".", "-"].contains(character), !digits.isEmpty else { return nil }
             guard let value = Int(digits), groups.count < 3 else { return nil }
             groups.append(value)
             digits = ""

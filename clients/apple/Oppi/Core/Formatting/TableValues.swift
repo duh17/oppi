@@ -9,7 +9,7 @@ import Foundation
 enum TableValueKind: String, Sendable, CaseIterable {
     /// Numbers with thousands separators, a short unit, and a k/M/B multiplier.
     case number
-    /// Sizes in bytes, decimal or binary: "1.2 MB", "512 KiB".
+    /// Sizes in bytes, decimal or binary: "1.2 MB", "512 KiB", `ls -h`'s "4.0K".
     case size
     /// Spans of time: "4:59", "1h 20m", "250 ms", "3 days".
     case duration
@@ -47,6 +47,9 @@ struct TableValueContext: Sendable {
     let now: Date
     let locale: Locale
     let timeZone: TimeZone
+    /// The reader's calendar: Gregorian, in the reader's zone, so "yesterday" is
+    /// the yesterday the clock on the wall shows. Made once, not per cell.
+    let calendar: Calendar
     /// "30/11/2026" is day first in en_GB and de_DE, month first in en_US.
     let numericDateOrder: [DateField]
 
@@ -54,6 +57,9 @@ struct TableValueContext: Sendable {
         self.now = now
         self.locale = locale
         self.timeZone = timeZone
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+        self.calendar = calendar
         // The locale's own short date pattern, fields only: separators, literals
         // and quoting do not matter, the order of day, month and year does. A
         // pattern writes a field once or twice ("dd/MM/y"), so each counts once.
@@ -74,14 +80,6 @@ struct TableValueContext: Sendable {
 
     /// The current clock and locale, read at the moment it is asked.
     static var current: Self { Self() }
-
-    /// The reader's calendar: Gregorian, in the reader's zone, so "yesterday" is
-    /// the yesterday the clock on the wall shows.
-    var calendar: Calendar {
-        var calendar = Calendar(identifier: .gregorian)
-        calendar.timeZone = timeZone
-        return calendar
-    }
 }
 
 /// One kind of value a table column can hold.
@@ -166,17 +164,25 @@ enum TableValueReaders {
         (["duration", "took", "elapsed", "runtime", "run time", "pace", "lap", "split", "spent"], .duration),
         (["size", "bytes", "disk", "memory", "storage", "usage"], .size),
         (["percent", "pct", "share"], .percentage),
-        (["version", "release", "build"], .version),
+        // Not "build": a build's cost, time or size is not a version.
+        (["version", "release"], .version),
         (["done", "ok", "yes", "passed", "enabled", "flag"], .boolean),
         (["date", "day", "when", "start", "end", "bed", "wake", "time", "created", "updated", "since", "due"], .date),
         (["count", "calls", "lines", "files", "number", "total", "amount", "rows"], .number),
     ]
 
-    /// The kind `header` names, if it names one.
+    /// The kind `header` names, if it names one, by whole words: "Disk space"
+    /// names a size, not a pace, and "Conversion rate" no version.
     static func hintedKind(for header: String?) -> TableValueKind? {
         guard let header, !header.isEmpty else { return nil }
-        let lowered = header.lowercased()
-        return headerWords.first { entry in entry.words.contains { lowered.contains($0) } }?.kind
+        let words = header.lowercased().split { !$0.isLetter && !$0.isNumber }
+        guard !words.isEmpty else { return nil }
+        return headerWords.first { entry in
+            entry.words.contains { phrase in
+                let parts = phrase.split(separator: " ")
+                return words.indices.contains { words[$0...].starts(with: parts) }
+            }
+        }?.kind
     }
 }
 
@@ -228,7 +234,14 @@ struct PercentageValueReader: TableValueReader {
     }
 }
 
-/// Sizes in bytes: "1.2 MB" is 1,200,000 bytes and "1 MiB" is 1,048,576.
+/// Sizes in bytes: "1.2 MB" is 1,200,000 bytes and "1 MiB" is 1,048,576, and
+/// the `ls -h` and `du -h` short forms "512B", "4.0K", "1.2M", "3G" in powers
+/// of 1,024, with a bare count as bytes.
+///
+/// A B, K or M on the digits is also a count's multiplier ("1.2B" is 1.2
+/// billion), and a bare count is a number. So a column reads as sizes only where
+/// it shows it holds them: a header that names a size, or a cell no count
+/// writes ("3G", "1.5T", "20 B", "512 KB").
 struct SizeValueReader: TableValueReader {
     let kind = TableValueKind.size
 
@@ -240,11 +253,41 @@ struct SizeValueReader: TableValueReader {
         "pib": 1_125_899_906_842_624,
     ]
 
+    /// The `ls -h` letters, one capital on the digits.
+    private static let shortUnits: [String: Double] = [
+        "B": 1, "K": 1_024, "M": 1_048_576, "G": 1_073_741_824, "T": 1_099_511_627_776,
+        "P": 1_125_899_906_842_624,
+    ]
+
     func value(ofCell text: String, in context: TableValueContext) -> TableValue? {
-        guard let parsed = TableNumber.leading(text[...], multiplies: false),
-              let multiplier = Self.units[parsed.rest.trimmingCharacters(in: .whitespaces).lowercased()]
+        Self.parse(text).map { .number($0.bytes) }
+    }
+
+    func namesColumn(_ cells: [String], read: Int, majority: Int, header: String?) -> Bool {
+        TableValueReaders.hintedKind(for: header) == .size || cells.contains { Self.isClear($0) }
+    }
+
+    /// A cell's bytes, and whether no count could have written it.
+    private static func parse(_ text: String) -> (bytes: Double, clear: Bool)? {
+        // Money is never a size: "$1.2B" is 1.2 billion dollars.
+        guard !text.contains(where: TableNumber.currencies.contains),
+              let parsed = TableNumber.leading(text[...], multiplies: false)
         else { return nil }
-        return .number(parsed.value * multiplier)
+        let unit = parsed.rest.trimmingCharacters(in: .whitespaces)
+        if unit.isEmpty { return (parsed.value, false) }
+        let glued = parsed.rest.first != " "
+        if glued, let multiplier = shortUnits[unit] {
+            return (parsed.value * multiplier, !TableNumber.multiplies(unit))
+        }
+        // A small b on the digits is bits, not bytes; bytes stand apart ("20 B").
+        guard !glued || unit.lowercased() != "b", let multiplier = units[unit.lowercased()] else { return nil }
+        return (parsed.value * multiplier, true)
+    }
+
+    /// Whether one cell is a size and not a count, read the way a key is read.
+    private static func isClear(_ cell: String) -> Bool {
+        let trimmed = cell.trimmingCharacters(in: .whitespacesAndNewlines)
+        return (parse(trimmed) ?? TableCellText.leadingValue(of: trimmed).flatMap(parse))?.clear == true
     }
 }
 
@@ -257,22 +300,22 @@ struct SizeValueReader: TableValueReader {
 /// one point ten, not 1.1. So a cell only reads as a version where the column
 /// says it is one — three or more parts ("1.2.3"), a "v" ("v1.9"), a
 /// pre-release or build suffix ("1.2.3-rc1"), a column of mostly such cells, or
-/// a header that names it ("Version", "Release", "Build"). Anywhere else a
+/// a header that names it ("Version", "Release"). Anywhere else a
 /// dotted value is the number it looks like: 0.25 and 0.5 stay decimals.
 struct VersionValueReader: TableValueReader {
     let kind = TableValueKind.version
 
     /// Each part padded to six digits, so one key compares by place value and
     /// then by words: "1.10" is 000001.000010, ahead of "1.9" at 000001.000009.
-    /// Any pre-release or build suffix ("-rc1", "+42") is dropped.
+    /// A pre-release or build suffix ("-rc1", "+42") is dropped.
     func value(ofCell text: String, in context: TableValueContext) -> TableValue? {
         guard let parsed = Self.parse(text) else { return nil }
         return .text(parsed.parts.map { String(repeating: "0", count: 6 - $0.count) + $0 }.joined(separator: "."))
     }
 
     /// A column of dotted values names it when at least half of the cells it
-    /// reads are unmistakable versions, or when the header says version,
-    /// release, or build. "1.10" on its own is the number 1.1.
+    /// reads are unmistakable versions, or when the header says version or
+    /// release. "1.10" on its own is the number 1.1.
     func namesColumn(_ cells: [String], read: Int, majority: Int, header: String?) -> Bool {
         if TableValueReaders.hintedKind(for: header) == .version { return true }
         let clear = cells.filter { Self.isClear($0) }.count
@@ -281,7 +324,8 @@ struct VersionValueReader: TableValueReader {
 
     /// A dotted value cut into its parts, and whether it says outright that it
     /// is a version rather than a decimal: three or more parts, a "v", or a
-    /// suffix after a dash or a plus.
+    /// suffix after a dash or a plus. A suffix counts after three or more parts
+    /// or as a word ("1.2-beta"); "0.25-0.5" is a range of decimals.
     private static func parse(_ text: String) -> (parts: [String], clear: Bool)? {
         var body = text.lowercased()
         var marked = false
@@ -296,7 +340,9 @@ struct VersionValueReader: TableValueReader {
         for marker in ["-", "+"] {
             if let index = body.firstIndex(of: Character(marker)) {
                 let head = String(body[..<index])
-                if head.contains(".") {
+                let parts = head.filter { $0 == "." }.count + 1
+                let tag = body[body.index(after: index)...]
+                if parts >= 3 || (parts == 2 && tag.first?.isLetter == true) {
                     body = head
                     marked = true
                 }
@@ -339,6 +385,8 @@ struct DurationValueReader: TableValueReader {
     ]
 
     func value(ofCell text: String, in context: TableValueContext) -> TableValue? {
+        // Money is never a span of time: "$10M" is ten million dollars.
+        guard !text.contains(where: TableNumber.currencies.contains) else { return nil }
         if let colon = Self.colonForm(text) { return .number(colon) }
         return Self.writtenForm(text).map { .number($0) }
     }
@@ -374,10 +422,12 @@ struct DurationValueReader: TableValueReader {
     }
 
     /// "1h 20m", "45 s", "250 ms", "3 days": number-and-unit pairs that fill the
-    /// cell, added up.
+    /// cell, added up. A sign on the first pair signs the whole span: "-1h 20m"
+    /// is minus eighty minutes. A capital M is millions, not minutes.
     private static func writtenForm(_ text: String) -> Double? {
         var rest = text[...]
         var total: Double = 0
+        var negative = false
         var read = false
         while true {
             rest = rest.drop { $0 == " " || $0 == "," }
@@ -389,12 +439,14 @@ struct DurationValueReader: TableValueReader {
                 unit.append(first)
                 tail = tail.dropFirst()
             }
-            guard let multiplier = units[unit.lowercased()] else { return nil }
-            total += parsed.value * multiplier
+            guard unit != "M", let multiplier = units[unit.lowercased()] else { return nil }
+            if !read, parsed.value.sign == .minus { negative = true }
+            total += abs(parsed.value) * multiplier
             read = true
             rest = tail
         }
-        return read ? total : nil
+        guard read else { return nil }
+        return negative ? -total : total
     }
 }
 
@@ -442,8 +494,15 @@ enum TableNumber {
 
     /// Words that hedge a number without making it prose.
     private static let hedges = ["about ", "approx. ", "approx ", "around ", "roughly ", "ca. ", "up to "]
-    private static let prefixes: Set<Character> = ["~", "≈", "<", ">", "≤", "≥", "±", "+", "-", "−", "$", "€", "£", "¥"]
+    /// The currency marks a number may lead with.
+    static let currencies: Set<Character> = ["$", "€", "£", "¥"]
+    private static let prefixes: Set<Character> = currencies.union(["~", "≈", "<", ">", "≤", "≥", "±", "+", "-", "−"])
     private static let multipliers: [Character: Double] = ["k": 1e3, "K": 1e3, "M": 1e6, "B": 1e9]
+
+    /// Whether `suffix` on the digits is a count's multiplier ("1.2k", "500M").
+    static func multiplies(_ suffix: String) -> Bool {
+        suffix.count == 1 && suffix.first.map { multipliers[$0] != nil } == true
+    }
 
     /// A number from digits and separators. A comma groups thousands when it
     /// sets off threes after a short leading group ("1,702" is 1702, "12,5" is

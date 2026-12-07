@@ -234,7 +234,7 @@ struct TableViewerTests {
     }
 
     /// A column of short unrelated values offers no sort: no button, no arrow,
-    /// and a tap that selects nothing.
+    /// and a tap that selects nothing. The measures' names are words, and sort.
     @Test func aColumnWithNothingToSortIsNotAButton() throws {
         let csv = "measure,latest\nStart time (mean),03:45 (Nov 30)\nLap pace (min/mi),4:11 (Nov 30)\nDaily steps,83 (Dec 1)\nFlux reading,53 (Dec 1)\nStart spread (SD, min),"
         let plan = try #require(DelimitedTableViewerPlan.opening(path: "measures.csv", text: csv))
@@ -248,13 +248,13 @@ struct TableViewerTests {
         let grid = try #require(timelineAllViews(in: view).compactMap { $0 as? UICollectionView }.first)
         grid.layoutIfNeeded()
 
-        for column in 0 ..< 2 {
-            let header = try #require(grid.cellForItem(at: IndexPath(item: column, section: 0)))
-            #expect(!header.accessibilityTraits.contains(.button), "Column \(column) is no button")
-            #expect(header.accessibilityIdentifier == nil)
-            #expect(!view.collectionView(grid, shouldSelectItemAt: IndexPath(item: column, section: 0)))
-            #expect(!view.sortColumn(column))
-        }
+        let latest = try #require(grid.cellForItem(at: IndexPath(item: 1, section: 0)))
+        #expect(!latest.accessibilityTraits.contains(.button), "The values column is no button")
+        #expect(latest.accessibilityIdentifier == nil)
+        #expect(!view.collectionView(grid, shouldSelectItemAt: IndexPath(item: 1, section: 0)))
+        #expect(!view.sortColumn(1))
         #expect(view.sort == nil)
+        let measure = try #require(grid.cellForItem(at: IndexPath(item: 0, section: 0)))
+        #expect(measure.accessibilityTraits.contains(.button), "The names sort A→Z")
     }
 }

@@ -550,7 +550,11 @@ final class NativeTableBlockView: UIView {
             sort = nil
             scrollView.contentOffset = .zero
         }
+        // What each column reads as follows every row, folded ones too, before
+        // the sort draws them; a tap re-sorts the same rows and reads nothing.
+        let tableChanged = headers != currentHeaders || allRows != fullRows
         fullRows = allRows
+        if tableChanged { refreshColumnKinds(headers: headers) }
         let rows = Self.displayedRows(allRows, sort: sort, foldLimit: rowFoldLimit)
         let drawnHeaders = Self.drawnHeaders(headers, sort: sort)
         let headerChanged = renderedMode == nil || headers != currentHeaders || source != sourceAlignments
@@ -597,7 +601,6 @@ final class NativeTableBlockView: UIView {
         currentHeaders = headers
         currentDrawnHeaders = drawnHeaders
         currentRows = rows
-        refreshColumnKinds()
         currentPalette = palette
         let columnCount = Self.columnCount(headers: headers, rows: rows)
         alignmentDetector.replaceRows(keeping: unchangedRows, with: rows, columnCount: columnCount)
@@ -669,16 +672,22 @@ final class NativeTableBlockView: UIView {
     }
 
     /// Reads every column again: the rows changed, so what a column is can too.
-    private func refreshColumnKinds() {
-        let columns = Self.columnCount(headers: currentHeaders, rows: fullRows)
+    /// A sorted column that no longer sorts drops its sort, since its header
+    /// takes no tap to undo it; the headers take taps for the columns that do.
+    private func refreshColumnKinds(headers: [[MarkdownInline]]) {
+        let columns = Self.columnCount(headers: headers, rows: fullRows)
         let context = TableValueContext()
         columnKinds = (0 ..< columns).map { column in
             TableSort.kind(
                 of: fullRows.map { column < $0.count ? plainText(from: $0[column]) : "" },
-                header: column < currentHeaders.count ? plainText(from: currentHeaders[column]) : nil,
+                header: column < headers.count ? plainText(from: headers[column]) : nil,
                 context: context
             )
         }
+        if let sort, columnKind(sort.column) == nil { self.sort = nil }
+        gridView.sortableColumns = Set(columnKinds.indices.filter { columnKinds[$0] != nil })
+        // The clip-mode header buttons read the kinds when they are laid out.
+        setNeedsLayout()
     }
 
     /// The rows drawn: the whole table in the sorted order, then folded to
@@ -884,7 +893,6 @@ final class NativeTableBlockView: UIView {
         )
         gridView.linkTextColor = style.link
         gridView.headerTitles = currentHeaders.map { plainText(from: $0) }
-        gridView.sortableColumns = Set((0 ..< columnWidths.count).filter { columnKind($0) != nil })
         gridView.sortState = sort
         gridView.setLayout(layout)
         gridViewWidthConstraint?.constant = layout.contentWidth

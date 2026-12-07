@@ -272,13 +272,14 @@ struct MarkdownTableSortTests {
     // MARK: - No sort
 
     /// The health page's shape: one measure a row, and every value a different
-    /// mix of times, counts and decimals. No column has an order that would mean
-    /// anything, so no header sorts, shows an arrow, or takes a tap.
+    /// mix of times, counts and decimals. No value column has an order that
+    /// would mean anything, so its header sorts nothing, shows no arrow, and
+    /// takes no tap. The measures' names still sort A→Z.
     @Test func aTableOfShortUnrelatedValuesSortsNothing() throws {
         let (table, window) = Self.mount(headers: Self.mixedHeaders, rows: Self.mixedRows)
         defer { hideTestWindow(window) }
 
-        for column in Self.mixedHeaders.indices {
+        for column in Self.mixedHeaders.indices.dropFirst() {
             #expect(!table.sortColumn(column), "Column \(column) has no order to offer")
         }
         #expect(table.sort == nil)
@@ -287,8 +288,86 @@ struct MarkdownTableSortTests {
 
         let buttons = Self.headerButtons(in: table)
         #expect(buttons.count == Self.mixedHeaders.count, "The header row is still drawn")
-        #expect(buttons.allSatisfy { !$0.isUserInteractionEnabled })
-        #expect(buttons.allSatisfy { !$0.isAccessibilityElement }, "VoiceOver is offered no button")
+        #expect(buttons.dropFirst().allSatisfy { !$0.isUserInteractionEnabled })
+        #expect(buttons.dropFirst().allSatisfy { !$0.isAccessibilityElement }, "VoiceOver is offered no button")
+        #expect(buttons.first?.isAccessibilityElement == true, "The names sort")
+    }
+
+    // MARK: - Streaming
+
+    /// One count and one clock: no order means anything yet.
+    private static let unsettledRows: [[[MarkdownInline]]] = [
+        [[.text("build")], [.text("12")]],
+        [[.text("lint")], [.text("4:59")]],
+    ]
+
+    /// Four more counts settle the column as numbers.
+    private static let settledRows: [[[MarkdownInline]]] = unsettledRows + [
+        [[.text("test")], [.text("120")]],
+        [[.text("deploy")], [.text("9")]],
+        [[.text("docs")], [.text("31")]],
+        [[.text("bench")], [.text("7")]],
+    ]
+
+    @Test func aFoldedTableReadsTheRowsStreamedPastTheFold() {
+        let (table, window) = Self.mount(headers: Self.headers, rows: Self.unsettledRows, foldLimit: 2)
+        defer { hideTestWindow(window) }
+        #expect(table.columnKind(1) == nil, "Fixture: a count and a clock sort nothing")
+
+        table.apply(headers: Self.headers, rows: Self.settledRows, palette: ThemeRuntimeState.currentPalette())
+        table.layoutIfNeeded()
+
+        #expect(table.sortColumn(1), "The rows under the fold make the column numbers")
+    }
+
+    @Test func aSortedColumnThatStopsSortingDrawsTheTablesOwnOrder() throws {
+        let (table, window) = Self.mount(headers: Self.headers, rows: Self.rows)
+        defer { hideTestWindow(window) }
+        #expect(table.sortColumn(1))
+
+        let clocks: [[[MarkdownInline]]] = [
+            [[.text("bench")], [.text("4:59")]],
+            [[.text("docs")], [.text("02:35")]],
+            [[.text("deploy")], [.text("1:02:03")]],
+        ]
+        table.apply(headers: Self.headers, rows: Self.rows + clocks, palette: ThemeRuntimeState.currentPalette())
+        table.layoutIfNeeded()
+
+        #expect(table.columnKind(1) == nil, "Fixture: counts and clocks sort nothing")
+        #expect(table.sort == nil, "A header that no longer sorts holds no sort")
+        let drawn = try #require(table.debugClipTextForTesting?.string)
+        #expect(!drawn.contains("▼") && !drawn.contains("▲"))
+        let build = try #require(Self.position(of: "build", in: table))
+        let lint = try #require(Self.position(of: "lint", in: table))
+        let test = try #require(Self.position(of: "test", in: table))
+        #expect(build < lint && lint < test, "The table's own order")
+    }
+
+    @Test func aWrapGridHeaderSortsOnceStreamedRowsSettleItsColumn() throws {
+        let headers: [[MarkdownInline]] = [[.text("Name")], [.text("Calls")], [.text("Note")]]
+        let note = "Long explanatory note that keeps going past the readable clamp so the table wraps"
+        // The rows that arrive are no wider than the first two, so the grid
+        // keeps its columns and only appends them.
+        let rows: [[[MarkdownInline]]] = [
+            ["deploy", "1702"], ["bench", "4:59"], ["a", "9"], ["b", "7"], ["c", "3"], ["d", "5"],
+        ].map { $0.map { [MarkdownInline.text($0)] } + [[.text(note)]] }
+        let (table, window) = Self.mount(headers: headers, rows: Array(rows.prefix(2)))
+        defer { hideTestWindow(window) }
+        let grid = table.debugGridViewForTesting
+        #expect(try #require(grid.layout).columnWidths.count == 3, "Fixture: the table wraps into the grid")
+        func callsHeader() -> UIAccessibilityElement? {
+            (grid.accessibilityElements as? [UIAccessibilityElement])?
+                .first { $0.accessibilityIdentifier == "markdown.table.header.1" }
+        }
+        #expect(callsHeader() == nil, "Fixture: a count and a clock sort nothing")
+
+        table.apply(headers: headers, rows: rows, palette: ThemeRuntimeState.currentPalette())
+        table.layoutIfNeeded()
+
+        let header = try #require(callsHeader(), "The settled column's header is a button")
+        #expect(header.accessibilityTraits.contains(.button))
+        #expect(header.accessibilityActivate())
+        #expect(table.sort?.column == 1)
     }
 
     // MARK: - The header divider

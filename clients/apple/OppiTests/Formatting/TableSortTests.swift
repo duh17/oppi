@@ -94,6 +94,44 @@ struct TableSortTests {
         #expect(key("under 60", as: .duration, in: context) == nil)
     }
 
+    @Test func aNegativeWrittenDurationIsNegativeAsAWhole() {
+        let context = context()
+        #expect(key("-1h 20m", as: .duration, in: context) == .number(-4_800), "Minus one hour twenty, not minus forty minutes")
+        #expect(key("−2 min 30 s", as: .duration, in: context) == .number(-150))
+    }
+
+    // MARK: - Money
+
+    @Test func moneyWithAMultiplierReadsAsMoneyNotATimeOrASize() {
+        let context = context()
+        let raised = ["$10M", "$20M", "$500M", "$1.2B", "$3M"]
+        #expect(TableSort.kind(of: raised, context: context) == .number, "Not ten minutes")
+        #expect(order(raised, kind: .number, direction: .descending) == [3, 2, 1, 0, 4])
+        #expect(TableSort.kind(of: ["$1.2B", "$2B", "$3B", "$4B", "$500M"], context: context) == .number,
+                "Not 1.2 bytes")
+        #expect(TableSort.kind(of: ["1.2B", "2B", "3B", "4B", "500M"], context: context) == .number,
+                "A B on the digits is billions")
+        #expect(key("$10m", as: .duration, in: context) == nil, "Money is never a span of time")
+        #expect(key("10M", as: .duration, in: context) == nil, "A capital M is millions, not minutes")
+        #expect(key("20 B", as: .size, in: context) == .number(20), "A spaced B is bytes")
+    }
+
+    @Test func anLsColumnOfShortSizesReadsAsBytes() {
+        let context = context()
+        let sizes = ["1.2M", "512B", "3G", "4.0K"]
+        #expect(TableSort.kind(of: sizes, header: "Size", context: context) == .size)
+        #expect(TableSort.kind(of: sizes, context: context) == .size, "du -h prints no header")
+        #expect(order(sizes, kind: .size, direction: .ascending, context: context) == [1, 3, 0, 2],
+                "512B < 4.0K < 1.2M < 3G")
+        #expect(order(sizes, kind: .size, direction: .descending, context: context) == [2, 0, 3, 1])
+        let du = ["1.5T", "512", "4.0K", "3G", "512B"]
+        #expect(TableSort.kind(of: du, context: context) == .size)
+        #expect(order(du, kind: .size, direction: .descending, context: context) == [0, 3, 2, 1, 4],
+                "A bare count in a size column is bytes, and 512 is 512B")
+        #expect(TableSort.kind(of: ["1.2B", "2B", "4.0K", "500M"], header: "Revenue", context: context) == .number,
+                "With no size in sight a B, K or M on the digits is a count's multiplier")
+    }
+
     // MARK: - Percentages, versions, booleans
 
     @Test func percentagesReadWithTheirSign() {
@@ -131,6 +169,27 @@ struct TableSortTests {
         #expect(order(["47.8", "47.75"], kind: .number, direction: .descending) == [0, 1])
         #expect(TableSort.kind(of: ["0.5", "99.95", "0.0"], header: "err_pct", context: context) == .number,
                 "A header names a percentage, not a version")
+    }
+
+    @Test func aHeaderNamesAKindByItsWholeWordsOnly() {
+        let context = context()
+        #expect(TableValueReaders.hintedKind(for: "Conversion rate") == nil, "Conversion is not version")
+        #expect(TableValueReaders.hintedKind(for: "Disk space") == .size, "Space is not pace")
+        #expect(TableValueReaders.hintedKind(for: "Token count") == .number, "Token is not ok")
+        #expect(TableValueReaders.hintedKind(for: "Run time (s)") == .duration)
+        #expect(TableValueReaders.hintedKind(for: "err_pct") == .percentage)
+        let decimals = ["0.25", "1.9", "1.10"]
+        #expect(TableSort.kind(of: decimals, header: "Conversion rate", context: context) == .number)
+        #expect(TableSort.kind(of: decimals, header: "Build cost", context: context) == .number,
+                "A build's cost is a decimal, not a version")
+    }
+
+    @Test func aDecimalRangeIsNotAVersion() {
+        let context = context()
+        #expect(key("0.25-0.5", as: .version, in: context) == nil)
+        #expect(TableSort.kind(of: ["0.25-0.5", "0.5-1.0", "1.5-2.0"], context: context) != .version)
+        #expect(key("1.2-beta", as: .version, in: context) == key("1.2", as: .version, in: context),
+                "A pre-release tag in words still marks a version")
     }
 
     @Test func aColumnThatShowsItHoldsVersionsReadsPartByPart() {
@@ -228,6 +287,26 @@ struct TableSortTests {
         #expect(date("last fortnight").isNaN)
     }
 
+    @Test func aCountThatIsNotANumberIsNoDate() {
+        let context = context()
+        #expect(key("nan days ago", as: .date, in: context) == nil)
+        #expect(key("in inf hours", as: .date, in: context) == nil)
+        let cells = ["yesterday", "nan days ago", "today", "3 days ago", "nan hours ago", "tomorrow"]
+        #expect(order(cells, kind: .date, direction: .descending, context: context) == [5, 2, 0, 3, 1, 4],
+                "Newest first, the unreadable ones after")
+    }
+
+    @Test func isoDatesWithoutAZoneReadInTheReadersZone() throws {
+        let pacific = context(timeZone: "America/Los_Angeles")
+        let date = { (cell: String) in Self.instant(self.key(cell, as: .date, in: pacific)) }
+        #expect(date("2026-11-26") == date("Nov 26, 2026"), "The same midnight, written two ways")
+        #expect(date("2026-11-26 05:00") > date("Nov 26, 2026"), "Five in the morning is after midnight")
+        let utc = try #require(ISO8601DateFormatter().date(from: "2026-11-26T00:00:00Z"))
+        #expect(date("2026-11-26T00:00:00Z") == utc.timeIntervalSince1970, "A zone says where it is")
+        #expect(date("2026-02-31").isNaN, "February has no thirty-first")
+        #expect(date("10 11 12").isNaN, "Three numbers with spaces are not a date")
+    }
+
     // MARK: - Text
 
     @Test func textSortsByLocalizedStandardCompare() {
@@ -258,23 +337,32 @@ struct TableSortTests {
         let context = context()
         #expect(TableSort.kind(of: ["12", "9", "1,702", "47.8", "failed"], context: context) == .number,
                 "Four of five is the majority")
-        #expect(TableSort.kind(of: ["12", "9", "failed", "n/a-ish", "alpha"], context: context) == nil,
-                "Three of five is not, and the rest is a jumble")
+        #expect(TableSort.kind(of: ["12", "9", "failed", "n/a-ish", "alpha"], context: context) == .text,
+                "Three of five is not, and a column mostly of words sorts as words")
     }
 
     @Test func aColumnOfShortUnrelatedValuesHasNoKind() {
         let context = context()
-        // The shape a health page uses: one measure per row, each column a
-        // different mix of values, so no order means anything.
+        // The shape a health page uses: one measure per row, each value column
+        // a different mix of values, so no order means anything. The measures'
+        // names are words, and sort A→Z.
         #expect(TableSort.kind(of: [
             "Start time (mean)", "Lap pace (min/mi)", "Daily steps", "Flux reading", "Start spread (SD, min)",
-        ], header: "Measure", context: context) == nil)
+        ], header: "Measure", context: context) == .text)
         #expect(TableSort.kind(of: ["03:45 (Nov 30)", "4:11 (Nov 30)", "83 (Dec 1)", "53 (Dec 1)", ""],
                                 header: "Latest", context: context) == nil)
         #expect(TableSort.kind(of: ["02:35", "4:59", "4,701", "47.8", "69"], header: "7 d", context: context) == nil)
         #expect(TableSort.kind(of: ["00:38", "5:59", "10,573", "47.4", "100"], header: "30 d", context: context) == nil)
         #expect(TableSort.kind(of: ["23:15–01:25", "5:30–6:30", "8,000–12,000", "45–50", "under 60"],
                                 header: "Normal", context: context) == nil)
+    }
+
+    @Test func pathsModelIdsBranchesAndLabelsSortAsText() {
+        let context = context()
+        #expect(TableSort.kind(of: ["README.md", "src/app.ts", "src/cli/help.ts"], header: "File", context: context) == .text)
+        #expect(TableSort.kind(of: ["claude-opus-4-5", "gpt-5", "gemini-2.5-pro"], header: "Model", context: context) == .text)
+        #expect(TableSort.kind(of: ["main", "feature/table-sort", "fix-42"], header: "Branch", context: context) == .text)
+        #expect(TableSort.kind(of: ["Build", "Run tests", "Deploy to prod"], header: "Step", context: context) == .text)
     }
 
     @Test func shortWordsOfOneShapeStillReadAsText() {
@@ -309,13 +397,6 @@ struct TableSortTests {
         let lap = ["4:59", "1:02:03"]
         #expect(order(lap, kind: .duration, direction: .descending) == [1, 0])
         #expect(order(lap, kind: .date, direction: .descending) == [0, 1])
-    }
-
-    @Test func aCellShapeIsItsWordsAndNumbersGeneralized() {
-        #expect(TableSort.shape(of: "Nov 30") == TableSort.shape(of: "December 1"))
-        #expect(TableSort.shape(of: "4:11 (Nov 30)") == TableSort.shape(of: "5:22 (Dec 1)"))
-        #expect(TableSort.shape(of: "4:11 (Nov 30)") != TableSort.shape(of: "02:35"))
-        #expect(TableSort.shape(of: "build") == TableSort.shape(of: "lint"))
     }
 
     // MARK: - Orders
