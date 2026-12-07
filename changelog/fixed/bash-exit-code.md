@@ -1,1 +1,0 @@
-- **Server:** A failed `bash` row shows its exit code (`exit 2`) instead of `exit ?`, in live chats, history and imported Pi sessions.

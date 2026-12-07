@@ -1,1 +1,0 @@
-- **Server:** `OPPI_STATE_STORE_URL` keeps a server's state in a state store, for a disk that does not last: durable chats write there as they go, and the chat list, Agents, schedules, pins, workspaces, settings and paired devices, plugin data and attachments are copied there and back on a new disk. See [State store](docs/server-admin.md#state-store).

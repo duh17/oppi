@@ -1,1 +1,0 @@
-- **Client:** Table headers sort by what a column holds: sizes, durations, month-name and locale dates, relatives like "yesterday", percentages, versions in a version column, ticks and yes/no. A cell that leads with a value ("83 (Dec 1)") sorts by it; unrelated short values offer no sort; the header rule is a hairline.

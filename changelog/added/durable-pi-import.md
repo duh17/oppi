@@ -1,1 +1,0 @@
-- **Server:** A terminal Pi session can be imported as a durable session: its messages, tool calls, diffs, images, and compactions come in as finished history, and your next message continues it. Pass `--engine durable`; durable-only servers always import this way, other imports stay Classic. See [Sessions](docs/sessions.md#import-a-terminal-pi-session).

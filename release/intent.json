@@ -3,21 +3,21 @@
   "components": {
     "server": {
       "release": true,
-      "version": "0.58.0"
+      "version": "0.59.0"
     },
     "mirror": {
       "release": true,
-      "version": "0.58.0"
+      "version": "0.59.0"
     },
     "ios": {
       "release": true,
       "target": "Oppi",
       "marketingVersion": "1.2",
-      "build": 62,
-      "whatsNewFromBuild": 62
+      "build": 63,
+      "whatsNewFromBuild": 63
     }
   },
   "candidateTTLHours": 336,
-  "whatToTestPath": ".internal/release-notes/testflight-build-62-what-to-test.md",
-  "changelogPath": ".internal/release-notes/testflight-build-62-changelog.md"
+  "whatToTestPath": ".internal/release-notes/testflight-build-63-what-to-test.md",
+  "changelogPath": ".internal/release-notes/testflight-build-63-changelog.md"
 }

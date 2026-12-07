@@ -104,42 +104,49 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 62 · Changes since Build 61
+    /// Build 63 · Changes since Build 62
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
-            id: "pair-by-code",
-            icon: .symbol("number.square"),
+            id: "faster-reconnect",
+            icon: .symbol("bolt.horizontal.circle"),
             iconColor: \.blue,
-            title: String(localized: "Pair by Code"),
-            description: String(localized: "Type your server's address and the 12-character code from oppi pair --code, instead of moving a pairing link to the phone.")
+            title: String(localized: "Faster Reconnect"),
+            description: String(localized: "A server waking from sleep connects on its own and says it is waking up. After a restart, the server answers right away while it reopens your chats.")
+        ),
+        WhatsNewFeature(
+            id: "plugin-pages",
+            icon: .symbol("puzzlepiece.extension"),
+            iconColor: \.purple,
+            title: String(localized: "Plugin Pages"),
+            description: String(localized: "Plugin pages reconnect after a network change or a server restart, and can show a short note under the title.")
+        ),
+        WhatsNewFeature(
+            id: "pairing",
+            icon: .symbol("number.square"),
+            iconColor: \.orange,
+            title: String(localized: "Pairing"),
+            description: String(localized: "A server that no longer accepts this device says so, and Pair Again works from there. Remove Server says you need a new code to reconnect.")
         ),
         WhatsNewFeature(
             id: "markdown-tables",
             icon: .symbol("tablecells"),
             iconColor: \.green,
             title: String(localized: "Markdown Tables"),
-            description: String(localized: "Lists written as HTML draw as lines inside table cells, and sorting a table keeps the column you scrolled to.")
+            description: String(localized: "Columns sort by what they hold, such as sizes, money, dates and versions. Fixes two crashes in table cells.")
         ),
         WhatsNewFeature(
-            id: "session-import",
-            icon: .symbol("square.and.arrow.down"),
-            iconColor: \.orange,
-            title: String(localized: "Session Import"),
-            description: String(localized: "oppi session import turns a Pi session you started in a terminal into an Oppi session, the same import a workspace's list offers.")
-        ),
-        WhatsNewFeature(
-            id: "plugin-pins",
-            icon: .symbol("puzzlepiece.extension"),
-            iconColor: \.purple,
-            title: String(localized: "Plugin Pins"),
-            description: String(localized: "Plugins can add a pin as oppi pin add does, and a package with only a plugin is now selectable in a durable Agent's plugin list.")
+            id: "voice",
+            icon: .symbol("waveform"),
+            iconColor: \.cyan,
+            title: String(localized: "Voice"),
+            description: String(localized: "Server dictation and read aloud can use any OpenAI-compatible speech host your server names.")
         ),
         WhatsNewFeature(
             id: "more",
             icon: .symbol("ellipsis.circle"),
-            iconColor: \.cyan,
+            iconColor: \.yellow,
             title: String(localized: "And more"),
-            description: String(localized: "The server logs device access with a real last-seen time, plus fixes across pairing, pins and the terminal.")
+            description: String(localized: "Sandbox and provider sign-in hide where a server can't offer them, Picture in Picture plays silent streams, and PDFs open at the top.")
         ),
     ]
 

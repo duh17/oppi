@@ -1,1 +1,0 @@
-- **Client:** Taps register in the guided composer's field while its sheet sets up; before, the first taps did nothing.

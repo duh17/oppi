@@ -1,1 +1,0 @@
-- **Client:** Lists written as HTML (`<ul>`, `<ol start>`, `<li>`) draw as bulleted or numbered lines, in chat text and inside table cells, instead of the raw tags. Items may leave off `</li>`, and nesting indents up to three levels.

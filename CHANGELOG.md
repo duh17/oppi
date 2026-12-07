@@ -16,6 +16,60 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 ## [Unreleased]
 <!-- Entries for the next release are fragments in changelog/; the release cut moves them here. Don't add entries to this section. -->
 
+## [0.59.0] - 2026-12-07
+
+Target: iOS `1.2` Build `63` (the first App Store release), `oppi-server@0.59.0`, and `oppi-mirror@0.59.0` (Pi and pi-durable 1.8.0).
+
+A device can pair by typing a server's address and a code, and a server that no longer accepts it says so, with Pair Again, instead of loading forever. A sleeping server connects on its own when it wakes, and the server accepts connections right away after a restart while it brings chats back in the background. Plugin pages reconnect after a network change or a server restart and can show a note under the bar. Tables sort by what a column holds, and HTML lists draw inside cells. Hosted servers can drop Classic sessions, sandbox VMs and provider sign-in, keep their state in a state store, and use any OpenAI-compatible host for dictation and read aloud.
+
+### Added
+
+- **Client/Server:** A device can pair from a code instead of a link: `oppi pair --code` prints a 12-character code (one device, or up to 10 with `--max-uses`), and **Set Up a Computer → Enter Manually** takes the HTTPS address and that code. Minting one needs an origin the phone trusts (`publicUrl`, Tailscale TLS, or a manual certificate). `oppi devices list` shows a real last-seen time.
+- **Client:** The new workspace **Sandbox** switch shows only when the server's host has QEMU, so a hosted server no longer offers sandbox VMs it cannot boot. The empty Terminal and Rex pages say they connect from this device to your own computer.
+- **Server:** A **Provider Sign-In** switch in Server Settings (`features.providerAuth`) turns off sign-in, API keys, and sign-out for a server whose providers are set up outside Oppi, and ends sign-ins still running; **Model Providers** then says so instead of offering **Connect**.
+- **Server:** `oppi config set profile durable-only` runs a server with only durable sessions, for a cloud deploy: Classic, Incognito, and Oppi Mirror are turned off and refused, terminal Pi sessions import as durable copies, Pi extensions without a plugin leave the extension list, and nothing is deleted. See [Durable-only servers](docs/sessions.md#durable-only-servers).
+- **Client:** Against a durable-only server, the app hides the Classic and Incognito pills, the Engine constraint, the Durable Sessions switches, and Resume and fork on classic sessions.
+- **Server:** A terminal Pi session can be imported as a durable session: its messages, tool calls, diffs, images, and compactions come in as finished history, and your next message continues it. Pass `--engine durable`; durable-only servers always import this way, other imports stay Classic. See [Sessions](docs/sessions.md#import-a-terminal-pi-session).
+- **Client:** Lists written as HTML (`<ul>`, `<ol start>`, `<li>`) draw as bulleted or numbered lines, in chat text and inside table cells, instead of the raw tags. Items may leave off `</li>`, and nesting indents up to three levels.
+- **Server:** Server dictation can use any OpenAI-compatible transcription host with `asr.provider: openai`. Its key and base URL come from a Pi model provider (`asr.modelProvider`, such as `openrouter`), or from a keyless local `asr.sttEndpoint`; text appears after each pause. See [Dictation / ASR](server/docs/asr.md).
+- **Client/Server:** A plugin view can set a page `note`: one plain sentence the app shows as a caption under the bar, on the full page, an iPad pane, and a chat drawer. See [Views](docs/extensions/views.md).
+- **Server:** Plugins can add a pin with `oppiHost().pins().add(target, { label? })`, checked as `oppi pin add` checks it, including a plugin's own chat view. See [Plugins](docs/extensions/plugins.md#pin-something).
+- **Server:** `oppi session import <path-or-id>` turns a Pi session you started in a terminal into an Oppi session, the same import a workspace's list offers. It takes `--workspace`, `--worktree`, `--name`, `--model`, and `--engine`, prints the session id, and returns the existing session when the file is already imported. See [Sessions](docs/sessions.md#import-a-terminal-pi-session).
+- **Server:** `OPPI_STATE_STORE_URL` keeps a server's state in a state store, for a disk that does not last: durable chats write there as they go, and the chat list, Agents, schedules, pins, workspaces, settings and paired devices, plugin data and attachments are copied there and back on a new disk. See [State store](docs/server-admin.md#state-store).
+
+### Changed
+
+- **Server:** After a restart the server accepts connections right away and brings sessions that were open back in the background, several at a time. Opening or messaging one of them brings it back first instead of waiting for the rest; until then it shows as starting.
+- **Client:** Table headers sort by what a column holds: sizes, money, durations, month-name and locale dates, relatives like "yesterday", percentages, versions in a version column, ticks and yes/no. A cell that leads with a value ("83 (Dec 1)") sorts by it; unrelated short values offer no sort; the header rule is thinner.
+- **Server:** Read aloud's OpenAI-compatible backend is now `tts.provider: openai` and streams `pcm` as the host returns it, using a Pi model provider's key and base URL (`tts.modelProvider`) or a keyless local `tts.endpoint`. `tts.responseFormat: "wav"` supports hosts without `pcm`; cloud hosts need `tts.model` and usually `tts.voice`. See [Voice](docs/server-admin.md#voice).
+- **Client:** **Server Settings → Remove Server** now says, before you confirm, that this device will need a new pairing code or link to reconnect.
+
+### Fixed
+
+- **Client:** A paired server waking from sleep now connects on its own: while the app is open it retries every few seconds for about 90 seconds, and the session list, sidebar and other pages say "Connecting to Studio… (waking up)" (with your server's name) instead of showing saved data until you pull to retry.
+- **Client:** Plugin pages such as **Server Metrics** reconnect after the network changes (Wi-Fi to cellular or Tailscale) or the server restarts while the app is away, instead of spinning until the app is relaunched.
+- **Client/Server:** A server that no longer accepts this device (store reset or revoked) now shows "Not Paired with …" with Pair Again on the session list, sidebar, Pinned, plugin pages, iPad panes, the server row and above a chat, instead of loading forever or "Pull to retry". A rate limit or server restart never shows it.
+- **Client:** A Markdown table cell that ends in `<br>`, or holds an `<ol start>` with a huge number, no longer crashes the app.
+- **Client/Server:** A package with only a plugin (`server.ts`) is now selectable in a durable Agent's plugin list, and the editor marks those rows as needing Engine: Durable. The Classic engine cannot load a plugin, so leaving Durable drops them from the selection.
+- **Server:** A failed `bash` row shows its exit code (`exit 2`) instead of `exit ?`, in live chats, history and imported Pi sessions.
+- **Client:** Taps register in the guided composer's field while its sheet sets up; before, the first taps did nothing.
+- **Client:** Lists, including a chat's Jobs drawer, settle a row whose height wavers by a screen pixel instead of laying it out again and again, which is meant to stop the crash some iOS 27.3 devices hit when tapping a running job. A list given the same section or row twice shows it once instead of crashing.
+- **Client:** Picture in Picture starts for a live stream with no sound, such as an ffmpeg test pattern. Before, tapping its button in the stream viewer or a live view's menu did nothing.
+- **Client:** A PDF opens at the top of its first page instead of part-way down it.
+- **Client:** A **Pinned** tile for a file with no preview no longer downloads the file again every time it is drawn.
+- **Server:** Turning a plugin on or off with `oppi extensions enable|disable` or **Extensions** now applies to an open durable session at its next `/reload` (**Reload** in a chat's Context panel), not only once the session reopens. A plugin turned off no longer keeps running, or showing its UI, in a reloaded chat.
+- **Client/Server:** **Share Session** appears in a chat's title menu only when the server can publish a share (GitHub CLI installed and signed in), and a failed share shows the server's reason instead of "Something went wrong".
+- **Client:** Sorting a Markdown table by tapping a column header no longer snaps it back to its first column, so a sort keeps the column you scrolled to.
+
+### Removed
+
+- **Server:** The unsupported `tls.mode` value `cloudflare` is gone; a config that still sets it now fails validation as an unknown mode. Terminate TLS at your reverse proxy and set `publicUrl` plus `proxy.trustedPeers`.
+
+### Migration notes
+
+- **Compatibility:** Build 63 works with `oppi-server@0.57.0` and later, and with a server that speaks a newer protocol. Pairing by code, page notes, the Sandbox and Provider Sign-In switches, **Share Session**'s availability and the "Not Paired" state need `oppi-server@0.59.0`.
+- **Server:** An existing `tts.provider: http` migrates once to `openai`, and its endpoint becomes the OpenAI-style base URL (`/v1` is added when missing). It keeps `responseFormat: "wav"`, so it requests the same WAV audio as before; `http` is no longer read, so a hand-written config with `provider: http` fails validation with the new allowed values.
+
 ## [0.58.0] - 2026-12-03
 
 Target: iOS `1.1.2` Build `61`, `oppi-server@0.58.0`, and `oppi-mirror@0.58.0` (Pi and pi-durable 1.8.0).

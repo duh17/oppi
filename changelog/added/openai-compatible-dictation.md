@@ -1,1 +1,0 @@
-- **Server:** Server dictation can use any OpenAI-compatible transcription host with `asr.provider: openai`. Its key and base URL come from a Pi model provider (`asr.modelProvider`, such as `openrouter`), or from a keyless local `asr.sttEndpoint`; text appears after each pause. See [Dictation / ASR](server/docs/asr.md).

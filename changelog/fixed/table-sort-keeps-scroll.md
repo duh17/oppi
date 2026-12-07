@@ -1,1 +1,0 @@
-- **Client:** Sorting a Markdown table by tapping a column header no longer snaps it back to its first column, so a sort keeps the column you scrolled to.

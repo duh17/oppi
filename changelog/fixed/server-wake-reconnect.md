@@ -1,1 +1,0 @@
-- **Client:** A paired server waking from sleep now connects on its own: while the app is open it retries every few seconds for about 90 seconds, and the session list, sidebar and other pages say "Connecting to Studio… (waking up)" (with your server's name) instead of showing saved data until you pull to retry.

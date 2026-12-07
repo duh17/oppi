@@ -1,1 +1,0 @@
-- **Client:** Lists, including a chat's Jobs drawer, settle a row whose height wavers by a screen pixel instead of laying it out again and again, which is meant to stop the crash some iOS 27.3 devices hit when tapping a running job. A list given the same section or row twice shows it once instead of crashing.
