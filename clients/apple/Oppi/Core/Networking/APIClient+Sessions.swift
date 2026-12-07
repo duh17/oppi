@@ -1,4 +1,46 @@
 import Foundation
+import OSLog
+
+private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "APIClient")
+
+/// A JSON array read row by row: a row that does not decode is logged and skipped,
+/// so one row a newer or older server writes differently cannot empty the whole list.
+/// A value that is not an array still fails.
+struct LossyList<Element: Decodable>: Decodable {
+    let elements: [Element]
+
+    init(from decoder: Decoder) throws {
+        var container = try decoder.unkeyedContainer()
+        var elements: [Element] = []
+        while !container.isAtEnd {
+            do {
+                elements.append(try container.decode(Element.self))
+            } catch {
+                // A failed decode leaves the row in place; this one always succeeds and moves past it.
+                let row = try container.decode(SkippedRow.self)
+                logger.error(
+                    "Skipped an undecodable \(String(describing: Element.self), privacy: .public) row \(row.id ?? "without an id", privacy: .public): \(String(describing: error), privacy: .public)"
+                )
+            }
+        }
+        self.elements = elements
+    }
+
+    /// A row's `id` (or `bucketId`) when it is readable.
+    private struct SkippedRow: Decodable {
+        let id: String?
+
+        private enum CodingKeys: String, CodingKey {
+            case id, bucketId
+        }
+
+        init(from decoder: Decoder) {
+            let container = try? decoder.container(keyedBy: CodingKeys.self)
+            id = (try? container?.decodeIfPresent(String.self, forKey: .id))
+                ?? (try? container?.decodeIfPresent(String.self, forKey: .bucketId))
+        }
+    }
+}
 
 struct CreateWorkspaceSessionConflict: Error, Sendable {
     let sessionId: String
@@ -285,6 +327,11 @@ extension APIClient {
         enum CodingKeys: String, CodingKey {
             case sessionSummaries = "sessions"
         }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            sessionSummaries = try c.decode(LossyList<SessionSummary>.self, forKey: .sessionSummaries).elements
+        }
     }
 
     struct WorkspaceAttentionResponse: Decodable, Sendable {
@@ -347,8 +394,8 @@ extension APIClient {
             sinceMs = try c.decodeIfPresent(Int64.self, forKey: .sinceMs)
             untilMs = try c.decodeIfPresent(Int64.self, forKey: .untilMs)
             serverNow = try c.decode(Int64.self, forKey: .serverNow)
-            active = try c.decodeIfPresent([WorkspaceSessionListRow].self, forKey: .active) ?? []
-            stopped = try c.decodeIfPresent([WorkspaceSessionListRow].self, forKey: .stopped) ?? []
+            active = try c.decodeIfPresent(LossyList<WorkspaceSessionListRow>.self, forKey: .active)?.elements ?? []
+            stopped = try c.decodeIfPresent(LossyList<WorkspaceSessionListRow>.self, forKey: .stopped)?.elements ?? []
         }
     }
 
@@ -358,6 +405,19 @@ extension APIClient {
         let beforeMs: Int64
         let serverNow: Int64
         let buckets: [WorkspaceSessionArchiveBucket]
+
+        enum CodingKeys: String, CodingKey {
+            case workspaceId, status, beforeMs, serverNow, buckets
+        }
+
+        init(from decoder: Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            workspaceId = try c.decode(String.self, forKey: .workspaceId)
+            status = try c.decode(String.self, forKey: .status)
+            beforeMs = try c.decode(Int64.self, forKey: .beforeMs)
+            serverNow = try c.decode(Int64.self, forKey: .serverNow)
+            buckets = try c.decode(LossyList<WorkspaceSessionArchiveBucket>.self, forKey: .buckets).elements
+        }
     }
 
     /// Assembled on device from the sessions, session-buckets, and attention routes; never decoded.
