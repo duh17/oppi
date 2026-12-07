@@ -185,6 +185,36 @@ struct ServerConnectionLifecycleTests {
         #expect(!conn.route.isTransportDemoting)
     }
 
+    @Test(arguments: [
+        (#"{"ok":true,"protocol":2}"#, true),
+        (#"{"ok":true,"protocol":3}"#, true),
+        (#"{"ok":true,"protocol":1}"#, false),
+    ])
+    func automaticProbeAcceptsTheSameOrANewerProtocol(healthBody: String, reachable: Bool) async throws {
+        let conn = ServerConnection()
+        conn.route.networkPathType = { "wifi" }
+        conn.route.setDiscoveredLANEndpoint(makeLANCandidate(host: "192.168.1.42"))
+        #expect(await conn.route.configureForUse(
+            credentials: makeHTTPOnlyCredentials(),
+            serverInfoBootstrap: { _, _ in successfulServerInfo() }
+        ))
+        defer { conn.disconnectStream() }
+        AutomaticProbeURLProtocol.reset(healthBody: healthBody)
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [AutomaticProbeURLProtocol.self]
+        var verdict: Bool?
+        conn.route.automaticRouteReachabilityProbe = { selection, credentials, route in
+            let probe = await ServerRouteController.probeAutomaticRoute(
+                selection, credentials: credentials, route: route, configuration: configuration
+            )
+            verdict = probe
+            return false
+        }
+        await conn.route.handlePersistentStreamHealthFailure(.reconnectThreshold(attempt: 4))
+        #expect(AutomaticProbeURLProtocol.requests.map(\.url?.path) == ["/health"])
+        #expect(verdict == reachable)
+    }
+
     @Test func staleTailnetProbeDoesNotSpendRestartBudgetOrReplaceSocket() async throws {
         let original = TailnetTransportRoute.snapshot
         defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
@@ -1002,16 +1032,25 @@ private final class ListRefreshRequestLog: @unchecked Sendable {
 private final class AutomaticProbeURLProtocol: URLProtocol, @unchecked Sendable {
     private static let lock = NSLock()
     nonisolated(unsafe) private static var recorded: [URLRequest] = []
+    nonisolated(unsafe) private static var body = #"{"ok":false,"protocol":2}"#
     static var requests: [URLRequest] { lock.withLock { recorded } }
-    static func reset() { lock.withLock { recorded = [] } }
+    static func reset(healthBody: String = #"{"ok":false,"protocol":2}"#) {
+        lock.withLock {
+            recorded = []
+            body = healthBody
+        }
+    }
     override class func canInit(with request: URLRequest) -> Bool { true }
     override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
     override func startLoading() {
         do {
-            Self.lock.withLock { Self.recorded.append(request) }
+            let healthBody = Self.lock.withLock {
+                Self.recorded.append(request)
+                return Self.body
+            }
             let response = (try #require(HTTPURLResponse(url: (testUnwrap(request.url)), statusCode: 200, httpVersion: nil, headerFields: nil)))
             client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: Data(#"{"ok":false,"protocol":2}"#.utf8))
+            client?.urlProtocol(self, didLoad: Data(healthBody.utf8))
             client?.urlProtocolDidFinishLoading(self)
         } catch {
             client?.urlProtocol(self, didFailWithError: error)

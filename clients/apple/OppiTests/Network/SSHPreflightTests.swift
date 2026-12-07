@@ -447,3 +447,64 @@ struct SSHPairMintTests {
         }
     }
 }
+
+@Suite("SSH health protocol check")
+struct SSHHealthProtocolCheckTests {
+    /// Runs the probe's own health check under `/bin/sh`, as the computer does,
+    /// with a stand-in `curl` on PATH answering `body`. No network is involved.
+    private func reportsOppiAnswers(_ body: String) throws -> Bool {
+        let home = FileManager.default.temporaryDirectory.appending(path: "ssh-health-\(UUID().uuidString)")
+        let tools = home.appending(path: "bin")
+        try FileManager.default.createDirectory(at: tools, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let curl = tools.appending(path: "curl")
+        try Data("#!/bin/sh\nprintf '%s' \"$OPPI_TEST_BODY\"\n".utf8).write(to: curl)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: curl.path)
+
+        let output = try runShell(
+            "status=$OPPI_TEST_STATUS\n" + SSHPreflightProbe.healthCheck + "\nprintf '%s\\n' \"$healthy\"",
+            environment: [
+                "HOME": home.path,
+                "PATH": "\(tools.path):/usr/bin:/bin",
+                "OPPI_TEST_STATUS": #"{"data":{"status":{"paired":true,"server":{"port":7749,"transport":"https","tlsMode":"self-signed"}}}}"#,
+                "OPPI_TEST_BODY": body,
+            ]
+        )
+        return output.trimmingCharacters(in: .whitespacesAndNewlines) == "1"
+    }
+
+    /// Runs `script` under `/bin/sh` with only `environment` and returns stdout.
+    private func runShell(_ script: String, environment: [String: String]) throws -> String {
+        let output = FileManager.default.temporaryDirectory.appending(path: "shell-out-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: output) }
+        var actions: posix_spawn_file_actions_t?
+        posix_spawn_file_actions_init(&actions)
+        defer { posix_spawn_file_actions_destroy(&actions) }
+        posix_spawn_file_actions_addopen(&actions, 1, output.path, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
+        let argv = ["/bin/sh", "-c", script]
+        let env = environment.map { "\($0.key)=\($0.value)" }
+        var cArgs = argv.map { strdup($0) } + [nil]
+        var cEnv = env.map { strdup($0) } + [nil]
+        defer { (cArgs + cEnv).forEach { free($0) } }
+        var pid: pid_t = 0
+        try #require(posix_spawn(&pid, "/bin/sh", &actions, nil, &cArgs, &cEnv) == 0)
+        var status: Int32 = 0
+        waitpid(pid, &status, 0)
+        try #require((status >> 8) & 0xFF == 0)
+        return try String(contentsOf: output, encoding: .utf8)
+    }
+
+    @Test(arguments: [
+        (#"{"ok":true,"protocol":1}"#, false),
+        (#"{"ok":true,"protocol":2}"#, true),
+        (#"{"ok":true,"protocol":3}"#, true),
+        (#"{"ok":true}"#, false),
+        (#"{"ok":false,"protocol":2}"#, false),
+        ("<html>Another service</html>", false),
+    ])
+    func theHealthCheckAcceptsTheMinimumProtocolOrANewerOne(body: String, answers: Bool) throws {
+        let reported = try reportsOppiAnswers(body)
+        #expect(reported == answers)
+    }
+}

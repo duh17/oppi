@@ -125,8 +125,10 @@ extension TailnetSameUserPairing {
     }
 
     /// Readiness needs an Oppi response, not merely a reachable web server.
-    /// `server/src/server.ts` returns `{ok: true, protocol: 2}` at `/health`.
-    /// System CA trust checks the original HTTPS hostname; redirects are refused.
+    /// `server/src/http-request-gate.ts` answers `{ok: true, protocol: 2}` at `/health`.
+    /// A newer server reports a higher protocol, which this app speaks, so any version from
+    /// `OppiServerProtocol.minimumServerVersion` up counts. System CA trust checks the
+    /// original HTTPS hostname; redirects are refused.
     static func peerHealth(at url: URL) async throws -> Bool {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
@@ -139,7 +141,7 @@ extension TailnetSameUserPairing {
         let (data, response) = try await session.data(for: request)
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let health = try? JSONDecoder().decode(PeerHealthResponse.self, from: data) else { return false }
-        return health.ok && health.protocolVersion == 2
+        return health.ok && health.protocolVersion >= OppiServerProtocol.minimumServerVersion
     }
 
     private struct PeerHealthResponse: Decodable {

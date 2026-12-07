@@ -467,6 +467,7 @@ struct TailnetPeerStatusTests {
 
     @Test(arguments: [
         (#"{"ok":true,"protocol":2}"#, true),
+        (#"{"ok":true,"protocol":3}"#, true),
         ("<html>Another service</html>", false),
         (#"{"ok":true}"#, false),
         (#"{"ok":true,"protocol":1}"#, false),

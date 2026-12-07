@@ -832,8 +832,9 @@ final class ServerRouteController {
     }
 
     /// An auth-free readiness check for automatic recovery only. TLS uses the
-    /// paired pin/name policy; the body proves this is Oppi protocol 2. No bearer,
-    /// credential storage, redirects, APIClient, or device refresh is involved.
+    /// paired pin/name policy; the body proves this is Oppi at
+    /// `OppiServerProtocol.minimumServerVersion` or newer. No bearer, credential
+    /// storage, redirects, APIClient, or device refresh is involved.
     static func probeAutomaticRoute(
         _ selection: EndpointSelection,
         credentials: ServerCredentials,
@@ -864,7 +865,7 @@ final class ServerRouteController {
             guard let response = response as? HTTPURLResponse, response.statusCode == 200,
                   response.url == url,
                   let health = try? JSONDecoder().decode(Health.self, from: data) else { return false }
-            return health.ok && health.protocol == 2
+            return health.ok && health.protocol >= OppiServerProtocol.minimumServerVersion
         } catch {
             return false
         }

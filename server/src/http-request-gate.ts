@@ -29,6 +29,14 @@ import type { ApiError } from "./types.js";
 // Same component as the rest of the server shell: these events predate the split.
 const log = createLogger({ base: { component: "server" } });
 
+/**
+ * The Oppi HTTP protocol this server speaks. One value answers both ways it is advertised:
+ * every response carries it in `X-Oppi-Protocol`, and `/health` repeats it as `protocol`.
+ * A client accepts this version or a newer one; raising it is a deliberate wire change, so
+ * the app's checks move in the same release.
+ */
+export const OPPI_PROTOCOL_VERSION = 2;
+
 export type AuthenticationResult =
   { ok: true; principal: RequestPrincipal } | { ok: false; reason: string; deviceId?: string };
 
@@ -182,7 +190,7 @@ export class HttpRequestGate {
     const path = url.pathname;
     const method = req.method || "GET";
 
-    res.setHeader("X-Oppi-Protocol", "2");
+    res.setHeader("X-Oppi-Protocol", String(OPPI_PROTOCOL_VERSION));
 
     // Record HTTP duration and body bytes when the response finishes. One
     // gating decision covers both. Routine health, stats, capability, session
@@ -225,7 +233,11 @@ export class HttpRequestGate {
 
     if (path === "/health" && (method === "GET" || method === "HEAD")) {
       res.writeHead(200, { "Content-Type": "application/json" });
-      res.end(method === "HEAD" ? undefined : JSON.stringify({ ok: true, protocol: 2 }));
+      res.end(
+        method === "HEAD"
+          ? undefined
+          : JSON.stringify({ ok: true, protocol: OPPI_PROTOCOL_VERSION }),
+      );
       return undefined;
     }
 

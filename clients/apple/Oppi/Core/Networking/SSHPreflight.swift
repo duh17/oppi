@@ -27,9 +27,10 @@ enum SSHPreflightProbe {
     """
 
     /// Sets `healthy=1` when `$status` (`oppi status --json`) says HTTPS and
-    /// loopback `/health` answers as Oppi. Config that says HTTPS while the
-    /// server is stopped does not. curl is tried first; Node (which Oppi
-    /// already needs) and wget cover a Linux host without curl.
+    /// loopback `/health` answers as Oppi at `OppiServerProtocol.minimumServerVersion`
+    /// or newer. Config that says HTTPS while the server is stopped does not.
+    /// curl is tried first; Node (which Oppi already needs) and wget cover a
+    /// Linux host without curl.
     static let healthCheck = """
     healthy=0
     transport=$(printf '%s' "$status" | sed -n 's/.*"transport"[[:space:]]*:[[:space:]]*"\\([^\"]*\\)".*/\\1/p' | head -n 1)
@@ -49,7 +50,14 @@ enum SSHPreflightProbe {
         body=$(wget -qO- --max-redirect=0 --no-proxy --no-hsts --no-check-certificate --timeout=5 "https://127.0.0.1:${port}/health" || true)
       fi
       case "$body" in
-        *'"ok":true'*'"protocol":2'*|*'"ok": true'*'"protocol": 2'*) healthy=1 ;;
+        *'"ok":true'*|*'"ok": true'*)
+          protocol=$(printf '%s' "$body" | sed -n 's/.*"protocol"[[:space:]]*:[[:space:]]*\\([0-9][0-9]*\\).*/\\1/p' | head -n 1)
+          case "$protocol" in
+            ''|*[!0-9]*) protocol= ;;
+          esac
+          if [ -n "$protocol" ] && [ "$protocol" -ge \(OppiServerProtocol.minimumServerVersion) ]; then
+            healthy=1
+          fi ;;
       esac
     fi
     """

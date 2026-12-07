@@ -20,6 +20,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Server } from "../src/server.js";
+import { OPPI_PROTOCOL_VERSION } from "../src/http-request-gate.js";
 import { materializeToolMediaContentBlocks } from "../src/session-attachments.js";
 import {
   discoverLocalSessions,
@@ -178,7 +179,9 @@ describe("health", () => {
     expect(res.status).toBe(200);
     const body = await res.json();
     expect(body.ok).toBe(true);
-    expect(body.protocol).toBeTypeOf("number");
+    // Body and header are the same advertised protocol version.
+    expect(body.protocol).toBe(OPPI_PROTOCOL_VERSION);
+    expect(res.headers.get("x-oppi-protocol")).toBe(String(OPPI_PROTOCOL_VERSION));
   });
 
   it("does not set Access-Control-Allow-* headers", async () => {
