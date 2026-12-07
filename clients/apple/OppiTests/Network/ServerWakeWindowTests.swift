@@ -48,4 +48,18 @@ struct ServerWakeWindowTests {
         #expect(!window.isWaking)
         #expect(window.retryDelay(.seconds(30)) == .seconds(30))
     }
+
+    /// The setup ladder climbs to 30 s, but an active scene retries within the
+    /// cap and an inactive one keeps the ladder it had.
+    @Test func anActiveSceneCapsAutomaticRetriesAndBackgroundKeepsTheBackoff() {
+        let window = ServerWakeWindow()
+        window.sceneIsActive = true
+        #expect(window.retryDelay(ServerRouteController.setupRetryDelay(attempt: 5)) == ServerWakeWindow.foregroundRetryCap)
+        #expect(window.retryDelay(.seconds(2)) == .seconds(2), "a wait already inside the cap is unchanged")
+        #expect(window.retryDelay(seconds: 15) == 4, "the streams' 15 s cap also follows the scene")
+
+        window.sceneIsActive = false
+        #expect(window.retryDelay(ServerRouteController.setupRetryDelay(attempt: 5)) == .seconds(30))
+        #expect(window.retryDelay(seconds: 15) == 15)
+    }
 }

@@ -139,18 +139,30 @@ final class ServerRouteController {
     /// pass left it with no client for a reason waiting can clear: a rebuild that
     /// tore the route down while the server was restarting. Nothing else retries
     /// it: a returning Bonjour advertisement is ignored after a LAN demotion and
-    /// there is no stream left to fail. `attempt` counts passes this timer ran;
-    /// `task` is the pending wait. First setup (no credentials yet) is
-    /// `ConnectionCoordinator`'s retry.
-    @ObservationIgnored private var rebuildRetry: (attempt: Int, task: Task<Void, Never>?)?
+    /// there is no stream left to fail. `attempt` counts passes this timer ran,
+    /// `delay` is the wait it was armed with, and `task` is that pending wait.
+    /// First setup (no credentials yet) is `ConnectionCoordinator`'s retry.
+    @ObservationIgnored private var rebuildRetry: (attempt: Int, delay: Duration, task: Task<Void, Never>?)?
     /// The server was removed: a pass still in flight must not arm another wait.
     @ObservationIgnored private var rebuildRetryEnded = false
     /// Whether the server stopped answering in the foreground and gets its time to
     /// wake: it shortens every automatic retry wait of this connection.
     let wake = ServerWakeWindow()
 
+    /// The app's scene is active. Follows `wake`, and caps a wait armed while
+    /// the app was inactive when the scene comes back.
+    var sceneIsActive: Bool {
+        get { wake.sceneIsActive }
+        set {
+            wake.sceneIsActive = newValue
+            guard newValue else { return }
+            capPendingRebuildRetryForForeground()
+        }
+    }
+
     /// 1, 2, 4, 8, 16 s, then 30 s: the wait before an automatic retry of a
-    /// setup pass that failed for a reason waiting can clear.
+    /// setup pass that failed for a reason waiting can clear. Scheduling caps
+    /// it (`ServerWakeWindow.retryDelay`) while the app is active.
     nonisolated static func setupRetryDelay(attempt: Int) -> Duration {
         .seconds(min(30, 1 << min(attempt, 5)))
     }
@@ -469,16 +481,33 @@ final class ServerRouteController {
             endRebuildRetry()
             return
         }
-        let attempt = rebuildRetry?.attempt ?? 0
+        armRebuildRetry(attempt: rebuildRetry?.attempt ?? 0)
+    }
+
+    /// The wait is computed now, from the scene's state: active caps it at
+    /// `foregroundRetryCap`, inactive keeps the full setup backoff.
+    private func armRebuildRetry(attempt: Int) {
         let delay = wake.retryDelay(Self.setupRetryDelay(attempt: attempt))
         let task = Task { @MainActor [weak self] in
             guard let sleep = self?.rebuildRetrySleep else { return }
             do { try await sleep(delay) } catch { return }
             guard !Task.isCancelled, let self, !self.rebuildRetryEnded else { return }
-            self.rebuildRetry = (attempt + 1, nil)
+            self.rebuildRetry = (attempt + 1, delay, nil)
             await self.reevaluateNetworkEndpointAtBoundary()
         }
-        rebuildRetry = (attempt, task)
+        rebuildRetry = (attempt, delay, task)
+    }
+
+    /// A long wait armed while the app was inactive must not keep the user
+    /// waiting after it returns: re-arm it at the foreground cap.
+    private func capPendingRebuildRetryForForeground() {
+        guard let host,
+              let retry = rebuildRetry,
+              let task = retry.task,
+              retry.delay > ServerWakeWindow.foregroundRetryCap else { return }
+        task.cancel()
+        rebuildRetry = (retry.attempt, retry.delay, nil)
+        armRebuildRetryIfNeeded(host: host)
     }
 
     /// The server was removed. The connection can outlive its removal (callers

@@ -140,11 +140,64 @@ struct ServerConnectionLANTransportTests {
         #expect(await clock.pendingCount == 1)
     }
 
+    /// An active scene never waits longer than the foreground cap between
+    /// attempts. The first failure opens the 90 s waking window (2 s cap); past
+    /// it the same ladder would reach 16 s and 30 s, but active stays at 4 s.
+    @Test func rebuildRetryKeepsTheForegroundCap() async {
+        let clock = ManualRetryClock()
+        let windowClock = ManualRetryClock()
+        let server = TestServerAnswer()
+        let connection = await connectionWaitingOnRebuildRetry(clock: clock, server: server)
+        connection.route.wake.sleep = { try await windowClock.sleep($0) }
+        connection.route.sceneIsActive = true
+
+        await clock.fire()
+        #expect(await clock.waitForSleepers(1))
+        #expect(await windowClock.waitForSleepers(1), "the failure opens the waking window")
+        await windowClock.fire()
+        #expect(await waitUntilOnMain { !connection.route.wake.isWaking })
+        #expect(await clock.delays == [1, 2].map { Duration.seconds($0) })
+
+        for _ in 0..<4 {
+            await clock.fire()
+            #expect(await clock.waitForSleepers(1))
+        }
+
+        #expect(await clock.delays == [1, 2, 4, 4, 4, 4].map { Duration.seconds($0) })
+    }
+
+    /// A wait armed in the background keeps the 30 s backoff; returning to the
+    /// foreground re-arms it at the cap instead of leaving the user waiting.
+    @Test func foregroundReturnReschedulesALongRebuildWaitAtTheCap() async {
+        let clock = ManualRetryClock()
+        let server = TestServerAnswer()
+        let connection = await connectionWaitingOnRebuildRetry(clock: clock, server: server)
+
+        for _ in 0..<5 {
+            await clock.fire()
+            #expect(await clock.waitForSleepers(1))
+        }
+        #expect(await clock.delays == [1, 2, 4, 8, 16, 30].map { Duration.seconds($0) })
+
+        connection.route.sceneIsActive = true
+        #expect(await clock.waitForCancelled(1), "the background wait must be replaced")
+        #expect(await clock.pendingCount == 1)
+        #expect(await clock.delays.last == ServerWakeWindow.foregroundRetryCap)
+
+        server.failure = nil
+        await clock.fire()
+        for _ in 0..<2_000 where connection.apiClient == nil { await Task.yield() }
+        #expect(connection.apiClient != nil)
+        #expect(await clock.pendingCount == 0)
+        #expect(await clock.delays == [1, 2, 4, 8, 16, 30, 4].map { Duration.seconds($0) })
+    }
+
     /// An established LAN connection whose server just went down: Bonjour
     /// dropped, the paired rebuild timed out, and one retry wait is pending.
     private func connectionWaitingOnRebuildRetry(
         clock: ManualRetryClock,
-        server: TestServerAnswer
+        server: TestServerAnswer,
+        failure: Error = URLError(.timedOut)
     ) async -> ServerConnection {
         let connection = ServerConnection()
         connection.route.rebuildRetrySleep = { try await clock.sleep($0) }
@@ -167,7 +220,7 @@ struct ServerConnectionLANTransportTests {
         )
         #expect(connection.transportPath == .lan)
 
-        server.failure = URLError(.timedOut)
+        server.failure = failure
         await connection.route.setDiscoveredLANEndpoint(nil)?.value
         #expect(connection.apiClient == nil)
         #expect(await clock.waitForSleepers(1))
@@ -224,6 +277,18 @@ struct ServerConnectionLANTransportTests {
             tlsCertFingerprint: tlsFingerprint
         )
     }
+}
+
+/// True once `condition` holds; false after five seconds, so a regression
+/// fails the test instead of hanging the run.
+@MainActor
+private func waitUntilOnMain(_ condition: () -> Bool) async -> Bool {
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while !condition() {
+        guard ContinuousClock.now < deadline else { return false }
+        try? await Task.sleep(for: .milliseconds(2))
+    }
+    return true
 }
 
 /// What the fake server answers `/server/info` with: nil is up.

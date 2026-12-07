@@ -1237,14 +1237,14 @@ final class ConnectionCoordinator {
     /// A connection whose server wake window (`ServerWakeWindow`) follows the scene.
     private func makeConnection() -> ServerConnection {
         let connection = ServerConnection(seenStorage: seenStorage)
-        connection.route.wake.sceneIsActive = sceneIsActive
+        connection.route.sceneIsActive = sceneIsActive
         return connection
     }
 
     /// The scene is active: resume the waits that going inactive stopped.
     func sceneDidBecomeActive() {
         sceneIsActive = true
-        for connection in connections.values { connection.route.wake.sceneIsActive = true }
+        for connection in connections.values { connection.route.sceneIsActive = true }
         for serverId in initialSetupRetries.keys { armInitialSetupRetry(serverId) }
     }
 
@@ -1252,7 +1252,7 @@ final class ConnectionCoordinator {
     /// its place in the backoff and resumes when the scene is active again.
     func sceneDidResignActive() {
         sceneIsActive = false
-        for connection in connections.values { connection.route.wake.sceneIsActive = false }
+        for connection in connections.values { connection.route.sceneIsActive = false }
         for serverId in initialSetupRetries.keys {
             initialSetupRetries[serverId]?.task?.cancel()
             initialSetupRetries[serverId]?.task = nil
@@ -1283,7 +1283,8 @@ final class ConnectionCoordinator {
     private func armInitialSetupRetry(_ serverId: String) {
         guard sceneIsActive, let retry = initialSetupRetries[serverId], retry.task == nil else { return }
         let ladder = ServerRouteController.setupRetryDelay(attempt: retry.attempt)
-        let delay = connections[serverId]?.route.wake.retryDelay(ladder) ?? ladder
+        let delay = connections[serverId]?.route.wake.retryDelay(ladder)
+            ?? min(ladder, ServerWakeWindow.foregroundRetryCap)
         initialSetupRetries[serverId]?.task = Task { @MainActor [weak self] in
             do { try await self?.initialSetupRetrySleep(delay) } catch { return }
             // A wait that ends as the scene goes inactive is stale: its entry

@@ -4,13 +4,19 @@ import Foundation
 /// front. A sleeping Mac takes 36–80 s to answer again; for `length` after the
 /// first attempt it did not answer, every automatic retry of this connection
 /// waits at most `retryCap`, and screens say they are connecting to it instead
-/// of showing saved data with no word. Past `length` the retries go back to
-/// their usual backoff and screens to their offline state. A server that
-/// answers closes the window; the window opens only while the scene is active.
+/// of showing saved data with no word. Past `length` the screens go back to
+/// their offline state, while an active scene still keeps retries within
+/// `foregroundRetryCap`; only a backgrounded app uses the full backoff. A server
+/// that answers closes the window; the window opens only while the scene is
+/// active.
 @MainActor @Observable
 final class ServerWakeWindow {
     nonisolated static let length: Duration = .seconds(90)
     nonisolated static let retryCap: Duration = .seconds(2)
+    /// No automatic retry waits longer than this while the scene is active: a
+    /// server that becomes ready is attempted again within a look, not after the
+    /// setup backoff's 30 s.
+    nonisolated static let foregroundRetryCap: Duration = .seconds(4)
 
     /// The server has not answered since an attempt failed, in the foreground,
     /// less than `length` ago.
@@ -70,15 +76,18 @@ final class ServerWakeWindow {
         }
     }
 
-    /// `delay`, or `retryCap` while the server is waking.
+    /// `delay`, capped to `retryCap` while the server is waking and to
+    /// `foregroundRetryCap` while the scene is active. Inactive keeps `delay`.
     func retryDelay(_ delay: Duration) -> Duration {
-        isWaking ? min(delay, Self.retryCap) : delay
+        if isWaking { return min(delay, Self.retryCap) }
+        return sceneIsActive ? min(delay, Self.foregroundRetryCap) : delay
     }
 
     /// `retryDelay(_:)` in seconds, for the streams' reconnect waits.
     func retryDelay(seconds: TimeInterval) -> TimeInterval {
-        let cap = Double(Self.retryCap.components.seconds)
-        return isWaking ? min(seconds, cap) : seconds
+        if isWaking { return min(seconds, Double(Self.retryCap.components.seconds)) }
+        guard sceneIsActive else { return seconds }
+        return min(seconds, Double(Self.foregroundRetryCap.components.seconds))
     }
 
     private func close(spent: Bool) {

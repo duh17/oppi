@@ -2006,9 +2006,10 @@ struct ConnectionCoordinatorTests {
         coordinator.connection(for: server.id)?.disconnectAppEventStream()
     }
 
-    /// Past its 90 s to wake, a server that never answered falls back to the
-    /// offline state it had before: no waking words, and the usual backoff.
-    @Test func aServerThatStaysAsleepPastItsWakeWindowFallsBackToTheUsualBackoff() async {
+    /// Past its 90 s to wake, a server that never answered drops the waking
+    /// words, but an active scene keeps retrying at the foreground cap instead
+    /// of the ladder's 30 s. Only going inactive restores the full backoff.
+    @Test func aServerThatStaysAsleepPastItsWakeWindowKeepsForegroundRetriesShort() async {
         let (coordinator, _) = makeCoordinator()
         let server = makeServer(id: "sha256:setup-stays-asleep", name: "Sleepy", host: "studio.tail1234.ts.net")
         coordinator.serverStore.addOrUpdate(server)
@@ -2031,20 +2032,22 @@ struct ConnectionCoordinatorTests {
         }
         #expect(await clock.delays.allSatisfy { $0 <= ServerWakeWindow.retryCap })
 
-        // The window runs out with no answer.
+        // The window runs out with no answer: the waking words go, the foreground
+        // cap stays.
         #expect(await windowClock.delays == [ServerWakeWindow.length])
         await windowClock.fire()
         #expect(await waitUntilOnMain { !connection.route.wake.isWaking })
-        #expect(connection.availability == .reconnecting, "the timer still retries, as before")
+        #expect(connection.availability == .reconnecting, "the timer still retries")
         await clock.fire()
         #expect(await clock.waitForSleepers(1))
-        #expect(await clock.delays.last == ServerRouteController.setupRetryDelay(attempt: 6))
+        #expect(await clock.delays.last == ServerWakeWindow.foregroundRetryCap)
 
         // A new foreground gives the server a new window.
         coordinator.sceneDidResignActive()
         #expect(await clock.waitForCancelled(1))
         coordinator.sceneDidBecomeActive()
         #expect(await clock.waitForSleepers(1))
+        #expect(await clock.delays.last == ServerWakeWindow.foregroundRetryCap, "a resumed wait is capped too")
         await clock.fire()
         #expect(await waitUntilOnMain { connection.route.wake.isWaking })
         coordinator.sceneDidResignActive()
