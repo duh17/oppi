@@ -9,7 +9,11 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { WebSocket, type RawData } from "ws";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
-import { fauxProvider } from "@earendil-works/pi-ai/providers/faux";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  type FauxProviderHandle,
+} from "@earendil-works/pi-ai/providers/faux";
 
 import { runSessionWatch } from "../src/cli/commands/session-watch.js";
 import { DurableHarness } from "../src/durable-harness.js";
@@ -24,6 +28,7 @@ type Frame = Record<string, unknown> & { type: string };
 let dataDir: string;
 let token: string;
 let workspace: Workspace;
+let faux: FauxProviderHandle;
 const servers: Server[] = [];
 const sockets: WebSocket[] = [];
 let previousTls: string | undefined;
@@ -48,7 +53,9 @@ beforeEach(async () => {
     modelsStorePath: join(dataDir, "models-cache.json"),
     refreshOnCreate: false,
   });
-  models.registerNativeProvider(fauxProvider().provider);
+  // Slow enough that a stopped server leaves the turn mid-stream, as a real model call would.
+  faux = fauxProvider({ tokensPerSecond: 5, tokenSize: { min: 1, max: 1 } });
+  models.registerNativeProvider(faux.provider);
   await models.setRuntimeApiKey("faux", "test-only-faux-credential");
   await models.refresh({ allowNetwork: false });
   vi.spyOn(ModelRuntime, "create").mockResolvedValue(models);
@@ -85,6 +92,23 @@ function enrollTestDevice(target: Storage): string {
   });
   if (!result) throw new Error("test device enrollment failed");
   return result.accessToken;
+}
+
+async function callServer<T>(
+  server: Server,
+  path: string,
+  init?: { method?: string; body?: unknown },
+): Promise<T> {
+  const res = await fetch(`https://127.0.0.1:${server.port}${path}`, {
+    method: init?.method ?? "GET",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      ...(init?.body === undefined ? {} : { "Content-Type": "application/json" }),
+    },
+    ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
+  });
+  expect(res.status).toBe(200);
+  return (await res.json()) as T;
 }
 
 function durableSession(storage: Storage, name: string): Session {
@@ -190,4 +214,53 @@ it("serves requests before restoring open sessions, and restores an opened one f
   expect(await waitIdle(20_000)).toMatchObject({ kind: "session", status: "ready" });
   await vi.waitFor(() => expect(restarted.listRestartResume()).toEqual([]), { timeout: 20_000 });
   expect(restarted.getSession(other.id)?.status).toBe("ready");
+}, 90_000);
+
+it("continues a chat that was busy when the server stopped", async () => {
+  const storage = new Storage(dataDir);
+  const session = durableSession(storage, "Busy at shutdown");
+  const first = await startServer(storage);
+  expect((await openSession(first, session)).session).toMatchObject({ status: "ready" });
+
+  // The turn is on the model when the server stops, so the restart queue records it busy.
+  faux.setResponses([
+    fauxAssistantMessage("A reply still streaming when the server stops. ".repeat(40)),
+    fauxAssistantMessage("RESUMED_AFTER_LAZY_RESTORE"),
+  ]);
+  await callServer(first, `/sessions/${session.id}/command`, {
+    method: "POST",
+    body: { type: "prompt", message: "Keep working while the server stops." },
+  });
+  await vi.waitFor(
+    async () =>
+      expect(
+        (await callServer<{ session: Session }>(first, `/sessions/${session.id}`)).session.status,
+      ).toBe("busy"),
+    { timeout: 10_000 },
+  );
+  // Let the stream begin, then stop it before its reply can commit.
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  for (const ws of sockets.splice(0)) ws.terminate();
+  await first.stop();
+  servers.splice(servers.indexOf(first), 1);
+  expect(storage.listRestartResume()).toEqual([
+    expect.objectContaining({ sessionId: session.id, wasBusy: true }),
+  ]);
+
+  const restarted = new Storage(dataDir);
+  const server = await startServer(restarted);
+  // Opening it waits for its store's restore, after which the interrupted turn continues.
+  const opened = openSession(server, session);
+  await vi.waitFor(
+    async () => {
+      const row = await callServer<{ session: Session }>(server, `/sessions/${session.id}`);
+      expect(row.session.status).toBe("ready");
+      expect(row.session.messageCount).toBeGreaterThanOrEqual(2);
+      expect(row.session.lastMessage).toContain("RESUMED_AFTER_LAZY_RESTORE");
+    },
+    { timeout: 30_000 },
+  );
+  // The stream connected while the resumed turn ran, so its first frame is that turn's state.
+  expect((await opened).type).toBe("state");
+  await vi.waitFor(() => expect(restarted.listRestartResume()).toEqual([]), { timeout: 20_000 });
 }, 90_000);
