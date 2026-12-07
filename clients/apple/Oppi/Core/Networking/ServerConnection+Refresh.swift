@@ -565,6 +565,11 @@ extension ServerConnection {
         if apiClient == nil {
             await route.reevaluateNetworkEndpointAtBoundary()
         }
+        // A screen still watching reopens its stream whether or not a route exists yet. With
+        // none, the stream logs "no route" and backs off; the route's commit
+        // (`installAPIClient`) then calls `reconnect`, and a page's Retry works. Leaving it
+        // suspended here would silently drop both until the next foreground.
+        resumePluginScreenStream()
         guard let apiClient else { return }
         noteSleepingServerAtForeground()
 
@@ -583,10 +588,8 @@ extension ServerConnection {
             Task { await refreshStreamCapabilities() }
         }
 
-        // 2. Reopen the global app event stream when foreground recovery finds it stopped, and
-        // the plugin screens' stream for a screen still watching.
+        // 2. Reopen the global app event stream when foreground recovery finds it stopped.
         let streamReopened = resumeAppEventStreamIfStopped()
-        resumePluginScreenStream()
 
         // 3. Refresh global lists as needed (single-flight + freshness-gated). A stream just
         // reopened reads them itself once its handshake lands; reading them here as well

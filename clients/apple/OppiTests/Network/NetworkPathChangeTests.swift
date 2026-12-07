@@ -222,6 +222,109 @@ struct ServerConnectionNetworkPathChangeTests {
     }
 }
 
+// MARK: - Plugin Screen Foreground Resume
+
+/// A plugin page watching when the app goes away can come back to a server it cannot reach
+/// yet. Foreground recovery must un-suspend the page's stream even with no route, or the
+/// route's later commit (`installAPIClient`) and the page's Retry both drop the watch until
+/// another foreground.
+@Suite("Plugin Screen Foreground Resume", .serialized)
+@MainActor
+struct PluginScreenForegroundResumeTests {
+    private struct WatchRig {
+        let conn: ServerConnection
+        let credentials: ServerCredentials
+        let factory: ScriptedScreenSocketFactory
+        let stream: PluginScreenStream
+        let watch: String
+        let first: ScriptedScreenSocket
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func foregroundWithoutARouteResumesTheStreamForTheCommittedRoute() async throws {
+        let rig = try await makeWatchingPage()
+        await failRoutePass(rig)
+
+        rig.conn.prepareForBackground()
+        #expect(rig.first.closeCode == .goingAway)
+        await rig.conn.reconnectIfNeeded()
+        #expect(rig.conn.apiClient == nil, "the foreground route pass failed: the server is unreachable")
+
+        await commitRoute(rig)
+
+        let resumed = try await rig.factory.socket(1)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { resumed.watched == ["list"] },
+                "\(resumed.sent) sockets \(rig.factory.sockets.count)")
+        rig.stream.unwatch(rig.watch)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func retryAfterAForegroundWithoutARouteReopensTheSocketOnceTheRouteCommits() async throws {
+        let rig = try await makeWatchingPage()
+        await failRoutePass(rig)
+
+        rig.conn.prepareForBackground()
+        await rig.conn.reconnectIfNeeded()
+        #expect(rig.conn.apiClient == nil)
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(150)) {
+            rig.factory.sockets.count == 1
+        }, "no route is committed: the stream must not open a socket yet")
+
+        // The page's Retry row, still with no route: it must not be a silent no-op.
+        rig.stream.reconnect()
+        await commitRoute(rig)
+
+        let resumed = try await rig.factory.socket(1)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { resumed.watched == ["list"] },
+                "\(resumed.sent) sockets \(rig.factory.sockets.count)")
+        rig.stream.unwatch(rig.watch)
+    }
+
+    /// A connected page whose socket the stream opened once, before the server goes away.
+    private func makeWatchingPage() async throws -> WatchRig {
+        let conn = ServerConnection()
+        let credentials = makeTestCredentials(
+            host: "plugin-foreground.test",
+            fingerprint: "sha256:plugin-foreground"
+        )
+        #expect(await configureTestConnection(conn, credentials: credentials))
+        let factory = ScriptedScreenSocketFactory(pings: [])
+        conn._pluginScreenWebSocketFactoryForTesting = factory.makeTransport
+        let stream = try #require(PluginScreenStream.shared(for: conn))
+        let watch = stream.watch(entry: "test.entry", scope: "server", page: "list") { _ in }
+        let first = try await factory.socket(0)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { first.watched == ["list"] },
+                "\(first.sent) sockets \(factory.sockets.count)")
+        return WatchRig(
+            conn: conn, credentials: credentials, factory: factory,
+            stream: stream, watch: watch, first: first
+        )
+    }
+
+    /// The server went away: a route pass that reaches nothing commits no client, as at a
+    /// foreground after a reboot with the Mac still off the network.
+    private func failRoutePass(_ rig: WatchRig) async {
+        let configured = await rig.conn.route.reconfigureForExplicitRetry(
+            credentials: rig.credentials,
+            apiClientFactory: { _, _ in makeTestURLProtocolClient(host: rig.credentials.host) },
+            serverInfoBootstrap: { _, _ in throw URLError(.cannotConnectToHost) }
+        )
+        #expect(!configured)
+        #expect(rig.conn.apiClient == nil)
+    }
+
+    /// The route comes back and commits: installing its client is what reconnects the stream.
+    private func commitRoute(_ rig: WatchRig) async {
+        let configured = await rig.conn.route.configureForUse(
+            credentials: rig.credentials,
+            apiClientFactory: { _, _ in makeTestURLProtocolClient(host: rig.credentials.host) },
+            serverInfoBootstrap: { _, _ in makeTestServerInfo() }
+        )
+        #expect(configured)
+        #expect(rig.conn.apiClient != nil)
+    }
+}
+
 // MARK: - Reconnect Delay Sanity (complements WebSocketClientReconnectBackoffTests)
 
 @Suite("Network Path Change — Reconnect Delay Sanity")
