@@ -167,6 +167,20 @@ struct PluginScreenProtocolTests {
         #expect(output.rows.allSatisfy { $0.kind == "item" && $0.link?.hasPrefix("oppi://") == true && $0.drawsAsItself })
     }
 
+    @Test func aPagesNoteDecodesOrReadsAsAbsent() throws {
+        let pages = try Self.fixture().pages
+        let with = try Self.decode(PluginScreenPage.self, try #require(pages["pageNote"]))
+        #expect(with.note?.hasPrefix("This test-only note") == true)
+        // A page that wrote none, as an older server sends: no caption.
+        let without = try Self.decode(PluginScreenPage.self, try #require(pages["runningWork"]))
+        #expect(without.note == nil)
+        // A shape this app cannot read reads as absent, never fails the page.
+        let unreadable = try Self.decode(PluginScreenPage.self, .object([
+            "title": .string("Note"), "note": .number(1), "sections": .array([]),
+        ]))
+        #expect(unreadable.note == nil)
+    }
+
     @Test func theGroupsPagesDecodeTheirCollections() throws {
         let pages = try Self.fixture().pages
         let all = try Self.decode(PluginScreenPage.self, try #require(pages["groups"]))

@@ -110,6 +110,74 @@ struct PluginScreenViewControllerTests {
         #expect(cell.accessibilityElements?.count == 1 && cell.isAccessibilityElement == false)
     }
 
+    @Test("a page's note is its first row, a secondary caption above the first section")
+    func pageNoteLeadsThePage() async throws {
+        let (screen, window) = try show(page: "list")
+        defer { hideTestWindow(window) }
+        let value = try Self.page("pageNote")
+        let page = try JSONDecoder().decode(PluginScreenPage.self, from: JSONEncoder().encode(value))
+        await draw(screen, .value(watch: "w", value: value))
+
+        let note = try #require(page.note)
+        let cell = try #require(
+            views(UICollectionViewListCell.self, "screen.\(Self.entry).list.note", in: screen).first,
+            "the page drew no note"
+        )
+        #expect(cell.isAccessibilityElement && cell.accessibilityLabel == note)
+        let label = try #require(Self.descendants(of: cell).compactMap { $0 as? UILabel }.first)
+        #expect(label.text == note && label.numberOfLines == 0)
+        #expect(label.font.pointSize == UIFont.preferredFont(forTextStyle: .footnote).pointSize)
+        #expect(label.textColor == ThemeRuntimeState.currentPalette().ui.comment)
+
+        // It is the list's first row, and the first section's header follows it on screen.
+        let snapshot = try #require(screen.dataSource?.snapshot())
+        #expect(snapshot.sectionIdentifiers.first == PluginScreenViewController.noteSection)
+        let section = try #require(snapshot.sectionIdentifiers.firstIndex(of: "first"))
+        screen.collectionView.layoutIfNeeded()
+        let header = try #require(screen.collectionView.supplementaryView(
+            forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: section)
+        ))
+        let noteFrame = cell.convert(cell.bounds, to: screen.collectionView)
+        let headerFrame = header.convert(header.bounds, to: screen.collectionView)
+        #expect(noteFrame.maxY <= headerFrame.minY + 0.5, "the note is not above the first section: \(noteFrame), \(headerFrame)")
+        // Just under the bar, as a document's section is, not a card's gap above it.
+        let list = screen.collectionView
+        let top = noteFrame.minY - list.contentOffset.y - list.adjustedContentInset.top
+        #expect(
+            top >= 0 && top <= 8,
+            "the note starts \(top)pt under the bar: frame \(noteFrame.minY), offset \(list.contentOffset.y), inset \(list.adjustedContentInset.top)"
+        )
+    }
+
+    @Test("a page's note holds a holding surface's controls on a line above the caption")
+    func pageNoteHoldsTheHostsControls() async throws {
+        let (screen, window) = try show(page: "list")
+        defer { hideTestWindow(window) }
+        let open = UIButton(type: .system)
+        open.accessibilityIdentifier = "drawer.open"
+        screen.topTrailingControls = open
+        await draw(screen, .value(watch: "w", value: try Self.page("pageNote")))
+
+        let snapshot = try #require(screen.dataSource?.snapshot())
+        let noteSection = try #require(snapshot.sectionIdentifiers.firstIndex(of: PluginScreenViewController.noteSection))
+        screen.collectionView.layoutIfNeeded()
+        let header = try #require(screen.collectionView.supplementaryView(
+            forElementKind: UICollectionView.elementKindSectionHeader, at: IndexPath(item: 0, section: noteSection)
+        ), "the note's section has no header line for the controls")
+        #expect(open.isDescendant(of: header), "the controls did not stay on the note's line")
+        let note = try #require(views(UICollectionViewListCell.self, "screen.\(Self.entry).list.note", in: screen).first)
+        #expect(header.frame.maxY <= note.frame.minY + 0.5, "the controls' line is not above the caption")
+    }
+
+    @Test("a page without a note draws no caption")
+    func pageWithoutNoteDrawsNoCaption() async throws {
+        let (screen, window) = try show(page: "list")
+        defer { hideTestWindow(window) }
+        await draw(screen, .value(watch: "w", value: try Self.page("runningWork")))
+        #expect(views(UICollectionViewListCell.self, "screen.\(Self.entry).list.note", in: screen).isEmpty)
+        #expect(screen.dataSource?.snapshot().sectionIdentifiers.first != PluginScreenViewController.noteSection)
+    }
+
     @Test("an item row opens its page from the row's own item, and says its subtitle and status")
     func itemRowsAreButtons() async throws {
         let (screen, window) = try show(page: "list")

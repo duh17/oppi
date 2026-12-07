@@ -67,6 +67,7 @@ Views can display live work (jobs, builds, subagents), embedded documents, and t
 | Field | On | Purpose |
 |---|---|---|
 | `summary` | page | `{ title, subtitle?, symbol?, status?, since?, progress? }` — populates a chat view's pill and `oppi view show` header |
+| `note` | page | One plain sentence under the bar, above the first section: a caption, not Markdown |
 | `since` | item | Epoch ms; counts up live on screen in a fixed-width column |
 | `progress` | item | Progress bar (`0` to `1`, static) |
 | `status` | item | `{ text, tone }` (`neutral`, `accent`, `success`, `warning`, `danger`) |

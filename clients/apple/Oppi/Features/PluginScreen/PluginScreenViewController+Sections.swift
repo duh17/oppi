@@ -10,6 +10,7 @@ extension PluginScreenViewController {
     /// state and failures, and any section with rows of its own, except one of only notes, tiles
     /// and documents, which stand on the page.
     func onCard(_ id: String, page: PluginScreenPage.Section?) -> Bool {
+        if id == Self.noteSection { return false }
         guard let page else { return id != Self.updateSection }
         return page.rows.contains { row in
             drawnKind(row) != "markdown" && !isNote(row, in: page.id)

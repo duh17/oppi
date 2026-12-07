@@ -1548,6 +1548,41 @@
         }
       ]
     },
+    "pageNote": {
+      "title": "Note",
+      "note": "This test-only note is deliberately long so the caption wraps onto more than one line on a phone, above the first section and its rows.",
+      "sections": [
+        {
+          "id": "first",
+          "header": "First",
+          "rows": [
+            {
+              "kind": "item",
+              "id": "one",
+              "title": "First row",
+              "subtitle": "Under the note"
+            },
+            {
+              "kind": "text",
+              "id": "two",
+              "text": "A row on the first section's card."
+            }
+          ]
+        },
+        {
+          "id": "second",
+          "header": "Second",
+          "rows": [
+            {
+              "kind": "value",
+              "id": "three",
+              "label": "State",
+              "value": "Ready"
+            }
+          ]
+        }
+      ]
+    },
     "dictionary": {
       "title": "Dictation Dictionary",
       "search": {

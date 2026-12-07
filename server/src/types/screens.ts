@@ -340,6 +340,12 @@ export interface ScreenSummary {
  */
 export interface ScreenPage {
   title: string;
+  /**
+   * One plain sentence the app draws under the bar, above the first section: what the page is,
+   * in the author's words. Not Markdown; the app wraps it as a secondary caption. Absent draws
+   * none.
+   */
+  note?: string;
   summary?: ScreenSummary;
   state?: ScreenPageState;
   /**
@@ -359,7 +365,7 @@ export interface ScreenPage {
   submit?: { title: string; action: string; requires?: string[] };
   /**
    * The page as plain text, when its author wrote one. Without it the server builds the text on
-   * demand from the title, the sections' headers and footers, and the rows' `fallback`
+   * demand from the title, the note, the sections' headers and footers, and the rows' `fallback`
    * (`screenPageText`); it is never sent, so no row's text travels twice.
    */
   fallback?: string;

@@ -180,6 +180,9 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     }
 
     let title: String
+    /// One plain sentence under the bar, drawn as a caption above the first section. Absent (or a
+    /// shape this app cannot read) draws none.
+    var note: String?
     /// One this app cannot read (a newer shape) reads as absent: it is drawn nowhere yet.
     var summary: Summary?
     var state: State?
@@ -195,12 +198,13 @@ struct PluginScreenPage: Decodable, Sendable, Equatable {
     var fallback: String?
 
     private enum Keys: String, CodingKey {
-        case title, summary, state, search, switcher, edit, bar, sections, submit, fallback
+        case title, note, summary, state, search, switcher, edit, bar, sections, submit, fallback
     }
 
     init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: Keys.self)
         title = try container.decode(String.self, forKey: .title)
+        note = (try? container.decodeIfPresent(String.self, forKey: .note)) ?? nil
         summary = (try? container.decodeIfPresent(Summary.self, forKey: .summary)) ?? nil
         state = try container.decodeIfPresent(State.self, forKey: .state)
         search = try container.decodeIfPresent(Search.self, forKey: .search)

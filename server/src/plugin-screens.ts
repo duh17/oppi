@@ -91,6 +91,7 @@ function checkScreenVocabulary(value: unknown): string | undefined {
   if (typeof value.title !== "string") return "the page has no title";
   if (value.fallback !== undefined && !isString(value.fallback))
     return "the page's fallback is not text";
+  if (value.note !== undefined && !isText(value.note)) return "the page's note is not text";
   if (value.summary !== undefined && !isSummary(value.summary))
     return "the page's summary needs a title, and its other fields as an item has them";
   if (value.state !== undefined) {
@@ -495,15 +496,17 @@ function clip(text: string, max: number): string {
 }
 
 /**
- * The page as plain text: the author's `fallback` when it wrote one; else the title, the state's
- * words, then each section the page shows (a form's `when` read from its rows' own values) as its
- * header, its rows' `fallback` or computed floors, and its footer. `oppi view show` prints it.
+ * The page as plain text: the author's `fallback` when it wrote one; else the title, the note, the
+ * state's words, then each section the page shows (a form's `when` read from its rows' own
+ * values) as its header, its rows' `fallback` or computed floors, and its footer. `oppi view show`
+ * prints it.
  */
 export function screenPageText(page: ScreenPage): string {
   if (page.fallback !== undefined) return page.fallback;
   const blocks: string[] = [
     lines([
       page.title,
+      page.note,
       page.summary && summaryText(page.summary),
       // The switcher's options, the page's own checked.
       page.switcher?.options

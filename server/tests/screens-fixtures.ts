@@ -58,7 +58,8 @@ import { PROTOCOL_DIR } from "./protocol-fixtures.js";
  * a small catalog, plus a page of one `markdown` row (a chart, a two-column row, a table, all read
  * from its host folder), and `runningWork`, background jobs as a view would draw them (no plugin
  * draws one yet): a summary, items with `since`, `progress`, a Stop button and an output tail
- * behind a disclosure, a collapsed section, and a `tiles` section. Every row kind appears. `groups`
+ * behind a disclosure, a collapsed section, and a `tiles` section. `pageNote` is a test-only page
+ * with a page-level `note`. Every row kind appears. `groups`
  * and `groupsWork` are the example-groups plugin's real pages: a switcher of pages, sections of
  * tiles and of rows with header menus (a submenu with checkmarks), item menus that move an item to
  * each section, Edit's reorderable sections, and in a chat, the chat's own session as a tile. Chat views:
@@ -109,6 +110,7 @@ export function buildScreensFixture() {
     markdown: markdownPage(),
     liveDocument: liveDocumentPage(),
     runningWork: runningWorkPage(),
+    pageNote: pageNote(),
     ...dictionaryPages(),
     ...chatPages(),
     ...groupsPages(),
@@ -478,6 +480,30 @@ function runningWorkPage(): ScreenPage {
           { kind: "item", id: "sim", title: "Simulator", link: "oppi://stream/sim" },
         ],
       },
+    ],
+  };
+}
+
+/**
+ * A test-only page with a page-level `note`: a sentence long enough to wrap on a phone, above a
+ * headed section of rows, so both sides prove the caption and where it sits.
+ */
+function pageNote(): ScreenPage {
+  return {
+    title: "Note",
+    note:
+      "This test-only note is deliberately long so the caption wraps onto more than one line " +
+      "on a phone, above the first section and its rows.",
+    sections: [
+      {
+        id: "first",
+        header: "First",
+        rows: [
+          { kind: "item", id: "one", title: "First row", subtitle: "Under the note" },
+          { kind: "text", id: "two", text: "A row on the first section's card." },
+        ],
+      },
+      { id: "second", header: "Second", rows: [{ kind: "value", id: "three", label: "State", value: "Ready" }] },
     ],
   };
 }

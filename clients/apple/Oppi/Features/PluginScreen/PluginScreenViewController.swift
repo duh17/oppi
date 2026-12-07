@@ -173,6 +173,9 @@ final class PluginScreenViewController: ListScreenController<String, String> {
 
     private static let hostSection = "\u{1}host"
     private static let hostRow = "\u{1}host"
+    /// The page's `note`, its first row, above the host row and every section.
+    static let noteSection = "\u{1}note"
+    private static let noteRow = "\u{1}note"
     private static let stateSection = "\u{1}state"
     private static let noResultsSection = "\u{1}noResults"
     private static let failureSection = "\u{1}failure"
@@ -690,6 +693,11 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         // takes the whole page (`wholeScreenState`) instead of a loading row.
         if unpairedState != nil { return [] }
         var sections: [ListSection<String, String>] = []
+        // The page's note leads it, above the host row and every section; it is absent from an
+        // older server, and from a page that wrote none.
+        if let note = content?.note, !note.isEmpty {
+            sections.append(ListSection(Self.noteSection, items: [Self.noteRow]))
+        }
         // The host row leads the page, or ends it under a switcher's band, which filters what follows.
         let host = showsHost && serverMenu == nil && hostServer != nil
             ? ListSection(Self.hostSection, items: [Self.hostRow]) : nil
@@ -780,7 +788,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             }
             return drawn
         }
-        guard let page, isDocument(page) else { return tableSection(section, page: page, environment: environment) }
+        guard let page, isDocument(page) else {
+            let layout = tableSection(section, page: page, environment: environment)
+            // The page's note sits just under the bar, as a document does, not a card's gap below it.
+            if section == Self.noteSection { layout.contentInsets.top = 4 }
+            return layout
+        }
         var config = UICollectionLayoutListConfiguration(appearance: .insetGrouped)
         config.backgroundColor = .clear
         // A document has no header, unless its line holds the holding surface's controls.
@@ -862,6 +875,7 @@ final class PluginScreenViewController: ListScreenController<String, String> {
     /// A row redraws when what it draws changes. A field never redraws from the draft, so typing
     /// keeps its keyboard and selection.
     override func inputs(of item: String) -> AnyHashable {
+        if item == Self.noteRow { return AnyHashable(content?.note) }
         if item == Self.hostRow {
             // A reconfigured host row would close the server menu it has open.
             let server = hostServer
@@ -1124,6 +1138,14 @@ final class PluginScreenViewController: ListScreenController<String, String> {
             cell.contentConfiguration = ControlViewContent { ControlRowViews.label(text, style: .footnote, color: palette.ui.comment) }
             return
         }
+        if item == Self.noteRow {
+            let note = content?.note ?? ""
+            cell.accessibilityIdentifier = "screen.\(entry).\(page).note"
+            cell.isAccessibilityElement = true
+            cell.accessibilityLabel = note
+            cell.contentConfiguration = ControlViewContent { ControlRowViews.label(note, style: .footnote, color: palette.ui.comment) }
+            return
+        }
         guard let (row, section) = locate(item) else { return }
         let id = identifier(row.id, in: section)
         switch drawnKind(row) {
@@ -1188,10 +1210,12 @@ final class PluginScreenViewController: ListScreenController<String, String> {
         let palette = palette
         guard let (row, section) = locate(item) else {
             // A failed action's row, which `dequeue` draws as a card too, and the page's update
-            // footnote, which has none: their words are `configure`'s.
-            ListScreen.staticRow(cell)
+            // footnote and note, which have none: their words are `configure`'s.
+            ListScreen.staticRow(cell, identifier: item == Self.noteRow ? "screen.\(entry).\(page).note" : nil)
             configure(cell, item: item)
-            if item == Self.updateRow { ListScreen.background(cell, grouped: false, palette: palette) }
+            if item == Self.updateRow || item == Self.noteRow {
+                ListScreen.background(cell, grouped: false, palette: palette)
+            }
             return
         }
         let id = identifier(row.id, in: section)

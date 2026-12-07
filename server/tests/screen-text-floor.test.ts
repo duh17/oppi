@@ -124,6 +124,19 @@ describe("screen text floors", () => {
     });
   });
 
+  it("sends a page's note and reads it under the title, refusing one that is not text", () => {
+    const note = "A test-only page note.";
+    const page = sent(onePage([{ kind: "text", id: "t", text: "Known" }], { note }));
+    expect(page.note).toBe(note);
+    expect(screenPageText(page)).toBe("Things\nA test-only page note.\n\nKnown");
+    expect(screenPageToSend(onePage([], { note: 42 }))).toEqual({
+      problem: "the page's note is not text",
+    });
+    expect(screenPageToSend(onePage([], { note: "" }))).toEqual({
+      problem: "the page's note is not text",
+    });
+  });
+
   it("budgets the page as sent, the author's fallbacks included", () => {
     const rows = (fallback?: string) =>
       Array.from({ length: 200 }, (_, i) => ({
