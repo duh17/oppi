@@ -24,11 +24,24 @@ struct LiveDocumentSourceError: Error, Equatable {
         self.message = message
     }
 
-    /// The refusal a body states, `{ "error": { "code", "message", "param"? } }`; nil for any
-    /// other body, which is not a source's answer (a credential failure, a route the server lacks).
+    /// The refusal a body states: the flat `{ "error": "<sentence>", "code", "param"? }`
+    /// (any status but 401), or the nested `{ "error": { "code", "message", "param"? } }`
+    /// servers wrote before it. Nil for any other body, which is not a source's answer
+    /// (a credential failure, a route the server lacks).
     init?(status: Int, body: Data) {
-        guard let refusal = try? JSONDecoder().decode(Refusal.self, from: body) else { return nil }
-        self.init(status: status, code: refusal.error.code, message: refusal.error.message)
+        let decoder = JSONDecoder()
+        if status != 401, let refusal = try? decoder.decode(FlatRefusal.self, from: body) {
+            self.init(status: status, code: refusal.code, message: refusal.error)
+        } else if let refusal = try? decoder.decode(Refusal.self, from: body) {
+            self.init(status: status, code: refusal.error.code, message: refusal.error.message)
+        } else {
+            return nil
+        }
+    }
+
+    private struct FlatRefusal: Decodable {
+        let error: String
+        let code: String
     }
 
     private struct Refusal: Decodable {

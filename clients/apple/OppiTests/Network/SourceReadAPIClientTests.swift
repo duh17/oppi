@@ -108,6 +108,39 @@ struct SourceReadAPIClientTests {
         }
     }
 
+    @Test func aFlatRefusalCarriesTheServersCodeAndWords() async throws {
+        let scope = TestURLProtocol.routeScope { request in
+            let url = try #require(request.url)
+            let response = try #require(HTTPURLResponse(url: url, statusCode: 404, httpVersion: nil, headerFields: nil))
+            let body = #"{"error":"No data source sampel on this server.","code":"unknown_data_source","param":"source"}"#
+            return (Data(body.utf8), response)
+        }
+        defer { scope.end() }
+        await #expect(throws: LiveDocumentSourceError(
+            status: 404, code: "unknown_data_source", message: "No data source sampel on this server."
+        )) {
+            _ = try await makeTestURLProtocolClient().sourceRead(try LiveDocumentSourcePath("datasource:sampel/series.csv"), defaults: [:])
+        }
+    }
+
+    @Test(arguments: [
+        // Flat, the canonical body.
+        (400, #"{"error":"stat must be one of avg, max.","code":"invalid_param","param":"stat"}"#,
+         LiveDocumentSourceError(status: 400, code: "invalid_param", message: "stat must be one of avg, max.")),
+        // Nested, as servers before the flip write it.
+        (422, #"{"error":{"code":"refused","message":"Host reads are off.","param":"host"}}"#,
+         LiveDocumentSourceError(status: 422, code: "refused", message: "Host reads are off.")),
+        // A coded 401 is a credential failure, never a source's answer.
+        (401, #"{"error":"Token expired.","code":"token_expired"}"#, nil),
+        // A flat body without a code is any route's ordinary error.
+        (404, #"{"error":"Not found"}"#, nil),
+        (502, "<html>Bad gateway</html>", nil),
+        (500, "", nil),
+    ] as [(Int, String, LiveDocumentSourceError?)])
+    func aRefusalBodyIsReadInEitherShape(_ status: Int, body: String, expected: LiveDocumentSourceError?) {
+        #expect(LiveDocumentSourceError(status: status, body: Data(body.utf8)) == expected)
+    }
+
     @Test func maxAgeIsReadFromCacheControl() {
         #expect(APIClient.maxAge("private, max-age=30") == 30)
         #expect(APIClient.maxAge("max-age=2147483648") == 2_147_483_648)
