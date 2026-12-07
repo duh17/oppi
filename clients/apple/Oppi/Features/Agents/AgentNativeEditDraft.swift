@@ -207,21 +207,25 @@ final class AgentNativeEditDraft {
     }
 
     /// The plugins only a durable Agent may name, by the name a session selects: an owner plugin
-    /// with no classic entry.
+    /// with no classic entry, unless a row every engine runs has its name.
     private var durableOnlyPluginNames: Set<String> {
-        guard let serverId = connection.currentServerId else { return [] }
-        return Set(
-            connection.serverResourceStore.extensions(forServer: serverId)
-                .filter { $0.agentSelectableForDurable == true }
-                .map { pluginName($0) }
-        )
+        Set(availablePlugins.filter { $0.agentSelectableForDurable == true }.map { pluginName($0) })
     }
+
+    /// Whether this edit left Durable, so the plugins only durable runs are dropped: the plugin
+    /// list may arrive after the engine was chosen.
+    private var leftDurable = false
 
     /// Sets the engine this Agent requires. Leaving Durable drops the plugins only durable can
     /// run: a classic session cannot load them, and a launch that names one fails.
     func setRequiredEngine(_ engine: SessionEngine?) {
         requiredEngine = engine
-        guard engine != .durable else { return }
+        leftDurable = engine != .durable
+        dropDurableOnlyPlugins()
+    }
+
+    private func dropDurableOnlyPlugins() {
+        guard leftDurable else { return }
         selectedPlugins.subtract(durableOnlyPluginNames)
     }
 
@@ -291,10 +295,12 @@ final class AgentNativeEditDraft {
         where plugin.agentSelectable == true || plugin.agentSelectableForDurable == true {
             let name = pluginName(plugin)
             if let kept = byName[name] {
-                // A built-in wins over the owner's link of it, and a row every engine can name
-                // wins over a durable-only one of the same name.
-                if kept.isBuiltIn || !plugin.isBuiltIn { continue }
-                if kept.agentSelectable == true && plugin.agentSelectable != true { continue }
+                // A built-in wins over the owner's link of it, and of two owner rows, one every
+                // engine can name wins over a durable-only one of the same name.
+                if kept.isBuiltIn { continue }
+                if !plugin.isBuiltIn, kept.agentSelectable == true || plugin.agentSelectable != true {
+                    continue
+                }
             }
             byName[name] = plugin
         }
@@ -434,8 +440,9 @@ final class AgentNativeEditDraft {
     }
 
     var skillCatalogState: AgentResourceCatalogState {
-        guard let serverId = connection.currentServerId else { return .unavailable }
+        // A refusal on a cold launch commits no route, so no server is current yet.
         if connection.devicePairing == .rejected { return .unpaired(serverName: connection.unpairedServerName) }
+        guard let serverId = connection.currentServerId else { return .unavailable }
         let store = connection.serverResourceStore
         let sync = store.syncState(for: .skills, serverId: serverId)
         return AgentResourceCatalogState.resolve(
@@ -447,8 +454,8 @@ final class AgentNativeEditDraft {
     }
 
     var pluginCatalogState: AgentResourceCatalogState {
-        guard let serverId = connection.currentServerId else { return .unavailable }
         if connection.devicePairing == .rejected { return .unpaired(serverName: connection.unpairedServerName) }
+        guard let serverId = connection.currentServerId else { return .unavailable }
         let store = connection.serverResourceStore
         let sync = store.syncState(for: .extensions, serverId: serverId)
         return AgentResourceCatalogState.resolve(
@@ -489,6 +496,7 @@ final class AgentNativeEditDraft {
         isLoadingResources = true
         defer { isLoadingResources = false }
         await connection.serverResourceStore.load(serverId: serverId, api: apiClient)
+        dropDurableOnlyPlugins()
     }
 
     func refreshMcpServers(apiClient: APIClient?) async {
@@ -539,6 +547,7 @@ final class AgentNativeEditDraft {
         }
         isSaving = true
         defer { isSaving = false }
+        dropDurableOnlyPlugins()
 
         do {
             let updated = try await apiClient.updateAgentNative(

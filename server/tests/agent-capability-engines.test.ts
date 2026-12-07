@@ -702,7 +702,10 @@ describe("the compiler gives both engines the same plan", () => {
     // the latter reported `background-jobs` — the plugin seven live Agents name — every time. The
     // reader is asked for a real harness answer, which is where that bug lived.
     const harness = {
-      loadedPackages: [{ name: "notebook" }, { name: "oppi-sql-explorer" }],
+      loadedPackages: [
+        { name: "notebook", extension: { name: "notebook" } },
+        { name: "oppi-sql-explorer", extension: { name: "oppi-sql-explorer" } },
+      ],
       featureBuiltIns: [
         {
           name: "background-jobs",
@@ -712,17 +715,24 @@ describe("the compiler gives both engines the same plan", () => {
       ],
     };
     const loadable = durableLoadablePlugins(harness, "host");
-    expect(loadable).toEqual([
-      "notebook",
-      "oppi-sql-explorer",
-      "background-jobs",
-      "background-jobs",
-    ]);
     expect(missingDurablePlugins(["background-jobs", "notebook"], loadable)).toBeUndefined();
     // `secret` is a classic-only Pi extension: a durable session naming it says so.
     expect(missingDurablePlugins(["secret"], loadable)).toEqual(["secret"]);
     expect(skippedPluginsWarning(["secret"])).toContain("no durable version");
     // A sandbox host reports no built-ins, and the reader says so rather than guessing.
-    expect(durableLoadablePlugins(harness, "sandbox")).toEqual(["notebook", "oppi-sql-explorer"]);
+    expect(
+      missingDurablePlugins(["background-jobs"], durableLoadablePlugins(harness, "sandbox")),
+    ).toEqual(["background-jobs"]);
+  });
+
+  it("does not warn about an owner plugin an Agent names by its extension's name", () => {
+    // Edit Agent saves `digest-sources`, the extension `digest-sources-v2` registers, and a durable
+    // launch loads it under that name: the warning must not claim it has no durable version.
+    const loadable = durableLoadablePlugins(
+      { loadedPackages: [{ name: "digest-sources-v2", extension: { name: "digest-sources" } }] },
+      "host",
+    );
+    expect(missingDurablePlugins(["digest-sources"], loadable)).toBeUndefined();
+    expect(missingDurablePlugins(["digest-sources-v2"], loadable)).toBeUndefined();
   });
 });

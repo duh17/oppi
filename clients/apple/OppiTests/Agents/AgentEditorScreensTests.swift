@@ -718,6 +718,70 @@ struct AgentEditorScreensTests {
         #expect(await screen.waitFor { screen.button("agent.nativeEdit.plugins")?.accessibilityValue == "None" })
     }
 
+    /// A plugin-only package can register the extension name a classic extension also has: an
+    /// Agent names one plugin by that name, and a classic session runs it, whichever row came first.
+    @Test("a plugin every engine runs wins over a durable-only one of the same name")
+    func everyEngineRowWinsOverDurableOnlyRow() {
+        let connection = makeConnection()
+        connection.serverResourceStore.replaceExtensions([
+            AgentEditorURLProtocol.durableOnlyPlugin("secret-server", extensionName: "secret", tools: ["secret_run"]),
+            AgentEditorURLProtocol.piExtension("secret", tools: ["secret_run"]),
+        ], serverId: Self.serverId)
+        let draft = AgentNativeEditDraft(
+            agent: makeAgent(capabilities: AgentCapabilities(plugins: ["secret"]), requiredEngine: .durable),
+            connection: connection,
+            serverName: "mac-studio"
+        )
+
+        draft.setRequiredEngine(nil)
+        #expect(draft.selectedPlugins == ["secret"], "a classic session runs it, so it stays chosen")
+        let row = draft.pluginChoices.filter { $0.name == "secret" }
+        #expect(row.count == 1)
+        #expect(row.first?.isAvailable == true, "\(row)")
+    }
+
+    /// The editor lists its catalog as it opens: an engine chosen before the list arrives still
+    /// drops the plugins only durable runs, on the page and in the save.
+    @Test("leaving Durable before the plugin list loads still drops a durable-only plugin")
+    func leavingDurableBeforeTheCatalogLoads() async throws {
+        let agent = makeAgent(capabilities: AgentCapabilities(plugins: ["durable-only"]), requiredEngine: .durable)
+        AgentEditorURLProtocol.reset()
+        AgentEditorURLProtocol.agent = agent
+        AgentEditorURLProtocol.addExtensions([
+            AgentEditorURLProtocol.durableOnlyPlugin("durable-only", tools: ["durable_only"]),
+        ])
+        let client = AgentEditorURLProtocol.makeClient()
+        let connection = ServerConnection()
+        connection.setPreviewServerId("agent-editor-cold-load")
+        let draft = AgentNativeEditDraft(agent: agent, connection: connection, serverName: "mac-studio")
+
+        draft.setRequiredEngine(nil)
+        await draft.refreshResources(apiClient: client)
+        #expect(draft.selectedPlugins.isEmpty)
+
+        // A list another screen loaded meanwhile: the save drops it all the same.
+        let other = AgentNativeEditDraft(agent: agent, connection: makeConnection(), serverName: "mac-studio")
+        other.setRequiredEngine(nil)
+        other.connection.serverResourceStore.replaceExtensions([
+            AgentEditorURLProtocol.durableOnlyPlugin("durable-only", tools: ["durable_only"]),
+        ], serverId: Self.serverId)
+        let saved = await other.save(apiClient: client)
+        #expect(saved?.definition.capabilities?.plugins == [])
+    }
+
+    /// A refused pairing on a cold launch commits no route, so no server is current yet: the
+    /// catalogs still say the device is unpaired rather than that the server is unavailable.
+    @Test("a refused pairing with no current server shows the catalogs unpaired")
+    func refusedPairingWithoutServerShowsUnpaired() {
+        let connection = ServerConnection()
+        connection.setDevicePairingForTesting(.rejected)
+        let draft = AgentNativeEditDraft(agent: makeAgent(), connection: connection, serverName: "mac-studio")
+
+        #expect(connection.currentServerId == nil)
+        #expect(draft.pluginCatalogState == .unpaired(serverName: connection.unpairedServerName))
+        #expect(draft.skillCatalogState == .unpaired(serverName: connection.unpairedServerName))
+    }
+
     @Test("an unlisted workspace stays choosable when it is already chosen, and the runtime filters the rest")
     func workspacePageFiltersByRuntime() async throws {
         let connection = makeConnection()
@@ -1094,13 +1158,17 @@ private final class AgentEditorURLProtocol: URLProtocol, @unchecked Sendable {
     }
 
     /// A row the server marks for a durable Agent only: an owner plugin with no classic entry.
-    static func durableOnlyPlugin(_ name: String, tools: [String]) -> ServerExtensionSummary {
+    static func durableOnlyPlugin(
+        _ name: String,
+        extensionName: String? = nil,
+        tools: [String]
+    ) -> ServerExtensionSummary {
         ServerExtensionSummary(
             id: "extension_\(name)", name: name, description: "The \(name) plugin.", kind: .directory,
             provenance: provenance("~/.pi/agent/plugins"), path: "/plugins/\(name)", state: .on,
             loadError: nil, warnings: [], isRemovable: false, kinds: [.plugin], source: .owner,
             plugin: ServerPluginSummary(
-                extensionName: name, required: false, enabled: true, runtimes: ["host"],
+                extensionName: extensionName ?? name, required: false, enabled: true, runtimes: ["host"],
                 tools: tools, hooks: [], sections: [], wraps: [], tasks: [], loadError: nil, kept: false
             ),
             agentSelectableForDurable: true

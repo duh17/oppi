@@ -598,8 +598,7 @@ export class ServerResourceService {
   }
 
   /**
-   * Removes built-in row `id`'s plugin, so it no longer loads anywhere, or restores it. The core
-   * (`required`) and an owner's plugin are refused: an owner's is removed by uninstalling it.
+   * Removes built-in row `id`'s plugin everywhere, or restores it; the core and owners' are refused.
    */
   async setBuiltInRemoved(id: string, removed: boolean): Promise<ServerExtensionSummary> {
     return this.withMutationLock(async () => {
@@ -614,11 +613,7 @@ export class ServerResourceService {
           `${plugin.name} is part of Oppi's core and cannot be removed`,
         );
       await this.plugins.setPluginRemoved(plugin.name, removed);
-      const current = (await this.plugins.listPlugins()).plugins.find(
-        (listed) => listed.name === plugin.name,
-      );
-      if (!current) throw new ServerResourceNotFoundError("extension");
-      return pluginRow(id, current, this.agentDir);
+      return this.currentPluginRow(id, plugin.name);
     });
   }
 
@@ -637,10 +632,15 @@ export class ServerResourceService {
         `${plugin.name} is required by the server and cannot be disabled`,
       );
     await this.plugins.setPluginEnabled(plugin.extension, enabled);
-    const { plugins } = await this.plugins.listPlugins();
-    const current = plugins.find((p) => p.name === plugin.name);
-    if (!current) throw new ServerResourceNotFoundError("extension");
-    return pluginRow(id, current, this.agentDir);
+    return this.currentPluginRow(id, plugin.name);
+  }
+
+  /** Plugin `name`'s own row `id` as the extension list now shows it, marked as an Agent's choice. */
+  private async currentPluginRow(id: string, name: string): Promise<ServerExtensionSummary> {
+    const rows = await this.pluginRows(await this.resolveContext());
+    const current = rows.own.get(id);
+    if (current?.name !== name) throw new ServerResourceNotFoundError("extension");
+    return this.asAgentChoice(pluginRow(id, current, this.agentDir), rows);
   }
 
   /**

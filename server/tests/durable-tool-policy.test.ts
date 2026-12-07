@@ -532,12 +532,17 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
       expect(pinned.change.tools.map((tool) => tool.name)).toContain("hacker_news");
       // An attach selects the stored packages by plugin name.
       expect(pinned.doc.extensions?.packages).toEqual(["digest-sources-v2"]);
+      // Edit Agent saves a plugin row by its extension's name, the name a session selects it by.
+      const byExtension = launch(["digest-sources"], agentOptsIn);
+      expect(byExtension.change.tools.map((tool) => tool.name)).toContain("hacker_news");
+      expect(byExtension.doc.extensions?.packages).toEqual(["digest-sources-v2"]);
     }
   });
 
   it("gives a sandbox a host-only package only by an Agent's plugin selection or the workspace's opt-in", () => {
     const hostTool = { name: "host_only" } as unknown as ToolRegistration;
-    const pkg = defineExtension({ name: "host-pkg", tools: [hostTool] });
+    // The package `host-pkg` registers the extension `host-pkg-ext`.
+    const pkg = defineExtension({ name: "host-pkg-ext", tools: [hostTool] });
     const packagesOf = (
       runtime: "host" | "sandbox",
       plugins?: string[],
@@ -594,6 +599,8 @@ describe("durable tool policy, as Pi's createAgentSession", () => {
     // An Agent a sandbox's model picked (`subagent spawn`) needs the workspace's opt-in.
     expect(packagesOf("sandbox", ["host-pkg"], [], false)).not.toContain("host_only");
     expect(packagesOf("sandbox", ["host-pkg"], ["host-pkg.ext"], false)).toContain("host_only");
+    // Named by its extension's name, as Edit Agent saves it, the owner's launch opts in the same.
+    expect(packagesOf("sandbox", ["host-pkg-ext"])).toContain("host_only");
     // A named plugin list is exact: the workspace's opt-in does not add a package to it.
     expect(packagesOf("sandbox", [], ["host-pkg.ext"])).not.toContain("host_only");
   });

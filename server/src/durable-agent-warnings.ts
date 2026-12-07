@@ -6,6 +6,7 @@
  * less than its definition names is worse than one that reports the gap.
  */
 import {
+  durablePluginNames,
   missingDurablePlugins,
   missingAgentSkillsWarning,
   skippedPluginsWarning,
@@ -15,28 +16,26 @@ import type { PluginRuntime } from "./plugin-runtimes.js";
 
 /**
  * The plugin names a durable host can load: its packages, plus Oppi's built-in feature plugins for
- * `runtime`, by plugin and by extension name (`oppi-sql-explorer`, `sql-explorer`).
+ * `runtime`, each by plugin and by extension name (`oppi-sql-explorer`, `sql-explorer`).
  */
 export function durableLoadablePlugins(
   runtime: {
-    readonly loadedPackages: readonly { name: string }[];
-    readonly featureBuiltIns?: readonly {
-      readonly name: string;
+    readonly loadedPackages: readonly Parameters<typeof durablePluginNames>[0][];
+    readonly featureBuiltIns?: readonly (Parameters<typeof durablePluginNames>[0] & {
       readonly runtimes: readonly PluginRuntime[];
-      readonly extension: { readonly name: string };
-    }[];
+    })[];
   },
   which: PluginRuntime,
 ): string[] {
   return [
-    ...runtime.loadedPackages.map((plugin) => plugin.name),
+    ...runtime.loadedPackages.flatMap(durablePluginNames),
     // The built-ins (`background-jobs`) load from the harness, not from `loadedPackages`, and they
     // are what many Agents name, whether the server turns them on for other sessions or not. A
     // stand-in runtime in a test has no built-ins to report. `secret` is not one of them: it is a
     // classic-only Pi extension, so a durable session naming it rightly warns.
     ...(runtime.featureBuiltIns ?? [])
       .filter((plugin) => plugin.runtimes.includes(which))
-      .flatMap((plugin) => [plugin.name, plugin.extension.name]),
+      .flatMap(durablePluginNames),
   ];
 }
 

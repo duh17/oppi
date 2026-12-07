@@ -483,6 +483,38 @@ struct ServerResourceStoreTests {
         #expect(ServerExtensionListPresentation(extensions: [rolledBack], query: "@scope/cached-extension").visibleExtensions == [rolledBack])
     }
 
+    /// Edit Agent lists the rows an Agent may name: a row being switched stays one of them.
+    @Test func optimisticExtensionToggleKeepsTheRowAnAgentChoice() async throws {
+        let durableOnly = extensionSummary(id: "durable-only", state: .on, agentSelectableForDurable: true)
+        let everyEngine = extensionSummary(id: "every-engine", state: .on, agentSelectable: true)
+        let store = configuredStore(skills: [])
+        store.replaceExtensions([durableOnly, everyEngine], serverId: "server-a")
+
+        let gates = [SuspensionGate(), SuspensionGate()]
+        let mutations = zip([durableOnly, everyEngine], gates).map { row, gate in
+            Task { @MainActor in
+                await store.setExtensionEnabled(
+                    id: row.id,
+                    enabled: false,
+                    serverId: "server-a",
+                    request: { _, _ in
+                        await gate.suspend()
+                        throw APIError.server(status: 500, message: "Could not save")
+                    }
+                )
+            }
+        }
+        for gate in gates { await gate.waitUntilSuspended() }
+
+        let pending = store.extensions(forServer: "server-a")
+        #expect(pending.map(\.state) == [.off, .off])
+        #expect(pending.map(\.agentSelectableForDurable) == [true, nil])
+        #expect(pending.map(\.agentSelectable) == [nil, true])
+
+        for gate in gates { await gate.release() }
+        for mutation in mutations { await mutation.value }
+    }
+
     @Test func normalToggleIsOptimisticAndRollsBackOnlyItsRowOnFailure() async {
         let first = skill(id: "first", state: .disabled)
         let second = skill(id: "second", state: .enabled)
@@ -809,7 +841,9 @@ struct ServerResourceStoreTests {
         kind: ServerExtensionKind = .file,
         packageName: String? = nil,
         path: String? = nil,
-        plugin: ServerPluginSummary? = nil
+        plugin: ServerPluginSummary? = nil,
+        agentSelectable: Bool? = nil,
+        agentSelectableForDurable: Bool? = nil
     ) -> ServerExtensionSummary {
         ServerExtensionSummary(
             id: id,
@@ -828,7 +862,9 @@ struct ServerResourceStoreTests {
             isRemovable: false,
             kinds: plugin == nil ? nil : [.plugin, .piExtension],
             source: plugin == nil ? nil : .owner,
-            plugin: plugin
+            plugin: plugin,
+            agentSelectable: agentSelectable,
+            agentSelectableForDurable: agentSelectableForDurable
         )
     }
 }

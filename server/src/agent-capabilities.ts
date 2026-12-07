@@ -343,7 +343,17 @@ export function skillFolderName(filePath: string): string {
   return segments.length >= 2 ? (segments[segments.length - 2] ?? "") : "";
 }
 
-/** The one warning text for a plugin an Agent names that this engine has no version of. */
+/**
+ * The names an Agent may give a durable plugin: its package name, or its extension's name, which
+ * Edit Agent saves (`digest-sources-v2` registers `digest-sources`).
+ */
+export function durablePluginNames(plugin: {
+  readonly name: string;
+  readonly extension: { readonly name: string };
+}): readonly [string, string] {
+  return [plugin.name, plugin.extension.name];
+}
+
 /**
  * The plugins an Agent names that a durable session cannot load. Oppi's built-in owner packages
  * (`background-jobs`) do not appear in the harness's `loadedPackages`, so the caller passes their

@@ -1000,6 +1000,46 @@ describe("plugins on the extension list", () => {
     });
   });
 
+  it("keeps a plugin row an Agent's choice after it is switched or restored", async () => {
+    writePlugin("durable-only");
+    const f = await fixture(callsTool("unused"));
+    const choice = (row: Record<string, unknown>) => ({
+      agentSelectable: row.agentSelectable,
+      agentSelectableForDurable: row.agentSelectableForDurable,
+    });
+    const listed = async (name: string) => choice(rowNamed(await f.rows(), name) as never);
+    const put = async (name: string, action: "enabled" | "removed", value: boolean) => {
+      const row = rowNamed(await f.rows(), name);
+      const answer = await f.route("PUT", `/server/resources/extensions/${row.id}/${action}`, {
+        [action]: value,
+      });
+      expect(answer.status).toBe(200);
+      return choice(answer.body);
+    };
+
+    // The answer to a switch is the row the list shows: an Edit Agent page reads it in place.
+    expect(await put("durable-only", "enabled", false)).toEqual({
+      agentSelectable: undefined,
+      agentSelectableForDurable: true,
+    });
+    expect(await listed("durable-only")).toEqual({
+      agentSelectable: undefined,
+      agentSelectableForDurable: true,
+    });
+    expect(await put("oppi-sql-explorer", "enabled", true)).toEqual({
+      agentSelectable: true,
+      agentSelectableForDurable: undefined,
+    });
+    // A removed built-in brings no tools, so it is no choice; restored, it is one again.
+    expect(await put("oppi-sql-explorer", "removed", true)).toEqual(
+      await listed("oppi-sql-explorer"),
+    );
+    expect(await put("oppi-sql-explorer", "removed", false)).toEqual({
+      agentSelectable: true,
+      agentSelectableForDurable: undefined,
+    });
+  });
+
   it("lists each plugin once with its kinds, source, and what its extension contributes", async () => {
     writePlugin("durable-only", [
       'import { obj } from "oppi/v1/schema";',

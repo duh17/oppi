@@ -7,7 +7,11 @@ import {
 } from "@earendil-works/pi-durable";
 
 import type { AgentDefinition } from "./agent-definition.js";
-import { agentPiTools, type CompiledAgentCapabilities } from "./agent-capabilities.js";
+import {
+  agentPiTools,
+  durablePluginNames,
+  type CompiledAgentCapabilities,
+} from "./agent-capabilities.js";
 import type { LoadedPlugin } from "./plugin-host.js";
 import { DURABLE_MCP_EXTENSION_PREFIX } from "./durable-mcp.js";
 import {
@@ -435,13 +439,15 @@ export function resolveDurableAgent(input: DurableAgentInput): {
   const features = input.features ?? [];
   const featureExtensions = new Set(features.map((plugin) => plugin.extension.name));
   const named = new Set(compiled?.plugins ?? []);
+  const isNamed = (plugin: LoadedPlugin): boolean =>
+    durablePluginNames(plugin).some((name) => named.has(name));
   const chosen: Extension[] = !saved
     ? []
     : [
         ...features
           .filter(
             (plugin) =>
-              (named.has(plugin.name) || named.has(plugin.extension.name)) &&
+              isNamed(plugin) &&
               plugin.extension.name !== input.ask?.name &&
               plugin.extension.name !== input.sessions?.name &&
               plugin.extension.name !== input.notify?.name,
@@ -475,14 +481,17 @@ export function resolveDurableAgent(input: DurableAgentInput): {
         : hasCodemode
           ? kept
           : [...kept, input.codemode];
+  const namedPlugins = loaded.filter(isNamed);
   const optedIn = [
     ...(input.hostExtensionIds ?? []),
-    ...(input.agentOptsIn && compiled ? compiled.plugins : []),
+    ...(input.agentOptsIn && compiled
+      ? [...compiled.plugins, ...namedPlugins.map((entry) => entry.name)]
+      : []),
   ];
   // A saved Agent's owner plugins are the ones it names; a copy keeps the parent's.
   const selectedPlugins = !saved
     ? []
-    : loaded.filter((entry) => named.has(entry.name) && pluginAllowedIn(entry, runtime, optedIn));
+    : namedPlugins.filter((entry) => pluginAllowedIn(entry, runtime, optedIn));
   const packages = selectedPlugins.map((entry) => entry.extension);
   const agentChosen = new Set<Extension>([
     ...chosen,

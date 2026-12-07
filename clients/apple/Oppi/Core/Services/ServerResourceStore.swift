@@ -733,7 +733,9 @@ final class ServerResourceStore {
             contributedToolDetails: resource.contributedToolDetails,
             kinds: resource.kinds,
             source: resource.source,
-            plugin: resource.plugin
+            plugin: resource.plugin,
+            agentSelectable: resource.agentSelectable,
+            agentSelectableForDurable: resource.agentSelectableForDurable
         )
     }
 
