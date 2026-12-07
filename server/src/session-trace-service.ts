@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { access, readFile, realpath, stat } from "node:fs/promises";
 
 import { openVerifiedFile, resolveCurrentFilePath } from "./current-file.js";
-import { isPathWithinRoot } from "./path-utils.js";
+import { canonicalFilePath, isPathWithinRoot } from "./path-utils.js";
 import {
   collectFileMutations,
   computeDiffLines,
@@ -441,7 +441,7 @@ export class SessionTraceService {
         return { kind: "workspace-root-not-found" };
       }
       try {
-        resolved = await realpath(resolve(workRoot, reqPath));
+        resolved = await canonicalFilePath(resolve(workRoot, reqPath));
       } catch (error: unknown) {
         return isPathMissingError(error)
           ? { kind: "current-file-not-found" }

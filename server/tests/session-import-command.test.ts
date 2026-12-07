@@ -3,13 +3,15 @@
  * session with its messages, and importing it again returns that session.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Server } from "../src/server.js";
 import { Storage } from "../src/storage.js";
 import { discoverLocalSessions, getPiSessionsRoot } from "../src/local-sessions.js";
 import { runCli } from "../src/cli/runner.js";
+import { managedWorktreesRoot } from "../src/worktrees.js";
 
 const piSessionId = "cli-import-fixture-0001";
 const sessionName = "Terminal import";
@@ -23,6 +25,27 @@ let fixtureDir: string;
 let fixturePath: string;
 let storage: Storage;
 let server: Server;
+const cleanupPaths: string[] = [];
+
+/** A minimal Pi JSONL: header and one user message. */
+function writePiSession(path: string, id: string, cwd: string): void {
+  const timestamp = "2026-08-01T09:00:00.000Z";
+  writeFileSync(
+    path,
+    `${[
+      { type: "session", id, cwd, timestamp, version: 3 },
+      {
+        type: "message",
+        id: "user-1",
+        parentId: null,
+        timestamp,
+        message: { role: "user", content: userText },
+      },
+    ]
+      .map((line) => JSON.stringify(line))
+      .join("\n")}\n`,
+  );
+}
 
 beforeAll(async () => {
   dataDir = mkdtempSync(join(tmpdir(), "oppi-cli-import-data-"));
@@ -79,6 +102,7 @@ afterAll(async () => {
   rmSync(dataDir, { recursive: true, force: true });
   rmSync(workspaceRoot, { recursive: true, force: true });
   if (fixtureDir) rmSync(fixtureDir, { recursive: true, force: true });
+  for (const path of cleanupPaths) rmSync(path, { recursive: true, force: true });
 });
 
 describe("session import command", () => {
@@ -135,5 +159,84 @@ describe("session import command", () => {
     expect(
       storage.listSessions().filter((session) => session.piSessionFile === fixturePath),
     ).toHaveLength(1);
+  }, 30_000);
+
+  it("rejects more than one session argument", async () => {
+    const result = await runCli(
+      ["session", "import", fixturePath, "another.jsonl", "--workspace", workspaceId, "--json"],
+      { dataDir, captureHuman: true, cwd: workspaceRoot },
+    );
+
+    expect(result.ok).toBe(false);
+  }, 30_000);
+
+  it("imports a worktree's Pi session by its id with --worktree", async () => {
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), "oppi-cli-import-repo-")));
+    cleanupPaths.push(repo);
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, stdio: "ignore" });
+    git("init", "--initial-branch=main");
+    git("config", "user.email", "oppi-test@example.invalid");
+    git("config", "user.name", "Oppi Test");
+    writeFileSync(join(repo, "README.md"), "main\n");
+    git("add", "README.md");
+    git("commit", "-m", "initial");
+    const workspace = storage.createWorkspace({ name: "Worktree WS", hostMount: repo });
+    const worktreesRoot = managedWorktreesRoot(dataDir, workspace.id);
+    mkdirSync(worktreesRoot, { recursive: true });
+    const worktreePath = join(worktreesRoot, "feature");
+    git("worktree", "add", "-b", "feature", worktreePath);
+
+    const id = "cli-import-worktree-0001";
+    const path = join(fixtureDir, `${id}.jsonl`);
+    writePiSession(path, id, realpathSync(worktreePath));
+    await discoverLocalSessions(undefined, { dataDir });
+
+    const result = await runCli(
+      ["session", "import", id, "--workspace", workspace.id, "--worktree", "feature", "--json"],
+      { dataDir, captureHuman: true, cwd: repo },
+    );
+
+    expect(result.json).toMatchObject({ ok: true, data: { session_id: id, source_path: path } });
+    expect(storage.getSession(id)).toMatchObject({
+      workspaceId: workspace.id,
+      worktreeId: "feature",
+    });
+  }, 30_000);
+
+  it("does not answer with a session another workspace holds", async () => {
+    const id = "cli-import-durable-0001";
+    const durable = storage.createSession("Durable", undefined, { id });
+    durable.workspaceId = workspaceId;
+    durable.serverDurable = { storeId: id };
+    storage.saveSession(durable);
+    const otherRoot = realpathSync(mkdtempSync(join(tmpdir(), "oppi-cli-import-other-")));
+    cleanupPaths.push(otherRoot);
+    const other = storage.createWorkspace({ name: "Other WS", hostMount: otherRoot });
+
+    const result = await runCli(["session", "import", id, "--workspace", other.id, "--json"], {
+      dataDir,
+      captureHuman: true,
+      cwd: otherRoot,
+    });
+
+    expect(result.ok).toBe(false);
+    expect(storage.getSession(id)?.workspaceId).toBe(workspaceId);
+  }, 30_000);
+
+  it("imports by id a Pi session file whose time is ahead of the clock", async () => {
+    const id = "cli-import-future-0001";
+    const path = join(fixtureDir, `${id}.jsonl`);
+    writePiSession(path, id, workspaceRoot);
+    const ahead = new Date(Date.now() + 60 * 60 * 1000);
+    utimesSync(path, ahead, ahead);
+    await discoverLocalSessions(undefined, { dataDir });
+
+    const result = await runCli(["session", "import", id, "--workspace", workspaceId, "--json"], {
+      dataDir,
+      captureHuman: true,
+      cwd: workspaceRoot,
+    });
+
+    expect(result.json).toMatchObject({ ok: true, data: { session_id: id, source_path: path } });
   }, 30_000);
 });

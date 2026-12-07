@@ -79,14 +79,15 @@ export function canonicalRealPath(path: string): string | null {
  * A file with a second hard link has several names to one inode, and `realpath`
  * answers with one of them, not necessarily the requested one: Bun's `realpath`
  * returns the other name of the same file. A read or an edit is about the name
- * it asked for, and only a final-component symlink must be followed, so resolve
- * the parent and keep the base name. The kernel's answer for the parent still
+ * it asked for, so for a regular file resolve the parent and keep the base name.
+ * Anything else (a symlink, a directory, a path with a trailing slash that
+ * names one) goes through `realpath` whole. The kernel's answer for the parent still
  * supplies the canonical case, and a failure to resolve either is the caller's
  * to report, as `realpath`'s own failure was.
  */
 export async function canonicalFilePath(path: string): Promise<string> {
   const entry = await lstat(path);
-  if (entry.isSymbolicLink() || entry.nlink < 2) return realpath(path);
+  if (!entry.isFile() || entry.nlink < 2) return realpath(path);
   return join(await realpath(dirname(path)), basename(path));
 }
 

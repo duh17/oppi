@@ -92,6 +92,9 @@ export async function cmdSession(
   try {
     flags = normalizeSessionFlagAliases(mode, flags);
     if (mode === "import") {
+      if (positional.length > 1) {
+        throw new Error("Usage: oppi session import <path-or-local-id> [flags]");
+      }
       await importLocalSession(storage, positional[0], flags, call, output, cwd);
       return;
     }
@@ -591,7 +594,7 @@ async function importLocalSession(
     : await inferWorkspaceIdFromCwdForCli(storage, cwd);
   if (!workspaceId) throw new Error("Could not infer workspace from cwd; pass --workspace");
 
-  const resolved = await resolveImportSessionPath(source, workspaceId, call, cwd);
+  const resolved = await resolveImportSessionPath(source, workspaceId, flags.worktree, call, cwd);
   if ("sessionId" in resolved) {
     // A durable copy keeps no file: its Pi session id is its session id.
     output({ session_id: resolved.sessionId, workspace_id: workspaceId }, () =>
@@ -623,13 +626,14 @@ async function importLocalSession(
 }
 
 /**
- * The JSONL file for a named path, or for a Pi session id: an importable row in the
- * workspace, else a session already imported from that file (the route then returns it), or
- * the durable session already imported under that id.
+ * The JSONL file for a named path, or for a Pi session id: a session this workspace already
+ * imported from that file (the route then returns it), the durable session it already imported
+ * under that id, else an importable row in the workspace or the named worktree.
  */
 async function resolveImportSessionPath(
   source: string,
   workspaceId: string,
+  worktreeId: string | undefined,
   call: SessionListApiCall,
   cwd: string,
 ): Promise<{ path: string } | { sessionId: string }> {
@@ -637,7 +641,7 @@ async function resolveImportSessionPath(
 
   // Cheap exact lookup first: an already-imported session still resolves by its id.
   const imported = await call<{ sessions?: Array<Partial<Session>> }>(
-    `/sessions?idPrefix=${encodeURIComponent(source)}`,
+    `/sessions?${new URLSearchParams({ idPrefix: source, workspaceId })}`,
   );
   const existing = (imported.sessions ?? []).find((session) => session.id === source);
   const existingPath = existing?.piSessionFile ?? existing?.piSessionFiles?.[0];
@@ -647,8 +651,10 @@ async function resolveImportSessionPath(
   const query = new URLSearchParams({
     status: "stopped",
     sinceMs: "0",
-    untilMs: String(Date.now() + 1),
+    // No upper bound: a file stamped ahead of this clock is still importable.
+    untilMs: String(Number.MAX_SAFE_INTEGER),
   });
+  if (worktreeId) query.set("worktreeId", worktreeId);
   const local = await call<{
     stopped?: Array<{ id?: string; path?: string; piSessionId?: string }>;
   }>(`/workspaces/${encodeURIComponent(workspaceId)}/sessions?${query}`);

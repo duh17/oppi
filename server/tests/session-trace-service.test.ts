@@ -1,5 +1,5 @@
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,25 @@ import { materializeToolMediaContentBlocks } from "../src/session-attachments.js
 import { SessionTraceService, type SessionTraceServiceDeps } from "../src/session-trace-service.js";
 import type { LiveEntryRendererSet } from "../src/trace.js";
 import type { Session, Workspace } from "../src/types.js";
+
+/**
+ * One path answered with another hard-link name of its inode, as Bun's `realpath`
+ * may answer for a file with a second link. Every other path resolves normally.
+ */
+const realpathOtherName = vi.hoisted(() => new Map<string, string>());
+
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    realpath: (async (path: Parameters<typeof actual.realpath>[0], ...rest: unknown[]) =>
+      realpathOtherName.get(String(path)) ??
+      (actual.realpath as (...args: unknown[]) => Promise<string>)(
+        path,
+        ...rest,
+      )) as typeof actual.realpath,
+  };
+});
 
 function makeWorkspace(overrides: Partial<Workspace> = {}): Workspace {
   return {
@@ -399,7 +418,9 @@ describe("SessionTraceService", () => {
         timestamp: "2026-05-03T00:00:01.000Z",
         message: {
           role: "assistant",
-          content: [{ type: "toolCall", id: "tc-bash", name: "bash", arguments: { command: "npm test" } }],
+          content: [
+            { type: "toolCall", id: "tc-bash", name: "bash", arguments: { command: "npm test" } },
+          ],
         },
       },
       {
@@ -419,7 +440,10 @@ describe("SessionTraceService", () => {
     const session = makeSession({ piSessionFile: tracePath });
     const { service } = makeService({ dataDir, storedSession: session });
 
-    const result = await service.getSessionWithTrace({ session, includePresentationSegments: true });
+    const result = await service.getSessionWithTrace({
+      session,
+      includePresentationSegments: true,
+    });
     const toolResult = result.trace.find((event) => event.type === "toolResult");
 
     expect(toolResult?.resultSegments).toEqual([{ text: "exit 2", style: "error" }]);
@@ -694,6 +718,50 @@ describe("SessionTraceService", () => {
     } finally {
       if (previousHome === undefined) delete process.env.HOME;
       else process.env.HOME = previousHome;
+    }
+  });
+
+  it("reads a hard-linked workspace file by the name the diff asked for", async () => {
+    const dataDir = tempDir("oppi-session-overall-diff-hardlink-");
+    const workspaceRoot = tempDir("oppi-session-overall-diff-hardlink-workspace-");
+    const outsideRoot = tempDir("oppi-session-overall-diff-hardlink-outside-");
+    const filePath = join(workspaceRoot, "file.txt");
+    const outsideName = join(outsideRoot, "other-name.txt");
+    const tracePath = join(dataDir, "trace.jsonl");
+    writeFileSync(filePath, "new", "utf8");
+    linkSync(filePath, outsideName);
+    writeJsonl(tracePath, [
+      { type: "session", id: "pi-1", cwd: workspaceRoot },
+      {
+        type: "message",
+        id: "assistant-1",
+        message: {
+          role: "assistant",
+          content: [
+            {
+              type: "toolCall",
+              id: "tc-edit",
+              name: "edit",
+              arguments: { path: "file.txt", oldText: "old", newText: "new" },
+            },
+          ],
+        },
+      },
+    ]);
+    const { service } = makeService({
+      dataDir,
+      workspace: makeWorkspace({ hostMount: workspaceRoot }),
+    });
+    // `realpath(file.txt)` may answer with the inode's name outside the workspace.
+    realpathOtherName.set(filePath, outsideName);
+    try {
+      const result = await service.getSessionOverallDiff({
+        session: makeSession({ piSessionFile: tracePath }),
+        path: "file.txt",
+      });
+      expect(result).toMatchObject({ kind: "ok", diff: { currentText: "new" } });
+    } finally {
+      realpathOtherName.delete(filePath);
     }
   });
 

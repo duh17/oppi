@@ -1,7 +1,9 @@
-import { homedir } from "node:os";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 
-import { expandHome, isPathWithinRoot } from "../src/path-utils.js";
+import { canonicalFilePath, expandHome, isPathWithinRoot } from "../src/path-utils.js";
 
 describe("isPathWithinRoot(candidate, root)", () => {
   it.each([
@@ -34,5 +36,21 @@ describe("expandHome", () => {
     [" ~", " ~"],
   ])("%j -> %j", (input, expected) => {
     expect(expandHome(input)).toBe(expected);
+  });
+});
+
+describe("canonicalFilePath", () => {
+  it("resolves a directory symlink named with a trailing slash", async () => {
+    const base = mkdtempSync(join(tmpdir(), "oppi-canonical-file-path-"));
+    try {
+      const target = join(base, "target");
+      mkdirSync(target);
+      const link = join(base, "link");
+      symlinkSync(target, link);
+
+      expect(await canonicalFilePath(`${link}/`)).toBe(realpathSync.native(target));
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
   });
 });
