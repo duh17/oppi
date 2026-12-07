@@ -162,6 +162,30 @@ describe("OpenAI-compatible dictation", () => {
     for (const request of api.requests) expect(request.body).toContain("RIFF");
   });
 
+  it("uploads nothing from a take stopped while its credential resolves", async () => {
+    const api = await fakeTranscription([(res) => json(res, 200, { text: "Too late." })]);
+    let releaseKey!: (key: string | undefined) => void;
+    const provider = new OpenAiSttProvider({
+      baseUrl: api.baseUrl,
+      model: "whisper-test",
+      resolveApiKey: () =>
+        new Promise<string | undefined>((resolve) => {
+          releaseKey = resolve;
+        }),
+    });
+
+    const starting = provider.start();
+    feed(provider, speech(400));
+    feed(provider, silence(900));
+    await expect(provider.stop()).resolves.toMatchObject({ text: "" });
+    releaseKey("sk-host-test");
+    await starting;
+    // What a stale start leaves behind is cleaned up the way DictationManager does it.
+    await provider.stop();
+
+    expect(api.requests).toHaveLength(0);
+  });
+
   it("flushes the open tail on stop", async () => {
     const api = await fakeTranscription([(res) => json(res, 200, { text: "Last words." })]);
     const provider = new OpenAiSttProvider({

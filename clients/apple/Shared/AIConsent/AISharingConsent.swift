@@ -83,9 +83,9 @@ struct AISharingConsent {
             return .some(modelProvider(first.provider, isOnServerComputer: matches.allSatisfy(\.isLocal)))
         }
 
-        /// A voice feature's backend from `/server/info` `voiceBackends[].target`: `xAI` for
-        /// the cloud backend, an endpoint origin for an HTTP one, nil when the server does not
-        /// report it.
+        /// A voice feature's backend from `/server/info` `voiceBackends[].target`: a provider
+        /// name such as `xAI`, the origin of an HTTP endpoint or model provider, nil when the
+        /// server does not report it.
         static func voice(_ kind: Kind, target: String?) -> Self {
             let trimmed = target?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !trimmed.isEmpty else {
@@ -95,7 +95,7 @@ struct AISharingConsent {
                 // A provider name, such as `xAI`.
                 return Self(kind: kind, id: trimmed, name: trimmed)
             }
-            if ["localhost", "127.0.0.1", "::1"].contains(host) || host.hasPrefix("127.") {
+            if ["localhost", "::1"].contains(host) || Self.isIPv4Loopback(host) {
                 return Self(
                     kind: kind,
                     id: trimmed,
@@ -104,6 +104,14 @@ struct AISharingConsent {
                 )
             }
             return Self(kind: kind, id: trimmed, name: host)
+        }
+
+        /// An IPv4 literal in 127.0.0.0/8; a DNS name such as `127.example.com` is not one.
+        private static func isIPv4Loopback(_ host: String) -> Bool {
+            let octets = host.split(separator: ".", omittingEmptySubsequences: false)
+            return octets.count == 4
+                && octets.allSatisfy { !$0.isEmpty && $0.allSatisfy(\.isASCII) && UInt8($0) != nil }
+                && octets[0] == "127"
         }
 
         /// The same recipient, whatever it is called now: a name is display only.

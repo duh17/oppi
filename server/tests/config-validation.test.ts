@@ -4,6 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { AuthModule } from "../src/auth-module.js";
+import { createSttProvider } from "../src/create-stt-provider.js";
 import { Storage } from "../src/storage.js";
 import { ConfigStore } from "../src/storage/config-store.js";
 import { readConfigSetting } from "../src/settings/config-settings.js";
@@ -622,6 +623,69 @@ describe("Storage config validation", () => {
       true,
     );
     expect(alreadyVersioned.config?.tts?.endpoint).toBe("https://openrouter.ai/api/v1");
+  });
+
+  it("keeps an explicit pcm response format through the read-aloud migration", () => {
+    const raw = {
+      ...Storage.getDefaultConfig(dir),
+      configVersion: 4,
+      tts: { endpoint: "http://127.0.0.1:8880/v1", responseFormat: "pcm" },
+    };
+    const result = Storage.validateConfig(raw, dir, true);
+    expect(result.config?.tts).toEqual({
+      endpoint: "http://127.0.0.1:8880/v1",
+      responseFormat: "pcm",
+    });
+    // The caller's object is input, not scratch space.
+    expect(raw.tts).toEqual({ endpoint: "http://127.0.0.1:8880/v1", responseFormat: "pcm" });
+  });
+
+  it("rejects dictation that has no http(s) host to send audio to", () => {
+    const validate = (asr: unknown) =>
+      Storage.validateConfig({ ...Storage.getDefaultConfig(dir), asr }, dir, true);
+    for (const [asr, error] of [
+      [{ sttEndpoint: "127.0.0.1:7936" }, "config.asr.sttEndpoint: expected http(s) URL"],
+      [
+        { provider: "openai", sttEndpoint: "ftp://127.0.0.1:8000/v1" },
+        "config.asr.sttEndpoint: expected http(s) URL",
+      ],
+      [
+        { provider: "openai" },
+        "config.asr.sttEndpoint: required for provider openai without modelProvider",
+      ],
+    ] as const) {
+      const result = validate(asr);
+      expect(result.valid, error).toBe(false);
+      expect(result.errors).toContain(error);
+    }
+    expect(validate({ provider: "openai", sttEndpoint: "http://127.0.0.1:8000/v1" }).valid).toBe(
+      true,
+    );
+  });
+
+  it("never sends xAI dictation to another host than the endpoint it names", async () => {
+    const asrFor = (sttEndpoint: string) =>
+      Storage.validateConfig(
+        { ...Storage.getDefaultConfig(dir), asr: { provider: "xai", sttEndpoint } },
+        dir,
+      ).config?.asr;
+    for (const rejected of ["proxy.lan:8443", "ftp://proxy.lan/v1"]) {
+      // Dropping only the endpoint would leave xai on its default, api.x.ai.
+      expect(asrFor(rejected), rejected).toBeUndefined();
+    }
+
+    // xAI streams over a WebSocket, so a ws(s) proxy is a real endpoint for it.
+    const asr = asrFor("wss://proxy.lan:8443");
+    let opened: string | undefined;
+    const stt = createSttProvider(asr!, {
+      resolveApiKey: () => "key",
+      createWebSocket: (url) => {
+        opened = url;
+        throw new Error("not connecting in a test");
+      },
+    });
+    await expect(stt.start()).rejects.toThrow();
+    expect(new URL(opened!).host).toBe("proxy.lan:8443");
   });
 
   it("migrates endpoint-only read aloud but leaves an api.x.ai endpoint as xai", () => {

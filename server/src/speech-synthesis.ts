@@ -16,6 +16,7 @@
  */
 
 import { resolveSttBearerToken, type SttGetAuth } from "./create-stt-provider.js";
+import { httpOrigin } from "./http-origin.js";
 import { HttpStatusError } from "./http-status-error.js";
 import type { ServerConfig } from "./types.js";
 
@@ -342,6 +343,16 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
           : "Read aloud openai provider requires tts.endpoint or tts.modelProvider",
       );
     }
+    // Errors name the origin only: a base URL can carry credentials (`http://user:key@host`).
+    const origin = httpOrigin(baseUrl);
+    if (!origin) {
+      throw new SpeechError(
+        503,
+        modelProvider
+          ? `Model provider "${modelProvider}" has no http(s) base URL for read aloud`
+          : "Read aloud tts.endpoint is not an http(s) URL",
+      );
+    }
     const sampleRate = tts.sampleRate ?? DEFAULT_OPENAI_TTS_SAMPLE_RATE;
     const responseFormat = tts.responseFormat ?? "pcm";
     return async function* (text, signal) {
@@ -369,7 +380,7 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
       } catch (error) {
         if (signal.aborted) throw error;
         deps.observer?.connectFailed(baseUrl, error);
-        throw new SpeechError(503, `Read aloud backend at ${baseUrl} is not reachable`);
+        throw new SpeechError(503, `Read aloud backend at ${origin} is not reachable`);
       }
       if (!response.ok) {
         // The error body can echo the text read; only the status is kept.
@@ -393,8 +404,13 @@ function createSynthesizer(tts: TtsConfig | undefined, deps: SpeechDeps): Synthe
         return;
       }
       try {
-        yield* openAiSpeechStream(response.body, sampleRate);
-        deps.observer?.requestSucceeded(baseUrl);
+        let spoke = false;
+        for await (const audio of openAiSpeechStream(response.body, sampleRate)) {
+          spoke = true;
+          yield audio;
+        }
+        if (spoke) deps.observer?.requestSucceeded(baseUrl);
+        else deps.observer?.requestFailed(baseUrl, "TTS backend returned no audio");
       } catch (error) {
         if (!signal.aborted) {
           deps.observer?.requestFailed(baseUrl, "TTS backend could not synthesize");

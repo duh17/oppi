@@ -88,13 +88,34 @@ struct AISharingConsentTests {
         #expect(xai.name == "xAI")
         #expect(!xai.isOnServerComputer)
 
-        for loopback in ["http://127.0.0.1:7936", "http://localhost:7936", "http://[::1]:7936"] {
+        for loopback in [
+            "http://127.0.0.1:7936", "http://127.1.2.3:7936", "http://localhost:7936", "http://[::1]:7936",
+        ] {
             #expect(AISharingConsent.Recipient.voice(.dictation, target: loopback).isOnServerComputer, "\(loopback)")
         }
+        // A DNS name that starts like a loopback address is someone else's host.
+        let lookalike = AISharingConsent.Recipient.voice(.dictation, target: "https://127.example.com")
+        #expect(lookalike.name == "127.example.com")
+        #expect(!lookalike.isOnServerComputer)
 
         let remote = AISharingConsent.Recipient.voice(.dictation, target: "https://asr.example.com")
         #expect(remote.name == "asr.example.com")
         #expect(!remote.isOnServerComputer)
+
+        // The origins a server names for OpenAI-compatible speech: a local server on its own
+        // machine, one elsewhere on its LAN, and a model provider's cloud host.
+        let loopback = AISharingConsent.Recipient.voice(.dictation, target: "http://127.0.0.1:8000")
+        #expect(loopback.isOnServerComputer)
+        #expect(loopback.name == "a speech service on your server's computer")
+
+        let lan = AISharingConsent.Recipient.voice(.dictation, target: "http://192.168.1.20:8000")
+        #expect(lan.name == "192.168.1.20")
+        #expect(!lan.isOnServerComputer)
+
+        let cloud = AISharingConsent.Recipient.voice(.dictation, target: "https://openrouter.ai")
+        #expect(cloud.name == "openrouter.ai")
+        #expect(cloud.id == "https://openrouter.ai")
+        #expect(!cloud.isOnServerComputer)
 
         #expect(AISharingConsent.Recipient.voice(.dictation, target: nil).id == "server")
     }

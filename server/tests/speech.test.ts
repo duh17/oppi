@@ -311,6 +311,25 @@ describe("POST /speech", () => {
     });
   });
 
+  it("refuses a model provider base URL that is not http(s) before sending anything", async () => {
+    const server = await speechServer(
+      { provider: "openai", modelProvider: "myhost", model: "voice-model" },
+      "sk-test",
+      undefined,
+      () => "myhost.example/v1",
+    );
+
+    const response = await fetch(`${server}/speech`, {
+      method: "POST",
+      body: JSON.stringify({ text: "Hello there." }),
+    });
+
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({
+      error: 'Model provider "myhost" has no http(s) base URL for read aloud',
+    });
+  });
+
   it("plays Yuwp audio as it streams, before the passage finishes synthesizing", async () => {
     const requests: Record<string, unknown>[] = [];
     let finishSynthesis!: () => void;

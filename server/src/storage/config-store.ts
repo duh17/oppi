@@ -22,6 +22,8 @@ import { parsePushEvents } from "../push/events.js";
 import { parsePushSuites } from "../push/suites.js";
 import { isRevision } from "../settings/revision.js";
 import { migrateReadAloudConfig, parseReadAloudConfig } from "./read-aloud-config.js";
+import { resolveAsrProvider } from "../dictation-types.js";
+import { httpOrigin } from "../http-origin.js";
 import { parseRelayOrigins } from "../push/relay-origin.js";
 import { parseFeaturePatch } from "../server-features.js";
 import { isServerProfile, SERVER_PROFILES } from "../server-profile.js";
@@ -111,6 +113,15 @@ function readEnabledSetting(
   const revision = readSettingRevision(value.revision, path, errors);
   if (revision !== undefined) setting.revision = revision;
   return setting;
+}
+
+function isWebSocketUrl(value: string): boolean {
+  try {
+    const { protocol } = new URL(value);
+    return protocol === "ws:" || protocol === "wss:";
+  } catch {
+    return false;
+  }
 }
 
 function optionalNonEmptyString(value: unknown): string | undefined {
@@ -569,8 +580,9 @@ function normalizeConfig(
   // Version 5: read aloud's `http` adapter is the OpenAI adapter, now named `openai`, and its
   // endpoint is the OpenAI-style base URL including `/v1`. An old endpoint-only config inferred
   // `http` too, so it gets the same base URL; an `api.x.ai` endpoint inferred xai and stays.
+  let rawTts = obj.tts;
   if ((configVersion ?? 0) < OPENAI_TTS_CONFIG_VERSION) {
-    if (isRecord(obj.tts)) migrateReadAloudConfig(obj.tts);
+    if (isRecord(rawTts)) rawTts = migrateReadAloudConfig(rawTts);
     config.configVersion = OPENAI_TTS_CONFIG_VERSION;
     changed = true;
   }
@@ -1013,8 +1025,25 @@ function normalizeConfig(
       }
     }
 
-    if (typeof asr.sttEndpoint === "string" && asr.sttEndpoint.trim().length > 0) {
-      asrConfig.sttEndpoint = asr.sttEndpoint.trim();
+    // A rejected endpoint leaves dictation off: dropping only the field would send audio to
+    // the provider's default host instead of the one the config names.
+    let endpointRejected = false;
+    const sttEndpoint = typeof asr.sttEndpoint === "string" ? asr.sttEndpoint.trim() : "";
+    if (sttEndpoint.length > 0) {
+      // xAI streams over a WebSocket, so a ws(s) URL (a proxy, say) is an endpoint for it too.
+      const provider = typeof asr.provider === "string" ? asr.provider : undefined;
+      const xai = resolveAsrProvider({ provider, sttEndpoint }) === "xai";
+      if (httpOrigin(sttEndpoint) || (xai && isWebSocketUrl(sttEndpoint))) {
+        asrConfig.sttEndpoint = sttEndpoint;
+      } else {
+        errors.push(
+          xai
+            ? "config.asr.sttEndpoint: expected http(s) or ws(s) URL"
+            : "config.asr.sttEndpoint: expected http(s) URL",
+        );
+        endpointRejected = true;
+        changed = true;
+      }
     }
     if ("provider" in asr) {
       if (asr.provider === "http" || asr.provider === "xai" || asr.provider === "openai") {
@@ -1050,19 +1079,27 @@ function normalizeConfig(
         errors.push("config.asr.liveVoiceBackend: expected yuwp, grok-voice, or openrouter");
       }
     }
+    if (asrConfig.provider === "openai" && !asrConfig.sttEndpoint && !asrConfig.modelProvider) {
+      errors.push("config.asr.sttEndpoint: required for provider openai without modelProvider");
+      changed = true;
+    }
     // An invalid explicit provider must not silently become the HTTP backend.
-    if (Object.keys(asrConfig).length > 0 && (!("provider" in asr) || asrConfig.provider)) {
+    if (
+      Object.keys(asrConfig).length > 0 &&
+      !endpointRejected &&
+      (!("provider" in asr) || asrConfig.provider)
+    ) {
       config.asr = asrConfig;
     }
   }
 
   // Read-aloud (TTS) config
   if ("tts" in obj) {
-    if (!isRecord(obj.tts)) {
+    if (!isRecord(rawTts)) {
       errors.push("config.tts: expected object");
       changed = true;
     } else {
-      const parsed = parseReadAloudConfig(obj.tts, strictUnknown);
+      const parsed = parseReadAloudConfig(rawTts, strictUnknown);
       errors.push(...parsed.errors);
       if (parsed.changed) changed = true;
       // An invalid provider or endpoint must not silently enable another backend.

@@ -393,11 +393,11 @@ describe("voice backend health in GET /server/info", () => {
     const out = await serverInfo(owner);
     expect(feature(out, "dictation")).toMatchObject({
       state: "needs_credentials",
-      target: "openrouter.ai · openai/whisper-large-v3-turbo",
+      target: "https://openrouter.ai",
     });
     expect(feature(out, "speech")).toMatchObject({
       state: "needs_credentials",
-      target: "openrouter.ai · microsoft/mai-voice-2.1-flash",
+      target: "https://openrouter.ai",
     });
     expect(out.capabilities).toEqual({});
 
@@ -439,7 +439,7 @@ describe("voice backend health in GET /server/info", () => {
     const info = await serverInfo(owner);
     expect(feature(info, "dictation")).toMatchObject({
       state: "not_configured",
-      target: "myhost · whisper-test",
+      target: "myhost",
       detail: "Unknown model provider myhost",
     });
     expect(feature(info, "speech")).toMatchObject({
@@ -471,9 +471,69 @@ describe("voice backend health in GET /server/info", () => {
     const info = await serverInfo(owner);
     expect(feature(info, "speech")).toMatchObject({
       state: "not_configured",
-      target: "openrouter.ai",
+      target: "https://openrouter.ai",
       detail: "Set tts.model for openrouter read aloud",
     });
+    expect(info.capabilities).toEqual({});
+  });
+
+  // The app reads `target` as a URL to tell a speech service on the server's own machine
+  // from a third party, and keys AI-sharing consent on it.
+  it("names an OpenAI-compatible backend by its origin, never its model", async () => {
+    const asr = await backend();
+    const tts = await backend();
+    const owner = health(
+      {
+        loaded: {
+          asr: { provider: "openai", sttEndpoint: `${asr.url}/v1`, sttModel: "whisper-1" },
+          tts: { provider: "openai", endpoint: `${tts.url}/v1`, model: "kokoro" },
+        },
+      },
+      { getAuth: async () => ({ auth: { apiKey: "sk-test" } }) },
+    );
+    const local = await serverInfo(owner);
+    expect(feature(local, "dictation").target).toBe(asr.url);
+    expect(feature(local, "speech").target).toBe(tts.url);
+
+    const loopbackProvider = health(
+      {
+        loaded: {
+          asr: { provider: "openai", modelProvider: "lmstudio", sttModel: "whisper-1" },
+          tts: { provider: "openai", modelProvider: "lmstudio", model: "kokoro" },
+        },
+      },
+      {
+        getAuth: async () => ({ auth: { apiKey: "sk-test" } }),
+        providerBaseUrl: () => "http://user:secret@127.0.0.1:1234/v1",
+      },
+    );
+    const provided = await serverInfo(loopbackProvider);
+    expect(feature(provided, "dictation").target).toBe("http://127.0.0.1:1234");
+    expect(feature(provided, "speech").target).toBe("http://127.0.0.1:1234");
+  });
+
+  it("does not offer a model provider whose base URL is not http(s)", async () => {
+    const owner = health(
+      {
+        loaded: {
+          asr: { provider: "openai", modelProvider: "myhost", sttModel: "whisper-1" },
+          tts: { provider: "openai", modelProvider: "myhost", model: "kokoro" },
+        },
+      },
+      {
+        getAuth: async () => ({ auth: { apiKey: "sk-test" } }),
+        providerBaseUrl: () => "myhost.example/v1",
+      },
+    );
+
+    const info = await serverInfo(owner);
+    for (const name of ["dictation", "speech"] as const) {
+      expect(feature(info, name)).toMatchObject({
+        state: "not_configured",
+        target: "myhost",
+        detail: "Model provider myhost has no http(s) base URL",
+      });
+    }
     expect(info.capabilities).toEqual({});
   });
 
@@ -695,12 +755,37 @@ describe("voice backend health from real read-aloud requests", () => {
       res.writeHead(200, { "Content-Type": "audio/wav" });
       res.end(wav());
     };
+    // A 200 with no audio is a failed read aloud, not a success that clears the last failure.
+    reply = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "audio/wav" });
+      res.end();
+    };
+    expect((await readAloud(owner, tts.url)).status).toBe(502);
+    expect(feature(await serverInfo(owner), "speech")).toMatchObject({
+      state: "ready",
+      detail: "Last request failed: TTS backend returned no audio",
+    });
+
+    reply = (_req, res) => {
+      res.writeHead(200, { "Content-Type": "audio/wav" });
+      res.end(wav());
+    };
     expect((await readAloud(owner, tts.url)).status).toBe(200);
     const recovered = feature(await serverInfo(owner), "speech");
     expect(recovered.state).toBe("ready");
     expect(recovered.detail).toBeUndefined();
     // Every flip came from a real request; nothing was probed after the first refresh.
-    expect(revived.requests()).toBe(2);
+    expect(revived.requests()).toBe(3);
+  });
+
+  it("never echoes an endpoint's credentials in a read-aloud error", async () => {
+    const dead = await deadEndpoint();
+    const owner = health({});
+    const endpoint = `http://user:secret@127.0.0.1:${dead.port}/v1`;
+    expect(await readAloud(owner, endpoint)).toEqual({
+      status: 503,
+      error: `Read aloud backend at ${dead.url} is not reachable`,
+    });
   });
 
   it("keeps a failed connect over a probe that was in flight when it happened", async () => {

@@ -22,11 +22,8 @@
  */
 
 import { hasVoiceProviderCredential, type SttGetAuth } from "./create-stt-provider.js";
-import {
-  defaultSttModel,
-  isDictationStreamEnabled,
-  resolveAsrProvider,
-} from "./dictation-types.js";
+import { isDictationStreamEnabled, resolveAsrProvider } from "./dictation-types.js";
+import { httpOrigin } from "./http-origin.js";
 import { realtimeTranscriptionRoute } from "./realtime-transcription.js";
 import {
   isSpeechEnabled,
@@ -46,7 +43,11 @@ export interface VoiceBackendHealthEntry {
   /** Display label; the app shows it as sent. */
   label: string;
   state: VoiceBackendState;
-  /** Endpoint origin or provider name, display only. */
+  /**
+   * Where the audio goes: an endpoint or model provider origin (`http://127.0.0.1:8000`,
+   * `https://openrouter.ai`), or a provider name. The app shows it and keys AI-sharing consent
+   * on it, so it never carries a model or credentials.
+   */
   target?: string;
   /** Short reason for a non-ready state, or the last failed request of a ready backend. */
   detail?: string;
@@ -187,12 +188,7 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
     if (!provider || !isDictationStreamEnabled(asr)) return { state: "not_configured" };
     if (provider === "xai") return this.xaiHealth();
     if (provider === "openai") {
-      return this.openAiHealth({
-        modelProvider: asr?.modelProvider,
-        endpoint: asr?.sttEndpoint,
-        // The server requests this model when sttModel is empty; name what actually runs.
-        model: asr?.sttModel?.trim() || defaultSttModel(provider, asr?.modelProvider),
-      });
+      return this.openAiHealth({ modelProvider: asr?.modelProvider, endpoint: asr?.sttEndpoint });
     }
     return this.httpHealth(asr?.sttEndpoint ?? "");
   }
@@ -212,7 +208,6 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
       return this.openAiHealth({
         modelProvider: tts?.modelProvider,
         endpoint: tts?.endpoint,
-        model: tts?.model,
         ...(missingModel ? { missingModel } : {}),
       });
     }
@@ -223,25 +218,28 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
    * OpenAI-compatible backends: a `modelProvider` is a cloud service, ready when its base URL
    * and credential resolve; a provider the runtime does not know is `not_configured`, because
    * no request could reach it. An endpoint-only backend is a local server and gets the
-   * reachability probe. The target names the host and model so About This Server and
-   * AI-sharing consent show where audio goes.
+   * reachability probe. The target is the origin audio goes to, which About This Server shows
+   * and AI-sharing consent reads to tell the server's own machine from a third party.
    */
   private async openAiHealth(opts: {
     modelProvider?: string;
     endpoint?: string;
-    model?: string;
     /** Cloud read aloud needs a model; its detail when one is missing. */
     missingModel?: string;
   }): Promise<BackendHealth> {
     const modelProvider = opts.modelProvider?.trim();
     if (modelProvider) {
       const baseUrl = this.deps.providerBaseUrl?.(modelProvider)?.trim();
-      const target = providerTarget(modelProvider, baseUrl, opts.model);
-      if (!baseUrl) {
+      const origin = httpOrigin(baseUrl);
+      // Without an http(s) base URL, the provider's name; never its raw string.
+      const target = origin ?? modelProvider;
+      if (!origin) {
         return {
           state: "not_configured",
           target,
-          detail: `Unknown model provider ${modelProvider}`,
+          detail: baseUrl
+            ? `Model provider ${modelProvider} has no http(s) base URL`
+            : `Unknown model provider ${modelProvider}`,
         };
       }
       if (opts.missingModel) {
@@ -256,9 +254,7 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
             detail: `Set an API key for ${modelProvider}`,
           };
     }
-    const health = this.httpHealth(opts.endpoint ?? "");
-    const model = opts.model?.trim();
-    return health.target && model ? { ...health, target: `${health.target} · ${model}` } : health;
+    return this.httpHealth(opts.endpoint ?? "");
   }
 
   /**
@@ -315,7 +311,7 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
   // ─── Reachability ───
 
   private httpHealth(endpoint: string): BackendHealth {
-    const origin = originOf(endpoint);
+    const origin = httpOrigin(endpoint);
     // No target: an unparsed string may carry credentials (`ws://user:token@host`).
     if (!origin) return { state: "unreachable", detail: INVALID_ENDPOINT };
     return this.probedHealth(`${origin}/`, origin);
@@ -323,7 +319,7 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
 
   /** Local Live Voice's ears: Yuwp's realtime route, which a Yuwp from before it 404s. */
   private realtimeHealth(endpoint: string): BackendHealth {
-    const origin = originOf(endpoint);
+    const origin = httpOrigin(endpoint);
     const url = realtimeProbeUrl(endpoint);
     if (!origin || !url) return { state: "unreachable", detail: INVALID_ENDPOINT };
     const health = this.probedHealth(url, origin);
@@ -433,42 +429,19 @@ function httpTtsEndpoint(tts: VoiceConfig["tts"]): string | undefined {
   return undefined;
 }
 
-/** `openrouter.ai · openai/whisper-large-v3-turbo`; the provider id when its URL is unknown. */
-function providerTarget(providerId: string, baseUrl: string | undefined, model?: string): string {
-  let host = providerId;
-  try {
-    if (baseUrl) host = new URL(baseUrl).host;
-  } catch {
-    // A malformed base URL still names the provider.
-  }
-  const trimmed = model?.trim();
-  return trimmed ? `${host} · ${trimmed}` : host;
-}
-
 /** The origin probe for an http(s) endpoint; the cache key real requests report under. */
 function rootProbeUrl(endpoint: string | undefined): string | undefined {
-  const origin = originOf(endpoint);
+  const origin = httpOrigin(endpoint);
   return origin ? `${origin}/` : undefined;
 }
 
 /** Yuwp's realtime route under an http(s) ASR endpoint, without any credentials it carries. */
 function realtimeProbeUrl(endpoint: string | undefined): string | undefined {
-  if (!endpoint || !originOf(endpoint)) return undefined;
+  if (!endpoint || !httpOrigin(endpoint)) return undefined;
   const url = realtimeTranscriptionRoute(endpoint);
   url.username = "";
   url.password = "";
   return url.toString();
-}
-
-function originOf(endpoint: string | undefined): string | undefined {
-  const trimmed = endpoint?.trim();
-  if (!trimmed) return undefined;
-  try {
-    const url = new URL(trimmed);
-    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 function isTimeout(error: unknown): boolean {

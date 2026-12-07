@@ -442,6 +442,17 @@ export class Server {
     modelRuntime: () => this.modelRuntime,
     openaiUseCodexPlan: () => this.storage.getConfig().providerQuotas?.openaiUseCodexPlan === true,
   });
+  /**
+   * How voice features reach a Pi model provider: its credential and base URL. Voice health,
+   * dictation and Live Voice share it, so health never calls ready a backend a feature cannot use.
+   */
+  private readonly voiceProviders: {
+    getAuth: SttGetAuth;
+    providerBaseUrl: (providerId: string) => string | undefined;
+  } = {
+    getAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
+    providerBaseUrl: (providerId) => this.modelRuntime?.getProvider(providerId)?.baseUrl,
+  };
   private providerAuth!: ProviderAuthManager;
   private mcp!: McpService;
 
@@ -632,8 +643,7 @@ export class Server {
     this.voiceBackendHealth = new VoiceBackendHealth({
       loadedConfig: () => this.storage.getConfig(),
       voiceConfig: () => this.storage.readVoiceConfig(),
-      getAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
-      providerBaseUrl: (providerId) => this.modelRuntime?.getProvider(providerId)?.baseUrl,
+      ...this.voiceProviders,
     });
     this.voiceMediaCoordinator = new VoiceCallMediaCoordinator({
       createAdapter: ({ callId, sessionId }) => this.createLiveVoiceMediaAdapter(callId, sessionId),
@@ -1646,10 +1656,7 @@ export class Server {
       return undefined;
     }
     return new DictationManager(
-      createSttProvider(this.dictationConfig, {
-        getAuth: async (providerId) => this.modelRuntime?.getAuth(providerId),
-        providerBaseUrl: (providerId) => this.modelRuntime?.getProvider(providerId)?.baseUrl,
-      }),
+      createSttProvider(this.dictationConfig, this.voiceProviders),
       this.opsMetrics,
     );
   }
@@ -1658,7 +1665,7 @@ export class Server {
   private createLiveVoiceMediaAdapter(callId: string, sessionId: string): VoiceMediaAdapter {
     const { asr, tts } = this.storage.readVoiceConfig();
     const endpoint = asr?.sttEndpoint?.trim() || undefined;
-    const getAuth: SttGetAuth = async (providerId) => this.modelRuntime?.getAuth(providerId);
+    const { getAuth } = this.voiceProviders;
     return selectLiveVoiceMediaAdapter({
       callId,
       liveVoiceBackend: asr?.liveVoiceBackend,
@@ -1674,7 +1681,10 @@ export class Server {
       // Local calls speak like read aloud: same engine, same voice.
       tts:
         tts && isSpeechEnabled(tts)
-          ? new ReadAloudLiveVoiceTts(tts, { getAuth, observer: this.voiceBackendHealth })
+          ? new ReadAloudLiveVoiceTts(tts, {
+              ...this.voiceProviders,
+              observer: this.voiceBackendHealth,
+            })
           : undefined,
       // Same xAI credential path as Grok dictation and read aloud: sign-in first, then API key.
       createGrokVoice: () =>

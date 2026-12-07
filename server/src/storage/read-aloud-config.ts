@@ -3,10 +3,11 @@
  *
  * Version 5 renamed the OpenAI-compatible read-aloud adapter from `http` to `openai` and
  * made its endpoint the OpenAI-style base URL including `/v1`, keeping the old adapter's
- * WAV response as `responseFormat: "wav"`. The migration mutates the raw `tts` object before
+ * WAV response as `responseFormat: "wav"`. The migration rewrites the raw `tts` object before
  * parsing, so a loaded config is rewritten once and `http` is never read afterwards.
  */
 
+import { httpOrigin } from "../http-origin.js";
 import type { ServerConfig } from "../types.js";
 
 type TtsConfig = NonNullable<ServerConfig["tts"]>;
@@ -27,21 +28,22 @@ function withOpenAiVersion(endpoint: string): string {
 }
 
 /**
- * Rewrite a pre-version-5 `tts` object in place. An old endpoint-only config inferred
- * `http` too, so it gets the same base URL; an `api.x.ai` endpoint inferred xai and stays.
- * The old adapter asked for a WAV body and took its rate from the header, so a migrated
- * config keeps that behaviour until its owner sets `responseFormat: "pcm"`.
+ * A pre-version-5 `tts` object rewritten as a new object. An old endpoint-only config
+ * inferred `http` too, so it gets the same base URL; an `api.x.ai` endpoint inferred xai and
+ * stays. The old adapter asked for a WAV body and took its rate from the header, so a migrated
+ * config keeps that behaviour unless it already names a `responseFormat`.
  */
-export function migrateReadAloudConfig(tts: Record<string, unknown>): void {
+export function migrateReadAloudConfig(tts: Record<string, unknown>): Record<string, unknown> {
   const endpoint = typeof tts.endpoint === "string" ? tts.endpoint.trim() : "";
   const inferredXai = tts.provider === undefined && endpoint !== "" && isXaiEndpoint(endpoint);
-  if (tts.provider === "http" || (tts.provider === undefined && !inferredXai)) {
-    if (tts.provider === "http") tts.provider = "openai";
-    if (endpoint !== "") {
-      tts.endpoint = withOpenAiVersion(endpoint);
-      tts.responseFormat = "wav";
-    }
-  }
+  if (tts.provider !== "http" && (tts.provider !== undefined || inferredXai)) return tts;
+  return {
+    ...tts,
+    ...(tts.provider === "http" ? { provider: "openai" } : {}),
+    ...(endpoint !== ""
+      ? { endpoint: withOpenAiVersion(endpoint), responseFormat: tts.responseFormat ?? "wav" }
+      : {}),
+  };
 }
 
 export interface ParsedReadAloudConfig {
@@ -124,15 +126,11 @@ export function parseReadAloudConfig(
       changed = true;
     }
   }
-  if (ttsConfig.endpoint) {
-    try {
-      const url = new URL(ttsConfig.endpoint);
-      if (url.protocol !== "http:" && url.protocol !== "https:") throw new Error("protocol");
-    } catch {
-      errors.push("config.tts.endpoint: expected http(s) URL");
-      changed = true;
-      validTts = false;
-    }
+  // A bare `host:port` parses as a URL of another scheme.
+  if (ttsConfig.endpoint && !httpOrigin(ttsConfig.endpoint)) {
+    errors.push("config.tts.endpoint: expected http(s) URL");
+    changed = true;
+    validTts = false;
   }
   if (ttsConfig.provider === "yuwp" && !ttsConfig.endpoint) {
     errors.push("config.tts.endpoint: required for provider yuwp");

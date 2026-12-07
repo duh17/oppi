@@ -103,6 +103,7 @@ export class OpenAiSttProvider implements SttProvider {
   async start(options?: SttStartOptions): Promise<SttStartResult> {
     this.takeAbort.abort();
     this.takeAbort = new AbortController();
+    const take = this.takeAbort.signal;
     this.committedText = "";
     this.stopped = false;
     this.disposed = false;
@@ -130,6 +131,13 @@ export class OpenAiSttProvider implements SttProvider {
 
     if (this.resolveApiKey) {
       const key = (await this.resolveApiKey())?.trim();
+      // Stopped, canceled or superseded while the credential resolved: that take already
+      // ended, so none of its audio may leave now.
+      if (take.aborted) return { contextApplied: false };
+      if (this.stopped) {
+        this.pendingPcm = [];
+        return { contextApplied: false };
+      }
       if (!key) throw new SttSessionCreateError({ category: "auth" });
       this.apiKey = key;
     }

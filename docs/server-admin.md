@@ -97,7 +97,8 @@ oppi server restart
 ```
 
 - Dictation and read aloud need a restart. Live Voice reads its config at each call.
-- An `openai` backend with `modelProvider` reads **Ready** when that Pi model provider has a credential; there is no network probe. Its target names the host and model, such as `openrouter.ai · openai/whisper-large-v3-turbo`, so About This Server and AI-sharing consent show where audio goes.
+- An `openai` backend with `modelProvider` reads **Ready** when that Pi model provider has a credential; there is no network probe. Its target is the provider's origin, such as `https://openrouter.ai`, so About This Server and AI-sharing consent show where audio goes; a local server's target is its own origin, which the app shows as a speech service on your server's computer.
+- A `modelProvider` whose base URL is not `http(s)` reads **Not set up**.
 - A `modelProvider` the server does not know (a typo, or a provider an extension has not registered yet) reads **Not set up** with `Unknown model provider <id>`, so the app never offers a backend that would fail when it connects.
 - An HTTP backend counts as reachable when its origin answers any HTTP response, so a wrong path still reads **Ready** and a wrong port reads **Not reachable**. A cloud backend reads **Ready** once it has a credential.
 - Server dictation through `openai` has no live partials: text appears after each pause, about 800 ms plus one transcription request. Cancelling a take aborts uploads in flight.
