@@ -96,6 +96,9 @@ final class GuidedControlComposerModel {
     @ObservationIgnored private var pendingLaunch: GuidedControlSessionAtomicLaunch?
     @ObservationIgnored private var requestId = UUID().uuidString
     @ObservationIgnored private var initializeTask: Task<Void, Never>?
+    /// A Send's wait for the setup and the consent ask: the composer leaving the
+    /// screen ends it, so a dismissed sheet starts no session.
+    @ObservationIgnored private var sendTask: Task<Void, Never>?
 
     init(
         configuration: GuidedControlComposerConfiguration,
@@ -284,6 +287,8 @@ final class GuidedControlComposerModel {
     func disappear() {
         initializeTask?.cancel()
         initializeTask = nil
+        sendTask?.cancel()
+        sendTask = nil
         let manager = voiceInputManager
         let takeIdentity = ComposerShared.takeIdentityForDismissedComposer(
             manager: manager,
@@ -338,6 +343,9 @@ final class GuidedControlComposerModel {
         if let apiClient = connection.apiClient {
             await connection.chatState.refreshModelCache(api: apiClient)
         }
+        // A composer that left the screen meanwhile is not set up: a Send still
+        // waiting on this setup must not go ahead.
+        guard !Task.isCancelled else { return }
         isInitialized = true
     }
 
@@ -368,21 +376,29 @@ final class GuidedControlComposerModel {
         let connection = connection
         guard let serverId = connection.currentServerId else { return }
         isSendPending = true
-        Task { @MainActor [weak self] in
+        sendTask = Task { @MainActor [weak self] in
             defer { self?.isSendPending = false }
             guard let self else { return }
             // The field takes the request before the setup finishes; a Send in that moment
             // waits for the setup it needs instead of dropping the request.
             await initializeTask?.value
-            guard acceptsInput else { return }
+            // Nothing to send asks no consent.
+            guard !Task.isCancelled, acceptsInput, hasRequest else { return }
             guard await AISharingConsentPrompt.requestModelSharing(
                 modelId: effectiveModelId,
                 serverId: serverId,
                 connection: connection,
                 from: nil
-            ) else { return }
+            ), !Task.isCancelled else { return }
+            // The launch itself outlives the screen: a session that starts opens.
+            sendTask = nil
             await createSession()
         }
+    }
+
+    /// The field holds a request, or the screen launches without one.
+    private var hasRequest: Bool {
+        configuration.allowsEmptyRequest || !request.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     /// The host workspace the session runs in: the selected one, else the entry's,

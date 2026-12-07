@@ -227,6 +227,42 @@ struct PinDocumentPreviewTests {
         #expect(requests.withLock { $0 } == ["HEAD again.md", "GET again.md"])
     }
 
+    /// A file whose answer is "no preview" (no thumbnail kind, or a picture over
+    /// the 30 MiB cap) keeps that answer: drawing its tile again and again asks
+    /// the server once, not once per draw.
+    @Test func aFileWithNoPreviewIsNotAskedAgainOnEveryDraw() async throws {
+        let requests = OSAllocatedUnfairLock(initialState: [String]())
+        let source = Data("let x = 1\n".utf8)
+        let (store, connection, serverId, scope) = try await Self.makeStore(requests: requests) { path in
+            switch path {
+            case "~/src/main.swift": (source, source.count)
+            case "~/pics/huge.png": (Data(), PinPreviewStore.thumbnailLimit + 1)
+            default: nil
+            }
+        }
+        defer { scope.end() }
+        let swift = PaneRoute.file(.host, path: "~/src/main.swift", line: nil)
+        let huge = PaneRoute.file(.host, path: "~/pics/huge.png", line: nil)
+        func draw() -> (PinPreview?, PinPreview?) {
+            (
+                store.preview(for: swift, serverId: serverId, connection: connection, checksPresence: true),
+                store.preview(for: huge, serverId: serverId, connection: connection, checksPresence: false)
+            )
+        }
+
+        _ = draw()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { requests.withLock { $0.count } == 2 })
+        // Each turn of the wait is another draw of both tiles.
+        _ = await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+            _ = draw()
+            return requests.withLock { $0.count } == 2
+        }
+        #expect(requests.withLock { $0 }.sorted() == ["HEAD huge.png", "HEAD main.swift"])
+        let tiles = draw()
+        #expect(tiles.0 == nil, "no thumbnail kind: the file icon")
+        #expect(tiles.1 == nil, "over the cap: the file icon")
+    }
+
     /// A store over a server whose current-file read answers `file(path)`
     /// (its bytes and stated length, changed three hours ago); everything
     /// else is a 404. `requests` records each file request as `METHOD name`,

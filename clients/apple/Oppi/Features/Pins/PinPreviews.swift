@@ -60,7 +60,7 @@ final class PinPreviewStore {
     private static let cache = NSCache<NSString, PreviewBox>()
     /// File reads under way, by their `cache` key: a `refresh()` while one
     /// runs waits for it instead of reading and drawing the same version again.
-    private static var inFlight: [String: Task<PinPreview?, Never>] = [:]
+    private static var inFlight: [String: Task<PinPreview?, Error>] = [:]
 
     private final class PreviewBox {
         let preview: PinPreview
@@ -79,19 +79,23 @@ final class PinPreviewStore {
             let target = route
             let reads = Self.pageReads(route, serverId: serverId, connection: connection, api: api)
             Task { [weak self] in
-                guard let self else { return }
-                guard let preview = await Self.load(
-                    target, serverId: serverId, key: key, checksPresence: checksPresence, api: api, pageReads: reads
-                ) else {
-                    // A place that can fail transiently gets nothing back when
-                    // its read did not finish (a connection still settling, a
-                    // lost request). That is not the place's answer: forget it,
-                    // so the next draw reads again instead of keeping the file
+                let preview: PinPreview?
+                do {
+                    preview = try await Self.load(
+                        target, serverId: serverId, key: key, checksPresence: checksPresence, api: api, pageReads: reads
+                    )
+                } catch {
+                    // A read that did not finish (a connection still settling,
+                    // a lost request) is not the place's answer: forget it, so
+                    // the next draw reads again instead of keeping the file
                     // icon until the app launches again.
-                    if Self.retriesWhenEmpty(target) { started.remove(key) }
+                    self?.started.remove(key)
                     return
                 }
-                if previews[key] != preview { previews[key] = preview }
+                // Nil is the place's answer (a file with no thumbnail, one over
+                // the cap): kept until `refresh()`, never read again per draw.
+                guard let self, let preview, previews[key] != preview else { return }
+                previews[key] = preview
             }
         }
         return previews[key]
@@ -100,17 +104,6 @@ final class PinPreviewStore {
     /// Reads every preview again the next time it is asked for.
     func refresh() {
         started.removeAll()
-    }
-
-    /// A place whose read answers nothing only when it did not finish: a file's
-    /// 404 is `.missing`, and a folder's is too, so nil is a cancelled or failed
-    /// request. A session asked without presence, and a panel or stream, answers
-    /// nothing as their own answer.
-    nonisolated private static func retriesWhenEmpty(_ route: PaneRoute) -> Bool {
-        switch route {
-        case .file, .hostFiles, .files, .browser: true
-        default: false
-        }
     }
 
     /// What a Markdown or Org page's charts, tables and pictures may read:
@@ -155,10 +148,12 @@ final class PinPreviewStore {
         )
     }
 
+    /// The place's preview; nil when it has none to show. Throws when a file's,
+    /// a folder's or a web page's read did not finish.
     private static func load(
         _ route: PaneRoute, serverId: String, key: String, checksPresence: Bool, api: APIClient,
         pageReads: MarkdownResourceAccess?
-    ) async -> PinPreview? {
+    ) async throws -> PinPreview? {
         switch route {
         case .file(let origin, let path, _):
             let current: APIClient.CurrentFileOrigin = switch origin {
@@ -166,17 +161,17 @@ final class PinPreviewStore {
             case .workspace(let id, let worktree): .workspace(workspaceId: id, worktreeId: worktree)
             case .session(let id): .session(sessionId: id)
             }
-            return await file(current, path: path, key: key, checksPresence: checksPresence, api: api, resourceAccess: pageReads)
+            return try await file(current, path: path, key: key, checksPresence: checksPresence, api: api, resourceAccess: pageReads)
         case .hostFiles(let path):
-            return await folder { after in
+            return try await folder { after in
                 try await api.listHostDirectory(path: FileBrowserHostHomePath.directoryPath(rawPath: path ?? "~"), after: after)
             }
         case .files(let workspace, let path):
-            return await folder { after in
+            return try await folder { after in
                 try await api.listWorkspaceDirectory(workspaceId: workspace, path: path.map { $0 + "/" } ?? "", after: after)
             }
         case .browser(let url):
-            return await page(url, key: key)
+            return try await page(url, key: key)
         case .session(let id), .thread(let id), .panel(let id?, _, _, _):
             return checksPresence ? await session(id, api: api) : nil
         default:
@@ -234,36 +229,29 @@ final class PinPreviewStore {
     /// A file's thumbnail and its size, read once per version; a file the
     /// server says is not there is `missing`. Without `checksPresence`, only
     /// a file with a thumbnail is asked about. With no `resourceAccess` yet,
-    /// the read is neither shared nor kept.
+    /// the read is neither shared nor kept. Throws when a request failed.
     private static func file(
         _ origin: APIClient.CurrentFileOrigin, path: String, key: String, checksPresence: Bool, api: APIClient,
         resourceAccess: MarkdownResourceAccess?
-    ) async -> PinPreview? {
+    ) async throws -> PinPreview? {
         guard checksPresence || Thumbnail(path: path) != nil else { return nil }
-        let head: RemoteFileHead
-        do {
-            guard let found = try await api.currentFileHead(origin, path: path) else { return .missing }
-            head = found
-        } catch {
-            return nil
-        }
+        guard let head = try await api.currentFileHead(origin, path: path) else { return .missing }
         guard let kind = Thumbnail(path: path) else { return nil }
         // No stated size cannot be shown to be under the cap.
         guard let byteCount = head.byteCount, byteCount <= (kind.isDocument ? Int64(documentLimit) : Int64(thumbnailLimit)) else {
             return kind.isDocument ? PinPreview(modifiedAt: head.modifiedAt) : nil
         }
         guard resourceAccess != nil, let headKey = head.version.map({ cacheKey(key, $0, kind: kind) }) else {
-            return await read(origin, path: path, kind: kind, key: key, modifiedAt: head.modifiedAt, api: api, resourceAccess: resourceAccess)
+            return try await read(origin, path: path, kind: kind, key: key, modifiedAt: head.modifiedAt, api: api, resourceAccess: resourceAccess)
         }
         if let cached = cache.object(forKey: headKey as NSString) { return cached.preview }
-        if let running = inFlight[headKey] { return await running.value }
+        if let running = inFlight[headKey] { return try await running.value }
         let reading = Task {
-            await read(origin, path: path, kind: kind, key: key, modifiedAt: head.modifiedAt, api: api, resourceAccess: resourceAccess)
+            try await read(origin, path: path, kind: kind, key: key, modifiedAt: head.modifiedAt, api: api, resourceAccess: resourceAccess)
         }
         inFlight[headKey] = reading
-        let preview = await reading.value
-        inFlight[headKey] = nil
-        return preview
+        defer { inFlight[headKey] = nil }
+        return try await reading.value
     }
 
     /// A thumbnail's key in `cache`: its pin and file version, and for a
@@ -278,8 +266,9 @@ final class PinPreviewStore {
     private static func read(
         _ origin: APIClient.CurrentFileOrigin, path: String, kind: Thumbnail, key: String, modifiedAt: Date?, api: APIClient,
         resourceAccess: MarkdownResourceAccess?
-    ) async -> PinPreview? {
-        guard let read = try? await api.currentFileRead(origin, path: path), let data = read.data else { return nil }
+    ) async throws -> PinPreview? {
+        let read = try await api.currentFileRead(origin, path: path)
+        guard let data = read.data else { return nil }
         let size = SessionFormatting.byteCount(data.count)
         let preview: PinPreview? = switch kind {
         case .markdown, .org:
@@ -416,12 +405,13 @@ final class PinPreviewStore {
 
     /// The first page's count (with a + when more follow) and first items;
     /// hidden items are not counted.
-    private static func folder(_ list: (String?) async throws -> DirectoryListingResponse) async -> PinPreview? {
+    private static func folder(_ list: (String?) async throws -> DirectoryListingResponse) async throws -> PinPreview {
         let page: DirectoryListingResponse
         do {
             page = try await list(nil)
         } catch {
-            return isNotFound(error) ? .missing : nil
+            if isNotFound(error) { return .missing }
+            throw error
         }
         let visible = page.entries.filter { !$0.name.hasPrefix(".") }
         let items = switch (visible.count, page.truncated) {
@@ -439,11 +429,11 @@ final class PinPreviewStore {
     // MARK: Web pages
 
     /// The page's title, icon, and image, as a shared link shows them.
-    private static func page(_ url: URL, key: String) async -> PinPreview? {
+    private static func page(_ url: URL, key: String) async throws -> PinPreview {
         if let cached = cache.object(forKey: key as NSString) { return cached.preview }
         let provider = LPMetadataProvider()
         provider.timeout = 10
-        guard let metadata = try? await provider.startFetchingMetadata(for: url) else { return nil }
+        let metadata = try await provider.startFetchingMetadata(for: url)
         let title = metadata.title
         let image = await Self.image(metadata.imageProvider)
         let icon = await Self.image(metadata.iconProvider)

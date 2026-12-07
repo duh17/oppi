@@ -120,7 +120,7 @@ struct ChatFileAccessReviewCommentStashTests {
         // Viewing Options is the diff reader's, and the reader mounts once its
         // diff is answered. The answer is the event; the wait passes layout, so
         // the screen the answer mounts appears.
-        await waitForAnswer(diffAnswer, toPathEndingIn: "/diff") { fixture.host.view.layoutIfNeeded() }
+        try await waitForAnswer(diffAnswer, toPathEndingIn: "/diff") { fixture.host.view.layoutIfNeeded() }
         let onBar = await waitForMainActorCondition {
             fixture.host.view.layoutIfNeeded()
             let ids = Set((detail.navigationItem.rightBarButtonItems ?? []).compactMap(\.accessibilityIdentifier))
@@ -173,7 +173,7 @@ struct ChatFileAccessReviewCommentStashTests {
         // The reader exists once it has the file it reads, and its controls reach
         // the bar after that. The answer is the event; the wait passes layout, so
         // the mounted File tab appears and asks for the file.
-        await waitForAnswer(fileAnswer, toPathEndingIn: "/files/current") { fixture.host.view.layoutIfNeeded() }
+        try await waitForAnswer(fileAnswer, toPathEndingIn: "/files/current") { fixture.host.view.layoutIfNeeded() }
         let onBar = await waitForMainActorCondition {
             fixture.host.view.layoutIfNeeded()
             let ids = Set((detail.navigationItem.rightBarButtonItems ?? []).compactMap(\.accessibilityIdentifier))
@@ -389,7 +389,8 @@ private func makeIsolatedReviewComments(stagedCount: Int) throws -> ChatReviewCo
 }
 
 /// Waits until the handler answered `path`, in main-actor turns and with no turn
-/// budget: the test's `.timeLimit` bounds an answer that never comes. `layout`
+/// budget: the test's `.timeLimit` bounds an answer that never comes, and its
+/// cancellation ends the wait with an error rather than leaving it spinning. `layout`
 /// runs each turn, as `waitForMainActorCondition` does, so a screen mounted
 /// while the test waits gets the layout pass that makes it appear and ask.
 @MainActor
@@ -397,11 +398,11 @@ private func waitForAnswer(
     _ answer: RouteAnswer,
     toPathEndingIn path: String,
     layout: () -> Void
-) async {
+) async throws {
     while !answer.hasAnswered(pathEndingIn: path) {
         layout()
         await Task.yield()
-        try? await Task.sleep(for: .milliseconds(20))
+        try await Task.sleep(for: .milliseconds(20))
     }
 }
 

@@ -155,6 +155,115 @@ struct GuidedControlComposerModelTests {
         model.disappear()
     }
 
+    /// A composer on screen in a key window, so a consent ask presents over it;
+    /// `teardown` takes the window down.
+    private func present(
+        _ connection: ServerConnection, configuration: GuidedControlComposerConfiguration
+    ) -> (model: GuidedControlComposerModel, window: UIWindow, teardown: () -> Void) {
+        let controller = GuidedControlComposerController(
+            configuration: configuration,
+            root: makeTestAppRoot(),
+            connection: { connection },
+            onSessionPrepared: { _ in }
+        )
+        let window = makeSceneWindow()
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        return (controller.model, window, {
+            window.rootViewController?.dismiss(animated: false)
+            hideTestWindow(window)
+            window.rootViewController = nil
+        })
+    }
+
+    private static let sendConfiguration = GuidedControlComposerConfiguration(
+        domain: .workspaces, intent: .create, sessionWorkspaceId: "guided-send-ws", placeholder: "Describe it…"
+    )
+
+    /// A Send waiting for setup when the composer leaves the screen goes nowhere once
+    /// that setup's read answers: no consent ask and no session from a dismissed sheet,
+    /// and the request stays in the bar.
+    @Test func aSendWaitingOnSetupWhenTheComposerLeavesStartsNothing() async throws {
+        let server = GuidedLaunchServer()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+        let connection = await makeConnection(to: server)
+        let serverId = try #require(connection.currentServerId)
+        AISharingConsent.device.withdrawAll(serverId: serverId)
+        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
+        let (model, window, teardown) = present(connection, configuration: Self.sendConfiguration)
+        defer { teardown() }
+
+        model.appear()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { server.setupReads >= 1 })
+        model.request = "A workspace for my notes"
+        model.send()
+        // The Send is waiting on the setup when the composer leaves.
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(200)) { model.isSending })
+        model.disappear()
+        server.openSetup()
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !model.isSending })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+            window.rootViewController?.presentedViewController == nil && server.creates == 0
+        }, "A dismissed composer asks nothing and starts nothing")
+        #expect(!model.isInitialized, "A cancelled setup is not a finished one")
+        #expect(model.request == "A workspace for my notes")
+    }
+
+    /// Allow on a consent ask that outlived its composer starts no session: the screen
+    /// that would open it is gone.
+    @Test func allowingAfterTheComposerLeftStartsNoSession() async throws {
+        let server = GuidedLaunchServer()
+        server.openSetup()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+        let connection = await makeConnection(to: server)
+        let serverId = try #require(connection.currentServerId)
+        AISharingConsent.device.withdrawAll(serverId: serverId)
+        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
+        let (model, window, teardown) = present(connection, configuration: Self.sendConfiguration)
+        defer { teardown() }
+
+        model.appear()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { model.isInitialized })
+        model.request = "A workspace for my notes"
+        model.send()
+        let sheet = try #require(await ConsentSheet.find(in: window))
+        model.disappear()
+        sheet.answer(.allow)
+        #expect(await ConsentSheet.closes(in: window))
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !model.isSending })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { server.creates == 0 })
+        #expect(model.request == "A workspace for my notes")
+    }
+
+    /// Return on an empty bar sends nothing, so it asks no consent either.
+    @Test func anEmptyRequestAsksNoConsent() async throws {
+        let server = GuidedLaunchServer()
+        server.openSetup()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { try server.route($0) })
+        defer { routes.end() }
+        let connection = await makeConnection(to: server)
+        let serverId = try #require(connection.currentServerId)
+        AISharingConsent.device.withdrawAll(serverId: serverId)
+        defer { AISharingConsent.device.withdrawAll(serverId: serverId) }
+        let (model, window, teardown) = present(connection, configuration: Self.sendConfiguration)
+        defer { teardown() }
+
+        model.appear()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { model.isInitialized })
+        model.request = "  \n"
+        model.send()
+
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+            window.rootViewController?.presentedViewController == nil
+        }, "No consent sheet for an empty request")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { !model.isSending })
+        #expect(server.creates == 0)
+    }
+
     @Test func agentsComposerWithNoSelectedWorkspaceStillAcceptsInputAndNamesNoWorkspace() async throws {
         let connection = await makeConnection(workspaces: [])
         let model = makeModel(domain: .agents, connection: connection)
