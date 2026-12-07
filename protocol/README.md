@@ -61,6 +61,27 @@ A paired device's app-event socket may also send `render_provider` (`render-prev
 
 A failed `command_result` may carry `code`, a stable name for a refusal a client can act on, beside `error`, the runtime's own text for the CLI and logs. `model_provider_required`: the prompt's model has no signed-in provider (both engines). A client shows its own words and action for a code it knows and `error` for any other; a build that predates `code` ignores it.
 
+## Compatibility policy
+
+**Support window.** A server release serves the current and the previous App Store version of the app, and the current TestFlight build. The cost: a removal waits about two app releases before its code can go.
+
+While a build is in the window, every server release must:
+
+- answer every route the build calls, with the same body;
+- keep every field its decoders require, with the same type and meaning;
+- accept every request and command it sends;
+- keep frozen every value it compares exactly: `/health.protocol` and `X-Oppi-Protocol` stay at 2 (`OPPI_PROTOCOL_VERSION` in `server/src/http-request-gate.ts`), because they identify Oppi, not a version; `capabilities.screens.v` stays at 1 (`PluginScreens.version`), and new row kinds arrive as additions.
+
+**Add, never reshape.** Adding a route, an optional field, a message type, or a capability key is always allowed. Never remove, rename, retype, or change the meaning of a field on a live route: add a new route and retire the old one.
+
+**Retiring a route.** It keeps its row in `server/src/routes/registry.ts` and answers every request with `error: "This version of Oppi is too old for this server. Update the app."`, which every build displays. That tombstone stays until the last build that called the route leaves the window; then the row and handler are deleted, and [Older app builds](#older-app-builds) names the removal.
+
+**Enforcement is review.** A removal or reshape shows up as a diff of the byte-compared `routes.json` or `server-messages.json`; read that diff against the window before landing it.
+
+**Old servers.** The app serves servers at or above `ServerReleaseVersion.minimumSupported` (`clients/apple/Oppi/Core/Models/ServerReleaseVersion.swift`). Raising it is a named changelog line.
+
+**Shapes for new work.** An error body is flat: `{ error: "<sentence>", code?, param? }`, with `error` a sentence the app can show. A per-session route lives under `/workspaces/{workspaceId}/sessions/{sessionId}/…`. Existing routes keep their shapes.
+
 ## Older app builds
 
 The server sends every client the current shapes: user-message images as `media[]` refs into the session attachment store (an image that cannot be stored stays a `data:` URI in the event's `text`). It does not read an app capability header or sniff the `User-Agent`. Builds 55 and older are not supported and can fail to decode session history or the session list. Builds with Oppi Control get `404` from the removed `/control-sessions` routes, so their Edit with Oppi composers fail to send and their Oppi Control sessions no longer open. The server sends no extension panels (`extension_ui_surface` and its patches are gone) and ignores the `extension-native-ui:v2:*` strings a build still declares, so a build from before chat views (59 and older) shows no pill for a durable chat's jobs or subagents, with no error. Such a build left open across the upgrade keeps the panels it last drew, frozen, until it relaunches; the server answers nothing to a tap on one (`extension_ui_action`), so no error shows.
