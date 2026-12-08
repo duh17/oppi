@@ -107,39 +107,11 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     /// Build 63 · Changes since Build 62
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
-            id: "reconnect",
-            icon: .symbol("bolt.horizontal.circle"),
-            iconColor: \.blue,
-            title: String(localized: "Steadier Connection"),
-            description: String(localized: "When your server wakes from sleep, Oppi connects on its own and says it is waking up. After a server restart, it answers right away while your chats reopen.")
-        ),
-        WhatsNewFeature(
-            id: "plugin-pages",
-            icon: .symbol("puzzlepiece.extension"),
-            iconColor: \.purple,
-            title: String(localized: "Plugin Pages Recover"),
-            description: String(localized: "Plugin pages pick up again after a network change or a server restart.")
-        ),
-        WhatsNewFeature(
-            id: "pairing",
-            icon: .symbol("number.square"),
-            iconColor: \.orange,
-            title: String(localized: "Clearer Pairing"),
-            description: String(localized: "If a server no longer accepts this device, Oppi says so instead of loading endlessly, and Pair Again works from there. Remove Server says you need a new code to reconnect.")
-        ),
-        WhatsNewFeature(
             id: "fixes",
             icon: .symbol("checkmark.shield"),
             iconColor: \.green,
-            title: String(localized: "Fixes"),
-            description: String(localized: "Fixes two crashes in Markdown tables. Picture in Picture works for live streams without sound, and PDFs open at the top.")
-        ),
-        WhatsNewFeature(
-            id: "more",
-            icon: .symbol("ellipsis.circle"),
-            iconColor: \.yellow,
-            title: String(localized: "And more"),
-            description: String(localized: "Table columns sort by what they hold, read aloud and dictation can use any OpenAI-compatible speech host, and Sandbox hides where a server can't offer it.")
+            title: String(localized: "Bug Fixes and Stability"),
+            description: String(localized: "Connection, pairing and plugin page fixes, plus stability improvements.")
         ),
     ]
 
