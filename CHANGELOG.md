@@ -43,6 +43,8 @@ A device can pair by typing a server's address and a code, and a server that no 
 - **Client:** Table headers sort by what a column holds: sizes, money, durations, month-name and locale dates, relatives like "yesterday", percentages, versions in a version column, ticks and yes/no. A cell that leads with a value ("83 (Dec 1)") sorts by it; unrelated short values offer no sort; the header rule is thinner.
 - **Server:** Read aloud's OpenAI-compatible backend is now `tts.provider: openai` and streams `pcm` as the host returns it, using a Pi model provider's key and base URL (`tts.modelProvider`) or a keyless local `tts.endpoint`. `tts.responseFormat: "wav"` supports hosts without `pcm`; cloud hosts need `tts.model` and usually `tts.voice`. See [Voice](docs/server-admin.md#voice).
 - **Client:** **Server Settings → Remove Server** now says, before you confirm, that this device will need a new pairing code or link to reconnect.
+- **Server:** `terminal.hostShell` (default `true`) says whether this host has a shell paired devices can reach. `false` hides the folder Terminal entry points in the app but is not an access control.
+- **Client:** **Settings → Voice & Dictation** offers **Server** only on a server that can take dictation; a server without it shows **On-device**, and a saved **Server** choice returns when a server offers it again.
 
 ### Fixed
 

@@ -1,1 +1,0 @@
-- **Server:** `terminal.hostShell` (default `true`) says whether this host has a shell paired devices can reach. `false` hides the folder Terminal entry points in the app but is not an access control.
