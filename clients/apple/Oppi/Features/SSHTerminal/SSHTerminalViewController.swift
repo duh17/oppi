@@ -29,11 +29,15 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private let overlay = SSHTerminalPassthroughView()
     /// The bottom bar's container: Back at the leading edge, the one centred
     /// pill of buttons, and a Rex session's pane switcher at the trailing one.
-    /// It ends at the keyboard layout guide, so with a docked keyboard up (and a
-    /// broken connection, the one case that keeps the bar) it floats just above
-    /// the keyboard.
+    /// It ends at the keyboard layout guide, as the grid does, so with a docked
+    /// keyboard up (and a broken connection, the one case that keeps the bar)
+    /// it floats just above the keyboard. While a comment bubble holds the grid
+    /// (`holdGridForComment`) it rests on the bottom safe area instead.
     private let bottomBar = SSHTerminalPassthroughView()
     private var bottomBarHeight: NSLayoutConstraint?
+    /// The bar's bottom (`holdBottomBar`).
+    private var bottomBarBottom: NSLayoutConstraint?
+    private var bottomBarHeld = false
     /// A Rex session's window minimap at the grid's top right. Its pane
     /// switcher is the bar's trailing pill (`rexPill`).
     private let rexMinimap = SSHTerminalRexMinimapView()
@@ -712,6 +716,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         endsAtEdge.isActive = true
         let barHeight = bottomBar.heightAnchor.constraint(equalToConstant: SSHTerminalBottomBar.shownHeight)
         bottomBarHeight = barHeight
+        bottomBarBottom = SSHTerminalBottomBar.bottom(of: bottomBar, in: view, held: false)
+        bottomBarBottom?.isActive = true
         // Physical sides: the safe area that moves them is left and right.
         let clipLeft = gridClip.leftAnchor.constraint(equalTo: view.leftAnchor)
         let clipRight = gridClip.rightAnchor.constraint(equalTo: view.rightAnchor)
@@ -729,8 +735,6 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             rexMinimap.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -8),
             bottomBar.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             bottomBar.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            // The guide rests on the bottom safe area and rides the keyboard.
-            bottomBar.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             barHeight,
             gridClip.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             clipLeft,
@@ -751,6 +755,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         )
         gridBottom = bottom
         gridHeldForComment = nil
+        holdBottomBar(false)
         let overlayBottom = overlay.bottomAnchor.constraint(equalTo: grid.bottomAnchor)
         overlayBottom.priority = .defaultHigh
         NSLayoutConstraint.activate([
@@ -1432,6 +1437,18 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             bottomBarHeight?.constant = height
         }
         updateBottomRows()
+    }
+
+    /// Holds the bar on the bottom safe area, or lets it ride the keyboard
+    /// guide again. It is held exactly while the grid is held for a comment
+    /// bubble, whose keyboard (or, while it dictates, iPadOS's input accessory
+    /// bar) raises the guide but belongs to the bubble.
+    func holdBottomBar(_ held: Bool) {
+        guard held != bottomBarHeld else { return }
+        bottomBarHeld = held
+        bottomBarBottom?.isActive = false
+        bottomBarBottom = SSHTerminalBottomBar.bottom(of: bottomBar, in: view, held: held)
+        bottomBarBottom?.isActive = true
     }
 
     /// Leaves this terminal. When the screen under it is an opener screen

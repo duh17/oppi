@@ -47,6 +47,15 @@ enum SSHTerminalBottomBar {
     /// The least room between Back and the centred pill, and between it and the pane switcher.
     static let pillGap: CGFloat = 8
 
+    /// The bar's bottom: the keyboard layout guide, which rests on the bottom
+    /// safe area and rides the keyboard, or, held, the bottom safe area, where
+    /// a comment bubble's keyboard cannot move it.
+    static func bottom(of bar: UIView, in view: UIView, held: Bool) -> NSLayoutConstraint {
+        bar.bottomAnchor.constraint(
+            equalTo: held ? view.safeAreaLayoutGuide.bottomAnchor : view.keyboardLayoutGuide.topAnchor
+        )
+    }
+
     /// The width between Back and what sits at the trailing end: the Rex pane
     /// switcher's pill while it shows, else the screen's edge. The pill
     /// lives in it; it is centred on the screen when it fits there

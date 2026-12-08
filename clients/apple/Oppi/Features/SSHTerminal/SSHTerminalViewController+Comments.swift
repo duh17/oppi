@@ -82,9 +82,10 @@ extension SSHTerminalViewController {
     /// While a comment bubble is open the grid keeps its size: the keyboard is
     /// the bubble's, so the bubble lies over the grid, the program is not
     /// resized into redrawing, and the selection the bubble comments on stays
-    /// marked on its text. Released when the bubble closes or the grid takes the
-    /// keyboard back, on the next turn, after the keyboard change that came with
-    /// it was skipped (`keyboardWillChange`), so the grid takes its new size once.
+    /// marked on its text, and the bar stays at the bottom edge (`holdBottomBar`).
+    /// Released when the bubble closes or the grid takes the keyboard back, on
+    /// the next turn, after the keyboard change that came with it was skipped
+    /// (`keyboardWillChange`), so the grid takes its new size once.
     func holdGridForComment(_ hold: Bool) {
         guard let gridView, let gridBottom else { return }
         if hold {
@@ -94,6 +95,7 @@ extension SSHTerminalViewController {
             gridBottom.isActive = false
             held.isActive = true
             gridHeldForComment = held
+            holdBottomBar(true)
             return
         }
         DispatchQueue.main.async { [weak self] in
@@ -101,6 +103,7 @@ extension SSHTerminalViewController {
             self.gridHeldForComment = nil
             held.isActive = false
             gridBottom.isActive = true
+            self.holdBottomBar(false)
             self.view.setNeedsLayout()
         }
     }

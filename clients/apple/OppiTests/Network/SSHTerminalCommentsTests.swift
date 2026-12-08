@@ -58,4 +58,23 @@ struct SSHTerminalCommentsTests {
         #expect(SSHTerminalCommentScope.label(host: "alex@mac", paneTitle: "  ", program: "claude") == "alex@mac \u{00B7} claude")
         #expect(SSHTerminalCommentScope.label(host: "alex@mac", paneTitle: "", program: nil) == "alex@mac")
     }
+
+    /// The bar's Send and Paste are bar buttons: a symbol alone, no title to
+    /// wrap under it when the bar crowds, and the name its VoiceOver reads.
+    /// The identifier stays, so the bar's staged-comment state is asked for the
+    /// same way.
+    @Test func theSendButtonDrawsItsSymbolAloneAndSpeaksItsName() {
+        let control = SSHTerminalCommentsControl()
+        control.apply(count: 1, delivery: .paste, palette: ThemeRuntimeState.currentPalette(), tint: .white)
+        #expect(control.sendButton.configuration?.attributedTitle == nil, "Paste draws no title")
+        #expect(control.sendButton.configuration?.image != nil, "Paste keeps its symbol")
+        #expect(control.sendButton.accessibilityLabel == "Paste Comments")
+        #expect(control.sendButton.accessibilityIdentifier == "sshTerminal.comments.send")
+
+        control.apply(count: 2, delivery: .send, palette: ThemeRuntimeState.currentPalette(), tint: .white)
+        #expect(control.sendButton.configuration?.attributedTitle == nil, "Send draws no title")
+        #expect(control.sendButton.configuration?.image != nil, "Send keeps its symbol")
+        #expect(control.sendButton.accessibilityLabel == "Send Comments")
+        #expect(control.sendButton.accessibilityIdentifier == "sshTerminal.comments.send")
+    }
 }

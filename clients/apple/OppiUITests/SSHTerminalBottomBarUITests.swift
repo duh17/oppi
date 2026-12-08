@@ -549,6 +549,93 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
     }
 
+    /// A comment bubble's dictation suppresses the bubble's keyboard, not the
+    /// terminal bar's place: the bar stays at the bottom edge where the
+    /// keyboard-down terminal leaves it, and iPadOS's input accessory bar (its
+    /// Dictate control with it) does not stay behind the bubble. With the
+    /// comment staged, the bar's Paste is its icon and its VoiceOver name, with
+    /// no title to wrap under the icon.
+    func testTheCommentBubbleLeavesTheBarInPlaceAndPasteIsTheIconAlone() {
+        launch(screen: "ssh-terminal-dictation")
+        let more = app.buttons["sshTerminal.more"]
+        XCTAssertTrue(more.waitUntilExists(timeout: 10), "The terminal's bar did not appear")
+        let restingBar = more.frame
+        attachScreenshot("comment-bar-before")
+
+        // A held word offers Comment, and Comment opens the bubble. The
+        // preview draws its shell after the bar is up, so let the first rows
+        // land before holding one.
+        let grid = element("sshTerminal.grid")
+        XCTAssertTrue(grid.waitUntilExists(timeout: 5))
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        grid.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.012)).press(forDuration: 1.2)
+        let comment = heldMenuItem("Comment")
+        XCTAssertNotNil(comment, "A held word offered no Comment")
+        comment?.tap()
+        let composer = element("review-comment.inline-composer")
+        XCTAssertTrue(composer.waitUntilExists(timeout: 5), "Comment did not open the bubble")
+        let field = app.textViews["review-comment.inline-input"]
+        XCTAssertTrue(field.waitUntilExists(timeout: 5), "The bubble has no comment field")
+
+        // The bubble's mic suppresses the keyboard while the take listens. The
+        // terminal's bar must keep the place it had with the keyboard down, and
+        // the system's input accessory bar (its Dictate control with it) must
+        // not stay at the bottom of the screen behind the bubble.
+        let voice = app.buttons["review-comment.inline-voice"]
+        XCTAssertTrue(voice.waitUntilExists(timeout: 5), "The bubble has no mic")
+        voice.tap()
+        XCTAssertTrue(waitFor(voice.label == "Stop recording"), "Dictation did not start: \(voice.label)")
+        XCTAssertTrue(waitFor(app.keyboards.count == 0, timeout: 3), "The keyboard must be down while it listens")
+        XCTAssertTrue(waitFor((field.value as? String)?.isEmpty == false), "No word reached the field: \(String(describing: field.value))")
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+
+        let dictatedBar = more.exists ? more.frame : .null
+        let micControls = app.buttons.matching(
+            NSPredicate(format: "identifier IN %@", ["sshTerminal.bar.dictate", "review-comment.inline-voice", "dictation"])
+        )
+        let micCount = micControls.count
+        attachScreenshot("comment-bar-open")
+
+        // Stop the take, then stage the comment from the bubble.
+        voice.tap()
+        XCTAssertTrue(waitFor(voice.label != "Stop recording"), "The take did not stop")
+        let save = app.buttons["review-comment.inline-save"]
+        XCTAssertTrue(waitFor(save.isEnabled), "The take left no comment to save")
+        save.tap()
+        XCTAssertTrue(composer.waitUntilGone(timeout: 10), "Saving did not close the bubble")
+        let paste = app.buttons["sshTerminal.comments.send"]
+        XCTAssertTrue(paste.waitUntilExists(timeout: 5), "The bar has no Paste for the staged comment")
+        let pasteTitle = paste.title
+        let pasteTexts = paste.staticTexts.count
+        let pasteLabel = paste.label
+        attachScreenshot("comment-bar-paste")
+
+        XCTAssertFalse(dictatedBar.isNull, "The bar left the screen while the bubble dictated")
+        guard !dictatedBar.isNull else { return }
+        XCTAssertEqual(
+            dictatedBar.minY, restingBar.minY, accuracy: 1,
+            "The comment bubble's keyboard accessory moved the bar from \(restingBar) to \(dictatedBar)"
+        )
+        XCTAssertEqual(micCount, 2, "The screen has a mic control of its own")
+        XCTAssertEqual(pasteTitle, "", "The Paste pill draws a title")
+        XCTAssertEqual(pasteTexts, 0, "The Paste pill draws text under its icon")
+        XCTAssertEqual(pasteLabel, "Paste Comments", "VoiceOver still names what Paste does")
+        assertRunning()
+    }
+
+    /// A hold menu's item: the edit menu reports it as a button, a menu item,
+    /// or a static text depending on the surface.
+    private func heldMenuItem(_ title: String, timeout: TimeInterval = 5) -> XCUIElement? {
+        let deadline = Date().addingTimeInterval(timeout)
+        repeat {
+            for item in [app.buttons[title], app.menuItems[title], app.staticTexts[title]] where item.exists {
+                return item
+            }
+            RunLoop.current.run(until: Date().addingTimeInterval(0.1))
+        } while Date() < deadline
+        return nil
+    }
+
     private func assertRunning(file: StaticString = #filePath, line: UInt = #line) {
         XCTAssertEqual(app.state, .runningForeground, "The app must still be running", file: file, line: line)
     }

@@ -810,9 +810,16 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         suppressKeyboard = suppressed
         inputTextView.setKeyboardSuppressed(suppressed)
         if suppressed {
+            // A first responder whose keyboard is suppressed still keeps
+            // iPadOS's input accessory bar (its Dictate control with it) at the
+            // bottom of the screen, which lifts the bar of the screen this
+            // bubble floats over. The take's words land in the field without it,
+            // and a tap brings the keyboard back (`handleKeyboardRestoreRequest`).
+            inputTextView.resignFirstResponder()
+        } else {
             focusInputIfLive()
-            updateFrame(animated: false)
         }
+        updateFrame(animated: false)
     }
 
     private func stopVoiceInput(_ manager: VoiceInputManager) async {
@@ -899,7 +906,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
     /// input is out of the window by then, so the keyboard would come up with
     /// no responder to resign it and stay up for the rest of the app's life.
     private func focusInputIfLive() {
-        guard !isTornDown, inputTextView.isOnVisibleWindow else { return }
+        guard !isTornDown, !suppressKeyboard, inputTextView.isOnVisibleWindow else { return }
         inputTextView.becomeFirstResponder()
     }
 

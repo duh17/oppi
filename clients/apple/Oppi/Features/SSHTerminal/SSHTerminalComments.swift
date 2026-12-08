@@ -113,7 +113,9 @@ enum SSHTerminalCommentDelivery: Equatable {
 /// the chat's comment pill (its filled bubble and the count), which opens the
 /// stash sheet, then the accent Send or Paste (`SSHTerminalCommentDelivery`).
 /// Both sit in the bar itself, never in the … menu. Each bar surface owns one
-/// (`SSHTerminalBarButtons.comments`); the screen decides what they do.
+/// (`SSHTerminalBarButtons.comments`); the screen decides what they do. Send
+/// and Paste draw their symbol alone, as the bar's other buttons do, so the
+/// label never wraps in a crowded bar; VoiceOver gives the job.
 @MainActor
 final class SSHTerminalCommentsControl {
     /// The two buttons take this many 44 pt bar items between them.
@@ -176,11 +178,7 @@ final class SSHTerminalCommentsControl {
         sendConfig.baseForegroundColor = look.foreground
         sendConfig.image = UIImage(systemName: delivery.symbol)
         sendConfig.preferredSymbolConfigurationForImage = UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
-        sendConfig.imagePadding = 4
         sendConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
-        var sendText = AttributedString(delivery.title)
-        sendText.font = UIFont.systemFont(ofSize: 15, weight: .semibold)
-        sendConfig.attributedTitle = sendText
         // The capsule a little inside the pill's 36 pt, as Send and Stop keys draw theirs.
         sendConfig.background.backgroundInsets = NSDirectionalEdgeInsets(top: 3, leading: 2, bottom: 3, trailing: 4)
         sendButton.configuration = sendConfig
