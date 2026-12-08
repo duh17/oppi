@@ -194,6 +194,161 @@ struct ServerConnectionForegroundRecoveryTests {
         #expect(!conn.foregroundRecoveryInFlight)
     }
 
+    /// A server that fell asleep before its capabilities ever loaded answers the
+    /// foreground's read with a timeout. When it wakes, recovery reads them before it
+    /// decides on the app-event stream; without that read the stream stays off until the
+    /// user next leaves and returns to the app.
+    @Test func wakeRecoveryLoadsCapabilitiesThatNeverLoadedSoTheAppEventStreamStarts() async throws {
+        let backend = WakeServerScript(host: "wake-caps.test")
+        defer { backend.unregister() }
+        backend.sleeping = true
+        backend.info = foregroundRecoveryServerInfo()
+        let conn = await makeWakeServerConnection(backend, capabilities: nil)
+        conn.route.sceneIsActive = true
+        let (_, probeClock) = installWakeClocks(conn)
+        var awake = false
+        var probes = 0
+        conn.route.automaticRouteReachabilityProbe = { _, _, _ in
+            probes += 1
+            return awake
+        }
+        var streamStarts = 0
+        conn._startAppEventStreamForTesting = { _ in streamStarts += 1 }
+        conn._listPairingApprovalsForTesting = { [] }
+
+        await conn.reconnectIfNeeded()
+        #expect(await waitForMainActorCondition { probes == 1 })
+        #expect(await waitForMainActorCondition { conn.route.wake.isWaking })
+        #expect(conn.serverCapabilities == nil, "the load against the sleeping server failed")
+        #expect(!conn.appEventStreamAvailable)
+        #expect(backend.infoReads == 1)
+
+        // The server wakes: its next probe answers, and the wake recovery reads
+        // capabilities while reopening.
+        awake = true
+        backend.sleeping = false
+        #expect(await probeClock.waitForSleepers(1), "the wake watch asks again in 2 s")
+        await probeClock.fire()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { streamStarts == 1 }, "the app-event stream starts on wake")
+        #expect(conn.appEventStreamAvailable)
+        #expect(backend.infoReads == 2)
+    }
+
+    /// Capabilities loaded before the sleep are stale: the foreground's reload timed out
+    /// against the sleeping server. Wake recovery reloads them, so what came back with the
+    /// server (here, read aloud) shows without another foreground.
+    @Test func wakeRecoveryReloadsCapabilitiesLoadedBeforeTheSleep() async throws {
+        let backend = WakeServerScript(host: "wake-speech.test")
+        defer { backend.unregister() }
+        backend.sleeping = true
+        backend.info = foregroundRecoveryServerInfo(capabilities: .init(
+            sessionStream: .init(version: 1),
+            dictationStream: nil,
+            appEventStream: .init(version: 1),
+            speech: .init(version: 1)
+        ))
+        let conn = await makeWakeServerConnection(backend, capabilities: .init(
+            sessionStream: .init(version: 1),
+            dictationStream: nil,
+            appEventStream: .init(version: 1)
+        ))
+        conn.route.sceneIsActive = true
+        let (_, probeClock) = installWakeClocks(conn)
+        var awake = false
+        conn.route.automaticRouteReachabilityProbe = { _, _, _ in awake }
+        conn._startAppEventStreamForTesting = { _ in }
+        conn._listPairingApprovalsForTesting = { [] }
+
+        await conn.reconnectIfNeeded()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            conn.requiredSplitStreamCapabilitiesStatusForDiagnostics == "ready:refreshFailed"
+        }, "the foreground's reload failed against the sleeping server")
+        #expect(!conn.speechAvailable)
+
+        awake = true
+        backend.sleeping = false
+        #expect(await probeClock.waitForSleepers(1))
+        await probeClock.fire()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { conn.speechAvailable }, "the wake reloads capabilities")
+    }
+
+    /// A sleeping server holds the foreground's background reload for its full timeout. When the
+    /// server wakes inside that window, wake recovery must read afresh rather than wait on the
+    /// held read: that read fails, and what came back with the server must still show.
+    @Test func wakeRecoveryReadsAgainWhileTheForegroundsReloadIsStillHeld() async throws {
+        let backend = WakeServerScript(host: "wake-held.test")
+        defer { backend.unregister() }
+        backend.sleeping = true
+        backend.holdsSleepingReads = true
+        backend.info = foregroundRecoveryServerInfo(capabilities: .init(
+            sessionStream: .init(version: 1),
+            dictationStream: nil,
+            appEventStream: .init(version: 1),
+            speech: .init(version: 1)
+        ))
+        let conn = await makeWakeServerConnection(backend, capabilities: .init(
+            sessionStream: .init(version: 1),
+            dictationStream: nil,
+            appEventStream: .init(version: 1)
+        ))
+        conn.route.sceneIsActive = true
+        let (_, probeClock) = installWakeClocks(conn)
+        var awake = false
+        conn.route.automaticRouteReachabilityProbe = { _, _, _ in awake }
+        var streamStarts = 0
+        conn._startAppEventStreamForTesting = { _ in streamStarts += 1 }
+        conn._listPairingApprovalsForTesting = { [] }
+
+        await conn.reconnectIfNeeded()
+        #expect(await waitForMainActorCondition { backend.infoReads == 1 }, "the foreground's reload is out")
+        #expect(await waitForMainActorCondition { conn.route.wake.isWaking })
+        let startsBeforeWake = streamStarts
+
+        // The server wakes while the foreground's reload still waits on it.
+        awake = true
+        backend.sleeping = false
+        #expect(await probeClock.waitForSleepers(1))
+        await probeClock.fire()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { streamStarts > startsBeforeWake }, "wake recovery ran")
+        _ = await waitForMainActorCondition(timeout: .milliseconds(300)) { conn.speechAvailable }
+
+        // The held read times out at last.
+        backend.failHeldReads()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { conn.speechAvailable }, "the wake read the awake server afresh")
+        #expect(backend.infoReads == 2)
+    }
+
+    /// The user re-pairs while the foreground's reachability probe is still in flight
+    /// against the old credential. Its late "no answer" must not reopen a wake window for
+    /// the route it no longer describes.
+    @Test func foregroundProbeThatFinishesAfterARepairDoesNotOpenAWakeWindow() async {
+        let conn = await makeForegroundRecoveryConnection()
+        conn.route.sceneIsActive = true
+        let probeHold = AsyncGate()
+        var probes = 0
+        conn.route.automaticRouteReachabilityProbe = { _, _, _ in
+            probes += 1
+            await probeHold.wait()
+            return false
+        }
+        let (expiryClock, probeClock) = installWakeClocks(conn)
+
+        await conn.reconnectIfNeeded()
+        #expect(await waitForMainActorCondition { probes == 1 })
+
+        #expect(await conn.route.reconfigureForExplicitRetry(
+            credentials: ServerCredentials(host: "replacement.test", port: 7749, token: "sk_new", name: "Replacement"),
+            serverInfoBootstrap: { _, _ in foregroundRecoveryServerInfo() }
+        ))
+        #expect(conn.credentials?.host == "replacement.test")
+        await probeHold.open()
+
+        _ = await waitForMainActorCondition(timeout: .milliseconds(300)) { conn.route.wake.isWaking }
+        #expect(!conn.route.wake.isWaking, "the replaced credential's probe is not a wake signal")
+        #expect(await expiryClock.pendingCount == 0)
+        #expect(await probeClock.pendingCount == 0)
+    }
+
     @Test func refreshSessionListSkipsNetworkWhenFreshAndNotForced() async {
         let conn = await makeForegroundRecoveryConnection()
 
@@ -353,6 +508,47 @@ struct ServerConnectionForegroundRecoveryTests {
         conn.setAPIClientForTesting(makeForegroundRecoveryFailingAPIClient())
         return conn
     }
+
+    /// A connection whose setup answered `capabilities`, so a test can start it with
+    /// none loaded, and whose later reads reach `backend`.
+    private func makeWakeServerConnection(
+        _ backend: WakeServerScript,
+        capabilities: ServerInfo.Capabilities?
+    ) async -> ServerConnection {
+        let conn = ServerConnection()
+        await configureTestConnection(
+            conn,
+            credentials: ServerCredentials(
+                host: backend.host, port: 7749, token: "sk_test", name: "Wake",
+                serverFingerprint: "sha256:\(backend.host)"
+            ),
+            serverInfo: foregroundRecoveryServerInfo(capabilities: capabilities)
+        )
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [WakeServerURLProtocol.self]
+        conn.setAPIClientForTesting(APIClient(
+            baseURL: testUnwrap(URL(string: "http://\(backend.host):7749")),
+            token: "sk_test",
+            configuration: config
+        ))
+        return conn
+    }
+}
+
+/// The wake window and its 2 s probe wait on separate clocks, so a test fires the probe
+/// and leaves the 90 s expiry alone.
+@MainActor
+private func installWakeClocks(_ conn: ServerConnection) -> (expiry: ManualRetryClock, probe: ManualRetryClock) {
+    let expiry = ManualRetryClock()
+    let probe = ManualRetryClock()
+    conn.route.wake.sleep = { duration in
+        if duration == ServerWakeWindow.retryCap {
+            try await probe.sleep(duration)
+        } else {
+            try await expiry.sleep(duration)
+        }
+    }
+    return (expiry, probe)
 }
 
 private func makeForegroundRecoveryFailingAPIClient(
@@ -372,7 +568,13 @@ private func makeForegroundRecoveryFailingAPIClient(
     )
 }
 
-private func foregroundRecoveryServerInfo() -> ServerInfo {
+private func foregroundRecoveryServerInfo(
+    capabilities: ServerInfo.Capabilities? = .init(
+        sessionStream: .init(version: 1),
+        dictationStream: nil,
+        appEventStream: .init(version: 1)
+    )
+) -> ServerInfo {
     ServerInfo(
         name: "Test",
         version: "1.0.0",
@@ -386,11 +588,7 @@ private func foregroundRecoveryServerInfo() -> ServerInfo {
         identity: nil,
         uploadProtocol: nil,
         images: nil,
-        capabilities: .init(
-            sessionStream: .init(version: 1),
-            dictationStream: nil,
-            appEventStream: .init(version: 1)
-        ),
+        capabilities: capabilities,
         stats: .init(
             workspaceCount: 0,
             activeSessionCount: 0,
@@ -399,6 +597,123 @@ private func foregroundRecoveryServerInfo() -> ServerInfo {
             modelCount: 0
         )
     )
+}
+
+/// A server whose `/server/info` the test scripts: asleep it times out, awake it answers
+/// `info`. Registered by host so tests running side by side keep their own.
+private final class WakeServerScript: @unchecked Sendable {
+    let host: String
+    private let lock = NSLock()
+    private var reads = 0
+    private var isSleeping = true
+    private var holding = false
+    private var held: [WakeServerURLProtocol] = []
+    private var answer = foregroundRecoveryServerInfo()
+
+    nonisolated(unsafe) private static var registry: [String: WakeServerScript] = [:]
+    private static let registryLock = NSLock()
+
+    init(host: String) {
+        self.host = host
+        Self.registryLock.withLock { Self.registry[host] = self }
+    }
+
+    static func script(for host: String?) -> WakeServerScript? {
+        registryLock.withLock { host.flatMap { registry[$0] } }
+    }
+
+    func unregister() {
+        Self.registryLock.withLock { _ = Self.registry.removeValue(forKey: host) }
+    }
+
+    var sleeping: Bool {
+        get { lock.withLock { isSleeping } }
+        set { lock.withLock { isSleeping = newValue } }
+    }
+
+    var info: ServerInfo {
+        get { lock.withLock { answer } }
+        set { lock.withLock { answer = newValue } }
+    }
+
+    /// Asleep, `/server/info` stays pending until `failHeldReads`, as a sleeping server holds
+    /// a request for its full timeout, instead of failing at once.
+    var holdsSleepingReads: Bool {
+        get { lock.withLock { holding } }
+        set { lock.withLock { holding = newValue } }
+    }
+
+    var infoReads: Int { lock.withLock { reads } }
+
+    /// Every held read times out now.
+    func failHeldReads() {
+        let requests = lock.withLock {
+            defer { held.removeAll() }
+            return held
+        }
+        requests.forEach { $0.fail(URLError(.timedOut)) }
+    }
+
+    func stopHolding(_ request: WakeServerURLProtocol) {
+        lock.withLock { held.removeAll { $0 === request } }
+    }
+
+    /// The answer, or nil when the request is held.
+    func respond(to url: URL, request: WakeServerURLProtocol) throws -> (Data, Int)? {
+        switch url.path {
+        case "/server/info":
+            let (sleeping, holds, info) = lock.withLock {
+                reads += 1
+                if isSleeping, holding { held.append(request) }
+                return (isSleeping, holding, answer)
+            }
+            if sleeping {
+                if holds { return nil }
+                throw URLError(.timedOut)
+            }
+            return (try JSONEncoder().encode(info), 200)
+        default:
+            return (Data(#"{"error":"not found"}"#.utf8), 404)
+        }
+    }
+}
+
+/// Serves each request from the `WakeServerScript` registered for its host.
+private final class WakeServerURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        guard let url = request.url, let script = WakeServerScript.script(for: url.host) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        self.script = script
+        do {
+            guard let (data, status) = try script.respond(to: url, request: self) else { return }
+            let response = testUnwrap(HTTPURLResponse(
+                url: url,
+                statusCode: status,
+                httpVersion: "HTTP/1.1",
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+            client?.urlProtocol(self, didLoad: data)
+            client?.urlProtocolDidFinishLoading(self)
+        } catch {
+            client?.urlProtocol(self, didFailWithError: error)
+        }
+    }
+
+    private var script: WakeServerScript?
+
+    func fail(_ error: Error) {
+        client?.urlProtocol(self, didFailWithError: error)
+    }
+
+    override func stopLoading() {
+        script?.stopHolding(self)
+    }
 }
 
 /// A server whose read-aloud backend state the test scripts, one `/server/info` read at a

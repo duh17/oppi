@@ -528,8 +528,11 @@ extension ServerConnection {
         }
         Task { @MainActor [weak self] in
             guard await !probe() else { return }
+            // A removal or a re-pair that landed while the probe was in flight owns the
+            // route now: its answer must not reopen the wake window for the one replaced.
+            guard let self, self.credentials == credentials else { return }
             route.wake.serverDidNotAnswer()
-            route.wake.watch(probe: probe) { await self?.recoverAfterServerWoke() }
+            route.wake.watch(probe: probe) { [weak self] in await self?.recoverAfterServerWoke() }
         }
     }
 
@@ -537,6 +540,16 @@ extension ServerConnection {
     /// slept may still be waiting out their timeouts, so start fresh ones.
     private func recoverAfterServerWoke() async {
         guard apiClient != nil else { return }
+        // The sleep may have outlived the snapshot: a foreground load against the
+        // sleeping server timed out, so what decides the streams below is old or missing.
+        // Read it now, as foreground recovery does: wait when nothing loaded, reload in
+        // the background otherwise. A read still out went to the sleeping server and may
+        // fail only at its timeout, so start a fresh one rather than join it.
+        if serverCapabilities == nil {
+            await restartStreamCapabilitiesRefresh()
+        } else {
+            Task { await restartStreamCapabilitiesRefresh() }
+        }
         reopenFocusedStreamIfBound()
         if appEventStreamAvailable, appEventStreamTransportState != .connected {
             // A new socket reads the lists once its handshake lands.

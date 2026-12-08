@@ -934,6 +934,13 @@ final class ServerConnection {
         )
     }
 
+    /// A `/server/info` load that starts now, never one joined: a read already out may be
+    /// held by a server that was asleep when it went, and fail only at its timeout.
+    func restartStreamCapabilitiesRefresh() async {
+        capabilitiesRefresh.cancel()
+        await refreshStreamCapabilities()
+    }
+
     static let voiceBackendFollowUpDelay: Duration = .seconds(2)
 
     /// `/server/info` never waits for a voice backend probe: a read that finds a backend

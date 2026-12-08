@@ -519,6 +519,9 @@ final class ServerRouteController {
     func endRebuildRetryForRemoval() {
         rebuildRetryEnded = true
         endRebuildRetry()
+        // No screen will show this connection again: close its wake window too, so
+        // neither its expiry nor its 2 s probe of the removed server outlives it.
+        wake.sceneIsActive = false
     }
 
     private func endRebuildRetry() {

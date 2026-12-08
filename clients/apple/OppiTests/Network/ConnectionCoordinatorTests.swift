@@ -2233,6 +2233,54 @@ struct ConnectionCoordinatorTests {
         #expect(await clock.delays == [.seconds(1)])
     }
 
+    /// Removing a server while it is waking closes its wake window too: no probe of the
+    /// removed server every 2 s, and no "waking up" left on a connection callers still hold.
+    @Test func removingAWakingServerClosesItsWakeWindowAndStopsProbing() async throws {
+        let (coordinator, _) = makeCoordinator()
+        let server = makeServer(id: "sha256:wake-removed", name: "Removed", host: "studio.tail1234.ts.net")
+        coordinator.serverStore.addOrUpdate(server)
+        coordinator.activatePairedServerShell(server)
+        let connection = await coordinator.ensureConnectionReady(for: server)
+        #expect(connection.apiClient != nil)
+
+        // The route's later reads answer in memory: this test is about the wake watch.
+        TestURLProtocol.handler = { request in
+            try mockJSONResponse(json: "{}", for: request)
+        }
+        defer { TestURLProtocol.handler = nil }
+        connection.setAPIClientForTesting(try makeTestAPIClient(host: server.host))
+        connection._listPairingApprovalsForTesting = { [] }
+        coordinator.sceneDidBecomeActive()
+
+        var probes = 0
+        connection.route.automaticRouteReachabilityProbe = { _, _, _ in
+            probes += 1
+            return false
+        }
+        let expiryClock = ManualRetryClock()
+        let probeClock = ManualRetryClock()
+        connection.route.wake.sleep = { duration in
+            if duration == ServerWakeWindow.retryCap {
+                try await probeClock.sleep(duration)
+            } else {
+                try await expiryClock.sleep(duration)
+            }
+        }
+
+        await connection.reconnectIfNeeded()
+        #expect(await waitForMainActorCondition { probes == 1 })
+        #expect(await waitForMainActorCondition { connection.route.wake.isWaking })
+        #expect(await probeClock.waitForSleepers(1), "the wake watch asks again in 2 s")
+
+        await coordinator.removeServer(id: server.id)
+        #expect(!connection.route.wake.isWaking, "removal closes the waking window")
+        let probesAtRemoval = probes
+        await probeClock.fire()
+        _ = await waitForMainActorCondition(timeout: .milliseconds(300)) { probes > probesAtRemoval }
+        #expect(probes == probesAtRemoval, "no probe may reach a removed server")
+        #expect(await expiryClock.pendingCount == 0)
+    }
+
     // MARK: - Helpers
 
     private func makeCoordinator(lanDiscovery: LANDiscovery = LANDiscovery()) -> (ConnectionCoordinator, ServerStore) {
