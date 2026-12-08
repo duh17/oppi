@@ -627,11 +627,17 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // What the host offers beside Oppi as last probed (`host-facilities.ts`): QEMU for sandbox
         // workspaces, and the login shell a device's folder terminal reaches (`terminal.hostShell`).
         // The app hides the Sandbox switch while `sandbox` is false and the folder-terminal entry
-        // points while `shell` is false; an app reads a server that sends no `host` (or none yet)
-        // as having both.
-        host: host
-          ? ({ version: 1, ...host, shell: hostShell } satisfies HostCapabilities)
-          : undefined,
+        // points while `shell` is false. The shell is the owner's config, known before the first
+        // probe, so a server at startup still says `shell: false`; an app reads a server that sends
+        // no `host` (no probe yet, shell offered) as having both.
+        host:
+          host || !hostShell
+            ? ({
+                version: 1,
+                sandbox: host?.sandbox ?? true,
+                shell: hostShell,
+              } satisfies HostCapabilities)
+            : undefined,
       },
       // Each voice feature's backend state, for About This Server → Voice.
       voiceBackends,

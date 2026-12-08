@@ -111,6 +111,9 @@ final class PaneLauncherViewController: UIViewController {
 
     override func viewIsAppearing(_ animated: Bool) {
         super.viewIsAppearing(animated)
+        // The server's capabilities and the saved hosts may have changed while another screen
+        // was in front, so the Terminal choice's enabled state is read again.
+        setNeedsUpdateProperties()
         if let pins {
             Task { await pins.store.refresh(api: pins.api) }
         }
@@ -118,8 +121,15 @@ final class PaneLauncherViewController: UIViewController {
 
     override func updateProperties() {
         super.updateProperties()
-        // Observation tracking re-runs this when the theme store or the pins change.
+        // Observation tracking re-runs this when the theme store, the pins, or the server's
+        // capabilities change.
         view.backgroundColor = root?.themeStore.backgroundColor ?? .systemBackground
+        // A choice with no entry stays visible but does nothing when tapped (Files and Terminal
+        // outside a workspace, Terminal on a server whose host has no shell a device reaches
+        // and no saved host that serves it). Reading `entry(for:)` tracks those capabilities.
+        for (choice, button) in zip(Choice.allCases, buttons) {
+            button.isEnabled = entry(for: choice) != nil
+        }
         let choices = (pins?.store.pins ?? []).filter { $0.target.isBrowserPlace }.map { PinnedChoice(pin: $0, workspaceName: workspaceName($0.target.workspaceId)) }
         if choices != shownPins { showPinned(choices) }
     }

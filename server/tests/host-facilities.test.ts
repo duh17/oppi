@@ -135,4 +135,12 @@ describe("capabilities.host in GET /server/info", () => {
       (await info(() => ({ sandbox: true }), { terminal: { hostShell: true } })).capabilities.host,
     ).toEqual({ version: 1, sandbox: true, shell: true });
   });
+
+  it("reports the shell as unreachable before the first probe when terminal.hostShell is false", async () => {
+    // The shell is the owner's config, known before the QEMU probe ends: a client that asks right
+    // after startup hears `shell: false` instead of reading a missing `host` as reachable.
+    expect(
+      (await info(() => undefined, { terminal: { hostShell: false } })).capabilities.host,
+    ).toEqual({ version: 1, sandbox: true, shell: false });
+  });
 });

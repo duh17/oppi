@@ -126,7 +126,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         serverDictation: Bool = true
     ) -> String {
         let engineText = if !serverDictation {
-            String(localized: "This server has no dictation set up, so dictation uses on-device listening.")
+            String(localized: "This server has no dictation set up, so dictation uses Apple's local dictation.")
         } else {
             switch engine {
             case .remote:
@@ -192,8 +192,11 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                             title: mode.label,
                             selected: mode == engineMode
                         ) { [weak self] in
+                            // The checked item is the one in effect: tapping it again stores nothing,
+                            // so a stored Server choice survives a server that dictates on-device.
+                            guard let self, mode != engineMode else { return }
                             AppPreferences.Voice.setEngineMode(mode)
-                            self?.setNeedsUpdateProperties()
+                            setNeedsUpdateProperties()
                         }
                     }
                 }

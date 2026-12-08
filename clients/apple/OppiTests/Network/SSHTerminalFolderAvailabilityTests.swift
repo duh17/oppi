@@ -30,6 +30,20 @@ struct SSHTerminalFolderAvailabilityTests {
         _ host: String? = nil,
         _ body: () async throws -> Void
     ) async throws {
+        try await withSavedHostStore { store in
+            if let host {
+                let profile = SSHTerminalProfile(host: host, username: "alex", authentication: .deviceKey)
+                try store.save(profile)
+            }
+            try await body()
+        }
+    }
+
+    /// Runs `body` with a store of this test's own, so a test can save a host after a screen
+    /// opened. Puts the shared store back afterwards.
+    private func withSavedHostStore(
+        _ body: (SSHTerminalProfileStore) async throws -> Void
+    ) async throws {
         let suite = "SSHTerminalFolderAvailabilityTests.\(UUID().uuidString)"
         let defaults = testDefaults(suite: suite)
         defer {
@@ -37,12 +51,8 @@ struct SSHTerminalFolderAvailabilityTests {
             defaults.removePersistentDomain(forName: suite)
         }
         let store = SSHTerminalProfileStore(defaults: defaults, keychain: MemoryKeychain())
-        if let host {
-            let profile = SSHTerminalProfile(host: host, username: "alex", authentication: .deviceKey)
-            try store.save(profile)
-        }
         SSHTerminalFolderAvailability.profileStore = { store }
-        try await body()
+        try await body(store)
     }
 
     // MARK: Chat
@@ -134,7 +144,11 @@ struct SSHTerminalFolderAvailabilityTests {
 
     // MARK: New Pane
 
-    private func launcherTerminalEnabled(hostShell: Bool?, workspace: Workspace? = nil) async throws -> Bool {
+    /// An open New Pane launcher over a fresh server, with its connection and window; the
+    /// caller hides the window.
+    private func launcher(
+        hostShell: Bool?, workspace: Workspace? = nil
+    ) async throws -> (controller: PaneLauncherViewController, connection: ServerConnection, window: UIWindow) {
         let serverId = "sha256:folder-terminal-\(UUID().uuidString)"
         let root = try await makeTestAppRoot(
             readyServerId: serverId, apiClient: makeTestURLProtocolClient(host: "ready-server.test")
@@ -152,15 +166,26 @@ struct SSHTerminalFolderAvailabilityTests {
         let launcher = PaneLauncherViewController(
             serverId: serverId, workspaceId: "w1", root: root
         ) { _ in }
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 744, height: 1_133))
+        // A scene window: UIKit services the controller's `updateProperties()` only there, which
+        // is what turns an arriving capability or saved host into a new `isEnabled`.
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: 744, height: 1_133)
         window.rootViewController = launcher
         window.makeKeyAndVisible()
-        defer { hideTestWindow(window) }
         launcher.view.layoutIfNeeded()
-        let terminal = Self.descendants(of: launcher.view)
+        return (launcher, connection, window)
+    }
+
+    private func terminalButton(in launcher: PaneLauncherViewController) -> UIButton? {
+        Self.descendants(of: launcher.view)
             .compactMap { $0 as? UIButton }
             .first { $0.accessibilityIdentifier == "pane.launcher.terminal" }
-        return terminal?.isEnabled == true
+    }
+
+    private func launcherTerminalEnabled(hostShell: Bool?, workspace: Workspace? = nil) async throws -> Bool {
+        let open = try await launcher(hostShell: hostShell, workspace: workspace)
+        defer { hideTestWindow(open.window) }
+        return terminalButton(in: open.controller)?.isEnabled == true
     }
 
     @Test("iPad New Pane → Terminal disables on a host without a reachable shell, unless a saved host serves it")
@@ -180,6 +205,38 @@ struct SSHTerminalFolderAvailabilityTests {
         try await withSavedHost("other-machine.invalid") {
             let other = try await launcherTerminalEnabled(hostShell: false)
             #expect(!other, "another host does not")
+        }
+    }
+
+    @Test("iPad New Pane → Terminal follows a server's capabilities that arrive after it opened")
+    func newPaneTerminalFollowsLaterCapabilities() async throws {
+        try await withSavedHost {
+            let open = try await launcher(hostShell: nil)
+            defer { hideTestWindow(open.window) }
+            #expect(terminalButton(in: open.controller)?.isEnabled == true, "offered until the server says")
+            open.connection.setHostCapabilityForTesting(
+                ServerInfo.HostCapability(version: 1, sandbox: true, shell: false)
+            )
+            open.controller.updatePropertiesIfNeeded()
+            #expect(
+                terminalButton(in: open.controller)?.isEnabled == false,
+                "the capability that arrived after the buttons were built disables it"
+            )
+        }
+    }
+
+    @Test("iPad New Pane → Terminal enables when a matching saved host is added after it opened")
+    func newPaneTerminalFollowsALaterSavedHost() async throws {
+        try await withSavedHostStore { store in
+            let open = try await launcher(hostShell: false)
+            defer { hideTestWindow(open.window) }
+            #expect(terminalButton(in: open.controller)?.isEnabled == false)
+            try store.save(SSHTerminalProfile(host: "ready-server.test", username: "alex", authentication: .deviceKey))
+            open.controller.viewIsAppearing(false)
+            #expect(
+                await waitForMainActorCondition { terminalButton(in: open.controller)?.isEnabled == true },
+                "the saved host serves this server, and appearing again refreshes the button"
+            )
         }
     }
 

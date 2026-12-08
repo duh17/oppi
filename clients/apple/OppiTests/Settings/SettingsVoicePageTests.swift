@@ -169,10 +169,10 @@ struct SettingsVoicePageTests {
         #expect(SettingsVoiceViewController.dictationFooter(engine: .remote).contains("configured on your paired server"))
         #expect(SettingsVoiceViewController.dictationFooter(engine: .onDevice).contains("Apple's local dictation"))
         #expect(SettingsVoiceViewController.dictationFooter(engine: .onDevice).contains("does not use the microphone"))
-        // A server with no dictation says so and names on-device, whatever is stored.
+        // A server with no dictation says so and names Apple's local dictation, whatever is stored.
         let without = SettingsVoiceViewController.dictationFooter(engine: .remote, serverDictation: false)
         #expect(without.contains("no dictation set up"))
-        #expect(without.contains("on-device listening"))
+        #expect(without.contains("Apple's local dictation"))
         #expect(!without.contains("configured on your paired server"))
     }
 
@@ -264,6 +264,26 @@ struct SettingsVoicePageTests {
             if row == nil { try? await Task.sleep(for: .milliseconds(20)) }
         }
         return try #require(row).accessibilityValue
+    }
+
+    @Test("Tapping the checked On-device item keeps a stored Server choice on a server without dictation")
+    func tappingTheCheckedOnDeviceKeepsTheStoredServerChoice() async throws {
+        let h = try makeHarness(withServer: true, dictation: false)
+        defer { h.restore() }
+        AppPreferences.Voice.setEngineMode(.remote)
+        h.page.setNeedsUpdateProperties()
+        #expect(await waitForMainActorCondition {
+            button(.engine, in: h.page)?.accessibilityValue == "On-device"
+        })
+        let row = try #require(button(.engine, in: h.page))
+        #expect(KitMenuRow.actions(of: row).map(\.title) == ["On-device"])
+        #expect(KitMenuRow.actions(of: row).first?.state == .on)
+        try KitMenuRow.choose("On-device", in: row)
+        await Task.yield()
+        #expect(
+            AppPreferences.Voice.engineMode == .remote,
+            "the checked item is already in effect, so tapping it stores nothing"
+        )
     }
 
     @Test("With server dictation, Server is offered and a stored Server choice applies and is checked")
