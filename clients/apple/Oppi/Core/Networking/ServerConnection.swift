@@ -249,6 +249,9 @@ final class ServerConnection {
     /// The server's host can boot a sandbox VM (`capabilities.host.sandbox`): on until capabilities
     /// load, as a feature is, and on every server that does not say.
     var sandboxAvailable: Bool { serverCapabilities?.offersSandbox ?? true }
+    /// The server's host has a login shell a device's folder terminal can reach
+    /// (`capabilities.host.shell`): on until capabilities load, and on every server that does not say.
+    var hostShellAvailable: Bool { serverCapabilities?.offersHostShell ?? true }
     /// The plugin entry that serves `feature`'s page in `scope` (`server` or `workspace`), when
     /// the server has one: how a native screen links to a feature that is a plugin page.
     func pluginEntry(for feature: ServerFeature, scope: String) -> PluginScreenSidebarEntry? {

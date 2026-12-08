@@ -120,6 +120,33 @@ enum SSHTerminalHostMatch {
     }
 }
 
+/// Whether a folder terminal may be offered: the server's host has a shell a device can reach
+/// (`capabilities.host.shell`), or a saved SSH host already serves that server, so the device
+/// reaches its own shell instead. The workspace overload also requires a folder a shell can start
+/// in; the launcher asks only the connection, so a sandbox or relative mount still opens the saved
+/// host list. A server that does not say, or no connection yet, offers it as before; this hides
+/// nothing an older server offers, and the saved hosts are read only when they matter.
+@MainActor
+enum SSHTerminalFolderAvailability {
+    /// The saved hosts a folder terminal reads. A test replaces the store, so it never reads
+    /// or writes this device's own host list.
+    static var profileStore: () -> SSHTerminalProfileStore = { SSHTerminalProfileStore() }
+
+    /// `workspace`'s folder terminal on `connection`.
+    static func offers(workspace: Workspace, connection: ServerConnection?) -> Bool {
+        SSHTerminalFolderTarget.workspace(workspace) != nil
+            && offers(connection: connection)
+    }
+
+    /// A folder terminal on `connection` for a folder this device has not looked up yet. The
+    /// saved hosts are read only when the server's capability says they matter.
+    static func offers(connection: ServerConnection?) -> Bool {
+        guard let connection, !connection.hostShellAvailable else { return true }
+        let serverHost = connection.credentials?.host ?? ""
+        return SSHTerminalHostMatch.bestMatch(in: profileStore().load(), serverHost: serverHost) != nil
+    }
+}
+
 /// Where a workspace screen's Terminal opens, or why it cannot.
 enum SSHTerminalFolderResolution: Equatable {
     /// The folder a terminal starts in, the Oppi workspace (and worktree) it

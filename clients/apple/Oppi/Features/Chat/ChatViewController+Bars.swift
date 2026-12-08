@@ -969,13 +969,14 @@ extension ChatViewController {
 
     /// Whether this chat has a folder a folder terminal can start in: the
     /// session's worktree, else its workspace root. A sandbox workspace runs
-    /// inside its sandbox, and a relative host mount resolves on the server, so
-    /// neither offers a terminal here.
+    /// inside its sandbox, a relative host mount resolves on the server, and a
+    /// server whose host has no shell a device can reach offers none of them
+    /// (`SSHTerminalFolderAvailability`).
     var hasUsableTerminalFolder: Bool {
         guard let workspaceId = session?.workspaceId,
               let workspace = connection.workspaceStore.workspaces.first(where: { $0.id == workspaceId })
         else { return false }
-        return SSHTerminalFolderTarget.workspace(workspace) != nil
+        return SSHTerminalFolderAvailability.offers(workspace: workspace, connection: connection)
     }
 
     /// "Open Terminal here" from the chat bar: the session's worktree folder,

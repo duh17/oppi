@@ -252,6 +252,15 @@ final class PaneLauncherViewController: UIViewController {
         choose(entry)
     }
 
+    /// Whether a folder terminal may be offered: the server's host has a shell a device can
+    /// reach, or a saved SSH host serves it. The workspace's own folder is not looked up here:
+    /// a sandbox or relative mount still opens the saved host list, which is where a host that
+    /// serves this server is picked.
+    private func offersFolderTerminal() -> Bool {
+        guard let root, let connection = PaneEntries.connection(serverId, root.coordinator) else { return true }
+        return SSHTerminalFolderAvailability.offers(connection: connection)
+    }
+
     /// The entry a choice opens; nil for Files and Terminal outside a
     /// workspace. A web page opens with no address, its field up.
     private func entry(for choice: Choice) -> PaneStackEntry? {
@@ -263,7 +272,8 @@ final class PaneLauncherViewController: UIViewController {
         case .files:
             return workspaceId.map { PaneStackEntry(serverId: serverId, route: .files(workspace: $0, path: nil)) }
         case .terminal:
-            return workspaceId.map { PaneStackEntry(serverId: serverId, route: .local(PaneLocalScreen.terminal(workspaceId: $0).token)) }
+            guard let workspaceId, offersFolderTerminal() else { return nil }
+            return PaneStackEntry(serverId: serverId, route: .local(PaneLocalScreen.terminal(workspaceId: workspaceId).token))
         case .rex:
             return PaneStackEntry(serverId: serverId, route: .local(PaneLocalScreen.rex.token))
         }

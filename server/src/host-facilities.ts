@@ -1,11 +1,12 @@
 /**
  * What this server's host offers beside Oppi, for `/server/info` `capabilities.host`: QEMU, which a
- * sandbox workspace boots its VM with. The app offers the Sandbox switch only on a server whose
- * host has it.
+ * sandbox workspace boots its VM with, and whether a paired device can reach a login shell there
+ * (`terminal.hostShell`).
  *
- * Probed, never configured. `/server/info` never waits for the probe: it answers with the last
- * read (no `host` before the first one) and starts the next, so a change on the host shows at the
- * next read. A probe that cannot tell counts as having the facility, so a slow or broken probe
+ * QEMU is probed, never configured; the shell comes from the owner's config because a probe cannot
+ * answer whether a device reaches it. `/server/info` never waits for the probe: it answers with the
+ * last read (no `host` before the first one) and starts the next, so a change on the host shows at
+ * the next read. A probe that cannot tell counts as having the facility, so a slow or broken probe
  * never hides a surface that works.
  */
 import { execFile } from "node:child_process";
@@ -16,6 +17,17 @@ const log = createLogger({ base: { component: "host_facilities" } });
 
 export interface HostFacilities {
   sandbox: boolean;
+}
+
+/**
+ * `capabilities.host` as `/server/info` sends it: the probed facilities and the shell a paired
+ * device's folder terminal may reach (`terminal.hostShell`). `sandbox` comes from the probe;
+ * `shell` from the owner's config, which a probe cannot answer.
+ */
+export interface HostCapabilities extends HostFacilities {
+  version: 1;
+  /** A login shell on this host a device's folder terminal can reach. */
+  shell: boolean;
 }
 
 /** One probe spawn's limit: a QEMU that hangs on `--version` is not waited on. */

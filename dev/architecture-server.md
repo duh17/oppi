@@ -102,7 +102,7 @@ Revisioned saves: responses carry `revision`; a stale `baseRevision` answers `40
 
 Feature switches (`server-features.ts`: `schedules`, `mcp`, `liveStreams`, `providerAuth`) are unrevisioned; a change calls `RouteContext.featuresChanged`. Server readers: the schedule runner, `mcpEnabled` in both session backends, the RTMP ingest, the provider sign-in routes (every write but a cancel answers 409 while `providerAuth` is off, and turning it off cancels the sign-ins still running), and built-in view placements (`placement.feature`; `ownerViewProblem` refuses it in owner plugins). `RETIRED_FEATURES` skips names an older app still sends.
 
-Host facilities (`host-facilities.ts`) are probed, never configured: QEMU for sandbox workspaces (`probeQemu`, which `isQemuAvailable` shares; a run that fails or times out counts as present). `/server/info` sends them as `capabilities.host` and never waits for the probe: it answers with the last read and starts the next, so a host change shows at the next `/server/info` read.
+Host facilities (`host-facilities.ts`): QEMU is probed for sandbox workspaces (`probeQemu`, which `isQemuAvailable` shares; a run that fails or times out counts as present), while `terminal.hostShell` is configured because a probe cannot see whether a paired device reaches the host's shell. `/server/info` sends both as `capabilities.host` (`shell` from the config) and never waits for the probe: it answers with the last read and starts the next, so a host change shows at the next `/server/info` read. `false` only hides the app's folder Terminal entry points; it is not an access control.
 
 ### Route registry
 

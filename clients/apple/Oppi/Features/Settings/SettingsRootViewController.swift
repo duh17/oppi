@@ -136,7 +136,11 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .editor:
             return AnyHashable(CodeEditorPreferences.shared.keybindings.label)
         case .voice:
-            return AnyHashable(AppPreferences.Voice.engineMode.label)
+            let serverDictation = SettingsVoiceViewController.serverTakesDictation(root.windowConnection)
+            return AnyHashable([
+                AnyHashable(SettingsVoiceViewController.effectiveEngineMode(serverDictation: serverDictation).label),
+                AnyHashable(serverDictation),
+            ])
         case .tailscale:
             return AnyHashable(tailscaleSummary)
         case .macServer:
@@ -266,7 +270,10 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .appearance: themeSummary
         case .text: FontPreferences.codeFont.displayName
         case .editor: CodeEditorPreferences.shared.keybindings.label
-        case .voice: AppPreferences.Voice.engineMode.label
+        case .voice:
+            SettingsVoiceViewController.effectiveEngineMode(
+                serverDictation: SettingsVoiceViewController.serverTakesDictation(root.windowConnection)
+            ).label
         case .tailscale: tailscaleSummary
         case .macServer: macServerSummary
         case .experiments: experimentsSummary

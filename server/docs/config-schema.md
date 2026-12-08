@@ -183,6 +183,14 @@ Controls client-side preprocessing for image attachments before upload.
 | ----------------------- | ------- | ------- | ----------- |
 | `fileEditing.hostFiles` | boolean | `true`  | When `true`, paired devices edit text files in the server account's home that no workspace, Skill, or Pi owns (`/files/current?origin=host`), outside the refusal list in [Home files](../../docs/viewers.md#home-files). When `false`, those files are read-only and their reads answer `X-Oppi-Edit-Refusal: disabled`; workspace, Skill, and Pi files still edit. Read at startup. |
 
+### Folder terminals
+
+`/server/info` sends `capabilities.host` once its host probe answers. The app offers the folder-terminal entry points only while `shell` is `true`, unless a saved SSH host already serves the server.
+
+| Setting                | Type    | Default | Description |
+| ---------------------- | ------- | ------- | ----------- |
+| `terminal.hostShell`   | boolean | `true`  | Whether this server's host has a login shell paired devices can reach over SSH for "Open Terminal here" from a chat or workspace bar, and iPad New Pane → Terminal. `false` hides those entry points in the app (`capabilities.host.shell`) unless a saved SSH host already serves this server, which reaches its own shell. It is not an access control: a device that can reach the host's shell another way is not stopped. The sidebar Terminal and Rex are unchanged. Absent means the shell is reachable. Read at startup. |
+
 ### Live streams
 
 | Setting                 | Type    | Default | Description |

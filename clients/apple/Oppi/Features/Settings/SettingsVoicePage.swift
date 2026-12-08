@@ -39,6 +39,41 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         root.windowConnection?.settingsEntries(topic: "voice") ?? []
     }
 
+    /// Whether the window's server can take a recording: `capabilities.dictationStream`, the
+    /// same signal a take routes on. Nil until that server's capabilities are loaded, and with
+    /// no server at all, so an unknown server keeps every engine and the footer that describes
+    /// the stored one; false only when the server says it has no dictation backend.
+    static func serverTakesDictation(_ connection: ServerConnection?) -> Bool? {
+        guard let connection, connection.serverCapabilities != nil else { return nil }
+        return connection.dictationStreamAvailable
+    }
+
+    private var serverTakesDictation: Bool? {
+        Self.serverTakesDictation(root.windowConnection)
+    }
+
+    /// The engines this page offers: Server is left out on a server known to lack it.
+    private var engineModes: [AppPreferences.Voice.EngineMode] {
+        serverTakesDictation == false ? [.onDevice] : AppPreferences.Voice.supportedModes
+    }
+
+    /// The engine a take uses here: the stored choice, except Server on a server known to lack
+    /// dictation, which dictates on-device instead. The stored choice is kept, so it applies
+    /// again on a server that offers Server. An unknown server uses the stored choice as before.
+    static func effectiveEngineMode(serverDictation: Bool?) -> AppPreferences.Voice.EngineMode {
+        serverDictation == false ? .onDevice : AppPreferences.Voice.engineMode
+    }
+
+    private var engineMode: AppPreferences.Voice.EngineMode {
+        Self.effectiveEngineMode(serverDictation: serverTakesDictation)
+    }
+
+    /// The dictation section's one footer: the engine a take uses, why Server is absent when
+    /// the server has no dictation set up, and the preview's own sentence.
+    private var dictationFooter: String {
+        Self.dictationFooter(engine: engineMode, serverDictation: serverTakesDictation != false)
+    }
+
     // MARK: - Load
 
     override var loadPolicy: LoadPolicy { .eachAppearance }
@@ -67,7 +102,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             // One footer for the engine, the animation, and its preview.
             ListSection(
                 .dictation,
-                footer: Self.dictationFooter(engine: AppPreferences.Voice.engineMode),
+                footer: dictationFooter,
                 items: [.engine, .animation, .micPreview]
             ),
         ]
@@ -86,12 +121,19 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         return sections
     }
 
-    static func dictationFooter(engine: AppPreferences.Voice.EngineMode) -> String {
-        let engineText = switch engine {
-        case .remote:
-            String(localized: "Server dictation sends audio to the speech-to-text service configured on your paired server.")
-        case .onDevice:
-            String(localized: "On-device dictation uses Apple's local dictation.")
+    static func dictationFooter(
+        engine: AppPreferences.Voice.EngineMode,
+        serverDictation: Bool = true
+    ) -> String {
+        let engineText = if !serverDictation {
+            String(localized: "This server has no dictation set up, so dictation uses on-device listening.")
+        } else {
+            switch engine {
+            case .remote:
+                String(localized: "Server dictation sends audio to the speech-to-text service configured on your paired server.")
+            case .onDevice:
+                String(localized: "On-device dictation uses Apple's local dictation.")
+            }
         }
         return engineText + " " + String(localized: "The preview shows the animation only; it does not use the microphone.")
     }
@@ -105,7 +147,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     override func inputs(of item: Item) -> AnyHashable {
         switch item {
         case .replies: AnyHashable(AppPreferences.Voice.replyMode)
-        case .engine: AnyHashable(AppPreferences.Voice.engineMode)
+        case .engine: AnyHashable([AnyHashable(AppPreferences.Voice.engineMode), AnyHashable(engineModes)])
         case .animation: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .micPreview: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .plugin(let id): AnyHashable([AnyHashable(entries.first { $0.id == id }), AnyHashable(server?.id)])
@@ -142,12 +184,13 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             cell.configure(
                 title: String(localized: "Dictation Engine"),
                 identifier: "settings.voice.engine",
-                value: AppPreferences.Voice.engineMode.label,
+                value: engineMode.label,
                 menu: { [weak self] in
-                    AppPreferences.Voice.supportedModes.map { mode in
+                    guard let self else { return [] }
+                    return engineModes.map { mode in
                         SettingsMenuOption(
                             title: mode.label,
-                            selected: mode == AppPreferences.Voice.engineMode
+                            selected: mode == engineMode
                         ) { [weak self] in
                             AppPreferences.Voice.setEngineMode(mode)
                             self?.setNeedsUpdateProperties()

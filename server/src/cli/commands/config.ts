@@ -150,6 +150,11 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
     type: "boolean",
     desc: "Edit home files outside workspaces from paired devices",
   },
+  terminal: { type: "json", desc: "Folder terminal config JSON object" },
+  "terminal.hostShell": {
+    type: "boolean",
+    desc: "Whether this host has a shell devices can reach; false hides folder terminals in the app, not access (default true; restart)",
+  },
   uploadStore: { type: "json", desc: "Upload store config JSON object" },
   "uploadStore.mode": { type: "string", desc: "Upload store mode" },
   "uploadStore.path": { type: "string", desc: "Upload store path" },
@@ -320,6 +325,8 @@ export function cmdConfig(
             key === "profile" ||
             key === "features" ||
             key.startsWith("features.") ||
+            key === "terminal" ||
+            key.startsWith("terminal.") ||
             key.startsWith("liveStreams.") ||
             key === "push" ||
             key.startsWith("push.") ||

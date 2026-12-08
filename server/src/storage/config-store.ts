@@ -391,6 +391,7 @@ function normalizeConfig(
     "providerQuotas",
     "images",
     "fileEditing",
+    "terminal",
     "liveStreams",
     "uploadStore",
   ]);
@@ -1181,6 +1182,28 @@ function normalizeConfig(
           config.fileEditing = { hostFiles: fileEditing.hostFiles };
         } else {
           errors.push("config.fileEditing.hostFiles: expected boolean");
+          changed = true;
+        }
+      }
+    }
+  }
+
+  if ("terminal" in obj) {
+    if (!isRecord(obj.terminal)) {
+      errors.push("config.terminal: expected object");
+      changed = true;
+    } else {
+      const terminal = obj.terminal;
+      if (strictUnknown) {
+        for (const key of Object.keys(terminal)) {
+          if (key !== "hostShell") errors.push(`config.terminal.${key}: unknown key`);
+        }
+      }
+      if ("hostShell" in terminal) {
+        if (typeof terminal.hostShell === "boolean") {
+          config.terminal = { hostShell: terminal.hostShell };
+        } else {
+          errors.push("config.terminal.hostShell: expected boolean");
           changed = true;
         }
       }

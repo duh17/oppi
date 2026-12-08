@@ -369,6 +369,20 @@ export interface ServerConfig {
     hostFiles?: boolean;
   };
 
+  /**
+   * Folder terminals from a paired device: "Open Terminal here" starts a login
+   * shell on this server's host over SSH, from the device's own saved host.
+   */
+  terminal?: {
+    /**
+     * Whether this server's host has a login shell a device can reach. Absent
+     * means it has one; `false` hides the folder-terminal entry points on
+     * `/server/info` `capabilities.host.shell`, unless a saved SSH host already
+     * serves this server. Sidebar Terminal and Rex are unchanged. Read at startup.
+     */
+    hostShell?: boolean;
+  };
+
   /** Local upload store config for chat attachments. */
   uploadStore?: UploadStoreConfig;
 }

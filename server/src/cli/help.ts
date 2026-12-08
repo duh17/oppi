@@ -486,6 +486,11 @@ const HELP_TOPICS: HelpTopic[] = [
         name: "fileEditing.hostFiles",
         summary: "boolean; edit home files outside workspaces (default true; restart)",
       },
+      {
+        name: "terminal.hostShell",
+        summary:
+          "boolean; whether this host has a shell devices can reach (default true; hides folder terminals, not access; restart)",
+      },
     ],
     notes: [
       'JSON-valued keys must receive valid JSON, for example \'{"mode":"self-signed"}\'.',

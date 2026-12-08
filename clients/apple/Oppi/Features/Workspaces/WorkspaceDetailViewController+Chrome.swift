@@ -68,12 +68,14 @@ extension WorkspaceDetailViewController {
             showsUnlockedBadge: detail.lockBadge == .unlocked,
             configurationLabel: Self.configurationAccessibilityLabel(detail.workspace),
             // Offered only where it can actually open: the workspace has a host
-            // folder a shell can start in.
+            // folder a shell can start in, and a device can reach a shell there.
             showsGit: ChatBarItems.mayOfferGit(
                 gitStatusEnabled: detail.workspace.gitStatusEnabled,
                 loadedStatus: detail.gitStatus
             ),
-            showsTerminal: SSHTerminalFolderTarget.workspace(detail.workspace) != nil,
+            showsTerminal: SSHTerminalFolderAvailability.offers(
+                workspace: detail.workspace, connection: detail.connection
+            ),
             title: title
         )
         if bars != barState {

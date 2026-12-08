@@ -854,6 +854,25 @@ describe("Storage config validation", () => {
     expect(result.errors).toContain("config.images.unknownField: unknown key");
   });
 
+  it("keeps terminal.hostShell and rejects a non-boolean or unknown terminal key", () => {
+    const configured = Storage.validateConfig(
+      { ...Storage.getDefaultConfig(dir), terminal: { hostShell: false } },
+      dir,
+      true,
+    );
+    expect(configured.valid).toBe(true);
+    expect(configured.config?.terminal).toEqual({ hostShell: false });
+
+    const invalid = Storage.validateConfig(
+      { ...Storage.getDefaultConfig(dir), terminal: { hostShell: "no", unknownField: true } },
+      dir,
+      true,
+    );
+    expect(invalid.valid).toBe(false);
+    expect(invalid.errors).toContain("config.terminal.hostShell: expected boolean");
+    expect(invalid.errors).toContain("config.terminal.unknownField: unknown key");
+  });
+
   it("omits asr when sttEndpoint is empty", () => {
     const raw = {
       ...Storage.getDefaultConfig(dir),

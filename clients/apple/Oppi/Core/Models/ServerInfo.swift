@@ -202,8 +202,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// `render_provider` on the app-event stream and the `/render/requests` routes: the server
         /// can ask this app to draw a preview (`RenderPreviewController`). Below v1 the app sends nothing.
         var renderPreview: CapabilityVersion? = nil
-        /// What the server's host offers beside Oppi: QEMU for sandbox workspaces. Nil from a
-        /// server that does not say, which offers it as before.
+        /// What the server's host offers beside Oppi: QEMU for sandbox workspaces and a login
+        /// shell a device's folder terminal can reach. Nil from a server that does not say, which
+        /// offers both as before.
         var host: HostCapability? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
@@ -227,6 +228,13 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var offersSandbox: Bool {
             guard let host, host.version >= 1 else { return true }
             return host.sandbox
+        }
+
+        /// The server's host has a login shell a device can reach for its folder terminals
+        /// (`host.shell`); a server that does not say, or an older one, has one.
+        var offersHostShell: Bool {
+            guard let host, host.version >= 1 else { return true }
+            return host.shell ?? true
         }
 
         /// Durable Sessions is on, so Quick Session offers the engine pill: `sessionEngines`, or
@@ -283,6 +291,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
     struct HostCapability: Codable, Sendable, Equatable {
         let version: Int
         let sandbox: Bool
+        /// A login shell on the server's host a device's folder terminal can reach. Nil from a
+        /// server from before it, which has one.
+        var shell: Bool? = nil
     }
 
     struct InternalURLViewsCapability: Codable, Sendable, Equatable {

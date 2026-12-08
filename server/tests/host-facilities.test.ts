@@ -6,6 +6,7 @@ import { HostFacilityReader, probeQemu } from "../src/host-facilities.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import { createIdentityRoutes } from "../src/routes/identity.js";
 import type { RouteContext } from "../src/routes/types.js";
+import type { ServerConfig } from "../src/types/config.js";
 import { makeResponse, makeUnconfiguredVoiceBackendHealth } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
@@ -81,10 +82,13 @@ describe("host facilities", () => {
 });
 
 describe("capabilities.host in GET /server/info", () => {
-  async function info(hostFacilities?: RouteContext["hostFacilities"]) {
+  async function info(
+    hostFacilities?: RouteContext["hostFacilities"],
+    config: Partial<ServerConfig> = {},
+  ) {
     const ctx = {
       storage: {
-        getConfig: () => ({ configVersion: 2 }),
+        getConfig: () => ({ configVersion: 2, ...config }),
         listWorkspaces: () => [],
         listSessions: () => [],
         getDataDir: () => makeTempDir("oppi-host-info-"),
@@ -114,11 +118,21 @@ describe("capabilities.host in GET /server/info", () => {
     return JSON.parse(res.body) as { capabilities: { host?: unknown } };
   }
 
-  it("says whether the host has QEMU, and nothing before the first read", async () => {
+  it("says whether the host has QEMU and a device-reachable shell, and nothing before the first read", async () => {
     expect((await info(() => ({ sandbox: false }))).capabilities.host).toEqual({
       version: 1,
       sandbox: false,
+      shell: true,
     });
     expect((await info(() => undefined)).capabilities.host).toBeUndefined();
+  });
+
+  it("reports the shell as unreachable only when terminal.hostShell is false", async () => {
+    expect(
+      (await info(() => ({ sandbox: true }), { terminal: { hostShell: false } })).capabilities.host,
+    ).toEqual({ version: 1, sandbox: true, shell: false });
+    expect(
+      (await info(() => ({ sandbox: true }), { terminal: { hostShell: true } })).capabilities.host,
+    ).toEqual({ version: 1, sandbox: true, shell: true });
   });
 });

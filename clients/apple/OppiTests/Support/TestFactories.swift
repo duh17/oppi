@@ -333,6 +333,7 @@ func makeTestWorkspace(
     systemPromptMode: WorkspaceSystemPromptMode = .append,
     hostMount: String? = nil,
     gitStatusEnabled: Bool? = nil,
+    runtime: WorkspaceRuntime? = nil,
     createdAt: Date = Date(timeIntervalSince1970: 1_700_000_000),
     updatedAt: Date = Date(timeIntervalSince1970: 1_700_000_000)
 ) -> Workspace {
@@ -345,6 +346,7 @@ func makeTestWorkspace(
         systemPromptMode: systemPromptMode,
         hostMount: hostMount,
         gitStatusEnabled: gitStatusEnabled,
+        runtime: runtime,
         createdAt: createdAt,
         updatedAt: updatedAt
     )

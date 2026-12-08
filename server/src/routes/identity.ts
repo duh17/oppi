@@ -15,6 +15,7 @@ import { EXTENSION_NATIVE_UI_SERVER_CAPABILITIES } from "../extension-ui-contrac
 import { internalUrlViewSchemes } from "../internal-urls.js";
 import { defaultSessionEngine } from "../agent-launch-service.js";
 import { readyVoiceFeatures } from "../voice-backend-health.js";
+import type { HostCapabilities } from "../host-facilities.js";
 import { SCREENS_VERSION } from "../plugin-screens.js";
 import { loadedViews, viewListings } from "../plugin-views.js";
 import { serverFeatures } from "../server-features.js";
@@ -484,6 +485,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     const voiceBackends = await ctx.voiceBackendHealth.entries();
     const voiceReady = readyVoiceFeatures(voiceBackends);
     const host = ctx.hostFacilities?.();
+    const hostShell = config.terminal?.hostShell !== false;
     const features = serverFeatures(config);
     // Plugin views whose feature and extension are on: what is loaded now. The first request
     // starts the plugins' load and never waits for it; until it ends the lists are empty and the
@@ -623,9 +625,13 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // stream) and answer `render_requested` (`/render/requests`, protocol/render-preview.json).
         renderPreview: { version: 1 },
         // What the host offers beside Oppi as last probed (`host-facilities.ts`): QEMU for sandbox
-        // workspaces. The app hides the Sandbox switch while `sandbox` is false; an app reads a
-        // server that sends no `host` (or none yet) as having it.
-        host: host ? { version: 1, ...host } : undefined,
+        // workspaces, and the login shell a device's folder terminal reaches (`terminal.hostShell`).
+        // The app hides the Sandbox switch while `sandbox` is false and the folder-terminal entry
+        // points while `shell` is false; an app reads a server that sends no `host` (or none yet)
+        // as having both.
+        host: host
+          ? ({ version: 1, ...host, shell: hostShell } satisfies HostCapabilities)
+          : undefined,
       },
       // Each voice feature's backend state, for About This Server → Voice.
       voiceBackends,

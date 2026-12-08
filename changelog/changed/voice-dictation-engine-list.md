@@ -1,0 +1,1 @@
+- **Client:** **Settings → Voice & Dictation** offers **Server** only on a server that can take dictation; a server without it shows **On-device**, and a saved **Server** choice returns when a server offers it again.
