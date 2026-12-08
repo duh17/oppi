@@ -3,7 +3,7 @@ import {
   createPrivateKey,
   createPublicKey,
   generateKeyPairSync,
-  type JsonWebKey,
+  type webcrypto,
 } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -34,7 +34,7 @@ export function identityConfigForDataDir(dataDir: string): IdentityConfig {
 
 function getPublicKeyRaw(publicKeyPem: string): string {
   const publicKey = createPublicKey(publicKeyPem);
-  const jwk = publicKey.export({ format: "jwk" }) as JsonWebKey;
+  const jwk = publicKey.export({ format: "jwk" }) as webcrypto.JsonWebKey;
   if (typeof jwk.x !== "string" || jwk.x.length === 0) {
     throw new Error("Unable to derive Ed25519 public key raw bytes from identity key");
   }

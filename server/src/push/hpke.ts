@@ -288,7 +288,7 @@ async function xwingEncapsulate(
   if (publicKey.length !== XWING_PUBLIC_KEY_BYTES) {
     throw new Error("X-Wing public key must be 1216 bytes");
   }
-  const pkM = publicKey.subarray(0, MLKEM768_PUBLIC_KEY_BYTES);
+  const pkM = publicKey.slice(0, MLKEM768_PUBLIC_KEY_BYTES);
   const pkX = publicKey.subarray(MLKEM768_PUBLIC_KEY_BYTES);
   const ekX = generateKeyPairSync("x25519").privateKey;
   const ctX = rawPublicKey(ekX);
@@ -329,7 +329,7 @@ export async function xwingPublicKey(seed: Uint8Array): Promise<Buffer> {
 export async function xwingDecapsulate(seed: Uint8Array, enc: Uint8Array): Promise<Buffer> {
   if (enc.length !== XWING_ENC_BYTES) throw new Error("X-Wing enc must be 1120 bytes");
   const { mlKem, skX, pkX } = await xwingExpand(seed);
-  const ctM = enc.subarray(0, MLKEM768_CIPHERTEXT_BYTES);
+  const ctM = enc.slice(0, MLKEM768_CIPHERTEXT_BYTES);
   const ctX = enc.subarray(MLKEM768_CIPHERTEXT_BYTES);
   const ssM = await subtle.decapsulateBits(ML_KEM_768, mlKem, ctM);
   return xwingCombiner(Buffer.from(ssM), dh(skX, x25519Public(ctX)), ctX, pkX);

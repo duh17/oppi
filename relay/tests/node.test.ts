@@ -1,6 +1,6 @@
 import { generateKeyPairSync, verify } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { createServer, type Http2Server } from "node:http2";
+import { createServer, type Http2Server, type ServerHttp2Stream } from "node:http2";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,7 +87,10 @@ async function startMockApns(): Promise<MockApns> {
         mock.requests.push(request);
         mock.authorizations.push(String(headers.authorization ?? ""));
         const result = await mock.handler(request);
-        stream.respond({ ":status": result.status, "content-type": "application/json" });
+        (stream as ServerHttp2Stream).respond({
+          ":status": result.status,
+          "content-type": "application/json",
+        });
         stream.end(result.reason ? JSON.stringify({ reason: result.reason }) : "");
       });
     });

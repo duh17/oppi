@@ -15,7 +15,7 @@
     "test": "npm run build && vitest run"
   },
   "devDependencies": {
-    "@types/node": "24.19.1",
+    "@types/node": "26.6.11",
     "miniflare": "4.20260730.0",
     "typescript": "7.0.2",
     "vitest": "5.1.2",

@@ -4,7 +4,7 @@ import {
   randomBytes,
   timingSafeEqual,
   verify as cryptoVerify,
-  type JsonWebKey,
+  type webcrypto,
 } from "node:crypto";
 import { generateId } from "../id.js";
 import type {
@@ -107,7 +107,7 @@ function isDevicePublicKey(value: unknown): value is DevicePublicKey {
 
 function importDevicePublicKey(publicKey: DevicePublicKey): ReturnType<typeof createPublicKey> {
   return createPublicKey({
-    key: publicKey as JsonWebKey,
+    key: publicKey as webcrypto.JsonWebKey,
     format: "jwk",
   });
 }

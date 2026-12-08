@@ -92,7 +92,7 @@ export async function generateKey(curve: Curve): Promise<KeyPair> {
 }
 
 export async function signDer(key: KeyPair, data: Uint8Array, hash = HASH[key.curve]): Promise<Uint8Array> {
-  const raw = new Uint8Array(await subtle.sign({ name: "ECDSA", hash }, key.privateKey, data));
+  const raw = new Uint8Array(await subtle.sign({ name: "ECDSA", hash }, key.privateKey, data.slice()));
   return rawToDerSignature(raw);
 }
 
@@ -155,7 +155,7 @@ export function cbor(value: CborInput): Uint8Array {
 // ─── App Attest ───
 
 async function sha256(data: Uint8Array): Promise<Uint8Array> {
-  return new Uint8Array(await subtle.digest("SHA-256", data));
+  return new Uint8Array(await subtle.digest("SHA-256", data.slice()));
 }
 
 const DAY = 86_400_000;
