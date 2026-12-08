@@ -326,7 +326,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     }
 
     private var experimentsSummary: String {
-        let count = SettingsExperimentsViewController.enabledCount()
+        let count = SettingsExperimentsViewController.enabledCount(root.coordinator)
         return "\(count) on"
     }
 

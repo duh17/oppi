@@ -14,6 +14,10 @@ import UIKit
 /// yet, while this page is on screen: the switch is the only place that asks. With
 /// access, its section offers Calendars (which ones Schedules shows); refused, it
 /// offers the system Settings page where access is given back.
+///
+/// Live Voice shows only while a server could take a call: hidden once every server
+/// whose capabilities loaded lacks `capabilities.liveVoice`, shown before any has
+/// loaded. Hiding it keeps the stored choice for a server that offers it later.
 final class SettingsExperimentsViewController: ListScreenController<SettingsExperimentsViewController.Section, SettingsExperimentsViewController.Item> {
     enum Section: Hashable, Sendable { case liveVoice, calendarEvents, liveActivity }
     enum Item: Hashable, Sendable {
@@ -29,12 +33,15 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     /// Live Voice's own key, for the switch this page still writes directly.
     private let defaults: UserDefaults
     private let deviceCalendar: DeviceCalendar
+    /// The servers whose capabilities decide whether Live Voice shows; nil for a test's page.
+    private let coordinator: ConnectionCoordinator?
     /// Set when this page asked for calendar access, so it asks once.
     private var askedCalendarAccess = false
 
     init(root: AppRootEnvironment) {
         self.defaults = .standard
         deviceCalendar = root.deviceCalendar
+        coordinator = root.coordinator
         super.init(
             title: String(localized: "Experiments"),
             listIdentifier: "settings.experiments.list",
@@ -46,17 +53,23 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
     }
 
     /// The page over its own defaults: a test's store, with no live settings store.
-    convenience init(defaults: UserDefaults, deviceCalendar: DeviceCalendar = DeviceCalendar()) {
+    convenience init(
+        defaults: UserDefaults,
+        deviceCalendar: DeviceCalendar = DeviceCalendar(),
+        coordinator: ConnectionCoordinator? = nil
+    ) {
         self.init(
             settings: SettingsStore(serverId: nil, device: DeviceAdapter(defaults: defaults), server: ServerAdapter { _ in nil }),
             defaults: defaults,
-            deviceCalendar: deviceCalendar
+            deviceCalendar: deviceCalendar,
+            coordinator: coordinator
         )
     }
 
-    private init(settings: SettingsStore, defaults: UserDefaults, deviceCalendar: DeviceCalendar) {
+    private init(settings: SettingsStore, defaults: UserDefaults, deviceCalendar: DeviceCalendar, coordinator: ConnectionCoordinator?) {
         self.defaults = defaults
         self.deviceCalendar = deviceCalendar
+        self.coordinator = coordinator
         super.init(
             title: String(localized: "Experiments"),
             listIdentifier: "settings.experiments.list",
@@ -66,11 +79,24 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
         )
     }
 
-    /// How many experiments are currently on, for the root row summary.
+    /// Whether any server offers Live Voice (`capabilities.liveVoice`). Nil until some
+    /// server's capabilities load, so an unknown server keeps the row; false only when
+    /// every server whose capabilities loaded lacks it.
+    static func serverOffersLiveVoice(_ coordinator: ConnectionCoordinator?) -> Bool? {
+        guard let coordinator else { return nil }
+        var offered: Bool?
+        for connection in coordinator.connections.values where connection.serverCapabilities != nil {
+            if connection.liveVoiceAvailable { return true }
+            offered = false
+        }
+        return offered
+    }
+
+    /// How many experiments are currently on and shown, for the root row summary.
     @MainActor
-    static func enabledCount() -> Int {
+    static func enabledCount(_ coordinator: ConnectionCoordinator?) -> Int {
         [
-            AppPreferences.Experiments.liveVoiceEnabled,
+            serverOffersLiveVoice(coordinator) != false && AppPreferences.Experiments.liveVoiceEnabled,
             AppPreferenceStore.Experiments.calendarEventsEnabled,
             PlatformCapabilities.liveActivities && AppPreferenceStore.Experiments.liveActivityEnabled,
         ].count { $0 }
@@ -87,18 +113,23 @@ final class SettingsExperimentsViewController: ListScreenController<SettingsExpe
 
     override func sections() -> [ListSection<Section, Item>] {
         let calendarEvents = SettingsCatalog.experimentCalendarEvents
-        return [
-            ListSection(
-                .liveVoice,
-                footer: String(localized: "Adds Live Voice to the composer's mic menu and Quick Session, to talk to a session hands-free. Needs a server with a voice backend."),
-                items: [.liveVoice]
-            ),
+        return liveVoiceSection + [
             ListSection(
                 .calendarEvents,
                 footer: calendarFooter,
                 items: settingRows(calendarEvents, .calendarEvents) { .failure($0) } + calendarRows
             ),
         ] + liveActivitySection
+    }
+
+    /// Left out once every loaded server lacks Live Voice (`serverOffersLiveVoice`).
+    private var liveVoiceSection: [ListSection<Section, Item>] {
+        guard Self.serverOffersLiveVoice(coordinator) != false else { return [] }
+        return [ListSection(
+            .liveVoice,
+            footer: String(localized: "Adds Live Voice to the composer's mic menu and Quick Session, to talk to a session hands-free. Needs a server with a voice backend."),
+            items: [.liveVoice]
+        )]
     }
 
     /// The Mac has no Live Activities (`PlatformCapabilities.liveActivities`).
