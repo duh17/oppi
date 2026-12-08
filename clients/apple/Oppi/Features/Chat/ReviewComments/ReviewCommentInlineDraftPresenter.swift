@@ -250,7 +250,8 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         Task { @MainActor [weak self] in
             await Task.yield()
             guard let self else { return }
-            // Dictation focuses the field itself, with the keyboard suppressed.
+            // Dictation leaves the field unfocused, with no keyboard on screen
+            // (`setKeyboardSuppression`); without a take the field takes focus.
             if request.startsDictation, router.voiceInputManager != nil {
                 await handleMicTap()
             }
@@ -813,9 +814,14 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
             // A first responder whose keyboard is suppressed still keeps
             // iPadOS's input accessory bar (its Dictate control with it) at the
             // bottom of the screen, which lifts the bar of the screen this
-            // bubble floats over. The take's words land in the field without it,
-            // and a tap brings the keyboard back (`handleKeyboardRestoreRequest`).
+            // bubble floats over. Editing ends on the whole window too: a take
+            // started from an edit menu (`startsDictation`) finds another
+            // responder holding the keyboard (the terminal grid, a split pane's
+            // chat composer), whose keys would otherwise stay live under the
+            // bubble. The take's words land in the field without it, and a tap
+            // brings the keyboard back (`handleKeyboardRestoreRequest`).
             inputTextView.resignFirstResponder()
+            window?.endEditing(true)
         } else {
             focusInputIfLive()
         }

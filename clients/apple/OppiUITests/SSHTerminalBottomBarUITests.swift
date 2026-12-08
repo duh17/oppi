@@ -623,6 +623,41 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
     }
 
+    /// Dictate Comment from a held word's menu while the terminal keyboard is up:
+    /// the bubble dictates with no keyboard on screen, so no key tap can reach
+    /// the live shell while the take listens.
+    func testDictateCommentTakesTheKeyboardFromTheTerminal() {
+        launch(screen: "ssh-terminal-dictation")
+        let typeInTerminal = app.buttons["sshTerminal.bar.keyboard"]
+        XCTAssertTrue(typeInTerminal.waitUntilExists(timeout: 10))
+        typeInTerminal.tap()
+        let hide = app.buttons["sshTerminal.hideKeyboard"]
+        XCTAssertTrue(hide.waitUntilExists(timeout: 5), "The terminal keyboard did not come up")
+
+        let grid = element("sshTerminal.grid")
+        XCTAssertTrue(grid.waitUntilExists(timeout: 5))
+        RunLoop.current.run(until: Date().addingTimeInterval(2))
+        grid.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.012)).press(forDuration: 1.2)
+        let dictate = app.descendants(matching: .any).matching(
+            NSPredicate(format: "identifier == %@ OR label == %@", "review-comment.dictate", "Dictate Comment")
+        ).firstMatch
+        XCTAssertTrue(dictate.waitUntilExists(timeout: 5), "A held word offered no Dictate Comment")
+        dictate.tap()
+        let composer = element("review-comment.inline-composer")
+        XCTAssertTrue(composer.waitUntilExists(timeout: 5), "Dictate Comment did not open the bubble")
+        let voice = app.buttons["review-comment.inline-voice"]
+        XCTAssertTrue(waitFor(voice.label == "Stop recording"), "Dictation did not start: \(voice.label)")
+        attachScreenshot("dictate-comment-from-keyboard")
+
+        XCTAssertTrue(hide.waitUntilGone(timeout: 3), "The terminal kept its keyboard bar while the bubble dictates")
+        XCTAssertTrue(waitFor(app.keyboards.count == 0, timeout: 3), "A keyboard stayed up while the bubble dictates")
+
+        voice.tap()
+        XCTAssertTrue(waitFor(voice.label != "Stop recording"), "The take did not stop")
+        app.buttons["review-comment.inline-dismiss"].tap()
+        assertRunning()
+    }
+
     /// A hold menu's item: the edit menu reports it as a button, a menu item,
     /// or a static text depending on the surface.
     private func heldMenuItem(_ title: String, timeout: TimeInterval = 5) -> XCUIElement? {
