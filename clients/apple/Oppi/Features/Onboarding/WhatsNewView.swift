@@ -107,46 +107,39 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     /// Build 63 · Changes since Build 62
     private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
-            id: "faster-reconnect",
+            id: "reconnect",
             icon: .symbol("bolt.horizontal.circle"),
             iconColor: \.blue,
-            title: String(localized: "Faster Reconnect"),
-            description: String(localized: "A server waking from sleep connects on its own and says it is waking up. After a restart, the server answers right away while it reopens your chats.")
+            title: String(localized: "Steadier Connection"),
+            description: String(localized: "When your server wakes from sleep, Oppi connects on its own and says it is waking up. After a server restart, it answers right away while your chats reopen.")
         ),
         WhatsNewFeature(
             id: "plugin-pages",
             icon: .symbol("puzzlepiece.extension"),
             iconColor: \.purple,
-            title: String(localized: "Plugin Pages"),
-            description: String(localized: "Plugin pages reconnect after a network change or a server restart, and can show a short note under the title.")
+            title: String(localized: "Plugin Pages Recover"),
+            description: String(localized: "Plugin pages pick up again after a network change or a server restart.")
         ),
         WhatsNewFeature(
             id: "pairing",
             icon: .symbol("number.square"),
             iconColor: \.orange,
-            title: String(localized: "Pairing"),
-            description: String(localized: "A server that no longer accepts this device says so, and Pair Again works from there. Remove Server says you need a new code to reconnect.")
+            title: String(localized: "Clearer Pairing"),
+            description: String(localized: "If a server no longer accepts this device, Oppi says so instead of loading endlessly, and Pair Again works from there. Remove Server says you need a new code to reconnect.")
         ),
         WhatsNewFeature(
-            id: "markdown-tables",
-            icon: .symbol("tablecells"),
+            id: "fixes",
+            icon: .symbol("checkmark.shield"),
             iconColor: \.green,
-            title: String(localized: "Markdown Tables"),
-            description: String(localized: "Columns sort by what they hold, such as sizes, money, dates and versions. Fixes two crashes in table cells.")
-        ),
-        WhatsNewFeature(
-            id: "voice",
-            icon: .symbol("waveform"),
-            iconColor: \.cyan,
-            title: String(localized: "Voice"),
-            description: String(localized: "Server dictation and read aloud can use any OpenAI-compatible speech host your server names.")
+            title: String(localized: "Fixes"),
+            description: String(localized: "Fixes two crashes in Markdown tables. Picture in Picture works for live streams without sound, and PDFs open at the top.")
         ),
         WhatsNewFeature(
             id: "more",
             icon: .symbol("ellipsis.circle"),
             iconColor: \.yellow,
             title: String(localized: "And more"),
-            description: String(localized: "Sandbox and provider sign-in hide where a server can't offer them, Picture in Picture plays silent streams, and PDFs open at the top.")
+            description: String(localized: "Table columns sort by what they hold, read aloud and dictation can use any OpenAI-compatible speech host, and Sandbox hides where a server can't offer it.")
         ),
     ]
 
