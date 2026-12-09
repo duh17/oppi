@@ -568,6 +568,7 @@ enum AppPreferences {
     /// Tailscale hostname needs it; otherwise it starts lazily.
     enum Tailnet {
         private static let enabledKey = "\(AppIdentifiers.subsystem).tailnet.enabled"
+        private static let controlURLKey = "\(AppIdentifiers.subsystem).tailnet.controlURL"
 
         static var isEnabled: Bool {
             UserDefaults.standard.bool(forKey: enabledKey)
@@ -575,6 +576,24 @@ enum AppPreferences {
 
         static func setEnabled(_ enabled: Bool) {
             UserDefaults.standard.set(enabled, forKey: enabledKey)
+        }
+
+        /// The control server the node registers with; `nil` is Tailscale. A
+        /// value written outside Oppi (`defaults`) that fails
+        /// `TailnetControlURL.parse` stays a failure, so the node fails to
+        /// start instead of silently registering with Tailscale.
+        static var controlURL: Result<URL?, TailnetControlURLError> {
+            TailnetControlURL.parse(UserDefaults.standard.string(forKey: controlURLKey) ?? "")
+        }
+
+        /// Change it through `TailnetNodeController.setControlURL`, which also
+        /// restarts a running node.
+        static func setControlURL(_ url: URL?) {
+            if let url {
+                UserDefaults.standard.set(url.absoluteString, forKey: controlURLKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: controlURLKey)
+            }
         }
     }
 

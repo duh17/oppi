@@ -133,6 +133,20 @@ final class TailnetNodeController {
         start()
     }
 
+    /// Switches the control server (`nil` is Tailscale). The node's saved
+    /// state belongs to the server it registered with, so the next start
+    /// deletes it (`prepareStateDirectory`) and the user signs in again on the
+    /// new server. A running node stops and, when the tailnet is enabled,
+    /// starts again at once. An unchanged address does nothing.
+    func setControlURL(_ url: URL?) async {
+        guard AppPreferences.Tailnet.controlURL != .success(url) else { return }
+        AppPreferences.Tailnet.setControlURL(url)
+        ClientLog.info("Tailnet", "Control server changed", metadata: ["custom": String(url != nil)])
+        guard isStarted else { return }
+        await stop()
+        startIfEnabled()
+    }
+
     /// `.running` can land before `publishRoute` finishes. Bootstrap URLSessions
     /// snapshot SOCKS at creation, so pairing waits for this generation's proxy.
     func waitUntilCurrentGenerationProxyReady(timeout: Duration = .seconds(20)) async throws {
@@ -210,32 +224,65 @@ final class TailnetNodeController {
     }
 
     nonisolated private static func makeNode(logSink: TailnetLogSink) async throws -> TailscaleNode {
-        let directory = try stateDirectory()
-        let config = Configuration(
-            hostName: hostName,
-            path: directory.path(percentEncoded: false),
-            authKey: nil,
-            controlURL: kDefaultControlURL,
-            ephemeral: false
-        )
-        // tailscale_start does disk I/O; keep it off the main actor.
-        return try await Task.detached { try TailscaleNode(config: config, logger: logSink) }.value
+        let controlURL = try AppPreferences.Tailnet.controlURL.get()
+        // tailscale_start and the state check do disk I/O; keep them off the main actor.
+        return try await Task.detached {
+            let directory = try FileManager.default.url(
+                for: .applicationSupportDirectory,
+                in: .userDomainMask,
+                appropriateFor: nil,
+                create: true
+            ).appending(path: "Tailscale", directoryHint: .isDirectory)
+            let config = configuration(path: directory.path(percentEncoded: false), controlURL: controlURL)
+            try prepareStateDirectory(directory, controlURL: config.controlURL)
+            return try TailscaleNode(config: config, logger: logSink)
+        }.value
     }
 
-    /// Node keys and login state. Excluded from backup so a restore onto
-    /// another device does not clone this tailnet identity.
-    nonisolated private static func stateDirectory() throws -> URL {
-        var directory = try FileManager.default.url(
-            for: .applicationSupportDirectory,
-            in: .userDomainMask,
-            appropriateFor: nil,
-            create: true
-        ).appending(path: "Tailscale", directoryHint: .isDirectory)
-        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    /// The node's configuration; `nil` registers with Tailscale.
+    nonisolated static func configuration(path: String, controlURL: URL?) -> Configuration {
+        Configuration(
+            hostName: hostName,
+            path: path,
+            authKey: nil,
+            controlURL: controlURL?.absoluteString ?? kDefaultControlURL,
+            ephemeral: false
+        )
+    }
+
+    /// Names the control server the state directory's node registered with.
+    nonisolated static let controlURLMarkerName = "oppi-control-url"
+
+    /// Readies the node's state directory (node keys and login state) for
+    /// `controlURL`. tsnet applies its control URL on every start but keeps
+    /// the old login profile, so state from another control server is
+    /// deleted and the node registers fresh. State with no marker predates
+    /// custom control servers and belongs to Tailscale. Excluded from backup
+    /// so a restore onto another device does not clone this tailnet identity.
+    nonisolated static func prepareStateDirectory(_ directory: URL, controlURL: String) throws {
+        let fileManager = FileManager.default
+        let marker = directory.appending(path: controlURLMarkerName, directoryHint: .notDirectory)
+        let recorded: String?
+        do {
+            recorded = try String(contentsOf: marker, encoding: .utf8)
+        } catch CocoaError.fileReadNoSuchFile {
+            recorded = nil
+        }
+        let owner = recorded ?? kDefaultControlURL
+        if owner != controlURL {
+            if fileManager.fileExists(atPath: directory.path(percentEncoded: false)) {
+                try fileManager.removeItem(at: directory)
+                ClientLog.info("Tailnet", "Deleted node state from another control server")
+            }
+        }
+        try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
         var values = URLResourceValues()
         values.isExcludedFromBackup = true
+        var directory = directory
         try directory.setResourceValues(values)
-        return directory
+        if recorded != controlURL {
+            try Data(controlURL.utf8).write(to: marker, options: .atomic)
+        }
     }
 
     private func fail(_ generation: UInt64, _ message: String) {
@@ -513,6 +560,7 @@ final class TailnetNodeController {
     func connect() {}
     func disconnect() async {}
     func restart() async {}
+    func setControlURL(_ url: URL?) async {}
     func refresh() async {}
     #if DEBUG
     func applyPreviewSnapshot(_ snapshot: TailnetStatusSnapshot) {}

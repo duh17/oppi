@@ -1,6 +1,9 @@
 import Foundation
 import Network
 import Testing
+#if !targetEnvironment(macCatalyst)
+import TailscaleKit
+#endif
 @testable import Oppi
 
 // MARK: - Node state
@@ -105,6 +108,109 @@ struct TailnetLaunchStartTests {
         ))
     }
 }
+
+// MARK: - Control server
+
+@Suite("Tailnet control server address")
+struct TailnetControlURLTests {
+    @Test func blankMeansTailscale() {
+        #expect(TailnetControlURL.parse("") == .success(nil))
+        #expect(TailnetControlURL.parse("  \n\t") == .success(nil))
+    }
+
+    @Test func httpsIsAcceptedAndNormalised() {
+        #expect(TailnetControlURL.parse(" https://hs.example.com/ ") == .success(URL(string: "https://hs.example.com")))
+        #expect(TailnetControlURL.parse("HTTPS://hs.example.com:8443/base//") == .success(URL(string: "https://hs.example.com:8443/base")))
+    }
+
+    @Test func httpIsRejectedWithAMessage() throws {
+        let result = TailnetControlURL.parse("http://hs.example.com")
+        #expect(result == .failure(.notHTTPS))
+        guard case let .failure(error) = result else { return }
+        #expect(error.localizedDescription == "The control server must use https.")
+        #expect(TailnetControlURL.parse("ftp://hs.example.com") == .failure(.notHTTPS))
+    }
+
+    @Test func garbageIsRejected() {
+        #expect(TailnetControlURL.parse("hs.example.com") == .failure(.invalid))
+        #expect(TailnetControlURL.parse("not a url") == .failure(.invalid))
+        #expect(TailnetControlURL.parse("https://") == .failure(.missingHost))
+        #expect(TailnetControlURL.parse("https:///path") == .failure(.missingHost))
+    }
+}
+
+#if !targetEnvironment(macCatalyst)
+@Suite("Tailnet node configuration")
+struct TailnetNodeConfigurationTests {
+    @Test func noControlURLRegistersWithTailscale() {
+        let config = TailnetNodeController.configuration(path: "/state", controlURL: nil)
+        #expect(config.controlURL == kDefaultControlURL)
+        #expect(config.path == "/state")
+        #expect(config.hostName == TailnetNodeController.hostName)
+        #expect(config.authKey == nil)
+        #expect(!config.ephemeral)
+    }
+
+    @Test func customControlURLIsPassedThrough() {
+        let config = TailnetNodeController.configuration(
+            path: "/state",
+            controlURL: URL(string: "https://hs.example.com")
+        )
+        #expect(config.controlURL == "https://hs.example.com")
+    }
+}
+
+@Suite("Tailnet node state on control server change")
+struct TailnetStateDirectoryTests {
+    private let root = FileManager.default.temporaryDirectory
+        .appending(path: "tailnet-state-\(UUID().uuidString)", directoryHint: .isDirectory)
+    private var directory: URL { root.appending(path: "Tailscale", directoryHint: .isDirectory) }
+    private var state: URL { directory.appending(path: "tailscaled.state") }
+    private let headscale = "https://hs.example.com"
+
+    private func writeState() throws {
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        try Data("node-key".utf8).write(to: state)
+    }
+
+    private var hasState: Bool { FileManager.default.fileExists(atPath: state.path(percentEncoded: false)) }
+
+    /// State saved before custom control servers has no marker; it must
+    /// survive so current Tailscale users stay signed in.
+    @Test func unmarkedStateUnderTailscaleIsKept() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeState()
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: kDefaultControlURL)
+        #expect(hasState)
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: kDefaultControlURL)
+        #expect(hasState)
+    }
+
+    @Test func changedControlURLDeletesStateAndSameURLKeepsIt() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try writeState()
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: headscale)
+        #expect(!hasState)
+
+        try writeState()
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: headscale)
+        #expect(hasState)
+
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: kDefaultControlURL)
+        #expect(!hasState)
+        let values = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+        #expect(values.isExcludedFromBackup == true)
+    }
+
+    @Test func firstRunCreatesTheDirectory() throws {
+        defer { try? FileManager.default.removeItem(at: root) }
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: headscale)
+        var isDirectory: ObjCBool = false
+        #expect(FileManager.default.fileExists(atPath: directory.path(percentEncoded: false), isDirectory: &isDirectory))
+        #expect(isDirectory.boolValue)
+    }
+}
+#endif
 
 // MARK: - LocalAPI peer projection
 
