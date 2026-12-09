@@ -361,7 +361,7 @@ struct ProviderQuotasInfo: Codable, Sendable, Equatable {
     }
 }
 
-struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
+struct ProviderQuota: Codable, Sendable, Hashable, Identifiable {
     var id: String { providerId }
 
     let providerId: String
@@ -371,24 +371,58 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
     let windows: [Window]
     let credits: Credits?
     let prepaidBalanceCents: Int?
+    /// When this reading was taken (Unix epoch ms).
     let fetchedAt: Int
+    /// A failure to read usage.
     let error: String?
+    /// Guidance that is not a failure, e.g. why a provider reports no usage.
+    let note: String?
+    /// The server's first read of this provider is still running.
+    let loading: Bool?
+
+    init(
+        providerId: String,
+        displayName: String,
+        authenticated: Bool,
+        planType: String?,
+        windows: [Window],
+        credits: Credits?,
+        prepaidBalanceCents: Int?,
+        fetchedAt: Int,
+        error: String?,
+        note: String? = nil,
+        loading: Bool? = nil
+    ) {
+        self.providerId = providerId
+        self.displayName = displayName
+        self.authenticated = authenticated
+        self.planType = planType
+        self.windows = windows
+        self.credits = credits
+        self.prepaidBalanceCents = prepaidBalanceCents
+        self.fetchedAt = fetchedAt
+        self.error = error
+        self.note = note
+        self.loading = loading
+    }
+
+    var isLoading: Bool { loading == true }
 
     /// How many usage windows to surface in a given UI density.
     enum WindowPresentation: Sendable, Equatable {
         /// Model Providers and other roomy surfaces: every window, shortest first.
         case detail
-        /// Model picker and other tight surfaces: shortest `limit` periods.
+        /// Model picker and other tight surfaces: the `limit` tightest windows.
         case compact(limit: Int)
 
-        /// Default picker density: one shortest window.
+        /// Default picker density: the one tightest window.
         static let picker = Self.compact(limit: 1)
     }
 
-    struct Window: Codable, Sendable, Equatable, Identifiable {
+    struct Window: Codable, Sendable, Hashable, Identifiable {
         var id: String { key }
 
-        struct Pacing: Codable, Sendable, Equatable {
+        struct Pacing: Codable, Sendable, Hashable {
             let source: String
             let status: String
             let timeRemainingSeconds: Double?
@@ -406,20 +440,14 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
 
             var statusLabel: String {
                 switch status {
-                case "plenty": return "Plenty"
+                case "plenty": return "Ahead of pace"
                 case "on_pace": return "On pace"
-                case "conserve": return "Conserve"
+                case "conserve": return "Behind pace"
                 default: return "Not enough data to calculate"
                 }
             }
 
-            var compactLabel: String {
-                guard let supplyRatio, supplyRatio.isFinite else {
-                    return statusLabel
-                }
-                return "\(statusLabel) · \(String(format: "%.2f", supplyRatio))× supply"
-            }
-
+            /// The supply ratio stays out of sight and is read to VoiceOver only.
             var accessibilityLabel: String {
                 guard let supplyRatio, supplyRatio.isFinite else {
                     return statusLabel
@@ -465,6 +493,47 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
             return Date(timeIntervalSince1970: TimeInterval(resetAt))
         }
 
+        /// The reset this reading names has passed: its numbers belong to the old window.
+        func hasReset(at now: Date) -> Bool {
+            resetDate.map { $0 <= now } ?? false
+        }
+
+        /// The pace verdict worth showing at `now`: none for an untouched
+        /// window, or once the reset has passed.
+        func paceVerdict(at now: Date) -> Pacing? {
+            guard let pacing, pacing.hasVerdict, remainingPercent < 100, !hasReset(at: now) else { return nil }
+            return pacing
+        }
+
+        /// "On pace", or "Behind pace · ≈1.6%/day to last until reset".
+        func paceLabel(at now: Date) -> String? {
+            guard let verdict = paceVerdict(at: now) else { return nil }
+            guard verdict.status == "conserve", let budgetLabel else { return verdict.statusLabel }
+            return "\(verdict.statusLabel) · \(budgetLabel)"
+        }
+
+        /// The steady spend that lasts until the reset: per hour for windows
+        /// of a day or less, per day for longer ones.
+        var budgetLabel: String? {
+            guard let rate = pacing?.targetBurnPercentPerHour, rate.isFinite, rate >= 0 else { return nil }
+            let perDay = (limitWindowSeconds ?? 0) > 24 * 60 * 60
+            let value = perDay ? rate * 24 : rate
+            let amount = value < 10 ? String(format: "%.1f", value) : "\(Int(value.rounded()))"
+            return "≈\(amount)%/\(perDay ? "day" : "hour") to last until reset"
+        }
+
+        /// The pace verdict's color, as Model Providers and the model picker
+        /// show it. Without a verdict, the share left decides.
+        func tone(at now: Date) -> BadgeTone {
+            let byRemaining = ProviderQuota.badgeTone(for: remainingPercent)
+            switch paceVerdict(at: now)?.status {
+            case "plenty": return .green
+            case "on_pace": return .blue
+            case "conserve": return byRemaining == .red ? .red : .orange
+            default: return byRemaining
+            }
+        }
+
         /// The share of the window still ahead at `now`, 0...1: where
         /// `remainingPercent / 100` would sit if usage were spread evenly over
         /// the window. Nil without a reset time and window length, or once the
@@ -477,7 +546,7 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
         }
     }
 
-    struct Credits: Codable, Sendable, Equatable {
+    struct Credits: Codable, Sendable, Hashable {
         let hasCredits: Bool
         let unlimited: Bool
         let balance: String?
@@ -485,6 +554,7 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
 
     enum BadgeTone: Sendable, Equatable {
         case green
+        case blue
         case orange
         case red
     }
@@ -501,12 +571,8 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
         let hasElapsed: Bool
     }
 
-    var hasAnyUsageWindow: Bool {
-        !windows.isEmpty
-    }
-
     var shouldPresentSection: Bool {
-        authenticated || error != nil || hasAnyUsageWindow
+        authenticated || error != nil || !windows.isEmpty
     }
 
     /// All windows, shortest period first. Null durations sort last; original order breaks ties.
@@ -514,7 +580,7 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
         windows(for: .detail)
     }
 
-    /// Shortest period windows for space-limited chrome (model picker).
+    /// The tightest window for space-limited chrome (model picker).
     var compactWindows: [Window] {
         windows(for: .picker)
     }
@@ -546,13 +612,12 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
 
     /// Provider-agnostic window selection. Never branches on provider id or window key names.
     func windows(for presentation: WindowPresentation) -> [Window] {
-        let sorted = Self.sortedWindows(windows)
         switch presentation {
         case .detail:
-            return sorted
+            return Self.sortedWindows(windows)
         case .compact(let limit):
             guard limit > 0 else { return [] }
-            return Array(sorted.prefix(limit))
+            return Array(Self.tightestWindows(windows).prefix(limit))
         }
     }
 
@@ -562,13 +627,10 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
     ) -> [ProviderBadge] {
         guard authenticated else { return [] }
         return windows(for: presentation).map { window in
-            let usageLabel = "\(window.shortLabel) \(Int(window.remainingPercent.rounded()))%"
+            let usageLabel = "\(window.shortLabel) \(Int(window.remainingPercent.rounded()))% left"
+            let tone = window.tone(at: now)
             guard let resetDate = window.resetDate else {
-                return ProviderBadge(
-                    label: usageLabel,
-                    accessibilityLabel: usageLabel,
-                    tone: Self.badgeTone(for: window.remainingPercent)
-                )
+                return ProviderBadge(label: usageLabel, accessibilityLabel: usageLabel, tone: tone)
             }
 
             let countdown = Self.resetCountdown(from: now, to: resetDate)
@@ -578,9 +640,30 @@ struct ProviderQuota: Codable, Sendable, Equatable, Identifiable {
             return ProviderBadge(
                 label: "\(usageLabel) · \(countdown.compact)",
                 accessibilityLabel: "\(usageLabel), \(resetPhrase)",
-                tone: Self.badgeTone(for: window.remainingPercent)
+                tone: tone
             )
         }
+    }
+
+    /// Countdown to `resetDate` such as "4h 59m" or "10d 2h"; nil once it has passed.
+    static func resetCountdownLabel(from now: Date, to resetDate: Date) -> String? {
+        let countdown = resetCountdown(from: now, to: resetDate)
+        return countdown.hasElapsed ? nil : countdown.compact
+    }
+
+    /// Behind pace first, then the least left; shortest period breaks ties.
+    static func tightestWindows(_ windows: [Window]) -> [Window] {
+        sortedWindows(windows).enumerated()
+            .sorted { left, right in
+                let leftConserve = left.element.pacing?.status == "conserve"
+                let rightConserve = right.element.pacing?.status == "conserve"
+                if leftConserve != rightConserve { return leftConserve }
+                let leftRemaining = left.element.remainingPercent
+                let rightRemaining = right.element.remainingPercent
+                if leftRemaining != rightRemaining { return leftRemaining < rightRemaining }
+                return left.offset < right.offset
+            }
+            .map(\.element)
     }
 
     static func sortedWindows(_ windows: [Window]) -> [Window] {

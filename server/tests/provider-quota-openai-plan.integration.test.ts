@@ -151,7 +151,7 @@ describe("GET /server/provider-quotas OpenAI Codex plan opt-in", () => {
     const off = await getQuotas();
     const offOfficial = off.providers.find((p) => p.providerId === "openai");
     expect(offOfficial).toMatchObject({ displayName: "OpenAI", authenticated: true, windows: [] });
-    expect(offOfficial?.error).toContain("https://chatgpt.com/settings/usage");
+    expect(offOfficial?.note).toContain("https://chatgpt.com/settings/usage");
     expect(usageRequests).toHaveLength(1);
 
     // `oppi config set` runs in another process with its own config owner. It persists the

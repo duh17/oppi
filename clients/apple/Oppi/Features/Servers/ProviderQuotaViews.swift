@@ -82,7 +82,7 @@ final class ProviderQuotaBar: UIView {
 }
 
 /// One usage window: title and share left, the bar with its even-pace tick,
-/// then the pacing verdict and reset time on one line. One accessibility
+/// then the pace in plain words and the reset countdown. One accessibility
 /// element per window.
 final class ProviderQuotaWindowView: UIView {
     private let titleLabel = UILabel()
@@ -131,7 +131,7 @@ final class ProviderQuotaWindowView: UIView {
         palette: ThemePalette,
         now: Date
     ) {
-        let tone = Self.tone(for: window, palette: palette)
+        let tone = window.tone(at: now).color(palette)
         let remaining = "\(Int(window.remainingPercent.rounded()))% left"
         let pace = window.evenPaceRemainingFraction(at: now)
         titleLabel.text = window.title
@@ -146,9 +146,9 @@ final class ProviderQuotaWindowView: UIView {
             tickColor: palette.ui.fg
         )
 
-        let reset = window.resetDate.map { Self.resetLabel(for: $0, window: window, now: now) }
-        let verdict = window.pacing.flatMap { $0.hasVerdict ? $0 : nil }
-        detailLabel.text = [verdict?.compactLabel, reset].compactMap(\.self).joined(separator: " · ")
+        let reset = Self.resetLabel(for: window, now: now)
+        let verdict = window.paceVerdict(at: now)
+        detailLabel.text = [window.paceLabel(at: now), reset].compactMap(\.self).joined(separator: "\n")
         detailLabel.textColor = palette.ui.comment
         detailLabel.isHidden = detailLabel.text?.isEmpty ?? true
 
@@ -157,33 +157,23 @@ final class ProviderQuotaWindowView: UIView {
         accessibilityValue = [
             remaining,
             verdict?.accessibilityLabel,
+            verdict?.status == "conserve" ? window.budgetLabel : nil,
             pace.map { "even pace \(Int(($0 * 100).rounded()))% left" },
             reset,
         ].compactMap(\.self).joined(separator: ", ")
     }
 
-    /// The pacing verdict colors the bar, so a window that is low but has
-    /// time on its side reads as fine. Without a verdict, the share left does.
-    static func tone(for window: ProviderQuota.Window, palette: ThemePalette) -> UIColor {
-        let byRemaining = ProviderQuota.badgeTone(for: window.remainingPercent)
-        switch window.pacing?.status {
-        case "plenty":
-            return palette.ui.green
-        case "on_pace":
-            return palette.ui.blue
-        case "conserve":
-            return byRemaining == .red ? palette.red : palette.orange
-        default:
-            switch byRemaining {
-            case .green: return palette.ui.green
-            case .orange: return palette.ui.orange
-            case .red: return palette.ui.red
-            }
+    /// The countdown first, then the date where it helps: "resets in 4h 59m ·
+    /// 3:15 PM". Once the reset has passed, the reading is the old window's
+    /// and the next one replaces it.
+    static func resetLabel(for window: ProviderQuota.Window, now: Date) -> String? {
+        guard let date = window.resetDate else { return nil }
+        guard let countdown = ProviderQuota.resetCountdownLabel(from: now, to: date) else {
+            return "Reset — refreshing"
         }
-    }
-
-    static func resetLabel(for date: Date, window: ProviderQuota.Window, now: Date) -> String {
         let secondsUntilReset = date.timeIntervalSince(now)
+        // Within the hour, the countdown says it all.
+        guard secondsUntilReset >= 60 * 60 else { return "resets in \(countdown)" }
         let formatted: String = if secondsUntilReset <= 36 * 60 * 60, !window.includeWeekdayInReset {
             // Short windows (e.g. Codex 5h): time of day is enough.
             date.formatted(.dateTime.hour().minute())
@@ -194,7 +184,66 @@ final class ProviderQuotaWindowView: UIView {
             // Farther out (monthly): calendar day and time.
             date.formatted(.dateTime.month(.abbreviated).day().hour().minute())
         }
-        return "resets \(formatted)"
+        return "resets in \(countdown) · \(formatted)"
+    }
+}
+
+extension ProviderQuota.BadgeTone {
+    func color(_ palette: ThemePalette) -> UIColor {
+        switch self {
+        case .green: palette.ui.green
+        case .blue: palette.ui.blue
+        case .orange: palette.ui.orange
+        case .red: palette.ui.red
+        }
+    }
+}
+
+/// What Model Providers knows of a connected provider's usage.
+enum ProviderUsage: Hashable {
+    /// The usage reply has not arrived yet.
+    case loading
+    /// The usage read failed before any reply arrived.
+    case unavailable
+    /// The reply has no entry for this provider.
+    case notReported
+    case reported(ProviderQuota)
+
+    var quota: ProviderQuota? {
+        if case .reported(let quota) = self { quota } else { nil }
+    }
+
+    /// The one line the row shows besides its windows and credit, or nil
+    /// when the windows say it all.
+    var statusLine: ProviderUsageLine? {
+        switch self {
+        case .loading:
+            return .loading("Loading usage…")
+        case .unavailable:
+            return .warning("Couldn't load usage. Pull to refresh.")
+        case .notReported:
+            return .note("Usage not reported by this provider")
+        case .reported(let quota):
+            if quota.isLoading { return .loading("Loading usage…") }
+            if let error = quota.error { return .warning(error) }
+            if !quota.authenticated { return .note("Usage needs a subscription sign-in") }
+            if let note = quota.note { return .note(note) }
+            if quota.windows.isEmpty, quota.creditLines.isEmpty { return .note("No usage windows reported") }
+            return nil
+        }
+    }
+}
+
+/// A usage status line: a spinner, grey guidance, or a warning.
+enum ProviderUsageLine: Equatable {
+    case loading(String)
+    case note(String)
+    case warning(String)
+
+    var text: String {
+        switch self {
+        case .loading(let text), .note(let text), .warning(let text): text
+        }
     }
 }
 
@@ -210,13 +259,14 @@ enum ProviderRowAction {
     case noAction
 }
 
-/// A provider in Model Providers: its mark, name, and credential status, the
-/// trailing action, and for a connected provider its plan, usage windows,
-/// credit, and quota error. The view updates in place across refreshes, so
-/// the usage bars can slide to new values.
+/// A provider in Model Providers: its mark, name with plan, and credential
+/// status, the trailing action, and for a connected provider its usage
+/// windows, credit, and usage status line. The view updates in place across
+/// refreshes, so the usage bars can slide to new values.
 struct ProviderRowConfiguration: UIContentConfiguration {
     let provider: ProviderAuthProviderStatus
-    let quota: ProviderQuota?
+    /// Nil for a provider that is not connected.
+    let usage: ProviderUsage?
     let action: ProviderRowAction
     let themeID: ThemeID
     let now: Date
@@ -231,13 +281,17 @@ struct ProviderRowConfiguration: UIContentConfiguration {
 private final class ProviderRowContentView: UIView, UIContentView {
     private let icon = UIImageView()
     private let nameLabel = UILabel()
-    private let statusLabel = UILabel()
+    private let credentialLabel = UILabel()
     private let spinner = UIActivityIndicatorView(style: .medium)
     private let actionButton = UIButton(type: .system)
     private let quotaStack = UIStackView()
     private let planPill = ControlStatusPill()
+    private let nameRow = UIStackView()
     private let footnoteLabel = UILabel()
-    private let errorLabel = UILabel()
+    private let statusRow = UIStackView()
+    private let statusSpinner = UIActivityIndicatorView(style: .medium)
+    private let statusIcon = UIImageView()
+    private let statusLabel = UILabel()
     private var windowViews: [String: ProviderQuotaWindowView] = [:]
     private var onAction: (() -> Void)?
     private var iconKey: (provider: String, theme: ThemeID)?
@@ -254,8 +308,8 @@ private final class ProviderRowContentView: UIView, UIContentView {
         super.init(frame: .zero)
         directionalLayoutMargins = .zero
         preservesSuperviewLayoutMargins = true
-        // Stacks that are not `.fill` aligned (the plan pill, a window's title
-        // row) bound their height only from below, so self-sizing grew the row
+        // Stacks that are not `.fill` aligned (the name with its plan pill, a
+        // window's title row) bound their height only from below, so self-sizing grew the row
         // without limit and UIKit threw. Pull it to its smallest height, as
         // `ControlViewContent` does.
         let hug = heightAnchor.constraint(equalToConstant: 0)
@@ -267,10 +321,21 @@ private final class ProviderRowContentView: UIView, UIContentView {
         nameLabel.font = .preferredFont(forTextStyle: .body)
         nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.numberOfLines = 0
-        statusLabel.font = .preferredFont(forTextStyle: .caption1)
-        statusLabel.adjustsFontForContentSizeCategory = true
-        statusLabel.numberOfLines = 0
-        let text = UIStackView(arrangedSubviews: [nameLabel, statusLabel])
+        nameLabel.setContentHuggingPriority(.required, for: .horizontal)
+        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        credentialLabel.font = .preferredFont(forTextStyle: .caption1)
+        credentialLabel.adjustsFontForContentSizeCategory = true
+        credentialLabel.numberOfLines = 0
+        // The plan sits beside the name, not on a row of its own.
+        planPill.setContentHuggingPriority(.required, for: .horizontal)
+        planPill.setContentCompressionResistancePriority(.required, for: .horizontal)
+        for view in [nameLabel, planPill, ControlRowViews.spacer()] as [UIView] {
+            nameRow.addArrangedSubview(view)
+        }
+        nameRow.axis = .horizontal
+        nameRow.alignment = .center
+        nameRow.spacing = 6
+        let text = UIStackView(arrangedSubviews: [nameRow, credentialLabel])
         text.axis = .vertical
         text.spacing = 2
 
@@ -282,22 +347,29 @@ private final class ProviderRowContentView: UIView, UIContentView {
         trailing.axis = .horizontal
         trailing.alignment = .center
 
-        planPill.setContentHuggingPriority(.required, for: .horizontal)
-        let planRow = UIStackView(arrangedSubviews: [planPill, ControlRowViews.spacer()])
-        planRow.axis = .horizontal
-        planRow.alignment = .center
-        planRow.accessibilityElements = [planPill]
-        for label in [footnoteLabel, errorLabel] {
+        for label in [footnoteLabel, statusLabel] {
             label.font = .scaled(.caption1)
             label.adjustsFontForContentSizeCategory = true
             label.numberOfLines = 0
         }
+        statusIcon.image = .scaledSymbol("exclamationmark.triangle.fill", style: .caption1)
+        statusIcon.contentMode = .scaleAspectFit
+        for view in [statusSpinner, statusIcon] as [UIView] {
+            view.setContentHuggingPriority(.required, for: .horizontal)
+            view.setContentCompressionResistancePriority(.required, for: .horizontal)
+            statusRow.addArrangedSubview(view)
+        }
+        statusRow.addArrangedSubview(statusLabel)
+        statusRow.axis = .horizontal
+        statusRow.alignment = .center
+        statusRow.spacing = 6
+        statusRow.isAccessibilityElement = true
+        statusRow.accessibilityTraits = .staticText
         quotaStack.axis = .vertical
         quotaStack.spacing = 12
-        quotaStack.addArrangedSubview(planRow)
+        // The status line first, then the windows, then credit.
+        quotaStack.addArrangedSubview(statusRow)
         quotaStack.addArrangedSubview(footnoteLabel)
-        quotaStack.addArrangedSubview(errorLabel)
-        quotaStack.setCustomSpacing(10, after: planRow)
 
         // The header lays out the icon, text, and action; the quota stack
         // under it collapses when hidden.
@@ -352,10 +424,10 @@ private final class ProviderRowContentView: UIView, UIContentView {
         }
         nameLabel.text = provider.name
         nameLabel.textColor = palette.ui.fg
-        statusLabel.text = Self.statusText(provider)
-        statusLabel.textColor = provider.authenticated ? palette.green : palette.comment
+        credentialLabel.text = Self.statusText(provider)
+        credentialLabel.textColor = provider.authenticated ? palette.green : palette.comment
         applyAction(configuration.action, palette: palette, providerId: provider.id, name: provider.name)
-        applyQuota(configuration.quota, provider: provider, palette: palette, now: configuration.now)
+        applyUsage(configuration.usage, provider: provider, palette: palette, now: configuration.now)
     }
 
     private func applyAction(_ action: ProviderRowAction, palette: ThemePalette, providerId: String, name: String) {
@@ -405,22 +477,31 @@ private final class ProviderRowContentView: UIView, UIContentView {
         }
     }
 
-    private func applyQuota(_ quota: ProviderQuota?, provider: ProviderAuthProviderStatus, palette: ThemePalette, now: Date) {
-        quotaStack.isHidden = quota == nil
-        guard let quota else { return }
+    private func applyUsage(_ usage: ProviderUsage?, provider: ProviderAuthProviderStatus, palette: ThemePalette, now: Date) {
+        quotaStack.isHidden = usage == nil
+        let quota = usage?.quota
 
-        let plan = quota.planLabel
-        planPill.superview?.isHidden = plan == nil
+        let plan = quota?.planLabel
+        planPill.isHidden = plan == nil
+        // A reused cell must not leave a hidden pill for VoiceOver.
+        planPill.isAccessibilityElement = plan != nil
+        nameRow.accessibilityElements = plan != nil ? [nameLabel, planPill] : [nameLabel]
         if let plan {
             planPill.apply(text: plan, tone: palette.ui.blue, emphasis: .tinted, palette: palette)
-            planPill.isAccessibilityElement = true
             planPill.accessibilityTraits = .staticText
             planPill.accessibilityLabel = "\(provider.name) plan \(plan)"
-            planPill.accessibilityIdentifier = "provider.quota.\(quota.providerId).plan"
+            planPill.accessibilityIdentifier = "provider.quota.\(provider.id).plan"
+        } else {
+            planPill.accessibilityLabel = nil
         }
+        guard let usage else {
+            statusSpinner.stopAnimating()
+            return
+        }
+        applyStatusLine(usage.statusLine, provider: provider, palette: palette)
 
         // Keyed by window, so a refreshed window keeps its view and its bar slides.
-        let windows = quota.detailWindows
+        let windows = quota?.detailWindows ?? []
         let keys = Set(windows.map(\.key))
         for (key, view) in windowViews where !keys.contains(key) {
             view.removeFromSuperview()
@@ -429,21 +510,49 @@ private final class ProviderRowContentView: UIView, UIContentView {
         for (offset, window) in windows.enumerated() {
             let view = windowViews[window.key] ?? ProviderQuotaWindowView()
             windowViews[window.key] = view
-            // After the plan row, in window order.
+            // After the status line, in window order.
             if quotaStack.arrangedSubviews.firstIndex(of: view) != offset + 1 {
                 quotaStack.insertArrangedSubview(view, at: offset + 1)
             }
-            view.apply(window, providerId: quota.providerId, providerName: provider.name, palette: palette, now: now)
+            view.apply(window, providerId: provider.id, providerName: provider.name, palette: palette, now: now)
         }
 
-        let credit = quota.creditLines
+        let credit = quota?.creditLines ?? []
         footnoteLabel.text = credit.joined(separator: "\n")
         footnoteLabel.textColor = palette.ui.comment
         footnoteLabel.isHidden = credit.isEmpty
-        errorLabel.text = quota.error
-        errorLabel.textColor = palette.ui.comment
-        errorLabel.isHidden = quota.error == nil
-        errorLabel.accessibilityLabel = quota.error.map { "\(provider.name) quota error: \($0)" }
+    }
+
+    /// A warning has its icon and color; guidance is grey; loading spins.
+    private func applyStatusLine(_ line: ProviderUsageLine?, provider: ProviderAuthProviderStatus, palette: ThemePalette) {
+        statusRow.isHidden = line == nil
+        guard let line else {
+            statusSpinner.stopAnimating()
+            return
+        }
+        statusLabel.text = line.text
+        statusRow.accessibilityIdentifier = "provider.quota.\(provider.id).status"
+        switch line {
+        case .loading:
+            statusSpinner.isHidden = false
+            statusSpinner.startAnimating()
+            statusIcon.isHidden = true
+            statusLabel.textColor = palette.ui.comment
+            statusRow.accessibilityLabel = "\(provider.name) usage: \(line.text)"
+        case .note:
+            statusSpinner.stopAnimating()
+            statusSpinner.isHidden = true
+            statusIcon.isHidden = true
+            statusLabel.textColor = palette.ui.comment
+            statusRow.accessibilityLabel = "\(provider.name) usage: \(line.text)"
+        case .warning:
+            statusSpinner.stopAnimating()
+            statusSpinner.isHidden = true
+            statusIcon.isHidden = false
+            statusIcon.tintColor = palette.ui.orange
+            statusLabel.textColor = palette.ui.orange
+            statusRow.accessibilityLabel = "Warning: \(provider.name) usage: \(line.text)"
+        }
     }
 
     static func statusText(_ provider: ProviderAuthProviderStatus) -> String {

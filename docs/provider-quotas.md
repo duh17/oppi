@@ -4,7 +4,7 @@ Oppi shows how much of each model provider's usage window remains, and whether y
 
 ## Where to look
 
-- **App:** **Model Providers** (in the server switcher's menu and in Server Settings) shows every window. The model picker shows the shortest one.
+- **App:** **Model Providers** (in the server switcher's menu and in Server Settings) shows every window, and a line for each connected provider whose usage is loading, missing, or failed. The model picker shows the tightest window: one behind pace first, otherwise the one with the least left.
 - **CLI:** `oppi quota` and `oppi models`.
 
 A Pi extension can add a provider ([Provider quota](extensions/index.md#provider-quota)).
@@ -15,15 +15,17 @@ A Pi extension can add a provider ([Provider quota](extensions/index.md#provider
 |---|---|---|
 | Remaining | How much of the window is left | `% left` and the bar's fill |
 | Even pace | How much would be left at a steady spend | A tick on the bar |
-| Pace | Remaining quota against remaining time | A label such as `Plenty · 1.30× supply`, and the bar's color |
+| Pace | Remaining quota against remaining time | A label such as `Ahead of pace`, and the bar's color |
 
 Fill past the tick means more quota remains than time. Fill short of it means the quota runs out before the reset at your average rate so far.
 
 | Pace | Supply | Color |
 |---|---|---|
-| **Plenty** | Above 1.20 | Green |
+| **Ahead of pace** | Above 1.20 | Green |
 | **On pace** | 0.80 to 1.20 | Blue |
-| **Conserve** | Below 0.80 | Orange, or red with 20% or less left |
+| **Behind pace** | Below 0.80 | Orange, or red with 20% or less left |
+
+Behind pace also shows the steady spend that lasts until the reset, such as `≈1.6%/day to last until reset` (per hour for windows of a day or less). An untouched window shows no pace. Once a window's reset time passes, it shows `Reset — refreshing` until the next reading. VoiceOver reads the supply ratio too.
 
 Supply is the fraction of quota left divided by the fraction of time left:
 
@@ -31,9 +33,9 @@ $$
 \mathrm{supply} = \frac{r}{t / W}
 $$
 
-where $r$ is the remaining quota (0 to 1), $t$ the seconds until reset, and $W$ the window's length in seconds. With 2.5 hours left in a 5-hour window, 50% left is 1.00× (On pace), 65% is 1.30× (Plenty), and 30% is 0.60× (Conserve).
+where $r$ is the remaining quota (0 to 1), $t$ the seconds until reset, and $W$ the window's length in seconds. With 2.5 hours left in a 5-hour window, 50% left is 1.00× (On pace), 65% is 1.30× (Ahead of pace), and 30% is 0.60× (Behind pace).
 
-Pace uses only the current reading, not your spending history. Readings are cached for 60 seconds.
+Pace uses only the current reading, not your spending history. Readings are cached for 60 seconds, and "Usage as of" gives the time of the oldest reading on screen.
 
 ## OpenAI
 
@@ -42,8 +44,8 @@ The two OpenAI providers keep separate credentials, and Oppi never sends one pro
 | Provider | Sign-in | Quota shown |
 |---|---|---|
 | `openai-codex` (legacy) | Codex OAuth | The plan's windows |
-| `openai` | Sign in with ChatGPT | None, with a note pointing to [ChatGPT usage settings](https://chatgpt.com/settings/usage). No supported quota API exists for this sign-in. |
-| `openai` | API key | None. API keys bill per token. |
+| `openai` | Sign in with ChatGPT | None, with a grey note pointing to [ChatGPT usage settings](https://chatgpt.com/settings/usage). No supported quota API exists for this sign-in. |
+| `openai` | API key | None. API keys bill per token, so the row says usage needs a subscription sign-in. |
 
 If your legacy Codex sign-in belongs to the same ChatGPT account and workspace as the ChatGPT sign-in, you can show its plan-wide usage on the `openai` row:
 

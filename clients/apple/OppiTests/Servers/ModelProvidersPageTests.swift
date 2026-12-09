@@ -179,6 +179,85 @@ struct ModelProvidersPageTests {
         }, "the usage fills in when it lands")
     }
 
+    @Test("every connected provider says what it knows of its usage, dated by its oldest reading")
+    func everyConnectedProviderHasAUsageLine() async throws {
+        let oldest = 1_700_000_000_000
+        let newest = oldest + 45_000
+        func quota(_ id: String, authenticated: Bool = true, windows: [ProviderQuota.Window] = [], at fetchedAt: Int)
+            -> ProviderQuota {
+            ProviderQuota(
+                providerId: id, displayName: id, authenticated: authenticated, planType: nil,
+                windows: windows, credits: nil, prepaidBalanceCents: nil, fetchedAt: fetchedAt, error: nil
+            )
+        }
+        let weekly = ProviderQuota.Window(
+            key: "weekly", shortLabel: "7d", title: "Weekly", usedPercent: 20, remainingPercent: 80,
+            limitWindowSeconds: 604_800, resetAt: nil, includeWeekdayInReset: true
+        )
+        let answers = ProviderHostAnswers(
+            providers: [
+                provider("claude", name: "Claude", authenticated: true),
+                provider("codex", name: "Codex", authenticated: true),
+                provider("gemini", name: "Gemini", authenticated: true),
+                provider("xai", name: "xAI", authenticated: true),
+            ],
+            quotas: ProviderQuotasInfo(
+                providers: [
+                    quota("claude", at: oldest),
+                    quota("codex", windows: [weekly], at: newest),
+                    quota("xai", authenticated: false, at: newest),
+                ],
+                fetchedAt: newest
+            )
+        )
+        answers.holdQuotas()
+        defer { answers.releaseQuotas() }
+        let routes = Self.useAnswers(["ready-server.test": answers])
+        defer { routes.end() }
+        let root = try await makeRoot()
+        let page = ModelProvidersViewController(target: ModelProvidersNavTarget(serverId: serverId), root: root)
+        let window = try show(page)
+        defer { hide(window) }
+
+        func usageLine(_ id: String) -> String? {
+            page.view.layoutIfNeeded()
+            guard let row = Self.view(withIdentifier: "provider.quota.\(id).status", in: page.view), !row.isHidden
+            else { return nil }
+            return row.accessibilityLabel
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            usageLine("claude") == "Claude usage: Loading usage…"
+        }, "a connected provider says its usage is loading before the reply lands")
+
+        answers.releaseQuotas()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            usageLine("gemini") == "Gemini usage: Usage not reported by this provider"
+        }, "a provider missing from the reply says so instead of hiding its usage")
+        #expect(usageLine("claude") == "Claude usage: No usage windows reported")
+        #expect(usageLine("xai") == "xAI usage: Usage needs a subscription sign-in")
+        #expect(usageLine("codex") == nil, "a provider with windows needs no status line")
+
+        let footer = page.sections().first { $0.id == .connected }?.footer
+        let oldestDate = Date(timeIntervalSince1970: TimeInterval(oldest) / 1000)
+        #expect(footer == "Usage as of \(oldestDate.formatted(date: .abbreviated, time: .shortened)).",
+                "the footer dates the oldest reading on screen, not the reply")
+    }
+
+    @Test("a usage line tells a failure from guidance and loading")
+    func usageLineKinds() {
+        func quota(error: String? = nil, note: String? = nil, loading: Bool? = nil) -> ProviderQuota {
+            ProviderQuota(
+                providerId: "openai", displayName: "OpenAI", authenticated: true, planType: nil,
+                windows: [], credits: nil, prepaidBalanceCents: nil, fetchedAt: 0,
+                error: error, note: note, loading: loading
+            )
+        }
+        #expect(ProviderUsage.reported(quota(error: "upstream 500")).statusLine == .warning("upstream 500"))
+        #expect(ProviderUsage.reported(quota(note: "Check ChatGPT settings.")).statusLine == .note("Check ChatGPT settings."))
+        #expect(ProviderUsage.reported(quota(loading: true)).statusLine == .loading("Loading usage…"))
+        #expect(ProviderUsage.unavailable.statusLine == .warning("Couldn't load usage. Pull to refresh."))
+    }
+
     @Test("the API key sheet saves the trimmed key and refuses to be swiped away with one typed")
     func apiKeySheetSavesTheTrimmedKey() async throws {
         let routes = Self.useAnswers(["ready-server.test": ProviderHostAnswers(providers: [])])
@@ -253,6 +332,14 @@ struct ModelProvidersPageTests {
     private func hide(_ window: UIWindow) {
         hideTestWindow(window)
         window.rootViewController = nil
+    }
+
+    private static func view(withIdentifier identifier: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        for subview in view.subviews {
+            if let found = Self.view(withIdentifier: identifier, in: subview) { return found }
+        }
+        return nil
     }
 
     private static func textField(withIdentifier identifier: String, in view: UIView) -> UITextField? {

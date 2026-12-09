@@ -235,12 +235,12 @@ struct ServerInfoTests {
         #expect(quotas.providerBadges(for: "anthropic").isEmpty)
         #expect(makeProviderQuota(authenticated: false).providerBadges().isEmpty)
         let now = Date(timeIntervalSince1970: 1_700_000_000)
-        // Compact (picker default): shortest window only.
+        // Compact (picker default): the tightest window only.
         #expect(quotas.providerBadges(for: "openai-codex", relativeTo: now) == [
-            .init(label: "5h 62% · now", accessibilityLabel: "5h 62%, resets now", tone: .green),
+            .init(label: "7d 18% left · now", accessibilityLabel: "7d 18% left, resets now", tone: .red),
         ])
         #expect(quotas.providerBadges(for: "xai", relativeTo: now) == [
-            .init(label: "7d 76% · now", accessibilityLabel: "7d 76%, resets now", tone: .green),
+            .init(label: "7d 76% left · now", accessibilityLabel: "7d 76% left, resets now", tone: .green),
         ])
         // Detail: every window, shortest first.
         #expect(quotas.providerBadges(
@@ -248,8 +248,8 @@ struct ServerInfoTests {
             presentation: .detail,
             relativeTo: now
         ) == [
-            .init(label: "5h 62% · now", accessibilityLabel: "5h 62%, resets now", tone: .green),
-            .init(label: "7d 18% · now", accessibilityLabel: "7d 18%, resets now", tone: .red),
+            .init(label: "5h 62% left · now", accessibilityLabel: "5h 62% left, resets now", tone: .green),
+            .init(label: "7d 18% left · now", accessibilityLabel: "7d 18% left, resets now", tone: .red),
         ])
     }
 
@@ -259,25 +259,51 @@ struct ServerInfoTests {
         #expect(ProviderQuota.badgeTone(for: 20) == .red)
     }
 
-    @Test func providerQuotaPacingLineIncludesSnapshotRatio() {
-        let window = makeQuotaWindow(
-            remainingPercent: 54,
-            pacing: .init(
-                source: "snapshot",
-                status: "conserve",
-                timeRemainingSeconds: 202_309,
-                supplyRatio: 0.54,
-                targetBurnPercentPerHour: 0.96,
-                recentBurnPercentPerHour: nil,
-                paceRatio: nil,
-                projectedExhaustionAt: nil,
-                projectedRemainingPercent: nil
-            )
-        )
+    @Test func behindPaceShowsAPlainBudgetAndKeepsTheRatioForVoiceOver() {
+        let beforeReset = Date(timeIntervalSince1970: 1_699_990_000)
+        let short = makeQuotaWindow(remainingPercent: 54, pacing: makePacing("conserve", supplyRatio: 0.54, burn: 0.96))
+        #expect(short.paceLabel(at: beforeReset) == "Behind pace · ≈1.0%/hour to last until reset")
+        #expect(short.pacing?.accessibilityLabel == "Behind pace, supply ratio 0.54")
+        #expect(short.tone(at: beforeReset) == .orange)
 
-        #expect(window.pacing?.statusLabel == "Conserve")
-        #expect(window.pacing?.compactLabel == "Conserve · 0.54× supply")
-        #expect(window.pacing?.accessibilityLabel == "Conserve, supply ratio 0.54")
+        // Windows longer than a day budget per day.
+        let weekly = makeQuotaWindow(
+            key: "weekly", shortLabel: "7d", limitWindowSeconds: 7 * 24 * 60 * 60,
+            remainingPercent: 15, pacing: makePacing("conserve", supplyRatio: 0.4, burn: 0.0667)
+        )
+        #expect(weekly.paceLabel(at: beforeReset) == "Behind pace · ≈1.6%/day to last until reset")
+        #expect(weekly.tone(at: beforeReset) == .red)
+
+        let ahead = makeQuotaWindow(remainingPercent: 80, pacing: makePacing("plenty", supplyRatio: 1.6, burn: 8))
+        #expect(ahead.paceLabel(at: beforeReset) == "Ahead of pace")
+        #expect(ahead.tone(at: beforeReset) == .green)
+        let even = makeQuotaWindow(remainingPercent: 50, pacing: makePacing("on_pace", supplyRatio: 1, burn: 5))
+        #expect(even.paceLabel(at: beforeReset) == "On pace")
+        #expect(even.tone(at: beforeReset) == .blue)
+    }
+
+    @Test @MainActor func untouchedOrResetWindowsShowNoPaceVerdict() {
+        let reset = Date(timeIntervalSince1970: 1_700_000_000)
+        let untouched = makeQuotaWindow(remainingPercent: 100, pacing: makePacing("on_pace", supplyRatio: 1, burn: 20))
+        #expect(untouched.paceLabel(at: reset.addingTimeInterval(-3600)) == nil)
+        // No verdict, so the share left colors it: green, not On pace blue.
+        #expect(untouched.tone(at: reset.addingTimeInterval(-3600)) == .green)
+
+        // A reading taken before the reset still says Behind pace; once the reset passes it is stale.
+        let stale = makeQuotaWindow(remainingPercent: 10, pacing: makePacing("conserve", supplyRatio: 0.2, burn: 2))
+        #expect(stale.paceLabel(at: reset.addingTimeInterval(-3600)) != nil)
+        #expect(stale.paceLabel(at: reset.addingTimeInterval(60)) == nil)
+        #expect(stale.hasReset(at: reset.addingTimeInterval(60)))
+        #expect(ProviderQuotaWindowView.resetLabel(for: stale, now: reset.addingTimeInterval(60)) == "Reset — refreshing")
+    }
+
+    @Test @MainActor func resetLabelLeadsWithTheCountdown() {
+        let reset = Date(timeIntervalSince1970: 1_700_000_000)
+        let window = makeQuotaWindow(remainingPercent: 40)
+        #expect(ProviderQuotaWindowView.resetLabel(for: window, now: reset.addingTimeInterval(-30 * 60)) == "resets in 30m")
+        let later = ProviderQuotaWindowView.resetLabel(for: window, now: reset.addingTimeInterval(-(4 * 3600 + 59 * 60)))
+        #expect(later?.hasPrefix("resets in 4h 59m · ") == true)
+        #expect(ProviderQuotaWindowView.resetLabel(for: makeQuotaWindow(remainingPercent: 40, resetAt: nil), now: reset) == nil)
     }
 
     @Test func evenPaceTickSitsAtTheShareOfTheWindowStillAhead() {
@@ -334,7 +360,7 @@ struct ServerInfoTests {
         let quota = try JSONDecoder().decode(ProviderQuota.self, from: json)
         #expect(quota.windows.first?.pacing?.source == "snapshot")
         #expect(quota.windows.first?.pacing?.supplyRatio == 0.54)
-        #expect(quota.windows.first?.pacing?.statusLabel == "Conserve")
+        #expect(quota.windows.first?.pacing?.statusLabel == "Behind pace")
     }
 
     @Test func providerQuotaPacingMissingOrUnknownUsesUnknownLabel() {
@@ -354,8 +380,10 @@ struct ServerInfoTests {
             )
         )
 
-        #expect(missing.pacing?.compactLabel == nil)
-        #expect(unknown.pacing?.compactLabel == "Not enough data to calculate")
+        let now = Date(timeIntervalSince1970: 1_699_990_000)
+        #expect(missing.paceLabel(at: now) == nil)
+        #expect(unknown.paceLabel(at: now) == nil)
+        #expect(unknown.tone(at: now) == .green)
     }
 
     @Test func providerQuotaWindowsSortShortestFirstAndCompactTakesOne() {
@@ -390,8 +418,23 @@ struct ServerInfoTests {
         )
 
         #expect(quota.detailWindows.map(\.key) == ["five_hour", "weekly", "monthly", "unknown"])
+        // Compact shows the least left, not the shortest period.
+        #expect(quota.compactWindows.map(\.key) == ["monthly"])
+        #expect(quota.windows(for: .compact(limit: 2)).map(\.key) == ["monthly", "weekly"])
+    }
+
+    @Test func compactPicksABehindPaceWindowBeforeALowerOne() {
+        let quota = makeProviderQuota(
+            authenticated: true,
+            windows: [
+                makeQuotaWindow(remainingPercent: 60, pacing: makePacing("conserve", supplyRatio: 0.6, burn: 12)),
+                makeQuotaWindow(
+                    key: "weekly", shortLabel: "7d", limitWindowSeconds: 7 * 24 * 60 * 60,
+                    remainingPercent: 30, pacing: makePacing("plenty", supplyRatio: 3, burn: 1)
+                ),
+            ]
+        )
         #expect(quota.compactWindows.map(\.key) == ["five_hour"])
-        #expect(quota.windows(for: .compact(limit: 2)).map(\.key) == ["five_hour", "weekly"])
     }
 
     @Test func providerQuotaBadgesIncludeCompactResetCountdowns() {
@@ -411,11 +454,15 @@ struct ServerInfoTests {
         )
 
         #expect(quota.providerBadges(relativeTo: now) == [
-            .init(label: "5h 62% · 2h 15m", accessibilityLabel: "5h 62%, resets in 2 hours 15 minutes", tone: .green),
+            .init(label: "7d 18% left · 3d 4h", accessibilityLabel: "7d 18% left, resets in 3 days 4 hours", tone: .red),
         ])
         #expect(quota.providerBadges(presentation: .detail, relativeTo: now) == [
-            .init(label: "5h 62% · 2h 15m", accessibilityLabel: "5h 62%, resets in 2 hours 15 minutes", tone: .green),
-            .init(label: "7d 18% · 3d 4h", accessibilityLabel: "7d 18%, resets in 3 days 4 hours", tone: .red),
+            .init(
+                label: "5h 62% left · 2h 15m",
+                accessibilityLabel: "5h 62% left, resets in 2 hours 15 minutes",
+                tone: .green
+            ),
+            .init(label: "7d 18% left · 3d 4h", accessibilityLabel: "7d 18% left, resets in 3 days 4 hours", tone: .red),
         ])
     }
 
@@ -456,14 +503,28 @@ struct ServerInfoTests {
         )
 
         #expect(quota.providerBadges(presentation: .detail, relativeTo: now).map(\.label) == [
-            "1h 90% · now",
-            "1h 80% · 1m",
-            "5h 70% · 1h",
-            "7d 60%",
+            "1h 90% left · now",
+            "1h 80% left · 1m",
+            "5h 70% left · 1h",
+            "7d 60% left",
         ])
         #expect(quota.providerBadges(relativeTo: now).map(\.label) == [
-            "1h 90% · now",
+            "7d 60% left",
         ])
+    }
+
+    private func makePacing(_ status: String, supplyRatio: Double, burn: Double) -> ProviderQuota.Window.Pacing {
+        .init(
+            source: "snapshot",
+            status: status,
+            timeRemainingSeconds: 3600,
+            supplyRatio: supplyRatio,
+            targetBurnPercentPerHour: burn,
+            recentBurnPercentPerHour: nil,
+            paceRatio: nil,
+            projectedExhaustionAt: nil,
+            projectedRemainingPercent: nil
+        )
     }
 
     private func makeServerInfo(uptime: Int = 0, os: String = "darwin", arch: String = "arm64") -> ServerInfo {

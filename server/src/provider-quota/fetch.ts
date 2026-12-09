@@ -52,15 +52,10 @@ async function fetchAdapterQuota(
 
 /** The provider never answered within the deadline; its fetch keeps running in the background. */
 function deadlineQuota(adapter: ProviderQuotaAdapter, fetchedAt: number): ProviderQuota {
-  return finalizeProviderQuota(
-    emptyProviderQuota(
-      adapter.providerId,
-      adapter.displayName,
-      fetchedAt,
-      true,
-      `${adapter.displayName} usage is still loading. Pull to refresh in a moment.`,
-    ),
-  );
+  return finalizeProviderQuota({
+    ...emptyProviderQuota(adapter.providerId, adapter.displayName, fetchedAt, true),
+    loading: true,
+  });
 }
 
 /** Registration metadata the Pi ModelRuntime already keeps; absent means assume ownership. */
@@ -131,10 +126,12 @@ export async function fetchProviderQuotas(
     }),
   );
 
+  const shown = options.openaiUseCodexPlan
+    ? withLegacyCodexPlanQuota(providers, adapters, options)
+    : providers;
   return {
-    providers: options.openaiUseCodexPlan
-      ? withLegacyCodexPlanQuota(providers, adapters, options)
-      : providers,
-    fetchedAt,
+    providers: shown,
+    // A cached reading can be older than this request: report the oldest one.
+    fetchedAt: Math.min(fetchedAt, ...shown.map((provider) => provider.fetchedAt)),
   };
 }

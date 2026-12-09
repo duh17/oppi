@@ -65,6 +65,11 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
     private var quotas: ProviderQuotasInfo? {
         didSet { setNeedsUpdateProperties() }
     }
+    /// The last usage read failed. With usage on screen it stays; without, the
+    /// rows say the read failed instead of loading forever.
+    private var quotaReadFailed = false {
+        didSet { setNeedsUpdateProperties() }
+    }
     /// A failure of something the page did (a credential change, a sign-in). A
     /// failed load is the base's `loadFailure`.
     private var errorMessage: String? {
@@ -180,6 +185,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         statuses = []
         setupState = .unknown
         quotas = nil
+        quotaReadFailed = false
         quotaTask?.cancel()
         errorMessage = nil
         if let apiKeySheet { Router.finish(apiKeySheet) }
@@ -245,6 +251,8 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         statuses = loaded
         setupState = ProviderSetupState(providerStatuses: loaded)
         errorMessage = nil
+        // A retry shows "Loading usage…", not the last failure.
+        quotaReadFailed = false
         quotaTask = Task { [weak self] in
             let fetched = await withTaskCancellationHandler {
                 await usage.value
@@ -253,6 +261,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             }
             guard !Task.isCancelled, let self, self.server?.id == serverId else { return }
             if let fetched { quotas = fetched }
+            quotaReadFailed = fetched == nil
         }
     }
 
@@ -271,12 +280,13 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         statuses.filter { !$0.authenticated }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
-    private func quota(for provider: ProviderAuthProviderStatus) -> ProviderQuota? {
-        guard provider.authenticated,
-              let quota = quotas?.quota(forProviderId: provider.id),
-              quota.hasAnyUsageWindow || quota.error != nil || quota.planLabel != nil || !quota.creditLines.isEmpty
-        else { return nil }
-        return quota
+    /// Every connected provider says something about its usage, even when
+    /// the server has none for it; a provider that is not connected has none.
+    private func usage(for provider: ProviderAuthProviderStatus) -> ProviderUsage? {
+        guard provider.authenticated else { return nil }
+        guard let quotas else { return quotaReadFailed ? .unavailable : .loading }
+        guard let quota = quotas.quota(forProviderId: provider.id) else { return .notReported }
+        return .reported(quota)
     }
 
     private var hasLiveSignIn: Bool {
@@ -357,12 +367,11 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             ])
         case .provider(let id):
             guard let provider = statuses.first(where: { $0.id == id }) else { return AnyHashable(0) }
-            let quota = quota(for: provider)
             return AnyHashable([
                 AnyHashable(provider.name), AnyHashable(provider.authenticated),
                 AnyHashable(provider.credentialType?.rawValue), AnyHashable(provider.expiresAt),
                 AnyHashable(provider.maskedKey), AnyHashable(provider.supportsApiKey), AnyHashable(provider.oauth != nil),
-                AnyHashable(quota?.fetchedAt), AnyHashable(quota?.error),
+                AnyHashable(usage(for: provider)),
                 AnyHashable(actionInFlightId == id), AnyHashable(hasLiveSignIn), AnyHashable(actionInFlightId != nil),
                 AnyHashable(signInOn),
             ])
@@ -373,14 +382,18 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
         }
     }
 
-    /// When the usage on screen was read, so a stale bar is recognizable. It is
-    /// the connected group's footer, rebuilt on every pass.
+    /// When the oldest usage on screen was read, so a stale bar is
+    /// recognizable: a cached reading can be older than the request that
+    /// brought it. It is the connected group's footer, rebuilt on every pass.
     private var connectedFooterText: String? {
-        let shown = connectedProviders.compactMap { quota(for: $0) }
-        guard !shown.isEmpty, let fetchedAt = quotas?.fetchedAt else { return nil }
+        let shown = connectedProviders.compactMap { usage(for: $0)?.quota }
+            .filter { $0.authenticated && !$0.isLoading }
+        guard let fetchedAt = shown.map(\.fetchedAt).min() else { return nil }
         let date = Date(timeIntervalSince1970: TimeInterval(fetchedAt) / 1000)
         let hasTick = shown.contains { $0.windows.contains { $0.evenPaceRemainingFraction(at: Date()) != nil } }
-        return "Usage as of \(date.formatted(date: .omitted, time: .shortened))."
+        // A reading served from the cache after a long idle can be days old.
+        let day: Date.FormatStyle.DateStyle = Calendar.current.isDateInToday(date) ? .omitted : .abbreviated
+        return "Usage as of \(date.formatted(date: day, time: .shortened))."
             + (hasTick ? " The tick on each bar marks an even pace." : "")
     }
 
@@ -417,7 +430,7 @@ final class ModelProvidersViewController: ListScreenController<ModelProvidersVie
             guard let provider = statuses.first(where: { $0.id == id }) else { return }
             cell.contentConfiguration = ProviderRowConfiguration(
                 provider: provider,
-                quota: quota(for: provider),
+                usage: usage(for: provider),
                 action: rowAction(for: provider),
                 themeID: root.themeStore.activeThemeID,
                 now: Date()

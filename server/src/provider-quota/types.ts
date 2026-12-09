@@ -50,12 +50,19 @@ export interface ProviderQuota {
   credits: ProviderQuotaCredits | null;
   /** Prepaid consumer balance in USD cents when the provider reports it. */
   prepaidBalanceCents: number | null;
+  /** When this reading was taken (Unix epoch ms); a cached reading keeps its own time. */
   fetchedAt: number;
+  /** A failure to read usage. Clients show it as a warning. */
   error?: string;
+  /** Guidance that is not a failure, e.g. why a provider has no usage API. */
+  note?: string;
+  /** The first read is still running; the next request has it. */
+  loading?: boolean;
 }
 
 export interface ProviderQuotasStatus {
   providers: ProviderQuota[];
+  /** The oldest reading's `fetchedAt`, so "as of" never overstates freshness. */
   fetchedAt: number;
 }
 

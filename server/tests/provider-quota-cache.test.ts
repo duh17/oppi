@@ -7,11 +7,16 @@ import {
 } from "../src/provider-quota.js";
 import { ProviderQuotaCache, QUOTA_CACHE_TTL_MS } from "../src/provider-quota/cache.js";
 
-function quota(providerId: string, planType: string, fetchedAt = 0): ProviderQuota {
+function quota(
+  providerId: string,
+  planType: string,
+  fetchedAt = 0,
+  authenticated = true,
+): ProviderQuota {
   return {
     providerId,
     displayName: providerId,
-    authenticated: true,
+    authenticated,
     planType,
     windows: [],
     credits: null,
@@ -110,6 +115,38 @@ describe("provider quota cache", () => {
     expect(next.providers[0]?.error).toBeUndefined();
   });
 
+  it("reads a signed-out provider again on the next request", async () => {
+    const { run } = harness();
+    const source = controlledAdapter("alpha");
+    const first = run([source.adapter]);
+    await flush();
+    source.settle(0, quota("alpha", "none", 0, false));
+    expect((await first).providers[0]?.authenticated).toBe(false);
+
+    // Signed in outside Oppi, so nothing invalidated the cache: the next read must see it.
+    const second = run([source.adapter]);
+    await flush();
+    expect(source.calls()).toBe(2);
+    source.settle(1, quota("alpha", "pro"));
+    expect((await second).providers[0]).toMatchObject({ authenticated: true, planType: "pro" });
+  });
+
+  it("dates the reply by its oldest reading, not by the request", async () => {
+    const { run, advance } = harness();
+    const cached = controlledAdapter("cached");
+    const first = run([cached.adapter]);
+    await flush();
+    cached.settle(0, quota("cached", "pro", 1_000_000));
+    await first;
+
+    advance(30_000);
+    const fresh = controlledAdapter("fresh");
+    const second = run([cached.adapter, fresh.adapter]);
+    await flush();
+    fresh.settle(0, quota("fresh", "pro", 1_030_000));
+    expect((await second).fetchedAt).toBe(1_000_000);
+  });
+
   it("shares one upstream fetch between concurrent requests", async () => {
     const { run } = harness();
     const source = controlledAdapter("alpha");
@@ -160,11 +197,13 @@ describe("provider quota cache", () => {
     await vi.advanceTimersByTimeAsync(4_000);
 
     const result = await pending;
-    expect(result.providers.map((p) => [p.providerId, p.planType, p.error !== undefined])).toEqual([
+    expect(result.providers.map((p) => [p.providerId, p.planType, p.loading === true])).toEqual([
       ["fast", "pro", false],
       ["slow", null, true],
     ]);
-    expect(result.providers[1]?.authenticated).toBe(true);
+    // Still loading is not a failure: the client shows a spinner, not a warning.
+    expect(result.providers[1]).toMatchObject({ authenticated: true, windows: [] });
+    expect(result.providers[1]?.error).toBeUndefined();
 
     // The slow fetch lands later, is recorded, and answers the next request.
     slow.settle(0, quota("slow", "late"));

@@ -45,9 +45,10 @@ export async function fetchOpenAIProviderQuota(
     );
   }
 
-  return finalizeProviderQuota(
-    emptyProviderQuota(OPENAI_PROVIDER_ID, displayName, fetchedAt, true, CHATGPT_QUOTA_UNAVAILABLE),
-  );
+  return finalizeProviderQuota({
+    ...emptyProviderQuota(OPENAI_PROVIDER_ID, displayName, fetchedAt, true),
+    note: CHATGPT_QUOTA_UNAVAILABLE,
+  });
 }
 
 export const openAIProviderQuotaAdapter: ProviderQuotaAdapter = {
@@ -123,6 +124,13 @@ export function withLegacyCodexPlanQuota(
     if (!codex.authenticated) {
       return planUnavailable(provider, "the legacy Codex connection is not signed in.");
     }
+    // The Codex read is still running: so is the plan row, not a failure.
+    if (codex.loading) {
+      return {
+        ...emptyProviderQuota(OPENAI_PROVIDER_ID, PLAN_DISPLAY_NAME, codex.fetchedAt, true),
+        loading: true,
+      };
+    }
     if (codex.error) return planUnavailable(provider, codex.error);
     if (codex.windows.length === 0) {
       return planUnavailable(provider, "the legacy Codex source returned no usage windows.");
@@ -136,7 +144,8 @@ export function withLegacyCodexPlanQuota(
       windows: codex.windows.map(relabelPlanWindow),
       credits: null,
       prepaidBalanceCents: null,
-      fetchedAt: provider.fetchedAt,
+      // The windows are Codex's reading: a cached one keeps its own time and pacing.
+      fetchedAt: codex.fetchedAt,
     });
   });
 }

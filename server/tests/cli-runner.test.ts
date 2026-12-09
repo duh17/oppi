@@ -177,7 +177,7 @@ describe("canonical CLI runner", () => {
     expect(result.humanOutput).toContain("Provider quotas");
     expect(result.humanOutput).toContain("Codex");
     expect(result.humanOutput).toContain("27% left");
-    expect(result.humanOutput).toContain("Conserve");
+    expect(result.humanOutput).toContain("Behind pace");
     expect(result.humanOutput).toContain("supply 0.42x");
     expect(result.humanOutput).toContain("resets in 3h 25m");
     expect(result.humanOutput).toContain("Unconfigured");

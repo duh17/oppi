@@ -5,7 +5,7 @@
  * - Implement `ProviderQuotaAdapter` in `adapters/<id>.ts`
  * - Append it in `adapters/registry.ts`
  * - Match `providerId` to model/provider-auth ids
- * - Apple detail shows all windows; picker shows the shortest window
+ * - Apple detail shows all windows; picker shows the tightest window
  */
 
 export type {

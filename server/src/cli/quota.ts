@@ -64,7 +64,12 @@ function renderProviderQuota(provider: ProviderQuota): void {
   if (provider.error) {
     writeHumanLine(`    ${c.red(provider.error)}`);
   }
-  if (provider.windows.length === 0 && !provider.error) {
+  if (provider.note) {
+    writeHumanLine(`    ${c.dim(provider.note)}`);
+  }
+  if (provider.loading) {
+    writeHumanLine(`    ${c.dim("Usage is still loading")}`);
+  } else if (provider.windows.length === 0 && !provider.error && !provider.note) {
     writeHumanLine(`    ${c.dim("No usage windows reported")}`);
   }
 
@@ -131,11 +136,11 @@ export function formatQuotaPacing(window: ProviderQuotaWindow): string {
 function pacingStatusLabel(status: ProviderQuotaPacing["status"] | undefined): string {
   switch (status) {
     case "plenty":
-      return "Plenty";
+      return "Ahead of pace";
     case "on_pace":
       return "On pace";
     case "conserve":
-      return "Conserve";
+      return "Behind pace";
     default:
       return "Not enough data to calculate";
   }
@@ -196,7 +201,9 @@ function isProviderQuota(value: unknown): value is ProviderQuota {
     isProviderQuotaCredits(value.credits) &&
     isNullableFiniteNumber(value.prepaidBalanceCents) &&
     isFiniteNumber(value.fetchedAt) &&
-    (value.error === undefined || typeof value.error === "string")
+    (value.error === undefined || typeof value.error === "string") &&
+    (value.note === undefined || typeof value.note === "string") &&
+    (value.loading === undefined || typeof value.loading === "boolean")
   );
 }
 

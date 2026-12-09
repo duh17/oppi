@@ -243,7 +243,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         pills.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for badge in badges {
             let pill = InsetLabel(insets: UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7), capsule: true)
-            let color = Self.tone(badge.tone, palette: palette)
+            let color = badge.tone.color(palette)
             pill.text = badge.label
             pill.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold)
             pill.textColor = color
@@ -277,14 +277,6 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         nameLabel.text = text
         nameLabel.font = SessionOutlineStyle.font(.caption1, bold: true)
         nameLabel.textColor = palette.ui.fgDim
-    }
-
-    private static func tone(_ tone: ProviderQuota.BadgeTone, palette: ThemePalette) -> UIColor {
-        switch tone {
-        case .green: palette.ui.green
-        case .orange: palette.ui.orange
-        case .red: palette.ui.red
-        }
     }
 
     /// Pills inline between the name and the controls when they fit, else on

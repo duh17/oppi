@@ -362,7 +362,7 @@ describe("fetchOpenAIProviderQuota", () => {
       credits: null,
       prepaidBalanceCents: null,
       fetchedAt: 12,
-      error: expect.stringContaining("https://chatgpt.com/settings/usage"),
+      note: expect.stringContaining("https://chatgpt.com/settings/usage"),
     });
     expect(readCredential).toHaveBeenCalledExactlyOnceWith("openai");
     expect(getAuth).not.toHaveBeenCalled();
@@ -1419,8 +1419,9 @@ describe("fetchProviderQuotas", () => {
       authenticated: true,
       planType: null,
       windows: [],
-      error: expect.stringContaining("https://chatgpt.com/settings/usage"),
+      note: expect.stringContaining("https://chatgpt.com/settings/usage"),
     });
+    expect(official?.error).toBeUndefined();
 
     // Only the legacy adapter touched the chatgpt.com endpoint, and only with its own token.
     expect(fetchImpl).toHaveBeenCalledTimes(1);
@@ -1500,7 +1501,7 @@ describe("fetchProviderQuotas legacy Codex plan source for official OpenAI", () 
         planType: null,
         windows: [],
       });
-      expect(official?.error).toContain("no supported quota API was identified");
+      expect(official?.note).toContain("no supported quota API was identified");
       // Only the legacy row's own fetch happens, so the plan is never attributed to `openai`.
       expect(fetchImpl).toHaveBeenCalledTimes(1);
     }
@@ -1620,6 +1621,43 @@ describe("fetchProviderQuotas legacy Codex plan source for official OpenAI", () 
     expect(official).toMatchObject({ displayName: "OpenAI", planType: null, windows: [] });
     expect(official?.error).toContain("quota fetch failed");
     expect(official?.error).toContain("auth store unreadable");
+  });
+
+  it("shows the plan row loading while Codex loads, and keeps a cached Codex reading's time", async () => {
+    const CACHED_AT = NOW_MS - 60_000;
+    const cachedCodex = (await run(bothSignedIn).result).providers.find(
+      (p) => p.providerId === "openai-codex",
+    );
+    if (!cachedCodex) throw new Error("expected a Codex row");
+
+    const withCodex = (codex: unknown) =>
+      fetchProviderQuotas({
+        modelRuntime: { getAuth: vi.fn() } as never,
+        readCredential: (providerId) => bothSignedIn[providerId as keyof Creds] as never,
+        fetchImpl: vi.fn() as never,
+        now: () => NOW_MS,
+        openaiUseCodexPlan: true,
+        cache: {
+          // Codex is past its deadline (undefined) or served from cache; the rest load.
+          get: async (providerId: string, load: () => Promise<unknown>) =>
+            providerId === "openai-codex" ? codex : load(),
+        } as never,
+      });
+
+    const loading = (await withCodex(undefined)).providers.find((p) => p.providerId === "openai");
+    expect(loading).toMatchObject({
+      displayName: "OpenAI (ChatGPT plan via legacy Codex)",
+      authenticated: true,
+      loading: true,
+      windows: [],
+    });
+    expect(loading?.error).toBeUndefined();
+
+    const status = await withCodex({ ...cachedCodex, fetchedAt: CACHED_AT });
+    const official = status.providers.find((p) => p.providerId === "openai");
+    expect(official).toMatchObject({ fetchedAt: CACHED_AT, planType: "plus" });
+    expect(official?.windows).toHaveLength(2);
+    expect(status.fetchedAt).toBe(CACHED_AT);
   });
 
   it("surfaces a signed-out legacy source without any upstream request", async () => {

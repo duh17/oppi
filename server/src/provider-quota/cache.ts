@@ -19,8 +19,9 @@ interface Entry {
  * - No entry: wait for the (shared) fetch, up to the deadline; `undefined` means it is
  *   still running and will populate the cache when it lands.
  *
- * Only successful snapshots are kept; a failed refresh leaves the last good one in place,
- * and its own `fetchedAt` tells the client how old it is. `invalidate()` drops everything,
+ * Only successful signed-in snapshots are kept; a failed refresh leaves the last good one in
+ * place, and its own `fetchedAt` tells the client how old it is. A not-signed-in reading is
+ * never kept: it costs no upstream call, and a sign-in made outside Oppi must show at once. `invalidate()` drops everything,
  * including results of fetches already in flight, so a credential or provider change is
  * never answered with data fetched under the old one.
  */
@@ -62,7 +63,8 @@ export class ProviderQuotaCache {
     const run = load().then((quota) => {
       if (generation === this.generation) {
         this.inflight.delete(providerId);
-        if (!quota.error) this.entries.set(providerId, { quota, storedAt: this.now() });
+        if (!quota.error && quota.authenticated)
+          this.entries.set(providerId, { quota, storedAt: this.now() });
       }
       return quota;
     });
