@@ -25,6 +25,7 @@ const PROVIDER_NAME_OVERRIDES: Record<string, string> = {
   "github-copilot": "GitHub Copilot",
   "google-gemini-cli": "Google Gemini CLI",
   "google-antigravity": "Google Antigravity",
+  "google-ai-ultra": "Google AI Ultra",
   openai: "OpenAI",
   google: "Google",
   deepseek: "DeepSeek",

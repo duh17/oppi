@@ -1066,6 +1066,7 @@ export class Server {
           "github-copilot",
           "google-gemini-cli",
           "google-antigravity",
+          "google-ai-ultra",
         ]);
 
         for (const model of this.modelRegistry.getAll()) {

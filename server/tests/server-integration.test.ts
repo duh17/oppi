@@ -311,6 +311,16 @@ describe("auth", () => {
     const res = await get("/me");
     expect(res.status).toBe(200);
   });
+
+  it("treats google-ai-ultra as OAuth-only in /provider-auth/status", async () => {
+    const res = await get("/provider-auth/status");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as {
+      providers: Array<{ id: string; supportsApiKey: boolean }>;
+    };
+    const byId = new Map(body.providers.map((provider) => [provider.id, provider]));
+    expect(byId.get("google-ai-ultra")?.supportsApiKey).toBe(false);
+  });
 });
 
 // ── Icon assets through the global auth shell ──

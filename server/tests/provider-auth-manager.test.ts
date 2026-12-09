@@ -118,6 +118,20 @@ describe("ProviderAuthManager", () => {
     });
   });
 
+  it("formats google-ai-ultra display name as Google AI Ultra", () => {
+    const runtime = new FakeModelRuntime([makeProvider("google-ai-ultra", "", { oauth: true })]);
+    const manager = new ProviderAuthManager({ modelRuntime: runtime });
+
+    const providers = manager.listProviders();
+
+    expect(providers).toHaveLength(1);
+    expect(providers[0]).toMatchObject({
+      id: "google-ai-ultra",
+      name: "Google AI Ultra",
+      supportsApiKey: false,
+    });
+  });
+
   it("completes OAuth flow with manual code input", async () => {
     const providers = [makeProvider("openai-codex", "ChatGPT (Codex)")];
     const runtime = new FakeModelRuntime(providers, {

@@ -84,7 +84,5 @@ func providerFromModel(_ model: String) -> String? {
 /// Extract short display name from full "provider/model-id" string.
 func shortModelName(_ model: String) -> String {
     let name = model.split(separator: "/").last.map(String.init) ?? model
-    return name
-        .replacingOccurrences(of: "claude-", with: "")
-        .replacingOccurrences(of: "gemini-", with: "")
+    return name.replacingOccurrences(of: "claude-", with: "")
 }

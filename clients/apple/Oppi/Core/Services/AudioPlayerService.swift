@@ -64,9 +64,7 @@ final class AudioPlayerService: NSObject, VoicePlaybackCaptureCoordinating {
             let trimmed = modelID.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty else { return nil }
             let name = trimmed.split(separator: "/").last.map(String.init) ?? trimmed
-            return name
-                .replacingOccurrences(of: "claude-", with: "")
-                .replacingOccurrences(of: "gemini-", with: "")
+            return name.replacingOccurrences(of: "claude-", with: "")
         }
     }
 

@@ -40,6 +40,33 @@ struct ProviderIconTests {
         #expect(providerDisplayLabel("opencode-go") == "OpenCode Go")
     }
 
+    @Test func providerLogoAssetNamesIncludeGoogleAIUltra() {
+        #expect(providerLogoAssetName("google") == "provider-google")
+        #expect(providerLogoAssetName("google-ai-ultra") == "provider-google")
+        #expect(providerLogoAssetName("google-vertex") == "provider-google")
+        #expect(providerLogoAssetName("google-antigravity") == "provider-google")
+        #expect(providerLogoAssetName("google-gemini-cli") == "provider-google")
+        #expect(providerDisplayLabel("google") == "Google")
+        #expect(providerDisplayLabel("google-ai-ultra") == "Google AI Ultra")
+        #expect(providerDisplayLabel("google-vertex") == "Google Vertex AI")
+        #expect(providerDisplayLabel("google-antigravity") == "Google Antigravity")
+        #expect(providerDisplayLabel("google-gemini-cli") == "Gemini CLI")
+        #expect(providerMonogram("google-ai-ultra") == "G")
+    }
+
+    @Test func shortModelNameKeepsGeminiPrefixAndMatchesDisplayModelName() {
+        #expect(shortModelName("google-ai-ultra/gemini-4-neon") == "gemini-4-neon")
+        #expect(shortModelName("google-ai-ultra/gemini-4-hydrogen") == "gemini-4-hydrogen")
+        #expect(shortModelName("google/gemini-3.5-flash-lite") == "gemini-3.5-flash-lite")
+        #expect(shortModelName("google/gemini-2.5-pro") == "gemini-2.5-pro")
+        #expect(shortModelName("anthropic/claude-sonnet-4-0") == "sonnet-4-0")
+
+        #expect(displayModelName("google-ai-ultra/gemini-4-neon") == "gemini-4-neon")
+        #expect(displayModelName("google-ai-ultra/gemini-4-hydrogen") == "gemini-4-hydrogen")
+        #expect(displayModelName("google/gemini-3.5-flash-lite") == "gemini-3.5-flash-lite")
+        #expect(displayModelName("google/gemini-2.5-pro") == "gemini-2.5-pro")
+    }
+
     /// Template rendering keeps only alpha, so an asset that converted to an
     /// opaque rectangle would show as a filled block instead of a mark.
     @Test(arguments: ["provider-cursor", "provider-opencode", "provider-mlx-serve"])

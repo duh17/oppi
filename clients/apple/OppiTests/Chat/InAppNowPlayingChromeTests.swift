@@ -239,6 +239,36 @@ struct InAppNowPlayingChromeTests {
         #expect(presentation?.subtitle == "o4-mini")
     }
 
+    @Test func nowPlayingPresentationKeepsGeminiPrefixInModelSubtitle() {
+        let player = AudioPlayerService()
+        player.setSessionContext(
+            makeTestSession(
+                id: "session-gemini",
+                name: "Gemini check",
+                model: "google-ai-ultra/gemini-4-neon"
+            )
+        )
+        player._setPlaybackStateForTesting(playing: "voice-1", loading: nil)
+
+        let presentation = player.nowPlayingPresentation
+        #expect(presentation?.provider == "google-ai-ultra")
+        #expect(presentation?.subtitle == "gemini-4-neon")
+
+        let proContext = AudioPlayerService.SessionContext(
+            sessionID: "session-pro",
+            sessionTitle: "Pro",
+            modelID: "google/gemini-2.5-pro"
+        )
+        #expect(proContext.modelTitle == "gemini-2.5-pro")
+
+        let claudeContext = AudioPlayerService.SessionContext(
+            sessionID: "session-claude",
+            sessionTitle: "Claude",
+            modelID: "anthropic/claude-sonnet-4-0"
+        )
+        #expect(claudeContext.modelTitle == "sonnet-4-0")
+    }
+
     @Test func nowPlayingPresentationUsesStoredFileName() {
         let player = AudioPlayerService()
         player.setSessionContext(

@@ -23,7 +23,7 @@ enum ProviderColor {
             return palette.ui.orange
         case "openai", "azure", "github-copilot":
             return palette.ui.green
-        case "google", "google-vertex", "google-antigravity", "google-gemini-cli", "deepseek", "ds4":
+        case "google", "deepseek", "ds4":
             return palette.ui.blue
         case "meta", "meta-llama", "openrouter", "vercel-ai-gateway", "opencode":
             return palette.ui.cyan
@@ -51,17 +51,6 @@ enum ProviderColor {
 
     private static func canonicalProvider(_ provider: String) -> String {
         let normalized = provider.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return providerAliases[normalized] ?? normalized
+        return canonicalProviderBrandKey(normalized)
     }
-
-    private static let providerAliases: [String: String] = [
-        "openai-codex": "openai",
-        "google-gemini-cli": "google-gemini-cli",
-        "google-antigravity": "google-antigravity",
-        "google-vertex": "google-vertex",
-        "minimax-cn": "minimax",
-        "opencode-go": "opencode",
-        "qwen-token-plan": "qwen",
-        "qwen-token-plan-cn": "qwen",
-    ]
 }

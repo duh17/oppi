@@ -48,6 +48,7 @@ private func humanizedProviderName(_ provider: String) -> String {
 
 private let providerAliases: [String: String] = [
     "openai-codex": "openai",
+    "google-ai-ultra": "google",
     "google-gemini-cli": "google",
     "google-antigravity": "google",
     "google-vertex": "google",
@@ -67,6 +68,7 @@ private let knownProviderDisplayNames: [String: String] = [
     "ds4": "DS4 Dwarf Star",
     "github-copilot": "GitHub Copilot",
     "google": "Google",
+    "google-ai-ultra": "Google AI Ultra",
     "google-antigravity": "Google Antigravity",
     "google-gemini-cli": "Gemini CLI",
     "google-vertex": "Google Vertex AI",

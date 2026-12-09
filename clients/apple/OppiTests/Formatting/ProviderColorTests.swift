@@ -48,6 +48,19 @@ struct ProviderColorTests {
         #expect(providerLogoAssetName("cursor") == "provider-cursor")
     }
 
+    @Test func resolvesGoogleProviderDisplayMetadata() {
+        expectColor("google/gemini-2.5-pro", equals: palette.blue)
+        expectColor("google-ai-ultra/gemini-4-neon", equals: palette.blue)
+        expectColor("GOOGLE-AI-ULTRA/gemini-4-hydrogen", equals: palette.blue)
+        expectColor("google-vertex/gemini-2.5-flash", equals: palette.blue)
+        expectColor("google-antigravity/gemini-3-pro", equals: palette.blue)
+        expectColor("google-gemini-cli/gemini-2.5-pro", equals: palette.blue)
+        #expect(ProviderColor.color(forProvider: " google-ai-ultra ", palette: palette) == palette.ui.blue)
+        #expect(providerDisplayLabel("google-ai-ultra") == "Google AI Ultra")
+        #expect(providerMonogram("google-ai-ultra") == "G")
+        #expect(providerLogoAssetName("google-ai-ultra") == "provider-google")
+    }
+
     @Test func resolvesOpenCodeProviderDisplayMetadata() {
         expectColor("opencode/kimi-k3", equals: palette.cyan)
         expectColor("opencode-go/glm-5.3", equals: palette.cyan)
