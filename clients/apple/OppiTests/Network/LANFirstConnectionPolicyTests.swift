@@ -168,7 +168,7 @@ struct LANFirstConnectionPolicyTests {
         let hosts = LANHostLog()
         let (connection, socket, dictation) = try await deferredPromotion(work: work, hosts: hosts)
         defer { cleanup(connection); withExtendedLifetime(dictation) {} }
-        let original = TailnetTransportRoute.snapshot
+        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
         defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
         TailnetTransportRoute.publish(
             TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture"),
@@ -213,7 +213,7 @@ struct LANFirstConnectionPolicyTests {
     @Test func flappingSOCKSGenerationRestartsAreBounded() async {
         let connection = makeConnection()
         defer { cleanup(connection) }
-        let original = TailnetTransportRoute.snapshot
+        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
         defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
         let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
         TailnetTransportRoute.publish(proxy, generation: 100)
@@ -227,6 +227,40 @@ struct LANFirstConnectionPolicyTests {
         #expect(configured)
         #expect(bootstraps == 3)
         #expect(connection.route.needsTailnetRouteRebuild)
+    }
+
+    /// A Headscale name prepares the node's proxy and commits on the current
+    /// route in one pass: no restart spent comparing it to another host's route.
+    @Test func headscaleNamedServerCommitsOnTheCurrentRoute() async throws {
+        let connection = makeConnection()
+        defer { cleanup(connection) }
+        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
+        defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
+        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
+        TailnetTransportRoute.publish(proxy, generation: 300)
+        var preparations = 0
+        connection.route.prepareTailnetProxy = { preparations += 1 }
+        let headscale = ServerCredentials(
+            host: "studio.oppi.test", port: 443, token: "at_fixture", name: "Studio", scheme: .https, serverFingerprint: "sha256:server"
+        )
+        var bootstraps = 0
+        await TailnetHostMatch.$_currentForTesting.withValue(TailnetHostMatch(learnedSuffix: "oppi.test")) {
+            let configured = await connection.route.configureForUse(credentials: headscale, serverInfoBootstrap: { _, _ in
+                bootstraps += 1
+                return self.info
+            })
+            #expect(configured)
+            #expect(!connection.route.needsTailnetRouteRebuild)
+            TailnetTransportRoute.publish(proxy, generation: 301)
+            #expect(connection.route.needsTailnetRouteRebuild)
+        }
+        #expect(preparations == 1)
+        #expect(bootstraps == 1)
+        let route = try #require(connection.apiClient?.tailnetRoute)
+        #expect(route.generation == 300)
+        #expect(route.proxy == proxy)
+        #expect(route.matchDomains == ["oppi.test"])
+        #expect(!route.allowFailover)
     }
 
     @Test func pairedClientWaitsForCurrentGenerationProxyBeforeBuilding() async throws {
@@ -354,7 +388,7 @@ struct LANFirstConnectionPolicyTests {
     @Test func lateAppStreamUsesTheHTTPRouteUntilTheRouteBoundaryRebuildsAllClients() async throws {
         let connection = makeConnection()
         defer { cleanup(connection) }
-        let original = TailnetTransportRoute.snapshot
+        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
         defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
         let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
         TailnetTransportRoute.publish(proxy, generation: 11)

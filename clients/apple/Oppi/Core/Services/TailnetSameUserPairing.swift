@@ -128,12 +128,17 @@ extension TailnetSameUserPairing {
     /// `server/src/http-request-gate.ts` answers `{ok: true, protocol: 2}` at `/health`.
     /// A newer server reports a higher protocol, which this app speaks, so any version from
     /// `OppiServerProtocol.minimumServerVersion` up counts. System CA trust checks the
-    /// original HTTPS hostname; redirects are refused.
+    /// original HTTPS hostname; redirects are refused. A tailnet name is probed
+    /// only through the node's proxy, never over the device's own network.
     static func peerHealth(at url: URL) async throws -> Bool {
+        let route = TailnetTransportRoute.Snapshot.forHost(url.host)
+        if let host = url.host, TailnetTransportRoute.routes(host: host), route.proxy == nil {
+            throw Failure.proxyNotReady
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
         configuration.timeoutIntervalForResource = 5
-        TailnetTransportRoute.apply(to: configuration, proxy: TailnetTransportRoute.Snapshot.forHost(url.host).proxy)
+        TailnetTransportRoute.apply(to: configuration, route: route)
         let session = URLSession(configuration: configuration, delegate: PeerHealthDelegate(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
@@ -165,7 +170,6 @@ extension TailnetSameUserPairing {
                 group.addTask {
                     let outcome = await Self.probeOutcome(dnsName: dnsName) { @MainActor url in
                         try Self.requireRunning(TailnetNodeController.shared.state)
-                        guard TailnetTransportRoute.proxy != nil else { throw Failure.proxyNotReady }
                         return try await Self.peerHealth(at: url)
                     }
                     return (dnsName, outcome)

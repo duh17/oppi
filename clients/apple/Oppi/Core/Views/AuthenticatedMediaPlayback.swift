@@ -395,7 +395,7 @@ final class AuthenticatedMediaResourceLoader: NSObject, @unchecked Sendable, AVA
         configuration.httpShouldSetCookies = false
         configuration.timeoutIntervalForRequest = 30
         configuration.timeoutIntervalForResource = 60 * 60
-        TailnetTransportRoute.apply(to: configuration)
+        TailnetTransportRoute.apply(to: configuration, route: .forHost(source.url.host))
         return URLSession(
             configuration: configuration,
             delegate: self,

@@ -215,8 +215,53 @@ struct ServerConnectionLifecycleTests {
         #expect(verdict == reachable)
     }
 
+    /// Recovery from a failed LAN route probes a Headscale-named paired host on
+    /// the node's current route, without failover, and hands off to it.
+    @Test func automaticRecoveryProbesAHeadscaleNameOnTheCurrentRoute() async throws {
+        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
+        defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
+        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
+        TailnetTransportRoute.publish(proxy, generation: 601)
+        let conn = ServerConnection()
+        defer { conn.disconnectStream() }
+        conn.route.networkPathType = { "wifi" }
+        conn.route.setDiscoveredLANEndpoint(makeLANCandidate(host: "192.168.1.42"))
+        conn.route.prepareTailnetProxy = { }
+        let headscale = ServerCredentials(
+            host: "my-server.oppi.test",
+            port: 7749,
+            token: "dt_test",
+            name: "Test",
+            scheme: .https,
+            serverFingerprint: "sha256:SERVERFINGERPRINTABCDEF",
+            tlsCertFingerprint: "sha256:TLSFINGERPRINTABCDEF"
+        )
+        var bootstraps = 0
+        var probed: [TailnetTransportRoute.Snapshot] = []
+        await TailnetHostMatch.$_currentForTesting.withValue(TailnetHostMatch(learnedSuffix: "oppi.test")) {
+            #expect(await conn.route.configureForUse(credentials: headscale, serverInfoBootstrap: { _, _ in
+                bootstraps += 1
+                return successfulServerInfo()
+            }))
+            #expect(conn.transportPath == .lan)
+            conn.route.automaticRouteReachabilityProbe = { selection, _, route in
+                if selection.transportPath == .paired { probed.append(route) }
+                return selection.transportPath == .paired
+            }
+            await conn.route.handlePersistentStreamHealthFailure(.reconnectThreshold(attempt: 4))
+        }
+        let route = try #require(probed.first)
+        #expect(probed.count == 1)
+        #expect(route.generation == 601)
+        #expect(route.matchDomains == ["oppi.test"])
+        #expect(!route.allowFailover)
+        #expect(bootstraps == 2)
+        #expect(conn.transportPath == .paired)
+        #expect(conn.apiClient?.tailnetRoute == route)
+    }
+
     @Test func staleTailnetProbeDoesNotSpendRestartBudgetOrReplaceSocket() async throws {
-        let original = TailnetTransportRoute.snapshot
+        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
         defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
         let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
         TailnetTransportRoute.publish(proxy, generation: 501)

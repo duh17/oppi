@@ -173,7 +173,8 @@ final class ServerRouteController {
 
     var needsTailnetRouteRebuild: Bool {
         guard let host else { return true }
-        return host.credentials == nil || (host.transportPath != .lan && configuredTailnetRoute != .current)
+        guard let credentials = host.credentials else { return true }
+        return host.transportPath != .lan && configuredTailnetRoute != .forHost(credentials.host)
     }
 
     var canAutomaticallyRetryInitialTransport: Bool {
@@ -373,9 +374,11 @@ final class ServerRouteController {
                        candidateLANGeneration != lanCandidateGeneration || !NetworkPathTelemetry.allowsLAN(pathType: networkPathType()) {
                         continue
                     }
+                    // A route built on the proxy still counts after the
+                    // suffix that put it there is gone (no failover).
                     if candidate.transportPath == .paired,
-                       TailnetTransportRoute.routes(host: credentials.host),
-                       route != .current,
+                       TailnetTransportRoute.routes(host: credentials.host) || route.proxy != nil,
+                       route != .forHost(candidate.baseURL.host),
                        tailnetRestartsUsed < Self.maxTailnetRestarts {
                         // The API session already captured its proxy. Never bind streams
                         // from a newer generation to that old HTTP route.
@@ -460,7 +463,8 @@ final class ServerRouteController {
     ) async -> Bool {
         activeTransportConfigurationGenerations.remove(generation)
         if result, transportConfigurationGeneration == generation,
-           let credentials = host.credentials, TailnetTransportRoute.routes(host: credentials.host),
+           let credentials = host.credentials,
+           TailnetTransportRoute.routes(host: credentials.host) || configuredTailnetRoute.proxy != nil,
            needsTailnetRouteRebuild,
            tailnetRestartsUsed < Self.maxTailnetRestarts {
             let rebuilt = await reconfigureForExplicitRetry(
@@ -853,7 +857,7 @@ final class ServerRouteController {
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
-        TailnetTransportRoute.apply(to: configuration, proxy: route.proxy)
+        TailnetTransportRoute.apply(to: configuration, route: route)
         let delegate = PinnedServerTrustDelegate(
             pinnedLeafFingerprint: credentials.normalizedTLSCertFingerprint,
             expectedServerName: selection.tlsServerName,
@@ -900,14 +904,13 @@ final class ServerRouteController {
             let route = TailnetTransportRoute.Snapshot.forHost(candidate.baseURL.host)
             let isTailnet = candidate.transportPath == .paired
                 && TailnetTransportRoute.routes(host: credentials.host)
-            guard !isTailnet || route == .current else { continue }
             guard await automaticRouteReachabilityProbe(candidate, credentials, route) else { continue }
             guard let latestCredentials = host.credentials,
                   !Task.isCancelled,
                   transportConfigurationGeneration == generation,
                   transportFailureDisposition != .failClosed,
                   latestCredentials.transportIdentity == credentials.transportIdentity,
-                  !isTailnet || route == .current,
+                  !isTailnet || route == .forHost(candidate.baseURL.host),
                   candidate.transportPath != .lan
                     || (lanCandidateGeneration == lanGeneration
                         && NetworkPathTelemetry.allowsLAN(pathType: networkPathType())) else { return false }

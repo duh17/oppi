@@ -1787,6 +1787,100 @@ struct ConnectionCoordinatorTests {
         socksConnection.disconnectAppEventStream()
     }
 
+    /// The first netmap after sign-in teaches a Headscale suffix while the node
+    /// runs. The route notification moves the Headscale-named server onto the
+    /// node's route without failover and leaves every other connection alone.
+    @Test func learnedSuffixRebuildsOnlyTheHeadscaleNamedServer() async throws {
+        let (coordinator, _) = makeCoordinator()
+        let headscale = makeServer(id: "sha256:headscale-suffix", name: "Headscale", host: "mac.oppi.test")
+        let socks = makeServer(id: "sha256:socks-suffix", name: "SOCKS", host: "socks.tail1234.ts.net")
+        let lan = makeServer(id: "sha256:lan-suffix", name: "LAN", host: "lan.tail1234.ts.net")
+        let publicHost = makeServer(id: "sha256:public-suffix", name: "Public", host: "oppi.example.com")
+        for server in [headscale, socks, lan, publicHost] { coordinator.serverStore.addOrUpdate(server) }
+        let oldProxy = TailnetTransportRoute.proxy
+        let oldGeneration = TailnetTransportRoute.generation
+        defer { TailnetTransportRoute.publish(oldProxy, generation: oldGeneration) }
+        TailnetTransportRoute.publish(TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 43)
+        coordinator._initialLANEndpointForTesting = { id in
+            id == lan.id ? LANDiscoveredEndpoint(host: "192.168.1.43", port: 7749, serverFingerprintPrefix: "lan-suffix", tlsCertFingerprintPrefix: nil) : nil
+        }
+        var builtHosts: [String] = []
+        coordinator._apiClientFactoryForTesting = { environment, observer in
+            builtHosts.append(environment.baseURL.host() ?? "")
+            return APIClient(environment: environment, availabilityObserver: observer)
+        }
+
+        let connections = await TailnetHostMatch.$_currentForTesting.withValue(.tailscale) {
+            var connections: [ServerConnection] = []
+            for server in [headscale, socks, lan, publicHost] {
+                connections.append(await coordinator.ensureConnectionReady(for: server))
+            }
+            return connections
+        }
+        defer { for connection in connections { connection.disconnectAppEventStream() } }
+        let (headscaleConnection, socksConnection, lanConnection, publicConnection) =
+            (connections[0], connections[1], connections[2], connections[3])
+        #expect(headscaleConnection.apiClient?.tailnetRoute == .direct, "nothing learned yet")
+        #expect(lanConnection.transportPath == .lan)
+        #expect(socksConnection.route.configuredSOCKSGeneration == 43)
+        let sockets = connections.map(\.wsClient)
+        builtHosts = []
+
+        await TailnetHostMatch.$_currentForTesting.withValue(TailnetHostMatch(learnedSuffix: "oppi.test")) {
+            await coordinator.handleTailnetRouteChange()
+            #expect(!headscaleConnection.route.needsTailnetRouteRebuild)
+        }
+
+        #expect(builtHosts == ["mac.oppi.test"])
+        let route = try #require(headscaleConnection.apiClient?.tailnetRoute)
+        #expect(route.generation == 43)
+        #expect(route.matchDomains == ["oppi.test"])
+        #expect(!route.allowFailover)
+        #expect(socksConnection.wsClient === sockets[1])
+        #expect(lanConnection.wsClient === sockets[2])
+        #expect(publicConnection.wsClient === sockets[3])
+    }
+
+    /// A control-server switch forgets the suffix, and Headscale can turn
+    /// MagicDNS off while the node runs. A Headscale server left on the proxy
+    /// route has no failover, so the notification must move it back to the
+    /// direct route even though its name no longer matches.
+    @Test func clearedSuffixRebuildsTheHeadscaleServerOntoTheDirectRoute() async throws {
+        let (coordinator, _) = makeCoordinator()
+        let headscale = makeServer(id: "sha256:headscale-cleared", name: "Headscale", host: "mac.oppi.test")
+        let publicHost = makeServer(id: "sha256:public-cleared", name: "Public", host: "oppi.example.com")
+        for server in [headscale, publicHost] { coordinator.serverStore.addOrUpdate(server) }
+        let oldProxy = TailnetTransportRoute.proxy
+        let oldGeneration = TailnetTransportRoute.generation
+        defer { TailnetTransportRoute.publish(oldProxy, generation: oldGeneration) }
+        TailnetTransportRoute.publish(TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 44)
+        var builtHosts: [String] = []
+        coordinator._apiClientFactoryForTesting = { environment, observer in
+            builtHosts.append(environment.baseURL.host() ?? "")
+            return APIClient(environment: environment, availabilityObserver: observer)
+        }
+
+        let (headscaleConnection, publicConnection) = await TailnetHostMatch.$_currentForTesting.withValue(
+            TailnetHostMatch(learnedSuffix: "oppi.test")
+        ) {
+            (await coordinator.ensureConnectionReady(for: headscale), await coordinator.ensureConnectionReady(for: publicHost))
+        }
+        defer { for connection in [headscaleConnection, publicConnection] { connection.disconnectAppEventStream() } }
+        #expect(headscaleConnection.route.configuredTailnetRoute.matchDomains == ["oppi.test"])
+        let publicSocket = publicConnection.wsClient
+        builtHosts = []
+
+        await TailnetHostMatch.$_currentForTesting.withValue(.tailscale) {
+            await coordinator.handleTailnetRouteChange()
+            #expect(!headscaleConnection.route.needsTailnetRouteRebuild)
+        }
+
+        #expect(builtHosts == ["mac.oppi.test"])
+        let route = try #require(headscaleConnection.apiClient?.tailnetRoute)
+        #expect(route == .direct)
+        #expect(publicConnection.wsClient === publicSocket)
+    }
+
     @Test func routeNotificationDuringBootstrapConvergesHTTPAndBothStreams() async throws {
         let (coordinator, _) = makeCoordinator()
         let server = makeServer(id: "sha256:route-convergence", name: "Convergence", host: "studio.tail1234.ts.net")
@@ -1801,7 +1895,7 @@ struct ConnectionCoordinatorTests {
                 state: { .running }, response: { nil }, closeCode: { .invalid }
             )
         }
-        let original = TailnetTransportRoute.snapshot
+        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
         defer {
             connection._appEventWebSocketFactoryForTesting = nil
             connection.disconnectAppEventStream()

@@ -13,11 +13,11 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Tail
 /// Network Extension, VPN profile, or auth key is involved. Login and run state
 /// come from the IPN bus, the machine list from LocalAPI status, and while the
 /// node runs its loopback SOCKS5 proxy is published to `TailnetTransportRoute`
-/// for Oppi HTTPS/WSS to `*.ts.net`. Each status read refreshes the learned
-/// MagicDNS suffix (`TailnetHostMatch`).
+/// for Oppi HTTPS/WSS to tailnet names. Each status read refreshes the learned
+/// MagicDNS suffix (`TailnetHostMatch`), which the route also carries.
 ///
 /// After Connect, launch starts the node only when a paired tailnet host
-/// needs it. Otherwise Settings, SSH preflight, or a `*.ts.net` connection
+/// needs it. Otherwise Settings, SSH preflight, or a tailnet connection
 /// start it lazily. Disconnect stays off across launches.
 @MainActor @Observable
 final class TailnetNodeController {
@@ -41,6 +41,11 @@ final class TailnetNodeController {
     @ObservationIgnored var onRouteChange: (@MainActor () -> Void)?
 
     @ObservationIgnored private var node: TailscaleNode?
+    /// The node lifecycle as one chain: each start's node creation and each
+    /// stop's close runs after the one before it. A start's
+    /// `prepareStateDirectory` may delete the state folder, so it must never
+    /// overlap an older node still starting or closing in that folder.
+    @ObservationIgnored private var lifecycle: Task<Void, Never>?
     @ObservationIgnored private var busProcessor: MessageProcessor?
     @ObservationIgnored private var generation: UInt64 = 0
     /// False until the current bus watch delivers a notification. A watch that
@@ -178,7 +183,8 @@ final class TailnetNodeController {
         let generation = generation
         ClientLog.info("Tailnet", "Starting embedded node")
 
-        Task { [weak self] in
+        let previous = lifecycle
+        lifecycle = Task { [weak self] in
             // tsnet opens its saved state (tailscaled.state, tailscaled.log.conf),
             // which the app's default protection class locks with the device.
             // iOS resumes Oppi in the background, often while locked, and a
@@ -186,6 +192,9 @@ final class TailnetNodeController {
             // failed. Start once the files are readable; until then the node
             // reads as starting.
             await self?.waitForProtectedData()
+            // The older node must be closed, or done starting and closed,
+            // before this one prepares the shared state folder.
+            await previous?.value
             guard let self, self.generation == generation else { return }
             let node: TailscaleNode
             do {
@@ -212,6 +221,9 @@ final class TailnetNodeController {
         }
     }
 
+    /// A node still being created closes itself once it sees the new
+    /// generation; the next start waits for that and for this close
+    /// (`lifecycle`). Only a created node's close is awaited here.
     private func stop() async {
         generation &+= 1
         busProcessor?.cancel()
@@ -220,13 +232,23 @@ final class TailnetNodeController {
         peerRefresh = nil
         let node = self.node
         self.node = nil
+        let previous = lifecycle
+        let closing = Task {
+            await previous?.value
+            if let node {
+                try? await node.close()
+            }
+        }
+        // Chained before the route is withdrawn: the rebuild that withdrawal
+        // triggers may start the node again.
+        lifecycle = closing
         isStarted = false
         status = TailnetNodeStatus()
         snapshot = nil
         failure = nil
         unpublishRoute()
-        if let node {
-            try? await node.close()
+        if node != nil {
+            await closing.value
         }
         ClientLog.info("Tailnet", "Stopped embedded node")
     }
@@ -394,13 +416,25 @@ final class TailnetNodeController {
             let snapshot = try TailnetStatusProjection.snapshot(fromStatusJSON: data)
             guard generation == self.generation else { return }
             self.snapshot = snapshot
-            TailnetHostMatch.learn(magicDNSEnabled: snapshot.magicDNSEnabled, magicDNSSuffix: snapshot.magicDNSSuffix)
+            // Learn before publishing: the route's match domains come from the
+            // learned suffix (`TailnetTransportRoute.Snapshot.forHost`).
+            let suffixChanged = TailnetHostMatch.learn(
+                magicDNSEnabled: snapshot.magicDNSEnabled,
+                magicDNSSuffix: snapshot.magicDNSSuffix
+            )
             let wasRunning = status.isRunning
             status.apply(snapshot)
-            if status.isRunning, !wasRunning {
+            switch Self.routeUpdate(wasRunning: wasRunning, isRunning: status.isRunning, suffixChanged: suffixChanged) {
+            case .publish?:
                 await publishRoute(generation: generation)
-            } else if wasRunning, !status.isRunning {
+            case .withdraw?:
                 unpublishRoute()
+            case .rebuild?:
+                guard ownsRoute else { return }
+                ClientLog.info("Tailnet", "Tailnet MagicDNS suffix changed; rebuilding tailnet connections")
+                onRouteChange?()
+            case nil:
+                break
             }
         } catch {
             logger.error("LocalAPI status failed: \(error.localizedDescription, privacy: .public)")
@@ -590,4 +624,25 @@ final class TailnetNodeController {
 extension TailnetNodeController {
     /// Shown in the Tailscale admin console; control de-duplicates repeats.
     nonisolated static let hostName = "oppi-ios"
+
+    enum RouteUpdate: Equatable {
+        /// The node started running: publish its proxy.
+        case publish
+        /// The node stopped running: withdraw its proxy.
+        case withdraw
+        /// The learned suffix changed under a running node (its first netmap
+        /// after sign-in, say): the proxy stays, but which names it carries
+        /// changed, so paired tailnet connections rebuild onto it.
+        case rebuild
+    }
+
+    /// What one status read does to the published route.
+    nonisolated static func routeUpdate(wasRunning: Bool, isRunning: Bool, suffixChanged: Bool) -> RouteUpdate? {
+        switch (wasRunning, isRunning) {
+        case (false, true): .publish
+        case (true, false): .withdraw
+        case (true, true): suffixChanged ? .rebuild : nil
+        case (false, false): nil
+        }
+    }
 }

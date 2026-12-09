@@ -164,6 +164,24 @@ struct TailnetHostMatchTests {
         }
     }
 
+    /// A control server must not claim IP-addressed servers for its tailnet.
+    @Test func aNumericSuffixIsRefusedAndIPAddressesNeverMatch() throws {
+        for suffix in ["1.10", "oppi.10", "168.1.10."] {
+            #expect(TailnetHostMatch(learnedSuffix: suffix).learnedSuffix == nil, "\(suffix)")
+        }
+        #expect(TailnetHostMatch(learnedSuffix: "10.oppi").learnedSuffix == "10.oppi", "only the last label decides")
+
+        let defaults = try freshDefaults()
+        TailnetHostMatch.learn(magicDNSEnabled: true, magicDNSSuffix: "1.10", in: defaults)
+        #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == nil)
+
+        for match in [TailnetHostMatch(learnedSuffix: "1.10"), TailnetHostMatch(learnedSuffix: "oppi.test")] {
+            for host in ["192.168.1.10", "192.168.1.10.", "fd7a:115c:a1e0::1", "[fd7a:115c:a1e0::1]"] {
+                #expect(!match.contains(host), "\(host)")
+            }
+        }
+    }
+
     @Test func headscaleStatusTeachesItsSuffix() throws {
         let status = try TailnetStatusProjection.snapshot(fromStatusJSON: Data(TailnetFixtures.headscaleStatus.utf8))
         #expect(status.magicDNSEnabled == true)
@@ -201,15 +219,6 @@ struct TailnetHostMatchTests {
         #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == nil)
     }
 
-    /// S4 routes a learned suffix; until then the node's SOCKS route carries
-    /// only Tailscale's names, so a Headscale name never takes a route that
-    /// can fail over to the device's own network.
-    @Test func learnedNamesAreNotRoutedThroughTheNodeYet() {
-        #expect(TailnetTransportRoute.matchDomains == TailnetHostMatch.tailscaleSuffixes)
-        #expect(!TailnetTransportRoute.routes(host: "mac.oppi.test"))
-        #expect(TailnetTransportRoute.Snapshot.forHost("mac.oppi.test") == .direct)
-        #expect(TailnetTransportRoute.routes(host: "studio.tail1234.ts.net"))
-    }
 }
 
 // MARK: - Control server
@@ -345,12 +354,67 @@ struct TailnetStateDirectoryTests {
         #expect(TailnetHostMatch.current.learnedSuffix == nil)
     }
 
+    /// `startNode` prepares, and may wipe, the shared state folder. A restart
+    /// (as a control server switch does) while the old node is still starting
+    /// must not prepare it again until that start is over. Restarts leave the
+    /// app's preferences alone, so no parallel suite starts the shared node.
+    @MainActor
+    @Test(.timeLimit(.minutes(1)))
+    func aRestartMidStartWaitsForTheOlderStart() async {
+        let starts = HeldNodeStart()
+        let controller = TailnetNodeController(
+            waitForProtectedData: {},
+            startNode: { [starts] in try await starts.start() }
+        )
+        var attempts = starts.attempts.makeAsyncIterator()
+
+        await controller.restart()
+        await attempts.next()
+        await controller.restart()
+        starts.release()
+        await attempts.next()
+
+        #expect(starts.log == ["start 1", "end 1", "start 2"])
+    }
+
     @Test func firstRunCreatesTheDirectory() throws {
         defer { try? FileManager.default.removeItem(at: root) }
         try TailnetNodeController.prepareStateDirectory(directory, controlURL: headscale)
         var isDirectory: ObjCBool = false
         #expect(FileManager.default.fileExists(atPath: directory.path(percentEncoded: false), isDirectory: &isDirectory))
         #expect(isDirectory.boolValue)
+    }
+}
+
+/// The first start holds until `release()`, like a slow `tailscale_start`;
+/// every start then fails, so no real node runs.
+@MainActor
+private final class HeldNodeStart {
+    let attempts: AsyncStream<Void>
+    private let attempt: AsyncStream<Void>.Continuation
+    private(set) var log: [String] = []
+    private var count = 0
+    private var held: CheckedContinuation<Void, Never>?
+
+    init() {
+        (attempts, attempt) = AsyncStream<Void>.makeStream()
+    }
+
+    func start() async throws -> Never {
+        count += 1
+        let number = count
+        log.append("start \(number)")
+        attempt.yield()
+        if number == 1 {
+            await withCheckedContinuation { held = $0 }
+            log.append("end 1")
+        }
+        throw CancellationError()
+    }
+
+    func release() {
+        held?.resume()
+        held = nil
     }
 }
 #endif
@@ -872,19 +936,99 @@ private final class NodeStartRecorder {
 
 @Suite("Tailnet transport route", .serialized)
 struct TailnetTransportRouteTests {
-    @Test func tailnetHTTPSGoesThroughNodeSOCKSWithNodeCredential() async throws {
+    private static let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
+    private static let headscale = TailnetHostMatch(learnedSuffix: "oppi.test")
+
+    private static func route(_ host: String, _ match: TailnetHostMatch, proxy: TailnetSOCKSProxy? = proxy) -> TailnetTransportRoute.Snapshot {
+        .forHost(host, proxy: proxy, generation: 7, match: match)
+    }
+
+    private static func applied(_ route: TailnetTransportRoute.Snapshot) -> [ProxyConfiguration] {
+        let configuration = URLSessionConfiguration.ephemeral
+        TailnetTransportRoute.apply(to: configuration, route: route)
+        return configuration.proxyConfigurations
+    }
+
+    /// A Tailscale name keeps failover, so a system Tailscale VPN still works
+    /// when the embedded node's listener is gone.
+    @Test func aTailscaleNameIsRoutedWithFailover() throws {
+        for match in [Self.headscale, .tailscale] {
+            let route = Self.route("studio.tail1234.ts.net", match)
+            #expect(route.proxy == Self.proxy)
+            #expect(route.generation == 7)
+            let socks = try #require(Self.applied(route).first)
+            #expect(Self.applied(route).count == 1)
+            #expect(socks.matchDomains == ["ts.net", "beta.tailscale.net"])
+            #expect(socks.allowFailover)
+        }
+    }
+
+    /// A Headscale name is carried only through the node: no failover to the
+    /// device's own resolver or network while the proxy is published.
+    @Test func aLearnedNameIsRoutedWithoutFailover() throws {
+        for host in ["mac.oppi.test", "Mac.Oppi.Test."] {
+            let route = Self.route(host, Self.headscale)
+            #expect(route.proxy == Self.proxy)
+            let socks = try #require(Self.applied(route).first)
+            #expect(Self.applied(route).count == 1)
+            #expect(socks.matchDomains == ["oppi.test"])
+            #expect(!socks.allowFailover)
+        }
+    }
+
+    @Test func otherHostsStayDirect() {
+        for host in ["oppi.example.com", "192.168.1.42", "mac.evil-oppi.test", "oppi.test"] {
+            #expect(Self.route(host, Self.headscale) == .direct, "\(host)")
+            #expect(Self.applied(Self.route(host, Self.headscale)).isEmpty, "\(host)")
+        }
+        #expect(Self.route("mac.oppi.test", .tailscale) == .direct, "nothing learned")
+    }
+
+    /// A disabled or failed node never blocks system routing.
+    @Test func noPublishedProxyIsDirectForEveryHost() {
+        for host in ["studio.tail1234.ts.net", "mac.oppi.test"] {
+            #expect(Self.route(host, Self.headscale, proxy: nil) == .direct, "\(host)")
+        }
+    }
+
+    /// Every caller that prepares, waits for or rebuilds the route agrees with
+    /// `Snapshot.forHost` on which hosts it carries.
+    @Test func routedHostsFollowTheLearnedSuffix() async {
+        await TailnetHostMatch.$_currentForTesting.withValue(Self.headscale) {
+            #expect(TailnetTransportRoute.routes(host: "mac.oppi.test"))
+            #expect(TailnetTransportRoute.routes(host: "studio.tail1234.ts.net"))
+            #expect(!TailnetTransportRoute.routes(host: "mac.evil-oppi.test"))
+            #expect(NetworkPathTelemetry.routeKind(transportPath: .paired, host: "mac.oppi.test", socksPublished: true) == .socks)
+        }
+        await TailnetHostMatch.$_currentForTesting.withValue(.tailscale) {
+            #expect(!TailnetTransportRoute.routes(host: "mac.oppi.test"))
+        }
+    }
+
+    @Test func aLearnedSuffixChangeUnderARunningNodeRebuilds() {
+        #expect(TailnetNodeController.routeUpdate(wasRunning: true, isRunning: true, suffixChanged: true) == .rebuild)
+        #expect(TailnetNodeController.routeUpdate(wasRunning: true, isRunning: true, suffixChanged: false) == nil)
+        #expect(TailnetNodeController.routeUpdate(wasRunning: false, isRunning: true, suffixChanged: true) == .publish)
+        #expect(TailnetNodeController.routeUpdate(wasRunning: true, isRunning: false, suffixChanged: true) == .withdraw)
+        #expect(TailnetNodeController.routeUpdate(wasRunning: false, isRunning: false, suffixChanged: true) == nil)
+    }
+
+    @Test(arguments: [
+        ("oppi-server.tail1234.ts.net", TailnetHostMatch.tailscale),
+        ("mac.oppi.test", TailnetHostMatch(learnedSuffix: "oppi.test")),
+        ("mac.oppi.test.", TailnetHostMatch(learnedSuffix: "oppi.test")),
+    ])
+    func tailnetHTTPSGoesThroughNodeSOCKSWithNodeCredential(host: String, match: TailnetHostMatch) async throws {
         let recorder = try await SOCKS5Recorder.start()
         defer { recorder.stop() }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
-        TailnetTransportRoute.apply(
-            to: configuration,
-            proxy: TailnetSOCKSProxy(host: "127.0.0.1", port: recorder.port, credential: "node-proxy-credential")
-        )
+        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: recorder.port, credential: "node-proxy-credential")
+        TailnetTransportRoute.apply(to: configuration, route: .forHost(host, proxy: proxy, generation: 1, match: match))
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
 
-        let url = testUnwrap(URL(string: "https://oppi-server.tail1234.ts.net/server/info"))
+        let url = testUnwrap(URL(string: "https://\(host)/server/info"))
         let request = Task { _ = try? await session.data(from: url) }
         defer { request.cancel() }
 
@@ -892,7 +1036,7 @@ struct TailnetTransportRouteTests {
         #expect(connection == .socks(
             username: "tsnet",
             password: "node-proxy-credential",
-            host: "oppi-server.tail1234.ts.net",
+            host: host,
             port: 443
         ))
     }
@@ -902,9 +1046,10 @@ struct TailnetTransportRouteTests {
         defer { recorder.stop() }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
+        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: recorder.port, credential: "node-proxy-credential")
         TailnetTransportRoute.apply(
             to: configuration,
-            proxy: TailnetSOCKSProxy(host: "127.0.0.1", port: recorder.port, credential: "node-proxy-credential")
+            route: .forHost("oppi-server.tail1234.ts.net", proxy: proxy, generation: 1, match: .tailscale)
         )
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }

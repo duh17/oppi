@@ -11,7 +11,7 @@ import Foundation
 struct TailnetHostMatch: Equatable, Sendable {
     /// Tailscale's own MagicDNS suffixes. Tailscale issues their certificates
     /// (`ServerTLSTrustPolicy.allowsPinnedLeaf`), and the node's SOCKS route
-    /// carries them (`TailnetTransportRoute.matchDomains`).
+    /// carries them with failover (`TailnetTransportRoute.Snapshot`).
     static let tailscaleSuffixes = ["ts.net", "beta.tailscale.net"]
 
     /// The Tailscale names alone, with nothing learned.
@@ -25,8 +25,10 @@ struct TailnetHostMatch: Equatable, Sendable {
         self.learnedSuffix = learnedSuffix.flatMap(Self.learnableSuffix)
     }
 
+    /// An IP literal is never a tailnet name, whatever the learned suffix.
     func contains(_ host: String) -> Bool {
         let name = Self.normalized(host)
+        if ServerTLSTrustPolicy.isIPLiteral(name) { return false }
         if Self.isTailscaleName(normalized: name) { return true }
         guard let learnedSuffix else { return false }
         return name.hasSuffix("." + learnedSuffix)
@@ -50,11 +52,14 @@ struct TailnetHostMatch: Equatable, Sendable {
     /// A suffix worth matching: two or more hostname labels, and not a
     /// Tailscale name already covered by `tailscaleSuffixes`. With MagicDNS
     /// off, Headscale names nodes `host.`, so the derived suffix is one label
-    /// (the node's own name) and is refused here.
+    /// (the node's own name) and is refused here. No top-level domain is all
+    /// digits, so a suffix ending in one (`1.10`) is refused: it would claim
+    /// IP addresses for the tailnet.
     private static func learnableSuffix(_ value: String) -> String? {
         let suffix = normalized(value)
         let labels = suffix.split(separator: ".", omittingEmptySubsequences: false)
         guard labels.count >= 2,
+              labels.last?.allSatisfy(\.isNumber) == false,
               labels.allSatisfy({ label in
                   !label.isEmpty && label.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
               }) else { return nil }
@@ -66,8 +71,19 @@ struct TailnetHostMatch: Equatable, Sendable {
 
     private static let learnedSuffixKey = "tailnet.magicDNSSuffix"
 
+    #if DEBUG
+    /// Replaces `current` inside one test's task, so suites running in
+    /// parallel never see each other's suffix. Nil in production.
+    @TaskLocal static var _currentForTesting: Self?
+    #endif
+
     /// The persisted match; `tailscale` until a status read teaches a suffix.
-    static var current: Self { stored(in: .standard) }
+    static var current: Self {
+        #if DEBUG
+        if let match = _currentForTesting { return match }
+        #endif
+        return stored(in: .standard)
+    }
 
     static func stored(in defaults: UserDefaults) -> Self {
         Self(learnedSuffix: defaults.string(forKey: learnedSuffixKey))
@@ -76,8 +92,10 @@ struct TailnetHostMatch: Equatable, Sendable {
     /// Folds one LocalAPI status read (`CurrentTailnet.MagicDNSEnabled`,
     /// `CurrentTailnet.MagicDNSSuffix`) into the persisted suffix. A status
     /// without them (no netmap yet) keeps the last good suffix; MagicDNS off,
-    /// or a suffix that is too short or Tailscale's own, clears it.
-    static func learn(magicDNSEnabled: Bool?, magicDNSSuffix: String?, in defaults: UserDefaults = .standard) {
+    /// or a suffix that is too short or Tailscale's own, clears it. Returns
+    /// whether the persisted suffix changed.
+    @discardableResult
+    static func learn(magicDNSEnabled: Bool?, magicDNSSuffix: String?, in defaults: UserDefaults = .standard) -> Bool {
         let previous = stored(in: defaults).learnedSuffix
         let next: String?
         switch magicDNSEnabled {
@@ -92,12 +110,13 @@ struct TailnetHostMatch: Equatable, Sendable {
                 next = previous
             }
         }
-        guard next != previous else { return }
+        guard next != previous else { return false }
         if let next {
             defaults.set(next, forKey: learnedSuffixKey)
         } else {
             defaults.removeObject(forKey: learnedSuffixKey)
         }
+        return true
     }
 
     /// Drops the learned suffix: it belongs to the control server that taught it.

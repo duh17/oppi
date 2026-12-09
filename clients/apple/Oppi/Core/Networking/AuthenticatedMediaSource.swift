@@ -254,7 +254,7 @@ struct AuthenticatedMediaSource: Sendable {
             pinnedLeafFingerprint: tlsCertFingerprint,
             expectedServerName: tlsServerName
         )
-        TailnetTransportRoute.apply(to: configuration)
+        TailnetTransportRoute.apply(to: configuration, route: .forHost(request.url?.host))
         let oneOff = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { oneOff.finishTasksAndInvalidate() }
         return try await oneOff.data(for: request)
@@ -278,7 +278,7 @@ struct AuthenticatedMediaSource: Sendable {
             pinnedLeafFingerprint: tlsCertFingerprint,
             expectedServerName: tlsServerName
         )
-        TailnetTransportRoute.apply(to: configuration)
+        TailnetTransportRoute.apply(to: configuration, route: .forHost(url.host))
         let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 
