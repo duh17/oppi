@@ -489,7 +489,7 @@ struct TailnetSameUserPairingTests {
     }
 
     @Test func proxyWaitAcceptsPublicationFromCurrentGeneration() async throws {
-        var proxy: TailnetSOCKSProxy?
+        var proxy: TunnelSOCKSProxy?
         var polls = 0
         try await TailnetSameUserPairing.waitForCurrentGenerationProxy(
             expectedGeneration: 7,
@@ -498,7 +498,7 @@ struct TailnetSameUserPairingTests {
             proxy: { proxy },
             sleep: { _ in
                 polls += 1
-                proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
+                proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture")
             }
         )
         #expect(polls == 1)
@@ -542,7 +542,7 @@ struct TailnetSameUserPairingTests {
 
     @Test func doesNotBuildAPIClientUntilNodeIsRunning() throws {
         let url = testUnwrap(URL(string: "https://mac-studio.tail1234.ts.net:7749"))
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "cred")
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "cred")
         let blocked: [TailnetNodeState] = [
             .off,
             .starting,
@@ -588,7 +588,7 @@ struct TailnetSameUserPairingTests {
         var built = 0
         let client = try TailnetSameUserPairing.makeBootstrapClient(
             nodeState: .running,
-            proxy: TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "cred"),
+            proxy: TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "cred"),
             baseURL: testUnwrap(URL(string: "https://mac-studio.tail1234.ts.net:7749")),
             makeClient: { url in
                 built += 1
@@ -601,7 +601,7 @@ struct TailnetSameUserPairingTests {
 
     @Test func waitsForDelayedProxyPublicationNotJustRunning() async throws {
         final class Hold {
-            var proxy: TailnetSOCKSProxy?
+            var proxy: TunnelSOCKSProxy?
             var observedNilWhileRunning = false
         }
         let hold = Hold()
@@ -623,7 +623,7 @@ struct TailnetSameUserPairingTests {
             try await Task.sleep(for: .milliseconds(5))
         }
         #expect(hold.observedNilWhileRunning)
-        hold.proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "cred")
+        hold.proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "cred")
         try await waiter.value
     }
 
@@ -646,7 +646,7 @@ struct TailnetSameUserPairingTests {
                 timeout: .seconds(1),
                 generation: { 5 },
                 nodeState: { .running },
-                proxy: { TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "cred") }
+                proxy: { TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "cred") }
             )
         }
     }
@@ -935,17 +935,17 @@ private final class NodeStartRecorder {
 // MARK: - Transport through the node's SOCKS5 proxy
 
 @Suite("Tailnet transport route", .serialized)
-struct TailnetTransportRouteTests {
-    private static let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
+struct TunnelRouteTests {
+    private static let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture")
     private static let headscale = TailnetHostMatch(learnedSuffix: "oppi.test")
 
-    private static func route(_ host: String, _ match: TailnetHostMatch, proxy: TailnetSOCKSProxy? = proxy) -> TailnetTransportRoute.Snapshot {
+    private static func route(_ host: String, _ match: TailnetHostMatch, proxy: TunnelSOCKSProxy? = proxy) -> TunnelRoute.Snapshot {
         .forHost(host, proxy: proxy, generation: 7, match: match)
     }
 
-    private static func applied(_ route: TailnetTransportRoute.Snapshot) -> [ProxyConfiguration] {
+    private static func applied(_ route: TunnelRoute.Snapshot) -> [ProxyConfiguration] {
         let configuration = URLSessionConfiguration.ephemeral
-        TailnetTransportRoute.apply(to: configuration, route: route)
+        TunnelRoute.apply(to: configuration, route: route)
         return configuration.proxyConfigurations
     }
 
@@ -995,13 +995,13 @@ struct TailnetTransportRouteTests {
     /// `Snapshot.forHost` on which hosts it carries.
     @Test func routedHostsFollowTheLearnedSuffix() async {
         await TailnetHostMatch.$_currentForTesting.withValue(Self.headscale) {
-            #expect(TailnetTransportRoute.routes(host: "mac.oppi.test"))
-            #expect(TailnetTransportRoute.routes(host: "studio.tail1234.ts.net"))
-            #expect(!TailnetTransportRoute.routes(host: "mac.evil-oppi.test"))
+            #expect(TunnelRoute.routes(host: "mac.oppi.test"))
+            #expect(TunnelRoute.routes(host: "studio.tail1234.ts.net"))
+            #expect(!TunnelRoute.routes(host: "mac.evil-oppi.test"))
             #expect(NetworkPathTelemetry.routeKind(transportPath: .paired, host: "mac.oppi.test", socksPublished: true) == .socks)
         }
         await TailnetHostMatch.$_currentForTesting.withValue(.tailscale) {
-            #expect(!TailnetTransportRoute.routes(host: "mac.oppi.test"))
+            #expect(!TunnelRoute.routes(host: "mac.oppi.test"))
         }
     }
 
@@ -1023,8 +1023,8 @@ struct TailnetTransportRouteTests {
         defer { recorder.stop() }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: recorder.port, credential: "node-proxy-credential")
-        TailnetTransportRoute.apply(to: configuration, route: .forHost(host, proxy: proxy, generation: 1, match: match))
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: recorder.port, credential: "node-proxy-credential")
+        TunnelRoute.apply(to: configuration, route: .forHost(host, proxy: proxy, generation: 1, match: match))
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }
 
@@ -1046,8 +1046,8 @@ struct TailnetTransportRouteTests {
         defer { recorder.stop() }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: recorder.port, credential: "node-proxy-credential")
-        TailnetTransportRoute.apply(
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: recorder.port, credential: "node-proxy-credential")
+        TunnelRoute.apply(
             to: configuration,
             route: .forHost("oppi-server.tail1234.ts.net", proxy: proxy, generation: 1, match: .tailscale)
         )

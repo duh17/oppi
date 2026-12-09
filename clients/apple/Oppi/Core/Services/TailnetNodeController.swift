@@ -12,7 +12,7 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Tail
 /// The node joins the tailnet as its own device through interactive login; no
 /// Network Extension, VPN profile, or auth key is involved. Login and run state
 /// come from the IPN bus, the machine list from LocalAPI status, and while the
-/// node runs its loopback SOCKS5 proxy is published to `TailnetTransportRoute`
+/// node runs its loopback SOCKS5 proxy is published to `TunnelRoute`
 /// for Oppi HTTPS/WSS to tailnet names. Each status read refreshes the learned
 /// MagicDNS suffix (`TailnetHostMatch`), which the route also carries.
 ///
@@ -54,7 +54,7 @@ final class TailnetNodeController {
     @ObservationIgnored private var busDeliveredSinceWatch = false
     @ObservationIgnored private var lastNodeRestart: ContinuousClock.Instant?
     @ObservationIgnored private var peerRefresh: Task<Void, Never>?
-    /// `TailnetTransportRoute` is process-wide; only the controller that
+    /// `TunnelRoute` is process-wide; only the controller that
     /// published a route withdraws it.
     @ObservationIgnored private var ownsRoute = false
 
@@ -169,7 +169,7 @@ final class TailnetNodeController {
             timeout: timeout,
             generation: { [weak self] in self?.generation ?? 0 },
             nodeState: { [weak self] in self?.state ?? .off },
-            proxy: { TailnetTransportRoute.proxy }
+            proxy: { TunnelRoute.proxy(for: .tailnet) }
         )
     }
 
@@ -417,7 +417,7 @@ final class TailnetNodeController {
             guard generation == self.generation else { return }
             self.snapshot = snapshot
             // Learn before publishing: the route's match domains come from the
-            // learned suffix (`TailnetTransportRoute.Snapshot.forHost`).
+            // learned suffix (`TunnelRoute.Snapshot.forHost`).
             let suffixChanged = TailnetHostMatch.learn(
                 magicDNSEnabled: snapshot.magicDNSEnabled,
                 magicDNSSuffix: snapshot.magicDNSSuffix
@@ -484,9 +484,9 @@ final class TailnetNodeController {
                 fail(generation, "Tailscale returned an invalid proxy address.")
                 return
             }
-            let proxy = TailnetSOCKSProxy(host: host, port: port, credential: loopback.proxyCredential)
-            guard TailnetTransportRoute.proxy != proxy else { return }
-            TailnetTransportRoute.publish(proxy, generation: generation)
+            let proxy = TunnelSOCKSProxy.tailnet(host: host, port: port, credential: loopback.proxyCredential)
+            guard TunnelRoute.proxy(for: .tailnet) != proxy else { return }
+            TunnelRoute.publish(proxy, generation: generation, for: .tailnet)
             ownsRoute = true
             ClientLog.info("Tailnet", "Published tailnet transport route")
             onRouteChange?()
@@ -498,7 +498,7 @@ final class TailnetNodeController {
     private func unpublishRoute() {
         guard ownsRoute else { return }
         ownsRoute = false
-        TailnetTransportRoute.publish(nil)
+        TunnelRoute.publish(nil, for: .tailnet)
         ClientLog.info("Tailnet", "Withdrew tailnet transport route")
         onRouteChange?()
     }
@@ -620,6 +620,14 @@ final class TailnetNodeController {
     }
 }
 #endif
+
+extension TunnelSOCKSProxy {
+    /// The embedded node's loopback proxy (TailscaleKit
+    /// `TailscaleNode.loopback()`), always for the fixed `tsnet` SOCKS user.
+    static func tailnet(host: String, port: UInt16, credential: String) -> Self {
+        Self(host: host, port: port, username: "tsnet", credential: credential)
+    }
+}
 
 extension TailnetNodeController {
     /// Shown in the Tailscale admin console; control de-duplicates repeats.

@@ -31,7 +31,7 @@ enum TailnetSameUserPairing {
     /// proxy after `waitForCurrentGenerationProxy`.
     static func makeBootstrapClient<Client>(
         nodeState: TailnetNodeState,
-        proxy: TailnetSOCKSProxy?,
+        proxy: TunnelSOCKSProxy?,
         baseURL: URL,
         makeClient: (URL) -> Client
     ) throws -> Client {
@@ -47,7 +47,7 @@ enum TailnetSameUserPairing {
         timeout: Duration = .seconds(10),
         generation: () -> UInt64,
         nodeState: () -> TailnetNodeState,
-        proxy: () -> TailnetSOCKSProxy?,
+        proxy: () -> TunnelSOCKSProxy?,
         now: () -> ContinuousClock.Instant = { .now },
         sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws {
@@ -96,7 +96,7 @@ extension TailnetSameUserPairing {
         dnsName: String,
         probe: (URL) async throws -> Bool
     ) async -> TailnetPeerProbe {
-        guard TailnetTransportRoute.routes(host: dnsName) else { return .notReachable }
+        guard TunnelRoute.routes(host: dnsName) else { return .notReachable }
         var sawCertificateFailure = false
         do {
             _ = try await firstHealthyProbeURL(dnsName: dnsName) { url in
@@ -117,7 +117,7 @@ extension TailnetSameUserPairing {
     static func health(at url: URL) async throws -> Bool {
         let client = try makeBootstrapClient(
             nodeState: TailnetNodeController.shared.state,
-            proxy: TailnetTransportRoute.proxy,
+            proxy: TunnelRoute.proxy(for: .tailnet),
             baseURL: url,
             makeClient: { APIClient(baseURL: $0, token: "") }
         )
@@ -131,14 +131,14 @@ extension TailnetSameUserPairing {
     /// original HTTPS hostname; redirects are refused. A tailnet name is probed
     /// only through the node's proxy, never over the device's own network.
     static func peerHealth(at url: URL) async throws -> Bool {
-        let route = TailnetTransportRoute.Snapshot.forHost(url.host)
-        if let host = url.host, TailnetTransportRoute.routes(host: host), route.proxy == nil {
+        let route = TunnelRoute.Snapshot.forHost(url.host)
+        if let host = url.host, TunnelRoute.routes(host: host), route.proxy == nil {
             throw Failure.proxyNotReady
         }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.timeoutIntervalForRequest = 5
         configuration.timeoutIntervalForResource = 5
-        TailnetTransportRoute.apply(to: configuration, route: route)
+        TunnelRoute.apply(to: configuration, route: route)
         let session = URLSession(configuration: configuration, delegate: PeerHealthDelegate(), delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
 

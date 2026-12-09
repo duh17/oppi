@@ -30,11 +30,11 @@ enum RexRoute: Equatable, Sendable {
 }
 
 /// Whether this device has a route onto the tailnet right now: Oppi's own
-/// Tailscale node has published its SOCKS proxy (`TailnetTransportRoute`), or
+/// Tailscale node has published its SOCKS proxy (`TunnelRoute`), or
 /// a system Tailscale VPN gave an interface an address in 100.64.0.0/10.
 enum RexTailnetPath {
     static func usable() -> Bool {
-        TailnetTransportRoute.proxy != nil || hasTailscaleAddress()
+        TunnelRoute.proxy(for: .tailnet) != nil || hasTailscaleAddress()
     }
 
     /// A tunnel interface (`utun*`) that is up holds a Tailscale (CGNAT) IPv4 address.
@@ -288,7 +288,7 @@ extension RexLink {
 /// took, and why one fell back. No host names.
 enum RexRouteLog {
     static func chosen(_ route: RexRoute, directMs: Int? = nil) {
-        var metadata = ["route": route.tag, "tailnetProxy": TailnetTransportRoute.proxy == nil ? "system" : "in-app"]
+        var metadata = ["route": route.tag, "tailnetProxy": TunnelRoute.proxy(for: .tailnet) == nil ? "system" : "in-app"]
         if let directMs { metadata["directMs"] = String(directMs) }
         logger.info("Rex route \(route.tag, privacy: .public) directMs=\(directMs ?? -1, privacy: .public)")
         ClientLog.info("Network", "Rex route", metadata: metadata)
@@ -340,7 +340,7 @@ enum RexRouteLog {
 /// Rex's WebSockets then run over it with this side doing the framing
 /// (`RexPipeSocket`, `RexWebSocketCodec`), exactly as over the SSH bridge:
 /// the same upgrade, extensions, and frames. It goes through Oppi's Tailscale
-/// node's SOCKS proxy while it runs (`TailnetTransportRoute`), else the system
+/// node's SOCKS proxy while it runs (`TunnelRoute`), else the system
 /// network (a Tailscale VPN). A certificate is checked against the system's
 /// roots for that name; the tailnet identity is the sign-in, and Rex admits
 /// its owner's Tailscale user (or its tailnet's members, when it allows them).
@@ -401,7 +401,7 @@ final class RexTLSStream: Sendable {
         // name is not on its match list, and a tailnet address has no name.
         // An HTTPS name off the tailnet still has to show its certificate;
         // plain HTTP is refused without a tailnet route (`RexLink`).
-        TailnetTransportRoute.applyToEveryHost(parameters, proxy: TailnetTransportRoute.proxy)
+        TunnelRoute.applyToEveryHost(parameters, proxy: TunnelRoute.proxy(for: .tailnet))
         let queue = DispatchQueue(label: "Rex Tailscale stream")
         let stream = RexTLSStream(
             connection: NWConnection(host: NWEndpoint.Host(host), port: port, using: parameters),

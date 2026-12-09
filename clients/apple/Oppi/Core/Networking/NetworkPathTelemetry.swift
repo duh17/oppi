@@ -69,7 +69,7 @@ enum NetworkPathTelemetry {
     /// included: the tag says which kind of host, never which tailnet.
     static func hostKind(for host: String) -> TelemetryTag.HostKind {
         let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if TailnetTransportRoute.routes(host: normalized) { return .tailscale }
+        if TunnelRoute.routes(host: normalized) { return .tailscale }
         if ServerTLSTrustPolicy.isIPLiteral(normalized) { return .ip }
         if normalized == "localhost" || normalized.hasSuffix(".localhost") || normalized.hasSuffix(".local") {
             return .local
@@ -80,10 +80,10 @@ enum NetworkPathTelemetry {
     static func routeKind(
         transportPath: ConnectionTransportPath,
         host: String,
-        socksPublished: Bool = TailnetTransportRoute.proxy != nil
+        socksPublished: Bool = TunnelRoute.proxy(for: .tailnet) != nil
     ) -> TelemetryTag.Route {
         if transportPath == .lan { return .lan }
-        if TailnetTransportRoute.routes(host: host) {
+        if TunnelRoute.routes(host: host) {
             return socksPublished ? .socks : .systemVpn
         }
         return .paired
@@ -91,7 +91,7 @@ enum NetworkPathTelemetry {
 
     static func tags(
         selection: EndpointSelection?,
-        socksGeneration: UInt64 = TailnetTransportRoute.generation
+        socksGeneration: UInt64 = TunnelRoute.generation(for: .tailnet)
     ) -> NetworkRouteSnapshot {
         let host = selection?.baseURL.host ?? ""
         let transportPath = selection?.transportPath ?? .paired
@@ -112,7 +112,7 @@ enum NetworkPathTelemetry {
         selection: EndpointSelection,
         durationMs: Double,
         error: Error? = nil,
-        socksGeneration: UInt64 = TailnetTransportRoute.generation
+        socksGeneration: UInt64 = TunnelRoute.generation(for: .tailnet)
     ) {
         let route = tags(selection: selection, socksGeneration: socksGeneration)
         let errorKind = error.map(TelemetryErrorKind.classify)
@@ -137,7 +137,7 @@ enum NetworkPathTelemetry {
     static func recordPingRttMs(
         _ durationMs: Double,
         selection: EndpointSelection?,
-        socksGeneration: UInt64 = TailnetTransportRoute.generation
+        socksGeneration: UInt64 = TunnelRoute.generation(for: .tailnet)
     ) {
         let route = tags(selection: selection, socksGeneration: socksGeneration)
         Telemetry.record(

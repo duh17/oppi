@@ -2091,7 +2091,7 @@ final class ServerConnection {
             token: credentials.effectiveAccessToken,
             tlsCertFingerprint: credentials.normalizedTLSCertFingerprint,
             tlsServerName: selection.tlsServerName,
-            tailnetRoute: route.configuredTailnetRoute,
+            tunnelRoute: route.configuredTunnelRoute,
             currentTokenProvider: currentTokenProvider,
             refreshTokenProvider: refreshTokenProvider,
             authRenewer: .forSession(httpAuthSession, streamRole: "dictation")
@@ -2176,7 +2176,7 @@ final class ServerConnection {
             tlsCertFingerprint: credentials.normalizedTLSCertFingerprint,
             tlsServerName: selection.tlsServerName,
             transportPath: selection.transportPath,
-            tailnetRoute: route.configuredTailnetRoute,
+            tunnelRoute: route.configuredTunnelRoute,
             diagnosticRemoteIdentity: nil,
             leftoverExpiresAtMs: credentials.deviceCredential?.expiresAt,
             currentTokenProvider: currentTokenProvider,
@@ -2451,7 +2451,7 @@ extension ServerConnection: ServerRouteHost {
             tlsServerName: selection.tlsServerName,
             authSession: httpAuthSession,
             authRenewer: .forSession(httpAuthSession, streamRole: "focused_session"),
-            tailnetRoute: route.configuredTailnetRoute,
+            tunnelRoute: route.configuredTunnelRoute,
             reconnectDelay: { [wake = route.wake] in
                 wake.retryDelay(seconds: WebSocketRecoveryPolicy.reconnectDelay(attempt: $0))
             },

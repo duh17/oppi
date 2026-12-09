@@ -537,7 +537,7 @@ extension ServerConnection {
         guard route.wake.sceneIsActive, let selection = endpointSelection, let credentials else { return }
         let route = route
         let probe: @MainActor () async -> Bool = {
-            await route.automaticRouteReachabilityProbe(selection, credentials, route.configuredTailnetRoute)
+            await route.automaticRouteReachabilityProbe(selection, credentials, route.configuredTunnelRoute)
         }
         Task { @MainActor [weak self] in
             guard await !probe() else { return }

@@ -1760,10 +1760,10 @@ struct ConnectionCoordinatorTests {
         let socks = makeServer(id: "sha256:socks-route-generation", name: "SOCKS", host: "socks.tail1234.ts.net")
         coordinator.serverStore.addOrUpdate(lan)
         coordinator.serverStore.addOrUpdate(socks)
-        let oldProxy = TailnetTransportRoute.proxy
-        let oldGeneration = TailnetTransportRoute.generation
-        defer { TailnetTransportRoute.publish(oldProxy, generation: oldGeneration) }
-        TailnetTransportRoute.publish(TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 42)
+        let oldProxy = TunnelRoute.proxy(for: .tailnet)
+        let oldGeneration = TunnelRoute.generation(for: .tailnet)
+        defer { TunnelRoute.publish(oldProxy, generation: oldGeneration, for: .tailnet) }
+        TunnelRoute.publish(TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 42, for: .tailnet)
         coordinator._initialLANEndpointForTesting = { id in
             id == lan.id ? LANDiscoveredEndpoint(host: "192.168.1.42", port: 7749, serverFingerprintPrefix: "lan-route-generation", tlsCertFingerprintPrefix: nil) : nil
         }
@@ -1797,10 +1797,10 @@ struct ConnectionCoordinatorTests {
         let lan = makeServer(id: "sha256:lan-suffix", name: "LAN", host: "lan.tail1234.ts.net")
         let publicHost = makeServer(id: "sha256:public-suffix", name: "Public", host: "oppi.example.com")
         for server in [headscale, socks, lan, publicHost] { coordinator.serverStore.addOrUpdate(server) }
-        let oldProxy = TailnetTransportRoute.proxy
-        let oldGeneration = TailnetTransportRoute.generation
-        defer { TailnetTransportRoute.publish(oldProxy, generation: oldGeneration) }
-        TailnetTransportRoute.publish(TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 43)
+        let oldProxy = TunnelRoute.proxy(for: .tailnet)
+        let oldGeneration = TunnelRoute.generation(for: .tailnet)
+        defer { TunnelRoute.publish(oldProxy, generation: oldGeneration, for: .tailnet) }
+        TunnelRoute.publish(TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 43, for: .tailnet)
         coordinator._initialLANEndpointForTesting = { id in
             id == lan.id ? LANDiscoveredEndpoint(host: "192.168.1.43", port: 7749, serverFingerprintPrefix: "lan-suffix", tlsCertFingerprintPrefix: nil) : nil
         }
@@ -1820,7 +1820,7 @@ struct ConnectionCoordinatorTests {
         defer { for connection in connections { connection.disconnectAppEventStream() } }
         let (headscaleConnection, socksConnection, lanConnection, publicConnection) =
             (connections[0], connections[1], connections[2], connections[3])
-        #expect(headscaleConnection.apiClient?.tailnetRoute == .direct, "nothing learned yet")
+        #expect(headscaleConnection.apiClient?.tunnelRoute == .direct, "nothing learned yet")
         #expect(lanConnection.transportPath == .lan)
         #expect(socksConnection.route.configuredSOCKSGeneration == 43)
         let sockets = connections.map(\.wsClient)
@@ -1832,7 +1832,7 @@ struct ConnectionCoordinatorTests {
         }
 
         #expect(builtHosts == ["mac.oppi.test"])
-        let route = try #require(headscaleConnection.apiClient?.tailnetRoute)
+        let route = try #require(headscaleConnection.apiClient?.tunnelRoute)
         #expect(route.generation == 43)
         #expect(route.matchDomains == ["oppi.test"])
         #expect(!route.allowFailover)
@@ -1850,10 +1850,10 @@ struct ConnectionCoordinatorTests {
         let headscale = makeServer(id: "sha256:headscale-cleared", name: "Headscale", host: "mac.oppi.test")
         let publicHost = makeServer(id: "sha256:public-cleared", name: "Public", host: "oppi.example.com")
         for server in [headscale, publicHost] { coordinator.serverStore.addOrUpdate(server) }
-        let oldProxy = TailnetTransportRoute.proxy
-        let oldGeneration = TailnetTransportRoute.generation
-        defer { TailnetTransportRoute.publish(oldProxy, generation: oldGeneration) }
-        TailnetTransportRoute.publish(TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 44)
+        let oldProxy = TunnelRoute.proxy(for: .tailnet)
+        let oldGeneration = TunnelRoute.generation(for: .tailnet)
+        defer { TunnelRoute.publish(oldProxy, generation: oldGeneration, for: .tailnet) }
+        TunnelRoute.publish(TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 44, for: .tailnet)
         var builtHosts: [String] = []
         coordinator._apiClientFactoryForTesting = { environment, observer in
             builtHosts.append(environment.baseURL.host() ?? "")
@@ -1866,7 +1866,7 @@ struct ConnectionCoordinatorTests {
             (await coordinator.ensureConnectionReady(for: headscale), await coordinator.ensureConnectionReady(for: publicHost))
         }
         defer { for connection in [headscaleConnection, publicConnection] { connection.disconnectAppEventStream() } }
-        #expect(headscaleConnection.route.configuredTailnetRoute.matchDomains == ["oppi.test"])
+        #expect(headscaleConnection.route.configuredTunnelRoute.matchDomains == ["oppi.test"])
         let publicSocket = publicConnection.wsClient
         builtHosts = []
 
@@ -1876,7 +1876,7 @@ struct ConnectionCoordinatorTests {
         }
 
         #expect(builtHosts == ["mac.oppi.test"])
-        let route = try #require(headscaleConnection.apiClient?.tailnetRoute)
+        let route = try #require(headscaleConnection.apiClient?.tunnelRoute)
         #expect(route == .direct)
         #expect(publicConnection.wsClient === publicSocket)
     }
@@ -1895,20 +1895,20 @@ struct ConnectionCoordinatorTests {
                 state: { .running }, response: { nil }, closeCode: { .invalid }
             )
         }
-        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
+        let original = (proxy: TunnelRoute.proxy(for: .tailnet), generation: TunnelRoute.generation(for: .tailnet))
         defer {
             connection._appEventWebSocketFactoryForTesting = nil
             connection.disconnectAppEventStream()
             connection.disconnectStream()
-            TailnetTransportRoute.publish(original.proxy, generation: original.generation)
+            TunnelRoute.publish(original.proxy, generation: original.generation, for: .tailnet)
         }
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
-        TailnetTransportRoute.publish(proxy, generation: 51)
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture")
+        TunnelRoute.publish(proxy, generation: 51, for: .tailnet)
         var attemptedGenerations: [UInt64] = []
         coordinator._serverInfoBootstrapForTesting = { client, _ in
-            attemptedGenerations.append(client.tailnetRoute.generation)
+            attemptedGenerations.append(client.tunnelRoute.generation)
             if attemptedGenerations.count == 1 {
-                TailnetTransportRoute.publish(proxy, generation: 52)
+                TunnelRoute.publish(proxy, generation: 52, for: .tailnet)
                 await coordinator.handleTailnetRouteChange()
             }
             return successfulServerInfo(appEvents: true)
@@ -1918,9 +1918,9 @@ struct ConnectionCoordinatorTests {
         let api = try #require(prepared.apiClient)
         #expect(prepared === connection)
         #expect(attemptedGenerations == [51, 52])
-        #expect(api.tailnetRoute.generation == 52)
-        #expect(prepared.wsClient?.tailnetRoute == api.tailnetRoute)
-        #expect(prepared.appEventStreamCoordinator.tailnetRoute == api.tailnetRoute)
+        #expect(api.tunnelRoute.generation == 52)
+        #expect(prepared.wsClient?.tunnelRoute == api.tunnelRoute)
+        #expect(prepared.appEventStreamCoordinator.tunnelRoute == api.tunnelRoute)
         #expect(!prepared.route.needsTailnetRouteRebuild)
     }
 

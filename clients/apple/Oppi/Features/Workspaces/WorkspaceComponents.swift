@@ -105,13 +105,13 @@ enum ServerConnectionLanePresentation {
         // its way reconnects this device.
         if state == .unpaired { return DevicePairingState.unpairedTitle(serverName: server.name) }
         if isPreparing, state != .connected {
-            return TailnetTransportRoute.routes(host: server.host)
+            return TunnelRoute.routes(host: server.host)
                 ? "Connecting over Tailscale"
                 : "Connecting over HTTPS/WSS"
         }
 
         guard let connection, connection.credentials != nil else {
-            return TailnetTransportRoute.routes(host: server.host)
+            return TunnelRoute.routes(host: server.host)
                 ? "Tailscale unavailable"
                 : "HTTPS/WSS server unavailable"
         }
@@ -151,7 +151,7 @@ enum ServerConnectionLanePresentation {
             return "local network"
         }
         let host = connection.credentials?.host ?? server.host
-        guard TailnetTransportRoute.routes(host: host) else {
+        guard TunnelRoute.routes(host: host) else {
             return "paired HTTPS"
         }
         return connection.route.configuredSOCKSGeneration != 0 ? "in-app Tailscale" : "Tailscale"

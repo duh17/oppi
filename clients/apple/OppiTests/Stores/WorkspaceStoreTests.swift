@@ -557,13 +557,13 @@ struct ServerBadgeConnectionStateTests {
     }
 
     @Test func connectedStatusUsesActiveLaneBeforePairedHostAndProxy() async throws {
-        let originalProxy = TailnetTransportRoute.proxy
-        let originalGeneration = TailnetTransportRoute.generation
-        defer { TailnetTransportRoute.publish(originalProxy, generation: originalGeneration) }
+        let originalProxy = TunnelRoute.proxy(for: .tailnet)
+        let originalGeneration = TunnelRoute.generation(for: .tailnet)
+        defer { TunnelRoute.publish(originalProxy, generation: originalGeneration, for: .tailnet) }
 
         // Synchronous MainActor scope keeps the temporary global route from
         // interleaving with other connection tests or the node controller.
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "test")
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "test")
         let cases = [
             ("studio.tailnet.ts.net", false, false, "Connected via Tailscale"),
             ("studio.tailnet.ts.net", true, false, "Connected via in-app Tailscale"),
@@ -573,7 +573,7 @@ struct ServerBadgeConnectionStateTests {
             ("paired.test", true, false, "Connected via paired HTTPS")
         ]
         for (host, hasProxy, usesLAN, expectedTitle) in cases {
-            TailnetTransportRoute.publish(hasProxy ? proxy : nil, generation: hasProxy ? 1 : 0)
+            TunnelRoute.publish(hasProxy ? proxy : nil, generation: hasProxy ? 1 : 0, for: .tailnet)
             let credentials = laneCredentials(host: host)
             let server = try #require(PairedServer(from: credentials, sortOrder: 0))
             let connection = ServerConnection()

@@ -70,7 +70,7 @@ final class PluginScreenStream {
         let renewer: StreamAuthRenewer?
         let tlsCertFingerprint: String?
         let tlsServerName: String?
-        let tailnetRoute: TailnetTransportRoute.Snapshot
+        let tunnelRoute: TunnelRoute.Snapshot
     }
 
     private struct Watch {
@@ -427,7 +427,7 @@ final class PluginScreenStream {
             return (webSocketFactory(request), nil)
         }
         let session = URLSession(
-            configuration: TailnetTransportRoute.defaultSessionConfiguration(route: endpoint.tailnetRoute),
+            configuration: TunnelRoute.defaultSessionConfiguration(route: endpoint.tunnelRoute),
             delegate: PinnedServerTrustDelegate(
                 pinnedLeafFingerprint: endpoint.tlsCertFingerprint,
                 expectedServerName: endpoint.tlsServerName
@@ -459,7 +459,7 @@ final class PluginScreenStream {
     ) {
         var metadata = ClientLog.endpointMetadata(endpoint?.url, prefix: "pluginStream")
         metadata["streamRole"] = "screens"
-        if let endpoint { metadata["socksGeneration"] = String(endpoint.tailnetRoute.generation) }
+        if let endpoint { metadata["socksGeneration"] = String(endpoint.tunnelRoute.generation) }
         for (key, value) in extra { metadata[key] = value }
         ClientLog.record(level, category: "PluginScreenStream", message: message, metadata: metadata)
     }
@@ -514,7 +514,7 @@ extension ServerConnection {
             renewer: access.renewer,
             tlsCertFingerprint: credentials.normalizedTLSCertFingerprint,
             tlsServerName: selection.tlsServerName,
-            tailnetRoute: route.configuredTailnetRoute
+            tunnelRoute: route.configuredTunnelRoute
         )
     }
 }

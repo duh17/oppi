@@ -5,7 +5,7 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Loca
 
 /// Keeps HTTP traffic off disk.
 ///
-/// Oppi's own sessions use no `URLCache` (see `TailnetTransportRoute`). Builds
+/// Oppi's own sessions use no `URLCache` (see `TunnelRoute`). Builds
 /// before that change shared the process-wide disk cache, which stored response
 /// bodies and `Authorization: Bearer` request headers in
 /// `Library/Caches/<bundle>/Cache.db`. This type removes that leftover data and

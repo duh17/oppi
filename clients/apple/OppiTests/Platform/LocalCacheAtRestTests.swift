@@ -34,7 +34,7 @@ struct LocalCacheAtRestTests {
     // MARK: - Transport
 
     @Test func serverTransportDoesNotStoreResponsesInTheSharedURLCache() async throws {
-        let configuration = TailnetTransportRoute.defaultSessionConfiguration(route: .forHost("cache-at-rest.test"))
+        let configuration = TunnelRoute.defaultSessionConfiguration(route: .forHost("cache-at-rest.test"))
         configuration.protocolClasses = [CacheableResponseProtocol.self]
         let session = URLSession(configuration: configuration)
         defer { session.invalidateAndCancel() }

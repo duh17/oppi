@@ -29,7 +29,7 @@ enum RexTailnetAccess {
     /// connection; nil through the Tailscale app's VPN, whose account Oppi
     /// cannot read.
     static var signedInAs: String? {
-        TailnetTransportRoute.proxy == nil ? nil : TailnetNodeController.shared.snapshot?.selfLoginName
+        TunnelRoute.proxy(for: .tailnet) == nil ? nil : TailnetNodeController.shared.snapshot?.selfLoginName
     }
 
     static func refusal(_ error: any Error, host: RexTailnetHost) -> String? {

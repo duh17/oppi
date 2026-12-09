@@ -52,7 +52,7 @@ final class LiveStreamClient {
         renewer: StreamAuthRenewer?,
         tlsCertFingerprint: String?,
         tlsServerName: String?,
-        tailnetRoute: TailnetTransportRoute.Snapshot,
+        tunnelRoute: TunnelRoute.Snapshot,
         pingInterval: Duration = WebSocketRecoveryPolicy.pingInterval,
         webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
     ) {
@@ -61,7 +61,7 @@ final class LiveStreamClient {
         self.renewer = renewer
         self.pingInterval = pingInterval
         let session = URLSession(
-            configuration: TailnetTransportRoute.defaultSessionConfiguration(route: tailnetRoute),
+            configuration: TunnelRoute.defaultSessionConfiguration(route: tunnelRoute),
             delegate: PinnedServerTrustDelegate(pinnedLeafFingerprint: tlsCertFingerprint, expectedServerName: tlsServerName),
             delegateQueue: nil
         )
@@ -218,7 +218,7 @@ extension ServerConnection {
             renewer: access.renewer,
             tlsCertFingerprint: credentials?.normalizedTLSCertFingerprint,
             tlsServerName: selection.tlsServerName,
-            tailnetRoute: route.configuredTailnetRoute,
+            tunnelRoute: route.configuredTunnelRoute,
             webSocketFactory: webSocketFactory
         )
     }

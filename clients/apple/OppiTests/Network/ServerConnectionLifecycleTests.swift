@@ -218,10 +218,10 @@ struct ServerConnectionLifecycleTests {
     /// Recovery from a failed LAN route probes a Headscale-named paired host on
     /// the node's current route, without failover, and hands off to it.
     @Test func automaticRecoveryProbesAHeadscaleNameOnTheCurrentRoute() async throws {
-        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
-        defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
-        TailnetTransportRoute.publish(proxy, generation: 601)
+        let original = (proxy: TunnelRoute.proxy(for: .tailnet), generation: TunnelRoute.generation(for: .tailnet))
+        defer { TunnelRoute.publish(original.proxy, generation: original.generation, for: .tailnet) }
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture")
+        TunnelRoute.publish(proxy, generation: 601, for: .tailnet)
         let conn = ServerConnection()
         defer { conn.disconnectStream() }
         conn.route.networkPathType = { "wifi" }
@@ -237,7 +237,7 @@ struct ServerConnectionLifecycleTests {
             tlsCertFingerprint: "sha256:TLSFINGERPRINTABCDEF"
         )
         var bootstraps = 0
-        var probed: [TailnetTransportRoute.Snapshot] = []
+        var probed: [TunnelRoute.Snapshot] = []
         await TailnetHostMatch.$_currentForTesting.withValue(TailnetHostMatch(learnedSuffix: "oppi.test")) {
             #expect(await conn.route.configureForUse(credentials: headscale, serverInfoBootstrap: { _, _ in
                 bootstraps += 1
@@ -257,14 +257,14 @@ struct ServerConnectionLifecycleTests {
         #expect(!route.allowFailover)
         #expect(bootstraps == 2)
         #expect(conn.transportPath == .paired)
-        #expect(conn.apiClient?.tailnetRoute == route)
+        #expect(conn.apiClient?.tunnelRoute == route)
     }
 
     @Test func staleTailnetProbeDoesNotSpendRestartBudgetOrReplaceSocket() async throws {
-        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
-        defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
-        TailnetTransportRoute.publish(proxy, generation: 501)
+        let original = (proxy: TunnelRoute.proxy(for: .tailnet), generation: TunnelRoute.generation(for: .tailnet))
+        defer { TunnelRoute.publish(original.proxy, generation: original.generation, for: .tailnet) }
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture")
+        TunnelRoute.publish(proxy, generation: 501, for: .tailnet)
         let conn = ServerConnection()
         conn.route.networkPathType = { "wifi" }
         conn.route.setDiscoveredLANEndpoint(makeLANCandidate(host: "192.168.1.42"))
@@ -278,7 +278,7 @@ struct ServerConnectionLifecycleTests {
         let oldSocket = try #require(conn.wsClient)
         conn.route.automaticRouteReachabilityProbe = { _, _, captured in
             #expect(captured.generation == 501)
-            TailnetTransportRoute.publish(proxy, generation: 502)
+            TunnelRoute.publish(proxy, generation: 502, for: .tailnet)
             return true
         }
         await conn.route.handlePersistentStreamHealthFailure(.reconnectThreshold(attempt: 4))

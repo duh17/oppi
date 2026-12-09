@@ -35,7 +35,7 @@ final class AppEventStreamCoordinator {
     /// reconnect backoff is not this: its attempts have already failed.
     var isOpeningFirstAttempt: Bool { client?.status == .connecting }
 
-    var tailnetRoute: TailnetTransportRoute.Snapshot? { client?.tailnetRoute }
+    var tunnelRoute: TunnelRoute.Snapshot? { client?.tunnelRoute }
 
     func isCurrentClient(_ candidate: AppEventStreamClient) -> Bool {
         client === candidate
@@ -46,7 +46,7 @@ final class AppEventStreamCoordinator {
         client nextClient: AppEventStreamClient,
         streamURL nextURL: URL
     ) {
-        if isRunning, streamURL == nextURL, tailnetRoute == nextClient.tailnetRoute {
+        if isRunning, streamURL == nextURL, tunnelRoute == nextClient.tunnelRoute {
             return
         }
 

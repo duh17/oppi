@@ -432,8 +432,8 @@ struct RexDirectTests {
     /// Rex's route through Oppi's Tailscale never fails over to the device's
     /// own network, where 100.64.0.0/10 can be a carrier's.
     @Test func rexsTailnetRouteNeverFailsOverToTheDevicesOwnNetwork() throws {
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "secret")
-        #expect(try #require(TailnetTransportRoute.everyHostConfiguration(proxy)).allowFailover == false)
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "secret")
+        #expect(try #require(TunnelRoute.everyHostConfiguration(proxy)).allowFailover == false)
     }
 
     @Test func aTailscaleAddressIsOneInTheCGNATRange() {

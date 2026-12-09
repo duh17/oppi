@@ -21,7 +21,7 @@ enum PaneRestorePinned {
         guard let url = URL(string: "wss://pane-restore.invalid/screens/stream") else { return }
         let endpoint = PluginScreenStream.Endpoint(
             url: url, token: { "preview" }, renewer: nil, tlsCertFingerprint: nil, tlsServerName: nil,
-            tailnetRoute: .direct
+            tunnelRoute: .direct
         )
         let stream = PluginScreenStream(
             endpoint: { endpoint },

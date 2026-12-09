@@ -224,7 +224,7 @@ struct ChatViewDrawerInChatTests {
                     PluginScreenStream.Endpoint(
                         url: screenURL,
                         token: { "test-token" }, renewer: nil, tlsCertFingerprint: nil,
-                        tlsServerName: nil, tailnetRoute: .direct
+                        tlsServerName: nil, tunnelRoute: .direct
                     )
                 },
                 webSocketFactory: factory.makeTransport

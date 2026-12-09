@@ -475,7 +475,7 @@ final class ConnectionCoordinator {
         forceReconfigure: Bool = false,
         preparationID: UUID
     ) async -> ServerConnection? {
-        if TailnetTransportRoute.routes(host: server.host) {
+        if TunnelRoute.routes(host: server.host) {
             TailnetNodeController.shared.startIfEnabled()
         }
         let serverId = server.id
@@ -817,7 +817,7 @@ final class ConnectionCoordinator {
 
     /// The embedded Tailscale node's SOCKS route appeared, moved, or went away,
     /// or the learned MagicDNS suffix changed. Transports read
-    /// `TailnetTransportRoute` only when they build their URLSession, so rebuild
+    /// `TunnelRoute` only when they build their URLSession, so rebuild
     /// every paired tailnet server that is not on LAN and whose route differs.
     /// A server still configured on the node's proxy counts as tailnet even
     /// when the suffix that put it there is gone: a Headscale name's route has
@@ -825,8 +825,8 @@ final class ConnectionCoordinator {
     func handleTailnetRouteChange() async {
         let tailnetServers = serverStore.servers
             .filter {
-                TailnetTransportRoute.routes(host: $0.host)
-                    || connections[$0.id]?.route.configuredTailnetRoute.proxy != nil
+                TunnelRoute.routes(host: $0.host)
+                    || connections[$0.id]?.route.configuredTunnelRoute.provider == .tailnet
             }
         // A server mid-setup read the old route (or none). Its pass may fail
         // for that reason, so ask for one more pass after it ends.

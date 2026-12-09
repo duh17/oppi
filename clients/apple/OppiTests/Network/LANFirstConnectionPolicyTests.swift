@@ -168,11 +168,12 @@ struct LANFirstConnectionPolicyTests {
         let hosts = LANHostLog()
         let (connection, socket, dictation) = try await deferredPromotion(work: work, hosts: hosts)
         defer { cleanup(connection); withExtendedLifetime(dictation) {} }
-        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
-        defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
-        TailnetTransportRoute.publish(
-            TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture"),
-            generation: original.generation &+ 50
+        let original = (proxy: TunnelRoute.proxy(for: .tailnet), generation: TunnelRoute.generation(for: .tailnet))
+        defer { TunnelRoute.publish(original.proxy, generation: original.generation, for: .tailnet) }
+        TunnelRoute.publish(
+            TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture"),
+            generation: original.generation &+ 50,
+            for: .tailnet
         )
         #expect(connection.route.needsTailnetRouteRebuild)
         await connection.route.reevaluateNetworkEndpointAtBoundary()
@@ -213,15 +214,15 @@ struct LANFirstConnectionPolicyTests {
     @Test func flappingSOCKSGenerationRestartsAreBounded() async {
         let connection = makeConnection()
         defer { cleanup(connection) }
-        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
-        defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
-        TailnetTransportRoute.publish(proxy, generation: 100)
+        let original = (proxy: TunnelRoute.proxy(for: .tailnet), generation: TunnelRoute.generation(for: .tailnet))
+        defer { TunnelRoute.publish(original.proxy, generation: original.generation, for: .tailnet) }
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture")
+        TunnelRoute.publish(proxy, generation: 100, for: .tailnet)
         var bootstraps = 0
         let configured = await connection.route.configureForUse(credentials: credentials, serverInfoBootstrap: { _, _ in
             bootstraps += 1
             // A node that republishes after every handshake, up to a safety stop.
-            if bootstraps < 12 { TailnetTransportRoute.publish(proxy, generation: UInt64(100 + bootstraps)) }
+            if bootstraps < 12 { TunnelRoute.publish(proxy, generation: UInt64(100 + bootstraps), for: .tailnet) }
             return self.info
         })
         #expect(configured)
@@ -234,10 +235,10 @@ struct LANFirstConnectionPolicyTests {
     @Test func headscaleNamedServerCommitsOnTheCurrentRoute() async throws {
         let connection = makeConnection()
         defer { cleanup(connection) }
-        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
-        defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
-        TailnetTransportRoute.publish(proxy, generation: 300)
+        let original = (proxy: TunnelRoute.proxy(for: .tailnet), generation: TunnelRoute.generation(for: .tailnet))
+        defer { TunnelRoute.publish(original.proxy, generation: original.generation, for: .tailnet) }
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture")
+        TunnelRoute.publish(proxy, generation: 300, for: .tailnet)
         var preparations = 0
         connection.route.prepareTailnetProxy = { preparations += 1 }
         let headscale = ServerCredentials(
@@ -251,12 +252,12 @@ struct LANFirstConnectionPolicyTests {
             })
             #expect(configured)
             #expect(!connection.route.needsTailnetRouteRebuild)
-            TailnetTransportRoute.publish(proxy, generation: 301)
+            TunnelRoute.publish(proxy, generation: 301, for: .tailnet)
             #expect(connection.route.needsTailnetRouteRebuild)
         }
         #expect(preparations == 1)
         #expect(bootstraps == 1)
-        let route = try #require(connection.apiClient?.tailnetRoute)
+        let route = try #require(connection.apiClient?.tunnelRoute)
         #expect(route.generation == 300)
         #expect(route.proxy == proxy)
         #expect(route.matchDomains == ["oppi.test"])
@@ -266,18 +267,18 @@ struct LANFirstConnectionPolicyTests {
     @Test func pairedClientWaitsForCurrentGenerationProxyBeforeBuilding() async throws {
         let connection = makeConnection()
         let gate = LANPolicyGate()
-        let oldProxy = TailnetTransportRoute.proxy
-        let oldGeneration = TailnetTransportRoute.generation
-        defer { TailnetTransportRoute.publish(oldProxy, generation: oldGeneration) }
-        TailnetTransportRoute.publish(nil)
+        let oldProxy = TunnelRoute.proxy(for: .tailnet)
+        let oldGeneration = TunnelRoute.generation(for: .tailnet)
+        defer { TunnelRoute.publish(oldProxy, generation: oldGeneration, for: .tailnet) }
+        TunnelRoute.publish(nil, for: .tailnet)
         connection.route.prepareTailnetProxy = {
             await gate.wait()
-            TailnetTransportRoute.publish(TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 42)
+            TunnelRoute.publish(TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture"), generation: 42, for: .tailnet)
         }
         var built = false
         let configuration = Task { await connection.route.configureForUse(credentials: credentials, apiClientFactory: { environment, observer in
             built = true
-            #expect(TailnetTransportRoute.generation == 42)
+            #expect(TunnelRoute.generation(for: .tailnet) == 42)
             return APIClient(environment: environment, availabilityObserver: observer)
         }, serverInfoBootstrap: { _, _ in self.info })
         }
@@ -388,10 +389,10 @@ struct LANFirstConnectionPolicyTests {
     @Test func lateAppStreamUsesTheHTTPRouteUntilTheRouteBoundaryRebuildsAllClients() async throws {
         let connection = makeConnection()
         defer { cleanup(connection) }
-        let original = (proxy: TailnetTransportRoute.proxy, generation: TailnetTransportRoute.generation)
-        defer { TailnetTransportRoute.publish(original.proxy, generation: original.generation) }
-        let proxy = TailnetSOCKSProxy(host: "127.0.0.1", port: 1080, credential: "fixture")
-        TailnetTransportRoute.publish(proxy, generation: 11)
+        let original = (proxy: TunnelRoute.proxy(for: .tailnet), generation: TunnelRoute.generation(for: .tailnet))
+        defer { TunnelRoute.publish(original.proxy, generation: original.generation, for: .tailnet) }
+        let proxy = TunnelSOCKSProxy.tailnet(host: "127.0.0.1", port: 1080, credential: "fixture")
+        TunnelRoute.publish(proxy, generation: 11, for: .tailnet)
         connection._appEventWebSocketFactoryForTesting = { _ in
             PersistentWebSocketTransport(
                 identity: connection,
@@ -408,20 +409,20 @@ struct LANFirstConnectionPolicyTests {
         #expect(configured)
         let oldAPI = try #require(connection.apiClient)
         let oldSocket = try #require(connection.wsClient)
-        TailnetTransportRoute.publish(proxy, generation: 12)
+        TunnelRoute.publish(proxy, generation: 12, for: .tailnet)
         connection.setSplitStreamCapabilitiesForTesting(appEventStream: true)
         connection.startAppEventStreamIfAvailable()
 
-        #expect(oldAPI.tailnetRoute.generation == 11)
-        #expect(oldSocket.tailnetRoute == oldAPI.tailnetRoute)
-        #expect(connection.appEventStreamCoordinator.tailnetRoute == oldAPI.tailnetRoute)
+        #expect(oldAPI.tunnelRoute.generation == 11)
+        #expect(oldSocket.tunnelRoute == oldAPI.tunnelRoute)
+        #expect(connection.appEventStreamCoordinator.tunnelRoute == oldAPI.tunnelRoute)
         #expect(connection.route.needsTailnetRouteRebuild)
 
         await connection.route.reevaluateNetworkEndpointAtBoundary()
         let newAPI = try #require(connection.apiClient)
-        #expect(newAPI.tailnetRoute.generation == 12)
-        #expect(connection.wsClient?.tailnetRoute == newAPI.tailnetRoute)
-        #expect(connection.appEventStreamCoordinator.tailnetRoute == newAPI.tailnetRoute)
+        #expect(newAPI.tunnelRoute.generation == 12)
+        #expect(connection.wsClient?.tunnelRoute == newAPI.tunnelRoute)
+        #expect(connection.appEventStreamCoordinator.tunnelRoute == newAPI.tunnelRoute)
         #expect(bootstraps == 2)
         #expect(!connection.route.needsTailnetRouteRebuild)
     }

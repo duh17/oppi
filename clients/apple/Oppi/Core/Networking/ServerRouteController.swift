@@ -70,7 +70,7 @@ final class ServerRouteController {
     // Injected policy inputs (the coordinator sets `networkPathType`).
     @ObservationIgnored var networkPathType: () -> String = { NetworkPathTelemetry.pathType }
     @ObservationIgnored var automaticRouteReachabilityProbe: @MainActor (
-        EndpointSelection, ServerCredentials, TailnetTransportRoute.Snapshot
+        EndpointSelection, ServerCredentials, TunnelRoute.Snapshot
     ) async -> Bool = { selection, credentials, route in
         await ServerRouteController.probeAutomaticRoute(selection, credentials: credentials, route: route)
     }
@@ -101,8 +101,8 @@ final class ServerRouteController {
     /// Whether the last `.retryable` setup pass ended on a failure waiting can
     /// clear (unreachable, timeout, 408, 5xx), not an answer like 401 or 404.
     private var retryableFailureIsTransient = false
-    private(set) var configuredTailnetRoute: TailnetTransportRoute.Snapshot = .direct
-    var configuredSOCKSGeneration: UInt64 { configuredTailnetRoute.generation }
+    private(set) var configuredTunnelRoute: TunnelRoute.Snapshot = .direct
+    var configuredSOCKSGeneration: UInt64 { configuredTunnelRoute.generation }
     private var lanDemotionTask: (id: UUID, task: Task<Void, Never>)?
     private var pendingLANPromotion = false
     private var lanDemoted = false
@@ -174,7 +174,7 @@ final class ServerRouteController {
     var needsTailnetRouteRebuild: Bool {
         guard let host else { return true }
         guard let credentials = host.credentials else { return true }
-        return host.transportPath != .lan && configuredTailnetRoute != .forHost(credentials.host)
+        return host.transportPath != .lan && configuredTunnelRoute != .forHost(credentials.host)
     }
 
     var canAutomaticallyRetryInitialTransport: Bool {
@@ -339,7 +339,7 @@ final class ServerRouteController {
             for candidate in candidates {
                 guard transportConfigurationGeneration == configurationGeneration else { return false }
                 if candidate.transportPath == .paired,
-                   TailnetTransportRoute.routes(host: credentials.host) {
+                   TunnelRoute.routes(host: credentials.host) {
                     do { try await prepareTailnetProxy() } catch is CancellationError { return false } catch {
                         ClientLog.info("Network", "In-app Tailscale not ready; using system resolver", metadata: [
                             "reason": String(describing: type(of: error)),
@@ -356,7 +356,7 @@ final class ServerRouteController {
                     apiClientFactory: apiClientFactory,
                     host: host
                 )
-                let route = prepared.client.tailnetRoute
+                let route = prepared.client.tunnelRoute
                 let handshakeStarted = ContinuousClock.now
                 do {
                     let info = try await serverInfoBootstrap(
@@ -374,10 +374,10 @@ final class ServerRouteController {
                        candidateLANGeneration != lanCandidateGeneration || !NetworkPathTelemetry.allowsLAN(pathType: networkPathType()) {
                         continue
                     }
-                    // A route built on the proxy still counts after the
-                    // suffix that put it there is gone (no failover).
+                    // A route built on the node's proxy still counts after
+                    // the suffix that put it there is gone (no failover).
                     if candidate.transportPath == .paired,
-                       TailnetTransportRoute.routes(host: credentials.host) || route.proxy != nil,
+                       TunnelRoute.routes(host: credentials.host) || route.provider == .tailnet,
                        route != .forHost(candidate.baseURL.host),
                        tailnetRestartsUsed < Self.maxTailnetRestarts {
                         // The API session already captured its proxy. Never bind streams
@@ -464,7 +464,7 @@ final class ServerRouteController {
         activeTransportConfigurationGenerations.remove(generation)
         if result, transportConfigurationGeneration == generation,
            let credentials = host.credentials,
-           TailnetTransportRoute.routes(host: credentials.host) || configuredTailnetRoute.proxy != nil,
+           TunnelRoute.routes(host: credentials.host) || configuredTunnelRoute.provider == .tailnet,
            needsTailnetRouteRebuild,
            tailnetRestartsUsed < Self.maxTailnetRestarts {
             let rebuilt = await reconfigureForExplicitRetry(
@@ -584,7 +584,7 @@ final class ServerRouteController {
         wake.serverAnswered()
         transportFailureDisposition = nil
         retryableFailureIsTransient = false
-        configuredTailnetRoute = apiClient.tailnetRoute
+        configuredTunnelRoute = apiClient.tunnelRoute
         installedAPIClientIdentity = apiIdentity
         installedAPIClientConfigurationGeneration = configurationGeneration
         host.installRoute(
@@ -848,7 +848,7 @@ final class ServerRouteController {
     static func probeAutomaticRoute(
         _ selection: EndpointSelection,
         credentials: ServerCredentials,
-        route: TailnetTransportRoute.Snapshot,
+        route: TunnelRoute.Snapshot,
         configuration: URLSessionConfiguration? = nil
     ) async -> Bool {
         let configuration = configuration ?? .ephemeral
@@ -857,7 +857,7 @@ final class ServerRouteController {
         configuration.urlCredentialStorage = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
-        TailnetTransportRoute.apply(to: configuration, route: route)
+        TunnelRoute.apply(to: configuration, route: route)
         let delegate = PinnedServerTrustDelegate(
             pinnedLeafFingerprint: credentials.normalizedTLSCertFingerprint,
             expectedServerName: selection.tlsServerName,
@@ -901,9 +901,9 @@ final class ServerRouteController {
         // refresh challenges; an empty/unhealthy pass leaves socket backoff alone.
         for candidate in candidates {
             let lanGeneration = lanCandidateGeneration
-            let route = TailnetTransportRoute.Snapshot.forHost(candidate.baseURL.host)
+            let route = TunnelRoute.Snapshot.forHost(candidate.baseURL.host)
             let isTailnet = candidate.transportPath == .paired
-                && TailnetTransportRoute.routes(host: credentials.host)
+                && TunnelRoute.routes(host: credentials.host)
             guard await automaticRouteReachabilityProbe(candidate, credentials, route) else { continue }
             guard let latestCredentials = host.credentials,
                   !Task.isCancelled,

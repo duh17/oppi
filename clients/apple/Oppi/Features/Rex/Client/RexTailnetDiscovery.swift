@@ -6,7 +6,7 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Rex"
 
 /// Whether a tailnet machine serves Rex's API, asked without SSH and without
 /// a sign-in: a plain `GET https://<name>/api/control` through the tailnet
-/// route (`TailnetTransportRoute`: Oppi's node's SOCKS proxy, else the system
+/// route (`TunnelRoute`: Oppi's node's SOCKS proxy, else the system
 /// network). Rex answers a GET that is not a WebSocket upgrade with
 /// `426 Upgrade Required` and a body that starts with Go's
 /// `WebSocket protocol violation`; a web server without that endpoint answers
@@ -41,7 +41,7 @@ enum RexTailnetProbe {
         configuration.timeoutIntervalForResource = seconds
         configuration.urlCache = nil
         // A machine of the node's own list is on the tailnet, whatever its name.
-        TailnetTransportRoute.applyToEveryHost(configuration, proxy: TailnetTransportRoute.proxy)
+        TunnelRoute.applyToEveryHost(configuration, proxy: TunnelRoute.proxy(for: .tailnet))
         let session = URLSession(configuration: configuration, delegate: RexProbeRedirects(), delegateQueue: nil)
         defer { session.invalidateAndCancel() }
         var request = URLRequest(url: host.url.appending(path: "api/control"))
@@ -192,7 +192,7 @@ enum RexTailnetReach: Equatable, Sendable {
 
     @MainActor
     static var current: Self {
-        if TailnetNodeController.shared.state == .running, TailnetTransportRoute.proxy != nil { return .peers }
+        if TailnetNodeController.shared.state == .running, TunnelRoute.proxy(for: .tailnet) != nil { return .peers }
         return RexTailnetPath.hasTailscaleAddress() ? .systemOnly : .none
     }
 }

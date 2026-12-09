@@ -92,7 +92,7 @@ actor APIClient: ClientLogUploading {
     let baseURL: URL
     let token: String
     let environment: OppiClientEnvironment
-    nonisolated let tailnetRoute: TailnetTransportRoute.Snapshot
+    nonisolated let tunnelRoute: TunnelRoute.Snapshot
     /// Device-key auth session. When set, the bearer comes from this session and
     /// a 401 triggers a single-flight refresh with exactly one retry.
     nonisolated private let authSessionBox = DeviceAuthSessionBox()
@@ -178,7 +178,7 @@ actor APIClient: ClientLogUploading {
         availabilityObserver: APIClientAvailabilityObserver?,
         followsRedirects: Bool = true
     ) {
-        self.tailnetRoute = .forHost(environment.baseURL.host)
+        self.tunnelRoute = .forHost(environment.baseURL.host)
         self.environment = environment
         self.baseURL = environment.baseURL
         self.token = environment.bearerToken
@@ -194,7 +194,7 @@ actor APIClient: ClientLogUploading {
         if let sessionConfiguration {
             config = sessionConfiguration
         } else {
-            config = TailnetTransportRoute.defaultSessionConfiguration(route: tailnetRoute)
+            config = TunnelRoute.defaultSessionConfiguration(route: tunnelRoute)
             config.timeoutIntervalForRequest = 15
             config.timeoutIntervalForResource = 30
         }
@@ -222,11 +222,11 @@ actor APIClient: ClientLogUploading {
     /// clients the app builds for a server; test clients keep their stub configuration.
     nonisolated private let backgroundUploadsAllowed: Bool
 
-    /// A file upload keeps going while Oppi is in the background. Not through the
-    /// in-app Tailscale node: its proxy runs in this process and stops when iOS
+    /// A file upload keeps going while Oppi is in the background. Not through an
+    /// in-app tunnel: its proxy runs in this process and stops when iOS
     /// suspends it, so such an upload waits for Oppi to come back.
     nonisolated var fileUploadsContinueInBackground: Bool {
-        backgroundUploadsAllowed && tailnetRoute.proxy == nil
+        backgroundUploadsAllowed && tunnelRoute.proxy == nil
     }
 
     private func uploadTransport(for body: AttachmentUploadBody) -> AttachmentUploadTransport {

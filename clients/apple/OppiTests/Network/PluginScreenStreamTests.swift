@@ -23,7 +23,7 @@ struct PluginScreenStreamTests {
             renewer: nil,
             tlsCertFingerprint: nil,
             tlsServerName: nil,
-            tailnetRoute: .direct
+            tunnelRoute: .direct
         )
         return PluginScreenStream(
             endpoint: { endpoint },

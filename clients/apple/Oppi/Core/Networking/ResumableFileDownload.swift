@@ -22,7 +22,7 @@ import UIKit
 /// is an offset into them.
 ///
 /// Why not a background URLSession: a server reached over the tailnet goes
-/// through the app's own SOCKS proxy (`TailnetTransportRoute`), which stops
+/// through the app's own SOCKS proxy (`TunnelRoute`), which stops
 /// when the app is suspended, so the system's download daemon could not reach
 /// it; and a background task's partial bytes come back only as resume data
 /// that replays the first request's bearer, which the device session may have

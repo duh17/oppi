@@ -68,7 +68,7 @@ final class WebSocketClient {
     private let authRenewer: StreamAuthRenewer?
     var configuredTLSServerName: String? { trustDelegate.expectedServerName }
     private var preferredEndpoint: EndpointSelection?
-    let tailnetRoute: TailnetTransportRoute.Snapshot
+    let tunnelRoute: TunnelRoute.Snapshot
     private var streamURL: URL?
     private var diagnosticSessionId: String?
     private var diagnosticWorkspaceId: String?
@@ -110,7 +110,7 @@ final class WebSocketClient {
         tlsServerName: String? = nil,
         authSession: DeviceAuthSession? = nil,
         authRenewer: StreamAuthRenewer? = nil,
-        tailnetRoute: TailnetTransportRoute.Snapshot? = nil,
+        tunnelRoute: TunnelRoute.Snapshot? = nil,
         pingInterval: Duration = WebSocketRecoveryPolicy.pingInterval,
         pingTimeout: Duration = WebSocketRecoveryPolicy.pingTimeout,
         waitForConnectionTimeout: Duration = .seconds(3),
@@ -119,7 +119,7 @@ final class WebSocketClient {
         webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
     ) {
         self.reconnectWait = reconnectDelay
-        self.tailnetRoute = tailnetRoute ?? .forHost(preferredEndpoint?.baseURL.host ?? credentials.host)
+        self.tunnelRoute = tunnelRoute ?? .forHost(preferredEndpoint?.baseURL.host ?? credentials.host)
         self.credentials = credentials
         self.authSession = authSession
         self.authRenewer = authRenewer
@@ -135,7 +135,7 @@ final class WebSocketClient {
             pinnedLeafFingerprint: pinnedFingerprint,
             expectedServerName: tlsServerName
         )
-        let config = TailnetTransportRoute.defaultSessionConfiguration(route: self.tailnetRoute)
+        let config = TunnelRoute.defaultSessionConfiguration(route: self.tunnelRoute)
         // No timeout for WebSocket — we handle keepalive ourselves
         config.timeoutIntervalForRequest = 60
         let urlSession = URLSession(
@@ -529,7 +529,7 @@ final class WebSocketClient {
         metadata["status"] = String(describing: status)
         metadata["connectionID"] = String(connectionID)
         metadata["transportPath"] = preferredEndpoint?.transportPath.rawValue ?? ConnectionTransportPath.paired.rawValue
-        metadata.merge(NetworkPathTelemetry.tags(selection: preferredEndpoint, socksGeneration: tailnetRoute.generation).logMetadata) { current, _ in current }
+        metadata.merge(NetworkPathTelemetry.tags(selection: preferredEndpoint, socksGeneration: tunnelRoute.generation).logMetadata) { current, _ in current }
         metadata["streamRole"] = diagnosticRole
         if let diagnosticSessionId {
             metadata["sessionId"] = diagnosticSessionId
@@ -924,7 +924,7 @@ final class WebSocketClient {
                 case .succeeded:
                     consecutiveFailures = 0
                     let rttMs = Double((ContinuousClock.now - pingStarted) / .milliseconds(1))
-                    NetworkPathTelemetry.recordPingRttMs(rttMs, selection: self.preferredEndpoint, socksGeneration: self.tailnetRoute.generation)
+                    NetworkPathTelemetry.recordPingRttMs(rttMs, selection: self.preferredEndpoint, socksGeneration: self.tunnelRoute.generation)
                     self.onPingAnswered?()
                     continue
 

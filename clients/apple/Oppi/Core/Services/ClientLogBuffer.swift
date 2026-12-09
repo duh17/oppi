@@ -136,7 +136,7 @@ enum ClientLog {
         }
 
         // Any tailnet name, a learned MagicDNS suffix (Headscale) included.
-        if TailnetTransportRoute.routes(host: normalized) {
+        if TunnelRoute.routes(host: normalized) {
             return "tailscale"
         }
 

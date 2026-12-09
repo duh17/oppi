@@ -148,7 +148,7 @@ final class SSHPTYSession: @unchecked Sendable {
     }
 
     /// Takes ownership of an already-connected direct socket. The socket is
-    /// deliberately not obtained from `TailnetTransportRoute`'s SOCKS path.
+    /// deliberately not obtained from `TunnelRoute`'s SOCKS path.
     static func connect(
         configuration: SSHPTYConfiguration,
         socket: Int32,

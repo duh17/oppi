@@ -21,7 +21,7 @@ struct LiveStreamPlayerTests {
                 renewer: nil,
                 tlsCertFingerprint: nil,
                 tlsServerName: nil,
-                tailnetRoute: .direct,
+                tunnelRoute: .direct,
                 pingInterval: .seconds(60),
                 webSocketFactory: sockets.makeTransport
             )
@@ -559,7 +559,7 @@ struct LiveStreamPlayerTests {
             renewer: nil,
             tlsCertFingerprint: nil,
             tlsServerName: nil,
-            tailnetRoute: .direct,
+            tunnelRoute: .direct,
             pingInterval: .seconds(60),
             webSocketFactory: sockets.makeTransport
         )

@@ -11,7 +11,7 @@ import Foundation
 struct TailnetHostMatch: Equatable, Sendable {
     /// Tailscale's own MagicDNS suffixes. Tailscale issues their certificates
     /// (`ServerTLSTrustPolicy.allowsPinnedLeaf`), and the node's SOCKS route
-    /// carries them with failover (`TailnetTransportRoute.Snapshot`).
+    /// carries them with failover (`TunnelRoute.Snapshot`).
     static let tailscaleSuffixes = ["ts.net", "beta.tailscale.net"]
 
     /// The Tailscale names alone, with nothing learned.

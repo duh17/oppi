@@ -44,7 +44,7 @@ final class DictationStreamClient: DictationTransport {
         token: String,
         tlsCertFingerprint: String?,
         tlsServerName: String? = nil,
-        tailnetRoute: TailnetTransportRoute.Snapshot? = nil,
+        tunnelRoute: TunnelRoute.Snapshot? = nil,
         currentTokenProvider: (@Sendable () async throws -> String)? = nil,
         refreshTokenProvider: (@Sendable () async throws -> String)? = nil,
         authRenewer: StreamAuthRenewer? = nil,
@@ -62,7 +62,7 @@ final class DictationStreamClient: DictationTransport {
         self.refreshTokenProvider = refreshTokenProvider
         self.authRenewer = authRenewer
 
-        let config = TailnetTransportRoute.defaultSessionConfiguration(route: tailnetRoute ?? .forHost(baseURL.host))
+        let config = TunnelRoute.defaultSessionConfiguration(route: tunnelRoute ?? .forHost(baseURL.host))
         config.timeoutIntervalForRequest = 60
         self.urlSession = URLSession(
             configuration: config,

@@ -576,7 +576,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
             }
             let inviteClient = try TailnetSameUserPairing.makeBootstrapClient(
                 nodeState: tailnet.state,
-                proxy: TailnetTransportRoute.proxy,
+                proxy: TunnelRoute.proxy(for: .tailnet),
                 baseURL: baseURL,
                 makeClient: { APIClient(baseURL: $0, token: "") }
             )
