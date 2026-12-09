@@ -211,7 +211,7 @@ final class GuidedControlComposerModel {
         guard connection.apiClient == nil else { return configuration.placeholder }
         switch connection.availability {
         case .reconnecting, .waking: return connection.availability.unavailableTitle
-        case .offline, .unpaired: break
+        case .offline, .unpaired, .wireGuardUnavailable: break
         }
         return "Connect to use guided \(configuration.domain.title.lowercased()) setup"
     }

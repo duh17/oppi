@@ -1828,7 +1828,7 @@ struct ConnectionCoordinatorTests {
 
         await TailnetHostMatch.$_currentForTesting.withValue(TailnetHostMatch(learnedSuffix: "oppi.test")) {
             await coordinator.handleTailnetRouteChange()
-            #expect(!headscaleConnection.route.needsTailnetRouteRebuild)
+            #expect(!headscaleConnection.route.needsTunnelRouteRebuild)
         }
 
         #expect(builtHosts == ["mac.oppi.test"])
@@ -1872,7 +1872,7 @@ struct ConnectionCoordinatorTests {
 
         await TailnetHostMatch.$_currentForTesting.withValue(.tailscale) {
             await coordinator.handleTailnetRouteChange()
-            #expect(!headscaleConnection.route.needsTailnetRouteRebuild)
+            #expect(!headscaleConnection.route.needsTunnelRouteRebuild)
         }
 
         #expect(builtHosts == ["mac.oppi.test"])
@@ -1921,7 +1921,7 @@ struct ConnectionCoordinatorTests {
         #expect(api.tunnelRoute.generation == 52)
         #expect(prepared.wsClient?.tunnelRoute == api.tunnelRoute)
         #expect(prepared.appEventStreamCoordinator.tunnelRoute == api.tunnelRoute)
-        #expect(!prepared.route.needsTailnetRouteRebuild)
+        #expect(!prepared.route.needsTunnelRouteRebuild)
     }
 
     @Test func verifiedDiscoveryBeforePathClassificationLogsOnceWhenPathBecomesLocal() {

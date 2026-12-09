@@ -47,23 +47,12 @@ enum WireGuardBridge {
         }
     }
 
-    /// A running tunnel and its loopback SOCKS5 proxy.
-    struct Tunnel: Equatable, Sendable {
-        let handle: Int32
-        let proxyHost: String
-        let proxyPort: UInt16
-        /// Password for the fixed `tsnet` SOCKS user, as for the tailnet proxy.
-        let proxyCredential: String
-
-        static let proxyUsername = "tsnet"
-    }
-
     struct Failure: LocalizedError, Equatable {
         let message: String
         var errorDescription: String? { message }
     }
 
-    static func start(_ config: Config) throws -> Tunnel {
+    static func start(_ config: Config) throws -> WireGuardTunnel {
         let json = try String(decoding: JSONEncoder().encode(config), as: UTF8.self)
         var addr = [CChar](repeating: 0, count: 64)
         var cred = [CChar](repeating: 0, count: 33)
@@ -76,17 +65,16 @@ enum WireGuardBridge {
             _ = tailscale_wg_stop(handle)
             throw Failure(message: "WireGuard returned an invalid proxy address.")
         }
-        return Tunnel(
+        // The SOCKS user is fixed, as for the tailnet proxy.
+        return WireGuardTunnel(
             handle: handle,
-            proxyHost: String(address[..<colon]),
-            proxyPort: port,
-            proxyCredential: string(cred)
+            proxy: TunnelSOCKSProxy(host: String(address[..<colon]), port: port, username: "tsnet", credential: string(cred))
         )
     }
 
     /// Opens a TCP connection through the tunnel and returns a socket the
     /// caller owns. Blocks with no deadline; bound it with `BlockingSocketDial`.
-    static func dial(_ tunnel: Tunnel, host: String, port: UInt16) throws -> Int32 {
+    static func dial(_ tunnel: WireGuardTunnel, host: String, port: UInt16) throws -> Int32 {
         let address = host.contains(":") ? "[\(host)]:\(port)" : "\(host):\(port)"
         var conn: Int32 = -1
         var err = [CChar](repeating: 0, count: 512)
@@ -98,8 +86,25 @@ enum WireGuardBridge {
     }
 
     /// Stops the tunnel: its proxy port closes and its connections end.
-    static func stop(_ tunnel: Tunnel) {
+    static func stop(_ tunnel: WireGuardTunnel) {
         _ = tailscale_wg_stop(tunnel.handle)
+    }
+
+    /// Whether the tunnel's loopback proxy still accepts a TCP connection. A
+    /// loopback connect answers at once: accepted, or refused once iOS has
+    /// reclaimed the listener.
+    static func isListening(_ tunnel: WireGuardTunnel) -> Bool {
+        var hints = addrinfo()
+        hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
+        hints.ai_socktype = SOCK_STREAM
+        var result: UnsafeMutablePointer<addrinfo>?
+        guard getaddrinfo(tunnel.proxy.host, String(tunnel.proxy.port), &hints, &result) == 0,
+              let info = result?.pointee else { return false }
+        defer { freeaddrinfo(result) }
+        let fd = Darwin.socket(info.ai_family, info.ai_socktype, info.ai_protocol)
+        guard fd >= 0 else { return false }
+        defer { close(fd) }
+        return Darwin.connect(fd, info.ai_addr, info.ai_addrlen) == 0
     }
 
     private static func string(_ buffer: [CChar]) -> String {
@@ -110,5 +115,50 @@ enum WireGuardBridge {
         let text = string(buffer).trimmingCharacters(in: .whitespacesAndNewlines)
         return text.isEmpty ? fallback : text
     }
+}
+
+extension WireGuardBridge.Config {
+    /// The bridge's form of a stored profile's configuration.
+    init(_ configuration: WireGuardConfiguration) {
+        self.init(
+            privateKey: configuration.privateKey.base64,
+            addresses: configuration.addresses.map(\.description),
+            mtu: configuration.mtu,
+            peers: configuration.peers.map { peer in
+                Peer(
+                    publicKey: peer.publicKey.base64,
+                    presharedKey: peer.presharedKey?.base64,
+                    endpoint: peer.endpoint.description,
+                    allowedIPs: peer.allowedIPs.map(\.description),
+                    persistentKeepalive: peer.persistentKeepalive
+                )
+            }
+        )
+    }
+}
+
+extension WireGuardTunnelController.Bridge {
+    /// TailscaleKit's tunnels. Start and stop are blocking C calls (a start may
+    /// resolve a peer's endpoint name), so they run off the main actor.
+    static let live = Self(
+        start: { configuration in
+            try await Task.detached { try WireGuardBridge.start(WireGuardBridge.Config(configuration)) }.value
+        },
+        stop: { tunnel in
+            await Task.detached { WireGuardBridge.stop(tunnel) }.value
+        },
+        isListening: { tunnel in
+            await Task.detached { WireGuardBridge.isListening(tunnel) }.value
+        }
+    )
+}
+#else
+extension WireGuardTunnelController.Bridge {
+    /// The Mac has no TailscaleKit, so no tunnel: a bound server fails closed.
+    static let live = Self(
+        start: { _ in throw WireGuardRouteError.unsupported },
+        stop: { _ in },
+        isListening: { _ in false }
+    )
 }
 #endif

@@ -4,10 +4,14 @@ import Synchronization
 
 /// An in-app tunnel that publishes a loopback SOCKS5 proxy for Oppi's own
 /// connections. Each provider publishes its proxy and generation on its own.
-enum TunnelProviderID: String, Sendable, Hashable {
+enum TunnelProviderID: Sendable, Hashable {
     /// The embedded Tailscale node (`TailnetNodeController`). It routes by host
     /// name (`TailnetHostMatch`).
     case tailnet
+    /// One WireGuard profile's tunnel (`WireGuardTunnelController`). It routes
+    /// the hosts of the servers bound to that profile
+    /// (`PairedServer.wireGuardProfileId`).
+    case wireGuard(profileId: String)
 }
 
 /// A provider's loopback SOCKS5 proxy. The tunnel dials its peers from it and
@@ -26,11 +30,57 @@ struct TunnelSOCKSProxy: Equatable, Sendable {
 /// learned MagicDNS suffix changes.
 enum TunnelRoute {
     /// Whether `host` goes through the tailnet provider's route while it runs:
-    /// a Tailscale name or one under the learned MagicDNS suffix. Callers that
-    /// prepare, wait for, or rebuild that route ask this, so they agree with
-    /// `Snapshot.forHost`.
+    /// a Tailscale name or one under the learned MagicDNS suffix, unless a
+    /// paired server binds it to WireGuard. Callers that prepare, wait for, or
+    /// rebuild that route ask this, so they agree with `Snapshot.forHost`.
     static func routes(host: String) -> Bool {
-        TailnetHostMatch.current.contains(host)
+        wireGuardProfileId(forHost: host) == nil && TailnetHostMatch.current.contains(host)
+    }
+
+    // MARK: - WireGuard bindings
+
+    /// Host (`bindingKey`) → the WireGuard profile its paired server is bound to.
+    /// `ServerStore` keeps it in step with its servers, so every transport that
+    /// builds a session for such a host, wherever it is built, routes through
+    /// that profile's tunnel or nowhere.
+    private static let wireGuardHosts = Mutex<[String: String]>([:])
+
+    /// One spelling per host, so a paired host and a URL's host agree: brackets
+    /// stripped (`PairedServer.host` keeps `[fd00::1]`, `URL.host` gives
+    /// `fd00::1`), lowercased, and IP literals in their canonical form.
+    static func bindingKey(forHost host: String) -> String {
+        var key = host.lowercased()
+        if key.hasPrefix("["), key.hasSuffix("]") { key = String(key.dropFirst().dropLast()) }
+        var v4 = in_addr()
+        var v6 = in6_addr()
+        var text = [CChar](repeating: 0, count: Int(INET6_ADDRSTRLEN))
+        let canonical = if inet_pton(AF_INET, key, &v4) == 1 {
+            inet_ntop(AF_INET, &v4, &text, socklen_t(text.count)) != nil
+        } else if inet_pton(AF_INET6, key, &v6) == 1 {
+            inet_ntop(AF_INET6, &v6, &text, socklen_t(text.count)) != nil
+        } else { false }
+        guard canonical else { return key }
+        return String(decoding: text.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, as: UTF8.self)
+    }
+
+    /// The WireGuard profile `host` is bound to, if any.
+    static func wireGuardProfileId(forHost host: String) -> String? {
+        let key = bindingKey(forHost: host)
+        return wireGuardHosts.withLock { $0[key] }
+    }
+
+    /// Applies one store's change of bindings: `removed` hosts are dropped only
+    /// while they still name the profile they were bound to, so stores that
+    /// bind other hosts are left alone.
+    static func updateWireGuardBindings(removed: [String: String], added: [String: String]) {
+        wireGuardHosts.withLock { table in
+            for (host, profileId) in removed where table[bindingKey(forHost: host)] == profileId {
+                table[bindingKey(forHost: host)] = nil
+            }
+            for (host, profileId) in added {
+                table[bindingKey(forHost: host)] = profileId
+            }
+        }
     }
 
     /// The route one host's connection applies, shared across its HTTP and
@@ -47,8 +97,14 @@ enum TunnelRoute {
     ///
     /// With no proxy published (node off or failed) every host is `.direct`,
     /// as before: a disabled or failed node never blocks system routing.
+    ///
+    /// A host bound to WireGuard is never direct: its route carries every
+    /// destination through that profile's proxy with no failover, and while the
+    /// tunnel publishes none it is blocked (`isBlocked`): sessions built on it
+    /// reach nothing.
     struct Snapshot: Sendable, Equatable {
-        /// Whose proxy this route holds; nil exactly when `proxy` is nil.
+        /// Whose proxy this route holds. Nil means direct; a WireGuard provider
+        /// with no proxy is a blocked route.
         let provider: TunnelProviderID?
         let proxy: TunnelSOCKSProxy?
         let generation: UInt64
@@ -72,9 +128,34 @@ enum TunnelRoute {
 
         static let direct = Self(provider: nil, proxy: nil, generation: 0, matchDomains: [], allowFailover: true)
 
-        /// The route for `host` under the tailnet's published proxy and the
-        /// learned suffix.
+        /// A provider is named but has no proxy to carry the route.
+        var isBlocked: Bool { provider != nil && proxy == nil }
+
+        /// The generation uploaded telemetry and client logs carry: the
+        /// tailnet's only. A WireGuard route reports 0, as a direct one does,
+        /// so uploads never tell which servers use WireGuard.
+        var telemetryGeneration: UInt64 { provider == .tailnet ? generation : 0 }
+
+        /// The route of a host bound to `profileId`: every destination through
+        /// its tunnel's published proxy, no failover; blocked while none is published.
+        static func wireGuard(profileId: String) -> Self {
+            let provider = TunnelProviderID.wireGuard(profileId: profileId)
+            let published = TunnelRoute.publication(for: provider)
+            return Self(
+                provider: provider,
+                proxy: published?.proxy,
+                generation: published?.generation ?? 0,
+                matchDomains: [],
+                allowFailover: false
+            )
+        }
+
+        /// The route for `host`: its WireGuard binding's, else the tailnet's
+        /// published proxy under the learned suffix.
         static func forHost(_ host: String?) -> Self {
+            if let host, let profileId = TunnelRoute.wireGuardProfileId(forHost: host) {
+                return wireGuard(profileId: profileId)
+            }
             let published = TunnelRoute.publication(for: .tailnet)
             return forHost(host, proxy: published?.proxy, generation: published?.generation ?? 0, match: .current)
         }
@@ -158,13 +239,18 @@ enum TunnelRoute {
         parameters.setPrivacyContext(context)
     }
 
-    /// One proxy entry for one host's route: its match domains and failover.
+    /// One proxy entry for one host's route: its match domains and failover. A
+    /// blocked route gets `blockedProxy`, so its sessions fail instead of going direct.
     static func socksConfiguration(_ route: Snapshot) -> ProxyConfiguration? {
-        guard var socks = everyHostConfiguration(route.proxy) else { return nil }
+        guard var socks = everyHostConfiguration(route.isBlocked ? blockedProxy : route.proxy) else { return nil }
         socks.matchDomains = route.matchDomains
         socks.allowFailover = route.allowFailover
         return socks
     }
+
+    /// A SOCKS proxy nothing can answer: loopback port 0 is never connectable,
+    /// so every connection through it fails before it leaves the device.
+    static let blockedProxy = TunnelSOCKSProxy(host: "127.0.0.1", port: 0, username: "blocked", credential: "blocked")
 
     /// Every destination, never failing over to the device's own network (Rex,
     /// which may speak plain HTTP that only WireGuard encrypts): should the

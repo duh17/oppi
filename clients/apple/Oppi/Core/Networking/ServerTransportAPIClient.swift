@@ -15,6 +15,12 @@ enum ServerAuthorization {
 }
 
 /// Builds the HTTPS client used by short-lived app intents and extensions.
+///
+/// A server bound to WireGuard takes its route from its own record, not from
+/// `TunnelRoute`'s host table: a background launch (Siri, Shortcuts) reads
+/// servers before `ServerStore` loads, so the table may be empty. It takes no
+/// LAN candidate, and its route is blocked unless the app's tunnel for that
+/// profile runs: an intent fails rather than reach the server directly.
 enum ServerTransportAPIClient {
     static func withClient<Result: Sendable>(
         for server: PairedServer,
@@ -30,7 +36,8 @@ enum ServerTransportAPIClient {
         operation: @Sendable (APIClient) async throws -> Result
     ) async throws -> Result {
         let credentials = server.credentials
-        let discovered = await lanEndpointProvider(credentials)
+        let boundRoute = server.wireGuardProfileId.map { TunnelRoute.Snapshot.wireGuard(profileId: $0) }
+        let discovered = boundRoute == nil ? await lanEndpointProvider(credentials) : nil
         let verified: LANDiscoveredEndpoint? = if let discovered,
                           let selection = LANEndpointSelection.select(credentials: credentials, discoveredEndpoint: discovered),
                           selection.transportPath == .lan,
@@ -40,7 +47,7 @@ enum ServerTransportAPIClient {
         guard let selection = LANEndpointSelection.select(credentials: credentials, discoveredEndpoint: verified) else {
             throw APIError.server(status: 400, message: "Unsupported HTTPS server endpoint")
         }
-        let client = try makeHTTPClient(for: server, selection: selection)
+        let client = try makeHTTPClient(for: server, selection: selection, tunnelRoute: boundRoute)
         try await httpAvailabilityProbe(client)
         return try await operation(client)
     }
@@ -54,13 +61,21 @@ enum ServerTransportAPIClient {
         }
     }
 
-    private static func makeHTTPClient(for server: PairedServer, selection: EndpointSelection) throws -> APIClient {
-        let client = APIClient(environment: OppiClientEnvironment(
-            baseURL: selection.baseURL,
-            bearerToken: server.credentials.effectiveAccessToken,
-            pinnedCertificateFingerprint: server.tlsCertFingerprint,
-            tlsServerName: selection.tlsServerName
-        ))
+    /// `tunnelRoute` nil takes the host's route (`TunnelRoute.Snapshot.forHost`).
+    private static func makeHTTPClient(
+        for server: PairedServer,
+        selection: EndpointSelection,
+        tunnelRoute: TunnelRoute.Snapshot?
+    ) throws -> APIClient {
+        let client = APIClient(
+            environment: OppiClientEnvironment(
+                baseURL: selection.baseURL,
+                bearerToken: server.credentials.effectiveAccessToken,
+                pinnedCertificateFingerprint: server.tlsCertFingerprint,
+                tlsServerName: selection.tlsServerName
+            ),
+            tunnelRoute: tunnelRoute
+        )
         guard let credential = server.deviceCredential else { return client }
         let session = DeviceAuthSession(
             credential: credential,

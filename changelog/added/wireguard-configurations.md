@@ -1,0 +1,1 @@
+- **Client:** **Settings → WireGuard** keeps WireGuard configurations, and a server can be reached through one of them on iPhone and iPad. Pairing an address inside a configuration's AllowedIPs (not a full-tunnel /0) uses it automatically. Oppi never connects such a server directly.

@@ -105,9 +105,14 @@ enum ServerConnectionLanePresentation {
         // its way reconnects this device.
         if state == .unpaired { return DevicePairingState.unpairedTitle(serverName: server.name) }
         if isPreparing, state != .connected {
+            if server.wireGuardProfileId != nil { return "Connecting over WireGuard" }
             return TunnelRoute.routes(host: server.host)
                 ? "Connecting over Tailscale"
                 : "Connecting over HTTPS/WSS"
+        }
+        // A bound server without its tunnel says why; it is never tried directly.
+        if let failure = connection?.route.wireGuardFailure, let message = failure.errorDescription {
+            return message
         }
 
         guard let connection, connection.credentials != nil else {
@@ -151,6 +156,7 @@ enum ServerConnectionLanePresentation {
             return "local network"
         }
         let host = connection.credentials?.host ?? server.host
+        if case .wireGuard? = connection.route.configuredTunnelRoute.provider { return "WireGuard" }
         guard TunnelRoute.routes(host: host) else {
             return "paired HTTPS"
         }

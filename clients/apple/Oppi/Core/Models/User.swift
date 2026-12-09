@@ -56,8 +56,7 @@ struct ServerCredentials: Codable, Sendable, Equatable {
     var transportIdentity: ServerTransportIdentity { ServerTransportIdentity(self) }
 
     var baseURL: URL? {
-        guard !host.isEmpty, (1...65_535).contains(port) else { return nil }
-        return URL(string: "\(resolvedScheme.rawValue)://\(host):\(port)")
+        resolvedScheme.baseURL(host: host, port: port)
     }
 
     enum CodingKeys: String, CodingKey {

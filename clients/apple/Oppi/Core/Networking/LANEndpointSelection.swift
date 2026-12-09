@@ -59,6 +59,14 @@ enum LANEndpointSelection {
             return paired
         }
 
+        // A server bound to WireGuard is reached through its tunnel only. A
+        // Bonjour address is another path the person did not choose; the paired
+        // address is the one the tunnel carries.
+        if let pairedHost = paired.baseURL.host, TunnelRoute.wireGuardProfileId(forHost: pairedHost) != nil {
+            logger.info("LAN rejected: server is bound to WireGuard")
+            return paired
+        }
+
         guard (1...65_535).contains(discoveredEndpoint.port) else {
             logger.warning("LAN rejected: invalid port \(discoveredEndpoint.port)")
             return paired

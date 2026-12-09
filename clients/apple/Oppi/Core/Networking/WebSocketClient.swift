@@ -529,7 +529,7 @@ final class WebSocketClient {
         metadata["status"] = String(describing: status)
         metadata["connectionID"] = String(connectionID)
         metadata["transportPath"] = preferredEndpoint?.transportPath.rawValue ?? ConnectionTransportPath.paired.rawValue
-        metadata.merge(NetworkPathTelemetry.tags(selection: preferredEndpoint, socksGeneration: tunnelRoute.generation).logMetadata) { current, _ in current }
+        metadata.merge(NetworkPathTelemetry.tags(selection: preferredEndpoint, socksGeneration: tunnelRoute.telemetryGeneration).logMetadata) { current, _ in current }
         metadata["streamRole"] = diagnosticRole
         if let diagnosticSessionId {
             metadata["sessionId"] = diagnosticSessionId
@@ -924,7 +924,7 @@ final class WebSocketClient {
                 case .succeeded:
                     consecutiveFailures = 0
                     let rttMs = Double((ContinuousClock.now - pingStarted) / .milliseconds(1))
-                    NetworkPathTelemetry.recordPingRttMs(rttMs, selection: self.preferredEndpoint, socksGeneration: self.tunnelRoute.generation)
+                    NetworkPathTelemetry.recordPingRttMs(rttMs, selection: self.preferredEndpoint, socksGeneration: self.tunnelRoute.telemetryGeneration)
                     self.onPingAnswered?()
                     continue
 

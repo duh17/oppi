@@ -45,6 +45,12 @@ Remote transport is authenticated HTTPS/WSS over LAN, Tailscale, or a public HTT
 - Server: `server/src/tailnet-names.ts` owns the suffix set (Tailscale's plus `CurrentTailnet.MagicDNSSuffix` with MagicDNS on) and is the one `tailscale status --json` parser; invites, tailscale TLS checks and same-user pairing read it.
 - TailscaleKit is not tracked (the Go archive exceeds the file-size limit). `clients/apple/scripts/build-tailscalekit.sh` builds the pinned libtailscale commit into `clients/apple/Vendor/TailscaleKit/` with `OMIT_FEATURES` (its comments list what must stay compiled in), cached in `~/Library/Caches/oppi-tailscalekit/<build-id>/` and embedded unsigned with Code Sign On Copy.
 
+## In-app WireGuard (iOS)
+
+- `WireGuardTunnelController` (owned by `ConnectionCoordinator`) starts a profile's tunnel when a bound server prepares its route, stops it when no server uses it, and stops all tunnels when iOS suspends Oppi; foreground rebuilds start them again. One profile's starts and stops are chained.
+- `ServerStore` mirrors bindings into `TunnelRoute`, so every session to a bound host uses that tunnel for every destination, no failover. Without a published proxy the route is blocked (`isBlocked`), never direct; a missing or failed profile builds no client (`wireGuardUnavailable`). Bound hosts take no LAN candidate and no tailnet rebuild. Hosts are keyed by `TunnelRoute.bindingKey` (no brackets, canonical IP), so `[fd00::1]` and `URL.host` agree. Intents take the route from the server's record (`ServerTransportAPIClient`), since a background launch reads servers before `ServerStore` loads.
+- Pairing a new IP inside exactly one profile's AllowedIPs (longest prefix; a tie binds none; /0 never) goes through it and saves the binding. Not carried: names inside the tunnel, SSH, Rex, Catalyst, the Share extension (bound servers hidden). Logs say only `wireguard`; uploads report `socksGeneration` 0.
+
 ## Machine setup over SSH
 
 `SSHPreflightViewController` (Set Up a Computer) signs in to ordinary sshd to check, install, and pair.

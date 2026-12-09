@@ -417,20 +417,21 @@ enum InviteBootstrapService {
         coordinator: ConnectionCoordinator,
         onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
         confirmTrust: @MainActor (String) async -> Bool,
-        apiFactory: @MainActor (URL, String, String?) -> any InviteBootstrapAPI = { baseURL, token, tlsCertFingerprint in
-            APIClient(baseURL: baseURL, token: token, tlsCertFingerprint: tlsCertFingerprint)
-        },
+        /// nil builds `APIClient`s on the pairing's route (its WireGuard tunnel, if any).
+        apiFactory: (@MainActor (URL, String, String?) -> any InviteBootstrapAPI)? = nil,
         deviceKeyProvider: @MainActor () throws -> any DeviceKey = {
             try DeviceKeyProvider.shared.loadOrCreate()
         },
         sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws -> InviteEnrollment {
-        try await save(credentials: credentials, serverStore: serverStore, coordinator: coordinator) { existing in
+        try await save(credentials: credentials, serverStore: serverStore, coordinator: coordinator) { existing, route in
             try await validateAndBootstrap(
                 credentials: credentials,
                 existingCredentials: existing,
                 confirmTrust: confirmTrust,
-                apiFactory: apiFactory,
+                apiFactory: apiFactory ?? { baseURL, token, tlsCertFingerprint in
+                    APIClient(baseURL: baseURL, token: token, tlsCertFingerprint: tlsCertFingerprint, tunnelRoute: route)
+                },
                 deviceKeyProvider: deviceKeyProvider,
                 onWaitingForApproval: onWaitingForApproval,
                 sleep: sleep
@@ -441,25 +442,45 @@ enum InviteBootstrapService {
     /// Pairs through `bootstrap`, given the saved credentials for this server
     /// (by fingerprint, else host and port), then saves the result. Cancelling
     /// the task before the save keeps the pairing out of the store.
+    ///
+    /// A server bound to WireGuard pairs through its tunnel; so does a new
+    /// server whose address is inside one configuration's AllowedIPs, which is
+    /// then saved bound to it (`ConnectionCoordinator.beginWireGuardPairing`).
+    /// `bootstrap` gets that route; nil is the host's usual one.
     @MainActor
     fileprivate static func save(
         credentials: ServerCredentials,
         serverStore: ServerStore,
         coordinator: ConnectionCoordinator,
-        bootstrap: @MainActor (_ existing: ServerCredentials?) async throws -> InviteBootstrapResult
+        bootstrap: @MainActor (_ existing: ServerCredentials?, _ route: TunnelRoute.Snapshot?) async throws -> InviteBootstrapResult
     ) async throws -> InviteEnrollment {
-        let existing = credentials.normalizedServerFingerprint.flatMap {
-            serverStore.server(for: $0)?.credentials
-        } ?? serverStore.server(forHost: credentials.host, port: credentials.port)?.credentials
+        let existingServer = credentials.normalizedServerFingerprint.flatMap {
+            serverStore.server(for: $0)
+        } ?? serverStore.server(forHost: credentials.host, port: credentials.port)
         let attempt = coordinator.beginPairingAttempt()
-        let result = try await bootstrap(existing)
+        let wireGuardProfileId: String?
+        do {
+            wireGuardProfileId = try await coordinator.beginWireGuardPairing(host: credentials.host, existing: existingServer)
+        } catch is CancellationError {
+            throw PairingEnrollment.Failure.cancelled
+        } catch {
+            // Nothing was sent, so the code is still good.
+            throw InviteBootstrapError(message: error.localizedDescription, recovery: .retry)
+        }
+        defer { if let wireGuardProfileId { coordinator.endWireGuardPairing(profileId: wireGuardProfileId) } }
+        let result = try await bootstrap(
+            existingServer?.credentials,
+            wireGuardProfileId.map { TunnelRoute.Snapshot.wireGuard(profileId: $0) }
+        )
         if Task.isCancelled { throw PairingEnrollment.Failure.cancelled }
-        guard let pairedServer = PairedServer(
+        guard var pairedServer = PairedServer(
             from: result.effectiveCredentials,
             sortOrder: serverStore.servers.count
         ) else {
             throw InviteBootstrapError(message: "Missing server fingerprint", recovery: .newCode)
         }
+        // A re-pair keeps the stored binding (`ServerStore.persistServer`).
+        if existingServer == nil { pairedServer.wireGuardProfileId = wireGuardProfileId }
         // Committed: the server enrolled this device and the wait (with its
         // Cancel) has ended. A newer attempt only takes the selection.
         let outcome = await coordinator.addEnrolledServer(pairedServer, attempt: attempt)
@@ -490,11 +511,13 @@ enum E2EAppAuthBootstrap {
             credentials: credentials,
             serverStore: serverStore,
             coordinator: coordinator
-        ) { existing in
+        ) { existing, route in
             if shouldReuseExistingPairing(existing: existing, invite: credentials), let existing {
                 return InviteBootstrapResult(effectiveCredentials: existing, sessions: [])
             }
-            return try await pairInvite(credentials: credentials)
+            return try await pairInvite(credentials: credentials, apiFactory: { baseURL, token, tlsCertFingerprint in
+                APIClient(baseURL: baseURL, token: token, tlsCertFingerprint: tlsCertFingerprint, tunnelRoute: route)
+            })
         }
     }
 

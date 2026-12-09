@@ -40,9 +40,12 @@ enum ShareQuickSessionCredentialStore {
             .sorted { $0.sortOrder < $1.sortOrder }
     }
 
-    /// The server's base URL when it is HTTPS. Sharing never sends over plain HTTP.
+    /// The server's base URL when it is HTTPS. Sharing never sends over plain HTTP,
+    /// nor to a server bound to WireGuard: the extension runs no tunnel, and a
+    /// direct send would go around the one the person chose.
     static func endpoint(of server: PairedServer) -> URL? {
-        guard let url = server.baseURL, ServerTLSTrustPolicy.requiresHTTPS(scheme: url.scheme) else {
+        guard server.wireGuardProfileId == nil,
+              let url = server.baseURL, ServerTLSTrustPolicy.requiresHTTPS(scheme: url.scheme) else {
             return nil
         }
         return url

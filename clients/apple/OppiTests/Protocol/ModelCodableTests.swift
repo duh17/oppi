@@ -346,6 +346,19 @@ struct ServerCredentialsTests {
         #expect(creds.normalizedTLSCertFingerprint == "sha256:testleaf")
     }
 
+    @Test(arguments: [
+        ("fd66::1", "https://[fd66::1]:7749"),
+        ("[fd66::1]", "https://[fd66::1]:7749"),
+        ("192.168.1.10", "https://192.168.1.10:7749"),
+        ("my-server.ts.net", "https://my-server.ts.net:7749"),
+    ])
+    func baseURLFormatsHostKinds(host: String, expectedURL: String) throws {
+        let creds = ServerCredentials(host: host, port: 7749, token: "sk_test", name: "Test")
+        let url = try #require(creds.baseURL)
+        #expect(url.absoluteString == expectedURL)
+        #expect(url.host == host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+    }
+
     @Test func credentialsCodableRoundTrip() throws {
         let json = """
         {"host":"10.0.0.1","port":8080,"token":"sk_abc","name":"Dev"}

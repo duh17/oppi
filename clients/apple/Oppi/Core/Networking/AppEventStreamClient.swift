@@ -128,7 +128,7 @@ final class AppEventStreamClient {
         self.url = url
         let route = tunnelRoute ?? .forHost(url.host)
         self.tunnelRoute = route
-        self.routeTags = NetworkPathTelemetry.tags(selection: EndpointSelection(baseURL: url, transportPath: transportPath), socksGeneration: route.generation)
+        self.routeTags = NetworkPathTelemetry.tags(selection: EndpointSelection(baseURL: url, transportPath: transportPath), socksGeneration: route.telemetryGeneration)
         self.token = token
         self.leftoverExpiresAtMs = leftoverExpiresAtMs
         self.currentTokenProvider = currentTokenProvider

@@ -43,6 +43,32 @@ struct InviteBootstrapServiceTests {
         #expect(result.effectiveCredentials.deviceCredential?.accessToken == "at_paired")
     }
 
+    @Test func bareIPv6InviteUsesBracketedBaseURL() async throws {
+        let log = InviteBootstrapCallLog()
+        let pairingAPI = RecordingInviteBootstrapAPI(log: log, accessToken: "at_ipv6")
+        let authenticatedAPI = RecordingInviteBootstrapAPI(log: log)
+        var apis = [pairingAPI, authenticatedAPI]
+        var capturedURLs: [URL] = []
+
+        let result = try await InviteBootstrapService.validateAndBootstrap(
+            credentials: credentials(host: "fd66::1"),
+            existingCredentials: nil,
+            confirmTrust: { _ in true },
+            apiFactory: { baseURL, _, _ in
+                capturedURLs.append(baseURL)
+                return apis.removeFirst()
+            },
+            deviceKeyProvider: { InMemoryP256DeviceKey() }
+        )
+
+        #expect(capturedURLs.map(\.absoluteString) == [
+            "https://[fd66::1]:443",
+            "https://[fd66::1]:443",
+        ])
+        #expect(result.effectiveCredentials.host == "fd66::1")
+        #expect(result.effectiveCredentials.baseURL?.absoluteString == "https://[fd66::1]:443")
+    }
+
     @Test func incompletePairingResponseFailsClosed() async throws {
         let log = InviteBootstrapCallLog()
         let pairingAPI = RecordingInviteBootstrapAPI(log: log, incompleteResponse: true)

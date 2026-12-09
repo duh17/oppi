@@ -83,6 +83,12 @@ final class ServerRouteController {
         node.startIfEnabled()
         try await node.waitUntilCurrentGenerationProxyReady(timeout: .seconds(6))
     }
+    /// Starts the bound WireGuard profile's tunnel and returns once its proxy is
+    /// published; throws `WireGuardRouteError`. The coordinator sets its
+    /// `WireGuardTunnelController`; with none, a bound server never connects.
+    @ObservationIgnored var prepareWireGuardProxy: @MainActor (_ profileId: String) async throws -> Void = { _ in
+        throw WireGuardRouteError.unsupported
+    }
 
     // The setup inputs of the current configuration, reused by every rebuild.
     @ObservationIgnored private var configuredHTTPBootstrapDeadlineFactory: ServerConnectionBootstrapDeadlineFactory = {
@@ -102,6 +108,9 @@ final class ServerRouteController {
     /// clear (unreachable, timeout, 408, 5xx), not an answer like 401 or 404.
     private var retryableFailureIsTransient = false
     private(set) var configuredTunnelRoute: TunnelRoute.Snapshot = .direct
+    /// Why the last setup pass of a server bound to WireGuard built no client
+    /// (`WireGuardRouteError`). Such a server is never tried directly.
+    private(set) var wireGuardFailure: WireGuardRouteError?
     var configuredSOCKSGeneration: UInt64 { configuredTunnelRoute.generation }
     private var lanDemotionTask: (id: UUID, task: Task<Void, Never>)?
     private var pendingLANPromotion = false
@@ -171,7 +180,9 @@ final class ServerRouteController {
         self.host = host
     }
 
-    var needsTailnetRouteRebuild: Bool {
+    /// The installed route is not the one its host would get now: an in-app
+    /// tunnel's proxy appeared, moved, or went away since it was built.
+    var needsTunnelRouteRebuild: Bool {
         guard let host else { return true }
         guard let credentials = host.credentials else { return true }
         return host.transportPath != .lan && configuredTunnelRoute != .forHost(credentials.host)
@@ -256,6 +267,7 @@ final class ServerRouteController {
         transportConfigurationGeneration &+= 1
         let generation = transportConfigurationGeneration
         activeTransportConfigurationGenerations.insert(generation)
+        wireGuardFailure = nil
         // This pass replaces a pending retry wait; its own failure arms the next.
         rebuildRetry?.task?.cancel()
         rebuildRetry?.task = nil
@@ -348,6 +360,26 @@ final class ServerRouteController {
                     guard !Task.isCancelled,
                           transportConfigurationGeneration == configurationGeneration else { return false }
                 }
+                // A server bound to WireGuard goes through its tunnel or nowhere:
+                // without the tunnel's proxy no client is built, so nothing is
+                // sent directly. LAN never applies (`LANEndpointSelection.select`).
+                if candidate.transportPath == .paired,
+                   let profileId = TunnelRoute.wireGuardProfileId(forHost: credentials.host) {
+                    do {
+                        try await prepareWireGuardProxy(profileId)
+                        if TunnelRoute.Snapshot.forHost(candidate.baseURL.host).isBlocked {
+                            throw WireGuardRouteError.stopped
+                        }
+                    } catch is CancellationError {
+                        return false
+                    } catch {
+                        guard transportConfigurationGeneration == configurationGeneration else { return false }
+                        failWithoutWireGuard(error as? WireGuardRouteError ?? .startFailed(error.localizedDescription))
+                        return false
+                    }
+                    guard !Task.isCancelled,
+                          transportConfigurationGeneration == configurationGeneration else { return false }
+                }
                 let candidateLANGeneration = lanCandidateGeneration
                 let prepared = makeCandidateAPIClient(
                     credentials: credentials,
@@ -367,17 +399,17 @@ final class ServerRouteController {
                     NetworkPathTelemetry.recordHandshake(
                         selection: candidate,
                         durationMs: handshakeMs,
-                        socksGeneration: route.generation
+                        socksGeneration: route.telemetryGeneration
                     )
                     guard transportConfigurationGeneration == configurationGeneration else { return false }
                     if candidate.transportPath == .lan,
                        candidateLANGeneration != lanCandidateGeneration || !NetworkPathTelemetry.allowsLAN(pathType: networkPathType()) {
                         continue
                     }
-                    // A route built on the node's proxy still counts after
+                    // A route built on a tunnel's proxy still counts after
                     // the suffix that put it there is gone (no failover).
                     if candidate.transportPath == .paired,
-                       TunnelRoute.routes(host: credentials.host) || route.provider == .tailnet,
+                       TunnelRoute.routes(host: credentials.host) || route.provider != nil,
                        route != .forHost(candidate.baseURL.host),
                        tailnetRestartsUsed < Self.maxTailnetRestarts {
                         // The API session already captured its proxy. Never bind streams
@@ -394,7 +426,7 @@ final class ServerRouteController {
                         )
                     }
                     if candidate.transportPath == .lan { pendingLANPromotion = false }
-                    NetworkPathTelemetry.recordRouteCommitted(selection: candidate, socksGeneration: route.generation)
+                    NetworkPathTelemetry.recordRouteCommitted(selection: candidate, socksGeneration: route.telemetryGeneration)
                     commit(
                         credentials: credentials,
                         selection: candidate,
@@ -413,7 +445,7 @@ final class ServerRouteController {
                         selection: candidate,
                         durationMs: handshakeMs,
                         error: error,
-                        socksGeneration: route.generation
+                        socksGeneration: route.telemetryGeneration
                     )
                     if candidate.transportPath == .lan,
                        transportConfigurationGeneration == configurationGeneration {
@@ -452,6 +484,18 @@ final class ServerRouteController {
         }
     }
 
+    /// The bound tunnel is not there. Boundaries (foreground, network path, a
+    /// binding change) and Retry try again; no timer does, and no direct route.
+    private func failWithoutWireGuard(_ failure: WireGuardRouteError) {
+        wireGuardFailure = failure
+        transportFailureDisposition = .retryable
+        retryableFailureIsTransient = false
+        ClientLog.warning("Network", "WireGuard route unavailable; not connecting", metadata: [
+            "provider": "wireguard",
+            "reason": failure.kind,
+        ])
+    }
+
     private func isRouteAvailabilityFailure(_ error: Error) -> Bool {
         ServerRouteFailure.mayAdvance(after: error)
     }
@@ -464,8 +508,8 @@ final class ServerRouteController {
         activeTransportConfigurationGenerations.remove(generation)
         if result, transportConfigurationGeneration == generation,
            let credentials = host.credentials,
-           TunnelRoute.routes(host: credentials.host) || configuredTunnelRoute.provider == .tailnet,
-           needsTailnetRouteRebuild,
+           TunnelRoute.routes(host: credentials.host) || configuredTunnelRoute.provider != nil,
+           needsTunnelRouteRebuild,
            tailnetRestartsUsed < Self.maxTailnetRestarts {
             let rebuilt = await reconfigureForExplicitRetry(
                 credentials: credentials,
@@ -902,15 +946,15 @@ final class ServerRouteController {
         for candidate in candidates {
             let lanGeneration = lanCandidateGeneration
             let route = TunnelRoute.Snapshot.forHost(candidate.baseURL.host)
-            let isTailnet = candidate.transportPath == .paired
-                && TunnelRoute.routes(host: credentials.host)
+            let isTunnel = candidate.transportPath == .paired
+                && (TunnelRoute.routes(host: credentials.host) || route.provider != nil)
             guard await automaticRouteReachabilityProbe(candidate, credentials, route) else { continue }
             guard let latestCredentials = host.credentials,
                   !Task.isCancelled,
                   transportConfigurationGeneration == generation,
                   transportFailureDisposition != .failClosed,
                   latestCredentials.transportIdentity == credentials.transportIdentity,
-                  !isTailnet || route == .forHost(candidate.baseURL.host),
+                  !isTunnel || route == .forHost(candidate.baseURL.host),
                   candidate.transportPath != .lan
                     || (lanCandidateGeneration == lanGeneration
                         && NetworkPathTelemetry.allowsLAN(pathType: networkPathType())) else { return false }

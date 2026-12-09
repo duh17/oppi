@@ -30,7 +30,9 @@ final class ServerStore {
         }
     }
 
-    private(set) var servers: [PairedServer] = []
+    private(set) var servers: [PairedServer] = [] {
+        didSet { applyWireGuardBindings(from: oldValue) }
+    }
     private(set) var loadState: LoadState = .unloaded
     /// Indexed servers whose Keychain record could not be read. They are
     /// still paired: index writes keep them, so a transient read failure
@@ -38,6 +40,11 @@ final class ServerStore {
     @ObservationIgnored private var unreadableServerIds: [String] = []
     @ObservationIgnored private let loadServers: () throws -> PairedServerKeychain.Read<PairedServer>
     @ObservationIgnored private let saveServer: (PairedServer, _ replacingStoredDeviceCredential: Bool) throws -> Void
+    /// Called after the servers' WireGuard bindings change: a server added or
+    /// removed with one, or bound elsewhere. Its argument is the servers that
+    /// stayed paired but whose route changed: bound differently, or sharing a
+    /// host whose binding changed.
+    @ObservationIgnored var onWireGuardBindingsChange: (@MainActor (_ reboundServerIds: [String]) -> Void)?
 
     init(
         loadServers: @escaping () throws -> PairedServerKeychain.Read<PairedServer> = KeychainService.loadServers,
@@ -202,6 +209,36 @@ final class ServerStore {
         }
         saveIndex()
         return merged
+    }
+
+    /// Keeps `TunnelRoute`'s host bindings in step with `servers`, so every
+    /// transport to a bound server's host uses its tunnel, and reports the change.
+    private func applyWireGuardBindings(from old: [PairedServer]) {
+        func bindings(_ servers: [PairedServer]) -> [String: String] {
+            Dictionary(
+                servers.compactMap { server in
+                    server.wireGuardProfileId.map { (TunnelRoute.bindingKey(forHost: server.host), $0) }
+                },
+                uniquingKeysWith: { first, _ in first }
+            )
+        }
+        let before = bindings(old)
+        let after = bindings(servers)
+        guard before != after else { return }
+        TunnelRoute.updateWireGuardBindings(
+            removed: before.filter { after[$0.key] != $0.value },
+            added: after.filter { before[$0.key] != $0.value }
+        )
+        // Routes are by host, so a server whose host changed binding takes the
+        // new route even when its own binding did not change.
+        let changedHosts = Set(before.keys).union(after.keys).filter { before[$0] != after[$0] }
+        let oldBindings = Dictionary(old.map { ($0.id, $0.wireGuardProfileId) }, uniquingKeysWith: { first, _ in first })
+        let rebound = servers.filter { server in
+            guard let oldBinding = oldBindings[server.id] else { return false }
+            return oldBinding != server.wireGuardProfileId
+                || changedHosts.contains(TunnelRoute.bindingKey(forHost: server.host))
+        }
+        onWireGuardBindingsChange?(rebound.map(\.id))
     }
 
     /// Look up a server by fingerprint ID.

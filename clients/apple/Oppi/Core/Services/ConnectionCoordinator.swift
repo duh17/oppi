@@ -149,6 +149,16 @@ final class ConnectionCoordinator {
     let serverStore: ServerStore
     /// This device's WireGuard profiles, which paired servers bind to.
     let wireGuardProfiles: WireGuardProfileStore
+    /// The tunnels of the profiles bound servers use: started when such a
+    /// server's route is prepared, stopped when no server uses them or the app
+    /// closes its connections for suspension.
+    let wireGuardTunnels: WireGuardTunnelController
+    /// Profiles a pairing in flight goes through; their tunnels stay up until it ends.
+    private var pairingWireGuardProfileIds: [String: Int] = [:]
+    #if DEBUG
+    /// The last handling of a WireGuard binding or route change, for tests to await.
+    var _wireGuardChangeHandlingForTesting: Task<Void, Never>?
+    #endif
     /// nil uses `TimelineCache.shared`, resolved on first use: creating it
     /// prepares the cache directory, which must wait for protected data, and
     /// the app builds the coordinator at launch, possibly while locked.
@@ -276,6 +286,7 @@ final class ConnectionCoordinator {
     init(
         serverStore: ServerStore,
         wireGuardProfiles: WireGuardProfileStore = WireGuardProfileStore(),
+        wireGuardBridge: WireGuardTunnelController.Bridge = .live,
         lanDiscovery: LANDiscovery = LANDiscovery(),
         timelineCache: TimelineCache? = nil,
         fileBrowserCache: FileBrowserCache = .shared,
@@ -283,6 +294,7 @@ final class ConnectionCoordinator {
     ) {
         self.serverStore = serverStore
         self.wireGuardProfiles = wireGuardProfiles
+        wireGuardTunnels = WireGuardTunnelController(profiles: wireGuardProfiles, bridge: wireGuardBridge)
         injectedTimelineCache = timelineCache
         self.fileBrowserCache = fileBrowserCache
         self.seenStorage = seenStorage
@@ -304,6 +316,12 @@ final class ConnectionCoordinator {
         )
         lanDiscovery.onUpdate = { [weak self] endpoints in
             self?.applyLANDiscovery(endpoints)
+        }
+        wireGuardTunnels.onRouteChange = { [weak self] profileId in
+            self?.trackWireGuardChange { await self?.handleWireGuardRouteChange(profileId: profileId) }
+        }
+        serverStore.onWireGuardBindingsChange = { [weak self] reboundServerIds in
+            self?.trackWireGuardChange { await self?.handleWireGuardBindingsChange(reboundServerIds: reboundServerIds) }
         }
     }
 
@@ -636,6 +654,9 @@ final class ConnectionCoordinator {
         preparationID: UUID
     ) async -> Bool {
         connection.route.networkPathType = networkPathType
+        connection.route.prepareWireGuardProxy = { [wireGuardTunnels] profileId in
+            try await wireGuardTunnels.prepare(profileId: profileId)
+        }
         let deviceCredentialObserver: ServerConnectionDeviceCredentialObserver = { [weak self, weak connection] result in
             guard let self, let connection,
                   let serverId = credentials.normalizedServerFingerprint,
@@ -839,13 +860,103 @@ final class ConnectionCoordinator {
         }
         let serverIds = tailnetServers
             .filter { !preparingServerIds.contains($0.id) }
-            .filter { connections[$0.id]?.route.needsTailnetRouteRebuild ?? true }
+            .filter { connections[$0.id]?.route.needsTunnelRouteRebuild ?? true }
             .map(\.id)
         // Rebuild concurrently; one slow server must not delay the others.
         let retries = serverIds.map { serverId in
             Task { await retryServerConnection(serverId) }
         }
         for retry in retries { await retry.value }
+    }
+
+    // MARK: - WireGuard
+
+    private func trackWireGuardChange(_ work: @escaping @MainActor () async -> Void) {
+        let task = Task { @MainActor in await work() }
+        #if DEBUG
+        _wireGuardChangeHandlingForTesting = task
+        #else
+        _ = task
+        #endif
+    }
+
+    /// A WireGuard tunnel's proxy appeared or went away. Rebuild the servers
+    /// bound to it whose installed route is not the current one; a tailnet
+    /// change never reaches them (`TunnelRoute.routes(host:)`).
+    func handleWireGuardRouteChange(profileId: String) async {
+        let bound = serverStore.servers.filter { $0.wireGuardProfileId == profileId }
+        // A server mid-setup read the old route (or none): one more pass after it ends.
+        for server in bound where preparingServerIds.contains(server.id) {
+            await recoverUnconfiguredServerAfterBoundary(server.id)
+        }
+        await rebuildStaleWireGuardRoutes(bound.filter { !preparingServerIds.contains($0.id) })
+    }
+
+    /// Bindings changed (B2's server row, a profile deletion, a pairing, a
+    /// removal). Tunnels nobody uses stop; a server whose route changed (its own
+    /// binding, or that of a server at its host) reconnects on its new route.
+    func handleWireGuardBindingsChange(reboundServerIds: [String]) async {
+        stopUnusedWireGuardTunnels()
+        let retries = reboundServerIds
+            .filter { connections[$0] != nil && serverStore.server(for: $0) != nil }
+            .map { serverId in Task { await retryServerConnection(serverId) } }
+        for retry in retries { await retry.value }
+    }
+
+    private func stopUnusedWireGuardTunnels() {
+        let bound = Set(serverStore.servers.compactMap(\.wireGuardProfileId))
+        wireGuardTunnels.retain(profileIds: bound.union(pairingWireGuardProfileIds.keys))
+    }
+
+    /// Bound servers whose installed route no longer matches their tunnel (it
+    /// stopped while the app was away, or moved) set up again, which starts it.
+    private func rebuildStaleWireGuardRoutes(_ servers: [PairedServer]) async {
+        let retries = servers
+            .filter { $0.wireGuardProfileId != nil }
+            .filter { connections[$0.id]?.route.needsTunnelRouteRebuild ?? false }
+            .map { server in Task { await retryServerConnection(server.id) } }
+        for retry in retries { await retry.value }
+    }
+
+    /// The WireGuard profile a pairing with `host` goes through, its tunnel
+    /// started: a known server's own binding, else, for a server this device
+    /// has not paired, the one profile whose AllowedIPs hold the address with
+    /// the longest prefix. A tie binds none. Call `endWireGuardPairing` after.
+    func beginWireGuardPairing(host: String, existing: PairedServer?) async throws -> String? {
+        let profileId: String?
+        if let existing {
+            profileId = existing.wireGuardProfileId
+        } else {
+            if wireGuardProfiles.loadState != .loaded { wireGuardProfiles.load() }
+            switch WireGuardTunnelController.pairingMatch(forHost: host, among: wireGuardProfiles.profiles) {
+            case .none:
+                profileId = nil
+            case .profile(let id):
+                profileId = id
+            case .ambiguous:
+                ClientLog.info("Pairing", "Address is in more than one WireGuard configuration; pairing without WireGuard")
+                profileId = nil
+            }
+        }
+        guard let profileId else { return nil }
+        ClientLog.info("Pairing", "Pairing through WireGuard", metadata: ["provider": "wireguard"])
+        pairingWireGuardProfileIds[profileId, default: 0] += 1
+        do {
+            try await wireGuardTunnels.prepare(profileId: profileId)
+        } catch {
+            endWireGuardPairing(profileId: profileId)
+            throw error
+        }
+        return profileId
+    }
+
+    func endWireGuardPairing(profileId: String) {
+        if let count = pairingWireGuardProfileIds[profileId], count > 1 {
+            pairingWireGuardProfileIds[profileId] = count - 1
+        } else {
+            pairingWireGuardProfileIds[profileId] = nil
+        }
+        stopUnusedWireGuardTunnels()
     }
 
     /// Build a signature from non-loopback interface types + names.
@@ -1257,6 +1368,12 @@ final class ConnectionCoordinator {
         sceneIsActive = true
         for connection in connections.values { connection.route.sceneIsActive = true }
         for serverId in initialSetupRetries.keys { armInitialSetupRetry(serverId) }
+        // Tunnels stopped when the app closed its connections; bound servers
+        // start theirs again by setting up.
+        trackWireGuardChange { [weak self] in
+            guard let self else { return }
+            await self.rebuildStaleWireGuardRoutes(self.serverStore.servers.filter { !self.preparingServerIds.contains($0.id) })
+        }
     }
 
     /// The scene is inactive or in the background: stop waiting. The retry keeps
@@ -1441,10 +1558,14 @@ final class ConnectionCoordinator {
         connections.values.contains { $0.audioPlayer.hasActiveLiveTransportPlayback }
     }
 
+    /// Closes every server's sockets and stops the WireGuard tunnels: iOS is
+    /// about to suspend Oppi, and a suspended app's tunnel cannot run. The next
+    /// foreground sets bound servers up again (`sceneDidBecomeActive`).
     func prepareAllForBackground() {
         for connection in connections.values {
             connection.prepareForBackground()
         }
+        wireGuardTunnels.stopAll()
     }
 
     /// Find a session by ID across all servers.

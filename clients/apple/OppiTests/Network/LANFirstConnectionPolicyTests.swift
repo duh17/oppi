@@ -175,7 +175,7 @@ struct LANFirstConnectionPolicyTests {
             generation: original.generation &+ 50,
             for: .tailnet
         )
-        #expect(connection.route.needsTailnetRouteRebuild)
+        #expect(connection.route.needsTunnelRouteRebuild)
         await connection.route.reevaluateNetworkEndpointAtBoundary()
         #expect(connection.wsClient !== socket)
         #expect(connection.transportPath == .paired)
@@ -227,7 +227,7 @@ struct LANFirstConnectionPolicyTests {
         })
         #expect(configured)
         #expect(bootstraps == 3)
-        #expect(connection.route.needsTailnetRouteRebuild)
+        #expect(connection.route.needsTunnelRouteRebuild)
     }
 
     /// A Headscale name prepares the node's proxy and commits on the current
@@ -251,9 +251,9 @@ struct LANFirstConnectionPolicyTests {
                 return self.info
             })
             #expect(configured)
-            #expect(!connection.route.needsTailnetRouteRebuild)
+            #expect(!connection.route.needsTunnelRouteRebuild)
             TunnelRoute.publish(proxy, generation: 301, for: .tailnet)
-            #expect(connection.route.needsTailnetRouteRebuild)
+            #expect(connection.route.needsTunnelRouteRebuild)
         }
         #expect(preparations == 1)
         #expect(bootstraps == 1)
@@ -287,7 +287,7 @@ struct LANFirstConnectionPolicyTests {
         gate.release()
         #expect(await configuration.value)
         #expect(connection.route.configuredSOCKSGeneration == 42)
-        #expect(!connection.route.needsTailnetRouteRebuild)
+        #expect(!connection.route.needsTunnelRouteRebuild)
         cleanup(connection)
     }
 
@@ -416,7 +416,7 @@ struct LANFirstConnectionPolicyTests {
         #expect(oldAPI.tunnelRoute.generation == 11)
         #expect(oldSocket.tunnelRoute == oldAPI.tunnelRoute)
         #expect(connection.appEventStreamCoordinator.tunnelRoute == oldAPI.tunnelRoute)
-        #expect(connection.route.needsTailnetRouteRebuild)
+        #expect(connection.route.needsTunnelRouteRebuild)
 
         await connection.route.reevaluateNetworkEndpointAtBoundary()
         let newAPI = try #require(connection.apiClient)
@@ -424,7 +424,7 @@ struct LANFirstConnectionPolicyTests {
         #expect(connection.wsClient?.tunnelRoute == newAPI.tunnelRoute)
         #expect(connection.appEventStreamCoordinator.tunnelRoute == newAPI.tunnelRoute)
         #expect(bootstraps == 2)
-        #expect(!connection.route.needsTailnetRouteRebuild)
+        #expect(!connection.route.needsTunnelRouteRebuild)
     }
 
     private func makeConnection() -> ServerConnection {

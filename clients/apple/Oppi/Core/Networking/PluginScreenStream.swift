@@ -459,7 +459,7 @@ final class PluginScreenStream {
     ) {
         var metadata = ClientLog.endpointMetadata(endpoint?.url, prefix: "pluginStream")
         metadata["streamRole"] = "screens"
-        if let endpoint { metadata["socksGeneration"] = String(endpoint.tunnelRoute.generation) }
+        if let endpoint { metadata["socksGeneration"] = String(endpoint.tunnelRoute.telemetryGeneration) }
         for (key, value) in extra { metadata[key] = value }
         ClientLog.record(level, category: "PluginScreenStream", message: message, metadata: metadata)
     }

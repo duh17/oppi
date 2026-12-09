@@ -110,21 +110,31 @@ actor APIClient: ClientLogUploading {
     private(set) var oppiFileEditing: ServerInfo.WorkspaceFileEditingCapability?
     private(set) var fileEditOrigins: ServerInfo.WorkspaceFileEditingCapability?
 
+    /// `tunnelRoute` nil takes the host's route (`TunnelRoute.Snapshot.forHost`).
     init(
         environment: OppiClientEnvironment,
-        availabilityObserver: APIClientAvailabilityObserver? = nil
+        availabilityObserver: APIClientAvailabilityObserver? = nil,
+        tunnelRoute: TunnelRoute.Snapshot? = nil
     ) {
-        self.init(environment: environment, sessionConfiguration: nil, availabilityObserver: availabilityObserver)
+        self.init(
+            environment: environment,
+            sessionConfiguration: nil,
+            availabilityObserver: availabilityObserver,
+            tunnelRoute: tunnelRoute
+        )
     }
 
     /// `followsRedirects` false makes a 3xx the answer: an unauthenticated
     /// request to a typed address must not be carried to another server.
+    /// `tunnelRoute` nil takes the host's route (`TunnelRoute.Snapshot.forHost`);
+    /// pairing passes the WireGuard route of a server not yet saved.
     init(
         baseURL: URL,
         token: String,
         tlsCertFingerprint: String? = nil,
         availabilityObserver: APIClientAvailabilityObserver? = nil,
-        followsRedirects: Bool = true
+        followsRedirects: Bool = true,
+        tunnelRoute: TunnelRoute.Snapshot? = nil
     ) {
         self.init(
             environment: OppiClientEnvironment(
@@ -134,7 +144,8 @@ actor APIClient: ClientLogUploading {
             ),
             sessionConfiguration: nil,
             availabilityObserver: availabilityObserver,
-            followsRedirects: followsRedirects
+            followsRedirects: followsRedirects,
+            tunnelRoute: tunnelRoute
         )
     }
 
@@ -176,9 +187,10 @@ actor APIClient: ClientLogUploading {
         environment: OppiClientEnvironment,
         sessionConfiguration: URLSessionConfiguration?,
         availabilityObserver: APIClientAvailabilityObserver?,
-        followsRedirects: Bool = true
+        followsRedirects: Bool = true,
+        tunnelRoute: TunnelRoute.Snapshot? = nil
     ) {
-        self.tunnelRoute = .forHost(environment.baseURL.host)
+        self.tunnelRoute = tunnelRoute ?? .forHost(environment.baseURL.host)
         self.environment = environment
         self.baseURL = environment.baseURL
         self.token = environment.bearerToken
@@ -194,7 +206,7 @@ actor APIClient: ClientLogUploading {
         if let sessionConfiguration {
             config = sessionConfiguration
         } else {
-            config = TunnelRoute.defaultSessionConfiguration(route: tunnelRoute)
+            config = TunnelRoute.defaultSessionConfiguration(route: self.tunnelRoute)
             config.timeoutIntervalForRequest = 15
             config.timeoutIntervalForResource = 30
         }
@@ -224,9 +236,10 @@ actor APIClient: ClientLogUploading {
 
     /// A file upload keeps going while Oppi is in the background. Not through an
     /// in-app tunnel: its proxy runs in this process and stops when iOS
-    /// suspends it, so such an upload waits for Oppi to come back.
+    /// suspends it, so such an upload waits for Oppi to come back. A blocked
+    /// route (a tunnel named, no proxy) is not direct either.
     nonisolated var fileUploadsContinueInBackground: Bool {
-        backgroundUploadsAllowed && tunnelRoute.proxy == nil
+        backgroundUploadsAllowed && tunnelRoute.provider == nil
     }
 
     private func uploadTransport(for body: AttachmentUploadBody) -> AttachmentUploadTransport {

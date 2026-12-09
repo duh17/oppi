@@ -538,6 +538,7 @@ final class ServerConnection {
         // A terminal answer stops every automatic fallback: only configuring the
         // route again brings its client back.
         if route.hasFailedClosed { return .offline }
+        if let failure = route.wireGuardFailure { return .wireGuardUnavailable(failure) }
         // The server stopped answering in the foreground: it gets its time to wake.
         if route.wake.isWaking { return .waking(serverName: unpairedServerName) }
         // An attempt really is outstanding or scheduled: a rebuild between its

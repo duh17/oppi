@@ -18,4 +18,8 @@ enum ConnectionAvailability: Equatable {
     /// brings it back, only pairing again does. The screen's copy says so instead
     /// of calling the server offline (`LoadStateContent.swift`).
     case unpaired(serverName: String)
+    /// The server is bound to WireGuard and its tunnel is not there (the
+    /// configuration is missing or unreadable, or the tunnel did not start).
+    /// It is never tried directly; a boundary or Retry tries the tunnel again.
+    case wireGuardUnavailable(WireGuardRouteError)
 }

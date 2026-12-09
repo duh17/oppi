@@ -349,6 +349,29 @@ struct PairedServerTests {
         #expect(server.baseURL?.absoluteString == "https://192.168.1.50:7749")
     }
 
+    @Test(
+        "BaseURL formats bare IPv6, bracketed IPv6, IPv4, and hostname hosts",
+        arguments: [
+            ("fd66::1", "https://[fd66::1]:7749"),
+            ("[fd66::1]", "https://[fd66::1]:7749"),
+            ("192.168.1.50", "https://192.168.1.50:7749"),
+            ("my-server.ts.net", "https://my-server.ts.net:7749"),
+        ]
+    )
+    func baseURLFormatsHostKinds(host: String, expectedURL: String) throws {
+        let creds = ServerCredentials(
+            host: host,
+            port: 7749,
+            token: "sk_t",
+            name: "Server",
+            serverFingerprint: "sha256:server"
+        )
+        let server = try #require(PairedServer(from: creds))
+        let url = try #require(server.baseURL)
+        #expect(url.absoluteString == expectedURL)
+        #expect(url.host == host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")))
+    }
+
     @Test("Old transport-only records fail with an HTTPS migration error")
     func oldTransportOnlyRecordFailsClearly() throws {
         let json = """

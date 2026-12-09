@@ -16,6 +16,16 @@ enum ServerScheme: String, Codable, Sendable {
             "wss"
         }
     }
+
+    func baseURL(host: String, port: Int) -> URL? {
+        guard !host.isEmpty, (1...65_535).contains(port) else { return nil }
+        let formattedHost = if host.contains(":"), !(host.hasPrefix("[") && host.hasSuffix("]")) {
+            "[\(host)]"
+        } else {
+            host
+        }
+        return URL(string: "\(rawValue)://\(formattedHost):\(port)")
+    }
 }
 
 /// Configurable icon options for server badges in the UI.
@@ -81,8 +91,7 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
     var resolvedScheme: ServerScheme { scheme ?? .https }
 
     var baseURL: URL? {
-        guard !host.isEmpty, (1...65_535).contains(port) else { return nil }
-        return URL(string: "\(resolvedScheme.rawValue)://\(host):\(port)")
+        resolvedScheme.baseURL(host: host, port: port)
     }
 
     enum CodingKeys: String, CodingKey {

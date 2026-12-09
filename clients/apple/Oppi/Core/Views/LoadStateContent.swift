@@ -114,6 +114,7 @@ extension ConnectionAvailability {
         case .waking(let serverName): Self.wakingTitle(serverName: serverName)
         case .offline: String(localized: "Server is offline")
         case .unpaired(let serverName): DevicePairingState.unpairedTitle(serverName: serverName)
+        case .wireGuardUnavailable(let failure): failure.errorDescription ?? String(localized: "WireGuard is unavailable")
         }
     }
 
