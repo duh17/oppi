@@ -4,7 +4,7 @@ Part of [Oppi server architecture](../architecture-server.md). Replicates one du
 
 ## Gate and transport
 
-- `GET /server/info` advertises `capabilities.conversationStream: { version: 2 }` whenever a durable runtime exists (`live` tails and `detach` require v2).
+- `GET /server/info` advertises `capabilities.conversationStream: { version: 3 }` whenever a durable runtime exists (`live` tails and `detach` require v2, `attach.previewBytes` v3).
 - Rides the focused session WebSocket (`/workspaces/:workspaceId/sessions/:sessionId/stream`); `attach` is socket-only, not a `ClientMessage`.
 - Durable sockets suppress classic events restated by the stream (`restatedByConversationStream` in `stream.ts`, including `cache_miss`; `get_queue` replies still send). Non-stream frames (`state`, run boundaries, stop feedback, `error`, notices, `session_ended`, `extension_ui_*`, `command_result`, audio, `git_status`) still flow on the socket.
 
@@ -14,7 +14,7 @@ Types: `server/src/types/protocol.ts`; fixtures: `protocol/conversation-stream.j
 
 ```ts
 // client → server
-{ type: "attach"; conversationId?: number; sessionId?: string; mode?: "full" | "live"; afterEntryId?: number; requestId?: string }
+{ type: "attach"; conversationId?: number; sessionId?: string; mode?: "full" | "live"; afterEntryId?: number; previewBytes?: number; requestId?: string }
 { type: "detach"; conversationId: number; requestId?: string }
 { type: "older"; beforeEntryId: number; limit?: number; requestId?: string }
 
@@ -29,6 +29,7 @@ Types: `server/src/types/protocol.ts`; fixtures: `protocol/conversation-stream.j
 - `attach` requires a bound session (`requestId` answers with `command_result` after the first frame); re-attaching replaces the conversation's stream on that socket. Tree navigation moves `full` streams to the new branch. Frames carry no `seq`—clients upsert by entry id and resume via `afterEntryId`.
 - `ConversationEntryView` sends only allowlisted fields (`CLIENT_MESSAGE_FIELDS`, `CLIENT_BLOCK_FIELDS` in `durable-conversation-view.ts`). `resolveToolArguments` resolves tool args once across stream/trace/outline. Images leave as session attachment refs (`storeMessageImages` + `details.media`), never inline base64 (protects the client's 16 MiB inbound cap). Raw `data` never leaves; display cards sanitize; codemode calls project as `toolResult.nestedCalls` by shape.
 - `snapshot.entries` caps at `CONVERSATION_SNAPSHOT_LIMIT` (100) active entries (cut only after head); `older` pages before `beforeEntryId` (default 100, max 500) and hides recovered partials (`isRecoveredPartial`).
+- `attach { previewBytes }` (v3) cuts text-only tool results to that many UTF-8 bytes in the snapshot, resume `update`, and that socket's `older` pages (`previewToolOutput`, marked `outputTruncated`/`outputTotalBytes`); presentation comes from the whole result. Entries landing while attached stay whole; `GET …/tool-output/:toolCallId` has the whole text.
 
 ## Live tails
 
@@ -69,6 +70,7 @@ Durable sessions always use this stream when advertised (no event fallback; stop
 - `ChatSessionManager.isBusy` reads `pi.live.run` from the session's own replica (never children); `ConversationTraceProjector` maps `cacheMiss` to notice rows; remaining classic frames become `TimelineClientRow`s.
 - `ConversationStreamDriver.composerSuggestions` reads `oppi.extension-ui` `suggestions`; `ChatFooterAboveView` shows them as chips only while the chat is idle, nothing waits on the person, and the composer is empty (`shownComposerSuggestions`).
 - `ConversationChildIndex` discovers children from tool `details` (`conversationId`, `sessionId`), attaching live tails only while waited on (v2+ servers, throttled to 4 Hz). Paging uses `older`.
+- On v3 servers the own attach sends `previewBytes: 4096`; a preview is stored preview-only, so expand and copy fetch the whole text and the reader waits for it.
 
 ## Proof and limits
 

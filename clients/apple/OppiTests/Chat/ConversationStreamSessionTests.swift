@@ -30,6 +30,87 @@ struct ConversationStreamSessionTests {
         await harness.finish()
     }
 
+    /// Previews only from a server that offers them (`conversationStream` v3): an older server
+    /// sends whole output, so the app never needs to fetch on expand there.
+    @Test(arguments: [(3, 4096), (2, nil), (nil, nil)] as [(Int?, Int?)])
+    func attachAsksForToolOutputPreviewsOnlyWhenOffered(version: Int?, previewBytes: Int?) async throws {
+        let harness = Harness()
+        harness.connection.setConversationStreamVersionForTesting(version)
+        await harness.connect()
+        let first = try await harness.attach(1)
+        #expect(first.previewBytes == previewBytes)
+
+        // A fresh re-attach after a frame that does not apply asks the same way.
+        harness.frame(.snapshot(.init(conversationId: 7, head: 0, hasOlder: false, entries: [Wire.user(1, "hi")], docs: [:])))
+        #expect(await harness.waitForRows(["1"]))
+        harness.frame(.update(.init(conversationId: 7, docs: ["pi.live": [.append([.key("generation")], "x")]])))
+        let fresh = try await harness.attach(2)
+        #expect(fresh.afterEntryId == nil && fresh.previewBytes == previewBytes)
+        await harness.finish()
+    }
+
+    /// One bash round, its result whole or as the server's preview of it.
+    private static func previewRound(_ result: ConversationEntryView) -> ConversationStreamServerMessage {
+        .snapshot(.init(conversationId: 7, head: 0, hasOlder: true, entries: [
+            Wire.user(10, "run it"),
+            Wire.assistant(11, [Wire.toolCall("call-1", "bash", ["command": "cat big.log"])]),
+            result,
+        ], docs: [:]))
+    }
+
+    private static let wholeOutput = (0..<2_000).map { "line \($0) of the log\n" }.joined()
+
+    private static func wholeResult() -> ConversationEntryView {
+        var entry = Wire.toolResult(12, callId: "call-1", output: wholeOutput, details: ["exitCode": 0])
+        entry.toolResult?.resultSegments = [StyledSegment(text: "2000 lines", style: .muted)]
+        entry.toolResult?.outputAvailability = ToolOutputAvailability(complete: true)
+        return entry
+    }
+
+    /// `previewToolOutput` on the server: the first 4096 bytes in one block, marked.
+    private static func previewResult() -> ConversationEntryView {
+        let whole = wholeResult()
+        var entry = Wire.toolResult(12, callId: "call-1", output: String(decoding: wholeOutput.utf8.prefix(4096), as: UTF8.self), details: ["exitCode": 0])
+        entry.toolResult = whole.toolResult
+        entry.toolResult?.outputTruncated = true
+        entry.toolResult?.outputTotalBytes = wholeOutput.utf8.count
+        return entry
+    }
+
+    private static func load(_ frame: ConversationStreamServerMessage) -> (TimelineReducer, ConversationStreamDriver) {
+        let reducer = TimelineReducer()
+        let driver = ConversationStreamDriver()
+        _ = driver.attachRequest(fresh: false, previewBytes: 4096)
+        #expect(driver.receive(frame, into: reducer, presentationPaused: false) == .applied)
+        return (reducer, driver)
+    }
+
+    /// A collapsed row reads the same inputs from a preview as from the whole result; only the
+    /// stored output is marked as a preview, which expanding replaces.
+    @Test func previewedResultKeepsTheCollapsedRowInputs() {
+        let (whole, _) = Self.load(Self.previewRound(Self.wholeResult()))
+        let (preview, _) = Self.load(Self.previewRound(Self.previewResult()))
+        #expect(preview.items == whole.items)
+        #expect(preview.toolSegmentStore.resultSegments(for: "call-1") == whole.toolSegmentStore.resultSegments(for: "call-1"))
+        #expect(preview.toolDetailsStore.details(for: "call-1") == whole.toolDetailsStore.details(for: "call-1"))
+        #expect(preview.toolArgsStore.outputAvailability(for: "call-1") == whole.toolArgsStore.outputAvailability(for: "call-1"))
+        #expect(preview.toolOutputStore.outputByteCount(for: "call-1") == Self.wholeOutput.utf8.count)
+        #expect(whole.toolOutputStore.hasCompleteOutput(for: "call-1"))
+        #expect(preview.toolOutputStore.hasPreviewOnlyOutput(for: "call-1"))
+    }
+
+    /// Paging older entries rebuilds the timeline from previews; a whole output the row already
+    /// fetched on expand stays.
+    @Test func olderPageKeepsAWholeOutputFetchedOverAPreview() {
+        let (reducer, driver) = Self.load(Self.previewRound(Self.previewResult()))
+        reducer.toolOutputStore.replace(Self.wholeOutput, for: "call-1")
+        let page = ConversationStreamServerMessage.older(.init(conversationId: 7, entries: [Wire.user(5, "earlier")], hasOlder: false))
+        #expect(driver.receive(page, into: reducer, presentationPaused: false) == .applied)
+        #expect(reducer.items.first?.id == "5")
+        #expect(reducer.toolOutputStore.hasCompleteOutput(for: "call-1"))
+        #expect(reducer.toolOutputStore.fullOutput(for: "call-1") == Self.wholeOutput)
+    }
+
     @Test func classicSessionKeepsTheEventPath() async {
         let harness = Harness(engine: .classic)
         await harness.connect()

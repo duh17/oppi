@@ -1,0 +1,1 @@
+- **Client/Server:** Opening, reconnecting, or paging back in a durable chat now downloads short previews of finished tool outputs (`conversationStream` v3) instead of every full result up front, loading the full text when you expand or copy a row. Older apps and servers stay compatible.

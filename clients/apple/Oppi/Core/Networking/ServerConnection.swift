@@ -2322,6 +2322,15 @@ final class ServerConnection {
         serverCapabilities = capabilities
     }
 
+    /// The conversation stream version (`capabilities.conversationStream`), on whatever
+    /// capabilities the connection holds; nil removes it.
+    func setConversationStreamVersionForTesting(_ version: Int?) {
+        var capabilities = serverCapabilities
+            ?? ServerInfo.Capabilities(sessionStream: nil, dictationStream: nil, appEventStream: nil)
+        capabilities.conversationStream = version.map(ServerInfo.CapabilityVersion.init(version:))
+        serverCapabilities = capabilities
+    }
+
     /// The internal URL schemes the viewer shows (`capabilities.internalUrlViews`), on whatever
     /// capabilities the connection holds.
     func setInternalURLViewSchemesForTesting(_ schemes: [String]) {

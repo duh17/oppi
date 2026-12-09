@@ -316,6 +316,117 @@ struct FullScreenReaderStreamTests {
         #expect(fixture.controller.readerTraces.isEmpty, "a closed reader is not fed")
     }
 
+    @Test("an already-open live tool reader waits for complete output when resume lands as a preview")
+    func liveToolReaderWaitsForCompleteOutputWhenResumeLandsAsPreview() async throws {
+        actor FetchGate {
+            var startedIDs: [String] = []
+            private var continuation: CheckedContinuation<ExpandedToolOutputFetch.Result, Never>?
+
+            func waitForResult(toolCallId: String) async -> ExpandedToolOutputFetch.Result {
+                startedIDs.append(toolCallId)
+                return await withCheckedContinuation { continuation in
+                    self.continuation = continuation
+                }
+            }
+
+            func hasStarted(_ toolCallId: String) -> Bool {
+                startedIDs.contains(toolCallId)
+            }
+
+            func resolve(with result: ExpandedToolOutputFetch.Result) {
+                continuation?.resume(returning: result)
+                continuation = nil
+            }
+        }
+
+        let fixture = ReaderTimelineFixture(sessionId: "session-reader-preview-resume")
+        defer { fixture.window.isHidden = true }
+
+        let trailer = trailerRows(count: 60)
+        let liveOutput = "Compiling module 1"
+        let previewOutput = String(repeating: "preview line\n", count: 320)
+        let fullOutput = previewOutput + "FINAL COMPLETE TAIL\n"
+        let gate = FetchGate()
+
+        fixture.controller._fetchToolOutputForTesting = { _, toolCallId in
+            await gate.waitForResult(toolCallId: toolCallId)
+        }
+        fixture.reducer.expandedItemIDs.insert("tool-1")
+        fixture.toolOutputStore.replace(liveOutput, for: "tool-1")
+        fixture.apply(items: [runningTool(output: liveOutput)] + trailer, liveRowIDs: [])
+
+        let cell = try configuredTimelineCell(in: fixture.collectionView, item: 0)
+        let row = try #require(
+            ChatTimelineController.firstSubview(
+                ofType: ToolTimelineRowContentView.self,
+                in: cell.contentView
+            )
+        )
+        row.showFullScreenContent()
+
+        let payload = try #require(fixture.opened)
+        guard case .document(let content, _) = payload.kind,
+              case let .terminal(_, _, openedStream, _) = content else {
+            Issue.record("expected a running terminal reader, got \(payload.kind)")
+            return
+        }
+        let stream = try #require(openedStream)
+
+        // Move the tool row off-screen and cover the chat with the pushed reader.
+        let leftViewport = await fixture.scrollToTailLeavingViewport(at: 0)
+        #expect(leftViewport)
+        let reader = fixture.presentReader(content: content)
+        #expect(fixture.chatHost.view.window == nil)
+
+        // Reconnect resume lands the finished tool with only a 4 KB wire preview.
+        let resumedItem = ChatItem.toolCall(
+            id: "tool-1",
+            tool: "bash",
+            argsSummary: "swift build",
+            outputPreview: previewOutput,
+            outputByteCount: fullOutput.utf8.count,
+            isError: false,
+            isDone: true
+        )
+        fixture.toolOutputStore.replace(
+            previewOutput,
+            for: "tool-1",
+            previewOnly: true,
+            totalBytes: fullOutput.utf8.count
+        )
+        fixture.apply(items: [resumedItem] + trailer, liveRowIDs: [], isBusy: false)
+        await drainMainQueue()
+
+        // The trace must stay live (not settle on the preview), awaitsCompleteOutput must
+        // stay true, and the fetch must start even while the row is off-screen.
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            await gate.hasStarted("tool-1")
+        })
+        #expect(!stream.snapshot.isDone, "open reader must not settle as done on a wire preview")
+        let awaitingConfig = fixture.controller.toolRowConfiguration(
+            itemID: "tool-1",
+            item: resumedItem
+        ) as? ToolTimelineRowConfiguration
+        #expect(awaitingConfig?.awaitsCompleteOutput == true)
+
+        // Once the full output fetch completes, the reader receives it and settles as done.
+        await gate.resolve(with: ExpandedToolOutputFetch.Result(text: fullOutput))
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_500) {
+            await MainActor.run {
+                stream.snapshot.isDone && stream.snapshot.output == fullOutput
+            }
+        })
+        await drainMainQueue()
+        fixture.window.layoutIfNeeded()
+
+        #expect(!fixture.toolOutputStore.hasPreviewOnlyOutput(for: "tool-1"))
+        let rendered = timelineAllTextViews(in: reader.view)
+            .map(timelineRenderedText)
+            .joined(separator: "\n")
+        #expect(rendered.contains("FINAL COMPLETE TAIL"))
+    }
+
     private func completedTool(output: String) -> ChatItem {
         .toolCall(
             id: "tool-1",

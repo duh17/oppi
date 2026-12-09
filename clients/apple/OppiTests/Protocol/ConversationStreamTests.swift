@@ -14,11 +14,13 @@ struct ConversationStreamTests {
     ]
     /// The live tail of conversation 5, a subagent of 3, on the same socket.
     private static let liveSequence = ["live_snapshot", "live_update"]
+    /// Frames of a socket that attached with `previewBytes`, outside both sequences.
+    private static let previewFrames = ["older_preview"]
 
     @Test func everyFixtureMessageDecodes() throws {
         let messages = try fixtureMessages()
         let serverKeys = messages.keys.filter { $0.hasPrefix("server.") }.map { String($0.dropFirst(7)) }
-        #expect(Set(serverKeys) == Set(Self.serverSequence + Self.liveSequence))
+        #expect(Set(serverKeys) == Set(Self.serverSequence + Self.liveSequence + Self.previewFrames))
         for key in serverKeys {
             _ = try JSONDecoder().decode(ConversationStreamServerMessage.self, from: json(messages, "server.\(key)"))
         }
@@ -33,7 +35,12 @@ struct ConversationStreamTests {
         #expect(encoded == (messages["client.older"] as? NSDictionary))
         let live = ConversationStreamAttach(conversationId: 5, mode: .live, requestId: "req-attach-3")
         let detach = ConversationStreamDetach(conversationId: 5, requestId: "req-detach-1")
-        for (key, message) in [("client.attach_live", ClientMessage.conversationAttach(live)), ("client.detach", .conversationDetach(detach))] {
+        let preview = ConversationStreamAttach(previewBytes: 16, requestId: "req-attach-4")
+        for (key, message) in [
+            ("client.attach_live", ClientMessage.conversationAttach(live)),
+            ("client.detach", .conversationDetach(detach)),
+            ("client.attach_preview", .conversationAttach(preview)),
+        ] {
             let wire = try JSONSerialization.jsonObject(with: JSONEncoder().encode(message)) as? NSDictionary
             #expect(wire == (messages[key] as? NSDictionary), "\(key)")
         }
@@ -377,6 +384,17 @@ struct ConversationStreamTests {
         #expect(throws: ConversationReplica.ApplyError.unresolvablePath([.key("a")])) {
             try replica.apply(.update(.init(conversationId: 3, docs: ["missing": [.set([.key("a")], 1)]])))
         }
+    }
+
+    /// The server's preview of a result becomes a preview-only trace event with the whole size.
+    @Test func previewedResultProjectsAsAPreview() throws {
+        let messages = try fixtureMessages()
+        let frame = try JSONDecoder().decode(ConversationStreamServerMessage.self, from: json(messages, "server.older_preview"))
+        guard case .older(let page) = frame else { Issue.record("not an older page"); return }
+        let event = try #require(ConversationTraceProjector.traceEvents(from: page.entries).first { $0.type == .toolResult })
+        #expect(event.output == "line 1\nline 2\nli")
+        #expect(event.outputTruncated == true && event.outputTotalBytes == 27)
+        #expect(event.resultSegments == [StyledSegment(text: "4 lines", style: .muted)])
     }
 
     /// `protocol/conversation-stream-golden.json`: every frame one client received for a real

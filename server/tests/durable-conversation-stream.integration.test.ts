@@ -344,7 +344,7 @@ describe("durable conversation stream over the focused session socket", { timeou
     const info = (await (
       await fetch(`${baseUrl}/server/info`, { headers: { Authorization: `Bearer ${token}` } })
     ).json()) as { capabilities: Record<string, unknown> };
-    expect(info.capabilities.conversationStream).toEqual({ version: 2 });
+    expect(info.capabilities.conversationStream).toEqual({ version: 3 });
 
     const attached = await connect();
     const plain = await connect();
@@ -469,6 +469,148 @@ describe("durable conversation stream over the focused session socket", { timeou
     expect(missing).toEqual(["pi.assistant"]);
     expect((frame.entries as ConversationEntryView[])[0]!.id).toBeGreaterThan(cursor);
     await expectConverged(resumed);
+  });
+
+  it("previews finished tool output on a socket that asks, and the route answers the whole text", async () => {
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall(
+            "bash",
+            { command: "head -c 9000 /dev/zero | tr '\\0' x" },
+            { id: "call-big" },
+          ),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
+    const driver = await connect();
+    await prompt(driver, "run it");
+    await settle();
+
+    const byCall = (entries: ConversationEntryView[]) =>
+      entries.find((entry) => entry.model?.[0]?.toolCallId === "call-big")!;
+    const textOf = (entry: ConversationEntryView) =>
+      (entry.model![0]!.content as Array<{ text: string }>).map((block) => block.text).join("\n");
+    const plain = await connect();
+    const plainSnapshot = await plain.attach();
+    const whole = byCall(plainSnapshot.entries as ConversationEntryView[]);
+    const wholeText = textOf(whole);
+    expect(whole.toolResult).not.toHaveProperty("outputTruncated");
+    expect(Buffer.byteLength(wholeText)).toBeGreaterThan(4096);
+
+    const lean = await connect();
+    const from = lean.frames.length;
+    expect(await lean.request({ type: "attach", previewBytes: 4096 })).toMatchObject({
+      command: "attach",
+      success: true,
+    });
+    const leanSnapshot = lean
+      .conversationFrames()
+      .find((frame) => lean.frames.indexOf(frame) >= from)!;
+    const cut = byCall(leanSnapshot.entries as ConversationEntryView[]);
+    expect(cut.toolResult).toEqual({
+      ...whole.toolResult,
+      outputTruncated: true,
+      outputTotalBytes: Buffer.byteLength(wholeText),
+    });
+    expect(textOf(cut)).toBe(wholeText.slice(0, 4096));
+
+    // The socket's `older` pages are previewed too; another socket's stay whole.
+    const page = async (client: StreamClient) => {
+      const start = client.frames.length;
+      const done = await client.request({ type: "older", beforeEntryId: client.tip + 1 });
+      expect(done).toMatchObject({ command: "older", success: true });
+      const frame = client.frames.slice(start).find((candidate) => candidate.type === "older")!;
+      return byCall(frame.entries as ConversationEntryView[]);
+    };
+    expect(await page(lean)).toEqual(cut);
+    expect(await page(plain)).toEqual(whole);
+
+    // Expanding the row fetches the whole text.
+    const response = await fetch(
+      `${baseUrl}/workspaces/${workspace.id}/sessions/${session.id}/tool-output/call-big`,
+      { headers: { Authorization: `Bearer ${token}` } },
+    );
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ toolCallId: "call-big", output: wholeText });
+
+    // Invalid previewBytes is rejected on the wire.
+    const rejected = await lean.request({ type: "attach", previewBytes: -1 });
+    expect(rejected).toMatchObject({ command: "attach", success: false });
+    expect(String(rejected.error)).toContain("previewBytes");
+  });
+
+  it("preserves previewBytes when following a branch created by tree navigation", async () => {
+    faux.setResponses([
+      fauxAssistantMessage(
+        [
+          fauxToolCall(
+            "bash",
+            { command: "head -c 9000 /dev/zero | tr '\\0' x" },
+            { id: "call-branch-big" },
+          ),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("first done"),
+      fauxAssistantMessage("second done"),
+    ]);
+    const driver = await connect();
+    const watcher = await connect();
+    expect(await watcher.request({ type: "attach", previewBytes: 128 })).toMatchObject({
+      command: "attach",
+      success: true,
+    });
+    const left = watcher.conversationId!;
+
+    await prompt(driver, "one");
+    await prompt(driver, "two");
+    await settle();
+
+    const tree = await driver.request({ type: "get_session_tree" });
+    const nodes = (tree.data as { nodes: Array<{ id: string; role?: string; preview?: string }> })
+      .nodes;
+    const secondUser = nodes.filter((node) => node.role === "user").at(-1)!;
+
+    const from = watcher.frames.length;
+    const navigated = await driver.request({ type: "navigate_tree", targetId: secondUser.id });
+    expect(navigated).toMatchObject({ success: true, data: { editorText: "two" } });
+
+    const snapshot = await watcher.next(
+      (frame) => frame.type === "snapshot" && frame.conversationId !== left,
+      from,
+    );
+    const branch = snapshot.conversationId as number;
+    expect(storage.getSession(session.id)?.serverDurable?.conversationId).toBe(branch);
+
+    const byCall = (entries: ConversationEntryView[]) =>
+      entries.find((entry) => entry.model?.[0]?.toolCallId === "call-branch-big")!;
+    const textOf = (entry: ConversationEntryView) =>
+      (entry.model![0]!.content as Array<{ text: string }>).map((block) => block.text).join("\n");
+
+    const cut = byCall(snapshot.entries as ConversationEntryView[]);
+    expect(cut.toolResult?.outputTruncated).toBe(true);
+    expect(cut.toolResult?.outputTotalBytes).toBeGreaterThanOrEqual(9000);
+    expect(Buffer.byteLength(textOf(cut), "utf8")).toBe(128);
+
+    // Subsequent `older` requests on the followed branch also keep previewBytes.
+    const maxId = Math.max(...(snapshot.entries as ConversationEntryView[]).map((e) => e.id));
+    const olderFrom = watcher.frames.length;
+    expect(await watcher.request({ type: "older", beforeEntryId: maxId + 1 })).toMatchObject({
+      command: "older",
+      success: true,
+    });
+    const olderFrame = watcher.frames.slice(olderFrom).find((frame) => frame.type === "older")!;
+    expect(byCall(olderFrame.entries as ConversationEntryView[])).toEqual(cut);
+
+    // A plain socket on the new branch still receives the full output.
+    const plain = await connect();
+    const plainSnapshot = await plain.attach();
+    const whole = byCall(plainSnapshot.entries as ConversationEntryView[]);
+    expect(whole.toolResult?.outputTruncated).toBeUndefined();
+    expect(Buffer.byteLength(textOf(whole), "utf8")).toBeGreaterThanOrEqual(9000);
   });
 
   it("follows the session to the branch a tree navigation makes", async () => {

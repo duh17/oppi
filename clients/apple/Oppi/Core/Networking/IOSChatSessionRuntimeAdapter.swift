@@ -132,6 +132,7 @@ final class IOSChatSessionRuntimeAdapter:
     var isBindTerminal: Bool { connection?.isFocusedStreamBindTerminal() == true }
 
     var closedForOversizedMessage: Bool { connection?.wsClient?.closedForOversizedMessage == true }
+    var offersToolOutputPreviews: Bool { connection?.serverCapabilities?.conversationStream?.version ?? 0 >= 3 }
 
     /// Conversation stream `attach` / `older` on the focused socket.
     func send(_ message: ClientMessage) async throws {

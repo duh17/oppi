@@ -405,4 +405,200 @@ struct ToolOutputFetchTests {
         #expect(await attempts.current() >= 2)
     }
 
+    @Test func programmaticExpandFetchesVisiblePreviewOnlyRowsWithoutOffScreenFanout() async throws {
+        actor FetchRecorder {
+            var fetchedIDs: [String] = []
+            func record(_ id: String) { fetchedIDs.append(id) }
+            func snapshot() -> [String] { fetchedIDs }
+        }
+
+        let windowed = makeWindowedTimelineHarness(sessionId: "session-expand-all")
+        defer { windowed.window.isHidden = true }
+
+        let recorder = FetchRecorder()
+        let preview = String(repeating: "p", count: 256)
+        let rowCount = 120
+        let offScreenTopID = "tool-0"
+        let visibleNonSidecarID = "tool-\(rowCount - 2)"
+        let visibleSidecarID = "tool-\(rowCount - 1)"
+
+        var events: [TraceEvent] = []
+        for idx in 0..<rowCount {
+            let callID = "tool-\(idx)"
+            events.append(TraceEvent(
+                id: callID,
+                type: .toolCall,
+                timestamp: "2026-01-01T00:\(String(format: "%02d", idx / 60)):\(String(format: "%02d", idx % 60))Z",
+                tool: "bash",
+                args: ["command": .string("cat file-\(idx).log")],
+                toolCallId: callID
+            ))
+            events.append(TraceEvent(
+                id: "res-\(idx)",
+                type: .toolResult,
+                timestamp: "2026-01-01T00:\(String(format: "%02d", idx / 60)):\(String(format: "%02d", idx % 60))Z",
+                tool: "bash",
+                output: preview,
+                outputTruncated: true,
+                outputTotalBytes: 20_000,
+                toolCallId: callID,
+                toolName: "bash",
+                isError: false,
+                outputAvailability: idx == rowCount - 1
+                    ? ToolOutputAvailability(complete: false, totalBytes: 20_000, source: "sidecar")
+                    : ToolOutputAvailability(complete: true)
+            ))
+        }
+        windowed.reducer.loadSession(events)
+        windowed.coordinator._fetchToolOutputForTesting = { _, toolCallId in
+            await recorder.record(toolCallId)
+            return ExpandedToolOutputFetch.Result(text: "FULL-\(toolCallId)")
+        }
+
+        windowed.applyReducerState()
+        settleTimelineLayout(windowed.collectionView)
+
+        // While collapsed, nothing fetches.
+        #expect(await recorder.snapshot().isEmpty)
+        #expect(windowed.reducer.toolOutputStore.hasPreviewOnlyOutput(for: visibleNonSidecarID))
+        #expect(windowed.reducer.toolOutputStore.hasPreviewOnlyOutput(for: offScreenTopID))
+
+        // Programmatic expand-all (e.g. extension toolsExpanded = true) fetches visible
+        // non-sidecar preview-only rows without firing unbounded off-screen fetches.
+        windowed.reducer.applyExtensionToolsExpanded(true)
+        windowed.applyReducerState()
+        settleTimelineLayout(windowed.collectionView)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_500) {
+            await MainActor.run {
+                windowed.reducer.toolOutputStore.fullOutput(for: visibleNonSidecarID) == "FULL-\(visibleNonSidecarID)"
+                    && !windowed.reducer.toolOutputStore.hasPreviewOnlyOutput(for: visibleNonSidecarID)
+            }
+        })
+
+        let fetchedBeforeScroll = Set(await recorder.snapshot())
+        #expect(fetchedBeforeScroll.contains(visibleNonSidecarID))
+        #expect(!fetchedBeforeScroll.contains(visibleSidecarID), "sidecar rows stay on their windowed preview")
+        #expect(!fetchedBeforeScroll.contains(offScreenTopID), "off-screen rows must not fetch during expand-all")
+        #expect(fetchedBeforeScroll.count < rowCount / 2)
+        #expect(windowed.reducer.toolOutputStore.hasPreviewOnlyOutput(for: offScreenTopID))
+
+        // Scrolling the far row into view fetches its complete output on demand.
+        _ = try configuredTimelineCell(in: windowed.collectionView, item: 0)
+        #expect(await waitForTimelineCondition(timeoutMs: 1_500) {
+            await MainActor.run {
+                windowed.reducer.toolOutputStore.fullOutput(for: offScreenTopID) == "FULL-\(offScreenTopID)"
+                    && !windowed.reducer.toolOutputStore.hasPreviewOnlyOutput(for: offScreenTopID)
+            }
+        })
+    }
+
+    @Test func awaitsCompleteOutputStaysTrueDuringRetryAndClearsAfterTerminalFailureWithoutLooping() async throws {
+        actor AttemptTracker {
+            var count = 0
+            func next() -> Int {
+                count += 1
+                return count
+            }
+            func current() -> Int { count }
+        }
+
+        let windowed = makeWindowedTimelineHarness(sessionId: "session-awaits-retry")
+        defer { windowed.window.isHidden = true }
+
+        let readID = "tool-read-preview"
+        let readPreview = "preview line 1\n"
+        windowed.coordinator._toolOutputRetryDelayForTesting = 0.08
+        windowed.toolArgsStore.setInputPresentation(ToolFileFactsFixture.readInput, for: readID)
+        windowed.toolArgsStore.setOutputPresentation(.init(kind: "fileContent", provenance: "result"), for: readID)
+        windowed.toolOutputStore.replace(readPreview, for: readID, previewOnly: true, totalBytes: 12_000)
+
+        let readItem = ChatItem.toolCall(
+            id: readID,
+            tool: "read",
+            argsSummary: "path: src/app.swift",
+            outputPreview: readPreview,
+            outputByteCount: 12_000,
+            isError: false,
+            isDone: true
+        )
+        let readAttempts = AttemptTracker()
+        windowed.coordinator._fetchToolOutputForTesting = { _, _ in
+            let attempt = await readAttempts.next()
+            return attempt == 1 ? "" : "complete file contents"
+        }
+
+        windowed.reducer.expandedItemIDs.insert(readID)
+        windowed.applyItems([readItem], isBusy: false)
+        settleTimelineLayout(windowed.collectionView)
+
+        // Between attempt 1 (empty) and attempt 2 (retry), awaitsCompleteOutput must stay true.
+        #expect(await waitForTimelineCondition(timeoutMs: 600) {
+            let count = await readAttempts.current()
+            let awaitingDuringBackoff = await MainActor.run {
+                let config = windowed.coordinator.toolRowConfiguration(
+                    itemID: readID,
+                    item: readItem
+                ) as? ToolTimelineRowConfiguration
+                return windowed.coordinator._toolOutputLoadTaskCountForTesting == 0
+                    && windowed.coordinator.toolOutputLoader.isLoading(readID)
+                    && config?.awaitsCompleteOutput == true
+            }
+            return count == 1 && awaitingDuringBackoff
+        })
+
+        // Once retry succeeds, complete output lands and awaitsCompleteOutput clears.
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            await MainActor.run {
+                let config = windowed.coordinator.toolRowConfiguration(
+                    itemID: readID,
+                    item: readItem
+                ) as? ToolTimelineRowConfiguration
+                return windowed.toolOutputStore.fullOutput(for: readID) == "complete file contents"
+                    && !windowed.toolOutputStore.hasPreviewOnlyOutput(for: readID)
+                    && config?.awaitsCompleteOutput == false
+            }
+        })
+
+        // Terminal failure clears awaitsCompleteOutput and does not re-trigger an infinite loop.
+        let failID = "tool-bash-fail"
+        let failPreview = "first 4 KB\n"
+        windowed.toolOutputStore.replace(failPreview, for: failID, previewOnly: true, totalBytes: 12_000)
+        let failItem = ChatItem.toolCall(
+            id: failID,
+            tool: "bash",
+            argsSummary: "command: cat big.log",
+            outputPreview: failPreview,
+            outputByteCount: 12_000,
+            isError: false,
+            isDone: true
+        )
+        let failAttempts = AttemptTracker()
+        windowed.coordinator._fetchToolOutputForTesting = { _, _ in
+            _ = await failAttempts.next()
+            throw NSError(domain: "ToolOutputFetchTests", code: 500)
+        }
+
+        windowed.reducer.expandedItemIDs.insert(failID)
+        windowed.applyItems([failItem], isBusy: false)
+        settleTimelineLayout(windowed.collectionView)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let count = await failAttempts.current()
+            let settled = await MainActor.run {
+                let config = windowed.coordinator.toolRowConfiguration(
+                    itemID: failID,
+                    item: failItem
+                ) as? ToolTimelineRowConfiguration
+                return !windowed.coordinator.toolOutputLoader.isLoading(failID)
+                    && config?.awaitsCompleteOutput == false
+            }
+            return count == 1 && settled
+        })
+
+        // Give the run loop a beat to verify reconfigureItem did not re-fire the fetch.
+        try await Task.sleep(for: .milliseconds(50))
+        #expect(await failAttempts.current() == 1)
+    }
+
 }

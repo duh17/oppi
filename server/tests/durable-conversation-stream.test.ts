@@ -44,9 +44,14 @@ import {
   readOlderConversationEntries,
   type ConversationStreamSubscription,
 } from "../src/durable-conversation-stream.js";
-import { readDurableTrace } from "../src/durable-history.js";
+import { readDurableToolOutput, readDurableTrace } from "../src/durable-history.js";
 import { getSessionAttachment } from "../src/session-attachments.js";
-import type { MessageMediaStoreScope } from "../src/durable-conversation-view.js";
+import {
+  previewToolOutput,
+  type MessageMediaStoreScope,
+} from "../src/durable-conversation-view.js";
+import { parseConversationStreamAttach } from "../src/session-command-parse.js";
+import { utf8Prefix } from "../src/trace-paging.js";
 import { MobileRendererRegistry } from "../src/mobile-renderer.js";
 import type { ConversationEntryView, ConversationStreamServerMessage } from "../src/types.js";
 import {
@@ -173,6 +178,7 @@ async function attach(
   mode?: "live",
   notices?: () => NoticeSource,
   media?: MessageMediaStoreScope,
+  previewBytes?: number,
 ): Promise<Client> {
   client.subscription = await attachConversationStream({
     harness: f.harness,
@@ -182,6 +188,7 @@ async function attach(
     ...(media ? { media } : {}),
     ...(mode ? { mode } : {}),
     ...(afterEntryId !== undefined ? { afterEntryId } : {}),
+    ...(previewBytes !== undefined ? { previewBytes } : {}),
     send: (frame) => {
       const wire = JSON.parse(JSON.stringify(frame)) as ConversationStreamServerMessage;
       client.frames.push({ ...wire, receivedAt: Date.now() });
@@ -1468,5 +1475,338 @@ describe("durable conversation stream", { timeout: 30_000 }, () => {
       more = page.type === "older" && page.hasOlder;
     }
     await expectConverged(f, client);
+  });
+});
+
+describe("tool output previews (attach previewBytes)", { timeout: 30_000 }, () => {
+  const PREVIEW = 4096;
+  /** Deterministic output of `bytes` ASCII bytes, line by line. */
+  const output = (seed: number, bytes: number) =>
+    Array.from({ length: Math.ceil(bytes / 32) }, (_, line) => `${seed}:${line} `.padEnd(31, "x"))
+      .join("\n")
+      .slice(0, bytes);
+
+  /** `turns` finished bash rounds, the even ones with a 20 KB result, the odd ones small. */
+  async function seeded(turns: number) {
+    const f = await fixture([fauxAssistantMessage("ok")]);
+    const id = f.conversation.id;
+    await f.conversation.commit(async (tx) => {
+      for (let turn = 0; turn < turns; turn += 1) {
+        const callId = `call-${turn}`;
+        await tx.appendEntry(id, {
+          kind: "pi.user",
+          model: [{ role: "user", content: `turn ${turn}`, timestamp: turn }],
+        });
+        await tx.appendEntry(id, {
+          kind: "pi.assistant",
+          model: [
+            {
+              role: "assistant",
+              content: [
+                { type: "toolCall", id: callId, name: "bash", arguments: { command: "ls" } },
+              ],
+              api: "faux",
+              provider: "faux",
+              model: "faux-1",
+              usage: {
+                input: 0,
+                output: 0,
+                cacheRead: 0,
+                cacheWrite: 0,
+                totalTokens: 0,
+                cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+              },
+              stopReason: "toolUse",
+              timestamp: turn,
+            },
+          ],
+        });
+        // Two text blocks: the whole text joins them with a newline, as clients do.
+        const text = turn % 2 === 0 ? output(turn, 20_000) : `small ${turn}`;
+        await tx.appendEntry(id, {
+          kind: "pi.tool-result",
+          model: [
+            {
+              role: "toolResult",
+              toolCallId: callId,
+              toolName: "bash",
+              content: [
+                { type: "text", text },
+                { type: "text", text: "exit 0" },
+              ],
+              isError: turn % 4 === 2,
+              timestamp: turn,
+            },
+          ],
+        });
+      }
+    }, context);
+    return f;
+  }
+
+  const results = (entries: ConversationEntryView[]) =>
+    entries.filter((entry) => entry.kind === "pi.tool-result");
+  const text = (entry: ConversationEntryView) =>
+    (entry.model?.[0]?.content as Array<{ text: string }>).map((block) => block.text).join("\n");
+
+  it("previews finished output for a client that asks and keeps the frame whole otherwise", async () => {
+    const f = await seeded(30);
+    const plain = await attach(f);
+    const lean = await attach(f, undefined, new Client(), undefined, undefined, undefined, PREVIEW);
+    const [plainFrame, leanFrame] = [plain.frames[0]!, lean.frames[0]!];
+    expect(plainFrame.type).toBe("snapshot");
+    expect(leanFrame.type).toBe("snapshot");
+
+    // Without previewBytes nothing changes: every result whole and unmarked.
+    expect(JSON.stringify(plainFrame)).not.toContain("outputTruncated");
+    await expectConverged(f, plain);
+
+    const whole = results(plain.entries);
+    const cut = results(lean.entries);
+    expect(cut.map((entry) => entry.id)).toEqual(whole.map((entry) => entry.id));
+    let trimmed = 0;
+    for (const [index, entry] of cut.entries()) {
+      const full = whole[index]!;
+      const fullText = text(full);
+      const totalBytes = Buffer.byteLength(fullText);
+      if (totalBytes <= PREVIEW) {
+        expect(entry).toEqual(full);
+        continue;
+      }
+      trimmed += 1;
+      // The collapsed row's inputs stay: segments, availability, error state, details.
+      const { outputTruncated, outputTotalBytes, ...presentation } = entry.toolResult!;
+      expect(presentation).toEqual(full.toolResult);
+      expect({ outputTruncated, outputTotalBytes }).toEqual({
+        outputTruncated: true,
+        outputTotalBytes: totalBytes,
+      });
+      const { content, ...message } = entry.model![0]!;
+      const { content: _whole, ...fullMessage } = full.model![0]!;
+      expect(message).toEqual(fullMessage);
+      expect(content).toEqual([{ type: "text", text: fullText.slice(0, PREVIEW) }]);
+      // Expanding fetches the whole text the plain frame carried.
+      const toolCallId = message.toolCallId as string;
+      expect(await readDurableToolOutput(f.harness, f.conversation.id, toolCallId)).toEqual({
+        text: fullText,
+        isError: full.model![0]!.isError === true,
+      });
+    }
+    expect(trimmed).toBe(15);
+    const [plainBytes, leanBytes] = [plainFrame, leanFrame].map(({ receivedAt: _at, ...frame }) =>
+      Buffer.byteLength(JSON.stringify(frame)),
+    );
+    expect(leanBytes).toBeLessThan(plainBytes / 3);
+  });
+
+  it("previews a resume update and older pages, and lands new results whole", async () => {
+    const f = await seeded(45);
+    const first = await attach(
+      f,
+      undefined,
+      new Client(),
+      undefined,
+      undefined,
+      undefined,
+      PREVIEW,
+    );
+    expect(first.frames[0]).toMatchObject({ type: "snapshot", hasOlder: true });
+    const oldest = Math.min(...first.entries.map((entry) => entry.id));
+    const cursor = results(first.entries).at(-4)!.id;
+    first.subscription.dispose();
+
+    const resumed = await attach(f, cursor, new Client(), undefined, undefined, undefined, PREVIEW);
+    const update = resumed.frames[0]!;
+    expect(update.type).toBe("update");
+    const resumedResults = results(update.type === "update" ? (update.entries ?? []) : []);
+    expect(resumedResults.length).toBeGreaterThan(0);
+    for (const entry of resumedResults)
+      expect(entry.toolResult?.outputTruncated === true).toBe(text(entry).length >= PREVIEW);
+    expect(resumedResults.some((entry) => entry.toolResult?.outputTruncated)).toBe(true);
+
+    const page = (previewBytes?: number) =>
+      readOlderConversationEntries({
+        harness: f.harness,
+        conversationId: f.conversation.id,
+        renderers: new MobileRendererRegistry(),
+        beforeEntryId: oldest,
+        ...(previewBytes !== undefined ? { previewBytes } : {}),
+      }).then(wire);
+    const [plainPage, leanPage] = [await page(), await page(PREVIEW)];
+    if (plainPage.type !== "older" || leanPage.type !== "older") throw new Error("not a page");
+    expect(JSON.stringify(plainPage)).not.toContain("outputTruncated");
+    const cut = results(leanPage.entries).filter((entry) => entry.toolResult?.outputTruncated);
+    expect(cut.length).toBeGreaterThan(0);
+    expect(leanPage.entries.map((entry) => entry.id)).toEqual(
+      plainPage.entries.map((entry) => entry.id),
+    );
+
+    // A result that lands while attached arrives whole: the client held its running output.
+    f.faux.setResponses([
+      fauxAssistantMessage(
+        [fauxToolCall("bash", { command: "head -c 9000 /dev/zero | tr '\\0' x" })],
+        {
+          stopReason: "toolUse",
+        },
+      ),
+      fauxAssistantMessage("done"),
+    ]);
+    await prompt(f.conversation, "run");
+    await settle();
+    const landed = results(resumed.entries).at(-1)!;
+    expect(landed.toolResult?.outputTruncated).toBeUndefined();
+    expect(text(landed).length).toBeGreaterThanOrEqual(9000);
+  });
+
+  it("cuts UTF-8 multibyte and surrogate-pair output on codepoint boundaries", () => {
+    const assertValidCut = (source: string, limit: number, expected: string) => {
+      const cut = utf8Prefix(source, limit);
+      expect(cut).toBe(expected);
+      expect(Buffer.byteLength(cut, "utf8")).toBeLessThanOrEqual(Math.max(0, limit));
+      expect(cut.includes("\uFFFD")).toBe(false);
+      // Lone surrogates turn into U+FFFD on UTF-8 round-trip.
+      expect(Buffer.from(cut, "utf8").toString("utf8")).toBe(cut);
+      expect(source.startsWith(cut)).toBe(true);
+    };
+
+    // 2-byte UTF-8 ("é": C3 A9), 3-byte ("中": E4 B8 AD), 4-byte surrogate pair ("😀": F0 9F 98 80).
+    assertValidCut("aé", 0, "");
+    assertValidCut("aé", 1, "a");
+    assertValidCut("aé", 2, "a");
+    assertValidCut("aé", 3, "aé");
+    assertValidCut("a中", 2, "a");
+    assertValidCut("a中", 3, "a");
+    assertValidCut("a中", 4, "a中");
+    // Limit=2 slices UTF-16 right between the high/low surrogate of "😀".
+    assertValidCut("a😀b", 1, "a");
+    assertValidCut("a😀b", 2, "a");
+    assertValidCut("a😀b", 3, "a");
+    assertValidCut("a😀b", 4, "a");
+    assertValidCut("a😀b", 5, "a😀");
+    assertValidCut("a😀b", 6, "a😀b");
+    assertValidCut("😀😀", 3, "");
+    assertValidCut("😀😀", 4, "😀");
+    assertValidCut("😀😀", 7, "😀");
+    assertValidCut("😀😀", 8, "😀😀");
+
+    const baseView: ConversationEntryView = {
+      id: 7,
+      kind: "pi.tool-result",
+      model: [
+        {
+          role: "toolResult",
+          toolCallId: "call-utf8",
+          toolName: "bash",
+          content: [
+            { type: "text", text: "a😀" },
+            { type: "text", text: "中é" },
+          ],
+          isError: false,
+          timestamp: 1,
+        },
+      ],
+      toolResult: { outputAvailability: { complete: true } },
+    };
+    // Joined text is "a😀\n中é": 1 + 4 + 1 + 3 + 2 = 11 UTF-8 bytes.
+    const joined = "a😀\n中é";
+    const totalBytes = Buffer.byteLength(joined, "utf8");
+    expect(totalBytes).toBe(11);
+
+    for (const [limit, expected] of [
+      [0, ""],
+      [1, "a"],
+      [2, "a"],
+      [4, "a"],
+      [5, "a😀"],
+      [6, "a😀\n"],
+      [8, "a😀\n"],
+      [9, "a😀\n中"],
+      [10, "a😀\n中"],
+    ] as const) {
+      const cut = previewToolOutput(baseView, limit);
+      expect(cut.toolResult).toEqual({
+        outputAvailability: { complete: true },
+        outputTruncated: true,
+        outputTotalBytes: totalBytes,
+      });
+      expect(cut.model?.[0]?.content).toEqual([{ type: "text", text: expected }]);
+      expect(Buffer.from(expected, "utf8").toString("utf8")).toBe(expected);
+    }
+    expect(previewToolOutput(baseView, totalBytes)).toBe(baseView);
+  });
+
+  it("leaves non-text tool results uncut", () => {
+    const imageAndText: ConversationEntryView = {
+      id: 8,
+      kind: "pi.tool-result",
+      model: [
+        {
+          role: "toolResult",
+          toolCallId: "call-img",
+          toolName: "read",
+          content: [
+            { type: "text", text: "x".repeat(8192) },
+            { type: "image", mimeType: "image/png", attachment: { id: "att-1" } },
+          ],
+          isError: false,
+          timestamp: 1,
+        },
+      ],
+      toolResult: { outputAvailability: { complete: true } },
+    };
+    const imageOnly: ConversationEntryView = {
+      id: 9,
+      kind: "pi.tool-result",
+      model: [
+        {
+          role: "toolResult",
+          toolCallId: "call-img-only",
+          toolName: "read",
+          content: [{ type: "image", mimeType: "image/png", data: "AAAA" }],
+          isError: false,
+          timestamp: 2,
+        },
+      ],
+      toolResult: { outputAvailability: { complete: true } },
+    };
+
+    expect(previewToolOutput(imageAndText, 128)).toBe(imageAndText);
+    expect(imageAndText.toolResult?.outputTruncated).toBeUndefined();
+    expect(previewToolOutput(imageOnly, 128)).toBe(imageOnly);
+    expect(imageOnly.toolResult?.outputTruncated).toBeUndefined();
+  });
+
+  it("rejects invalid previewBytes in parseConversationStreamAttach", () => {
+    expect(parseConversationStreamAttach({ type: "attach" })).toEqual({
+      ok: true,
+      message: { type: "attach" },
+    });
+    expect(parseConversationStreamAttach({ type: "attach", previewBytes: 0 })).toEqual({
+      ok: true,
+      message: { type: "attach", previewBytes: 0 },
+    });
+    expect(parseConversationStreamAttach({ type: "attach", previewBytes: 4096 })).toEqual({
+      ok: true,
+      message: { type: "attach", previewBytes: 4096 },
+    });
+
+    for (const bad of [
+      -1,
+      1.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      "4096",
+      null,
+      true,
+      Number.MAX_SAFE_INTEGER + 1,
+    ]) {
+      const parsed = parseConversationStreamAttach({
+        type: "attach",
+        previewBytes: bad,
+        requestId: "req-preview",
+      });
+      expect(parsed).toMatchObject({ ok: false, requestId: "req-preview" });
+      if (!parsed.ok) expect(parsed.error).toContain("previewBytes");
+    }
   });
 });

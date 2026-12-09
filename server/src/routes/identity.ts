@@ -595,7 +595,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // `attach` on a durable session's focused stream sends snapshot/update. Every server
         // streams durable conversations: a bound durable session keeps running with the flag off.
         // v2: `attach { mode: "live" }` streams the live tails of its subagents, and `detach`.
-        conversationStream: { version: 2 },
+        // v3: `attach { previewBytes }` sends finished tool output as a preview in snapshots,
+        // resume updates and `older` pages; `GET …/tool-output/:toolCallId` has the rest.
+        conversationStream: { version: 3 },
         // Pane layout files: `GET /workspaces/{id}/layouts[/{name}]`, `workspace_layouts_changed`,
         // `layout_proposal` cards on every session stream, and Save Layout…
         // creating `.oppi/layouts/<name>.json` through the file editor.

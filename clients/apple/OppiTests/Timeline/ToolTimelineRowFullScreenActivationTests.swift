@@ -65,6 +65,49 @@ struct ToolTimelineRowFullScreenActivationTests {
         #expect(copied?.contains("\u{1B}") == false)
     }
 
+    @Test("no reader opens on a preview while the row fetches its whole output")
+    func readerWaitsForTheWholeOutput() throws {
+        var configuration = makeTimelineToolConfiguration(
+            expandedContent: .bash(command: "cat big.log", output: "first 4 KB", unwrapped: true),
+            copyCommandText: "cat big.log",
+            copyOutputText: "first 4 KB",
+            isExpanded: true
+        )
+        configuration.awaitsCompleteOutput = true
+        #expect(ToolTimelineRowFullScreenSupport.fullScreenContent(
+            configuration: configuration, outputCopyText: "first 4 KB", interactionPolicy: nil,
+            terminalTrace: nil, sourceTrace: nil
+        ) == nil)
+        #expect(!ToolTimelineRowFullScreenSupport.terminalTraceUpdate(configuration: configuration).isDone)
+
+        var sourceConfig = makeTimelineToolConfiguration(
+            expandedContent: .code(text: "let x = 1", language: .swift, startLine: 1, filePath: "App.swift"),
+            copyOutputText: "let x = 1",
+            toolNamePrefix: "read",
+            isExpanded: true
+        )
+        sourceConfig.awaitsCompleteOutput = true
+        let awaitingSource = try #require(ToolTimelineRowFullScreenSupport.sourceTraceUpdate(
+            configuration: sourceConfig,
+            outputCopyText: "let x = 1"
+        ))
+        #expect(!awaitingSource.isDone)
+
+        configuration.awaitsCompleteOutput = false
+        #expect(ToolTimelineRowFullScreenSupport.fullScreenContent(
+            configuration: configuration, outputCopyText: "first 4 KB", interactionPolicy: nil,
+            terminalTrace: nil, sourceTrace: nil
+        ) != nil)
+        #expect(ToolTimelineRowFullScreenSupport.terminalTraceUpdate(configuration: configuration).isDone)
+
+        sourceConfig.awaitsCompleteOutput = false
+        let completedSource = try #require(ToolTimelineRowFullScreenSupport.sourceTraceUpdate(
+            configuration: sourceConfig,
+            outputCopyText: "let x = 1"
+        ))
+        #expect(completedSource.isDone)
+    }
+
     @Test("eligible current-file activation uses navigation action without presenting output")
     func currentFileActivationUsesNavigationAction() throws {
         let harness = makeHostHarness()

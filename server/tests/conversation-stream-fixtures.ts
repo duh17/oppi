@@ -6,9 +6,10 @@ import type {
   ConversationStreamOlder,
   ConversationStreamServerMessage,
 } from "../src/types.js";
+import { previewToolOutput } from "../src/durable-conversation-view.js";
 import { serializeProtocolFixture } from "./protocol-fixtures.js";
 
-// Experimental durable conversation stream (capabilities.conversationStream v2).
+// Experimental durable conversation stream (capabilities.conversationStream v3).
 // Kept apart from server-messages.json: those examples must all decode as known
 // focused-stream events in the Apple client, which reads this stream with its own models.
 // The server examples of conversation 3 are one ordered sequence: the Apple replica test
@@ -104,6 +105,30 @@ const toolResultEntry: ConversationEntryView = {
     outputAvailability: { complete: true },
   },
 };
+
+// What `previewToolOutput` sends for a result whose text is longer than `previewBytes` (16).
+const previewResultEntry = previewToolOutput(
+  {
+    id: 2,
+    kind: "pi.tool-result",
+    model: [
+      {
+        role: "toolResult",
+        toolCallId: "call-0",
+        toolName: "bash",
+        content: [{ type: "text", text: "line 1\nline 2\nline 3\nline 4" }],
+        isError: false,
+        timestamp: 1_791_649_990_000,
+      },
+    ],
+    toolResult: {
+      resultSegments: [{ text: "4 lines", style: "muted" }],
+      outputPresentation: { kind: "terminal" },
+      outputAvailability: { complete: true },
+    },
+  },
+  16,
+);
 
 const answerEntry: ConversationEntryView = {
   id: 11,
@@ -467,6 +492,14 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
     entries: [userEntry, toolCallEntry, toolResultEntry],
     hasOlder: false,
   },
+  // A socket that attached with `previewBytes: 16` (`client.attach_preview`): the result's text
+  // is its first 16 bytes, and `GET …/tool-output/call-0` answers the whole of it.
+  older_preview: {
+    type: "older",
+    conversationId: 3,
+    entries: [previewResultEntry],
+    hasOlder: true,
+  },
   live_snapshot: {
     type: "snapshot",
     conversationId: 5,
@@ -510,6 +543,7 @@ const CONVERSATION_STREAM_CLIENT_MESSAGES = {
   attach_resume: { type: "attach", conversationId: 3, afterEntryId: 11, requestId: "req-attach-2" },
   attach_by_session: { type: "attach", sessionId: "test-session-1" },
   attach_live: { type: "attach", conversationId: 5, mode: "live", requestId: "req-attach-3" },
+  attach_preview: { type: "attach", previewBytes: 16, requestId: "req-attach-4" },
 } satisfies Record<string, ConversationStreamAttach>;
 
 const CONVERSATION_STREAM_DETACH_REQUESTS = {

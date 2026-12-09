@@ -512,6 +512,15 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
                   toolOutputStore.hasCompleteOutput(for: id) else { return nil }
             return (id, output, toolOutputStore.fullOutput(for: id))
         }
+        // Likewise a tool row's whole output fetched on expand, where the rebuilt history holds
+        // only a preview of it (a trace page or conversation stream preview).
+        let retainedToolOutput: [(String, String)] = events.compactMap { event in
+            guard event.type == .toolResult,
+                  event.outputTruncated == true || event.outputAvailability?.complete == false else { return nil }
+            let id = event.toolCallId ?? event.id
+            guard toolOutputStore.hasCompleteOutput(for: id) else { return nil }
+            return (id, toolOutputStore.fullOutput(for: id))
+        }
         loadedTraceEvents = events
 
         // Preserve locally-added user messages that aren't yet in the trace.
@@ -594,6 +603,9 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             guard let index = indexForID(id),
                   case .customEvent(_, _, let presentation) = items[index],
                   presentation.terminalOutput == source else { continue }
+            toolOutputStore.replace(text, for: id)
+        }
+        for (id, text) in retainedToolOutput where toolOutputStore.hasPreviewOnlyOutput(for: id) {
             toolOutputStore.replace(text, for: id)
         }
 

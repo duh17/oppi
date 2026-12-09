@@ -170,6 +170,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var liveVoice: CapabilityVersion? = nil
         /// The server pushes end to end encrypted through this relay (`push.mode` relay).
         var pushNotifications: PushNotificationsCapability? = nil
+        /// The durable conversation stream. v3: an attach may ask for finished tool output as
+        /// previews (`previewBytes`). Missing or older: output arrives whole, so the app asks for none.
+        var conversationStream: CapabilityVersion? = nil
         /// Turn commands take `context` items (staged comments).
         /// Missing means the server would drop them, so the app does not send them.
         var promptContext: CapabilityVersion? = nil

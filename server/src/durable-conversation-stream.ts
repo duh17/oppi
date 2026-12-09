@@ -41,6 +41,7 @@ import { readQueuedInput, type QueuedInput } from "./durable-agent-controller.js
 import {
   CONVERSATION_CLIENT_DOCS,
   type ClientDocSpec,
+  previewToolOutput,
   projectEntry,
   renderToolCall,
   toolCallsOf,
@@ -101,6 +102,30 @@ type SendFrame = (frame: ConversationStreamServerMessage) => void;
 export type ConversationStreamMode = "full" | "live";
 const LIVE_DOCS = CONVERSATION_CLIENT_DOCS.filter((spec) => spec.live);
 type OlderFrame = Extract<ConversationStreamServerMessage, { type: "older" }>;
+
+/**
+ * Each entry view's preview (`previewToolOutput`) for the `previewBytes` it was last asked for.
+ * Keyed by the room's cached view, so a presentation change, which replaces the view, drops it.
+ */
+const PREVIEWS = new WeakMap<
+  ConversationEntryView,
+  { previewBytes: number; view: ConversationEntryView }
+>();
+
+/** `entries` as a socket that attached with `previewBytes` gets them; all of them without it. */
+function previewed(
+  entries: ConversationEntryView[],
+  previewBytes: number | undefined,
+): ConversationEntryView[] {
+  if (previewBytes === undefined) return entries;
+  return entries.map((entry) => {
+    const cached = PREVIEWS.get(entry);
+    if (cached?.previewBytes === previewBytes) return cached.view;
+    const view = previewToolOutput(entry, previewBytes);
+    PREVIEWS.set(entry, { previewBytes, view });
+    return view;
+  });
+}
 
 function isUserEntry(entry: EntryRecord): boolean {
   return entry.model?.[0]?.role === "user";
@@ -712,6 +737,8 @@ export class ConversationStreamSubscription {
     private readonly send: SendFrame,
     private readonly onLost?: () => void,
     private readonly mode: ConversationStreamMode = "full",
+    /** `attach.previewBytes`: cut finished tool output in snapshots and resume updates. */
+    private readonly previewBytes?: number,
   ) {
     this.docs = mode === "live" ? LIVE_DOCS : CONVERSATION_CLIENT_DOCS;
   }
@@ -798,7 +825,7 @@ export class ConversationStreamSubscription {
       conversationId: this.room.conversationId,
       head: live ? 0 : this.room.head,
       hasOlder: !live && (this.room.hasOlder || this.sentFloor > 0),
-      entries: live ? [] : this.room.visibleEntries(this.sentFloor),
+      entries: live ? [] : previewed(this.room.visibleEntries(this.sentFloor), this.previewBytes),
       docs: Object.fromEntries(docs),
     });
   }
@@ -821,7 +848,9 @@ export class ConversationStreamSubscription {
       : resume
         ? this.room.presentedUpTo(this.sentFloor, this.sentTip)
         : this.room.changedSince(this.sentRevision, this.sentFloor, this.sentTip);
-    const entries = live ? [] : [...restated, ...this.room.entriesAfter(this.sentTip)];
+    const sent = live ? [] : [...restated, ...this.room.entriesAfter(this.sentTip)];
+    // Entries that land while attached arrive whole: the client may hold their running output.
+    const entries = resume ? previewed(sent, this.previewBytes) : sent;
     this.sentRevision = this.room.revision;
     const current = this.room.clientDocs();
     const docs: Record<string, ConversationDocOp[] | null> = {};
@@ -931,6 +960,8 @@ export async function attachConversationStream(options: {
   mode?: ConversationStreamMode;
   /** `full` mode's resume cursor. */
   afterEntryId?: number;
+  /** `attach.previewBytes`: cut finished tool output in the first frame (`previewToolOutput`). */
+  previewBytes?: number;
   send: SendFrame;
   /** The room failed after this subscription started; re-attach from `cursor` to resume. */
   onLost?: () => void;
@@ -954,6 +985,7 @@ export async function attachConversationStream(options: {
       options.send,
       options.onLost,
       options.mode,
+      options.previewBytes,
     );
     room.join(subscription);
     try {
@@ -983,6 +1015,8 @@ export async function readOlderConversationEntries(options: {
   notices?: NoticeSource;
   beforeEntryId: number;
   limit?: number;
+  /** The socket's `attach.previewBytes`: cut finished tool output (`previewToolOutput`). */
+  previewBytes?: number;
 }): Promise<OlderFrame> {
   const { harness, conversationId, renderers, beforeEntryId } = options;
   const limit = Math.min(
@@ -1041,15 +1075,18 @@ export async function readOlderConversationEntries(options: {
   return {
     type: "older",
     conversationId,
-    entries: page.map((entry) =>
-      projectEntry(
+    entries: page.map((entry) => {
+      const view = projectEntry(
         entry,
         renderers,
         tools,
         { inputCard: cards.get(entry.id as EntryId), cacheMiss: notices.get(entry.id) },
         options.media,
-      ),
-    ),
+      );
+      return options.previewBytes === undefined
+        ? view
+        : previewToolOutput(view, options.previewBytes);
+    }),
     hasOlder: shown.length > limit || cursor !== undefined,
   };
 }

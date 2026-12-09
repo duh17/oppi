@@ -7,6 +7,7 @@ enum ToolTimelineRowFullScreenSupport {
         sourceTrace: ReaderTrace<SourceSnapshot>?
     ) -> FullScreenCodeContent? {
         guard configuration.isExpanded,
+              !configuration.awaitsCompleteOutput,
               let content = configuration.expandedContent else {
             return nil
         }
@@ -82,7 +83,7 @@ enum ToolTimelineRowFullScreenSupport {
         return TerminalSnapshot(
             output: output,
             command: configuration.copyCommandText,
-            isDone: configuration.isDone,
+            isDone: configuration.isDone && !configuration.awaitsCompleteOutput,
             sidecarSource: configuration.toolOutputSidecarSource
         )
     }
@@ -99,8 +100,9 @@ enum ToolTimelineRowFullScreenSupport {
         ) else {
             return nil
         }
+        let isDone = configuration.isDone && !configuration.awaitsCompleteOutput
         let finalContent: FullScreenCodeContent?
-        if configuration.isDone {
+        if isDone {
             finalContent = staticFullScreenContent(
                 configuration: configuration,
                 outputCopyText: outputCopyText,
@@ -112,7 +114,7 @@ enum ToolTimelineRowFullScreenSupport {
         return SourceSnapshot(
             text: snapshot.text,
             filePath: snapshot.filePath,
-            isDone: configuration.isDone,
+            isDone: isDone,
             finalContent: finalContent
         )
     }

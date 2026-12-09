@@ -943,11 +943,13 @@ export interface SessionEventsResponse {
   live: boolean;
 }
 
-// ── Durable conversation stream (experimental, capabilities.conversationStream v2) ──
+// ── Durable conversation stream (experimental, capabilities.conversationStream v3) ──
 //
 // A replica of one durable conversation's `{ entries, docs }` on the focused session
 // socket. Version 2 adds `attach { mode: "live" }` for the conversations the bound one owns
-// (its subagents' live tails, multiplexed by `conversationId`) and `detach`. Frames are sent only after the client sends `attach`; the event frames above
+// (its subagents' live tails, multiplexed by `conversationId`) and `detach`. Version 3 adds
+// `attach { previewBytes }`: finished tool output in snapshots, resume updates and `older` pages
+// leaves as a preview (`ConversationToolResultView.outputTruncated`). Frames are sent only after the client sends `attach`; the event frames above
 // are unchanged. Frames carry no `seq`: the socket is ordered, and the resume cursor
 // across reconnects is the last entry id the client holds.
 
@@ -968,6 +970,14 @@ export interface ConversationToolResultView {
   display?: ToolDisplay;
   /** Tool calls the call made, from its result's details (`durableNestedCalls`), like classic `tool_end`. */
   nestedCalls?: NestedToolCalls;
+  /**
+   * The result's text is only its first `attach.previewBytes` UTF-8 bytes, in one text block;
+   * `GET …/tool-output/:toolCallId` answers the whole text. Presentation above is the whole
+   * result's. Only on a socket that attached with `previewBytes`.
+   */
+  outputTruncated?: true;
+  /** With `outputTruncated`: UTF-8 bytes of the whole text (text blocks joined by `\n`). */
+  outputTotalBytes?: number;
 }
 
 /** A transcript card, sanitized like trace history (`sanitizeTranscriptCard`). */
@@ -1135,6 +1145,13 @@ export interface ConversationStreamAttach {
   mode?: "full" | "live";
   /** `full` mode: newest entry id the client holds; resumes with an `update` when still usable. */
   afterEntryId?: number;
+  /**
+   * v3, `full` mode: send the text of a finished tool result longer than this many UTF-8 bytes
+   * as its first `previewBytes` bytes (`ConversationToolResultView.outputTruncated`) in the
+   * snapshot, a resume `update`, and this socket's `older` pages. Entries that land while
+   * attached arrive whole. Absent: every result arrives whole.
+   */
+  previewBytes?: number;
   requestId?: string;
 }
 

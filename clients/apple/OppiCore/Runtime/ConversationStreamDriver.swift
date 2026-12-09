@@ -90,8 +90,9 @@ final class ConversationStreamDriver {
 
     /// `attach` resumes from the replica's cursor when it holds a conversation; otherwise
     /// (first open, `fresh`, or after a failed apply) the server answers with a snapshot.
-    /// A live attach always gets a snapshot.
-    func attachRequest(fresh: Bool) -> (message: ClientMessage, requestId: String) {
+    /// A live attach always gets a snapshot. `previewBytes` (a `conversationStream` v3 server only)
+    /// asks a full attach for finished tool output as previews.
+    func attachRequest(fresh: Bool, previewBytes: Int? = nil) -> (message: ClientMessage, requestId: String) {
         let requestId = "attach-\(UUID().uuidString)"
         if let previous = attachRequestId { supersededAttachIds.insert(previous) }
         attachRequestId = requestId
@@ -109,6 +110,7 @@ final class ConversationStreamDriver {
         } else {
             awaitingSnapshot = true
         }
+        if liveConversationId == nil { attach.previewBytes = previewBytes }
         return (.conversationAttach(attach), requestId)
     }
 

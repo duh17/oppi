@@ -212,6 +212,7 @@ export class DurableSessionAccess {
       notices: () => this.deps.notices(session.id),
       mode: request.mode ?? "full",
       ...(request.afterEntryId !== undefined ? { afterEntryId: request.afterEntryId } : {}),
+      ...(request.previewBytes !== undefined ? { previewBytes: request.previewBytes } : {}),
       send,
     });
   }
@@ -234,10 +235,14 @@ export class DurableSessionAccess {
     return rows;
   }
 
-  /** The conversation stream's `older` frame for the session's durable conversation. */
+  /**
+   * The conversation stream's `older` frame for the session's durable conversation, with tool
+   * output cut to `previewBytes` (the socket's `attach.previewBytes`) when present.
+   */
   async olderConversationEntries(
     session: Session,
     request: ConversationStreamOlder,
+    previewBytes?: number,
   ): Promise<Extract<ConversationStreamServerMessage, { type: "older" }>> {
     const conversationId = this.boundConversationId(session.id);
     if (conversationId === undefined)
@@ -250,6 +255,7 @@ export class DurableSessionAccess {
       notices: this.deps.notices(session.id),
       beforeEntryId: request.beforeEntryId,
       ...(request.limit !== undefined ? { limit: request.limit } : {}),
+      ...(previewBytes !== undefined ? { previewBytes } : {}),
     });
   }
 

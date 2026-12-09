@@ -532,7 +532,14 @@ extension ChatTimelineController {
                 itemID: itemID,
                 rowLabel: "tool"
             ) { item in
-                self.toolRowConfiguration(itemID: itemID, item: item)
+                if let collectionView = self.collectionView {
+                    self.ensurePreviewOnlyExpandedToolOutputLoadedIfNeeded(
+                        itemID: itemID,
+                        item: item,
+                        in: collectionView
+                    )
+                }
+                return self.toolRowConfiguration(itemID: itemID, item: item)
             }
         case .audio:
             configureNativeCell(

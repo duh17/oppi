@@ -674,14 +674,28 @@ extension ChatTimelineController {
                 configuration.sourceFilePath = trimmed
             }
         }
-        if let access = toolOutputAccess,
-           context.outputAvailability?.hasSidecar == true {
-            configuration.toolOutputSidecarSource = access.sidecarSource(toolCallId: itemID)
+        let hasSidecar = context.outputAvailability?.hasSidecar == true
+        if let access = toolOutputAccess {
+            if hasSidecar {
+                configuration.toolOutputSidecarSource = access.sidecarSource(toolCallId: itemID)
+            }
             configuration.fetchCompleteToolOutput = access.completeOutputFetch(
                 availability: context.outputAvailability,
                 toolCallId: itemID,
                 store: toolOutputStore
             )
+        }
+        if card == nil,
+           !hasSidecar,
+           isDone,
+           configuration.isExpanded,
+           toolOutputStore?.hasPreviewOnlyOutput(for: itemID) == true,
+           hasToolOutputFetchCapability,
+           toolOutputLoader.isLoading(itemID) || !toolOutputLoader.hasSettledWithoutCompleteOutput(itemID) {
+            // The row holds a preview while expanding or resuming fetches the whole text:
+            // the reader (and its find) opens on the whole text once it lands, and an
+            // already-open live trace waits for it instead of settling on the preview.
+            configuration.awaitsCompleteOutput = true
         }
         return configuration
             .withReviewCommentSelection(router: interactionCtx.reviewCommentSelectionRouter, sessionId: interactionCtx.sessionId)

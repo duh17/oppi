@@ -214,6 +214,9 @@ protocol ChatSessionFocusedStreamPort: AnyObject {
     /// The focused socket ended because the server sent a message larger than the client
     /// accepts. A reconnect would get the same message.
     var closedForOversizedMessage: Bool { get }
+    /// The server sends finished tool output as previews when an attach asks
+    /// (`capabilities.conversationStream` v3); an older one would ignore the request.
+    var offersToolOutputPreviews: Bool { get }
 
     /// Focus `sessionId` and return a new ownership claim, or nil when focus is
     /// refused. Each call supersedes older claims on the same session. A port

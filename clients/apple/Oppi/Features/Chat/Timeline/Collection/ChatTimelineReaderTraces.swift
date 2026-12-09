@@ -149,9 +149,27 @@ final class ChatTimelineReaderTraces {
         ))
     }
 
+    /// Feeds a single tool row whose stored output just settled (for example,
+    /// an on-demand full-output fetch completed while a live reader waited).
+    func updateTool(
+        itemID: String,
+        item: ChatItem,
+        toolConfiguration: (String, ChatItem) -> ToolTimelineRowConfiguration?
+    ) {
+        guard let entry = entries[itemID] else { return }
+        guard entry.hasLiveTrace else {
+            entries[itemID] = nil
+            return
+        }
+        updateToolTraces(entry, itemID: itemID, item: item, toolConfiguration: toolConfiguration)
+    }
+
     /// A running call's output and source follow its row until the row reports
-    /// done: that apply carries the last text and the finished content, so it
-    /// goes through exactly once and the trace is then left alone.
+    /// done with complete output: that apply carries the last text and the
+    /// finished content, so it goes through exactly once and the trace is then
+    /// left alone. While a preview-only finished row awaits its full output
+    /// fetch (`awaitsCompleteOutput`), keep the trace live so it does not
+    /// settle on the truncated preview.
     private func updateToolTraces(
         _ entry: Entry,
         itemID: String,
@@ -161,6 +179,7 @@ final class ChatTimelineReaderTraces {
         let needsFeed = (entry.terminal.map { !$0.snapshot.isDone } ?? false)
             || (entry.source.map { !$0.snapshot.isDone } ?? false)
         guard needsFeed, let configuration = toolConfiguration(itemID, item) else { return }
+        guard !configuration.awaitsCompleteOutput else { return }
         if entry.terminal?.snapshot.isDone != true, let trace = entry.terminal {
             trace.update(ToolTimelineRowFullScreenSupport.terminalTraceUpdate(configuration: configuration))
         }

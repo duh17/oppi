@@ -307,6 +307,56 @@ struct ExpandedToolOutputLoaderTests {
 
         #expect(loader.canceledCountForTesting >= 1)
     }
+
+    @Test func isLoadingStaysTrueDuringRetryBackoffUntilCompletionOrCancel() async {
+        actor Gate {
+            var attempts = 0
+            func nextAttempt() -> Int {
+                attempts += 1
+                return attempts
+            }
+            func current() -> Int { attempts }
+        }
+
+        let loader = ExpandedToolOutputLoader()
+        loader.retryDelayForTesting = 0.08
+        let gate = Gate()
+        var appliedOutput: String?
+
+        let request = makeRequest(
+            tool: "read",
+            fetchToolOutput: { _, _ in
+                let attempt = await gate.nextAttempt()
+                return attempt == 1 ? "" : "full retry output"
+            },
+            applyOutput: { output in
+                appliedOutput = output.text
+            }
+        )
+
+        loader.loadIfNeeded(request)
+
+        // Wait until attempt 1 has finished (empty output) and retry timer is scheduled.
+        #expect(await waitForTestCondition(timeoutMs: 500) {
+            let count = await gate.current()
+            let awaitingRetry = await MainActor.run {
+                loader.taskCountForTesting == 0 && loader.isLoading("tool-1")
+            }
+            return count == 1 && awaitingRetry
+        })
+
+        // A redundant attempt-0 trigger during retry backoff does not bypass the delay.
+        loader.loadIfNeeded(request)
+        #expect(await gate.current() == 1)
+        #expect(loader.isLoading("tool-1"))
+
+        #expect(await waitForTestCondition(timeoutMs: 1_000) {
+            await MainActor.run {
+                appliedOutput == "full retry output" && !loader.isLoading("tool-1")
+            }
+        })
+        #expect(await gate.current() == 2)
+    }
 }
 
 private func makeRequest(

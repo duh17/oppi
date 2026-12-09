@@ -46,6 +46,7 @@ import type {
 } from "./types.js";
 import { sanitizeToolResultDetails } from "./visual-schema.js";
 import { asRecord } from "./json-shape.js";
+import { utf8Prefix } from "./trace-paging.js";
 
 /**
  * Visibility metadata: a conversation document clients replicate. Every other
@@ -484,6 +485,41 @@ export function projectEntry(
     };
   }
   return view;
+}
+
+/**
+ * `view` with its tool result's text cut to the first `previewBytes` UTF-8 bytes, for a socket
+ * that attached with `previewBytes` (`ConversationToolResultView.outputTruncated`). Everything
+ * else (details, presentation computed from the whole text) stays. Only a result made of text
+ * blocks is cut: the whole text a client fetches (`readDurableToolOutput`) joins them with `\n`,
+ * as the client does, and media would come back as data URIs instead of stored references.
+ * Returns `view` itself when nothing is cut.
+ */
+export function previewToolOutput(
+  view: ConversationEntryView,
+  previewBytes: number,
+): ConversationEntryView {
+  if (!view.toolResult || !view.model) return view;
+  const index = view.model.findIndex((message) => message.role === "toolResult");
+  const message = view.model[index];
+  const content = message?.content;
+  if (!Array.isArray(content)) return view;
+  const texts: string[] = [];
+  for (const block of content) {
+    const record = asRecord(block);
+    if (record?.type !== "text" || typeof record.text !== "string") return view;
+    if (record.text) texts.push(record.text);
+  }
+  const text = texts.join("\n");
+  const totalBytes = Buffer.byteLength(text, "utf8");
+  if (totalBytes <= previewBytes) return view;
+  const model = [...view.model];
+  model[index] = { ...message, content: [{ type: "text", text: utf8Prefix(text, previewBytes) }] };
+  return {
+    ...view,
+    model,
+    toolResult: { ...view.toolResult, outputTruncated: true, outputTotalBytes: totalBytes },
+  };
 }
 
 /**

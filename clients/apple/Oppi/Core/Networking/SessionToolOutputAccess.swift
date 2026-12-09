@@ -66,7 +66,9 @@ struct SessionToolOutputAccess: Sendable {
         )
     }
 
-    /// Complete-output fetch for copy, gated by the producer's availability fact.
+    /// Complete-output fetch for copy: the sidecar's file when the producer advertises one,
+    /// otherwise the stored result while `store` holds only a preview of it (a trace page or
+    /// conversation stream preview). Nil when the row already holds all there is.
     /// A complete output already held by `store` wins; a stored preview does not, so copy
     /// never yields a truncated clipboard.
     @MainActor
@@ -75,11 +77,19 @@ struct SessionToolOutputAccess: Sendable {
         toolCallId: String,
         store: ToolOutputStore?
     ) -> (() async throws -> String?)? {
-        guard availability?.hasSidecar == true else { return nil }
+        let sidecar = availability?.hasSidecar == true
+        guard sidecar || store?.hasPreviewOnlyOutput(for: toolCallId) == true else { return nil }
         return { [apiClient, scope, sessionId] in
             if let store, store.hasCompleteOutput(for: toolCallId) {
                 let text = store.fullOutput(for: toolCallId)
                 return text.isEmpty ? nil : text
+            }
+            guard sidecar else {
+                return try await apiClient.getNonEmptyToolOutput(
+                    scope: scope,
+                    sessionId: sessionId,
+                    toolCallId: toolCallId
+                )
             }
             return try await ExpandedToolOutputFetch.fetchForCopy(
                 apiClient: apiClient,

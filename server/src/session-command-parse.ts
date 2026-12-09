@@ -190,6 +190,7 @@ export function parseConversationStreamAttach(
   try {
     const conversationId = readOptionalEntryId(record.conversationId, "conversationId");
     const afterEntryId = readOptionalEntryId(record.afterEntryId, "afterEntryId");
+    const previewBytes = readOptionalEntryId(record.previewBytes, "previewBytes");
     if (record.sessionId !== undefined && typeof record.sessionId !== "string") {
       throw new Error("Invalid attach payload: sessionId must be a string");
     }
@@ -208,6 +209,7 @@ export function parseConversationStreamAttach(
         ...(typeof record.sessionId === "string" ? { sessionId: record.sessionId } : {}),
         ...(mode !== undefined ? { mode } : {}),
         ...(afterEntryId !== undefined ? { afterEntryId } : {}),
+        ...(previewBytes !== undefined ? { previewBytes } : {}),
         ...(requestId !== undefined ? { requestId } : {}),
       },
     };

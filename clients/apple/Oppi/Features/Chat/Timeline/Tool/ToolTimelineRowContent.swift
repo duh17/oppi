@@ -77,8 +77,11 @@ struct ToolTimelineRowConfiguration: UIContentConfiguration {
     /// Spoken header summary. Not an identifier.
     var headerAccessibilitySummary: String? = nil
     var toolOutputSidecarSource: ToolOutputSidecarWindowSource? = nil
-    /// Copy/share fetches the complete sidecar. Expand must not use this path.
+    /// Copy/share fetches the complete output: the sidecar, or the stored result over a held
+    /// preview. Expand must not use this path.
     var fetchCompleteToolOutput: (() async throws -> String?)? = nil
+    /// The row shows a preview while its whole text loads: no reader opens on the preview.
+    var awaitsCompleteOutput = false
     /// The timeline's live traces, when this row belongs to one. A running
     /// call's reader is fed from the apply's rows by item id; the row's own
     /// streams stop as soon as its cell leaves the viewport, which is exactly
@@ -2249,6 +2252,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
     }
 
     func showFullScreenContent() {
+        guard !currentConfiguration.awaitsCompleteOutput else { return }
         // Opening a reader is what claims the timeline's trace: from here on
         // the apply feeds it, not this cell (`ChatTimelineReaderTraces`).
         let traces = openFullScreenTraces()

@@ -539,6 +539,8 @@ export class SessionHost {
       notices?: NoticeSource;
       beforeEntryId: number;
       limit?: number;
+      /** The socket's `attach.previewBytes`. */
+      previewBytes?: number;
     },
   ): Promise<Extract<ConversationStreamServerMessage, { type: "older" }>> {
     return this.use((harness) =>

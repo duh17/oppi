@@ -22,6 +22,11 @@ struct ConversationToolResultView: Codable, Equatable, Sendable {
     var display: ToolDisplay?
     /// Tool calls the call made, as classic `tool_end` carries them.
     var nestedCalls: NestedToolCalls?
+    /// The result's text is only its first `attach.previewBytes` bytes (`conversationStream` v3);
+    /// `GET …/tool-output/:toolCallId` has the whole text. Presentation above is the whole result's.
+    var outputTruncated: Bool?
+    /// With `outputTruncated`: UTF-8 bytes of the whole text.
+    var outputTotalBytes: Int?
 }
 
 /// A transcript card, sanitized by the server like trace history.
@@ -255,6 +260,9 @@ struct ConversationStreamAttach: Codable, Equatable, Sendable {
     var mode: ConversationStreamMode?
     /// Newest entry id the client holds (`ConversationReplica.resumeCursor`); `full` mode only.
     var afterEntryId: Int?
+    /// `full` mode, `conversationStream` v3: finished tool output in the snapshot, a resume update
+    /// and `older` pages arrives as its first `previewBytes` bytes (`outputTruncated`).
+    var previewBytes: Int?
     var requestId: String?
 }
 

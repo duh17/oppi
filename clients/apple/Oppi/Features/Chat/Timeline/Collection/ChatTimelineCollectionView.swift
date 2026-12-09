@@ -1065,7 +1065,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     /// costs one emptiness check.
     private func feedOpenReaderTraces(
         configuration: ChatTimelineConfiguration,
-        sessionScopeChanged: Bool
+        sessionScopeChanged: Bool,
+        in collectionView: UICollectionView
     ) {
         if sessionScopeChanged {
             readerTraces.reset()
@@ -1084,7 +1085,13 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
                 return ids.contains(itemID)
             },
             toolConfiguration: { [weak self] itemID, item in
-                self?.toolRowConfiguration(itemID: itemID, item: item) as? ToolTimelineRowConfiguration
+                guard let self else { return nil }
+                self.ensurePreviewOnlyExpandedToolOutputLoadedIfNeeded(
+                    itemID: itemID,
+                    item: item,
+                    in: collectionView
+                )
+                return self.toolRowConfiguration(itemID: itemID, item: item) as? ToolTimelineRowConfiguration
             }
         )
     }
@@ -1125,19 +1132,34 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         currentLiveStreamByID = configuration.liveStreamByID
         streamingAssistantID = configuration.streamingAssistantID
         updateLiveTailItemIDs(in: collectionView, configuration: configuration)
+        let collapsedIDs = configuredExpandedItemIDs
+            .subtracting(configuration.reducer.expandedItemIDs)
         let expandedChanged = configuredExpandedItemIDs
             .symmetricDifference(configuration.reducer.expandedItemIDs)
         configuredExpandedItemIDs = configuration.reducer.expandedItemIDs
+        if !collapsedIDs.isEmpty {
+            cancelToolOutputLoadTasks(for: collapsedIDs)
+        }
         if !expandedChanged.isEmpty {
             (collectionView.collectionViewLayout as? ChatTimelineCachedHeightLayout)?
                 .removeCachedHeights(for: expandedChanged)
+        }
+        var finishedToolIDs: Set<String> = []
+        for item in configuration.items {
+            guard case .toolCall(let id, _, _, _, _, _, true) = item,
+                  case .toolCall(_, _, _, _, _, _, false) = previousItemByID[id] else {
+                continue
+            }
+            finishedToolIDs.insert(id)
+        }
+        if !finishedToolIDs.isEmpty {
+            toolOutputLoader.clearSettledWithoutCompleteOutput(for: finishedToolIDs)
         }
         let timelineBusyChanged = configuration.isBusy != isTimelineBusy
         isAssistantStreamingPresentationActive = configuration.isBusy
         // Rows that started or stopped being written; their readers follow the change.
         let liveRowsChanged = configuration.liveRowIDs.symmetricDifference(liveRowIDs)
         liveRowIDs = configuration.liveRowIDs
-        feedOpenReaderTraces(configuration: configuration, sessionScopeChanged: sessionScopeChanged)
         // Note: isTimelineBusy is updated AFTER the structurallyUnchanged
         // check so the comparison detects busy→idle transitions.
 
@@ -1156,6 +1178,11 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         context.apply(configuration: configuration)
         ChatReaderOpenLookup.install(configuration.onOpenChatReader, on: collectionView)
         self.collectionView = collectionView
+        feedOpenReaderTraces(
+            configuration: configuration,
+            sessionScopeChanged: sessionScopeChanged,
+            in: collectionView
+        )
         refreshHardwareKeybindingResponder()
         currentFullTimelineItemIDs = configuration.fullTimelineItemIDs
         scrollController?.updateTimelineItemOrder(configuration.fullTimelineItemIDs)
@@ -1749,6 +1776,17 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         willDisplay cell: UICollectionViewCell,
         forItemAt indexPath: IndexPath
     ) {
+        if indexPath.section == 0,
+           indexPath.item < currentIDs.count {
+            let itemID = currentIDs[indexPath.item]
+            if let item = currentItemByID[itemID] {
+                ensurePreviewOnlyExpandedToolOutputLoadedIfNeeded(
+                    itemID: itemID,
+                    item: item,
+                    in: collectionView
+                )
+            }
+        }
         Self.firstSubview(
             ofType: AssistantTimelineRowContentView.self,
             in: cell.contentView
@@ -2082,6 +2120,40 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
 
     // MARK: - Tool Output Loading
 
+    var hasToolOutputFetchCapability: Bool {
+        #if DEBUG
+            if _fetchToolOutputForTesting != nil {
+                return true
+            }
+        #endif
+        return toolOutputAccess != nil
+    }
+
+    /// Starts an on-demand full-output fetch when an expanded, finished, non-sidecar
+    /// tool row still holds only a wire preview (such as after programmatic expand-all
+    /// or when an already-expanded tool finishes inside a reconnect resume update).
+    /// Callers scope this to configured/displayed cells and open readers so expand-all
+    /// never fires unbounded off-screen fetches.
+    func ensurePreviewOnlyExpandedToolOutputLoadedIfNeeded(
+        itemID: String,
+        item: ChatItem,
+        in collectionView: UICollectionView
+    ) {
+        guard case .toolCall(_, let tool, _, _, let outputByteCount, _, true) = item,
+              reducer?.expandedItemIDs.contains(itemID) == true,
+              toolArgsStore?.outputAvailability(for: itemID)?.hasSidecar != true,
+              toolOutputStore?.hasPreviewOnlyOutput(for: itemID) == true,
+              !toolOutputLoader.hasSettledWithoutCompleteOutput(itemID) else {
+            return
+        }
+        ensureExpandedToolOutputLoaded(
+            itemID: itemID,
+            tool: tool,
+            outputByteCount: outputByteCount,
+            in: collectionView
+        )
+    }
+
     func ensureExpandedToolOutputLoaded(
         itemID: String,
         tool: String,
@@ -2132,6 +2204,12 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             },
             isItemExpanded: { [weak self] in
                 self?.reducer?.expandedItemIDs.contains(itemID) == true
+            },
+            isItemDone: { [weak self] in
+                guard case .toolCall(_, _, _, _, _, _, let isDone) = self?.currentItemByID[itemID] else {
+                    return true
+                }
+                return isDone
             },
             fetchToolOutput: fetchToolOutput,
             applyOutput: { fetched in
@@ -2354,6 +2432,14 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
                     configuredExpandedItemIDs.insert(id)
                 } else {
                     configuredExpandedItemIDs.remove(id)
+                }
+            }
+        }
+        if !readerTraces.isEmpty {
+            for id in itemIDs {
+                guard let item = currentItemByID[id] else { continue }
+                readerTraces.updateTool(itemID: id, item: item) { [weak self] itemID, item in
+                    self?.toolRowConfiguration(itemID: itemID, item: item) as? ToolTimelineRowConfiguration
                 }
             }
         }

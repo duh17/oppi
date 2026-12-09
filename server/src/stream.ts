@@ -424,8 +424,14 @@ export class BoundSessionStreamMux {
     let heldToolCallId: string | undefined;
     let lastToolUpdateSentAt = 0;
     let queue: Promise<void> = Promise.resolve();
-    /** This socket's conversation streams by conversation id; `full` is the bound one's. */
-    const conversationStreams = new Map<number, { stop: () => void; full: boolean }>();
+    /**
+     * This socket's conversation streams by conversation id; `full` is the bound one's, whose
+     * `previewBytes` (`attach.previewBytes`) also cuts this socket's `older` pages.
+     */
+    const conversationStreams = new Map<
+      number,
+      { stop: () => void; full: boolean; previewBytes?: number }
+    >();
     const stopConversationStream = (conversationId: number): void => {
       conversationStreams.get(conversationId)?.stop();
       conversationStreams.delete(conversationId);
@@ -568,10 +574,10 @@ export class BoundSessionStreamMux {
     // A socket carrying a Live Voice call gets the call, not the session's traffic: that stays on
     // the chat socket, and its errors and command results are not the call's to act on.
     const durable = usesDurableEngine(session);
-    /** Whether this socket replicates its own conversation in full, not only children's live tails. */
-    const replicatesOwnConversation = (): boolean => {
-      for (const stream of conversationStreams.values()) if (stream.full) return true;
-      return false;
+    /** This socket's stream of its own conversation in full, if any (not a child's live tail). */
+    const ownConversationStream = (): { previewBytes?: number } | undefined => {
+      for (const stream of conversationStreams.values()) if (stream.full) return stream;
+      return undefined;
     };
     /** Stream `conversationId` to this socket, replacing its stream of that conversation. */
     const startConversationStream = async (
@@ -598,7 +604,13 @@ export class BoundSessionStreamMux {
       }
       // Another attach of this conversation may have finished while this one waited.
       stopConversationStream(conversationId);
-      conversationStreams.set(conversationId, { stop, full });
+      conversationStreams.set(conversationId, {
+        stop,
+        full,
+        ...(full && request.previewBytes !== undefined
+          ? { previewBytes: request.previewBytes }
+          : {}),
+      });
     };
     /**
      * A durable session that navigated its tree is bound to another branch: a socket replicating
@@ -607,12 +619,16 @@ export class BoundSessionStreamMux {
     const followBoundConversation = (bound: Session): void => {
       const conversationId = bound.serverDurable?.conversationId;
       if (conversationId === undefined) return;
-      const left = [...conversationStreams].some(
+      const left = [...conversationStreams].find(
         ([id, stream]) => stream.full && id !== conversationId,
-      );
+      )?.[1];
       if (!left) return;
-      void startConversationStream(bound, conversationId, { type: "attach" }).catch(
-        (error: unknown) => send({ type: "error", error: safeErrorMessage(error), sessionId }),
+      const previewBytes = left.previewBytes;
+      void startConversationStream(bound, conversationId, {
+        type: "attach",
+        ...(previewBytes !== undefined ? { previewBytes } : {}),
+      }).catch((error: unknown) =>
+        send({ type: "error", error: safeErrorMessage(error), sessionId }),
       );
     };
     const broadcastForSession = (msg: ServerMessage): void => {
@@ -995,7 +1011,8 @@ export class BoundSessionStreamMux {
                 }
               };
               // Pages extend the replica this socket attached in full; without one there is none.
-              if (!replicatesOwnConversation()) {
+              const own = ownConversationStream();
+              if (!own) {
                 reply(false, "Send attach before older");
                 return;
               }
@@ -1004,6 +1021,7 @@ export class BoundSessionStreamMux {
                 frame = await this.ctx.sessions.durableAccess.olderConversationEntries(
                   this.ctx.storage.getSession(sessionId) ?? session,
                   msg,
+                  own.previewBytes,
                 );
               } catch (error) {
                 reply(false, safeErrorMessage(error));

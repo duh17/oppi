@@ -1924,9 +1924,15 @@ final class ChatSessionManager {
         return true
     }
 
+    /// What the session's own attach asks for finished tool output: previews of the trace page's
+    /// size from a server that offers them (`conversationStream` v3), whole output otherwise.
+    private var conversationPreviewBytes: Int? {
+        focusedStreamPort.offersToolOutputPreviews ? Self.tracePagePreviewBytes : nil
+    }
+
     private func sendConversationAttach(fresh: Bool) {
         guard let conversationStream else { return }
-        let request = conversationStream.attachRequest(fresh: fresh)
+        let request = conversationStream.attachRequest(fresh: fresh, previewBytes: conversationPreviewBytes)
         Task { @MainActor [weak self] in
             do {
                 try await self?.focusedStreamPort.send(request.message)
@@ -1941,7 +1947,7 @@ final class ChatSessionManager {
     private func reattachConversationStream() async -> Bool {
         guard let conversationStream else { return false }
         return await conversationStream.perform(
-            conversationStream.attachRequest(fresh: true),
+            conversationStream.attachRequest(fresh: true, previewBytes: conversationPreviewBytes),
             timeout: Self.conversationRequestTimeout
         ) { [focusedStreamPort] message in
             try await focusedStreamPort.send(message)

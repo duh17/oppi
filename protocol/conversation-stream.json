@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Experimental durable conversation stream frames — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 22
+    "messageCount": 24
   },
   "messages": {
     "server.snapshot": {
@@ -914,6 +914,48 @@
       ],
       "hasOlder": false
     },
+    "server.older_preview": {
+      "type": "older",
+      "conversationId": 3,
+      "entries": [
+        {
+          "id": 2,
+          "kind": "pi.tool-result",
+          "model": [
+            {
+              "role": "toolResult",
+              "toolCallId": "call-0",
+              "toolName": "bash",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "line 1\nline 2\nli"
+                }
+              ],
+              "isError": false,
+              "timestamp": 1791649990000
+            }
+          ],
+          "toolResult": {
+            "resultSegments": [
+              {
+                "text": "4 lines",
+                "style": "muted"
+              }
+            ],
+            "outputPresentation": {
+              "kind": "terminal"
+            },
+            "outputAvailability": {
+              "complete": true
+            },
+            "outputTruncated": true,
+            "outputTotalBytes": 27
+          }
+        }
+      ],
+      "hasOlder": true
+    },
     "server.live_snapshot": {
       "type": "snapshot",
       "conversationId": 5,
@@ -996,6 +1038,11 @@
       "conversationId": 5,
       "mode": "live",
       "requestId": "req-attach-3"
+    },
+    "client.attach_preview": {
+      "type": "attach",
+      "previewBytes": 16,
+      "requestId": "req-attach-4"
     },
     "client.detach": {
       "type": "detach",

@@ -257,6 +257,10 @@ enum ConversationTraceProjector {
             type: .toolResult,
             timestamp: timestamp,
             output: extractText(message["content"]),
+            // A preview (`attach.previewBytes`): the reducer stores it preview-only, so expanding
+            // the row fetches the whole text.
+            outputTruncated: view?.outputTruncated,
+            outputTotalBytes: view?.outputTotalBytes,
             toolCallId: message["toolCallId"]?.stringValue,
             toolName: message["toolName"]?.stringValue,
             isError: message["isError"]?.boolValue == true,

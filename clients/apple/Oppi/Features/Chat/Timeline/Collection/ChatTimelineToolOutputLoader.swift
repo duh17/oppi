@@ -19,6 +19,7 @@ final class ExpandedToolOutputLoader {
         let currentSessionID: () -> String
         let itemExists: () -> Bool
         let isItemExpanded: () -> Bool
+        var isItemDone: () -> Bool = { true }
         let fetchToolOutput: FetchToolOutput
         let applyOutput: (_ output: ExpandedToolOutputFetch.Result) -> Void
         let reconfigureItem: () -> Void
@@ -35,6 +36,7 @@ final class ExpandedToolOutputLoader {
                 currentSessionID: currentSessionID,
                 itemExists: itemExists,
                 isItemExpanded: isItemExpanded,
+                isItemDone: isItemDone,
                 fetchToolOutput: fetchToolOutput,
                 applyOutput: applyOutput,
                 reconfigureItem: reconfigureItem
@@ -69,15 +71,33 @@ final class ExpandedToolOutputLoader {
         }
     #endif
 
+    private struct PendingRetry {
+        let token: UInt64
+        let work: DispatchWorkItem
+    }
+
     private var loadState = ToolOutputLoadState()
-    private var pendingRetryWorkByID: [String: DispatchWorkItem] = [:]
+    private var pendingRetryByID: [String: PendingRetry] = [:]
+    private var nextRetryToken: UInt64 = 0
+    /// Done items whose fetch settled without producing complete output (terminal error,
+    /// exhausted empty retries, or a preview-only result). Prevents automatic configure/display
+    /// fetches from looping on `reconfigureItem()`, and stops blocking full-screen readers.
+    private var settledWithoutCompleteOutputIDs: Set<String> = []
 
     private static let retryMaxAttempts = 6
     private static let retryBaseDelay: TimeInterval = 0.45
     private static let retryMaxDelay: TimeInterval = 2.0
 
     func isLoading(_ itemID: String) -> Bool {
-        loadState.isLoading(itemID)
+        loadState.isLoading(itemID) || pendingRetryByID[itemID] != nil
+    }
+
+    func hasSettledWithoutCompleteOutput(_ itemID: String) -> Bool {
+        settledWithoutCompleteOutputIDs.contains(itemID)
+    }
+
+    func clearSettledWithoutCompleteOutput(for itemIDs: Set<String>) {
+        settledWithoutCompleteOutputIDs.subtract(itemIDs)
     }
 
     func loadIfNeeded(_ request: LoadRequest) {
@@ -85,6 +105,11 @@ final class ExpandedToolOutputLoader {
               !loadState.isLoading(request.itemID) else {
             return
         }
+        if request.attempt == 0, pendingRetryByID[request.itemID] != nil {
+            return
+        }
+
+        settledWithoutCompleteOutputIDs.remove(request.itemID)
 
         let task = Task { [weak self, request] in
             let output: ExpandedToolOutputFetch.Result
@@ -93,6 +118,7 @@ final class ExpandedToolOutputLoader {
             } catch {
                 await MainActor.run {
                     guard let self else { return }
+                    self.cancelRetryWork(for: request.itemID)
                     self.loadState.finish(itemID: request.itemID)
 
                     // Clear stale "Loading …" UI for terminal fetch failures.
@@ -101,6 +127,9 @@ final class ExpandedToolOutputLoader {
                     if !Task.isCancelled,
                        request.activeSessionID == request.currentSessionID(),
                        request.itemExists() {
+                        if request.isItemDone() {
+                            self.settledWithoutCompleteOutputIDs.insert(request.itemID)
+                        }
                         request.reconfigureItem()
                     }
                 }
@@ -132,9 +161,14 @@ final class ExpandedToolOutputLoader {
                         let didScheduleRetry = self.scheduleRetryIfNeeded(for: request)
                         self.loadState.finish(itemID: request.itemID)
                         if !didScheduleRetry {
+                            self.cancelRetryWork(for: request.itemID)
+                            if request.isItemDone() {
+                                self.settledWithoutCompleteOutputIDs.insert(request.itemID)
+                            }
                             request.reconfigureItem()
                         }
                     } else {
+                        self.cancelRetryWork(for: request.itemID)
                         self.loadState.finish(itemID: request.itemID)
                     }
 
@@ -143,6 +177,13 @@ final class ExpandedToolOutputLoader {
 
                 self.cancelRetryWork(for: request.itemID)
                 request.applyOutput(output)
+                if output.previewOnly {
+                    if request.isItemDone() {
+                        self.settledWithoutCompleteOutputIDs.insert(request.itemID)
+                    }
+                } else {
+                    self.settledWithoutCompleteOutputIDs.remove(request.itemID)
+                }
                 #if DEBUG
                     self.appliedCountForTesting += 1
                 #endif
@@ -155,14 +196,14 @@ final class ExpandedToolOutputLoader {
     }
 
     func cancelRetryWork(for itemID: String) {
-        pendingRetryWorkByID.removeValue(forKey: itemID)?.cancel()
+        pendingRetryByID.removeValue(forKey: itemID)?.work.cancel()
     }
 
     func cancelAllRetryWork() {
-        for work in pendingRetryWorkByID.values {
-            work.cancel()
+        for retry in pendingRetryByID.values {
+            retry.work.cancel()
         }
-        pendingRetryWorkByID.removeAll(keepingCapacity: false)
+        pendingRetryByID.removeAll(keepingCapacity: false)
     }
 
     func cancelLoadTasks(for itemIDs: Set<String>) {
@@ -171,6 +212,7 @@ final class ExpandedToolOutputLoader {
             canceledCountForTesting += canceled
         #endif
 
+        settledWithoutCompleteOutputIDs.subtract(itemIDs)
         for itemID in itemIDs {
             cancelRetryWork(for: itemID)
         }
@@ -181,6 +223,7 @@ final class ExpandedToolOutputLoader {
         #if DEBUG
             canceledCountForTesting += canceled
         #endif
+        settledWithoutCompleteOutputIDs.removeAll()
         cancelAllRetryWork()
     }
 
@@ -228,10 +271,16 @@ final class ExpandedToolOutputLoader {
             )
         #endif
 
+        nextRetryToken &+= 1
+        let token = nextRetryToken
         let retryRequest = request.retrying(attempt: nextAttempt)
         let retryWork = DispatchWorkItem { [weak self] in
-            guard let self,
-                  retryRequest.isItemExpanded(),
+            guard let self else { return }
+            guard self.pendingRetryByID[retryRequest.itemID]?.token == token else {
+                return
+            }
+            self.pendingRetryByID.removeValue(forKey: retryRequest.itemID)
+            guard retryRequest.isItemExpanded(),
                   retryRequest.itemExists() else {
                 return
             }
@@ -239,7 +288,7 @@ final class ExpandedToolOutputLoader {
             self.loadIfNeeded(retryRequest)
         }
 
-        pendingRetryWorkByID[request.itemID] = retryWork
+        pendingRetryByID[request.itemID] = PendingRetry(token: token, work: retryWork)
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: retryWork)
         return true
     }
