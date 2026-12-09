@@ -138,7 +138,7 @@ enum MarkdownBlockSerializer {
             }
             return text
         case .image(let alt, let source, let size):
-            let sizedAlt = size.map { alt.isEmpty ? $0.markup : "\(alt)|\($0.markup)" } ?? alt
+            let sizedAlt = MarkdownEmbedSize.joined(label: alt, size: size)
             return "![\(sizedAlt)](\(Self.destination(source ?? "")))"
         case .videoEmbed(let embed):
             if let label = embed.reference.visibleLabel, label != embed.reference.target {
@@ -161,7 +161,7 @@ enum MarkdownBlockSerializer {
             }
             return "![[\(embed.reference.target)]]"
         case .streamEmbed(let embed):
-            let alt = [embed.label, embed.size?.markup].compactMap { $0 }.joined(separator: "|")
+            let alt = MarkdownEmbedSize.joined(label: embed.label ?? "", size: embed.size)
             return "![\(alt)](\(MarkdownStreamEmbed.scheme):\(embed.name))"
         case .softBreak:
             return inTableCell ? " " : "\n"

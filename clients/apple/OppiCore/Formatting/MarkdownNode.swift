@@ -145,6 +145,9 @@ struct MarkdownMath: Equatable, Sendable {
 /// `300` is a width, and the height follows the picture; `300x200` is a box
 /// the picture fits inside.
 struct MarkdownEmbedSize: Hashable, Sendable {
+    /// The narrowest width a label that is only a size gives (`split(label:)`).
+    private static let narrowestLoneWidth = 16
+
     let width: Int
     let height: Int?
 
@@ -162,14 +165,26 @@ struct MarkdownEmbedSize: Hashable, Sendable {
     }
 
     /// Splits a trailing size off a label: `"300"` is a size with no label,
-    /// `"Chart|300"` a label and a size, anything else a label alone.
+    /// `"Chart|300"` a label and a size, anything else a label alone. A size
+    /// under 16 points wide written alone (`"1"`, `"15"`, `"8x200"`) stays the
+    /// label: it numbers pictures (`![1](a.png)`, `![2](b.png)`) far more often
+    /// than it asks for one that narrow.
     static func split(label: String) -> (label: String, size: Self?) {
-        if let size = Self(label.trimmingCharacters(in: .whitespaces)) { return ("", size) }
+        if let size = Self(label.trimmingCharacters(in: .whitespaces)) {
+            return size.width < narrowestLoneWidth ? (label, nil) : ("", size)
+        }
         guard let pipe = label.lastIndex(of: "|"),
               let size = Self(label[label.index(after: pipe)...].trimmingCharacters(in: .whitespaces)) else {
             return (label, nil)
         }
         return (String(label[..<pipe]).trimmingCharacters(in: .whitespaces), size)
+    }
+
+    /// The label `split(label:)` reads back as `label` and `size`: `Chart|300`,
+    /// `300`, and `|12` for a size under 16 points wide with no label.
+    static func joined(label: String, size: Self?) -> String {
+        guard let size else { return label }
+        return label.isEmpty && size.width >= narrowestLoneWidth ? size.markup : "\(label)|\(size.markup)"
     }
 
     /// The Markdown that writes this size: `300` or `300x200`.

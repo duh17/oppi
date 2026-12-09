@@ -71,15 +71,50 @@ struct MarkdownWikiEmbedGlueTests {
         #expect(parsedSize == size)
     }
 
-    @Test func embedSizeSurvivesMarkdownSerialization() {
-        let image = MarkdownInline.image(alt: "Chart", source: "img/a.png", size: MarkdownEmbedSize("120x80"))
+    /// A number under 16 written alone numbers a picture rather than sizing it
+    /// to a sliver: it stays the label and the picture keeps its natural size,
+    /// in either dialect. Written after a label (`Icon|12`), it is still a size.
+    @Test(arguments: [
+        ("![1](img/a.png)", "1", nil),
+        ("![15](img/a.png)", "15", nil),
+        ("![15x200](img/a.png)", "15x200", nil),
+        ("![16](img/a.png)", "", MarkdownEmbedSize("16")),
+        ("![[img/a.png|15]]", "15", nil),
+        ("![[img/a.png|16]]", "img/a.png", MarkdownEmbedSize("16")),
+        ("![Icon|12](img/a.png)", "Icon", MarkdownEmbedSize("12")),
+    ] as [(String, String, MarkdownEmbedSize?)])
+    func embedReadsALoneNumberUnder16AsItsLabel(source: String, alt: String, size: MarkdownEmbedSize?) {
+        guard case .image(let parsedAlt, _, let parsedSize)? = Self.inlines(source).first else {
+            Issue.record("Expected an image in \(source)")
+            return
+        }
+        #expect(parsedAlt == alt)
+        #expect(parsedSize == size)
+    }
+
+    /// A size under 16 points wide with no label goes out as `![|12](…)`:
+    /// written alone, `![12](…)`, it would read back as the label.
+    @Test(arguments: [
+        ("Chart", MarkdownEmbedSize("120x80")),
+        ("", MarkdownEmbedSize("12")),
+    ] as [(String, MarkdownEmbedSize?)])
+    func embedSizeSurvivesMarkdownSerialization(alt: String, size: MarkdownEmbedSize?) {
+        let image = MarkdownInline.image(alt: alt, source: "img/a.png", size: size)
         let markdown = MarkdownBlockSerializer.serialize([.paragraph([image])])
-        guard case .image(let alt, _, let size)? = Self.inlines(markdown).first else {
+        guard case .image(let parsedAlt, _, let parsedSize)? = Self.inlines(markdown).first else {
             Issue.record("Expected an image in \(markdown)")
             return
         }
-        #expect(alt == "Chart")
-        #expect(size == MarkdownEmbedSize("120x80"))
+        #expect(parsedAlt == alt)
+        #expect(parsedSize == size)
+    }
+
+    @Test func streamSizeWithoutALabelSurvivesMarkdownSerialization() {
+        let stream = MarkdownInline.streamEmbed(
+            MarkdownStreamEmbed(name: "sim", label: nil, size: MarkdownEmbedSize("12"), serverID: nil)
+        )
+        let markdown = MarkdownBlockSerializer.serialize([.paragraph([stream])])
+        #expect(Self.inlines(markdown) == [stream], "read back from \(markdown)")
     }
 
     @Test func embedsInTableCellsAndHeadingsBecomeLinksThatOpenThem() {

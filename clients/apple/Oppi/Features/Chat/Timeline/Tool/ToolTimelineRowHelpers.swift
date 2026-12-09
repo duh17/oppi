@@ -304,6 +304,10 @@ enum ToolTimelineRowPresentationHelpers {
 
         let target = enclosingLayoutTarget(startingAt: sourceView)
         if let collectionView = target.collectionView {
+            // Auto Layout keeps the message's intrinsic height from before the
+            // embed resized until told, and the row would measure at that old
+            // height again.
+            target.markdownRoot?.invalidateIntrinsicContentSize()
             if let reader = collectionView.delegate as? NativeFullScreenMarkdownBody {
                 reader.scheduleForcedItemRemeasure(from: sourceView)
                 return

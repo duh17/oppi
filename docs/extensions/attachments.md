@@ -76,7 +76,7 @@ In a reply and in the Markdown reader, `![[file]]` and `![label](file)` embed an
 | `![x](https://example.com/a.png)` | Loads on tap, unless **Settings → Privacy & Security → Load Remote Images** is on |
 | `http://`, localhost, LAN addresses, `data:`, remote audio, video, tables, or maps | Not loaded |
 
-- **Size:** `![[a.png|300]]` or `![300](a.png)` draws the image at most 300 points wide. `![[a.png|Chart|300x200]]` fits it in a 300 by 200 box.
+- **Size:** `![[a.png|300]]` or `![300](a.png)` draws the image at most 300 points wide. `![[a.png|Chart|300x200]]` fits it in a 300 by 200 box. A width under 16 written alone, such as `![1](a.png)`, is the image's label, not its size.
 - **Video** shows a still frame and a play button. Caption files beside the video (`clip.vtt`, `clip.en.srt`, `.ass`, `.ssa`) overlay playback.
 - **Audio** (`wav`, `mp3`, `m4a`, `m4b`, `aac`, `flac`, `ogg`, `opus`, `caf`) renders a player card with title/artist/album tags, embedded cover art (or a deterministic title cover), and a waveform scrubber. Expanding opens the full-screen player with format/bitrate info, synced sidecar lyrics (`song.lrc`, `.vtt`, `.srt`, `.ass`, `.ssa`), M4B chapters, playback speed, and a sleep timer.
 - **Scripts:** a WebVTT sidecar that names speakers (`<v Narrator>Night fell.</v>`) is shown as a script with the cast, for audiobooks and audio dramas.
