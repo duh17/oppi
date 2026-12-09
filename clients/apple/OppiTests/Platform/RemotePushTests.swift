@@ -75,10 +75,9 @@ struct RemotePushTests {
 
     // MARK: - Foreground and local alerts
 
-    @Test func failedRunsAgentMessagesAndStreamStartsShowInFrontUnlessTheirChatIsOnScreen() {
+    @Test func failedRunsAndStreamStartsShowInFrontUnlessTheirChatIsOnScreen() {
         for category in [
             AttentionNotificationPolicy.sessionFailedCategoryId,
-            AttentionNotificationPolicy.agentMessageCategoryId,
             AttentionNotificationPolicy.liveStreamStartedCategoryId,
         ] {
             #expect(AttentionNotificationPolicy.showsInForeground(categoryIdentifier: category, sessionIsOnScreen: false))

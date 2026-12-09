@@ -317,12 +317,11 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
     /// Matched by the fixed text, so this also covers the relay's outer alert shown when the
     /// extension never ran.
     nonisolated static func fallbackNotificationIdentifiers(in requests: [UNNotificationRequest]) -> [String] {
-        requests
-            .filter {
-                $0.content.title == PushAlertPresentation.fallbackTitle
-                    && $0.content.body == PushAlertPresentation.fallbackBody
-            }
-            .map(\.identifier)
+        requests.filter { isFallback(title: $0.content.title, body: $0.content.body) }.map(\.identifier)
+    }
+
+    nonisolated private static func isFallback(title: String, body: String) -> Bool {
+        title == PushAlertPresentation.fallbackTitle && body == PushAlertPresentation.fallbackBody
     }
 
     /// Cancel ask notification when the ask is answered or superseded.
@@ -612,28 +611,56 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
         withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
     ) {
         let content = notification.request.content
-        switch content.categoryIdentifier {
-        case Self.askCategoryId, Self.pairingApprovalCategoryId:
-            completionHandler([.banner, .sound])
-        case Self.deviceEnrolledCategoryId:
-            completionHandler([.banner])
+        guard AttentionNotificationPolicy.pushedToEveryDeviceCategoryIds.contains(content.categoryIdentifier) else {
+            completionHandler(Self.foregroundPresentationOptions(
+                categoryIdentifier: content.categoryIdentifier,
+                title: content.title,
+                body: content.body,
+                sessionIsOnScreen: false
+            ))
+            return
+        }
+        let (category, title, body) = (content.categoryIdentifier, content.title, content.body)
+        let serverId = content.userInfo["serverId"] as? String
+        let sessionId = content.userInfo["sessionId"] as? String
+        let completion = PresentationCompletion(completionHandler)
+        Task { @MainActor in
+            let onScreen = serverId.flatMap { server in
+                sessionId.map { isSessionOnScreen?(server, $0) ?? false }
+            } ?? false
+            completion.call(Self.foregroundPresentationOptions(
+                categoryIdentifier: category,
+                title: title,
+                body: body,
+                sessionIsOnScreen: onScreen
+            ))
+        }
+    }
+
+    /// How an alert shows while Oppi is in front. `sessionIsOnScreen`: whether the chat the
+    /// alert names is on screen.
+    nonisolated static func foregroundPresentationOptions(
+        categoryIdentifier: String,
+        title: String,
+        body: String,
+        sessionIsOnScreen: Bool
+    ) -> UNNotificationPresentationOptions {
+        switch categoryIdentifier {
+        case askCategoryId, pairingApprovalCategoryId:
+            return [.banner, .sound]
+        case deviceEnrolledCategoryId:
+            return [.banner]
         case let category where AttentionNotificationPolicy.pushedToEveryDeviceCategoryIds.contains(category):
-            let serverId = content.userInfo["serverId"] as? String
-            let sessionId = content.userInfo["sessionId"] as? String
-            let completion = PresentationCompletion(completionHandler)
-            Task { @MainActor in
-                let onScreen = serverId.flatMap { server in
-                    sessionId.map { isSessionOnScreen?(server, $0) ?? false }
-                } ?? false
-                completion.call(
-                    AttentionNotificationPolicy.showsInForeground(
-                        categoryIdentifier: category,
-                        sessionIsOnScreen: onScreen
-                    ) ? [.banner, .list, .sound] : []
-                )
-            }
+            return AttentionNotificationPolicy.showsInForeground(
+                categoryIdentifier: category,
+                sessionIsOnScreen: sessionIsOnScreen
+            ) ? [.banner, .list, .sound] : []
+        // A push the extension could not open may be an agent's message to this chat, so it
+        // shows; it stays out of Notification Center, which drops fallbacks while Oppi is in front.
+        case "" where isFallback(title: title, body: body):
+            return [.banner]
         default:
-            completionHandler([])
+            return []
         }
     }
 }

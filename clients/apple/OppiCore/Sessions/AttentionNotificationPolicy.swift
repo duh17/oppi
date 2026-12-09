@@ -29,9 +29,10 @@ enum AttentionNotificationPolicy: Sendable {
 
     /// The server pushes a failed run, an agent's message, and a session's stream start to every
     /// device, even one with Oppi open, so the app shows them unless that session's chat is on
-    /// screen.
+    /// screen. An agent's message is one it chose to send, so it shows over its own chat too.
     static func showsInForeground(categoryIdentifier: String, sessionIsOnScreen: Bool) -> Bool {
-        pushedToEveryDeviceCategoryIds.contains(categoryIdentifier) && !sessionIsOnScreen
+        guard pushedToEveryDeviceCategoryIds.contains(categoryIdentifier) else { return false }
+        return categoryIdentifier == agentMessageCategoryId || !sessionIsOnScreen
     }
 
     static func shouldNotify(

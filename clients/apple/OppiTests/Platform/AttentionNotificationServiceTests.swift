@@ -136,6 +136,39 @@ struct AttentionNotificationServiceTests {
 
         #expect(AttentionNotificationService.fallbackNotificationIdentifiers(in: delivered) == ["fallback"])
     }
+
+    /// The agent's own message shows over its chat; other session alerts stay quiet there.
+    @Test func onlyAnAgentsMessageAndAPushFallbackShowOverTheChatOnScreen() {
+        func options(
+            _ category: String,
+            title: String = "Build finished",
+            body: String = "All checks passed.",
+            onScreen: Bool
+        ) -> UNNotificationPresentationOptions {
+            AttentionNotificationService.foregroundPresentationOptions(
+                categoryIdentifier: category,
+                title: title,
+                body: body,
+                sessionIsOnScreen: onScreen
+            )
+        }
+
+        #expect(options(AttentionNotificationPolicy.agentMessageCategoryId, onScreen: true) == [.banner, .list, .sound])
+        #expect(options(AttentionNotificationPolicy.agentMessageCategoryId, onScreen: false) == [.banner, .list, .sound])
+        for category in [
+            AttentionNotificationPolicy.sessionFailedCategoryId,
+            AttentionNotificationPolicy.liveStreamStartedCategoryId,
+        ] {
+            #expect(options(category, onScreen: true) == [])
+            #expect(options(category, onScreen: false) == [.banner, .list, .sound])
+        }
+        #expect(options(AttentionNotificationPolicy.sessionBlockedCategoryId, onScreen: false) == [])
+
+        // A push the extension could not open may be the agent's message to this chat.
+        let fallback = PushAlertPresentation.fallback
+        #expect(options(fallback.categoryIdentifier, title: fallback.title, body: fallback.body, onScreen: false) == [.banner])
+        #expect(options("", onScreen: false) == [])
+    }
 }
 
 @Suite("Invite pairing gate")
