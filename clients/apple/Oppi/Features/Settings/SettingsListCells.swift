@@ -145,7 +145,9 @@ final class SettingsIndexRowCell: UICollectionViewListCell {
         guard force || sideBySide != isSideBySide else { return }
         isSideBySide = sideBySide
         textStack.axis = sideBySide ? .horizontal : .vertical
-        textStack.alignment = sideBySide ? .center : .leading
+        // Stacked labels take the stack's full width: at `.leading` a title
+        // keeps the width it was squeezed to beside a long value and wraps.
+        textStack.alignment = sideBySide ? .center : .fill
         textStack.spacing = sideBySide ? Self.textSpacing : Self.stackedSpacing
         valueLabel.textAlignment = sideBySide ? .right : .natural
         valueLabel.numberOfLines = sideBySide ? 1 : 0

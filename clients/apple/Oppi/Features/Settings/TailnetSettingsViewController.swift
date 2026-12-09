@@ -1,7 +1,10 @@
 import UIKit
 
 /// Connect Oppi's embedded Tailscale node, list online tailnet machines, and
-/// open Set Up a Computer for one that is not running Oppi yet.
+/// open Set Up a Computer for one that is not running Oppi yet. Control Server
+/// picks Tailscale or a self-hosted server such as Headscale
+/// (`TailnetControlServerViewController`); copy that names Tailscale's own
+/// service changes with it.
 ///
 /// Each online machine that can host Oppi is probed for Oppi's `/health`
 /// while the screen is visible. A visit starts the probes over, so a result
@@ -10,7 +13,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
     enum Section: Hashable, Sendable { case status, peers, setup, disconnect }
 
     enum Item: Hashable, Sendable {
-        case status, thisDevice
+        case status, thisDevice, controlServer
         case connect, starting, signIn, waitingForLink, tryAgain
         case noPeers, peer(String), pairingWait(String)
         case setUpMachine
@@ -197,6 +200,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
         let state = tailnet.state
         var statusItems: [Item] = [.status]
         if state == .running, tailnet.snapshot?.selfDNSName != nil { statusItems.append(.thisDevice) }
+        statusItems.append(.controlServer)
         switch state {
         case .off: statusItems.append(.connect)
         case .starting: statusItems.append(.starting)
@@ -234,6 +238,10 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
             return AnyHashable(Self.statusLabel(tailnet.state))
         case .thisDevice:
             return AnyHashable(tailnet.snapshot?.selfDNSName ?? "")
+        case .controlServer:
+            return AnyHashable(controlServerValue)
+        case .signIn, .disconnect:
+            return AnyHashable(customControlHost)
         case .peer(let id):
             guard let peer = visiblePeers.first(where: { $0.id == id }) else { return AnyHashable("missing") }
             return AnyHashable([
@@ -248,7 +256,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
             ])
         case .pairingWait:
             return AnyHashable(pairingWaitExpiresAt)
-        case .connect, .starting, .signIn, .waitingForLink, .tryAgain, .noPeers, .setUpMachine, .disconnect:
+        case .connect, .starting, .waitingForLink, .tryAgain, .noPeers, .setUpMachine:
             return AnyHashable(0)
         }
     }
@@ -282,13 +290,46 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
         ) { [weak self] in self?.cancelPairing() }
     }
 
-    private lazy var indexRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
+    private lazy var indexRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, item in
+        guard let self else { return }
+        if item == .controlServer {
+            cell.configure(
+                title: String(localized: "Control Server"),
+                image: nil,
+                value: controlServerValue,
+                valueNeedsAttention: controlServerIsInvalid,
+                identifier: "tailnet.controlServer"
+            ) { [weak self] in
+                guard let self else { return }
+                Router.push(TailnetControlServerViewController(), from: self)
+            }
+            return
+        }
         cell.configure(
             title: String(localized: "Set Up a Mac or Linux Computer"),
             image: .symbol("laptopcomputer.and.arrow.down"),
             value: nil,
             identifier: "tailnet.checkMachine"
         ) { [weak self] in self?.openSetup(peer: nil) }
+    }
+
+    /// The host of the control server the node registers with, when it is not
+    /// Tailscale's own.
+    private var customControlHost: String? {
+        guard case .success(let url?) = AppPreferences.Tailnet.controlURL else { return nil }
+        return url.host(percentEncoded: false) ?? url.absoluteString
+    }
+
+    /// A saved address that does not parse (written outside Oppi): the node
+    /// will not start until it is changed.
+    private var controlServerIsInvalid: Bool {
+        if case .failure = AppPreferences.Tailnet.controlURL { return true }
+        return false
+    }
+
+    private var controlServerValue: String {
+        if controlServerIsInvalid { return String(localized: "Not Valid") }
+        return customControlHost ?? String(localized: "Tailscale")
     }
 
     override func prepareRegistrations() {
@@ -305,7 +346,7 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
             collectionView.dequeueConfiguredReusableCell(using: stateRow, for: indexPath, item: item)
         case .pairingWait:
             collectionView.dequeueConfiguredReusableCell(using: waitRow, for: indexPath, item: item)
-        case .setUpMachine:
+        case .setUpMachine, .controlServer:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
         case .peer:
             collectionView.dequeueConfiguredReusableCell(using: setupRowCell, for: indexPath, item: item)
@@ -360,8 +401,9 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
                 self?.tailnet.connect()
             }
         case .signIn:
+            let title = customControlHost.map { String(localized: "Sign In to \($0)") } ?? String(localized: "Sign In to Tailscale")
             cell.configure(
-                title: String(localized: "Sign In to Tailscale"), systemImage: "person.badge.key", identifier: "tailnet.signIn"
+                title: title, systemImage: "person.badge.key", identifier: "tailnet.signIn"
             ) { [weak self] in
                 guard let self, case .needsLogin(let url?) = tailnet.state else { return }
                 InAppBrowserPresenter.present(url: url, from: self)
@@ -378,7 +420,9 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
                 identifier: "tailnet.disconnect",
                 confirmation: .init(
                     title: String(localized: "Disconnect from Tailscale?"),
-                    message: String(localized: "Paired *.ts.net servers stop connecting until you connect again."),
+                    message: customControlHost == nil
+                        ? String(localized: "Paired *.ts.net servers stop connecting until you connect again.")
+                        : String(localized: "Paired servers on your tailnet stop connecting until you connect again."),
                     actionTitle: String(localized: "Disconnect")
                 )
             ) { [weak self] in
@@ -446,15 +490,21 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
         case .status:
             switch tailnet.state {
             case .needsMachineAuth:
-                return String(localized: "A tailnet admin must approve \(TailnetNodeController.hostName) in the Tailscale admin console.")
+                return customControlHost == nil
+                    ? String(localized: "A tailnet admin must approve \(TailnetNodeController.hostName) in the Tailscale admin console.")
+                    : String(localized: "An admin of your control server must approve \(TailnetNodeController.hostName).")
             case .failed(let message):
                 return message
             default:
-                return String(localized: "Oppi joins your tailnet as its own device without the Tailscale VPN. While it is connected, paired *.ts.net servers connect through it.")
+                return customControlHost == nil
+                    ? String(localized: "Oppi joins your tailnet as its own device without the Tailscale VPN. While it is connected, paired *.ts.net servers connect through it.")
+                    : String(localized: "Oppi joins your tailnet as its own device without the Tailscale VPN. While it is connected, paired servers on your tailnet connect through it.")
             }
         case .peers:
             return pairingMessage
-                ?? String(localized: "Pair with a Mac or Linux machine that runs Oppi and is signed into the same Tailscale account.")
+                ?? (customControlHost == nil
+                    ? String(localized: "Pair with a Mac or Linux machine that runs Oppi and is signed into the same Tailscale account.")
+                    : String(localized: "Pair with a Mac or Linux machine that runs Oppi and is signed into the same account on your control server."))
         case .setup:
             return String(localized: "Signs in to your computer over SSH and checks what Oppi needs. If Oppi isn\u{2019}t there yet, Install & Start sets it up and pairs this \(UIDevice.current.model). Works with any computer this \(UIDevice.current.model) can reach, on Tailscale or not.")
         case .disconnect:
