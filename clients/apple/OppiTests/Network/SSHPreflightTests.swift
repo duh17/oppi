@@ -408,6 +408,19 @@ struct SSHPairMintTests {
         #expect(SSHDial.route(host: "studio.tail1234.ts.net", tailnetRunning: false, whenNodeStopped: .direct) == .direct)
     }
 
+    /// A Headscale name under the learned MagicDNS suffix dials like a Tailscale name.
+    @Test func learnedTailnetNamesUseTheNode() {
+        let headscale = TailnetHostMatch(learnedSuffix: "oppi.test")
+        func route(_ host: String, running: Bool, _ stopped: SSHDial.WhenNodeStopped, _ match: TailnetHostMatch) -> SSHDial.Route {
+            SSHDial.route(host: host, tailnetRunning: running, whenNodeStopped: stopped, inAppTailnet: true, hostMatch: match)
+        }
+        #expect(route("mac.oppi.test", running: true, .fail, headscale) == .tailnet)
+        #expect(route("mac.oppi.test", running: false, .fail, headscale) == .tailnetRequired)
+        #expect(route("mac.oppi.test", running: false, .direct, headscale) == .direct)
+        #expect(route("mac.evil-oppi.test", running: true, .fail, headscale) == .direct)
+        #expect(route("mac.oppi.test", running: true, .fail, .tailscale) == .direct)
+    }
+
     /// The Mac has no node of its own; the Tailscale app routes the name, so
     /// even Set Up a Computer dials it directly instead of asking for a node.
     @Test func withoutAnInAppNodeTailnetNamesDialDirectly() {

@@ -156,7 +156,7 @@ struct TLSPinningTests {
         #expect(!PinnedServerTrustDelegate.allowsPublicCATrustFallback(forHost: "mac.local"))
         #expect(PinnedServerTrustDelegate.allowsPublicCATrustFallback(forHost: "example.com"))
         #expect(PinnedServerTrustDelegate.allowsPublicCATrustFallback(forHost: "evil-ts.net.example.com"))
-        #expect(!ServerTLSTrustPolicy.isTailscaleHostname("evil-ts.net.example.com"))
+        #expect(!TailnetHostMatch.isTailscaleName("evil-ts.net.example.com"))
     }
 }
 

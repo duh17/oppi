@@ -19,9 +19,17 @@ struct TailnetSOCKSProxy: Equatable, Sendable {
 /// `TailnetNodeController` asks the connection coordinator to rebuild paired
 /// tailnet connections whenever the route appears, moves, or goes away.
 enum TailnetTransportRoute {
-    /// Tailnet MagicDNS suffixes; `ServerTLSTrustPolicy.isTailscaleHostname`
-    /// accepts the same public-CA names.
-    static let matchDomains = ["ts.net", "beta.tailscale.net"]
+    /// The names the SOCKS route carries: Tailscale's own, which keep failover.
+    /// A learned MagicDNS suffix (`TailnetHostMatch.learnedSuffix`) is not
+    /// routed yet; it needs a route that cannot fail over.
+    static let matchDomains = TailnetHostMatch.tailscaleSuffixes
+
+    /// Whether `host` goes through the node's SOCKS route while it runs.
+    /// Callers that prepare, wait for, or rebuild that route ask this, so they
+    /// agree with `matchDomains`.
+    static func routes(host: String) -> Bool {
+        TailnetHostMatch.isTailscaleName(host)
+    }
 
     /// A connection shares this immutable route across HTTP and all streams.
     /// Read proxy + generation atomically; neither can change mid-composition.
@@ -33,7 +41,7 @@ enum TailnetTransportRoute {
         static let direct = Self(proxy: nil, generation: 0)
 
         static func forHost(_ host: String?) -> Self {
-            guard let host, ServerTLSTrustPolicy.isTailscaleHostname(host) else { return .direct }
+            guard let host, TailnetTransportRoute.routes(host: host) else { return .direct }
             return .current
         }
     }

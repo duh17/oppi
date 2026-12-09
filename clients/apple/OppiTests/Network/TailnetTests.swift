@@ -89,23 +89,126 @@ struct TailnetLaunchStartTests {
     @Test func skippedWhenEnabledWithoutTailnetServer() {
         #expect(!TailnetNodeController.shouldStartAtLaunch(
             isEnabled: true,
-            pairedHosts: ["192.168.1.10", "oppi.example.com", "localhost"]
+            pairedHosts: ["192.168.1.10", "oppi.example.com", "localhost"],
+            hostMatch: TailnetHostMatch(learnedSuffix: "oppi.test")
         ))
     }
 
     @Test func notSkippedWhenEnabledWithTailnetServer() {
         #expect(TailnetNodeController.shouldStartAtLaunch(
             isEnabled: true,
-            pairedHosts: ["192.168.1.10", "studio.tail1234.ts.net"]
+            pairedHosts: ["192.168.1.10", "studio.tail1234.ts.net"],
+            hostMatch: .tailscale
         ))
         #expect(TailnetNodeController.shouldStartAtLaunch(
             isEnabled: true,
-            pairedHosts: ["mac.beta.tailscale.net"]
+            pairedHosts: ["mac.beta.tailscale.net"],
+            hostMatch: .tailscale
         ))
         #expect(!TailnetNodeController.shouldStartAtLaunch(
             isEnabled: false,
-            pairedHosts: ["studio.tail1234.ts.net"]
+            pairedHosts: ["studio.tail1234.ts.net"],
+            hostMatch: .tailscale
         ))
+    }
+
+    /// Cold launch with no status yet: the suffix a Headscale status taught
+    /// earlier is read back from storage and starts the node for its host.
+    @Test func learnedSuffixStartsTheNodeForAHeadscaleHostOffline() throws {
+        let defaults = try #require(UserDefaults(suiteName: "TailnetLaunchStartTests-\(UUID().uuidString)"))
+        #expect(!TailnetNodeController.shouldStartAtLaunch(
+            isEnabled: true, pairedHosts: ["mac.oppi.test"], hostMatch: .stored(in: defaults)
+        ))
+
+        let status = try TailnetStatusProjection.snapshot(fromStatusJSON: Data(TailnetFixtures.headscaleStatus.utf8))
+        TailnetHostMatch.learn(magicDNSEnabled: status.magicDNSEnabled, magicDNSSuffix: status.magicDNSSuffix, in: defaults)
+
+        let launch = TailnetHostMatch.stored(in: defaults)
+        #expect(launch.learnedSuffix == "oppi.test")
+        #expect(TailnetNodeController.shouldStartAtLaunch(isEnabled: true, pairedHosts: ["mac.oppi.test"], hostMatch: launch))
+        #expect(!TailnetNodeController.shouldStartAtLaunch(isEnabled: false, pairedHosts: ["mac.oppi.test"], hostMatch: launch))
+    }
+}
+
+// MARK: - Tailnet host match
+
+@Suite("Tailnet host match")
+struct TailnetHostMatchTests {
+    private func freshDefaults() throws -> UserDefaults {
+        try #require(UserDefaults(suiteName: "TailnetHostMatchTests-\(UUID().uuidString)"))
+    }
+
+    private func learn(_ json: String, in defaults: UserDefaults) throws {
+        let status = try TailnetStatusProjection.snapshot(fromStatusJSON: Data(json.utf8))
+        TailnetHostMatch.learn(magicDNSEnabled: status.magicDNSEnabled, magicDNSSuffix: status.magicDNSSuffix, in: defaults)
+    }
+
+    @Test func matchesOnLabelBoundariesIgnoringCaseAndTrailingDots() {
+        let match = TailnetHostMatch(learnedSuffix: "Oppi.Test.")
+        #expect(match.learnedSuffix == "oppi.test")
+        for host in ["mac.oppi.test", "MAC.OPPI.TEST", "mac.oppi.test.", " mac.oppi.test\n", "a.b.oppi.test", "studio.tail1234.ts.net"] {
+            #expect(match.contains(host), "\(host)")
+        }
+        for host in ["evil-oppi.test", "mac.evil-oppi.test", "oppi.test", "oppi.test.example.com", "mac.oppi.testing", ""] {
+            #expect(!match.contains(host), "\(host)")
+        }
+    }
+
+    @Test func tailscaleNamesNeedNothingLearned() {
+        for host in ["studio.tail1234.ts.net", "STUDIO.TAIL1234.TS.NET.", "node.beta.tailscale.net"] {
+            #expect(TailnetHostMatch.tailscale.contains(host), "\(host)")
+            #expect(TailnetHostMatch.isTailscaleName(host), "\(host)")
+        }
+        for host in ["ts.net", "evil-ts.net", "evil-ts.net.example.com", "mac.oppi.test", "192.168.1.9"] {
+            #expect(!TailnetHostMatch.tailscale.contains(host), "\(host)")
+        }
+    }
+
+    @Test func headscaleStatusTeachesItsSuffix() throws {
+        let status = try TailnetStatusProjection.snapshot(fromStatusJSON: Data(TailnetFixtures.headscaleStatus.utf8))
+        #expect(status.magicDNSEnabled == true)
+        #expect(status.magicDNSSuffix == "oppi.test")
+        #expect(status.onlinePeers.map(\.dnsName) == ["mac.oppi.test"])
+
+        let defaults = try freshDefaults()
+        try learn(TailnetFixtures.headscaleStatus, in: defaults)
+        #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == "oppi.test")
+    }
+
+    @Test func magicDNSOffOrAOneLabelSuffixTeachesNothing() throws {
+        let defaults = try freshDefaults()
+        try learn(TailnetFixtures.headscaleMagicDNSOffStatus, in: defaults)
+        #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == nil)
+        try learn(TailnetFixtures.headscaleOneLabelSuffixStatus, in: defaults)
+        #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == nil)
+        try learn(TailnetFixtures.runningStatus, in: defaults)
+        #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == nil, "Tailscale's own suffix is already matched")
+    }
+
+    @Test func aStatusWithoutTheFieldsKeepsTheSuffixAndMagicDNSOffClearsIt() throws {
+        let defaults = try freshDefaults()
+        try learn(TailnetFixtures.headscaleStatus, in: defaults)
+
+        try learn(TailnetFixtures.needsLoginStatus, in: defaults)
+        try learn(#"{"BackendState":"Running","CurrentTailnet":{"Name":"oppi.test","MagicDNSEnabled":true}}"#, in: defaults)
+        #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == "oppi.test")
+
+        try learn(TailnetFixtures.headscaleOneLabelSuffixStatus, in: defaults)
+        #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == nil)
+
+        try learn(TailnetFixtures.headscaleStatus, in: defaults)
+        try learn(TailnetFixtures.headscaleMagicDNSOffStatus, in: defaults)
+        #expect(TailnetHostMatch.stored(in: defaults).learnedSuffix == nil)
+    }
+
+    /// S4 routes a learned suffix; until then the node's SOCKS route carries
+    /// only Tailscale's names, so a Headscale name never takes a route that
+    /// can fail over to the device's own network.
+    @Test func learnedNamesAreNotRoutedThroughTheNodeYet() {
+        #expect(TailnetTransportRoute.matchDomains == TailnetHostMatch.tailscaleSuffixes)
+        #expect(!TailnetTransportRoute.routes(host: "mac.oppi.test"))
+        #expect(TailnetTransportRoute.Snapshot.forHost("mac.oppi.test") == .direct)
+        #expect(TailnetTransportRoute.routes(host: "studio.tail1234.ts.net"))
     }
 }
 
@@ -160,7 +263,9 @@ struct TailnetNodeConfigurationTests {
     }
 }
 
-@Suite("Tailnet node state on control server change")
+/// Serialized: these tests write the learned suffix in the app's own defaults,
+/// and `prepareStateDirectory` clears it when it wipes state.
+@Suite("Tailnet node state on control server change", .serialized)
 struct TailnetStateDirectoryTests {
     private let root = FileManager.default.temporaryDirectory
         .appending(path: "tailnet-state-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -200,6 +305,44 @@ struct TailnetStateDirectoryTests {
         #expect(!hasState)
         let values = try directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
         #expect(values.isExcludedFromBackup == true)
+    }
+
+    /// Unique per run, so no concurrently running test's host falls under it.
+    private let learnedSuffix = "s\(UUID().uuidString.prefix(8).lowercased()).test"
+
+    private func learnSuffix() {
+        TailnetHostMatch.learn(magicDNSEnabled: true, magicDNSSuffix: learnedSuffix)
+        #expect(TailnetHostMatch.current.learnedSuffix == learnedSuffix)
+    }
+
+    @Test func wipingAnotherServersStateForgetsItsSuffix() throws {
+        defer {
+            try? FileManager.default.removeItem(at: root)
+            TailnetHostMatch.forget()
+        }
+        try writeState()
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: headscale)
+        learnSuffix()
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: headscale)
+        #expect(TailnetHostMatch.current.learnedSuffix == learnedSuffix, "same server keeps its suffix")
+
+        try TailnetNodeController.prepareStateDirectory(directory, controlURL: kDefaultControlURL)
+        #expect(TailnetHostMatch.current.learnedSuffix == nil)
+    }
+
+    @MainActor
+    @Test func changingTheControlServerForgetsTheSuffix() async {
+        defer {
+            AppPreferences.Tailnet.setControlURL(nil)
+            TailnetHostMatch.forget()
+        }
+        let controller = TailnetNodeController(waitForProtectedData: {}, startNode: { throw CancellationError() })
+        learnSuffix()
+        await controller.setControlURL(nil)
+        #expect(TailnetHostMatch.current.learnedSuffix == learnedSuffix, "an unchanged address does nothing")
+
+        await controller.setControlURL(URL(string: headscale))
+        #expect(TailnetHostMatch.current.learnedSuffix == nil)
     }
 
     @Test func firstRunCreatesTheDirectory() throws {
@@ -852,6 +995,46 @@ private enum TailnetFixtures {
       },
       "User": {"123": {"ID": 123, "LoginName": "alex@example.com", "DisplayName": "Alex"}},
       "ClientVersion": null
+    }
+    """
+
+    /// A Headscale node (`dns.magic_dns: true`, `dns.base_domain: oppi.test`):
+    /// names are `<given-name>.oppi.test.` and `Name` is the base domain.
+    static let headscaleStatus = """
+    {
+      "Version": "1.104.1",
+      "BackendState": "Running",
+      "AuthURL": "",
+      "Self": {"ID": "1", "HostName": "oppi-ios", "DNSName": "oppi-ios.oppi.test.", "OS": "iOS", "UserID": 1,
+               "TailscaleIPs": ["100.64.0.1", "fd7a:115c:a1e0::1"], "Online": true},
+      "MagicDNSSuffix": "oppi.test",
+      "CurrentTailnet": {"Name": "oppi.test", "MagicDNSSuffix": "oppi.test", "MagicDNSEnabled": true},
+      "Peer": {
+        "nodekey:mac": {"ID": "2", "HostName": "mac", "DNSName": "mac.oppi.test.", "OS": "macOS", "UserID": 1,
+                        "TailscaleIPs": ["100.64.0.2", "fd7a:115c:a1e0::2"], "Online": true},
+        "nodekey:nas": {"ID": "3", "HostName": "nas", "DNSName": "nas.oppi.test.", "OS": "linux", "UserID": 1,
+                        "TailscaleIPs": ["100.64.0.3"], "Online": false}
+      },
+      "User": {"1": {"ID": 1, "LoginName": "alice", "DisplayName": "alice"}}
+    }
+    """
+
+    /// The same tailnet with `dns.magic_dns: false`: Headscale names nodes
+    /// `host.`, so the derived suffix is the node's own name.
+    static let headscaleMagicDNSOffStatus = """
+    {
+      "BackendState": "Running",
+      "Self": {"ID": "1", "HostName": "oppi-ios", "DNSName": "oppi-ios.", "UserID": 1, "Online": true},
+      "CurrentTailnet": {"Name": "", "MagicDNSSuffix": "oppi-ios", "MagicDNSEnabled": false},
+      "Peer": {"nodekey:mac": {"ID": "2", "HostName": "mac", "DNSName": "mac.", "UserID": 1, "Online": true}}
+    }
+    """
+
+    /// MagicDNS reported on, but the suffix is a single label.
+    static let headscaleOneLabelSuffixStatus = """
+    {
+      "BackendState": "Running",
+      "CurrentTailnet": {"Name": "lan", "MagicDNSSuffix": "lan.", "MagicDNSEnabled": true}
     }
     """
 

@@ -223,6 +223,10 @@ struct TailnetStatusSnapshot: Equatable, Sendable {
     let peers: [TailnetPeer]
     /// The Tailscale account this node is signed in as (`User[Self.UserID].LoginName`).
     var selfLoginName: String? = nil
+    /// `CurrentTailnet.MagicDNSEnabled`; nil before the node has a netmap.
+    var magicDNSEnabled: Bool? = nil
+    /// `CurrentTailnet.MagicDNSSuffix`, as sent (`TailnetHostMatch.learn` vets it).
+    var magicDNSSuffix: String? = nil
 
     var onlinePeers: [TailnetPeer] { peers.filter(\.isOnline) }
 }
@@ -263,7 +267,9 @@ enum TailnetStatusProjection {
             selfDNSName: nonEmpty(trimmedDNSName(status.SelfStatus?.DNSName)),
             tailnetName: nonEmpty(status.CurrentTailnet?.Name),
             peers: peers,
-            selfLoginName: status.SelfStatus?.UserID.flatMap { status.User?[String($0)]?.LoginName }.flatMap(nonEmpty)
+            selfLoginName: status.SelfStatus?.UserID.flatMap { status.User?[String($0)]?.LoginName }.flatMap(nonEmpty),
+            magicDNSEnabled: status.CurrentTailnet?.MagicDNSEnabled,
+            magicDNSSuffix: nonEmpty(status.CurrentTailnet?.MagicDNSSuffix)
         )
     }
 
@@ -309,6 +315,8 @@ enum TailnetStatusProjection {
 
     private struct TailnetStatus: Decodable {
         let Name: String?
+        let MagicDNSSuffix: String?
+        let MagicDNSEnabled: Bool?
     }
     // swiftlint:enable identifier_name
 }

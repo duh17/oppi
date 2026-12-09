@@ -97,6 +97,34 @@ struct LANEndpointSelectionTests {
         #expect(result?.tlsServerName == "my-server.tail00000.ts.net")
     }
 
+    /// A no-pin pair on a learned MagicDNS name (Headscale) gets the same
+    /// public-CA LAN shortcut a Tailscale name has; a look-alike does not.
+    @Test func unpinnedLearnedTailnetNameUsesSignedNameOverLANIP() {
+        let discovered = LANDiscoveredEndpoint(
+            host: "192.168.1.42",
+            port: 7749,
+            serverFingerprintPrefix: "SERVERFINGERPRINT",
+            tlsCertFingerprintPrefix: nil
+        )
+        let headscale = TailnetHostMatch(learnedSuffix: "oppi.test")
+        func select(_ host: String, _ hostMatch: TailnetHostMatch) -> EndpointSelection? {
+            LANEndpointSelection.select(
+                credentials: makeCredentials(
+                    host: host, scheme: .https, serverFingerprint: "sha256:SERVERFINGERPRINTABCDEF", tlsFingerprint: nil
+                ),
+                discoveredEndpoint: discovered,
+                hostMatch: hostMatch
+            )
+        }
+
+        let lan = select("mac.oppi.test", headscale)
+        #expect(lan?.transportPath == .lan)
+        #expect(lan?.tlsServerName == "mac.oppi.test")
+
+        #expect(select("mac.oppi.test", .tailscale)?.transportPath == .paired)
+        #expect(select("mac.evil-oppi.test", headscale)?.transportPath == .paired)
+    }
+
     @Test func fallsBackToPairedForUnpinnedNonTailscaleHost() {
         let credentials = makeCredentials(
             host: "oppi.example.com",

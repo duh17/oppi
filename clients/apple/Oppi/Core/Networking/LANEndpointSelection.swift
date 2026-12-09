@@ -40,12 +40,13 @@ enum LANEndpointSelection {
     /// Trust policy (v1): LAN-direct is allowed only when the discovered
     /// server identity matches the paired identity and HTTPS can authenticate
     /// the paired endpoint. Self-signed endpoints require the paired leaf pin.
-    /// Tailscale hostnames may instead use system public-CA trust, but only on
+    /// Tailnet names (`TailnetHostMatch`) may instead use system public-CA trust, but only on
     /// the exact paired port. Optional discovered TLS fingerprint prefix (`tfp`)
     /// is an extra check when a paired leaf pin exists.
     static func select(
         credentials: ServerCredentials,
-        discoveredEndpoint: LANDiscoveredEndpoint?
+        discoveredEndpoint: LANDiscoveredEndpoint?,
+        hostMatch: TailnetHostMatch = .current
     ) -> EndpointSelection? {
         // Remote authentication is HTTPS/WSS-only. The same rule applies to
         // discovered LAN endpoints so a plaintext invite cannot downgrade auth.
@@ -82,13 +83,13 @@ enum LANEndpointSelection {
         } else {
             let pairedPort = paired.baseURL.port ?? 443
             guard let pairedHost = paired.baseURL.host,
-                  ServerTLSTrustPolicy.allowsUnpinnedLANShortcut(forHost: pairedHost),
+                  hostMatch.contains(pairedHost),
                   discoveredEndpoint.port == pairedPort else {
-                logger.warning("LAN rejected: endpoint lacks a pin or exact Tailscale public-CA identity")
+                logger.warning("LAN rejected: endpoint lacks a pin or exact tailnet public-CA identity")
                 return paired
             }
             // TCP targets the LAN IP, while trust is evaluated against the exact
-            // signed Tailscale hostname. This is actual LAN transport without
+            // signed tailnet hostname. This is actual LAN transport without
             // weakening public-CA hostname authentication.
             tlsServerName = pairedHost
         }

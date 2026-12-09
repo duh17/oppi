@@ -338,7 +338,7 @@ final class ServerRouteController {
             for candidate in candidates {
                 guard transportConfigurationGeneration == configurationGeneration else { return false }
                 if candidate.transportPath == .paired,
-                   ServerTLSTrustPolicy.isTailscaleHostname(credentials.host) {
+                   TailnetTransportRoute.routes(host: credentials.host) {
                     do { try await prepareTailnetProxy() } catch is CancellationError { return false } catch {
                         ClientLog.info("Network", "In-app Tailscale not ready; using system resolver", metadata: [
                             "reason": String(describing: type(of: error)),
@@ -374,7 +374,7 @@ final class ServerRouteController {
                         continue
                     }
                     if candidate.transportPath == .paired,
-                       ServerTLSTrustPolicy.isTailscaleHostname(credentials.host),
+                       TailnetTransportRoute.routes(host: credentials.host),
                        route != .current,
                        tailnetRestartsUsed < Self.maxTailnetRestarts {
                         // The API session already captured its proxy. Never bind streams
@@ -460,7 +460,7 @@ final class ServerRouteController {
     ) async -> Bool {
         activeTransportConfigurationGenerations.remove(generation)
         if result, transportConfigurationGeneration == generation,
-           let credentials = host.credentials, ServerTLSTrustPolicy.isTailscaleHostname(credentials.host),
+           let credentials = host.credentials, TailnetTransportRoute.routes(host: credentials.host),
            needsTailnetRouteRebuild,
            tailnetRestartsUsed < Self.maxTailnetRestarts {
             let rebuilt = await reconfigureForExplicitRetry(
@@ -899,7 +899,7 @@ final class ServerRouteController {
             let lanGeneration = lanCandidateGeneration
             let route = TailnetTransportRoute.Snapshot.forHost(candidate.baseURL.host)
             let isTailnet = candidate.transportPath == .paired
-                && ServerTLSTrustPolicy.isTailscaleHostname(credentials.host)
+                && TailnetTransportRoute.routes(host: credentials.host)
             guard !isTailnet || route == .current else { continue }
             guard await automaticRouteReachabilityProbe(candidate, credentials, route) else { continue }
             guard let latestCredentials = host.credentials,

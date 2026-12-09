@@ -475,7 +475,7 @@ final class ConnectionCoordinator {
         forceReconfigure: Bool = false,
         preparationID: UUID
     ) async -> ServerConnection? {
-        if ServerTLSTrustPolicy.isTailscaleHostname(server.host) {
+        if TailnetTransportRoute.routes(host: server.host) {
             TailnetNodeController.shared.startIfEnabled()
         }
         let serverId = server.id
@@ -820,7 +820,7 @@ final class ConnectionCoordinator {
     /// URLSession, so rebuild every paired `*.ts.net` server that is not on LAN.
     func handleTailnetRouteChange() async {
         let tailnetServers = serverStore.servers
-            .filter { ServerTLSTrustPolicy.isTailscaleHostname($0.host) }
+            .filter { TailnetTransportRoute.routes(host: $0.host) }
         // A server mid-setup read the old route (or none). Its pass may fail
         // for that reason, so ask for one more pass after it ends.
         for server in tailnetServers where preparingServerIds.contains(server.id) {

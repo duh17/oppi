@@ -6,7 +6,7 @@ import Synchronization
 ///
 /// When no fingerprint is configured, the delegate falls back to default
 /// system trust handling, unless it was given a server name that is not a
-/// Tailscale hostname, which it refuses.
+/// tailnet name (`TailnetHostMatch`), which it refuses.
 final class PinnedServerTrustDelegate: NSObject, URLSessionDelegate, URLSessionTaskDelegate {
     private let pinnedLeafFingerprint: String?
     let expectedServerName: String?
@@ -82,10 +82,10 @@ final class PinnedServerTrustDelegate: NSObject, URLSessionDelegate, URLSessionT
                 completionHandler(.performDefaultHandling, nil)
                 return
             }
-            // A server name is only set for a LAN shortcut to a Tailscale
+            // A server name is only set for a LAN shortcut to a tailnet
             // host; any other name must not fall back to default trust.
             guard !expectedServerName.isEmpty,
-                  ServerTLSTrustPolicy.allowsUnpinnedLANShortcut(forHost: expectedServerName) else {
+                  TailnetHostMatch.current.contains(expectedServerName) else {
                 reject(completionHandler)
                 return
             }

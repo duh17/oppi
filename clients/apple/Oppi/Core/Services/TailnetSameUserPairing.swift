@@ -96,7 +96,7 @@ extension TailnetSameUserPairing {
         dnsName: String,
         probe: (URL) async throws -> Bool
     ) async -> TailnetPeerProbe {
-        guard ServerTLSTrustPolicy.isTailscaleHostname(dnsName) else { return .notReachable }
+        guard TailnetTransportRoute.routes(host: dnsName) else { return .notReachable }
         var sawCertificateFailure = false
         do {
             _ = try await firstHealthyProbeURL(dnsName: dnsName) { url in

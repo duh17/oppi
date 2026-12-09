@@ -25,25 +25,15 @@ enum ServerTLSTrustPolicy {
         pinnedLeafFingerprint: String? = nil
     ) -> Bool {
         guard normalizeFingerprint(pinnedLeafFingerprint) == nil else { return false }
-        return isTailscaleHostname(host) || isPublicDNSHostname(host)
+        return isPublicDNSHostname(host)
     }
 
     /// App Transport Security enforces default CA trust on DNS names outside
     /// local networking, and the app has no ATS exceptions, so a pinned
     /// self-signed leaf can only pass on IP, `.local`, or unqualified hosts.
-    /// Tailnet names use Tailscale-issued certificates without a pin.
+    /// Tailscale names use Tailscale-issued certificates without a pin.
     static func allowsPinnedLeaf(forHost host: String) -> Bool {
-        !isTailscaleHostname(host)
-    }
-
-    /// Bonjour/LAN shortcut for no-pin pairs. Public-domain hosts stay on the paired endpoint.
-    static func allowsUnpinnedLANShortcut(forHost host: String) -> Bool {
-        isTailscaleHostname(host)
-    }
-
-    static func isTailscaleHostname(_ host: String) -> Bool {
-        let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return normalized.hasSuffix(".ts.net") || normalized.hasSuffix(".beta.tailscale.net")
+        !TailnetHostMatch.isTailscaleName(host)
     }
 
     static func isPublicDNSHostname(_ host: String) -> Bool {

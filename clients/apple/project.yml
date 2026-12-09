@@ -610,6 +610,8 @@ targets:
         type: file
       - path: OppiCore/Client/TLSPinning.swift
         type: file
+      - path: OppiCore/Client/TailnetHostMatch.swift
+        type: file
       - path: Oppi/Core/Services/DeviceKeyStore.swift
         type: file
       - path: Oppi/Core/Services/DeviceKeyProvider.swift

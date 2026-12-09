@@ -13,9 +13,10 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Tail
 /// Network Extension, VPN profile, or auth key is involved. Login and run state
 /// come from the IPN bus, the machine list from LocalAPI status, and while the
 /// node runs its loopback SOCKS5 proxy is published to `TailnetTransportRoute`
-/// for Oppi HTTPS/WSS to `*.ts.net`.
+/// for Oppi HTTPS/WSS to `*.ts.net`. Each status read refreshes the learned
+/// MagicDNS suffix (`TailnetHostMatch`).
 ///
-/// After Connect, launch starts the node only when a paired Tailscale hostname
+/// After Connect, launch starts the node only when a paired tailnet host
 /// needs it. Otherwise Settings, SSH preflight, or a `*.ts.net` connection
 /// start it lazily. Disconnect stays off across launches.
 @MainActor @Observable
@@ -85,11 +86,15 @@ final class TailnetNodeController {
     // MARK: - Lifecycle
 
     /// Launch starts the node only when Tailnet is enabled and a paired server
-    /// host is a Tailscale hostname (`ServerTLSTrustPolicy.isTailscaleHostname`
-    /// / `TailnetTransportRoute.matchDomains`).
-    nonisolated static func shouldStartAtLaunch(isEnabled: Bool, pairedHosts: some Sequence<String>) -> Bool {
+    /// host is in the tailnet (`TailnetHostMatch`, whose learned suffix is
+    /// persisted so this answers before the node has a netmap).
+    nonisolated static func shouldStartAtLaunch(
+        isEnabled: Bool,
+        pairedHosts: some Sequence<String>,
+        hostMatch: TailnetHostMatch
+    ) -> Bool {
         guard isEnabled else { return false }
-        return pairedHosts.contains { ServerTLSTrustPolicy.isTailscaleHostname($0) }
+        return pairedHosts.contains(where: hostMatch.contains)
     }
 
     func startIfEnabled() {
@@ -100,7 +105,8 @@ final class TailnetNodeController {
     func startAtLaunchIfNeeded(pairedHosts: some Sequence<String>) {
         guard Self.shouldStartAtLaunch(
             isEnabled: AppPreferences.Tailnet.isEnabled,
-            pairedHosts: pairedHosts
+            pairedHosts: pairedHosts,
+            hostMatch: .current
         ) else { return }
         start()
     }
@@ -136,11 +142,13 @@ final class TailnetNodeController {
     /// Switches the control server (`nil` is Tailscale). The node's saved
     /// state belongs to the server it registered with, so the next start
     /// deletes it (`prepareStateDirectory`) and the user signs in again on the
-    /// new server. A running node stops and, when the tailnet is enabled,
-    /// starts again at once. An unchanged address does nothing.
+    /// new server; the MagicDNS suffix the old one taught is forgotten too. A
+    /// running node stops and, when the tailnet is enabled, starts again at
+    /// once. An unchanged address does nothing.
     func setControlURL(_ url: URL?) async {
         guard AppPreferences.Tailnet.controlURL != .success(url) else { return }
         AppPreferences.Tailnet.setControlURL(url)
+        TailnetHostMatch.forget()
         ClientLog.info("Tailnet", "Control server changed", metadata: ["custom": String(url != nil)])
         guard isStarted else { return }
         await stop()
@@ -256,7 +264,8 @@ final class TailnetNodeController {
     /// Readies the node's state directory (node keys and login state) for
     /// `controlURL`. tsnet applies its control URL on every start but keeps
     /// the old login profile, so state from another control server is
-    /// deleted and the node registers fresh. State with no marker predates
+    /// deleted, with the MagicDNS suffix it taught (`TailnetHostMatch`), and
+    /// the node registers fresh. State with no marker predates
     /// custom control servers and belongs to Tailscale. Excluded from backup
     /// so a restore onto another device does not clone this tailnet identity.
     nonisolated static func prepareStateDirectory(_ directory: URL, controlURL: String) throws {
@@ -272,6 +281,7 @@ final class TailnetNodeController {
         if owner != controlURL {
             if fileManager.fileExists(atPath: directory.path(percentEncoded: false)) {
                 try fileManager.removeItem(at: directory)
+                TailnetHostMatch.forget()
                 ClientLog.info("Tailnet", "Deleted node state from another control server")
             }
         }
@@ -384,6 +394,7 @@ final class TailnetNodeController {
             let snapshot = try TailnetStatusProjection.snapshot(fromStatusJSON: data)
             guard generation == self.generation else { return }
             self.snapshot = snapshot
+            TailnetHostMatch.learn(magicDNSEnabled: snapshot.magicDNSEnabled, magicDNSSuffix: snapshot.magicDNSSuffix)
             let wasRunning = status.isRunning
             status.apply(snapshot)
             if status.isRunning, !wasRunning {

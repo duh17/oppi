@@ -14,27 +14,25 @@ enum SSHDial {
 
     /// What a tailnet name does while Oppi's Tailscale node is stopped.
     enum WhenNodeStopped: Sendable {
-        /// Set Up a Computer: never hand a `*.ts.net` name to the system resolver.
+        /// Set Up a Computer: never hand a tailnet name to the system resolver.
         case fail
         /// SSH Terminal: dial on the system network, where the Tailscale app
         /// or a VPN may still route it.
         case direct
     }
 
-    /// A tailnet name (`ServerTLSTrustPolicy.isTailscaleHostname`, with or
-    /// without a trailing dot) uses the embedded node while it runs. Every
+    /// A tailnet name (`TailnetHostMatch`, a learned MagicDNS suffix included)
+    /// uses the embedded node while it runs. Every
     /// other host uses the current network, and so does every host where the
     /// app has no node of its own (the Mac, through the Tailscale app).
     static func route(
         host: String,
         tailnetRunning: Bool,
         whenNodeStopped: WhenNodeStopped,
-        inAppTailnet: Bool = PlatformCapabilities.inAppTailnet
+        inAppTailnet: Bool = PlatformCapabilities.inAppTailnet,
+        hostMatch: TailnetHostMatch = .current
     ) -> Route {
-        guard inAppTailnet else { return .direct }
-        var name = host.trimmingCharacters(in: .whitespacesAndNewlines)
-        while name.hasSuffix(".") { name.removeLast() }
-        guard ServerTLSTrustPolicy.isTailscaleHostname(name) else { return .direct }
+        guard inAppTailnet, hostMatch.contains(host) else { return .direct }
         if tailnetRunning { return .tailnet }
         return whenNodeStopped == .fail ? .tailnetRequired : .direct
     }

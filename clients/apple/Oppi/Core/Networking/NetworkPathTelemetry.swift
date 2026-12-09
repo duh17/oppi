@@ -67,7 +67,7 @@ enum NetworkPathTelemetry {
 
     static func hostKind(for host: String) -> TelemetryTag.HostKind {
         let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if ServerTLSTrustPolicy.isTailscaleHostname(normalized) { return .tailscale }
+        if TailnetHostMatch.isTailscaleName(normalized) { return .tailscale }
         if ServerTLSTrustPolicy.isIPLiteral(normalized) { return .ip }
         if normalized == "localhost" || normalized.hasSuffix(".localhost") || normalized.hasSuffix(".local") {
             return .local
@@ -81,7 +81,7 @@ enum NetworkPathTelemetry {
         socksPublished: Bool = TailnetTransportRoute.proxy != nil
     ) -> TelemetryTag.Route {
         if transportPath == .lan { return .lan }
-        if ServerTLSTrustPolicy.isTailscaleHostname(host) {
+        if TailnetTransportRoute.routes(host: host) {
             return socksPublished ? .socks : .systemVpn
         }
         return .paired
