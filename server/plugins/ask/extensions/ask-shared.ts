@@ -22,7 +22,7 @@ export type AskAnswer = string | string[];
  * guidelines, the durable plugin as its `ask-guidelines` section.
  */
 export const ASK_GUIDELINES = [
-  "Look up discoverable facts with tools; ask early about preferences and tradeoffs.",
+  "Look up facts with tools. Ask about approvals and real trade-offs; decide the rest yourself.",
   "Give 2-6 options, recommended first.",
   "For a real choice (a design, a tradeoff), set the question's context and give every option a detail page, or none; embed screenshots, HTML mockups or file links with Markdown.",
   "Set multiSelect when several options can apply.",

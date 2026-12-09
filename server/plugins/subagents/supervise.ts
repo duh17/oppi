@@ -306,7 +306,7 @@ export function missingModelError(input: Pick<LaunchPlanInput, "model" | "agent"
   const agent = input.agent?.trim();
   // The CLI treats both names as "no saved agent".
   if (agent && agent !== "workspace_default" && agent !== "default") return null;
-  return "Pass model: a launch without model or a saved agent inherits this session's model and skips routing. Pick the route with the agent-workflow skill's scripts/route.ts <role>, or pass a saved agent whose profile sets a default model.";
+  return "Pass model: a launch without model or a saved agent inherits this session's model. Pass the model the child should run on, or a saved agent whose profile sets a default model.";
 }
 
 export function launchPlan(input: LaunchPlanInput): LaunchPlan {

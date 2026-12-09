@@ -466,7 +466,7 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
   pi.registerTool({
     name: "bash",
     label: "bash",
-    description: `Execute a bash command. ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.stayForeground} A backgrounded command shows a job pill. Finished output is delivered in one batch, not one reply per job. Do not poll for it.`,
+    description: `Execute a bash command. ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.stayForeground} A backgrounded command shows a job pill. Finished output is delivered in one batch, not one reply per job.`,
     promptSnippet:
       "Execute bash commands. Commands still running after 15s become background jobs.",
     // When to background is in the description; these add what it does not say.
@@ -502,7 +502,7 @@ export default function backgroundJobsExtension(pi: ExtensionAPI): void {
     name: "background_job",
     label: "background job",
     description:
-      "Start or cancel a background shell job. Use start for builds, tests, servers, watchers, installs, and any command you would otherwise background or poll. Returns immediately. Output is delivered in one batch when it is safe to read, not once per job. Do not poll with sleep, ps, pgrep, top, pidwait, or log tailing. Do other work, or end your reply and wait to be woken. cancel stops a job; it is not a status check.",
+      "Start or cancel a background shell job. Use start for builds, tests, servers, watchers, installs, and any command you would otherwise background or poll. Returns immediately. Output is delivered in one batch when it is safe to read, not once per job. Do other work, or end your reply and wait to be woken. cancel stops a job; it is not a status check.",
     promptSnippet:
       "Run a long shell command in the background and receive its output in a batched follow-up",
     executionMode: "parallel",

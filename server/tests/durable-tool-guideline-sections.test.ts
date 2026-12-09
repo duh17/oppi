@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Extension, PromptInput } from "@earendil-works/pi-durable";
 import { DurableAsk } from "../plugins/ask/server.js";
+import { POLL_RULE } from "../plugins/background-jobs/jobs.js";
 import { DurableBackgroundJobs } from "../plugins/background-jobs/server.js";
 
 /**
@@ -32,5 +33,10 @@ describe("tool guideline sections", () => {
       await render(DurableBackgroundJobs, "background-jobs", ["bash", "background_job"]),
     ).toContain("background_job");
     expect(await render(DurableBackgroundJobs, "background-jobs", ["read"])).toBeUndefined();
+  });
+
+  it("either job tool alone carries the rule not to poll", async () => {
+    for (const tool of ["bash", "background_job"])
+      expect(await render(DurableBackgroundJobs, "background-jobs", [tool])).toContain(POLL_RULE);
   });
 });

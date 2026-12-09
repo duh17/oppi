@@ -16,6 +16,6 @@ Oppi runs Pi coding sessions on your own computer and brings them to iPhone, iPa
 - **Architecture and protocol:** `dev/architecture.md`. Keep server types, Apple models, and protocol fixtures in sync; regenerate fixtures deliberately, never rewrite them in ordinary tests.
 - **Apple app:** UIKit on iOS; SwiftUI only where Apple requires it (Charts, `RealityView`, widgets, Live Activities, TipKit). The Mac app is Catalyst; shared code goes in `OppiCore`. Keep accessibility identifiers stable and scoped (`dev/testing/ios-accessibility-testability.md`).
 - **Xcode and simulators:** `Oppi.xcodeproj` is generated: edit `project.yml` and run `clients/apple/scripts/generate-project.sh`. Run simulator builds and tests through `clients/apple/scripts/sim-pool.sh`; a bare `xcodebuild` needs its own `-derivedDataPath` (`dev/testing/README.md`).
-- **Build, test and release:** the `oppi-dev` skill. From a worktree, read `.pi/skills/oppi-dev/SKILL.md` in the main checkout (the first entry of `git worktree list`).
+- **Build, test and release:** `dev/testing/README.md` (which check covers which change, the pre-push gate) and `scripts/release/README.md` (release cuts).
 - **Layout:** `.internal/` holds lasting private work; `.pi/` holds session state, worktrees and temporary caches.
 - **Docs:** `docs/` is for users. `dev/` records owners, boundaries, invariants, and commands (`dev/README.md`); run `bun scripts/dev-docs-guard.ts` after editing it. Charts in Markdown are ` ```vega-lite ` blocks (`dev/vega-lite-views.md`).

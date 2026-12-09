@@ -1,0 +1,1 @@
+- **Server:** the ask tool now tells agents to ask about approvals and real trade-offs and decide the rest, and a backgrounded job's notice asks the agent to hold an answer that depends on the job's result.

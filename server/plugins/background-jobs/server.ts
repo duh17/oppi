@@ -570,8 +570,7 @@ function notice(job: Job): ToolExecutionResult {
 const backgroundJob = defineTool({
   name: "background_job",
   description:
-    "Start or cancel a background shell job. start returns immediately; cancel stops a job, not a status check. Output arrives as a follow-up at a safe boundary. " +
-    POLL_RULE,
+    "Start or cancel a background shell job. start returns immediately; cancel stops a job, not a status check.",
   parameters: obj({
     action: oneOf(["start", "cancel"]),
     command: opt(str({ description: "Shell command. Required for start." })),
@@ -632,7 +631,7 @@ function backgrounded(job: Job): ToolExecutionResult {
 }
 const bash = defineTool({
   name: "bash",
-  description: `Execute a bash command. ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.stayForeground} ${POLL_RULE}`,
+  description: `Execute a bash command. ${BACKGROUND_POLICY.immediate} ${BACKGROUND_POLICY.afterWait} ${BACKGROUND_POLICY.stayForeground}`,
   parameters: obj(
     {
       command: str({ description: "Bash command to execute" }),
@@ -878,13 +877,14 @@ export const DurableBackgroundJobs = defineExtension({
   tasks: [JobRunner],
   sections: [
     // Rendered for the tools this request offers: a read-only Agent can keep `bash` without
-    // `background_job`, and neither needs guidance for a tool it lacks. When to background, and
-    // not to poll, is in both tools' descriptions; this adds only what neither says.
+    // `background_job`, and neither needs guidance for a tool it lacks. When to background is in
+    // the tools' descriptions; this says once, for both, how a job's output arrives.
     section("background-jobs", ({ agent }) => {
       const offered = (name: string): boolean => agent.tools.some((tool) => tool.name === name);
       const hasJobTool = offered(backgroundJob.name);
       if (!offered(bash.name) && !hasJobTool) return undefined;
       return (
+        `A background job's output arrives as a follow-up at a safe boundary. ${POLL_RULE} ` +
         `Do not use bash${hasJobTool ? " or background_job" : ""} for commands that read or print secrets.` +
         (offered("read") ? " `read proc://<id>` shows a job's output; `proc://` lists jobs." : "")
       );

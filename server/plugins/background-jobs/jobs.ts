@@ -15,7 +15,7 @@ const DEFAULT_MAX_RUNNING = 8;
 const DEFAULT_MAX_STORED_CHARS = 64_000;
 
 export function formatBackgroundNotice(jobId: string): string {
-  return `Backgrounded as job ${jobId}; its output is delivered in a batched follow-up, not one reply per job. ${POLL_RULE}`;
+  return `Backgrounded as job ${jobId}; its output is delivered in a batched follow-up, not one reply per job. ${POLL_RULE} If your final answer depends on this result, hold it until the result arrives.`;
 }
 
 export const BACKGROUND_POLICY = {
