@@ -1,11 +1,15 @@
 import { createHash, createPublicKey, generateKeyPairSync, verify } from "node:crypto";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { TAILSCALE_SAAS_SUFFIXES } from "../src/tailnet-names.js";
+import { makeTempDir } from "./harness/temp-dir.js";
 
 const {
   mockEnsureIdentityMaterial,
   mockIdentityConfigForDataDir,
-  mockIsTailscaleHostname,
   mockPrepareTlsForServer,
   mockReadCertificateFingerprint,
   mockReadValidTailnetDnsName,
@@ -18,7 +22,6 @@ const {
   mockGetLocalIp: vi.fn(),
   mockEnsureIdentityMaterial: vi.fn(),
   mockIdentityConfigForDataDir: vi.fn(),
-  mockIsTailscaleHostname: vi.fn(),
   mockPrepareTlsForServer: vi.fn(),
   mockReadCertificateFingerprint: vi.fn(),
   mockReadValidTailnetDnsName: vi.fn(),
@@ -32,7 +35,6 @@ vi.mock("../src/security.js", () => ({
 }));
 
 vi.mock("../src/tls.js", () => ({
-  isTailscaleHostname: (...args: unknown[]) => mockIsTailscaleHostname(...args),
   prepareTlsForServer: (...args: unknown[]) => mockPrepareTlsForServer(...args),
   readCertificateFingerprint: (...args: unknown[]) => mockReadCertificateFingerprint(...args),
   readValidTailnetDnsName: (...args: unknown[]) => mockReadValidTailnetDnsName(...args),
@@ -43,7 +45,6 @@ vi.mock("../src/tls.js", () => ({
 vi.mock("../src/cli/status.js", () => ({
   getLocalHostname: () => null,
   getLocalIp: () => mockGetLocalIp(),
-  getTailscaleHostname: () => null,
   getTailscaleIp: () => null,
   lookUpHostNames: () => mockLookUpHostNames(),
 }));
@@ -109,12 +110,40 @@ function decodeInvite(urlString: string) {
   return { envelope, signedPayloadJson, signedPayload };
 }
 
+/** Point OPPI_TAILSCALE_BIN at a fake whose `status --json` prints `status` (else it is stopped). */
+function useFakeTailscale(status?: object): void {
+  const bin = join(makeTempDir("oppi-invite-tailscale-"), "tailscale");
+  const statusBranch = status
+    ? `if [ "$1" = "status" ]; then\n  cat <<'EOF'\n${JSON.stringify(status)}\nEOF\n  exit 0\nfi\n`
+    : "";
+  writeFileSync(bin, `#!/bin/sh\n${statusBranch}echo stopped >&2\nexit 1\n`, { mode: 0o755 });
+  process.env.OPPI_TAILSCALE_BIN = bin;
+}
+
+function headscaleStatus(magicDNSEnabled: boolean): object {
+  return {
+    Self: { DNSName: magicDNSEnabled ? "mac.oppi.test." : "mac." },
+    CurrentTailnet: {
+      Name: "oppi.test",
+      MagicDNSSuffix: "oppi.test",
+      MagicDNSEnabled: magicDNSEnabled,
+    },
+  };
+}
+
 describe("generateInvite", () => {
+  const previousTailscaleBin = process.env.OPPI_TAILSCALE_BIN;
+
+  afterEach(() => {
+    if (previousTailscaleBin === undefined) delete process.env.OPPI_TAILSCALE_BIN;
+    else process.env.OPPI_TAILSCALE_BIN = previousTailscaleBin;
+  });
+
   beforeEach(() => {
     vi.clearAllMocks();
+    useFakeTailscale();
     mockIdentityConfigForDataDir.mockReturnValue({ keyId: "srv-default" });
     mockPrepareTlsForServer.mockReturnValue({ enabled: false, mode: "disabled" });
-    mockIsTailscaleHostname.mockImplementation((host: string) => host.endsWith(".ts.net"));
     mockReadCertificateFingerprint.mockReturnValue("sha256:cert-fingerprint");
     mockReadValidTailnetDnsName.mockReturnValue("cert-host.tail00000.ts.net");
     mockResolveTlsConfig.mockReturnValue({
@@ -163,6 +192,7 @@ describe("generateInvite", () => {
     expect(invite.scheme).toBe("https");
     expect(mockReadValidTailnetDnsName).toHaveBeenCalledWith(
       "/tmp/oppi-test/tls/tailscale/server.crt",
+      TAILSCALE_SAAS_SUFFIXES,
     );
     expect(mockPrepareTlsForServer).toHaveBeenCalledWith(
       expect.anything(),
@@ -199,7 +229,6 @@ describe("generateInvite", () => {
       host: "0.0.0.0",
       tls: { mode: "tailscale" },
     });
-    mockIsTailscaleHostname.mockReturnValue(false);
 
     expect(() =>
       generateInvite(
@@ -207,10 +236,9 @@ describe("generateInvite", () => {
         () => "example.local",
         () => "unused",
       ),
-    ).toThrowError(
-      "Tailscale TLS mode requires a *.ts.net pairing host. Use --host <machine>.<tailnet>.ts.net or disable tls.mode=tailscale",
-    );
+    ).toThrow();
     expect(mockPrepareTlsForServer).not.toHaveBeenCalled();
+    expect((storage as Storage).issuePairingToken).not.toHaveBeenCalled();
   });
 
   it.each(["self-signed", "manual"] as const)(
@@ -403,7 +431,6 @@ describe("generateInvite", () => {
       mode: "tailscale",
       certPath: "/tmp/tailscale.crt",
     });
-    mockIsTailscaleHostname.mockReturnValue(true);
 
     const invite = generateInvite(
       storage as Storage,
@@ -455,6 +482,7 @@ describe("generateInvite", () => {
         certPath: "/tmp/oppi-test/tls/tailscale/server.crt",
         keyPath: "/tmp/oppi-test/tls/tailscale/server.key",
       }),
+      TAILSCALE_SAAS_SUFFIXES,
       "mac-studio.tail1234.ts.net",
     );
     expect((storage as Storage).issuePairingToken).toHaveBeenCalledWith(90_000, undefined);
@@ -480,6 +508,93 @@ describe("generateInvite", () => {
     ).toThrow(/certificate not found/);
     expect(mockPrepareTlsForServer).not.toHaveBeenCalled();
     expect((storage as Storage).issuePairingToken).not.toHaveBeenCalled();
+  });
+
+  describe("on a Headscale tailnet (mac.oppi.test)", () => {
+    const headscaleSuffixes = [...TAILSCALE_SAAS_SUFFIXES, ".oppi.test"];
+
+    it("recovers the pairing host from a certificate SAN under the learned suffix", () => {
+      useFakeTailscale(headscaleStatus(true));
+      mockReadValidTailnetDnsName.mockReturnValue("mac.oppi.test");
+      mockPrepareTlsForServer.mockReturnValue({
+        enabled: true,
+        mode: "tailscale",
+        certPath: "/tmp/oppi-test/tls/tailscale/server.crt",
+      });
+      const storage = makeStorage({ port: 7777, host: "0.0.0.0", tls: { mode: "tailscale" } });
+
+      const invite = generateInvite(
+        storage as Storage,
+        () => null,
+        (host) => host,
+      );
+
+      expect(mockReadValidTailnetDnsName).toHaveBeenCalledWith(
+        "/tmp/oppi-test/tls/tailscale/server.crt",
+        headscaleSuffixes,
+      );
+      expect(invite.host).toBe("mac.oppi.test");
+      expect(invite.tlsCertFingerprint).toBeUndefined();
+    });
+
+    it("accepts the MagicDNS name in tailscale TLS mode, like a *.ts.net host", () => {
+      useFakeTailscale(headscaleStatus(true));
+      const storage = makeStorage({ port: 7749, host: "127.0.0.1", tls: { mode: "tailscale" } });
+
+      const invite = generateInvite(
+        storage as Storage,
+        (override) => override ?? null,
+        (host) => host,
+        { hostOverride: "mac.oppi.test", skipRenewal: true },
+      );
+
+      expect(invite).toMatchObject({ host: "mac.oppi.test", scheme: "https" });
+      expect(invite.tlsCertFingerprint).toBeUndefined();
+      expect(mockValidateTailscaleMaterial).toHaveBeenCalledWith(
+        expect.objectContaining({ mode: "tailscale" }),
+        headscaleSuffixes,
+        "mac.oppi.test",
+      );
+    });
+
+    it("refuses the name in tailscale TLS mode when MagicDNS is off", () => {
+      useFakeTailscale(headscaleStatus(false));
+      const storage = makeStorage({ port: 7749, host: "127.0.0.1", tls: { mode: "tailscale" } });
+
+      expect(() =>
+        generateInvite(
+          storage as Storage,
+          () => "mac.oppi.test",
+          () => "unused",
+        ),
+      ).toThrow();
+      expect((storage as Storage).issuePairingToken).not.toHaveBeenCalled();
+    });
+
+    it.each(["self-signed", "manual"] as const)(
+      "keeps the pinned %s invite rules for the name",
+      (mode) => {
+        useFakeTailscale(headscaleStatus(true));
+        mockPrepareTlsForServer.mockReturnValue({
+          enabled: true,
+          mode,
+          certPath: "/tmp/server.crt",
+        });
+        const storage = makeStorage({ port: 7777, host: "0.0.0.0", tls: { mode } });
+
+        const invite = generateInvite(
+          storage as Storage,
+          () => "mac.oppi.test",
+          (host) => host,
+        );
+
+        expect(invite).toMatchObject({
+          host: "mac.oppi.test",
+          scheme: "https",
+          tlsCertFingerprint: "sha256:cert-fingerprint",
+        });
+      },
+    );
   });
 });
 

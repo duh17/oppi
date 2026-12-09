@@ -29,6 +29,9 @@ if [ "\${OPPI_TEST_STATUS_FAIL:-}" = "1" ] && [ "$1" = "status" ]; then
   exit 1
 fi
 if [ "$1" = "status" ]; then
+  if [ -n "\${OPPI_TEST_CERT_LOG:-}" ]; then
+    printf 'status\\n' >> "\${OPPI_TEST_CERT_LOG}"
+  fi
   dns="\${OPPI_TEST_SELF_DNS:-mac.tail1234.ts.net}"
   ip="\${OPPI_TEST_SELF_IP:-100.101.102.1}"
   login="\${OPPI_TEST_SELF_LOGIN:-alex@example.com}"
@@ -37,7 +40,11 @@ if [ "$1" = "status" ]; then
     printf '{"Self":{"DNSName":"%s.","UserID":1,"Tags":["tag:server"],"TailscaleIPs":["%s"]},"User":{"1":{"ID":1,"LoginName":"tagged-devices","DisplayName":"tagged-devices"}}}\\n' "$dns" "$ip"
     exit 0
   fi
-  printf '{"Self":{"ID":"%s","DNSName":"%s.","UserID":1,"TailscaleIPs":["%s"]},"User":{"1":{"ID":1,"LoginName":"%s"}}}\\n' "$stable_id" "$dns" "$ip" "$login"
+  tailnet=""
+  if [ -n "\${OPPI_TEST_TAILNET_SUFFIX:-}" ]; then
+    tailnet=$(printf ',"CurrentTailnet":{"Name":"%s","MagicDNSSuffix":"%s","MagicDNSEnabled":true}' "$OPPI_TEST_TAILNET_SUFFIX" "$OPPI_TEST_TAILNET_SUFFIX")
+  fi
+  printf '{"Self":{"ID":"%s","DNSName":"%s.","UserID":1,"TailscaleIPs":["%s"]},"User":{"1":{"ID":1,"LoginName":"%s"}}%s}\\n' "$stable_id" "$dns" "$ip" "$login" "$tailnet"
   exit 0
 fi
 if [ "$1" = "cert" ]; then
@@ -172,6 +179,8 @@ describe("POST /pair/tailscale", () => {
     delete process.env.OPPI_TEST_SELF_STABLE_ID;
     delete process.env.OPPI_TEST_PEER_STABLE_ID;
     delete process.env.OPPI_TEST_CERT_LOG;
+    delete process.env.OPPI_TEST_SELF_DNS;
+    delete process.env.OPPI_TEST_TAILNET_SUFFIX;
     delete process.env.OPPI_TAILSCALE_BIN;
     if (server) {
       await server.stop().catch(() => {});
@@ -224,7 +233,7 @@ describe("POST /pair/tailscale", () => {
   describe.skipIf(logSkip(!hasOpenSSL, "POST /pair/tailscale HTTPS", "openssl executable is unavailable"))(
     "HTTPS",
     () => {
-      it("mints a pairing token from an existing Tailscale cert without invoking cert", async () => {
+      it("mints a pairing token from an existing Tailscale cert with one status read and no cert", async () => {
         const storage = await startServer("tailscale", { certLog: true });
         const certLog = process.env.OPPI_TEST_CERT_LOG ?? join(dataDir, "cert-invocations.log");
         const certBefore = certLogContents(certLog);
@@ -248,7 +257,21 @@ describe("POST /pair/tailscale", () => {
           ttlMs: 90_000,
           source: "alex@example.com",
         });
-        expect(certLogContents(certLog)).toBe(certBefore);
+        expect(certLogContents(certLog)).toBe(`${certBefore}status\n`);
+      });
+
+      it("advertises a Headscale MagicDNS host under the tailnet's learned suffix", async () => {
+        process.env.OPPI_TEST_SELF_DNS = "mac.oppi.test";
+        process.env.OPPI_TEST_TAILNET_SUFFIX = "oppi.test";
+        const storage = await startServer("tailscale");
+        const res = await httpsJSON(`https://127.0.0.1:${server!.port}/pair/tailscale`, {
+          method: "POST",
+          body: {},
+        });
+        expect(res.status).toBe(200);
+        const body = JSON.parse(res.body) as { pairingToken?: string; host?: string };
+        expect(body.host).toBe("mac.oppi.test");
+        expect(storage.getConfig().pairingToken).toBe(body.pairingToken);
       });
 
       it("refuses a cross-site browser Origin without replacing the pending invite", async () => {

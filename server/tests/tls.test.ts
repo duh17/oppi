@@ -20,7 +20,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   certificateMatchesHost,
   collectSubjectAltNames,
-  isTailscaleHostname,
   normalizeHostForSan,
   prepareTlsForServer,
   promoteTailscaleMaterial,
@@ -32,6 +31,7 @@ import {
   tlsSchemeForConfig,
   validateTailscaleMaterial,
 } from "../src/tls.js";
+import { TAILSCALE_SAAS_SUFFIXES } from "../src/tailnet-names.js";
 import type { ServerConfig } from "../src/types.js";
 import { logSkip } from "./harness/cli-test-env.js";
 
@@ -246,49 +246,6 @@ describe("tlsSchemeForConfig", () => {
       expect(tlsSchemeForConfig(makeConfig({ tls: { mode } }))).toBe("https");
     });
   }
-});
-
-// ---------------------------------------------------------------------------
-// isTailscaleHostname
-// ---------------------------------------------------------------------------
-
-describe("isTailscaleHostname", () => {
-  it("accepts *.ts.net hostnames", () => {
-    expect(isTailscaleHostname("my-server.tail00000.ts.net")).toBe(true);
-  });
-
-  it("accepts *.beta.tailscale.net hostnames", () => {
-    expect(isTailscaleHostname("node.beta.tailscale.net")).toBe(true);
-  });
-
-  it("is case-insensitive", () => {
-    expect(isTailscaleHostname("My-Server.Tail00000.TS.NET")).toBe(true);
-  });
-
-  it("rejects plain hostnames", () => {
-    expect(isTailscaleHostname("localhost")).toBe(false);
-  });
-
-  it("rejects IP addresses", () => {
-    expect(isTailscaleHostname("192.168.1.1")).toBe(false);
-  });
-
-  it("rejects empty string", () => {
-    expect(isTailscaleHostname("")).toBe(false);
-  });
-
-  it("rejects whitespace-only", () => {
-    expect(isTailscaleHostname("   ")).toBe(false);
-  });
-
-  it("rejects partial suffix match", () => {
-    expect(isTailscaleHostname("evil.fakets.net")).toBe(false);
-  });
-
-  it("strips brackets from IPv6-style input", () => {
-    // Bracketed IPv6 is an IP, not a tailscale hostname
-    expect(isTailscaleHostname("[::1]")).toBe(false);
-  });
 });
 
 // ---------------------------------------------------------------------------
@@ -530,10 +487,12 @@ describe.skipIf(
       dnsSans: ["first.tail00000.ts.net", "second.tail00000.ts.net"],
     });
 
-    expect(readValidTailnetDnsName(certPath)).toBe("first.tail00000.ts.net");
-    expect(readValidTailnetDnsName(certPath, "SECOND.TAIL00000.TS.NET")).toBe(
-      "second.tail00000.ts.net",
+    expect(readValidTailnetDnsName(certPath, TAILSCALE_SAAS_SUFFIXES)).toBe(
+      "first.tail00000.ts.net",
     );
+    expect(
+      readValidTailnetDnsName(certPath, TAILSCALE_SAAS_SUFFIXES, "SECOND.TAIL00000.TS.NET"),
+    ).toBe("second.tail00000.ts.net");
   });
 
   it("rejects a Tailnet-looking common name when the certificate has no DNS SAN", () => {
@@ -543,13 +502,17 @@ describe.skipIf(
       commonName: "node.tail00000.ts.net",
     });
 
-    expect(() => readValidTailnetDnsName(certPath)).toThrow(/no valid Tailnet DNS SAN/);
+    expect(() => readValidTailnetDnsName(certPath, TAILSCALE_SAAS_SUFFIXES)).toThrow(
+      /no valid Tailnet DNS SAN \(\*\.ts\.net or \*\.beta\.tailscale\.net\)/,
+    );
   });
 
   it("rejects malformed, expired, and not-yet-valid certificates", () => {
     const malformedPath = join(tmpDir, "malformed.crt");
     writeFileSync(malformedPath, "not a certificate");
-    expect(() => readValidTailnetDnsName(malformedPath)).toThrow(/malformed/);
+    expect(() => readValidTailnetDnsName(malformedPath, TAILSCALE_SAAS_SUFFIXES)).toThrow(
+      /malformed/,
+    );
 
     const certPath = join(tmpDir, "server.crt");
     const keyPath = join(tmpDir, "server.key");
@@ -559,10 +522,20 @@ describe.skipIf(
     });
     const cert = new X509Certificate(readFileSync(certPath));
     expect(() =>
-      readValidTailnetDnsName(certPath, undefined, Date.parse(cert.validTo) + 1),
+      readValidTailnetDnsName(
+        certPath,
+        TAILSCALE_SAAS_SUFFIXES,
+        undefined,
+        Date.parse(cert.validTo) + 1,
+      ),
     ).toThrow(/expired/);
     expect(() =>
-      readValidTailnetDnsName(certPath, undefined, Date.parse(cert.validFrom) - 1),
+      readValidTailnetDnsName(
+        certPath,
+        TAILSCALE_SAAS_SUFFIXES,
+        undefined,
+        Date.parse(cert.validFrom) - 1,
+      ),
     ).toThrow(/not yet valid/);
   });
 });
@@ -708,7 +681,9 @@ describe("prepareTlsForServer", () => {
         const resolved = prepareTlsForServer(config, tmpDir);
 
         expect(resolved.certPath).toBe(certPath);
-        expect(validateTailscaleMaterial(resolved)).toBe("node.tail00000.ts.net");
+        expect(validateTailscaleMaterial(resolved, TAILSCALE_SAAS_SUFFIXES)).toBe(
+          "node.tail00000.ts.net",
+        );
         expect(readdirSync(customDir).filter((entry) => entry.includes("oppi-renew"))).toEqual([]);
         expect(existsSync(renewalLockDir(resolved))).toBe(true);
       } finally {
@@ -731,6 +706,28 @@ describe("prepareTlsForServer", () => {
 
       expect(resolved.certPath).toBe(paths.certPath);
       expect(readCertificateFingerprint(paths.certPath)).toBe(fingerprint);
+    });
+
+    it("keeps Headscale material whose SAN is under the learned MagicDNS suffix only", () => {
+      const resolved = resolveTlsConfig(tailscaleConfig(), tmpDir);
+      mkdirSync(join(tmpDir, "tls", "tailscale"), { recursive: true });
+      generateLeafCertificate(resolved.certPath!, resolved.keyPath!, {
+        dnsSans: ["mac.oppi.test"],
+      });
+      const fakeTailscalePath = join(fakeBinDir, "tailscale");
+      const writeStatus = (magicDNSEnabled: boolean) =>
+        writeFileSync(
+          fakeTailscalePath,
+          `#!/bin/sh\nif [ "$1" = "status" ]; then\n  printf '%s\\n' '{"Self":{"DNSName":"mac.oppi.test."},"CurrentTailnet":{"Name":"oppi.test","MagicDNSSuffix":"oppi.test","MagicDNSEnabled":${magicDNSEnabled}}}'\n  exit 0\nfi\nprintf '%s\\n' 'cert is not available on this control server' >&2\nexit 1\n`,
+          { mode: 0o755 },
+        );
+      stopTailscale();
+
+      writeStatus(true);
+      expect(prepareTlsForServer(tailscaleConfig(), tmpDir).certPath).toBe(resolved.certPath);
+
+      writeStatus(false);
+      expect(() => prepareTlsForServer(tailscaleConfig(), tmpDir)).toThrow();
     });
 
     it("fails closed when stopped Tailscale has missing, malformed, or expired material", () => {
@@ -792,6 +789,7 @@ describe("prepareTlsForServer", () => {
           stagedCertPath,
           stagedKeyPath,
           "node.tail00000.ts.net",
+          TAILSCALE_SAAS_SUFFIXES,
           (source, destination) => {
             if (!forcedFailure && source === stagedKeyPath && destination === paths.keyPath) {
               forcedFailure = true;
@@ -830,6 +828,7 @@ describe("prepareTlsForServer", () => {
           stagedCertPath,
           stagedKeyPath,
           "node.tail00000.ts.net",
+          TAILSCALE_SAAS_SUFFIXES,
           renameSync,
           (path) => {
             if (
@@ -847,6 +846,7 @@ describe("prepareTlsForServer", () => {
       expect(
         validateTailscaleMaterial(
           resolveTlsConfig(tailscaleConfig(), tmpDir),
+          TAILSCALE_SAAS_SUFFIXES,
           "node.tail00000.ts.net",
         ),
       ).toBe("node.tail00000.ts.net");
@@ -882,6 +882,7 @@ describe("prepareTlsForServer", () => {
         expect(
           validateTailscaleMaterial(
             resolveTlsConfig(tailscaleConfig(), tmpDir),
+            TAILSCALE_SAAS_SUFFIXES,
             "node.tail00000.ts.net",
           ),
         ).toBe("node.tail00000.ts.net");
@@ -947,7 +948,9 @@ describe("prepareTlsForServer", () => {
 
       expect(existsSync(join(stateDir, "overlap"))).toBe(false);
       const resolved = resolveTlsConfig(tailscaleConfig(), tmpDir);
-      expect(readValidTailnetDnsName(resolved.certPath!)).toBe("node.tail00000.ts.net");
+      expect(readValidTailnetDnsName(resolved.certPath!, TAILSCALE_SAAS_SUFFIXES)).toBe(
+        "node.tail00000.ts.net",
+      );
       const lockDir = renewalLockDir(resolved);
       expect(
         existsSync(lockDir)
@@ -1054,7 +1057,9 @@ describe("prepareTlsForServer", () => {
         "B",
         "C",
       ]);
-      expect(validateTailscaleMaterial(resolved)).toBe("node.tail00000.ts.net");
+      expect(validateTailscaleMaterial(resolved, TAILSCALE_SAAS_SUFFIXES)).toBe(
+        "node.tail00000.ts.net",
+      );
     }, 25_000);
 
     it("waits across the 60/90 boundary for a fresh empty current-v2 ticket, then reclaims it", async () => {
@@ -1144,7 +1149,9 @@ describe("prepareTlsForServer", () => {
         readdirSync(lockDir).filter((entry) => /^\d+-\d+-[0-9a-f-]+\.ticket$/.test(entry)),
       ).toEqual([]);
       expect(existsSync(join(lockDir, "empty.ticket"))).toBe(true);
-      expect(validateTailscaleMaterial(resolved)).toBe("node.tail00000.ts.net");
+      expect(validateTailscaleMaterial(resolved, TAILSCALE_SAAS_SUFFIXES)).toBe(
+        "node.tail00000.ts.net",
+      );
     }, 25_000);
   });
 

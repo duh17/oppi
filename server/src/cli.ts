@@ -15,7 +15,7 @@ import { listenerHostLabel } from "./network-listeners.js";
 import { existsSync, rmdirSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { basename, dirname, join, resolve } from "node:path";
-import { getTailscaleHostname, printServeListeners } from "./cli/status.js";
+import { printServeListeners } from "./cli/status.js";
 import type { Storage } from "./storage.js";
 import { MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
 import { SHORT_INVITE_MAX_TTL_MS } from "./device-pairing.js";
@@ -28,9 +28,8 @@ import {
   resolveHostEnv,
 } from "./host-env.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
+import { isTailnetHostname, readTailnetNames } from "./tailnet-names.js";
 import {
-  detectTailscaleHostname,
-  isTailscaleHostname,
   prepareTlsForServer,
   readCertificateExpiryMs,
   readCertificateFingerprint,
@@ -154,8 +153,10 @@ function probeTailscaleTls(
   bindHost: string | undefined,
   log: (line: string) => void,
 ): boolean {
+  const tailnet = readTailnetNames();
+  if (requestedHost && !isTailnetHostname(requestedHost, tailnet.suffixes)) return false;
   const certPath = resolveTlsConfig({ tls: { mode: "tailscale" } }, dataDir).certPath;
-  if (!detectTailscaleHostname() && !(certPath && existsSync(certPath))) {
+  if (!tailnet.selfDnsName && !(certPath && existsSync(certPath))) {
     return false;
   }
 
@@ -182,7 +183,7 @@ function probeTailscaleTls(
  * else stays, including one written while the (slow) probe ran.
  *
  * Tailscale is skipped when the invite host cannot be a Tailnet name (publicUrl
- * or a non-Tailnet --host), since tailscale mode requires a *.ts.net invite
+ * or a non-Tailnet --host), since tailscale mode requires a tailnet invite
  * host. The probe runs outside the config lock; the write re-checks the latest
  * disk config under it. Callers apply the managed host environment first.
  */
@@ -200,7 +201,6 @@ function chooseFirstRunTlsMode(
   const requestedHost = pairHost?.trim();
   if (
     !snapshot.publicUrl &&
-    (!requestedHost || isTailscaleHostname(requestedHost)) &&
     probeTailscaleTls(storage.getDataDir(), requestedHost, snapshot.host, log)
   ) {
     mode = "tailscale";
@@ -392,7 +392,7 @@ function generatePairInvite(
 ): GeneratedInvite {
   return generateInvite(
     storage,
-    (override) => resolveInviteHost(storage.getConfig(), override),
+    (override, tailnet) => resolveInviteHost(storage.getConfig(), override, tailnet),
     shortHostLabel,
     { hostOverride, requestedName, pairingTokenTtlMs },
   );
@@ -682,10 +682,11 @@ async function cmdDoctor(storage: CliConnectionConfig): Promise<void> {
     checks.push({ level: "pass", message: `TLS mode configured (${tls.mode})` });
 
     if (tls.mode === "tailscale") {
-      const tailscaleHostname = getTailscaleHostname();
+      const tailnet = readTailnetNames();
+      const tailscaleHostname = tailnet.selfDnsName ?? undefined;
       let validatedTailnetName: string | undefined;
       try {
-        validatedTailnetName = validateTailscaleMaterial(tls, tailscaleHostname ?? undefined);
+        validatedTailnetName = validateTailscaleMaterial(tls, tailnet.suffixes, tailscaleHostname);
         checks.push({
           level: "pass",
           message: `Tailscale cert/key are locally valid for ${validatedTailnetName}`,

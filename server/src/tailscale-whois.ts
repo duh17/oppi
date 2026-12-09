@@ -17,7 +17,7 @@ import { execFile } from "node:child_process";
 import { isIP } from "node:net";
 
 import { ipMatchesCidrs, normalizeIp } from "./proxy-config.js";
-import { isTailscaleHostname, tailscaleBinary } from "./tls.js";
+import { isTailnetHostname, tailnetNamesFromStatus, tailscaleBinary } from "./tailnet-names.js";
 import type { TlsMode } from "./types.js";
 
 const TAILSCALE_TIMEOUT_MS = 10_000;
@@ -32,6 +32,8 @@ export type TailscaleWhoisProof =
       login: string;
       dnsName: string | null;
       tailscaleIPv4: string | null;
+      /** This machine's tailnet suffixes, from the same status read. */
+      tailnetSuffixes: readonly string[];
     }
   | { ok: false; status: 403 | 503; reason: string };
 
@@ -145,17 +147,18 @@ export function loginsMatch(left: string, right: string): boolean {
 }
 
 /**
- * Same-user pairing advertises only MagicDNS names that SOCKS `matchDomains`
- * can route (`tls.mode=tailscale` public-CA hosts). Tailscale IPs are not an
- * invite host: the embedded node proxy does not match raw IPs.
+ * Same-user pairing advertises only this machine's MagicDNS name under its
+ * tailnet suffixes (`*.ts.net`, or a Headscale base domain), served with
+ * `tls.mode=tailscale`. Tailscale IPs are not an invite host: the app's
+ * embedded node proxy does not match raw IPs.
  */
 export function inviteHostForTlsMode(
   mode: TlsMode | undefined,
-  identity: Pick<TailscaleSelfIdentity, "dnsName">,
+  identity: { dnsName: string | null; tailnetSuffixes: readonly string[] },
 ): string | null {
   if (mode !== "tailscale") return null;
   const dnsName = identity.dnsName;
-  if (dnsName && isTailscaleHostname(dnsName)) return dnsName;
+  if (dnsName && isTailnetHostname(dnsName, identity.tailnetSuffixes)) return dnsName;
   return null;
 }
 
@@ -223,6 +226,7 @@ export async function proveSameTailscaleUser(peerIp: string): Promise<TailscaleW
     login: selfLogin,
     dnsName: self.dnsName,
     tailscaleIPv4: self.tailscaleIPv4,
+    tailnetSuffixes: tailnetNamesFromStatus(status.stdout).suffixes,
   };
 }
 

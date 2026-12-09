@@ -20,17 +20,16 @@ import {
 import { generateId } from "./id.js";
 import { generatePairingToken, MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
 import { MAX_DEVICE_NAME_CODE_POINTS, sanitizeDisplayText } from "./storage/device-auth.js";
-import {
-  getLocalHostname,
-  getLocalIp,
-  getTailscaleHostname,
-  getTailscaleIp,
-  lookUpHostNames,
-} from "./cli/status.js";
+import { getLocalHostname, getLocalIp, getTailscaleIp, lookUpHostNames } from "./cli/status.js";
 import { parsePublicUrl } from "./proxy-config.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
 import {
-  isTailscaleHostname,
+  isTailnetHostname,
+  isTailscaleSaasHostname,
+  readTailnetNames,
+  type TailnetNames,
+} from "./tailnet-names.js";
+import {
   prepareTlsForServer,
   readCertificateFingerprint,
   readValidTailnetDnsName,
@@ -69,11 +68,18 @@ function publicUrlHost(config: ServerConfig): string | undefined {
   return parsed.ok ? parsed.value.host : undefined;
 }
 
-/** The host phones reach this server at: an override, `publicUrl`, else by TLS mode and bind. */
-export function resolveInviteHost(config: ServerConfig, hostOverride?: string): string | null {
+/**
+ * The host phones reach this server at: an override, `publicUrl`, else by TLS mode and bind.
+ * `tailnet` is this machine's tailnet names when the caller already read them.
+ */
+export function resolveInviteHost(
+  config: ServerConfig,
+  hostOverride?: string,
+  tailnet?: TailnetNames,
+): string | null {
   if (hostOverride?.trim()) return hostOverride.trim();
   return deviceHostFrom(config, {
-    tailscaleHostname: getTailscaleHostname,
+    tailscaleHostname: () => (tailnet ?? readTailnetNames()).selfDnsName,
     tailscaleIp: getTailscaleIp,
     localHostname: getLocalHostname,
     localIp: getLocalIp,
@@ -149,9 +155,14 @@ export interface GenerateInviteOptions {
   pairingToken?: { token: string; expiresAt: number };
   /**
    * When true and tls.mode=tailscale, validate on-disk certs only.
-   * Skips prepareTlsForServer (no renewal lock, no `tailscale cert` / status).
+   * Skips prepareTlsForServer (no renewal lock, no `tailscale cert`).
    */
   skipRenewal?: boolean;
+  /**
+   * This machine's tailnet suffixes when the caller already read them. With tls.mode=tailscale
+   * and none given, `tailscale status` runs once here.
+   */
+  tailnetSuffixes?: readonly string[];
 }
 
 export interface InviteStorage {
@@ -167,7 +178,7 @@ export interface InviteStorage {
  */
 export function generateInvite(
   storage: InviteStorage,
-  resolveInviteHost: (hostOverride?: string) => string | null,
+  resolveInviteHost: (hostOverride?: string, tailnet?: TailnetNames) => string | null,
   shortHostLabel: (host: string) => string,
   opts: GenerateInviteOptions = {},
 ): GeneratedInvite {
@@ -199,17 +210,20 @@ export function generateInvite(
     });
   }
 
-  let inviteHost = resolveInviteHost(opts.hostOverride);
-  if (!inviteHost && config.tls?.mode === "tailscale") {
+  const tailscaleMode = config.tls?.mode === "tailscale";
+  const tailnet = tailscaleMode && !opts.tailnetSuffixes ? readTailnetNames() : undefined;
+  const tailnetSuffixes = tailscaleMode ? (opts.tailnetSuffixes ?? tailnet?.suffixes) : undefined;
+  let inviteHost = resolveInviteHost(opts.hostOverride, tailnet);
+  if (!inviteHost && tailnetSuffixes) {
     const resolved = resolveTlsConfig(config, storage.getDataDir());
     if (resolved.certPath) {
       try {
-        inviteHost = readValidTailnetDnsName(resolved.certPath);
+        inviteHost = readValidTailnetDnsName(resolved.certPath, tailnetSuffixes);
       } catch (error: unknown) {
         const detail = error instanceof Error ? error.message : String(error);
         throw new Error(
           `Could not determine pairing host from live Tailscale or existing certificate: ${detail}. ` +
-            "Start Tailscale to obtain or renew the certificate, or pass --host <machine>.<tailnet>.ts.net.",
+            "Start Tailscale to obtain or renew the certificate, or pass --host <this machine's MagicDNS name>.",
           { cause: error },
         );
       }
@@ -218,24 +232,27 @@ export function generateInvite(
   if (!inviteHost) {
     const hint =
       config.tls?.mode === "tailscale"
-        ? "Start Tailscale to obtain a certificate or pass --host <machine>.<tailnet>.ts.net"
+        ? "Start Tailscale to obtain a certificate or pass --host <this machine's MagicDNS name>"
         : config.host === undefined
           ? "Phones reach this server over Tailscale: start Tailscale, or set host to serve the local network (oppi config set host 0.0.0.0)"
           : "Pass --host <hostname-or-ip>, e.g. --host my-mac.local";
     throw new Error(`Could not determine pairing host. ${hint}`);
   }
 
-  if (config.tls?.mode === "tailscale" && !isTailscaleHostname(inviteHost)) {
+  if (tailnetSuffixes && !isTailnetHostname(inviteHost, tailnetSuffixes)) {
     throw new Error(
-      "Tailscale TLS mode requires a *.ts.net pairing host. " +
-        "Use --host <machine>.<tailnet>.ts.net or disable tls.mode=tailscale",
+      "Tailscale TLS mode requires this machine's MagicDNS name as the pairing host " +
+        "(a *.ts.net name, or a name under your Headscale base domain). " +
+        "Pass it with --host or disable tls.mode=tailscale",
     );
   }
   // iOS App Transport Security applies default CA trust to *.ts.net names and
   // the app has no exception for them, so a pinned self-signed or manual leaf
   // cannot connect there. Tailnet names use Tailscale-issued certificates; the
-  // other modes reach a tailnet peer by IP, which ATS treats as local.
-  if (config.tls?.mode !== "tailscale" && isTailscaleHostname(inviteHost)) {
+  // other modes reach a tailnet peer by IP, which ATS treats as local. A
+  // learned (e.g. Headscale) suffix stays allowed here: pinned invites keep
+  // their rules for every name outside the Tailscale SaaS domains.
+  if (config.tls?.mode !== "tailscale" && isTailscaleSaasHostname(inviteHost)) {
     throw new Error(
       `A *.ts.net pairing host requires tls.mode=tailscale (current: ${config.tls?.mode ?? "disabled"}). ` +
         "Enable HTTPS certificates for the tailnet, run `oppi config set tls.mode tailscale`, and restart, " +
@@ -244,9 +261,9 @@ export function generateInvite(
   }
 
   const dataDir = storage.getDataDir();
-  if (opts.skipRenewal && config.tls?.mode === "tailscale") {
+  if (opts.skipRenewal && tailnetSuffixes) {
     const resolved = resolveTlsConfig(config, dataDir);
-    validateTailscaleMaterial(resolved, inviteHost);
+    validateTailscaleMaterial(resolved, tailnetSuffixes, inviteHost);
     const name = opts.requestedName?.trim() || shortHostLabel(inviteHost);
     return signInvite(storage, {
       host: inviteHost,
@@ -304,7 +321,7 @@ export interface PairingCodeStorage extends InviteStorage {
  */
 export function mintPairingCode(
   storage: PairingCodeStorage,
-  resolveInviteHost: (hostOverride?: string) => string | null,
+  resolveInviteHost: (hostOverride?: string, tailnet?: TailnetNames) => string | null,
   shortHostLabel: (host: string) => string,
   opts: {
     ttlMs?: number;

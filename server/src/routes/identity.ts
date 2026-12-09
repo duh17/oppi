@@ -426,6 +426,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
             pairingOrigin: { method: "tailscale", source: proof.login },
             ignorePublicUrl: true,
             skipRenewal: true,
+            tailnetSuffixes: proof.tailnetSuffixes,
           },
         );
         if (invite.scheme !== "https") {

@@ -18,6 +18,7 @@ import { dirname, join } from "node:path";
 import { createSecureContext } from "node:tls";
 import { expandHome } from "./path-utils.js";
 import { writeFileAtomic } from "./storage/atomic-file.js";
+import { isTailnetHostname, readTailnetNames, tailscaleBinary } from "./tailnet-names.js";
 import type { ServerConfig, TlsMode } from "./types.js";
 
 const WILDCARD_BIND_HOSTS = new Set(["0.0.0.0", "::"]);
@@ -61,15 +62,6 @@ class TailscaleCommandError extends Error {
   }
 }
 
-/**
- * Tailscale executable. Defaults to `tailscale` on PATH; OPPI_TAILSCALE_BIN
- * selects another binary (the macOS app CLI is often not on PATH, and tests
- * point it at a fake so no run can reach a real certificate authority).
- */
-export function tailscaleBinary(): string {
-  return process.env.OPPI_TAILSCALE_BIN?.trim() || "tailscale";
-}
-
 interface SelfSignedPaths {
   certPath: string;
   keyPath: string;
@@ -78,13 +70,6 @@ interface SelfSignedPaths {
   serialPath: string;
 }
 
-interface TailscaleStatus {
-  Self?: {
-    DNSName?: string;
-  };
-}
-
-const TAILNET_SUFFIXES = [".ts.net", ".beta.tailscale.net"];
 const TAILSCALE_MIN_VALIDITY = "720h";
 const TAILSCALE_RENEW_LOCK_WAIT_MS = 120_000;
 // Longer than the bounded 10s status probe + 45s certificate command. Age
@@ -109,29 +94,6 @@ function defaultTailscalePaths(dataDir: string): { certPath: string; keyPath: st
     certPath: join(baseDir, "server.crt"),
     keyPath: join(baseDir, "server.key"),
   };
-}
-
-function isTailnetDnsName(host: string): boolean {
-  if (host.length > 253 || !/^[a-z0-9.-]+$/.test(host)) {
-    return false;
-  }
-
-  const labels = host.split(".");
-  if (
-    labels.some(
-      (label) =>
-        label.length === 0 || label.length > 63 || !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/.test(label),
-    )
-  ) {
-    return false;
-  }
-
-  return TAILNET_SUFFIXES.some((suffix) => host.endsWith(suffix) && host.length > suffix.length);
-}
-
-export function isTailscaleHostname(host: string): boolean {
-  const normalized = normalizeHostForSan(host);
-  return normalized.length > 0 && isTailnetDnsName(normalized);
 }
 
 export function tlsSchemeForConfig(config: ServerConfig): "http" | "https" {
@@ -257,10 +219,12 @@ export function certificateMatchesHost(certPath: string, host: string): boolean 
  * Returns an exact Tailnet DNS SAN from a currently valid leaf certificate.
  * The certificate subject/CN is intentionally ignored: local clients use this
  * name as the verified TLS identity while dialing the configured local bind
- * address separately.
+ * address separately. `suffixes` are this machine's tailnet suffixes
+ * (`readTailnetNames`).
  */
 export function readValidTailnetDnsName(
   certPath: string,
+  suffixes: readonly string[],
   preferredHost?: string,
   nowMs = Date.now(),
 ): string {
@@ -292,18 +256,19 @@ export function readValidTailnetDnsName(
   }
 
   const tailnetNames = readDnsSubjectAltNames(cert.subjectAltName).filter(
-    (name) => isTailnetDnsName(name) && cert.checkHost(name, { subject: "never" }) === name,
+    (name) =>
+      isTailnetHostname(name, suffixes) && cert.checkHost(name, { subject: "never" }) === name,
   );
   if (tailnetNames.length === 0) {
     throw new Error(
-      `Tailscale TLS certificate has no valid Tailnet DNS SAN (*.ts.net or *.beta.tailscale.net): ${certPath}`,
+      `Tailscale TLS certificate has no valid Tailnet DNS SAN (*${suffixes.join(" or *")}): ${certPath}`,
     );
   }
 
   if (preferredHost !== undefined) {
     const normalizedPreferredHost = normalizeHostForSan(preferredHost);
     if (
-      !isTailnetDnsName(normalizedPreferredHost) ||
+      !isTailnetHostname(normalizedPreferredHost, suffixes) ||
       !tailnetNames.includes(normalizedPreferredHost)
     ) {
       throw new Error(
@@ -469,19 +434,20 @@ function ensureTailscaleMaterial(
   }
 
   withTailscaleRenewalLock(tailscaleRenewalLockDir(dataDir, resolved), () => {
-    recoverInterruptedTailscalePromotion(resolved);
+    const tailnet = readTailnetNames();
+    recoverInterruptedTailscalePromotion(resolved, tailnet.suffixes);
 
-    const requestedHost = resolveRequestedTailnetHostname(additionalHosts);
-    const liveHost = detectTailscaleHostname();
+    const requestedHost = resolveRequestedTailnetHostname(additionalHosts, tailnet.suffixes);
+    const liveHost = tailnet.selfDnsName;
 
     if (liveHost) {
       const renewalHost = requestedHost ?? liveHost;
       try {
-        renewTailscaleMaterial(resolved, renewalHost);
+        renewTailscaleMaterial(resolved, renewalHost, tailnet.suffixes);
         return;
       } catch (renewalError: unknown) {
         try {
-          validateTailscaleMaterial(resolved, requestedHost ?? undefined);
+          validateTailscaleMaterial(resolved, tailnet.suffixes, requestedHost ?? undefined);
           return;
         } catch (existingError: unknown) {
           throw new TailscaleRemoteUnavailableError(
@@ -496,7 +462,7 @@ function ensureTailscaleMaterial(
     }
 
     try {
-      validateTailscaleMaterial(resolved, requestedHost ?? undefined);
+      validateTailscaleMaterial(resolved, tailnet.suffixes, requestedHost ?? undefined);
     } catch (error: unknown) {
       throw new TailscaleRemoteUnavailableError(
         `Tailscale is unavailable and existing TLS material is unusable: ${errorMessage(error)}. ` +
@@ -506,7 +472,11 @@ function ensureTailscaleMaterial(
   });
 }
 
-function renewTailscaleMaterial(resolved: ResolvedTlsConfig, certHost: string): void {
+function renewTailscaleMaterial(
+  resolved: ResolvedTlsConfig,
+  certHost: string,
+  suffixes: readonly string[],
+): void {
   if (!resolved.certPath || !resolved.keyPath) {
     throw new Error("tailscale TLS mode requires certPath/keyPath");
   }
@@ -534,9 +504,10 @@ function renewTailscaleMaterial(resolved: ResolvedTlsConfig, certHost: string): 
 
     validateTailscaleMaterial(
       { ...resolved, certPath: tempCertPath, keyPath: tempKeyPath },
+      suffixes,
       certHost,
     );
-    promoteTailscaleMaterial(resolved, tempCertPath, tempKeyPath, certHost);
+    promoteTailscaleMaterial(resolved, tempCertPath, tempKeyPath, certHost, suffixes);
   } finally {
     rmSync(certTempDir, { recursive: true, force: true });
     if (keyTempDir !== certTempDir) {
@@ -555,6 +526,7 @@ export function promoteTailscaleMaterial(
   stagedCertPath: string,
   stagedKeyPath: string,
   preferredHost: string,
+  suffixes: readonly string[],
   renameFile: typeof renameSync = renameSync,
   removeBackup: (path: string) => void = (path) => rmSync(path, { force: true }),
 ): void {
@@ -568,7 +540,7 @@ export function promoteTailscaleMaterial(
   let certBackedUp = false;
   let keyBackedUp = false;
 
-  recoverInterruptedTailscalePromotion(resolved, preferredHost);
+  recoverInterruptedTailscalePromotion(resolved, suffixes, preferredHost);
   const hadCert = existsSync(certPath);
   const hadKey = existsSync(keyPath);
 
@@ -586,7 +558,7 @@ export function promoteTailscaleMaterial(
     renameFile(stagedKeyPath, keyPath);
     chmodSync(keyPath, 0o600);
     chmodSync(certPath, 0o644);
-    validateTailscaleMaterial(resolved, preferredHost);
+    validateTailscaleMaterial(resolved, suffixes, preferredHost);
   } catch (promotionError: unknown) {
     const rollbackErrors: string[] = [];
     try {
@@ -613,7 +585,7 @@ export function promoteTailscaleMaterial(
 
     if (rollbackErrors.length === 0 && hadCert && hadKey) {
       try {
-        validateTailscaleMaterial(resolved);
+        validateTailscaleMaterial(resolved, suffixes);
       } catch (error: unknown) {
         rollbackErrors.push(`restored generation is invalid: ${errorMessage(error)}`);
       }
@@ -653,6 +625,7 @@ export function promoteTailscaleMaterial(
  */
 export function validateTailscaleMaterial(
   resolved: ResolvedTlsConfig,
+  suffixes: readonly string[],
   preferredHost?: string,
 ): string {
   if (!resolved.certPath || !resolved.keyPath) {
@@ -660,7 +633,7 @@ export function validateTailscaleMaterial(
   }
   const certPath = resolved.certPath;
   const keyPath = resolved.keyPath;
-  const certHost = readValidTailnetDnsName(certPath, preferredHost);
+  const certHost = readValidTailnetDnsName(certPath, suffixes, preferredHost);
 
   if (!existsSync(keyPath)) {
     throw new Error(`Tailscale TLS private key not found: ${keyPath}`);
@@ -681,6 +654,7 @@ function tailscaleBackupPath(path: string): string {
 
 function recoverInterruptedTailscalePromotion(
   resolved: ResolvedTlsConfig,
+  suffixes: readonly string[],
   preferredHost?: string,
 ): void {
   if (!resolved.certPath || !resolved.keyPath) return;
@@ -692,7 +666,7 @@ function recoverInterruptedTailscalePromotion(
 
   let livePairValid = false;
   try {
-    validateTailscaleMaterial(resolved, preferredHost);
+    validateTailscaleMaterial(resolved, suffixes, preferredHost);
     livePairValid = true;
   } catch {
     // The live destination is partial or mismatched; restore available backups.
@@ -891,10 +865,13 @@ function errorCode(error: unknown): string | undefined {
     : undefined;
 }
 
-function resolveRequestedTailnetHostname(additionalHosts: string[]): string | null {
+function resolveRequestedTailnetHostname(
+  additionalHosts: string[],
+  suffixes: readonly string[],
+): string | null {
   for (const host of additionalHosts) {
     const normalized = normalizeHostForSan(host);
-    if (normalized && isTailnetDnsName(normalized)) {
+    if (isTailnetHostname(normalized, suffixes)) {
       return normalized;
     }
   }
@@ -903,29 +880,6 @@ function resolveRequestedTailnetHostname(additionalHosts: string[]): string | nu
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
-}
-
-/** Live tailnet DNS name from `tailscale status --json`, or null when unavailable. */
-export function detectTailscaleHostname(): string | null {
-  try {
-    const output = execFileSync(tailscaleBinary(), ["status", "--json"], {
-      encoding: "utf-8",
-      stdio: ["ignore", "pipe", "pipe"],
-      timeout: 10_000,
-    });
-
-    const parsed = JSON.parse(output) as TailscaleStatus;
-    const dnsName = typeof parsed.Self?.DNSName === "string" ? parsed.Self.DNSName : "";
-    const normalized = dnsName.trim().replace(/\.$/, "").toLowerCase();
-
-    if (!normalized || !isTailnetDnsName(normalized)) {
-      return null;
-    }
-
-    return normalized;
-  } catch {
-    return null;
-  }
 }
 
 function runTailscale(args: string[]): void {

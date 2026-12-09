@@ -97,7 +97,7 @@ export function cmdPairCode(
   try {
     minted = mintPairingCode(
       storage,
-      (override) => resolveInviteHost(storage.getConfig(), override),
+      (override, tailnet) => resolveInviteHost(storage.getConfig(), override, tailnet),
       options.shortHostLabel,
       {
         ttlMs,

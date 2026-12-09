@@ -5,23 +5,14 @@ import { promisify } from "node:util";
 import * as c from "../ansi.js";
 import { listenerHostLabel } from "../network-listeners.js";
 import { parsePublicUrl } from "../proxy-config.js";
-import { tailscaleBinary, tlsSchemeForConfig } from "../tls.js";
+import { readTailnetNames, tailnetNamesFromStatus, tailscaleBinary } from "../tailnet-names.js";
+import { tlsSchemeForConfig } from "../tls.js";
 import type { ServerConfig } from "../types.js";
 import type { CliConnectionConfig } from "./connection-config.js";
 import { hasPendingPairingInvite } from "./pairing-invite.js";
 import { captureHumanCliOutput, writeHumanLine, writeJsonEnvelope } from "./output.js";
 
 const execFileAsync = promisify(execFile);
-
-function parseTailscaleHostname(statusJson: string): string | null {
-  try {
-    const status = JSON.parse(statusJson) as { Self?: { DNSName?: unknown } };
-    if (typeof status.Self?.DNSName === "string" && status.Self.DNSName) {
-      return status.Self.DNSName.replace(/\.$/, "");
-    }
-  } catch {}
-  return null;
-}
 
 function parseTailscaleIp(output: string): string | null {
   return output.trim().split("\n")[0] ?? null;
@@ -39,18 +30,6 @@ function localHostnameFrom(scutilOutput: string | null): string | null {
     return `${host.split(".")[0] ?? host}.local`;
   } catch {}
 
-  return null;
-}
-
-export function getTailscaleHostname(): string | null {
-  try {
-    return parseTailscaleHostname(
-      execFileSync(tailscaleBinary(), ["status", "--json"], {
-        encoding: "utf-8",
-        stdio: ["pipe", "pipe", "pipe"],
-      }),
-    );
-  } catch {}
   return null;
 }
 
@@ -103,7 +82,8 @@ export async function lookUpHostNames(): Promise<{
     ),
   ]);
   return {
-    tailscaleHostname: tailscaleStatus === null ? null : parseTailscaleHostname(tailscaleStatus),
+    tailscaleHostname:
+      tailscaleStatus === null ? null : tailnetNamesFromStatus(tailscaleStatus).selfDnsName,
     tailscaleIp: tailscaleIp === null ? null : parseTailscaleIp(tailscaleIp),
     localHostname: localHostnameFrom(scutil),
   };
@@ -243,7 +223,7 @@ function renderStatus(
     };
   },
 ): void {
-  const hostname = getTailscaleHostname();
+  const hostname = readTailnetNames().selfDnsName;
   const ip = getTailscaleIp();
   const localHostname = getLocalHostname();
   const localIp = getLocalIp();
@@ -274,8 +254,8 @@ function renderStatus(
 
   writeHumanLine(`  ${c.bold("Tailscale")}`);
   writeHumanLine("");
-  if (hostname) {
-    writeHumanLine(`  Hostname:  ${c.green(hostname)}`);
+  if (hostname || ip) {
+    writeHumanLine(`  Hostname:  ${hostname ? c.green(hostname) : c.dim("unknown")}`);
     writeHumanLine(`  IP:        ${ip || c.dim("unknown")}`);
   } else {
     writeHumanLine(`  Status:    ${c.dim("Not connected")}`);
