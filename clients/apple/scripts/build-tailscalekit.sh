@@ -17,6 +17,12 @@
 #      assemble the xcframework with each slice's dSYM, write Vendor and the
 #      shared cache
 #
+# Every build adds Oppi's plain WireGuard tunnel to the pinned checkout:
+# tailscalekit-wireguard.go becomes libtailscale's wireguard.go (same Go
+# runtime and c-archive) and tailscalekit-wireguard.patch declares its
+# tailscale_wg_* C entries in tailscale.h and the framework's TailscaleKit.h.
+# The checkout is reset each build, so both are re-applied each time.
+#
 # Each slice carries its dSYM (xcodebuild -create-xcframework -debug-symbols),
 # so an archive that embeds the framework copies the dSYM into its dSYMs folder
 # and crashes inside TailscaleKit symbolicate.
@@ -37,9 +43,12 @@ LIBTAILSCALE_REPO="https://github.com/tailscale/libtailscale.git"
 # Bump deliberately; the stamp file forces a rebuild when this changes.
 # d1dc45d = libtailscale 0.2.0 (tailscale.com v1.104.1).
 LIBTAILSCALE_COMMIT="d1dc45d039edb7759ecbee6ba2aea0c4bca884b8"
-# Bump the suffix whenever OMIT_FEATURES or GO_MODULE_FIXES changes so stale
-# vendor/cache copies rebuild.
-BUILD_ID="$LIBTAILSCALE_COMMIT-omit-v2-mods-v1-dsym-v1"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Bump a suffix whenever OMIT_FEATURES or GO_MODULE_FIXES change so stale
+# vendor/cache copies rebuild. The wg- suffix is a hash of the WireGuard files,
+# so any edit to them rebuilds on its own.
+WG_HASH="$(cat "$SCRIPT_DIR/tailscalekit-wireguard.go" "$SCRIPT_DIR/tailscalekit-wireguard.patch" | shasum | cut -c1-12)"
+BUILD_ID="$LIBTAILSCALE_COMMIT-omit-v2-mods-v1-dsym-v1-wg-$WG_HASH"
 
 # libtailscale d1dc45d still requires dependency versions with published Go
 # advisories (x/net HTTP/2 and html, klauspost/compress frame panic, x/crypto
@@ -86,7 +95,6 @@ OMIT_FEATURES=(
   dns useproxy portmapper useexitnode health captiveportal usermetrics logtail
 )
 
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 APPLE_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 WORK_DIR="$APPLE_ROOT/.build/tailscalekit"
 SRC_DIR="$WORK_DIR/libtailscale"
@@ -181,6 +189,8 @@ fi
 git -C "$SRC_DIR" fetch --quiet --depth 1 origin "$LIBTAILSCALE_COMMIT"
 git -C "$SRC_DIR" checkout --quiet --force "$LIBTAILSCALE_COMMIT"
 git -C "$SRC_DIR" clean --quiet -fdx
+git -C "$SRC_DIR" apply "$SCRIPT_DIR/tailscalekit-wireguard.patch"
+cp "$SCRIPT_DIR/tailscalekit-wireguard.go" "$SRC_DIR/wireguard.go"
 
 export GOMODCACHE="$WORK_DIR/gomodcache"
 export GOCACHE="$WORK_DIR/gocache"
@@ -231,6 +241,8 @@ for sdk in iphoneos iphonesimulator; do
   if grep -q "github.com/aws/aws-sdk-go-v2" "$framework/TailscaleKit"; then
     fail "TailscaleKit still contains omitted features; check libtailscale's Makefile archive rules"
   fi
+  grep -q " _tailscale_wg_start$" <(nm -gU "$framework/TailscaleKit") ||
+    fail "TailscaleKit does not export tailscale_wg_start; check the WireGuard patch"
   # Xcode does not strip prebuilt frameworks it embeds. Drop local and debug
   # symbols (~2 MB); the dSYM keeps them, Go tracebacks use pclntab, and
   # exported C/Swift symbols stay. Stripping keeps the UUID the dSYM matches.

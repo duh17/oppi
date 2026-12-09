@@ -380,6 +380,10 @@ const platformCheckOwners: { file: string; reason: string }[] = [
     file: "clients/apple/Oppi/Core/Services/TailnetNodeController.swift",
     reason: "TailscaleKit has no Catalyst build.",
   },
+  {
+    file: "clients/apple/Oppi/Core/Networking/WireGuardBridge.swift",
+    reason: "TailscaleKit has no Catalyst build.",
+  },
 ];
 const platformCheckExempt = platformCheckOwners.map((entry) => entry.file);
 const swiftUIExemptFiles = swiftUIImporterFiles;

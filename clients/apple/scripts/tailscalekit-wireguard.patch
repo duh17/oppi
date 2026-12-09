@@ -1,0 +1,70 @@
+diff --git a/swift/TailscaleKit/TailscaleKit.h b/swift/TailscaleKit/TailscaleKit.h
+index f2c1220..74d14de 100644
+--- a/swift/TailscaleKit/TailscaleKit.h
++++ b/swift/TailscaleKit/TailscaleKit.h
+@@ -198,6 +198,30 @@ extern int tailscale_loopback(tailscale sd, char* addr_out, size_t addrlen, char
+ // 	-1    - call tailscale_errmsg for details (*json_out is NULL)
+ extern int tailscale_status_json(tailscale sd, char** json_out);
+ 
++// Plain WireGuard tunnels (Oppi patch, wireguard.go). Independent of any
++// tailscale server: each is a userspace wireguard-go device on its own
++// netstack, reached through a loopback SOCKS5 proxy or tailscale_wg_dial.
++// Only IP-literal destinations; nothing is resolved inside the tunnel.
++
++// tailscale_wg_start starts a tunnel from config_json (format documented in
++// wireguard.go) and its SOCKS5 proxy on 127.0.0.1. On success it writes the
++// proxy's NUL-terminated "127.0.0.1:port" to addr_out and its 32-character
++// password (username "tsnet") to cred_out, which must hold 33 bytes.
++//
++// Returns a tunnel handle > 0, or -1 with a NUL-terminated message in err_out.
++extern int tailscale_wg_start(const char* config_json, char* addr_out, size_t addrlen, char* cred_out, char* err_out, size_t errlen);
++
++// tailscale_wg_dial opens a TCP connection through the tunnel to addr
++// ("ip:port" or "[ipv6]:port"). Like tailscale_dial, the connection written
++// to conn_out is a socket the caller owns and closes.
++//
++// Returns 0, EBADF for an unknown handle, or -1 with a message in err_out.
++extern int tailscale_wg_dial(int handle, const char* addr, int* conn_out, char* err_out, size_t errlen);
++
++// tailscale_wg_stop stops a tunnel: its proxy port closes and its open
++// connections end. Returns 0, or EBADF for an unknown handle.
++extern int tailscale_wg_stop(int handle);
++
+ // tailscale_errmsg writes the details of the last error to buf.
+ //
+ // After returning, buf is always NUL-terminated.
+diff --git a/tailscale.h b/tailscale.h
+index 9bc8e7c..363423e 100644
+--- a/tailscale.h
++++ b/tailscale.h
+@@ -207,6 +207,30 @@ extern int tailscale_status_json(tailscale sd, char** json_out);
+ // 	-1    - other error, details printed to the tsnet logger
+ extern int tailscale_enable_funnel_to_localhost_plaintext_http1(tailscale sd, int localhostPort);
+ 
++// Plain WireGuard tunnels (Oppi patch, wireguard.go). Independent of any
++// tailscale server: each is a userspace wireguard-go device on its own
++// netstack, reached through a loopback SOCKS5 proxy or tailscale_wg_dial.
++// Only IP-literal destinations; nothing is resolved inside the tunnel.
++
++// tailscale_wg_start starts a tunnel from config_json (format documented in
++// wireguard.go) and its SOCKS5 proxy on 127.0.0.1. On success it writes the
++// proxy's NUL-terminated "127.0.0.1:port" to addr_out and its 32-character
++// password (username "tsnet") to cred_out, which must hold 33 bytes.
++//
++// Returns a tunnel handle > 0, or -1 with a NUL-terminated message in err_out.
++extern int tailscale_wg_start(const char* config_json, char* addr_out, size_t addrlen, char* cred_out, char* err_out, size_t errlen);
++
++// tailscale_wg_dial opens a TCP connection through the tunnel to addr
++// ("ip:port" or "[ipv6]:port"). Like tailscale_dial, the connection written
++// to conn_out is a socket the caller owns and closes.
++//
++// Returns 0, EBADF for an unknown handle, or -1 with a message in err_out.
++extern int tailscale_wg_dial(int handle, const char* addr, int* conn_out, char* err_out, size_t errlen);
++
++// tailscale_wg_stop stops a tunnel: its proxy port closes and its open
++// connections end. Returns 0, or EBADF for an unknown handle.
++extern int tailscale_wg_stop(int handle);
++
+ // tailscale_errmsg writes the details of the last error to buf.
+ // 
+ // After returning, buf is always NUL-terminated.

@@ -13,10 +13,12 @@ trap cleanup EXIT
 apple="$tmp/apple"
 mkdir -p "$apple/scripts"
 cp "$SOURCE_SCRIPT" "$apple/scripts/build-tailscalekit.sh"
+cp "$SCRIPT_DIR/tailscalekit-wireguard.go" "$SCRIPT_DIR/tailscalekit-wireguard.patch" "$apple/scripts/"
 chmod +x "$apple/scripts/build-tailscalekit.sh"
 
 build_id="$(
-  eval "$(grep -E '^(LIBTAILSCALE_COMMIT|BUILD_ID)=' "$apple/scripts/build-tailscalekit.sh")"
+  SCRIPT_DIR="$apple/scripts"
+  eval "$(grep -E '^(LIBTAILSCALE_COMMIT|WG_HASH|BUILD_ID)=' "$apple/scripts/build-tailscalekit.sh")"
   echo "${BUILD_ID:-}"
 )"
 [[ -n "$build_id" ]] || { echo "error: could not read BUILD_ID" >&2; exit 1; }
