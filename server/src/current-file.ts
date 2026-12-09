@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 
 import { fileSha256, fileVersionKey } from "./file-digest.js";
 import { isNotModified, sendNotModified } from "./http-conditional.js";
+import { negotiatedEncoding, type ContentCoding } from "./http-encoding.js";
 import { browseSizeLimit, getContentType } from "./file-serving-policy.js";
 import { canonicalFilePath, expandHome, isPathWithinRoot } from "./path-utils.js";
 import { encodeHostResolvedPathHeader, expandExactHostPath } from "./host-file-path.js";
@@ -155,21 +156,7 @@ function isCompressibleContentType(contentType: string): boolean {
   );
 }
 
-/** The coding to send for `accept-encoding`: Brotli, then gzip, else none. */
-function negotiatedEncoding(acceptEncoding: string | string[] | undefined): "br" | "gzip" | null {
-  if (typeof acceptEncoding !== "string") return null;
-  const offered = new Map<string, number>();
-  for (const part of acceptEncoding.split(",")) {
-    const [name, ...params] = part.trim().toLowerCase().split(";");
-    const q = params.map((param) => param.trim()).find((param) => param.startsWith("q="));
-    offered.set(name.trim(), q ? Number(q.slice(2)) : 1);
-  }
-  if ((offered.get("br") ?? 0) > 0) return "br";
-  if ((offered.get("gzip") ?? 0) > 0) return "gzip";
-  return null;
-}
-
-function makeCompressor(encoding: "br" | "gzip"): Transform {
+function makeCompressor(encoding: ContentCoding): Transform {
   // Fast settings: the file streams as it is read, and Brotli's default
   // quality (11) would make the server, not the link, the bottleneck.
   return encoding === "br"

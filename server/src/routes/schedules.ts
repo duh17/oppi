@@ -1,4 +1,4 @@
-import type { IncomingMessage, ServerResponse } from "node:http";
+import type { ServerResponse } from "node:http";
 
 import {
   ScheduleCalendarRangeError,
@@ -287,7 +287,7 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     // Before the member route: `calendar` is not a schedule id or name.
     if (path === "/schedules/calendar") {
       if (method !== "GET") return false;
-      handleCalendar(url, req, res);
+      handleCalendar(url, res);
       return true;
     }
 
@@ -333,7 +333,7 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     return false;
   };
 
-  function handleCalendar(url: URL, req: IncomingMessage, res: ServerResponse): void {
+  function handleCalendar(url: URL, res: ServerResponse): void {
     let range: { from: number; to: number };
     try {
       range = parseScheduleCalendarRange(url);
@@ -345,8 +345,7 @@ export function createScheduleRoutes(ctx: RouteContext, helpers: RouteHelpers): 
     const schedules = getSchedules();
     const agents = ctx.storage.getAgentDefinitionStore();
     // Compressed: each run carries its descendants' summaries, dozens for a night's run.
-    helpers.compressedJson(
-      req,
+    helpers.json(
       res,
       buildScheduleCalendar(
         {

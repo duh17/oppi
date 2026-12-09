@@ -655,7 +655,6 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
     wsId: string,
     sha: string,
     url: URL,
-    req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> {
     const workspace = ctx.storage.getWorkspace(wsId);
@@ -674,7 +673,7 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
         filePath,
         wsId,
       );
-      helpers.compressedJson(req, res, diff);
+      helpers.json(res, diff);
     } catch (error) {
       if (answerStatusError(helpers, res, error)) return;
       const message = error instanceof Error ? error.message : "Failed to get commit diff";
@@ -720,7 +719,6 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
   async function handleGetWorkspaceReviewDiff(
     wsId: string,
     url: URL,
-    req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> {
     const workspace = ctx.storage.getWorkspace(wsId);
@@ -739,7 +737,7 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
         trust: gitTrustForWorkspace(workspace),
         path: url.searchParams.get("path") ?? "",
       });
-      helpers.compressedJson(req, res, diff);
+      helpers.json(res, diff);
     } catch (error) {
       if (answerStatusError(helpers, res, error)) return;
       throw error;
@@ -1048,7 +1046,7 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
 
     const wsGitDiffMatch = path.match(/^\/workspaces\/([^/]+)\/git\/diff$/);
     if (wsGitDiffMatch && method === "GET") {
-      await handleGetWorkspaceReviewDiff(wsGitDiffMatch[1], url, req, res);
+      await handleGetWorkspaceReviewDiff(wsGitDiffMatch[1], url, res);
       return true;
     }
 
@@ -1074,7 +1072,6 @@ export function createWorkspaceRoutes(ctx: RouteContext, helpers: RouteHelpers):
         wsGitCommitDiffMatch[1],
         wsGitCommitDiffMatch[2],
         url,
-        req,
         res,
       );
       return true;

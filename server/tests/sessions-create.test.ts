@@ -259,9 +259,6 @@ function createMockContext(workspace?: Workspace): MockRouteContext {
     json: (res: ServerResponse, data: unknown, status?: number) => {
       responses.push({ data, status: status ?? 200 });
     },
-    compressedJson: (req: IncomingMessage, res: ServerResponse, data: unknown, status?: number) => {
-      responses.push({ data, status: status ?? 200 });
-    },
     error: (res: ServerResponse, status: number, message: string) => {
       errors.push({ status, message });
     },

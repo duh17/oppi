@@ -145,7 +145,7 @@ describe("icon asset routes", () => {
       res: refused as unknown as ServerResponse,
     });
     expect(refused.statusCode).toBe(415);
-    expect(refused.body).toContain("use WebP for an animated icon");
+    expect(refused.body.toString()).toContain("use WebP for an animated icon");
   });
 
   it("serves a GIF stored before WebP was the only animated icon", async () => {

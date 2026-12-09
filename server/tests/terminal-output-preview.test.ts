@@ -1,5 +1,5 @@
 import { ToolOutputSnapshots } from "../src/tool-output-sidecar.js";
-import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
+import { createServer, type ServerResponse } from "node:http";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -119,7 +119,7 @@ describe("terminal preview source handoff", () => {
           res.writeHead(status);
           res.end(error);
         },
-        compressedJson: (_req: IncomingMessage, res: ServerResponse, value: unknown) => {
+        json: (res: ServerResponse, value: unknown) => {
           res.writeHead(200, { "Content-Type": "application/json" });
           res.end(JSON.stringify(value));
         },

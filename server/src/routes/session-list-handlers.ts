@@ -234,8 +234,7 @@ export function createSessionListRouteHandlers(
         : 0;
     const serverNow = Date.now();
 
-    helpers.compressedJson(
-      req,
+    helpers.json(
       res,
       listService.listRecentWorkspaceSessionSummaries({
         recentDays,
@@ -279,8 +278,7 @@ export function createSessionListRouteHandlers(
       return;
     }
 
-    helpers.compressedJson(
-      req,
+    helpers.json(
       res,
       await listService.listWorkspaceStoppedSessionBuckets({
         workspace,
@@ -330,8 +328,7 @@ export function createSessionListRouteHandlers(
       return;
     }
 
-    helpers.compressedJson(
-      req,
+    helpers.json(
       res,
       await listService.listWorkspaceSessionRows({
         workspace,

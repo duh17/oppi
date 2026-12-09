@@ -140,14 +140,7 @@ export interface RouteContext {
 
 export interface RouteHelpers {
   parseBody<T>(req: IncomingMessage, options?: { maxBytes?: number }): Promise<T>;
-  json(res: ServerResponse, data: unknown, status?: number): void;
-  compressedJson(
-    req: IncomingMessage,
-    res: ServerResponse,
-    data: unknown,
-    status?: number,
-    headers?: Record<string, string>,
-  ): void;
+  json(res: ServerResponse, data: unknown, status?: number, headers?: Record<string, string>): void;
   error(res: ServerResponse, status: number, message: string): void;
 }
 

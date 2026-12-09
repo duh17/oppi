@@ -563,7 +563,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
 
     const sessionTraceMatch = path.match(/^\/sessions\/([^/]+)\/trace$/);
     if (sessionTraceMatch && method === "GET") {
-      await handleGenericGetSessionTrace(req, sessionTraceMatch[1], url, res);
+      await handleGenericGetSessionTrace(sessionTraceMatch[1], url, res);
       return true;
     }
 
@@ -681,12 +681,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
             method,
           );
         } else {
-          await handleGetToolOutputForSession(
-            admitted.session,
-            wsSessionToolOutputMatch[3],
-            req,
-            res,
-          );
+          await handleGetToolOutputForSession(admitted.session, wsSessionToolOutputMatch[3], res);
         }
       }
       return true;
@@ -729,7 +724,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
         wsSessionTracePageMatch[2],
         res,
       );
-      if (admitted) await handleGetSessionTracePageForSession(req, admitted.session, url, res);
+      if (admitted) await handleGetSessionTracePageForSession(admitted.session, url, res);
       return true;
     }
 
@@ -742,7 +737,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
         wsSessionTraceOutlineMatch[2],
         res,
       );
-      if (admitted) await handleGetSessionTraceOutlineForSession(req, admitted.session, res);
+      if (admitted) await handleGetSessionTraceOutlineForSession(admitted.session, res);
       return true;
     }
 
@@ -750,7 +745,7 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     if (wsSessionMatch) {
       if (method === "GET") {
         const admitted = requireWorkspaceSession(wsSessionMatch[1], wsSessionMatch[2], res);
-        if (admitted) await handleGetSessionForSession(req, admitted.session, url, res);
+        if (admitted) await handleGetSessionForSession(admitted.session, url, res);
         return true;
       }
       if (method === "DELETE") {

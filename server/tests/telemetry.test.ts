@@ -24,9 +24,6 @@ function makeHarness(body: unknown): {
     json: (_res, data) => {
       responses.push(data);
     },
-    compressedJson: (_req, _res, data) => {
-      responses.push(data);
-    },
     error: (_res, status, message) => {
       errors.push({ status, message });
     },

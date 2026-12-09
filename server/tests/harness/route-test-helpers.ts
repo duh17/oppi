@@ -33,7 +33,7 @@ export interface MockResponse {
   headers: Record<string, string>;
   body: string;
   writeHead: (status: number, headers: Record<string, string>) => MockResponse;
-  end: (payload?: string) => void;
+  end: (payload?: Buffer | string) => void;
 }
 
 export function makeResponse(): MockResponse {
@@ -46,8 +46,8 @@ export function makeResponse(): MockResponse {
       this.headers = headers;
       return this;
     },
-    end(payload?: string): void {
-      this.body = payload ?? "";
+    end(payload?: Buffer | string): void {
+      this.body = payload === undefined ? "" : payload.toString();
     },
   };
 }

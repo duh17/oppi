@@ -398,7 +398,7 @@ export function createWorkspaceFileRoutes(
       sendNotModified(res, headers);
       return;
     }
-    helpers.compressedJson(req, res, index, 200, headers);
+    helpers.json(res, index, 200, headers);
   }
 
   return async ({ method, path, url, req, res }) => {

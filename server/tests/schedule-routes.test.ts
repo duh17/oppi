@@ -145,7 +145,6 @@ describe("schedule routes", () => {
       },
       json: (_res: ServerResponse, data: unknown, status?: number) =>
         responses.push({ data, status: status ?? 200 }),
-      compressedJson: (_req, _res, data, status) => responses.push({ data, status: status ?? 200 }),
       error: (_res, status, message) => errors.push({ status, message }),
     };
   });

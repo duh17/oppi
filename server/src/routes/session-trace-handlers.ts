@@ -39,12 +39,7 @@ type SessionTraceRouteHandlers = {
   ) => Promise<void>;
   handleGetSessionOverallDiff: (session: Session, url: URL, res: ServerResponse) => Promise<void>;
   handleGenericGetSession: (sessionId: string, res: ServerResponse) => Promise<void>;
-  handleGenericGetSessionTrace: (
-    req: IncomingMessage,
-    sessionId: string,
-    url: URL,
-    res: ServerResponse,
-  ) => Promise<void>;
+  handleGenericGetSessionTrace: (sessionId: string, url: URL, res: ServerResponse) => Promise<void>;
   handleGenericGetSessionDialogs: (sessionId: string, res: ServerResponse) => void;
   handleGenericGetSessionEvents: (
     sessionId: string,
@@ -61,7 +56,6 @@ type SessionTraceRouteHandlers = {
   handleGetToolOutputForSession: (
     session: Session,
     toolCallId: string,
-    req: IncomingMessage,
     res: ServerResponse,
   ) => Promise<void>;
   handleGetSessionEventsForSession: (
@@ -69,23 +63,13 @@ type SessionTraceRouteHandlers = {
     url: URL,
     res: ServerResponse,
   ) => Promise<void>;
-  handleGetSessionForSession: (
-    req: IncomingMessage,
-    session: Session,
-    url: URL,
-    res: ServerResponse,
-  ) => Promise<void>;
+  handleGetSessionForSession: (session: Session, url: URL, res: ServerResponse) => Promise<void>;
   handleGetSessionTracePageForSession: (
-    req: IncomingMessage,
     session: Session,
     url: URL,
     res: ServerResponse,
   ) => Promise<void>;
-  handleGetSessionTraceOutlineForSession: (
-    req: IncomingMessage,
-    session: Session,
-    res: ServerResponse,
-  ) => Promise<void>;
+  handleGetSessionTraceOutlineForSession: (session: Session, res: ServerResponse) => Promise<void>;
 };
 
 export function createSessionTraceRouteHandlers(
@@ -230,7 +214,7 @@ export function createSessionTraceRouteHandlers(
       return;
     }
 
-    helpers.compressedJson(req, res, output);
+    helpers.json(res, output);
   }
 
   async function handleGetSessionAttachment(
@@ -259,7 +243,6 @@ export function createSessionTraceRouteHandlers(
   async function handleGetToolOutputForSession(
     session: Session,
     toolCallId: string,
-    req: IncomingMessage,
     res: ServerResponse,
   ): Promise<void> {
     const output = await traceService.getToolOutput(session, decodeToolCallId(toolCallId));
@@ -268,7 +251,7 @@ export function createSessionTraceRouteHandlers(
       return;
     }
 
-    helpers.compressedJson(req, res, output);
+    helpers.json(res, output);
   }
 
   async function handleGetSessionOverallDiff(
@@ -374,7 +357,6 @@ export function createSessionTraceRouteHandlers(
   }
 
   async function handleGetSessionForSession(
-    req: IncomingMessage,
     session: Session,
     url: URL,
     res: ServerResponse,
@@ -384,7 +366,7 @@ export function createSessionTraceRouteHandlers(
       traceView: resolveTraceView(url),
       includePresentationSegments: true,
     });
-    helpers.compressedJson(req, res, result);
+    helpers.json(res, result);
   }
 
   function positiveIntegerParam(url: URL, name: string): { value?: number; error?: string } {
@@ -398,7 +380,6 @@ export function createSessionTraceRouteHandlers(
   }
 
   async function handleGetSessionTracePageForSession(
-    req: IncomingMessage,
     session: Session,
     url: URL,
     res: ServerResponse,
@@ -433,20 +414,15 @@ export function createSessionTraceRouteHandlers(
     // The cards this page's tracked layouts writes make, derived again on every load.
     const layoutProposals =
       (await ctx.sessions.layoutFiles?.proposalsForTrace(session, result.trace)) ?? [];
-    helpers.compressedJson(
-      req,
-      res,
-      layoutProposals.length > 0 ? { ...result, layoutProposals } : result,
-    );
+    helpers.json(res, layoutProposals.length > 0 ? { ...result, layoutProposals } : result);
   }
 
   async function handleGetSessionTraceOutlineForSession(
-    req: IncomingMessage,
     session: Session,
     res: ServerResponse,
   ): Promise<void> {
     const result = await traceService.getSessionTraceOutline({ session });
-    helpers.compressedJson(req, res, result);
+    helpers.json(res, result);
   }
 
   async function handleGenericGetSession(sessionId: string, res: ServerResponse): Promise<void> {
@@ -530,7 +506,6 @@ export function createSessionTraceRouteHandlers(
   }
 
   async function handleGenericGetSessionTrace(
-    req: IncomingMessage,
     sessionId: string,
     url: URL,
     res: ServerResponse,
@@ -556,7 +531,7 @@ export function createSessionTraceRouteHandlers(
         : tail.tail === 0
           ? []
           : includedTrace.slice(-tail.tail);
-    helpers.compressedJson(req, res, { ...result, trace });
+    helpers.json(res, { ...result, trace });
   }
 
   function handleGenericGetSessionDialogs(sessionId: string, res: ServerResponse): void {

@@ -33,7 +33,7 @@ export function createSourceRoutes(ctx: RouteContext, helpers: RouteHelpers): Ro
     const verb = method.toUpperCase();
     if (path === "/data-sources") {
       if (verb !== "GET") return false;
-      helpers.compressedJson(req, res, listSources(await ctx.sessions.pluginSources()));
+      helpers.json(res, listSources(await ctx.sessions.pluginSources()));
       return true;
     }
     const match = /^\/data-sources\/([^/]+)\/([^/]+?)(?:\/(media-info|media-artwork))?$/.exec(path);

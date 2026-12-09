@@ -35,7 +35,7 @@ export function createServerMetricsRoutes(
         return true;
       }
       const enabled = control.isEnabled();
-      helpers.compressedJson(req, res, {
+      helpers.json(res, {
         enabled,
         intervalMs: control.intervalMs,
         serverStartedAt: ctx.serverStartedAt,
