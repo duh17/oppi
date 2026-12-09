@@ -73,6 +73,9 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
     var addedAt: Date
     var sortOrder: Int
     var badgeIcon: ServerBadgeIcon?
+    /// The WireGuard profile this device reaches the server through, kept on
+    /// this device only; nil connects as usual.
+    var wireGuardProfileId: String?
 
     var resolvedBadgeIcon: ServerBadgeIcon { badgeIcon ?? .defaultValue }
     var resolvedScheme: ServerScheme { scheme ?? .https }
@@ -85,7 +88,7 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
     enum CodingKeys: String, CodingKey {
         case id, name, host, port, scheme, token, tlsCertFingerprint, transports
         case credentialGrant = "credentialTransports"
-        case deviceCredential, addedAt, sortOrder, badgeIcon
+        case deviceCredential, addedAt, sortOrder, badgeIcon, wireGuardProfileId
     }
 
     init(from decoder: Decoder) throws {
@@ -110,6 +113,7 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
         self.addedAt = try container.decode(Date.self, forKey: .addedAt)
         self.sortOrder = try container.decode(Int.self, forKey: .sortOrder)
         self.badgeIcon = try container.decodeIfPresent(ServerBadgeIcon.self, forKey: .badgeIcon)
+        self.wireGuardProfileId = try container.decodeIfPresent(String.self, forKey: .wireGuardProfileId)
     }
 
     func encode(to encoder: Encoder) throws {
@@ -125,5 +129,6 @@ struct PairedServer: Identifiable, Codable, Sendable, Hashable {
         try container.encode(addedAt, forKey: .addedAt)
         try container.encode(sortOrder, forKey: .sortOrder)
         try container.encodeIfPresent(badgeIcon, forKey: .badgeIcon)
+        try container.encodeIfPresent(wireGuardProfileId, forKey: .wireGuardProfileId)
     }
 }

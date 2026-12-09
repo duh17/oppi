@@ -167,6 +167,17 @@ final class ServerStore {
         servers[idx] = updated
     }
 
+    /// Binds the server to a WireGuard profile, or to none with nil. Like
+    /// `setBadgeIcon`, the Keychain write comes first.
+    func setWireGuardProfile(id: String, to profileId: String?) throws {
+        try requireLoaded()
+        guard let idx = servers.firstIndex(where: { $0.id == id }) else { return }
+        var updated = servers[idx]
+        updated.wireGuardProfileId = profileId
+        try saveServer(updated, false)
+        servers[idx] = updated
+    }
+
     /// Persist a device-credential refresh, merging against the latest stored
     /// Keychain record so a concurrent writer in another process cannot roll it back.
     @discardableResult

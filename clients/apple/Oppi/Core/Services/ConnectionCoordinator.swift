@@ -147,6 +147,8 @@ final class DeviceCredentialRefreshSaver {
 @MainActor @Observable
 final class ConnectionCoordinator {
     let serverStore: ServerStore
+    /// This device's WireGuard profiles, which paired servers bind to.
+    let wireGuardProfiles: WireGuardProfileStore
     /// nil uses `TimelineCache.shared`, resolved on first use: creating it
     /// prepares the cache directory, which must wait for protected data, and
     /// the app builds the coordinator at launch, possibly while locked.
@@ -273,12 +275,14 @@ final class ConnectionCoordinator {
 
     init(
         serverStore: ServerStore,
+        wireGuardProfiles: WireGuardProfileStore = WireGuardProfileStore(),
         lanDiscovery: LANDiscovery = LANDiscovery(),
         timelineCache: TimelineCache? = nil,
         fileBrowserCache: FileBrowserCache = .shared,
         seenStorage: SessionSeenLedgerStorage? = nil
     ) {
         self.serverStore = serverStore
+        self.wireGuardProfiles = wireGuardProfiles
         injectedTimelineCache = timelineCache
         self.fileBrowserCache = fileBrowserCache
         self.seenStorage = seenStorage

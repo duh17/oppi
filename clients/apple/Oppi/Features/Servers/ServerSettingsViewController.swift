@@ -17,7 +17,7 @@ import UIKit
 @MainActor
 final class ServerSettingsViewController: ListScreenController<ServerSettingsViewController.Section, ServerSettingsViewController.Item> {
     enum Section: Hashable, Sendable {
-        case summary, pages, badge, mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
+        case summary, pages, badge, wireGuard, mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
         case serverMetrics, durableSessions, startDurable
         case feature(ServerFeature)
         case notifications, lock, remove
@@ -33,7 +33,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         case feature(ServerFeature)
         case pushSwitch, pushWorking, pushError
         case liveActivitySwitch, liveActivityWorking, liveActivityError, liveActivitySystemOff
-        case badge, lock, remove
+        case badge, wireGuard, lock, remove
     }
 
     /// The server this page is pinned to, as it was when the page was made.
@@ -117,6 +117,10 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             }
         }
         hasAppeared = true
+        // The WireGuard row names the chosen configuration; a read that failed reads again here.
+        if PlatformCapabilities.inAppWireGuard, coordinator.wireGuardProfiles.loadState != .loaded {
+            coordinator.wireGuardProfiles.load()
+        }
         super.viewWillAppear(animated)
     }
 
@@ -217,6 +221,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 scope: .device,
                 items: [.badge]
             ),
+        ] + wireGuardSection + [
             ListSection(
                 .mobileOutputGuide,
                 footer: SettingsCatalog.mobileOutputGuideEnabled.copy.footer,
@@ -267,6 +272,27 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         ]
         // The feature switches follow Durable Sessions and the device row it shows.
         return serverSections + startDurableSection + featureSections + deviceSections
+    }
+
+    /// This device's way to the server through a WireGuard configuration, where the
+    /// app runs its own tunnel.
+    private var wireGuardSection: [ListSection<Section, Item>] {
+        guard PlatformCapabilities.inAppWireGuard else { return [] }
+        return [ListSection(
+            .wireGuard,
+            footer: String(localized: "Reach this server through a WireGuard configuration."),
+            scope: .device,
+            items: [.wireGuard]
+        )]
+    }
+
+    /// The WireGuard row's value: the chosen configuration's name, None, or
+    /// blank while the list cannot be read.
+    private var wireGuardSummary: String {
+        guard let id = current.wireGuardProfileId else { return String(localized: "None") }
+        let store = coordinator.wireGuardProfiles
+        guard store.loadState == .loaded else { return "" }
+        return store.profile(id: id)?.name ?? String(localized: "Missing")
     }
 
     /// Whether the server lists its feature switches (`features` in `/server/info`); one
@@ -359,6 +385,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             return AnyHashable(settingsEntries.first { $0.id == id })
         case .promptTexts, .liveActivityError, .liveActivitySystemOff, .badge:
             return AnyHashable(0)
+        case .wireGuard:
+            return AnyHashable(wireGuardSummary)
         case .mobileOutputGuide:
             return settingInputs(SettingsCatalog.mobileOutputGuideEnabled)
         case .oppiDocsPrompt:
@@ -459,7 +487,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
         switch item {
         case .summary:
             collectionView.dequeueConfiguredReusableCell(using: summaryRow, for: indexPath, item: item)
-        case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge:
+        case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge, .wireGuard:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
         case .settingFailure, .pushWorking, .pushError,
              .liveActivityWorking, .liveActivityError, .liveActivitySystemOff:
@@ -590,6 +618,13 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 value: nil,
                 identifier: "server.row.badge"
             ) { [weak self] in self?.open(.badge) }
+        case .wireGuard:
+            cell.configure(
+                title: String(localized: "WireGuard"),
+                image: .symbol("network.badge.shield.half.filled"),
+                value: wireGuardSummary,
+                identifier: "server.row.wireGuard"
+            ) { [weak self] in self?.open(.wireGuard) }
         default:
             break
         }
@@ -650,7 +685,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     override func isSelectable(_ item: Item) -> Bool {
         switch item {
-        case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge: true
+        case .modelProviders, .workspaces, .plugin, .promptTexts, .pairedDevices, .about, .badge, .wireGuard: true
         default: false
         }
     }
@@ -682,6 +717,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             push(ServerAboutViewController(model: model, server: server, root: root))
         case .badge:
             push(ServerBadgeViewController(server: server, root: root))
+        case .wireGuard:
+            push(ServerWireGuardViewController(server: server, root: root))
         default:
             break
         }

@@ -3,7 +3,8 @@ import OSLog
 import Security
 
 /// Reads paired-server records from the shared Keychain group by id. The app
-/// and the share extension read through this one rule: only
+/// and the share extension read through this one rule, and so does the app's
+/// WireGuard profile list (`WireGuardProfileKeychain`): only
 /// `errSecItemNotFound` means a server is not stored. Items are
 /// `WhenUnlockedThisDeviceOnly`, so a read while the device is locked fails,
 /// and that must never read as "no paired servers".
@@ -57,7 +58,7 @@ enum PairedServerKeychain {
                 }
             } catch let failure as ReadFailed where failure.status != errSecInteractionNotAllowed {
                 logger.error(
-                    "Skipping unreadable paired server \(id.prefix(16), privacy: .public): \(failure.status, privacy: .public)"
+                    "Skipping unreadable Keychain record \(id.prefix(16), privacy: .public): \(failure.status, privacy: .public)"
                 )
                 firstFailure = firstFailure ?? failure
                 result.unreadableIds.append(id)

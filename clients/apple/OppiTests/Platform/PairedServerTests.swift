@@ -201,6 +201,32 @@ struct PairedServerTests {
         #expect(abs(decoded.addedAt.timeIntervalSince(original.addedAt)) < 1)
     }
 
+    @Test("A record from before WireGuard decodes unbound, and a binding round-trips")
+    func wireGuardProfileIdIsOptionalAndRoundTrips() throws {
+        let old = """
+        {"id":"sha256:old","name":"old","host":"old.local","port":7749,"token":"sk_old",
+         "addedAt":0,"sortOrder":0,"badgeIcon":"cpu"}
+        """
+        var server = try JSONDecoder().decode(PairedServer.self, from: Data(old.utf8))
+        #expect(server.wireGuardProfileId == nil)
+        #expect(server.badgeIcon == .cpu)
+        let unbound = try #require(JSONSerialization.jsonObject(with: JSONEncoder().encode(server)) as? [String: Any])
+        #expect(unbound["wireGuardProfileId"] == nil)
+
+        server.wireGuardProfileId = "profile-1"
+        let decoded = try JSONDecoder().decode(PairedServer.self, from: JSONEncoder().encode(server))
+        #expect(decoded.wireGuardProfileId == "profile-1")
+        #expect(decoded == server)
+
+        // A re-pair updates the credentials and keeps the binding.
+        var repaired = decoded
+        repaired.updateCredentials(from: ServerCredentials(
+            host: "new.local", port: 7749, token: "sk_new", name: "old", serverFingerprint: "sha256:old"
+        ), replacingStoredDeviceCredential: true)
+        #expect(repaired.host == "new.local")
+        #expect(repaired.wireGuardProfileId == "profile-1")
+    }
+
     @Test("Decodes payload with legacy badge color field")
     func decodesPayloadWithLegacyBadgeColorField() throws {
         let json = """

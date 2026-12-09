@@ -161,11 +161,14 @@ enum KeychainService {
 
 enum KeychainError: LocalizedError, Equatable {
     case saveFailed(OSStatus)
+    case deleteFailed(OSStatus)
 
     var errorDescription: String? {
         switch self {
         case .saveFailed(let status):
             return "Keychain save failed: \(status)"
+        case .deleteFailed(let status):
+            return "Keychain delete failed: \(status)"
         }
     }
 }

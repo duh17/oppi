@@ -26,17 +26,20 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case addServer
         /// The Mac app's own server (`BundledServerAgent`), where the app carries one.
         case macServer
-        case general, appearance, text, editor, chat, sessions, panes, voice, tailscale
+        case general, appearance, text, editor, chat, sessions, panes, voice, tailscale, wireGuard
         case sshTerminal, privacy, experiments, storage
     }
 
     /// The rows of the pages section, in the order Settings shows them.
-    /// Tailscale is Oppi's own node, which the Mac does not have. Panes is
-    /// dropped per pass where panes do not split (`showsPanes`).
+    /// Tailscale and WireGuard are Oppi's own tunnels, which the Mac does not
+    /// have. Panes is dropped per pass where panes do not split (`showsPanes`).
     private static let pages: [Item] = [
         .general, .appearance, .text, .editor, .chat, .sessions, .panes,
-        .voice, .tailscale, .sshTerminal, .privacy, .experiments, .storage,
-    ].filter { $0 != .tailscale || PlatformCapabilities.inAppTailnet }
+        .voice, .tailscale, .wireGuard, .sshTerminal, .privacy, .experiments, .storage,
+    ].filter {
+        ($0 != .tailscale || PlatformCapabilities.inAppTailnet)
+            && ($0 != .wireGuard || PlatformCapabilities.inAppWireGuard)
+    }
 
     init(root: AppRootEnvironment) {
         self.root = root
@@ -143,6 +146,8 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             ])
         case .tailscale:
             return AnyHashable(tailscaleSummary)
+        case .wireGuard:
+            return AnyHashable(wireGuardSummary)
         case .macServer:
             return AnyHashable(macServerSummary)
         case .experiments:
@@ -233,6 +238,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .panes: String(localized: "Panes")
         case .voice: String(localized: "Voice & Dictation")
         case .tailscale: String(localized: "Tailscale")
+        case .wireGuard: String(localized: "WireGuard")
         case .sshTerminal: String(localized: "Terminal")
         case .privacy: String(localized: "Privacy & Security")
         case .experiments: String(localized: "Experiments")
@@ -254,6 +260,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .panes: "rectangle.split.2x1"
         case .voice: "mic"
         case .tailscale: "network"
+        case .wireGuard: "network.badge.shield.half.filled"
         case .sshTerminal: "terminal"
         case .privacy: "hand.raised"
         case .experiments: "flask"
@@ -275,6 +282,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
                 serverDictation: SettingsVoiceViewController.serverTakesDictation(root.windowConnection)
             ).label
         case .tailscale: tailscaleSummary
+        case .wireGuard: wireGuardSummary
         case .macServer: macServerSummary
         case .experiments: experimentsSummary
         case .storage: cacheSizeText
@@ -296,6 +304,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .panes: "settings.row.panes"
         case .voice: "settings.row.voice"
         case .tailscale: "settings.tailscale"
+        case .wireGuard: "settings.wireGuard"
         case .sshTerminal: "settings.sshTerminal"
         case .privacy: "settings.row.privacy"
         case .experiments: "settings.row.experiments"
@@ -319,6 +328,14 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
 
     private var tailscaleSummary: String {
         TailnetSettingsViewController.statusLabel(TailnetNodeController.shared.state)
+    }
+
+    /// How many configurations there are; blank while there are none or the
+    /// list has not been read.
+    private var wireGuardSummary: String {
+        let store = coordinator.wireGuardProfiles
+        guard store.loadState == .loaded, !store.profiles.isEmpty else { return "" }
+        return String(store.profiles.count)
     }
 
     private var macServerSummary: String {
@@ -359,6 +376,8 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             Router.push(SettingsVoiceViewController(root: root), from: self)
         case .tailscale:
             Router.push(TailnetSettingsViewController(coordinator: coordinator), from: self)
+        case .wireGuard:
+            Router.push(WireGuardSettingsViewController(coordinator: coordinator), from: self)
         case .sshTerminal:
             // Settings › Terminal is the terminal's setup (its hosts' forms, Rex on
             // Your Tailnet, and the Bottom Bar); the Terminal page itself is a

@@ -22,7 +22,11 @@ extension PairedServer {
         self.addedAt = Date()
         self.sortOrder = sortOrder
         self.badgeIcon = nil
+        self.wireGuardProfileId = nil
     }
+
+    /// A re-pair updates the credentials and keeps this device's own choices
+    /// (badge, WireGuard profile), which are not the server's.
     mutating func updateCredentials(
         from credentials: ServerCredentials,
         replacingStoredDeviceCredential: Bool = false

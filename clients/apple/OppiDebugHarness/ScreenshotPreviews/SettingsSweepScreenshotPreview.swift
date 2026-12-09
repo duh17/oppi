@@ -33,6 +33,14 @@ import UIKit
 /// `SCREENSHOT_SWEEP_WRITE_DELAY=<seconds>` holds each write's answer that long.
 /// `mac-server-off`, `mac-server-on`, `mac-server-approval`, `mac-server-cli`:
 /// Settings › Server on This Mac in each state.
+/// WireGuard (`WireGuardPreviewFixture`, in memory): `wireguard` (Settings ›
+/// WireGuard, Home used by the server), `wireguard-empty`,
+/// `wireguard-add` and `wireguard-add-error` (Add Configuration over a pasted
+/// configuration, usable or not), `wireguard-detail` (Home), `wireguard-root`
+/// (Settings, its WireGuard row counting them), and `server-settings-wireguard`
+/// (Server Settings with its WireGuard row; `-missing`: the server's
+/// configuration is gone; `-empty`: there are none).
+/// Choices and deletes there save to memory and to nothing else.
 /// `SCREENSHOT_COLOR_SCHEME=dark|light|oled|night|custom:Paper` selects that theme.
 final class SettingsSweepPreviewController: PreviewRootController {
     // The fixtures the pages read, held as long as the preview the way the
@@ -326,6 +334,8 @@ final class SettingsSweepPreviewController: PreviewRootController {
         }
         // This device's pairing, so the roster marks "dev-iphone" as this device.
         server.deviceCredential = DeviceCredential(deviceId: "dev-iphone", accessToken: "preview", expiresAt: .max, refreshChallenge: nil)
+        let isWireGuardPage = WireGuardPreviewFixture.covers(page)
+        if isWireGuardPage { server.wireGuardProfileId = WireGuardPreviewFixture.boundProfileId(page: page) }
         self.server = server
 
         Self.installFixtureRoutes(page: page)
@@ -359,11 +369,25 @@ final class SettingsSweepPreviewController: PreviewRootController {
         connection.serverResourceStore.switchServer(to: server.id)
         self.connection = connection
 
-        let coordinator = ConnectionCoordinator(serverStore: ServerStore())
-        coordinator.serverStore.replaceServersForPreview([server])
+        let coordinator: ConnectionCoordinator
+        if isWireGuardPage {
+            // Loaded from memory and saved to nothing, so choosing or deleting a
+            // configuration works as in the app without touching the Keychain.
+            let serverStore = ServerStore(
+                loadServers: { [server] in .init(records: [server, Self.otherServer], unreadableIds: []) },
+                saveServer: { _, _ in }
+            )
+            serverStore.load()
+            let profiles = WireGuardProfileStore(storage: .memory(WireGuardPreviewFixture.profiles(page: page)))
+            profiles.load()
+            coordinator = ConnectionCoordinator(serverStore: serverStore, wireGuardProfiles: profiles)
+        } else {
+            coordinator = ConnectionCoordinator(serverStore: ServerStore())
+            coordinator.serverStore.replaceServersForPreview([server])
+        }
         if ["model-providers", "model-providers-failed",
             "server-settings", "paired-devices", "paired-devices-offline", "about", "about-failed"]
-            .contains(page) {
+            .contains(page) || page.hasPrefix("server-settings-wireguard") {
             // The provider and server screens wait for `apiClientReady`, so their
             // connection is a ready one whose requests the fixture answers, as
             // the Router and Metrics previews build theirs.
@@ -507,8 +531,21 @@ final class SettingsSweepPreviewController: PreviewRootController {
         case "model-providers", "model-providers-failed":
             // The status request answers 404 (`-failed`).
             return stack { ModelProvidersViewController(target: .init(serverId: server.id), root: root) }
-        case "server-settings":
+        case "server-settings", "server-settings-wireguard", "server-settings-wireguard-missing", "server-settings-wireguard-empty":
             return stack { ServerSettingsViewController(server: server, root: root) }
+        case "wireguard-root":
+            return stack { SettingsRootViewController(root: root) }
+        case "wireguard", "wireguard-empty":
+            return stack { WireGuardSettingsViewController(coordinator: root.coordinator) }
+        case "wireguard-add", "wireguard-add-error":
+            return stack {
+                WireGuardAddViewController(
+                    store: root.coordinator.wireGuardProfiles,
+                    text: WireGuardPreviewFixture.pastedText(page: page)
+                )
+            }
+        case "wireguard-detail":
+            return stack { WireGuardProfileViewController(profileId: WireGuardPreviewFixture.homeId, coordinator: root.coordinator) }
         case "prompt-texts":
             // Oppi's prompt texts: the guide as the owner changed it, the hints as Oppi ships them.
             // The reader's pencil needs the server's `oppiFileEditing` capability first.
@@ -653,6 +690,21 @@ final class SettingsSweepPreviewController: PreviewRootController {
     }
 
     // MARK: - Fixtures
+
+    /// A second paired server, which uses no WireGuard configuration.
+    private static let otherServer: PairedServer = {
+        let credentials = ServerCredentials(
+            host: "settings-sweep-mini.invalid",
+            port: 7749,
+            token: "sk_preview",
+            name: "mac-mini",
+            serverFingerprint: "sha256:preview-mini"
+        )
+        guard let server = PairedServer(from: credentials, sortOrder: 1) else {
+            preconditionFailure("The sweep preview needs a server fingerprint")
+        }
+        return server
+    }()
 
     private static let tailnetPeers: [TailnetPeer] = [
         TailnetPeer(id: "n-mac-studio", hostName: "mac-studio", dnsName: "mac-studio.tail1234.ts.net", os: "macOS", tailscaleIPs: ["100.64.1.2"], isOnline: true),

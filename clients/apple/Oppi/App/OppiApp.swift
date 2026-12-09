@@ -408,6 +408,8 @@ final class OppiApp {
                     serverStore.load()
                 }
                 pairedServersUnavailable = false
+                // Read with the pairings, so Settings counts them and a server finds its tunnel.
+                if PlatformCapabilities.inAppWireGuard { coordinator.wireGuardProfiles.load() }
             }
         }
         await pairedServerLoad?.value

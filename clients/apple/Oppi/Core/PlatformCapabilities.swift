@@ -29,6 +29,11 @@ enum PlatformCapabilities {
     /// resolves and connects like any other host there.
     static let inAppTailnet = !isMacCatalyst
 
+    /// Oppi's own WireGuard tunnel, which runs in the same Go runtime as the
+    /// Tailscale node and so has no Catalyst build either. A Mac uses the
+    /// WireGuard app.
+    static let inAppWireGuard = !isMacCatalyst
+
     /// Where a link the person consented to open in an Ask card goes. iOS shows
     /// Safari's own sheet over the app, which cannot read the page; a Mac opens
     /// the default browser, because that is where a Mac opens a page and its
