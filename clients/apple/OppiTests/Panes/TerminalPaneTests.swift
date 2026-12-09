@@ -22,11 +22,13 @@ struct TerminalPaneTests {
         func cancel() async {}
     }
 
-    /// The mini in landscape with a split beside the routed pane: the split's id
-    /// and its stack.
-    private func splitHost() throws -> (host: PaneTestHost, split: PaneID, stack: UINavigationController) {
-        let host = PaneTestHost(width: 1133, height: 744, inNavigation: true)
-        host.act { host.panes.split(axis: .row) }
+    /// The mini with a split beside the routed pane, in landscape (`.row`), or
+    /// below it in portrait (`.column`): the split's id and its stack.
+    private func splitHost(axis: PaneAxis = .row) throws -> (host: PaneTestHost, split: PaneID, stack: UINavigationController) {
+        let host = axis == .row
+            ? PaneTestHost(width: 1133, height: 744, inNavigation: true)
+            : PaneTestHost(width: 744, height: 1133, inNavigation: true)
+        host.act { host.panes.split(axis: axis) }
         let split = try #require(host.scenePanes.splitLeaves.first?.id)
         let stack = try #require(host.panes.children.compactMap { $0 as? UINavigationController }.first {
             host.panes.cell(holding: $0.topViewController ?? $0) == split
@@ -73,6 +75,127 @@ struct TerminalPaneTests {
         #expect(rig.model.isWarming, "shown again, it keeps its neighbours live")
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { takes(of: a, in: rig) > before },
                 "and takes its pane back")
+        await rig.stop()
+    }
+
+    /// The grid, the terminal it paints, and `pane` in Rex have one size: the
+    /// program draws for the rows the person sees.
+    private func sizedAlike(_ grid: SSHTerminalGridView, _ rig: RexSessionTerminalTests.Rig, pane: String, in host: PaneTestHost) -> Bool {
+        host.window.layoutIfNeeded()
+        guard let shown = grid.geometry(for: grid.bounds.size) else { return false }
+        let engine = rig.channel.engine.geometry
+        return engine.columns == shown.columns && engine.rows == shown.rows
+            && rig.fake.size(of: pane) == RexFakeSession.Size(columns: shown.columns, rows: shown.rows)
+    }
+
+    /// What `sizedAlike` compares, for a failure message.
+    private func sizes(_ grid: SSHTerminalGridView, _ rig: RexSessionTerminalTests.Rig, pane: String) -> String {
+        let shown = grid.geometry(for: grid.bounds.size).map { "\($0.columns)×\($0.rows)" } ?? "none"
+        let engine = rig.channel.engine.geometry
+        let rex = rig.fake.size(of: pane).map { "\($0.columns)×\($0.rows)" } ?? "none"
+        return "grid \(shown), terminal \(engine.columns)×\(engine.rows), Rex \(rex)"
+    }
+
+    /// The software keyboard as UIKit announces it, docked with its top at
+    /// `top` in `window`, or gone below it. Nothing moves the real keyboard
+    /// guide, so the size a transition predicts misses: only the size the grid
+    /// settles at, which the transition reports when it lands, is the grid's.
+    private func keyboard(top: CGFloat, in window: UIWindow) throws {
+        let screen = try #require(window.windowScene?.screen)
+        let frame = window.convert(CGRect(x: 0, y: top, width: window.bounds.width, height: 336), to: screen.coordinateSpace)
+        NotificationCenter.default.post(
+            name: UIResponder.keyboardWillChangeFrameNotification,
+            object: screen,
+            userInfo: [
+                UIResponder.keyboardFrameEndUserInfoKey: frame,
+                UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
+                UIResponder.keyboardAnimationCurveUserInfoKey: 7,
+            ]
+        )
+        window.layoutIfNeeded()
+    }
+
+    /// A Rex pane dragged until it fills the window is sized for the whole
+    /// pane: the owner's iPad mini in portrait, the Rex pane and the chat one
+    /// above the other. On the way the divider stops at the chat's minimum
+    /// while the finger goes on to fold the chat away, so the drag rests
+    /// (`PaneResizeHold.pauseDelay`) and the rest settles the panes beside it.
+    /// The terminal sizes its program once, when the drag ends, so the end
+    /// has to reach it too: else Rex keeps the rows the pane had and the
+    /// program leaves the rest of the pane empty.
+    @Test func aRexPaneDraggedToFillTheWindowIsSizedForIt() async throws {
+        let rig = try await RexSessionTerminalTests().open(["a"])
+        let (host, _, stack) = try splitHost(axis: .column)
+        defer { host.hide() }
+        let terminal = SSHTerminalViewController(channel: rig.channel, reconnect: {}, editHost: {})
+        host.act { stack.pushViewController(terminal, animated: false) }
+        host.panes.updateVisibility()
+        let grid = try #require(terminal.gridView)
+        let a = RexSessionTerminalTests.block("a")
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { sizedAlike(grid, rig, pane: a, in: host) },
+                     "the pane starts at its grid's size: \(sizes(grid, rig, pane: a))")
+        let before = grid.bounds.height
+
+        let divider = try #require(host.panes.view.subviews.lazy.compactMap { $0 as? PaneSplitDividerView }.first)
+        divider.onBegan?()
+        // Up toward the chat: the divider stops at the chat's minimum, and
+        // rests there while the finger goes on past half of it.
+        divider.onChanged?(-150)
+        divider.onChanged?(-300)
+        _ = await waitForMainActorCondition(timeout: .milliseconds(300)) { false }
+        try #require(host.screen.liveResize.contains(.settled(final: false)), "the drag rested: \(host.screen.liveResize)")
+        divider.onChanged?(-500)
+        host.act { divider.onEnded?() }
+        try #require(host.scenePanes.collapsedCells.contains(host.scenePanes.mainLeafID), "the release folded the chat away")
+        #expect(grid.bounds.height > before + 300, "the Rex pane fills the window")
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sizedAlike(grid, rig, pane: a, in: host) },
+                "the program draws for the whole pane: \(sizes(grid, rig, pane: a))")
+        await rig.stop()
+    }
+
+    /// A divider drag that rests before its release leaves the terminal
+    /// following its keyboard: each transition sends the size it predicts,
+    /// then the size the grid settled at once it lands. A drag whose end
+    /// never reached the terminal left it counting the divider as moving, so
+    /// every keyboard after it skipped that last size and kept the grid held:
+    /// a prediction that missed stayed, and nothing laid out later reached Rex.
+    @Test func aKeyboardAfterADividerDragThatRestedLandsAtTheGridsSize() async throws {
+        let rig = try await RexSessionTerminalTests().open(["a"])
+        // The Rex pane below the chat, where the keyboard covers its bottom.
+        let (host, _, stack) = try splitHost(axis: .column)
+        defer { host.hide() }
+        let terminal = SSHTerminalViewController(channel: rig.channel, reconnect: {}, editHost: {})
+        host.act { stack.pushViewController(terminal, animated: false) }
+        host.panes.updateVisibility()
+        let grid = try #require(terminal.gridView)
+        let a = RexSessionTerminalTests.block("a")
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { sizedAlike(grid, rig, pane: a, in: host) },
+                     "the pane starts at its grid's size: \(sizes(grid, rig, pane: a))")
+
+        // Out and back, resting before the release: the pane's size is as it was.
+        let divider = try #require(host.panes.view.subviews.lazy.compactMap { $0 as? PaneSplitDividerView }.first)
+        divider.onBegan?()
+        divider.onChanged?(-150)
+        divider.onChanged?(0)
+        _ = await waitForMainActorCondition(timeout: .milliseconds(300)) { false }
+        try #require(host.screen.liveResize.contains(.settled(final: false)), "the drag rested: \(host.screen.liveResize)")
+        host.act { divider.onEnded?() }
+        try #require(await waitForMainActorCondition(timeout: .seconds(5)) { sizedAlike(grid, rig, pane: a, in: host) },
+                     "the drag left the pane its size: \(sizes(grid, rig, pane: a))")
+
+        // Each transition lands 0.4 s after it starts (`max(duration, 0.25) + 0.15`).
+        try keyboard(top: host.window.bounds.maxY - 336, in: host.window)
+        _ = await waitForMainActorCondition(timeout: .milliseconds(600)) { false }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sizedAlike(grid, rig, pane: a, in: host) },
+                "with the keyboard up: \(sizes(grid, rig, pane: a))")
+        try keyboard(top: host.window.bounds.maxY, in: host.window)
+        _ = await waitForMainActorCondition(timeout: .milliseconds(600)) { false }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sizedAlike(grid, rig, pane: a, in: host) },
+                "with the keyboard down: \(sizes(grid, rig, pane: a))")
+        // And the pane's next size, with no divider moving, reaches Rex too.
+        host.act { host.panes.collapse(host.scenePanes.mainLeafID) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sizedAlike(grid, rig, pane: a, in: host) },
+                "the chat folded away: \(sizes(grid, rig, pane: a))")
         await rig.stop()
     }
 

@@ -23,6 +23,13 @@ final class PaneResizeHold {
     private let meter = PaneResizeMeter()
     /// The screens held now; empty when nothing is.
     private var held: [any PaneLiveResizing] = []
+    /// Screens a pause settled since the motion began. The rest reaches them
+    /// too, held again since or not: a screen may wait for the rest alone (a
+    /// terminal sizes its program once), and a pause that no move follows
+    /// holds nothing again, such as a finger that rests before it lifts, or a
+    /// divider stopped at a pane's minimum while the finger goes on to fold
+    /// that pane away.
+    private var paused: [any PaneLiveResizing] = []
     /// The drawn width and time of the divider's last move of more than
     /// `pauseDistance`.
     private var lastMove: (width: CGFloat, time: CFTimeInterval)?
@@ -119,12 +126,19 @@ final class PaneResizeHold {
         }
     }
 
-    /// Lays the held screens out at their sizes now, as one reflow.
+    /// Lays the held screens out at their sizes now, as one reflow; at rest
+    /// (`final`), the screens a pause settled too, each once.
     private func settle(final: Bool) {
         pauseTimer?.invalidate()
         pauseTimer = nil
-        let screens = held
+        var screens = held
         held = []
+        if final {
+            screens += paused.filter { screen in !screens.contains { $0 === screen } }
+            paused = []
+        } else {
+            paused += screens.filter { screen in !paused.contains { $0 === screen } }
+        }
         guard !screens.isEmpty else { return }
         layout()
         meter.measureReflow {

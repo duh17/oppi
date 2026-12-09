@@ -13,7 +13,9 @@ import UIKit
 /// The divider's owner calls `paneWillBeginLiveResize` when it starts to move
 /// and `paneSettleLiveResize(to:final:)` once the finger pauses (under 30 pt/s
 /// for 100 ms, `final` false), and once the divider is at rest (`final`
-/// true). After a pause the next movement begins again.
+/// true). After a pause the next movement begins again. The rest reaches
+/// every screen the motion held, a screen a pause settled too, so a screen
+/// may wait for it alone.
 @MainActor
 protocol PaneLiveResizing: UIViewController {
     /// A divider beside this screen started to move: hold heavy views at
