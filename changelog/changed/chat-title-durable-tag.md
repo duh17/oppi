@@ -1,0 +1,1 @@
+- **Client:** The chat title no longer shows **Durable** beside a durable session's name, so the name has more room. The **∞** in the session list still marks durable sessions.

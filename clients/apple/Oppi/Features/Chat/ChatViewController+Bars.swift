@@ -653,8 +653,8 @@ final class ChatBarItems {
     }
 }
 
-/// The session title in the bar: `ChatTitleView` (icon, name, cost, mirror
-/// and durable marks) and the session's menu. A tap
+/// The session title in the bar: `ChatTitleView` (icon, name, cost and mirror
+/// mark) and the session's menu. A tap
 /// anywhere on it, the icon or the name, opens that menu: a header with the
 /// whole session name, then what the title can do, the Agent's page included.
 /// One element for accessibility, whose activation is the same tap.

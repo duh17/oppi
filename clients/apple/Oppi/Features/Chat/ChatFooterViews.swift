@@ -790,8 +790,8 @@ enum ChatTitleMetrics {
 }
 
 /// The session title in the bar: the session's icon on its circle, the name,
-/// its cost, and the pi-tui mirror and Durable marks, all on one line centred on
-/// the bar's buttons. `ChatTitleControl` owns the tap, the menu, and accessibility.
+/// its cost, and the pi-tui mirror mark, all on one line centred on the bar's
+/// buttons. `ChatTitleControl` owns the tap, the menu, and accessibility.
 final class ChatTitleView: UIView {
     weak var chat: ChatViewController?
     /// The Pi mark or the session's Agent icon on its 40 pt circle. It draws
@@ -800,7 +800,6 @@ final class ChatTitleView: UIView {
     private let nameLabel = ExtensionChromeFont.label(.subheadline, .semibold)
     private let costLabel = UILabel()
     private let mirror = TerminalMirrorIndicatorUIView()
-    private let durableLabel = ExtensionChromeFont.label(.caption2, .semibold)
     private var maxWidth: NSLayoutConstraint?
     private var appliedAvatar: AvatarKey?
     /// A moment asked for before the circle had anything to draw: the chat can
@@ -832,13 +831,9 @@ final class ChatTitleView: UIView {
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         costLabel.font = UIFont.scaled(.caption2, monospacedDigits: true)
         costLabel.adjustsFontForContentSizeCategory = true
-        durableLabel.text = "Durable"
-        durableLabel.accessibilityIdentifier = "chat.title.durable"
-        for label in [costLabel, durableLabel] {
-            label.setContentCompressionResistancePriority(.required, for: .horizontal)
-            label.setContentHuggingPriority(.required, for: .horizontal)
-        }
-        let row = UIStackView(arrangedSubviews: [avatar, nameLabel, costLabel, mirror, durableLabel])
+        costLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        costLabel.setContentHuggingPriority(.required, for: .horizontal)
+        let row = UIStackView(arrangedSubviews: [avatar, nameLabel, costLabel, mirror])
         row.axis = .horizontal
         row.alignment = .center
         row.spacing = ChatTitleMetrics.iconGap
@@ -879,9 +874,6 @@ final class ChatTitleView: UIView {
         let mirrorPresentation = TerminalMirrorIndicatorPresentation(session: session)
         mirror.isHidden = mirrorPresentation == nil
         if let mirrorPresentation { mirror.apply(mirrorPresentation) }
-        let hidesDurable = session?.showsDurableMark != true
-        if durableLabel.isHidden != hidesDurable { durableLabel.isHidden = hidesDurable }
-        durableLabel.textColor = palette.ui.comment
 
         let assetCache = chat.connection.iconAssetCache
         let key = AvatarKey(

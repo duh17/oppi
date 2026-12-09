@@ -284,7 +284,7 @@ struct Session: Identifiable, Sendable, Equatable {
 
     var engine: SessionEngine = .classic
 
-    /// A session on the durable engine: the list's ∞ and the chat title's Durable mark.
+    /// A session on the durable engine: the session list's ∞ mark.
     var showsDurableMark: Bool { engine == .durable }
 
     /// Route family from session fields alone; nil without a workspace id.

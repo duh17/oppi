@@ -25,8 +25,8 @@ import os
 /// the notice chip above the composer, the text only in the drawer a tap opens.
 /// `SCREENSHOT_COLOR_SCHEME=light` shows the chat in the light theme.
 /// `CHAT_ROUTES_SESSION_TITLE=<title>` names the chat (a long-title check).
-/// `CHAT_ROUTES_COST=0.17` gives the session that cost, and `CHAT_ROUTES_DURABLE=1`
-/// puts it on the durable engine, so the title's own marks show beside the name.
+/// `CHAT_ROUTES_COST=0.17` gives the session that cost, shown beside the title's
+/// name, and `CHAT_ROUTES_DURABLE=1` puts it on the durable engine.
 /// `CHAT_ROUTES_AGENT=1` launches the fixture session with a saved Agent, so the
 /// title's and the empty hero's icon is that Agent's, and the stub answers `/agents`
 /// with its name and description; `CHAT_ROUTES_EMPTY=1` leaves the timeline empty, so
