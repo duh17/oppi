@@ -193,6 +193,8 @@ final class ServerConnection {
         !dictationStreamUnsupportedByEndpoint && serverCapabilities?.dictationStream?.version ?? 0 >= 1
     }
     var appEventStreamAvailable: Bool { serverCapabilities?.appEventStream?.version ?? 0 >= 1 }
+    /// The app-event stream numbers its events and replays what a reconnect missed (v2).
+    var appEventResumeAvailable: Bool { serverCapabilities?.appEventStream?.version ?? 0 >= 2 }
     /// Durable Sessions is on (`capabilities.sessionEngines`, or an older server's
     /// `durableSessions`): Quick Session offers the engine pill and names the engine it shows.
     var durableSessionsAvailable: Bool { serverCapabilities?.offersDurableSessions == true }
@@ -639,6 +641,10 @@ final class ServerConnection {
         transportPath: ConnectionTransportPath
     ) {
         disconnectAppEventStream()
+        // A new route to the same server resumes its stream; another server's lists are read whole.
+        if credentials.normalizedServerFingerprint != currentServerId {
+            appEventStreamCoordinator.forgetResumePoint()
+        }
         capabilitiesRefresh.cancel()
         voiceBackendFollowUpTask?.cancel()
         voiceBackendFollowUpTask = nil
@@ -2158,6 +2164,12 @@ final class ServerConnection {
         #else
         let webSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
         #endif
+        let resumePoint: (@MainActor () -> AppEventResumePoint?)?
+        if appEventResumeAvailable {
+            resumePoint = { [weak coordinator = appEventStreamCoordinator] in coordinator?.resumePoint }
+        } else {
+            resumePoint = nil
+        }
         let client = AppEventStreamClient(
             url: streamURL,
             token: credentials.effectiveAccessToken,
@@ -2170,6 +2182,7 @@ final class ServerConnection {
             currentTokenProvider: currentTokenProvider,
             refreshTokenProvider: refreshTokenProvider,
             authRenewer: .forSession(httpAuthSession, streamRole: "app_event_stream"),
+            resumePoint: resumePoint,
             reconnectDelay: { [wake = route.wake] in
                 wake.retryDelay(seconds: WebSocketRecoveryPolicy.reconnectDelay(attempt: $0))
             },
@@ -2211,7 +2224,9 @@ final class ServerConnection {
         route.wake.serverAnswered()
         appEventListRepair.streamConnected()
         // Pushes sent while the stream was down are lost, and a Git screen
-        // restored before the client existed is still waiting.
+        // restored before the client existed is still waiting. A resumed stream
+        // replays the pushes, but only an Oppi tool's edit sends one: a change
+        // made in a terminal or an editor is read here.
         if let apiClient { gitStatusStore.refreshTracked(apiClient: apiClient) }
     }
 
@@ -2320,6 +2335,7 @@ final class ServerConnection {
         sessionStream: Bool = true,
         dictationStream: Bool = false,
         appEventStream: Bool = false,
+        appEventResume: Bool = false,
         durableSessions: Bool = false,
         speech: Bool = false,
         liveVoice: Bool = false,
@@ -2338,7 +2354,9 @@ final class ServerConnection {
         let capabilities = ServerInfo.Capabilities(
             sessionStream: version(sessionStream),
             dictationStream: version(dictationStream),
-            appEventStream: version(appEventStream),
+            appEventStream: appEventStream
+                ? ServerInfo.CapabilityVersion(version: appEventResume ? 2 : 1)
+                : nil,
             sessionEngines: ServerInfo.SessionEnginesCapability(
                 version: 1,
                 default: (durableSessions ? SessionEngine.durable : .classic).rawValue

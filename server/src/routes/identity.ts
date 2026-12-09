@@ -569,7 +569,9 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
           version: 1,
           maxBytes: MAX_WORKSPACE_FILE_EDIT_BYTES,
         } satisfies WorkspaceFileEditingCapability,
-        appEventStream: { version: 1 },
+        // v2: a socket opened with `resume=1` gets numbered frames, and one reopened with
+        // `streamEpoch` and `afterCursor` replays what it missed (`AppEventStreamMux`).
+        appEventStream: { version: 2 },
         // `auth_renew` on the app-event, focused session, and dictation streams moves the
         // socket's access deadline to a fresh token's, so token rotation never reconnects.
         streamAuthRenewal: { version: 1 },

@@ -1,0 +1,1 @@
+- **Client/Server:** Returning to the app after a short drop or time in the background now resumes the event stream and replays missed updates instead of reloading the session list and pending pairing approvals each time. Older clients and servers fall back to a full reload.

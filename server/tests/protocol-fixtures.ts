@@ -1141,6 +1141,15 @@ const APP_EVENT_CANONICAL_EXAMPLES = {
     serverTime: appEventEmittedAt,
     snapshotRequired: true,
   },
+  // A socket opened with `resume=1` (capability `appEventStream` v2) that resumed: the events it
+  // missed follow, each numbered like `session_summary_numbered`.
+  app_events_connected_resumed: {
+    type: "app_events_connected",
+    serverTime: appEventEmittedAt,
+    snapshotRequired: false,
+    streamEpoch: "Xb3kQ9vT2mLp",
+    cursor: 41,
+  },
   session_created: { type: "session_created", ...appEventSessionBase, summary: appEventSummary },
   session_imported: { type: "session_imported", ...appEventSessionBase, summary: appEventSummary },
   session_discovered: {
@@ -1149,6 +1158,12 @@ const APP_EVENT_CANONICAL_EXAMPLES = {
     summary: appEventSummary,
   },
   session_summary: { type: "session_summary", ...appEventSessionBase, summary: appEventSummary },
+  session_summary_numbered: {
+    type: "session_summary",
+    ...appEventSessionBase,
+    summary: appEventSummary,
+    cursor: 42,
+  },
   session_created_durable: {
     type: "session_created",
     ...appEventSessionBase,
@@ -1350,10 +1365,12 @@ assertNoOverlappingFixtureKeys(
 
 const APP_EVENT_MESSAGE_ORDER = [
   "app_events_connected",
+  "app_events_connected_resumed",
   "session_created",
   "session_imported",
   "session_discovered",
   "session_summary",
+  "session_summary_numbered",
   "session_created_durable",
   "session_summary_icon_default",
   "session_summary_icon_emoji",

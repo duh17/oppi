@@ -14,6 +14,10 @@ final class PairingApprovalList {
     private var mutationGeneration: UInt64 = 0
     /// Bumped by every read, so an older overlapping read cannot replace a newer one.
     private var refreshSequence: UInt64 = 0
+    /// The last read started has answered and was applied: none is out, none failed,
+    /// and none was discarded because of an intervening event. A resumed app-event
+    /// stream reads again only a list that is not.
+    @ObservationIgnored private(set) var isCurrent = false
 
     func upsert(_ approval: PendingPairingApproval) {
         mutationGeneration &+= 1
@@ -40,11 +44,13 @@ final class PairingApprovalList {
         refreshSequence &+= 1
         let sequence = refreshSequence
         let generation = mutationGeneration
+        isCurrent = false
         guard let fetch else { return }
         do {
             let list = try await fetch()
-            guard refreshSequence == sequence,
-                  mutationGeneration == generation else { return }
+            guard refreshSequence == sequence else { return }
+            guard mutationGeneration == generation else { return }
+            isCurrent = true
             pending = list.sorted { $0.requestedAt < $1.requestedAt }
             NotificationCenter.default.post(name: .pairingApprovalsDidChange, object: nil)
         } catch {

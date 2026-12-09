@@ -21,7 +21,7 @@ struct AppEventStreamClientTests {
 
         var received: [AppEventMessage] = []
         for await event in stream {
-            received.append(event)
+            received.append(event.event)
             if received.count == 2 { break }
         }
         #expect(received == [
@@ -52,10 +52,43 @@ struct AppEventStreamClientTests {
         secondSocket.yield(.string(Self.connectedJSON))
         secondSocket.yield(.string(#"{"type":"after_reconnect"}"#))
 
-        #expect(await events.next() == .connected(serverTime: 42, snapshotRequired: false))
-        #expect(await events.next() == .ignored(type: "after_reconnect"))
+        #expect(await events.next()?.event == .connected(serverTime: 42, snapshotRequired: false))
+        #expect(await events.next()?.event == .ignored(type: "after_reconnect"))
         #expect(client.status == .connected)
         #expect(factory.sockets.count == 2)
+
+        client.disconnect()
+        #expect(await events.next() == nil)
+    }
+
+    @Test(.timeLimit(.minutes(1)))
+    func numberedStreamReopensAfterTheNewestPointAndDecodesCursors() async throws {
+        let factory = ScriptedAppEventSocketFactory()
+        var point: AppEventResumePoint?
+        let client = AppEventStreamClient(
+            url: testUnwrap(URL(string: "ws://127.0.0.1:7749/app/events/stream")),
+            token: "test-token",
+            resumePoint: { point },
+            reconnectDelay: { _ in 0 },
+            webSocketFactory: { request in factory.makeTransport(for: request) }
+        )
+        var events = client.connect().makeAsyncIterator()
+
+        let first = try await factory.socket(0)
+        #expect(factory.requests.first?.url?.query == "resume=1")
+        first.yield(.string(#"{"type":"app_events_connected","serverTime":42,"snapshotRequired":true,"streamEpoch":"boot-1","cursor":7}"#))
+        first.yield(.string(#"{"type":"workspaces_changed","emittedAt":43,"cursor":8}"#))
+        #expect(await events.next() == AppEventDelivery(
+            event: .connected(serverTime: 42, snapshotRequired: true),
+            streamEpoch: "boot-1",
+            cursor: 7
+        ))
+        #expect(await events.next() == AppEventDelivery(event: .workspacesChanged(emittedAt: 43), cursor: 8))
+
+        point = AppEventResumePoint(streamEpoch: "boot-1", cursor: 8)
+        first.fail(URLError(.networkConnectionLost), closeCode: .abnormalClosure)
+        _ = try await factory.socket(1)
+        #expect(factory.requests.last?.url?.query == "resume=1&streamEpoch=boot-1&afterCursor=8")
 
         client.disconnect()
         #expect(await events.next() == nil)
@@ -128,7 +161,7 @@ struct AppEventStreamClientTests {
         }
         try await factory.socket(11).yield(.string(Self.connectedJSON))
 
-        #expect(await events.next() == .connected(serverTime: 42, snapshotRequired: false))
+        #expect(await events.next()?.event == .connected(serverTime: 42, snapshotRequired: false))
         #expect(client.status == .connected)
         #expect(factory.sockets.count == 12)
 
@@ -180,7 +213,7 @@ struct AppEventStreamClientTests {
         #expect(client.status != .disconnected)
 
         reconnected.yield(.string(Self.connectedJSON))
-        #expect(await events.next() == .connected(serverTime: 42, snapshotRequired: false))
+        #expect(await events.next()?.event == .connected(serverTime: 42, snapshotRequired: false))
         #expect(client.status == .connected)
         #expect(factory.sockets.count == 2)
 
@@ -214,7 +247,7 @@ struct AppEventStreamClientTests {
 
         // The reconnected socket is live and drives status back to connected.
         reconnected.yield(.string(Self.connectedJSON))
-        #expect(await events.next() == .connected(serverTime: 42, snapshotRequired: false))
+        #expect(await events.next()?.event == .connected(serverTime: 42, snapshotRequired: false))
         #expect(client.status == .connected)
         #expect(factory.sockets.count == 2)
 
@@ -534,7 +567,7 @@ struct AppEventStreamClientTests {
 
         try await factory.socket(1).yield(.string(Self.connectedJSON))
 
-        #expect(await secondEvents.next() == .connected(serverTime: 42, snapshotRequired: false))
+        #expect(await secondEvents.next()?.event == .connected(serverTime: 42, snapshotRequired: false))
         await firstConsumer.value
         for _ in 0..<5 { await Task.yield() }
 
@@ -586,7 +619,7 @@ struct AppEventStreamClientTests {
         var received: [AppEventMessage] = []
         let consumer = Task { @MainActor in
             for await event in stream {
-                received.append(event)
+                received.append(event.event)
             }
         }
         let socket = try #require(factory.sockets.first)
@@ -886,10 +919,12 @@ struct StickyRefreshReconciliationTests {
         requestGate.release()
         await initialRefresh.value
 
+        // The stale catalog is read by the resumed handshake (its freshness window) and once
+        // more by the one follow-up repair, which finds it failed.
         let bounded = await waitForMainActorCondition(timeout: .seconds(2)) {
             requestCounter.count(path: "/sessions/recent") == 2
-                && requestCounter.count(path: "/workspaces") == 1
-                && requestCounter.count(path: "/skills") == 1
+                && requestCounter.count(path: "/workspaces") == 2
+                && requestCounter.count(path: "/skills") == 2
                 && connection.sessionStore.lastSyncFailed
                 && connection.workspaceStore.lastSyncFailed
         }

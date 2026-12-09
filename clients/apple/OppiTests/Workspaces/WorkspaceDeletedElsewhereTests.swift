@@ -52,6 +52,58 @@ struct WorkspaceDeletedElsewhereTests {
         _ = await scope.settle()
     }
 
+    /// Deleting a workspace on another device emits only `workspaces_changed` (no
+    /// `session_deleted` per session). A resumed reconnect skips `/sessions/recent`, so
+    /// `refreshWorkspaceCatalog` itself drops the deleted workspace's sessions from
+    /// `sessionStore` so All Sessions never keeps orphans.
+    @Test func deletingAWorkspaceElsewhereRemovesItsSessionsFromSessionStore() async throws {
+        let catalog = OSAllocatedUnfairLock(initialState: Catalog.both)
+        let reads = OSAllocatedUnfairLock(initialState: 0)
+        let scope = Self.catalogScope(catalog: catalog, reads: reads)
+        defer { scope.end() }
+        let serverId = "sha256:workspace-deleted-sessions-\(UUID().uuidString)"
+        let root = try await makeTestAppRoot(readyServerId: serverId, apiClient: makeTestURLProtocolClient())
+        let connection = try #require(root.coordinator.connection(for: serverId))
+        let reported = Self.reports(serverId: serverId)
+        defer { NotificationCenter.default.removeObserver(reported.observer) }
+
+        await connection.refreshWorkspaceCatalog(force: true)
+        try #require(Set(connection.workspaceStore.workspaces.map(\.id)) == ["ws-keep", "ws-gone"])
+
+        connection.sessionStore.upsert(makeTestSession(id: "s-keep", workspaceId: "ws-keep"))
+        connection.sessionStore.upsert(makeTestSession(id: "s-gone-1", workspaceId: "ws-gone"))
+        connection.sessionStore.upsert(makeTestSession(id: "s-gone-2", workspaceId: "ws-gone"))
+        connection.sessionStore.cacheSessionForNavigation(
+            makeTestSession(id: "s-keep-cached", workspaceId: "ws-keep")
+        )
+        connection.sessionStore.activeSessionId = "s-gone-1"
+
+        // A failed catalog read must not prune sessions.
+        catalog.withLock { $0 = .failing }
+        await connection.refreshWorkspaceCatalog(force: true)
+        #expect(connection.workspaceStore.lastSyncFailed)
+        #expect(Set(connection.sessionStore.listProjectionSessions.map(\.id)) == ["s-keep", "s-gone-1", "s-gone-2"])
+
+        // Deleted elsewhere: `workspaces_changed` reloads the catalog and prunes the
+        // deleted workspace's sessions without an extra `/sessions/recent` read.
+        catalog.withLock { $0 = .keptOnly }
+        let frame = Data(#"{"type":"workspaces_changed","emittedAt":1791650100001}"#.utf8)
+        connection.handleAppEvent(try JSONDecoder().decode(AppEventMessage.self, from: frame))
+        let left = await waitForMainActorCondition(timeout: .seconds(3)) {
+            reported.ids.withLock { $0 } == ["ws-gone"]
+        }
+        #expect(left, "the deleted workspace is reported after workspaces_changed")
+        #expect(connection.sessionStore.session(id: "s-gone-1") == nil)
+        #expect(connection.sessionStore.session(id: "s-gone-2") == nil)
+        #expect(connection.sessionStore.listProjectionSessions.map(\.id) == ["s-keep"])
+        #expect(Set(connection.sessionStore.sessions.map(\.id)) == ["s-keep", "s-keep-cached"])
+        #expect(connection.sessionStore.activeSessionId == nil)
+        // Tombstoned against stale in-flight snapshots or summary events.
+        #expect(!connection.sessionStore.upsert(makeTestSession(id: "s-gone-1", workspaceId: "ws-gone")))
+        #expect(connection.sessionStore.session(id: "s-gone-1") == nil)
+        _ = await scope.settle()
+    }
+
     /// The server answers a read with the list it took before this device
     /// made a workspace (it probes git summaries after listing, so seconds
     /// can pass). The workspace just made is not deleted.

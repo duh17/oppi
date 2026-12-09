@@ -332,12 +332,22 @@ extension ServerConnection {
                 return
 
             case .success(_, _, let removedWorkspaceIds):
-                // Deleted on another device or from the CLI: the window leaves
-                // its screen. Only a successful complete list says so; a failed
-                // read keeps the catalog as it was.
-                if let serverId = self.currentServerId {
-                    for workspaceId in removedWorkspaceIds {
-                        Self.postWorkspaceDeleted(serverId: serverId, workspaceId: workspaceId)
+                // Deleted on another device or from the CLI: drop their sessions
+                // so All Sessions never keeps orphans across resumed reconnects,
+                // and tell the window to leave their screens. Only a successful
+                // complete list says so; a failed read keeps the catalog as it was.
+                if !removedWorkspaceIds.isEmpty {
+                    let removedSessionIds = self.sessionStore.removeSessions(
+                        inWorkspaceIds: Set(removedWorkspaceIds)
+                    )
+                    if !removedSessionIds.isEmpty {
+                        self.syncScreenAwake()
+                        self.syncLiveActivityState()
+                    }
+                    if let serverId = self.currentServerId {
+                        for workspaceId in removedWorkspaceIds {
+                            Self.postWorkspaceDeleted(serverId: serverId, workspaceId: workspaceId)
+                        }
                     }
                 }
                 self.recordRefreshEvent(
@@ -438,6 +448,9 @@ extension ServerConnection {
             snapshotRequired: snapshotRequired,
             listsFailed: workspaceStore.lastSyncFailed || sessionStore.lastSyncFailed
         ) else {
+            // A resumed stream replays every row and workspace change it missed. The catalog's
+            // skills and Git summaries still follow its freshness window, as after a snapshot.
+            await refreshWorkspaceCatalog(force: false, origin: .appEventReconciliation)
             return true
         }
 
@@ -604,13 +617,14 @@ extension ServerConnection {
         // 2. Reopen the global app event stream when foreground recovery finds it stopped.
         let streamReopened = resumeAppEventStreamIfStopped()
 
-        // 3. Refresh global lists as needed (single-flight + freshness-gated). A stream just
-        // reopened reads them itself once its handshake lands; reading them here as well
-        // fetches the same lists twice per return.
+        // 3. Refresh global lists and pairing approvals as needed (single-flight +
+        // freshness-gated). A stream just reopened reads them itself once its handshake
+        // lands, or replays what changed; reading them here as well fetches them twice
+        // per return and can race the resumed handshake.
         if !streamReopened {
             await refreshWorkspaceAndSessionLists(force: false)
+            await refreshPairingApprovals()
         }
-        await refreshPairingApprovals()
 
         // 4. Refresh active session metadata (not timeline — ChatSessionManager owns that)
         guard let sessionId = focusedSessionId else { return }

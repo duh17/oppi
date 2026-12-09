@@ -22,28 +22,42 @@ struct ServerConnectionForegroundRecoveryTests {
     /// Background, then foreground again, while the first recovery still awaits the server:
     /// the second foreground must reopen what backgrounding closed, not be dropped.
     @Test func foregroundDuringARunningRecoveryReopensTheClosedAppEventStream() async {
-        let conn = await makeForegroundRecoveryConnection()
+        let backend = HeldSessionRecordScript(host: "fg-reopen-\(UUID().uuidString).test")
+        defer { backend.unregister() }
+        let conn = ServerConnection()
+        await configureTestConnection(conn, credentials: ServerCredentials(
+            host: backend.host, port: 7749, token: "sk_test", name: "Test",
+            serverFingerprint: "sha256:\(backend.host)"
+        ))
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [HeldSessionRecordURLProtocol.self]
+        conn.setAPIClientForTesting(APIClient(
+            baseURL: testUnwrap(URL(string: "http://\(backend.host):7749")),
+            token: "sk_test",
+            configuration: config
+        ))
         conn.setSplitStreamCapabilitiesForTesting(appEventStream: true)
+        conn._setActiveSessionIdForTesting("s1")
         var opens = 0
         conn._startAppEventStreamForTesting = { _ in opens += 1 }
-        let firstRecoveryHold = AsyncGate()
         var pairingReads = 0
         conn._listPairingApprovalsForTesting = {
             pairingReads += 1
-            if pairingReads == 1 { await firstRecoveryHold.wait() }
             return []
         }
 
         let firstForeground = Task { @MainActor in await conn.reconnectIfNeeded() }
-        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { pairingReads == 1 })
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { backend.sessionReads == 1 })
         #expect(opens == 1)
+        #expect(pairingReads == 0)
 
         conn.prepareForBackground()
         await conn.reconnectIfNeeded()
-        await firstRecoveryHold.open()
+        backend.releaseHeldRead()
         await firstForeground.value
 
         #expect(opens == 2)
+        #expect(pairingReads == 0)
         #expect(!conn.foregroundRecoveryInFlight)
     }
 
@@ -824,4 +838,83 @@ private final class ForegroundRecoveryFailingURLProtocol: URLProtocol, @unchecke
     }
 
     override func stopLoading() {}
+}
+
+/// Holds the first `/sessions/` read in flight so a test can interleave background +
+/// foreground while `recoverAtForeground()` is suspended after reopening the stream.
+private final class HeldSessionRecordScript: @unchecked Sendable {
+    let host: String
+    private let lock = NSLock()
+    private var reads = 0
+    private var held: HeldSessionRecordURLProtocol?
+
+    nonisolated(unsafe) private static var registry: [String: HeldSessionRecordScript] = [:]
+    private static let registryLock = NSLock()
+
+    init(host: String) {
+        self.host = host
+        Self.registryLock.withLock { Self.registry[host] = self }
+    }
+
+    static func script(for host: String?) -> HeldSessionRecordScript? {
+        registryLock.withLock { host.flatMap { registry[$0] } }
+    }
+
+    func unregister() {
+        Self.registryLock.withLock { _ = Self.registry.removeValue(forKey: host) }
+    }
+
+    var sessionReads: Int { lock.withLock { reads } }
+
+    func handle(url: URL, request: HeldSessionRecordURLProtocol) -> Bool {
+        guard url.path.hasPrefix("/sessions/") else { return false }
+        return lock.withLock {
+            reads += 1
+            if reads == 1 {
+                held = request
+                return true
+            }
+            return false
+        }
+    }
+
+    func releaseHeldRead() {
+        let request = lock.withLock {
+            defer { held = nil }
+            return held
+        }
+        request?.fail(URLError(.cannotConnectToHost))
+    }
+
+    func stopHolding(_ request: HeldSessionRecordURLProtocol) {
+        lock.withLock {
+            if held === request { held = nil }
+        }
+    }
+}
+
+private final class HeldSessionRecordURLProtocol: URLProtocol, @unchecked Sendable {
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    private var script: HeldSessionRecordScript?
+
+    override func startLoading() {
+        guard let url = request.url, let script = HeldSessionRecordScript.script(for: url.host) else {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+            return
+        }
+        self.script = script
+        if !script.handle(url: url, request: self) {
+            client?.urlProtocol(self, didFailWithError: URLError(.cannotConnectToHost))
+        }
+    }
+
+    func fail(_ error: Error) {
+        client?.urlProtocol(self, didFailWithError: error)
+    }
+
+    override func stopLoading() {
+        script?.stopHolding(self)
+    }
 }

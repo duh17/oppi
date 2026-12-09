@@ -21,6 +21,7 @@ struct ForegroundReturnCostTests {
 
         #expect(rig.sockets.opened == 0)
         #expect(rig.listReads == ListReads(workspaces: 0, skills: 0, sessions: 0))
+        #expect(rig.pairingApprovalReads == 1)
         #expect(rig.connection.appEventStreamTransportState == .connected)
         await rig.end()
     }
@@ -77,6 +78,92 @@ struct ForegroundReturnCostTests {
         #expect(rig.sockets.opened == 1)
         await rig.end()
     }
+
+    // MARK: Resume (`appEventStream` v2)
+
+    @Test func aServerWithoutResumeIsAskedNothingNew() async throws {
+        let rig = try await ReturnRig.make()
+
+        rig.connection.prepareForBackground()
+        await rig.connection.reconnectIfNeeded()
+        #expect(await rig.waitForSessionListRead())
+
+        #expect(rig.sockets.requests.count == 2)
+        #expect(rig.sockets.requests.allSatisfy { $0.url?.query == nil })
+        await rig.end()
+    }
+
+    @Test func aReturnToAResumingServerReplaysWhatItMissedAndReadsNoList() async throws {
+        let server = NumberedAppEvents()
+        let rig = try await ReturnRig.make(numbered: server)
+        #expect(rig.sockets.requests.first?.url?.query == "resume=1")
+
+        rig.connection.prepareForBackground()
+        server.emit(#"{"type":"session_summary","sessionId":"s1","workspaceId":"w1","emittedAt":43,"summary":\#(Self.summaryJSON(id: "s1", name: "Renamed while away"))}"#)
+        server.emit(#"{"type":"session_deleted","sessionId":"s2","workspaceId":"w1","emittedAt":44}"#)
+        await rig.connection.reconnectIfNeeded()
+
+        #expect(await waitForMainActorCondition {
+            rig.connection.sessionStore.session(id: "s1")?.name == "Renamed while away"
+                && rig.connection.sessionStore.session(id: "s2") == nil
+        })
+        let reopened = try #require(rig.sockets.requests.last?.url)
+        #expect(Self.query(reopened) == ["resume": "1", "streamEpoch": server.streamEpoch, "afterCursor": "0"])
+        _ = await rig.settle()
+        #expect(rig.listReads == ListReads(workspaces: 0, skills: 0, sessions: 0))
+        // Neither the return nor the resumed handshake reads approvals.
+        #expect(rig.pairingApprovalReads == 0)
+        await rig.end()
+    }
+
+    @Test func aServerThatNoLongerHoldsTheMissedEventsGetsTheListsReadAgain() async throws {
+        let server = NumberedAppEvents()
+        let rig = try await ReturnRig.make(numbered: server)
+
+        rig.connection.prepareForBackground()
+        // The server restarted: its events count from another boot.
+        server.streamEpoch = "boot-2"
+        await rig.connection.reconnectIfNeeded()
+        #expect(await rig.waitForSessionListRead())
+
+        #expect(Self.query(try #require(rig.sockets.requests.last?.url))["afterCursor"] == "0")
+        #expect(rig.listReads == ListReads(workspaces: 0, skills: 0, sessions: 1))
+        // Only the snapshot handshake reads approvals; the return skips its own read.
+        #expect(await waitForMainActorCondition { rig.pairingApprovalReads == 1 })
+        await rig.end()
+    }
+
+    private static func query(_ url: URL) -> [String: String] {
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        return Dictionary(items.map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+    }
+
+    private static func summaryJSON(id: String, name: String) -> String {
+        #"{"id":"\#(id)","workspaceId":"w1","name":"\#(name)","status":"ready","createdAt":1700000000000,"lastActivity":1700000001000,"messageCount":1,"tokens":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0},"cost":0}"#
+    }
+}
+
+/// A server that numbers its events (`appEventStream` v2): a socket opened with `resume=1` and
+/// this boot's `streamEpoch` gets every event after its `afterCursor` replayed after the
+/// handshake; any other socket gets a snapshot handshake.
+@MainActor
+private final class NumberedAppEvents {
+    var streamEpoch = "boot-1"
+    private var events: [String] = []
+
+    /// An event sent while no socket was open, numbered as the server numbers it.
+    func emit(_ json: String) {
+        events.append(String(json.dropLast()) + ",\"cursor\":\(events.count + 1)}")
+    }
+
+    func answer(_ request: URLRequest) -> [String] {
+        let items = request.url.flatMap { URLComponents(url: $0, resolvingAgainstBaseURL: false)?.queryItems } ?? []
+        let after = items.first { $0.name == "afterCursor" }?.value.flatMap(Int.init)
+        let resumed = after != nil && items.first { $0.name == "streamEpoch" }?.value == streamEpoch
+        let handshake = #"{"type":"app_events_connected","serverTime":42,"snapshotRequired":\#(!resumed),"streamEpoch":"\#(streamEpoch)","cursor":\#(events.count)}"#
+        guard resumed, let after else { return [handshake] }
+        return [handshake] + events.dropFirst(after)
+    }
 }
 
 private struct ListReads: Equatable {
@@ -94,6 +181,7 @@ private final class ReturnRig {
     let tasks = FakeBackgroundTasks()
     private let reads = ReturnReadCounter()
     private var scope: TestURLProtocol.RouteScope?
+    private(set) var pairingApprovalReads = 0
 
     var listReads: ListReads {
         ListReads(
@@ -103,8 +191,12 @@ private final class ReturnRig {
         )
     }
 
-    static func make() async throws -> ReturnRig {
+    /// `numbered`: the server numbers its events and resumes (`appEventStream` v2).
+    static func make(numbered: NumberedAppEvents? = nil) async throws -> ReturnRig {
         let rig = ReturnRig()
+        if let numbered {
+            rig.sockets.answer = { numbered.answer($0) }
+        }
         let connection = rig.connection
         let reads = rig.reads
         rig.scope = TestURLProtocol.routeScope { request in
@@ -150,8 +242,11 @@ private final class ReturnRig {
             ),
             apiClient: client
         ))
-        connection.setSplitStreamCapabilitiesForTesting(appEventStream: true)
-        connection._listPairingApprovalsForTesting = { [] }
+        connection.setSplitStreamCapabilitiesForTesting(appEventStream: true, appEventResume: numbered != nil)
+        connection._listPairingApprovalsForTesting = { [weak rig] in
+            rig?.pairingApprovalReads += 1
+            return []
+        }
         connection._connectStreamForTesting = { AsyncStream { $0.finish() } }
         connection._appEventWebSocketFactoryForTesting = { request in rig.sockets.make(request) }
 
@@ -163,12 +258,21 @@ private final class ReturnRig {
         #expect(await waitForMainActorCondition { connection.appEventStreamTransportState == .connected })
         // The first handshake's own reads belong to setup, not to a return.
         #expect(await rig.waitForSessionListRead())
+        // The handshake's approvals read is the last of its repairs.
+        #expect(await waitForMainActorCondition { rig.pairingApprovalReads == 1 })
         // An empty session list always reads again; a connection in use has rows.
         connection.sessionStore.upsert(makeTestSession(id: "s1", workspaceId: "w1"))
+        connection.sessionStore.upsert(makeTestSession(id: "s2", workspaceId: "w1"))
         connection.sessionStore.markSyncSucceeded(at: Date())
         rig.sockets.resetCount()
         reads.reset()
+        rig.pairingApprovalReads = 0
         return rig
+    }
+
+    /// The requests a return started in the background have been answered.
+    func settle() async -> Bool {
+        await scope?.settle() ?? true
     }
 
     /// Ends the test's connection and its handler once the requests a return starts in the
@@ -216,28 +320,37 @@ private final class ReturnRig {
 @MainActor
 private final class ReturnSockets {
     private(set) var opened = 0
+    /// Every open's request, setup's included.
+    private(set) var requests: [URLRequest] = []
     /// While set, an open waits for `deliverHandshake()` instead of answering at once.
     var holdHandshake = false
+    /// The frames the server sends a socket as it opens: a snapshot handshake unless a test
+    /// stands in a numbered server.
+    var answer: (URLRequest) -> [String] = { _ in
+        [#"{"type":"app_events_connected","serverTime":42,"snapshotRequired":true}"#]
+    }
     /// The transport holds its socket weakly, so the sockets live here.
     private var sockets: [ReturnSocket] = []
-    private var held: [ReturnSocket] = []
+    private var held: [(ReturnSocket, [String])] = []
 
     func resetCount() { opened = 0 }
 
     func make(_ request: URLRequest) -> PersistentWebSocketTransport {
         opened += 1
+        requests.append(request)
         let socket = ReturnSocket()
         sockets.append(socket)
+        let frames = answer(request)
         if holdHandshake {
-            held.append(socket)
+            held.append((socket, frames))
         } else {
-            socket.deliverHandshake()
+            socket.deliver(frames)
         }
         return socket.transport
     }
 
     func deliverHandshake() {
-        held.forEach { $0.deliverHandshake() }
+        held.forEach { $0.0.deliver($0.1) }
         held.removeAll()
     }
 }
@@ -260,8 +373,8 @@ private final class ReturnSocket {
         closeCode: { .invalid }
     )
 
-    func deliverHandshake() {
-        resolve(.success(.string("{\"type\":\"app_events_connected\",\"serverTime\":42,\"snapshotRequired\":true}")))
+    func deliver(_ frames: [String]) {
+        frames.forEach { resolve(.success(.string($0))) }
     }
 
     private func receive() async throws -> URLSessionWebSocketTask.Message {

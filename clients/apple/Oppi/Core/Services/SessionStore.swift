@@ -988,6 +988,53 @@ final class SessionStore {
         }
     }
 
+    /// Remove sessions belonging to deleted workspaces from both the backing
+    /// store and the cold list projection.
+    @discardableResult
+    func removeSessions(inWorkspaceIds workspaceIds: Set<String>) -> [String] {
+        let targetWorkspaceIds = workspaceIds.filter { !$0.isEmpty }
+        guard !targetWorkspaceIds.isEmpty else { return [] }
+
+        let key = activeServerKey
+        let currentSessions = serverSessions[key] ?? []
+        let currentProjection = serverListProjectionSessions[key] ?? []
+
+        var removedIds: Set<String> = []
+        for session in currentSessions where session.workspaceId.map(targetWorkspaceIds.contains) == true {
+            removedIds.insert(session.id)
+        }
+        for session in currentProjection where session.workspaceId.map(targetWorkspaceIds.contains) == true {
+            removedIds.insert(session.id)
+        }
+        guard !removedIds.isEmpty else { return [] }
+
+        for id in removedIds {
+            markDeletedSessionTombstone(id)
+            serverListAttentionCounts[key]?.removeValue(forKey: id)
+            serverSeenLedgers[key]?.forget(id)
+        }
+        if serverListAttentionCounts[key]?.isEmpty == true {
+            serverListAttentionCounts.removeValue(forKey: key)
+        }
+        if let activeServerId, let ledger = serverSeenLedgers[key] {
+            seenStorage?.save(ledger, serverId: activeServerId)
+        }
+        if let activeSessionId, removedIds.contains(activeSessionId) {
+            self.activeSessionId = nil
+        }
+
+        let nextSessions = currentSessions.filter { !removedIds.contains($0.id) }
+        if nextSessions.count != currentSessions.count {
+            serverSessions[key] = nextSessions
+        }
+        let nextProjection = currentProjection.filter { !removedIds.contains($0.id) }
+        if nextProjection.count != currentProjection.count {
+            serverListProjectionSessions[key] = nextProjection
+        }
+
+        return Array(removedIds)
+    }
+
     // periphery:ignore - used by StoreTests via @testable import
     /// Sort sessions by last activity (most recent first).
     func sort() {

@@ -3,14 +3,31 @@ import OSLog
 
 private let appEventClientLogger = Logger(subsystem: AppIdentifiers.subsystem, category: "AppEventStreamClient")
 
+/// Where a numbered app-event stream left off (capability `appEventStream` v2): the server
+/// boot that numbered it and the newest event this connection applied. A socket that reopens
+/// with it gets the events after `cursor` replayed, or a snapshot when the server no longer
+/// holds them all.
+struct AppEventResumePoint: Equatable, Sendable {
+    let streamEpoch: String
+    var cursor: Int64
+}
+
+/// One app event as the socket delivered it. A numbered stream adds `cursor` to every
+/// broadcast event, and `streamEpoch` with the newest cursor sent to `app_events_connected`.
+struct AppEventDelivery: Equatable, Sendable {
+    let event: AppEventMessage
+    var streamEpoch: String?
+    var cursor: Int64?
+}
+
 /// One frame on the app-event socket: an app event, or the answer to this socket's
 /// `auth_renew`, which is not one. Decoded in one pass.
 enum AppEventStreamFrame: Decodable {
-    case event(AppEventMessage)
+    case event(AppEventDelivery)
     case authRenewResult(StreamAuthRenewResult)
 
     private enum CodingKeys: String, CodingKey {
-        case type
+        case type, streamEpoch, cursor
     }
 
     init(from decoder: Decoder) throws {
@@ -18,7 +35,11 @@ enum AppEventStreamFrame: Decodable {
         if try c.decode(String.self, forKey: .type) == "auth_renew_result" {
             self = .authRenewResult(try StreamAuthRenewResult(from: decoder))
         } else {
-            self = .event(try AppEventMessage(from: decoder))
+            self = .event(AppEventDelivery(
+                event: try AppEventMessage(from: decoder),
+                streamEpoch: try c.decodeIfPresent(String.self, forKey: .streamEpoch),
+                cursor: try c.decodeIfPresent(Int64.self, forKey: .cursor)
+            ))
         }
     }
 
@@ -59,6 +80,9 @@ final class AppEventStreamClient {
     /// Renews the live socket's access in band; nil when the server does not take `auth_renew`
     /// or the stream has no device auth session.
     private let authRenewer: StreamAuthRenewer?
+    /// Set when the server numbers its events: each open asks for numbered frames and, once
+    /// this returns a point, for the events after it.
+    private let resumePoint: (@MainActor () -> AppEventResumePoint?)?
     var onTransportHealthFailure: (@MainActor @Sendable (PersistentStreamHealthFailure) async -> Void)?
 
     private var webSocket: PersistentWebSocketTransport?
@@ -66,7 +90,7 @@ final class AppEventStreamClient {
     private var pingTask: Task<Void, Never>?
     private var reconnectTask: Task<Void, Never>?
     private var healthReportTask: Task<Void, Never>?
-    private var continuation: AsyncStream<AppEventMessage>.Continuation?
+    private var continuation: AsyncStream<AppEventDelivery>.Continuation?
     private var openStartedNs: UInt64?
     private var reconnectAttempt = 0
 
@@ -94,6 +118,7 @@ final class AppEventStreamClient {
         currentTokenProvider: (@Sendable () async throws -> String)? = nil,
         refreshTokenProvider: (@Sendable () async throws -> String)? = nil,
         authRenewer: StreamAuthRenewer? = nil,
+        resumePoint: (@MainActor () -> AppEventResumePoint?)? = nil,
         pingInterval: Duration = WebSocketRecoveryPolicy.pingInterval,
         pingTimeout: Duration = WebSocketRecoveryPolicy.pingTimeout,
         reconnectDelay: @escaping @MainActor (Int) -> TimeInterval = WebSocketRecoveryPolicy.reconnectDelay,
@@ -109,6 +134,7 @@ final class AppEventStreamClient {
         self.currentTokenProvider = currentTokenProvider
         self.refreshTokenProvider = refreshTokenProvider
         self.authRenewer = authRenewer
+        self.resumePoint = resumePoint
         self.reconnectDelay = reconnectDelay
         self.diagnosticRemoteIdentity = diagnosticRemoteIdentity
         self.pingInterval = pingInterval
@@ -133,7 +159,7 @@ final class AppEventStreamClient {
         urlSession.invalidateAndCancel()
     }
 
-    func connect() -> AsyncStream<AppEventMessage> {
+    func connect() -> AsyncStream<AppEventDelivery> {
         disconnect()
         connectionID &+= 1
         let thisConnection = connectionID
@@ -165,7 +191,7 @@ final class AppEventStreamClient {
 
     private func startConnection(
         thisConnection: UInt64,
-        continuation: AsyncStream<AppEventMessage>.Continuation,
+        continuation: AsyncStream<AppEventDelivery>.Continuation,
         currentTokenProvider: (@Sendable () async throws -> String)?
     ) {
         // Resolve first when a device-key session exists. Opening with a leftover
@@ -190,7 +216,7 @@ final class AppEventStreamClient {
 
     private func applyResolvedToken(
         thisConnection: UInt64,
-        continuation: AsyncStream<AppEventMessage>.Continuation,
+        continuation: AsyncStream<AppEventDelivery>.Continuation,
         currentTokenProvider: @Sendable () async throws -> String
     ) async {
         do {
@@ -260,8 +286,8 @@ final class AppEventStreamClient {
         status = .disconnected
     }
 
-    private func open(continuation: AsyncStream<AppEventMessage>.Continuation) {
-        var request = URLRequest(url: url)
+    private func open(continuation: AsyncStream<AppEventDelivery>.Continuation) {
+        var request = URLRequest(url: requestURL())
         ServerAuthorization.apply(token: token, to: &request)
 
         let ws = webSocketFactory(request)
@@ -280,9 +306,24 @@ final class AppEventStreamClient {
         )
     }
 
+    /// `resume=1` asks for numbered frames; `streamEpoch` and `afterCursor` name where this
+    /// connection left off. Read at each open, so a reconnect resumes from the newest event applied.
+    private func requestURL() -> URL {
+        guard let resumePoint,
+              var components = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return url }
+        var items = components.queryItems ?? []
+        items.append(URLQueryItem(name: "resume", value: "1"))
+        if let point = resumePoint() {
+            items.append(URLQueryItem(name: "streamEpoch", value: point.streamEpoch))
+            items.append(URLQueryItem(name: "afterCursor", value: String(point.cursor)))
+        }
+        components.queryItems = items
+        return components.url ?? url
+    }
+
     private func startReceiveLoop(
         ws: PersistentWebSocketTransport,
-        continuation: AsyncStream<AppEventMessage>.Continuation
+        continuation: AsyncStream<AppEventDelivery>.Continuation
     ) {
         receiveTask = Task { [weak self] in
             var shouldAttemptReconnect = true
@@ -301,7 +342,7 @@ final class AppEventStreamClient {
                         continue
                     }
 
-                    let event: AppEventMessage
+                    let event: AppEventDelivery
                     do {
                         switch try AppEventStreamFrame.decode(from: text) {
                         case .event(let decoded):
@@ -333,7 +374,7 @@ final class AppEventStreamClient {
                             break
                         }
 
-                        if case .connected(_, let snapshotRequired) = event {
+                        if case .connected(_, let snapshotRequired) = event.event {
                             self?.recordConnectMetric(snapshotRequired: snapshotRequired)
                         }
                     }

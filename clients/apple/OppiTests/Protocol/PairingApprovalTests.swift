@@ -483,3 +483,122 @@ struct PairingApprovalControllerTests {
         #expect(controller.presented == nil)
     }
 }
+
+@Suite("PairingApprovalList")
+@MainActor
+struct PairingApprovalListTests {
+    private func sample(_ id: String, requestedAt: Int64 = 1) -> PendingPairingApproval {
+        PendingPairingApproval(
+            id: id,
+            deviceName: "iPad",
+            method: "invite",
+            source: "100.64.0.7",
+            requestedAt: requestedAt,
+            expiresAt: 9_999_999_999_999,
+            keyThumbprint: "thumb"
+        )
+    }
+
+    @Test func initialFetchDiscardedByConcurrentAppEventStaysNotCurrent() async {
+        let list = PairingApprovalList()
+        #expect(!list.isCurrent)
+
+        let gate = AsyncGate()
+        var fetchStarted = false
+        let existing = sample("pa_existing", requestedAt: 1)
+        let live = sample("pa_live", requestedAt: 2)
+
+        let initial = Task { @MainActor in
+            await list.refresh {
+                fetchStarted = true
+                await gate.wait()
+                return [existing]
+            }
+        }
+        #expect(await waitForMainActorCondition { fetchStarted })
+
+        // An app event arrives before the initial HTTP list returns, so the fetched
+        // snapshot is discarded to avoid overwriting the live event. Because the baseline
+        // snapshot was never applied, `isCurrent` must stay false.
+        list.upsert(live)
+        await gate.open()
+        await initial.value
+
+        #expect(list.pending.map(\.id) == ["pa_live"])
+        #expect(!list.isCurrent)
+
+        // A follow-up fetch that completes without an intervening event restores the
+        // pre-existing approval and marks the list current.
+        await list.refresh { [existing, live] }
+        #expect(list.isCurrent)
+        #expect(list.pending.map(\.id) == ["pa_existing", "pa_live"])
+    }
+
+    @Test func resumedHandshakeRecoversApprovalsAfterDiscardedInitialFetch() async {
+        let connection = ServerConnection()
+        let gate = AsyncGate()
+        let existing = sample("pa_existing", requestedAt: 1)
+        let live = sample("pa_live", requestedAt: 2)
+        var calls = 0
+
+        connection._listPairingApprovalsForTesting = {
+            calls += 1
+            if calls == 1 {
+                await gate.wait()
+                return [existing]
+            }
+            return [existing, live]
+        }
+
+        let initial = Task { @MainActor in
+            await connection.refreshPairingApprovals()
+        }
+        #expect(await waitForMainActorCondition { calls == 1 })
+
+        connection.handleAppEvent(.pairingApprovalRequested(emittedAt: 2, approval: live))
+        await gate.open()
+        await initial.value
+
+        #expect(!connection.pairingApprovals.isCurrent)
+        #expect(connection.pairingApprovals.pending.map(\.id) == ["pa_live"])
+
+        // A resumed handshake sees `!isCurrent` and re-fetches approvals, healing `pa_existing`.
+        connection.handleAppEvent(.connected(serverTime: 10, snapshotRequired: false))
+        #expect(await waitForMainActorCondition {
+            calls == 2 && connection.pairingApprovals.isCurrent
+        })
+        #expect(connection.pairingApprovals.pending.map(\.id) == ["pa_existing", "pa_live"])
+
+        // Once current, a subsequent resumed handshake skips the HTTP fetch.
+        connection.handleAppEvent(.connected(serverTime: 11, snapshotRequired: false))
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(100)) {
+            calls == 2
+        })
+    }
+
+    @Test func olderOverlappingRefreshDoesNotClearNewerCurrentState() async {
+        let list = PairingApprovalList()
+        let olderGate = AsyncGate()
+        let newer = sample("pa_2", requestedAt: 2)
+        var olderStarted = false
+
+        let older = Task { @MainActor in
+            await list.refresh {
+                olderStarted = true
+                await olderGate.wait()
+                return []
+            }
+        }
+        #expect(await waitForMainActorCondition { olderStarted })
+
+        await list.refresh { [newer] }
+        #expect(list.isCurrent)
+        #expect(list.pending.map(\.id) == ["pa_2"])
+
+        await olderGate.open()
+        await older.value
+
+        #expect(list.isCurrent)
+        #expect(list.pending.map(\.id) == ["pa_2"])
+    }
+}

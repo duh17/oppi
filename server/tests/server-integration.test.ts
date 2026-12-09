@@ -594,7 +594,7 @@ describe("GET /server/info", () => {
         : /npm install -g oppi-server/,
     );
     expect(body.capabilities?.sessionStream?.version).toBe(1);
-    expect(body.capabilities?.appEventStream?.version).toBe(1);
+    expect(body.capabilities?.appEventStream?.version).toBe(2);
     expect(body.capabilities?.workspaceFileEditing).toEqual({
       version: 1,
       maxBytes: 1_048_576,

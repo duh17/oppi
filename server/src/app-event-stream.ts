@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { WebSocket, type RawData } from "ws";
 
 import type { SessionBroadcastEvent } from "./session-broadcast.js";
@@ -33,6 +34,40 @@ import { deviceLogRef, safeErrorMessage } from "./log-utils.js";
 const APP_EVENT_STREAM_PATH = "/app/events/stream";
 const PING_INTERVAL_MS = 30_000;
 const MAX_SESSION_ERROR_MESSAGE_LENGTH = 1_000;
+
+/**
+ * The recent broadcast events a reconnect can replay: at most this many, and at most this many
+ * bytes of them. A drop that missed more reads the lists again, which then costs less.
+ */
+export const APP_EVENT_REPLAY_MAX_EVENTS = 512;
+export const APP_EVENT_REPLAY_MAX_BYTES = 256 * 1024;
+
+/**
+ * What a socket's upgrade asked for (capability `appEventStream` v2): `resume=1` asks for
+ * numbered frames, and `streamEpoch` with `afterCursor` names the last event the client applied.
+ */
+export interface AppEventResumeRequest {
+  streamEpoch?: string;
+  afterCursor?: number;
+}
+
+/** Undefined when the socket did not ask for numbered frames (an app that predates them). */
+export function parseAppEventResumeRequest(
+  params: URLSearchParams,
+): AppEventResumeRequest | undefined {
+  if (params.get("resume") !== "1") return undefined;
+  const streamEpoch = params.get("streamEpoch");
+  const afterCursor = params.get("afterCursor");
+  if (!streamEpoch || afterCursor === null || !/^\d{1,15}$/.test(afterCursor)) return {};
+  return { streamEpoch, afterCursor: Number(afterCursor) };
+}
+
+/** One broadcast event as a numbered socket receives it. */
+interface NumberedFrame {
+  type: AppEventMessage["type"];
+  text: string;
+  bytes: number;
+}
 
 export const APP_EVENT_ALLOWED_TYPES = [
   "session_created",
@@ -185,8 +220,15 @@ function sanitizeSessionErrorMessage(message: string): string {
 
 export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents {
   private connectionSeq = 0;
-  private subscribers = new Set<(message: AppEventMessage) => void>();
+  private subscribers = new Set<(plain: string, numbered: NumberedFrame) => void>();
   private lastSummaryFingerprintBySession = new Map<string, string>();
+  /** Names this boot's cursors: a client's cursor from another boot means nothing here. */
+  private readonly streamEpoch = randomBytes(9).toString("base64url");
+  /** The newest broadcast event's cursor; 0 before the first. */
+  private lastCursor = 0;
+  /** The newest broadcast events, oldest first, ending at `lastCursor` with no gap. */
+  private replayRing: NumberedFrame[] = [];
+  private replayRingBytes = 0;
 
   constructor(private readonly ctx: AppEventStreamContext) {}
 
@@ -200,11 +242,21 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
     return this.subscribers.size > 0;
   }
 
-  /** `deviceId`: the paired device the socket was admitted for; absent for the owner's. */
-  handleWebSocket(ws: WebSocket, upgradeReceivedAt?: number, deviceId?: string): void {
+  /**
+   * `deviceId`: the paired device the socket was admitted for; absent for the owner's.
+   * `resume`: what the upgrade asked of `parseAppEventResumeRequest`.
+   */
+  handleWebSocket(
+    ws: WebSocket,
+    upgradeReceivedAt?: number,
+    deviceId?: string,
+    resume?: AppEventResumeRequest,
+  ): void {
     const connectedAt = this.now();
     const metrics = this.ctx.metrics;
     const connId = this.nextConnId();
+    const numbered = resume !== undefined;
+    const replay = resume ? this.replayAfter(resume) : undefined;
 
     if (upgradeReceivedAt && metrics) {
       metrics.record(
@@ -219,6 +271,9 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
       connId,
       path: APP_EVENT_STREAM_PATH,
       ...(deviceRef ? { deviceRef } : {}),
+      ...(resume?.afterCursor !== undefined
+        ? { resumed: replay !== undefined, replayed: replay?.length ?? 0 }
+        : {}),
     });
 
     this.ctx.trackConnection(ws);
@@ -228,22 +283,24 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
     let msgRecv = 0;
     let connectionClosed = false;
 
-    const send = (message: AppEventMessage | StreamAuthRenewResultMessage): boolean => {
+    const sendText = (type: string, text: string): boolean => {
       if (ws.readyState !== WebSocket.OPEN) {
         return false;
       }
       msgSent += 1;
-      ws.send(JSON.stringify(message));
+      ws.send(text);
       metrics?.record(
         "server.ws_message_sent",
         { messages: 1 },
-        { stream: "app_events", message_type: message.type },
+        { stream: "app_events", message_type: type },
       );
       return true;
     };
+    const send = (message: AppEventMessage | StreamAuthRenewResultMessage): boolean =>
+      sendText(message.type, JSON.stringify(message));
 
-    const subscriber = (message: AppEventMessage): void => {
-      send(message);
+    const subscriber = (plain: string, frame: NumberedFrame): void => {
+      sendText(frame.type, numbered ? frame.text : plain);
     };
     this.subscribers.add(subscriber);
     // Only a paired device's socket can draw: the owner token, which agents on this Mac can
@@ -326,8 +383,43 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
     send({
       type: "app_events_connected",
       serverTime: this.now(),
-      snapshotRequired: true,
+      snapshotRequired: replay === undefined,
+      ...(numbered ? { streamEpoch: this.streamEpoch, cursor: this.lastCursor } : {}),
     });
+    for (const frame of replay ?? []) {
+      sendText(frame.type, frame.text);
+    }
+  }
+
+  /**
+   * Every broadcast event after `afterCursor`, oldest first, when this boot still holds them all;
+   * undefined when the client must read its lists again.
+   */
+  private replayAfter(request: AppEventResumeRequest): NumberedFrame[] | undefined {
+    const after = request.afterCursor;
+    if (
+      request.streamEpoch !== this.streamEpoch ||
+      after === undefined ||
+      after > this.lastCursor
+    ) {
+      return undefined;
+    }
+    const missed = this.lastCursor - after;
+    if (missed > this.replayRing.length) return undefined;
+    return this.replayRing.slice(this.replayRing.length - missed);
+  }
+
+  private remember(frame: NumberedFrame): void {
+    this.replayRing.push(frame);
+    this.replayRingBytes += frame.bytes;
+    while (
+      this.replayRing.length > APP_EVENT_REPLAY_MAX_EVENTS ||
+      this.replayRingBytes > APP_EVENT_REPLAY_MAX_BYTES
+    ) {
+      const dropped = this.replayRing.shift();
+      if (!dropped) break;
+      this.replayRingBytes -= dropped.bytes;
+    }
   }
 
   emitSessionCreated(session: Session): void {
@@ -617,9 +709,20 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
       this.lastSummaryFingerprintBySession.set(message.sessionId, fingerprint);
     }
 
+    // Numbered even with no socket open: a client that reconnects replays what it missed.
+    this.lastCursor += 1;
+    const plain = JSON.stringify(message);
+    const text = `${plain.slice(0, -1)},"cursor":${this.lastCursor}}`;
+    const frame: NumberedFrame = {
+      type: message.type,
+      text,
+      bytes: Buffer.byteLength(text),
+    };
+    this.remember(frame);
+
     for (const callback of this.subscribers) {
       try {
-        callback(message);
+        callback(plain, frame);
       } catch (err) {
         log.error("app_event_stream.subscriber_callback.failed", {
           messageType: message.type,

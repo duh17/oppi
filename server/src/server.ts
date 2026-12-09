@@ -20,7 +20,11 @@ import { WebSocketServer, type WebSocket } from "ws";
 import type { Storage } from "./storage.js";
 import { SessionManager } from "./sessions.js";
 import type { SessionBroadcastEvent } from "./session-broadcast.js";
-import { AppEventStreamMux } from "./app-event-stream.js";
+import {
+  AppEventStreamMux,
+  parseAppEventResumeRequest,
+  type AppEventResumeRequest,
+} from "./app-event-stream.js";
 import { LayoutFiles } from "./layout-files.js";
 import { BoundSessionStreamMux, DictationStreamMux } from "./stream.js";
 import { WsConnectionRegistry } from "./ws-connection-registry.js";
@@ -2045,6 +2049,9 @@ export class Server {
       this.routeAuthenticatedUpgrade(ws, {
         sessionStreamMatch,
         appEventStreamMatch,
+        appEventResume: appEventStreamMatch
+          ? parseAppEventResumeRequest(url.searchParams)
+          : undefined,
         dictationStreamMatch,
         upgradeReceivedAt,
         authenticatedDeviceId,
@@ -2057,6 +2064,7 @@ export class Server {
     route: {
       sessionStreamMatch: FocusedSessionStreamPath | null;
       appEventStreamMatch: boolean;
+      appEventResume: AppEventResumeRequest | undefined;
       dictationStreamMatch: boolean;
       upgradeReceivedAt: number;
       authenticatedDeviceId?: string;
@@ -2090,6 +2098,7 @@ export class Server {
         ws,
         route.upgradeReceivedAt,
         isDeviceAccessPrincipal(principal) ? principal.deviceId : undefined,
+        route.appEventResume,
       );
       return;
     }

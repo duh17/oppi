@@ -340,10 +340,58 @@ describe("WS /app/events/stream", { timeout: 30_000 }, () => {
     );
     expect(replayedMissedFrames).toEqual([]);
   });
+
+  it("resumes a numbered stream with exactly the events a drop missed", async () => {
+    const firstClient = await connectAppStream("?resume=1");
+    const firstConnected = await firstClient.waitFor(
+      (candidate) => candidate["type"] === "app_events_connected",
+    );
+    expect(firstConnected["snapshotRequired"]).toBe(true);
+    const streamEpoch = firstConnected["streamEpoch"];
+    expect(streamEpoch).toBeTypeOf("string");
+    const { session } = createStoredSession({ status: "busy" });
+
+    const live = summaryFor(session, { lastActivity: Date.now() + 60_000, lastMessage: "live" });
+    emitSessionEvent(session.id, { type: "session_summary", summary: live } as ServerMessage);
+    const liveFrame = await firstClient.waitFor(
+      (candidate) => summaryLastActivity(candidate) === live.lastActivity,
+    );
+    const applied = liveFrame["cursor"];
+    expect(applied).toBeTypeOf("number");
+    await firstClient.close();
+
+    const missed = [70_000, 80_000].map((offset, index) =>
+      summaryFor(session, { lastActivity: Date.now() + offset, lastMessage: `missed ${index}` }),
+    );
+    for (const summary of missed) {
+      emitSessionEvent(session.id, { type: "session_summary", summary } as ServerMessage);
+    }
+
+    const secondClient = await connectAppStream(
+      `?resume=1&streamEpoch=${String(streamEpoch)}&afterCursor=${String(applied)}`,
+    );
+    await secondClient.waitFor(
+      (candidate) => summaryLastActivity(candidate) === missed[1]!.lastActivity,
+    );
+    expect(secondClient.frames[0]).toMatchObject({
+      type: "app_events_connected",
+      snapshotRequired: false,
+      streamEpoch,
+    });
+    expect(
+      secondClient.frames
+        .slice(1)
+        .map((frame) => [frame["cursor"], recordValue(frame["summary"])?.["lastMessage"]]),
+    ).toEqual([
+      [(applied as number) + 1, "missed 0"],
+      [(applied as number) + 2, "missed 1"],
+    ]);
+    for (const frame of secondClient.frames) expectAppFrameHasNoFocusedReplayFields(frame);
+  });
 });
 
-async function connectAppStream(): Promise<AppStreamClient> {
-  const wsUrl = `${baseUrl.replace(/^https:/, "wss:")}/app/events/stream`;
+async function connectAppStream(query = ""): Promise<AppStreamClient> {
+  const wsUrl = `${baseUrl.replace(/^https:/, "wss:")}/app/events/stream${query}`;
   const client = new AppStreamClient(
     new WebSocket(wsUrl, {
       headers: { Authorization: `Bearer ${token}` },

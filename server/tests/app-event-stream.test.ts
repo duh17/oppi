@@ -13,8 +13,12 @@ import {
 import {
   APP_EVENT_ALLOWED_TYPES,
   APP_EVENT_FORBIDDEN_SERVER_MESSAGE_TYPES,
+  APP_EVENT_REPLAY_MAX_BYTES,
+  APP_EVENT_REPLAY_MAX_EVENTS,
   AppEventStreamMux,
   isAppEventAllowedType,
+  parseAppEventResumeRequest,
+  type AppEventResumeRequest,
 } from "../src/app-event-stream.js";
 import type { AppEventMessage, ServerMessage, Session } from "../src/types.js";
 
@@ -344,5 +348,166 @@ describe("AppEventStreamMux", () => {
     expect(gitChanged).not.toHaveProperty("files");
     expect(gitChanged).not.toHaveProperty("addedLines");
     expect(gitChanged).not.toHaveProperty("removedLines");
+  });
+});
+
+describe("AppEventStreamMux resume", () => {
+  type Frame = Record<string, unknown>;
+
+  function connect(mux: AppEventStreamMux, resume?: AppEventResumeRequest): FakeWebSocket {
+    const ws = new FakeWebSocket();
+    mux.handleWebSocket(ws as unknown as WebSocket, undefined, undefined, resume);
+    return ws;
+  }
+
+  /** A numbered socket's handshake: where the stream stands. */
+  function position(ws: FakeWebSocket): { streamEpoch: string; cursor: number } {
+    const connected = ws.sent[0] as Frame;
+    expect(connected["type"]).toBe("app_events_connected");
+    return {
+      streamEpoch: connected["streamEpoch"] as string,
+      cursor: connected["cursor"] as number,
+    };
+  }
+
+  function emitPins(mux: AppEventStreamMux, revisions: number[]): void {
+    for (const revision of revisions) mux.emitPinsChanged(revision);
+  }
+
+  it("replays exactly the events a short drop missed, in order, without seq keys", () => {
+    const { mux, session } = makeMux();
+    const first = connect(mux, {});
+    emitPins(mux, [1]);
+    const { streamEpoch } = position(first);
+    const applied = (first.sent.at(-1) as Frame)["cursor"] as number;
+    first.close();
+
+    mux.emitSessionCreated(session);
+    emitPins(mux, [2]);
+    mux.emitLiveStreamsChanged();
+
+    const second = connect(mux, { streamEpoch, afterCursor: applied });
+    const frames = second.sent as unknown as Frame[];
+    expect(frames[0]).toEqual({
+      type: "app_events_connected",
+      serverTime: 1_791_650_100_000,
+      snapshotRequired: false,
+      streamEpoch,
+      cursor: applied + 3,
+    });
+    expect(frames.slice(1).map((frame) => [frame["type"], frame["cursor"]])).toEqual([
+      ["session_created", applied + 1],
+      ["pins_changed", applied + 2],
+      ["live_streams_changed", applied + 3],
+    ]);
+    expect(frames[2]).toMatchObject({ revision: 2 });
+    for (const frame of frames) {
+      expect("seq" in frame).toBe(false);
+      expect("currentSeq" in frame).toBe(false);
+    }
+
+    // Live events follow the replay on the same numbering.
+    emitPins(mux, [3]);
+    expect(second.sent.at(-1)).toMatchObject({ type: "pins_changed", cursor: applied + 4 });
+  });
+
+  it("answers a client that missed nothing with an empty replay", () => {
+    const { mux } = makeMux();
+    const first = connect(mux, {});
+    emitPins(mux, [1, 2]);
+    const { streamEpoch } = position(first);
+    first.close();
+
+    const second = connect(mux, { streamEpoch, afterCursor: 2 });
+    expect(second.sent).toEqual([
+      expect.objectContaining({ snapshotRequired: false, streamEpoch, cursor: 2 }),
+    ]);
+  });
+
+  it.each([
+    ["no cursor", () => ({})],
+    ["another boot's epoch", () => ({ streamEpoch: "other-boot", afterCursor: 0 })],
+    ["a cursor this boot never sent", (epoch: string) => ({ streamEpoch: epoch, afterCursor: 9 })],
+  ])("asks for a snapshot on %s", (_label, request: (epoch: string) => AppEventResumeRequest) => {
+    const { mux } = makeMux();
+    const first = connect(mux, {});
+    emitPins(mux, [1, 2]);
+    const { streamEpoch } = position(first);
+
+    const second = connect(mux, request(streamEpoch));
+    expect(second.sent).toEqual([
+      {
+        type: "app_events_connected",
+        serverTime: 1_791_650_100_000,
+        snapshotRequired: true,
+        streamEpoch,
+        cursor: 2,
+      },
+    ]);
+  });
+
+  it("asks for a snapshot once the ring dropped an event the client missed", () => {
+    const { mux } = makeMux();
+    const { streamEpoch } = position(connect(mux, {}));
+    emitPins(
+      mux,
+      Array.from({ length: APP_EVENT_REPLAY_MAX_EVENTS + 1 }, (_, index) => index),
+    );
+
+    const overflowed = connect(mux, { streamEpoch, afterCursor: 0 });
+    expect(overflowed.sent).toHaveLength(1);
+    expect(overflowed.sent[0]).toMatchObject({ snapshotRequired: true });
+
+    // The oldest event still held is the one after cursor 1.
+    const held = connect(mux, { streamEpoch, afterCursor: 1 });
+    expect(held.sent[0]).toMatchObject({ snapshotRequired: false });
+    expect(held.sent).toHaveLength(APP_EVENT_REPLAY_MAX_EVENTS + 1);
+  });
+
+  it("asks for a snapshot when the missed events outgrow the byte budget", () => {
+    const { mux, session } = makeMux();
+    const { streamEpoch } = position(connect(mux, {}));
+    const notice = "x".repeat(4_096);
+    const count = Math.ceil(APP_EVENT_REPLAY_MAX_BYTES / notice.length) + 1;
+    for (let index = 0; index < count; index += 1) {
+      mux.handleSessionBroadcastEvent({
+        sessionId: session.id,
+        event: {
+          type: "extension_ui_notification",
+          method: "notify",
+          message: `${index}${notice}`,
+        },
+      });
+    }
+    expect(count).toBeLessThan(APP_EVENT_REPLAY_MAX_EVENTS);
+
+    const resumed = connect(mux, { streamEpoch, afterCursor: 0 });
+    expect(resumed.sent).toHaveLength(1);
+    expect(resumed.sent[0]).toMatchObject({ snapshotRequired: true });
+  });
+
+  it("keeps today's frames for an app that does not ask for numbering", () => {
+    const { mux } = makeMux();
+    const ws = connect(mux);
+    emitPins(mux, [1]);
+
+    expect(ws.sent).toEqual([
+      { type: "app_events_connected", serverTime: 1_791_650_100_000, snapshotRequired: true },
+      { type: "pins_changed", emittedAt: 1_791_650_100_000, revision: 1 },
+    ]);
+  });
+
+  it("reads the resume request from the upgrade query", () => {
+    const parse = (query: string) => parseAppEventResumeRequest(new URLSearchParams(query));
+    expect(parse("")).toBeUndefined();
+    expect(parse("streamEpoch=e&afterCursor=3")).toBeUndefined();
+    expect(parse("resume=1")).toEqual({});
+    expect(parse("resume=1&streamEpoch=e&afterCursor=3")).toEqual({
+      streamEpoch: "e",
+      afterCursor: 3,
+    });
+    expect(parse("resume=1&streamEpoch=e&afterCursor=-1")).toEqual({});
+    expect(parse("resume=1&streamEpoch=e&afterCursor=1e3")).toEqual({});
+    expect(parse("resume=1&afterCursor=3")).toEqual({});
   });
 });

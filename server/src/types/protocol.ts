@@ -504,6 +504,8 @@ export type AppEventSessionLifecycleType =
 export interface AppEventBase {
   type: string;
   emittedAt: number;
+  /** On a numbered socket only (see `AppEventMessage`); set as the frame is sent, never by an emitter. */
+  cursor?: number;
 }
 
 export interface AppEventSessionBase extends AppEventBase {
@@ -511,11 +513,22 @@ export interface AppEventSessionBase extends AppEventBase {
   workspaceId?: string;
 }
 
+/**
+ * A socket opened with `resume=1` (capability `appEventStream` v2) gets numbered frames: every
+ * broadcast event also carries `cursor`, the server's count of events since it started, and
+ * `app_events_connected` names the server boot (`streamEpoch`) and the newest event it had sent
+ * (`cursor`). Reopening with `streamEpoch` and `afterCursor` replays every event after that one,
+ * in order, under `snapshotRequired: false`, while the server still holds them all; otherwise
+ * the answer is `snapshotRequired: true` and the client reads its lists again. Never `seq` or
+ * `currentSeq`: the app rejects an app event with either.
+ */
 export type AppEventMessage =
   | {
       type: "app_events_connected";
       serverTime: number;
-      snapshotRequired: true;
+      snapshotRequired: boolean;
+      streamEpoch?: string;
+      cursor?: number;
     }
   | (AppEventSessionBase & {
       type: AppEventSessionLifecycleType;

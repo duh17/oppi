@@ -11,6 +11,10 @@ final class AppEventStreamCoordinator {
     private var streamURL: URL?
     private var generation: UInt64 = 0
     private let refreshSnapshot: (ServerConnection, Bool) async -> Bool
+    /// Where this connection's numbered stream left off; it outlives each socket and client, so
+    /// a reconnect or a return from the background resumes. Nil until a handshake's snapshot
+    /// repair held, and again from each later snapshot handshake until its repair holds.
+    private(set) var resumePoint: AppEventResumePoint?
 
     init(
         refreshSnapshot: @escaping (ServerConnection, Bool) async -> Bool = { connection, snapshotRequired in
@@ -55,25 +59,42 @@ final class AppEventStreamCoordinator {
         connection.setAppEventStreamTransportState(.connecting)
 
         consumptionTask = Task { @MainActor [weak self, weak connection] in
-            for await event in stream {
+            for await delivery in stream {
                 guard let self,
                       let connection,
                       self.generation == activeGeneration,
                       !Task.isCancelled else { break }
+                let event = delivery.event
                 if case .connected(_, let snapshotRequired) = event {
+                    // The lists are read again: events from here on count from this handshake.
+                    if snapshotRequired { self.resumePoint = nil }
                     connection.setAppEventStreamTransportState(.connected)
                     // Repair may leave lastSyncFailed set; keep the socket so
                     // late-failure follow-up and live events can still recover
                     // without a permanent teardown.
-                    _ = await self.refreshSnapshot(connection, snapshotRequired)
+                    let repaired = await self.refreshSnapshot(connection, snapshotRequired)
                     guard self.generation == activeGeneration, !Task.isCancelled else { break }
+                    // A failed repair leaves no point, so the next socket reads the lists again.
+                    if snapshotRequired, repaired, let streamEpoch = delivery.streamEpoch, let cursor = delivery.cursor {
+                        self.resumePoint = AppEventResumePoint(streamEpoch: streamEpoch, cursor: cursor)
+                    }
+                    connection.handleAppEvent(event)
+                    continue
                 }
+                // A replay of an event this connection applied before its socket dropped.
+                if let cursor = delivery.cursor, let point = self.resumePoint, cursor <= point.cursor { continue }
                 connection.handleAppEvent(event)
+                if let cursor = delivery.cursor { self.resumePoint?.cursor = cursor }
             }
             guard let self, self.generation == activeGeneration else { return }
             self.consumptionTask = nil
             connection?.setAppEventStreamTransportState(.disconnected)
         }
+    }
+
+    /// The connection now talks to another server: its next socket reads the lists again.
+    func forgetResumePoint() {
+        resumePoint = nil
     }
 
     /// Sends one client frame on the current client's live socket; false when there is none.

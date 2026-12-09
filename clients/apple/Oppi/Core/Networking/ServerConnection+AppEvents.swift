@@ -10,14 +10,18 @@ extension ServerConnection {
     /// `ChatSessionManager.routeToTimeline(...)` / `TimelineReducer`.
     func handleAppEvent(_ event: AppEventMessage) {
         switch event {
-        case .connected:
-            Task { await refreshPairingApprovals() }
-            // A pin changed while the stream was down sends no event; read the list again. Session
-            // rows, panes, and the chat menu say Pin or Unpin, so the list is read now.
+        case .connected(_, let snapshotRequired):
+            // A resumed handshake replays every request and settlement it missed, so the
+            // approvals are read again only when their last read is out or failed.
+            if snapshotRequired || !pairingApprovals.isCurrent {
+                Task { await refreshPairingApprovals() }
+            }
+            // Read again on every handshake: a pin's status (a file or folder gone or back, a
+            // workspace deleted) and a stream's viewer count change with no event. Session rows,
+            // panes, and the chat menu say Pin or Unpin, so the list is read now.
             if pinsAvailable, let apiClient {
                 Task { await pins.refresh(api: apiClient) }
             }
-            // A stream that went live or was stopped while the stream was down sent no event.
             liveStreams.noteChanged(api: apiClient)
             // A new socket has declared nothing yet: the server asks only an app that did.
             if let currentServerId {
