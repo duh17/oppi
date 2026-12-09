@@ -513,15 +513,27 @@ extension BrowserPaneViewController: WKNavigationDelegate, WKUIDelegate {
     /// certificate names the full name, so the short one fails the check.
     /// `triedHTTP`: an address typed with no scheme was also tried over http,
     /// which did not open either, so that is no longer a thing to try. The
-    /// pane never bypasses the check.
-    static func certificateMessage(host: String?, triedHTTP: Bool) -> String {
+    /// pane never bypasses the check. `tailnetSuffix`: the learned MagicDNS
+    /// suffix (a Headscale tailnet's), which makes a truer example than ts.net.
+    static func certificateMessage(
+        host: String?,
+        triedHTTP: Bool,
+        tailnetSuffix: String? = TailnetHostMatch.current.learnedSuffix
+    ) -> String {
         let name = host ?? String(localized: "This site")
         var message = String(localized: "\(name) didn\u{2019}t offer a secure connection this device trusts: its certificate is for another name, or isn\u{2019}t trusted. Oppi doesn\u{2019}t skip that check.")
         if triedHTTP { message += " " + String(localized: "Oppi also tried http://, which didn\u{2019}t open either.") }
         guard let host, !host.contains("."), !host.contains(":") else { return message }
-        let hint = triedHTTP
-            ? String(localized: "Try the full name its certificate is for, such as \(host).your-tailnet.ts.net on Tailscale.")
-            : String(localized: "Try the full name its certificate is for, such as \(host).your-tailnet.ts.net on Tailscale, or http:// if it doesn\u{2019}t use HTTPS.")
+        let hint = switch (tailnetSuffix, triedHTTP) {
+        case let (suffix?, true):
+            String(localized: "Try the full name its certificate is for, such as \(host).\(suffix) on your tailnet.")
+        case let (suffix?, false):
+            String(localized: "Try the full name its certificate is for, such as \(host).\(suffix) on your tailnet, or http:// if it doesn\u{2019}t use HTTPS.")
+        case (nil, true):
+            String(localized: "Try the full name its certificate is for, such as \(host).your-tailnet.ts.net on Tailscale.")
+        case (nil, false):
+            String(localized: "Try the full name its certificate is for, such as \(host).your-tailnet.ts.net on Tailscale, or http:// if it doesn\u{2019}t use HTTPS.")
+        }
         return message + " " + hint
     }
 

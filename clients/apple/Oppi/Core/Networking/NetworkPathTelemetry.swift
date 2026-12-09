@@ -65,9 +65,11 @@ enum NetworkPathTelemetry {
         interfaceKind.withLock { $0 }
     }
 
+    /// `.tailscale` for any tailnet name, a learned MagicDNS suffix (Headscale)
+    /// included: the tag says which kind of host, never which tailnet.
     static func hostKind(for host: String) -> TelemetryTag.HostKind {
         let normalized = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if TailnetHostMatch.isTailscaleName(normalized) { return .tailscale }
+        if TailnetTransportRoute.routes(host: normalized) { return .tailscale }
         if ServerTLSTrustPolicy.isIPLiteral(normalized) { return .ip }
         if normalized == "localhost" || normalized.hasSuffix(".localhost") || normalized.hasSuffix(".local") {
             return .local

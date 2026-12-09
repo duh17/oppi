@@ -189,12 +189,18 @@ struct BrowserPaneSchemeFallbackTests {
 
     /// Both failed: the copy says what was tried, and no longer offers http://.
     @Test func theErrorCopyFitsBothAttemptsFailing() {
-        let single = BrowserPaneViewController.certificateMessage(host: "mac-mini", triedHTTP: false)
+        let single = BrowserPaneViewController.certificateMessage(host: "mac-mini", triedHTTP: false, tailnetSuffix: nil)
         #expect(single.contains("http:// if it doesn\u{2019}t use HTTPS"))
-        let both = BrowserPaneViewController.certificateMessage(host: "mac-mini", triedHTTP: true)
+        let both = BrowserPaneViewController.certificateMessage(host: "mac-mini", triedHTTP: true, tailnetSuffix: nil)
         #expect(both.contains("also tried http://"))
         #expect(!both.contains("if it doesn\u{2019}t use HTTPS"))
         #expect(both.contains("mac-mini.your-tailnet.ts.net"))
+        // A Headscale tailnet's learned suffix is the example, not ts.net.
+        for triedHTTP in [false, true] {
+            let headscale = BrowserPaneViewController.certificateMessage(host: "mac-mini", triedHTTP: triedHTTP, tailnetSuffix: "oppi.test")
+            #expect(headscale.contains("mac-mini.oppi.test"))
+            #expect(!headscale.contains("ts.net"))
+        }
         let refused = NSError(domain: NSURLErrorDomain, code: NSURLErrorCannotConnectToHost, userInfo: [NSLocalizedDescriptionKey: "Could not connect to the server."])
         #expect(BrowserPaneViewController.bothFailedMessage(refused) == "Could not connect to the server. Oppi tried https:// and then http://.")
     }

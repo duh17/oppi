@@ -135,7 +135,8 @@ enum ClientLog {
             return "localhost"
         }
 
-        if normalized.hasSuffix(".ts.net") || normalized.hasSuffix(".beta.tailscale.net") {
+        // Any tailnet name, a learned MagicDNS suffix (Headscale) included.
+        if TailnetTransportRoute.routes(host: normalized) {
             return "tailscale"
         }
 

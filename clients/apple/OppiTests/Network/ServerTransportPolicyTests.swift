@@ -95,6 +95,21 @@ struct ServerTransportPolicyTests {
         #expect(NetworkPathTelemetry.hostKind(for: "example.com") == .dns)
     }
 
+    /// A Headscale name under the learned suffix is a tailnet host, in the
+    /// uploaded tag and in client logs; nothing else under it changes.
+    @Test func learnedTailnetNamesClassifyAsTailscale() {
+        TailnetHostMatch.$_currentForTesting.withValue(TailnetHostMatch(learnedSuffix: "oppi.test")) {
+            #expect(NetworkPathTelemetry.hostKind(for: "mac.oppi.test") == .tailscale)
+            #expect(NetworkPathTelemetry.hostKind(for: "mac.evil-oppi.test") == .dns)
+            #expect(ClientLog.hostKind("Mac.Oppi.Test") == "tailscale")
+            #expect(ClientLog.hostKind("mac.evil-oppi.test") == "hostname")
+        }
+        TailnetHostMatch.$_currentForTesting.withValue(.tailscale) {
+            #expect(NetworkPathTelemetry.hostKind(for: "mac.oppi.test") == .dns)
+            #expect(ClientLog.hostKind("mac.oppi.test") == "hostname")
+        }
+    }
+
     private func makeCredentials() -> ServerCredentials {
         ServerCredentials(
             host: "server.tail00000.ts.net",

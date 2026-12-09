@@ -293,15 +293,20 @@ enum SSHTerminalPathResolution {
 enum SSHTerminalServerMatch {
     /// The id of the paired server for `host`, if one names the same machine.
     /// A tailnet FQDN and its short name are the same machine: `mac-studio`
-    /// and `mac-studio.tail1234.ts.net` both reach the server.
-    static func serverId(forHost host: String, paired: [(id: String, host: String)]) -> String? {
+    /// and `mac-studio.tail1234.ts.net` (or a Headscale tailnet's
+    /// `mac-studio.oppi.test`) both reach the server.
+    static func serverId(
+        forHost host: String,
+        paired: [(id: String, host: String)],
+        hostMatch: TailnetHostMatch = .current
+    ) -> String? {
         let target = normalize(host)
         guard !target.isEmpty else { return nil }
         func matches(_ server: (id: String, host: String)) -> Bool {
             let candidate = normalize(server.host)
             if candidate == target { return true }
-            if isTailnetName(candidate), shortName(candidate) == target { return true }
-            if isTailnetName(target), shortName(target) == candidate { return true }
+            if hostMatch.contains(candidate), shortName(candidate) == target { return true }
+            if hostMatch.contains(target), shortName(target) == candidate { return true }
             return false
         }
         // An exact name wins outright; anything else must be unambiguous, or
@@ -316,10 +321,6 @@ enum SSHTerminalServerMatch {
         var value = host.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if value.hasSuffix(".") { value.removeLast() }
         return value
-    }
-
-    static func isTailnetName(_ host: String) -> Bool {
-        host.hasSuffix(".ts.net") || host.hasSuffix(".beta.tailscale.net")
     }
 
     private static func shortName(_ host: String) -> String {

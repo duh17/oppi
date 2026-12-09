@@ -105,13 +105,13 @@ enum ServerConnectionLanePresentation {
         // its way reconnects this device.
         if state == .unpaired { return DevicePairingState.unpairedTitle(serverName: server.name) }
         if isPreparing, state != .connected {
-            return TailnetHostMatch.isTailscaleName(server.host)
+            return TailnetTransportRoute.routes(host: server.host)
                 ? "Connecting over Tailscale"
                 : "Connecting over HTTPS/WSS"
         }
 
         guard let connection, connection.credentials != nil else {
-            return TailnetHostMatch.isTailscaleName(server.host)
+            return TailnetTransportRoute.routes(host: server.host)
                 ? "Tailscale unavailable"
                 : "HTTPS/WSS server unavailable"
         }
@@ -144,12 +144,14 @@ enum ServerConnectionLanePresentation {
 
     /// User-facing path. `in-app Tailscale` only when the embedded SOCKS proxy is
     /// published; MagicDNS without it is still Tailscale (system VPN or resolver).
+    /// A tailnet name includes one under a learned MagicDNS suffix (Headscale):
+    /// the node is Tailscale's whichever control server it signs in to.
     private static func laneDescription(server: PairedServer, connection: ServerConnection) -> String {
         if connection.transportPath == .lan {
             return "local network"
         }
         let host = connection.credentials?.host ?? server.host
-        guard TailnetHostMatch.isTailscaleName(host) else {
+        guard TailnetTransportRoute.routes(host: host) else {
             return "paired HTTPS"
         }
         return connection.route.configuredSOCKSGeneration != 0 ? "in-app Tailscale" : "Tailscale"

@@ -162,7 +162,8 @@ struct SSHOppiStatus: Equatable, Sendable {
     }
 
     /// Oppi serves HTTPS with a Tailscale certificate, which the iPhone's
-    /// same-account pairing and `*.ts.net` connection both need.
+    /// same-account pairing and a `*.ts.net` connection both need. A Headscale
+    /// name connects with any certificate the device trusts.
     var servesTailscaleHTTPS: Bool {
         transport?.lowercased() == "https" && tlsMode?.lowercased() == "tailscale"
     }

@@ -201,9 +201,11 @@ struct RexDirectStore: @unchecked Sendable {
 /// or a Headscale tailnet's MagicDNS name), or a listener on the host's own
 /// Tailscale (`tailnet://:PORT`), plain HTTP to the host's tailnet address,
 /// which WireGuard already encrypts. Plain HTTP goes only to a tailnet
-/// address (100.64.0.0/10 or fd7a:115c:a1e0::/48) or a `*.ts.net` MagicDNS
-/// name, which only Tailscale resolves; never to another name, which could
-/// resolve off the tailnet.
+/// address (100.64.0.0/10 or fd7a:115c:a1e0::/48) or a Tailscale MagicDNS
+/// name (`TailnetHostMatch.isTailscaleName`), which only Tailscale resolves;
+/// never to another name, which could resolve off the tailnet. A Headscale
+/// name is not one: its base domain may be public, and a saved entry is
+/// checked again on every read, so it must not hang on a learned suffix.
 struct RexTailnetHost: Codable, Hashable, Sendable, Identifiable {
     /// What names the Rex, its key in the store: a lowercased MagicDNS name
     /// without the root dot (`rex.tail1234.ts.net`), with `:port` when it is
@@ -262,10 +264,10 @@ struct RexTailnetHost: Codable, Hashable, Sendable, Identifiable {
     /// trailing slash, and the root dot do not matter. A name
     /// (`<device>.<domain>`, each label a DNS label, two or more) is `https`,
     /// on 443 unless a port is given, or with `http://` and a port, plain HTTP
-    /// to a `*.ts.net` name. A tailnet address (100.64.0.0/10 or
+    /// to a Tailscale name (`*.ts.net`). A tailnet address (100.64.0.0/10 or
     /// fd7a:115c:a1e0::/48) needs its port and is `http`. Anything else is
     /// nil: another scheme, a path, a query, a user, an address off the
-    /// tailnet, plain HTTP to a name outside `ts.net`, or HTTPS to an address.
+    /// tailnet, plain HTTP to any other name, or HTTPS to an address.
     static func normalized(_ text: String) -> (String, URL)? {
         var value = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         var scheme: String?
@@ -313,7 +315,7 @@ struct RexTailnetHost: Codable, Hashable, Sendable, Identifiable {
         if scheme == "http" {
             // Rex's `tailnet://` listener by the machine's MagicDNS name, which
             // only Tailscale resolves: `http://build.<tailnet>.ts.net:7297`.
-            guard host.hasSuffix(".ts.net"), let port else { return nil }
+            guard TailnetHostMatch.isTailscaleName(host), let port else { return nil }
             let address = "http://\(host):\(port)"
             return URL(string: address).map { (address, $0) }
         }

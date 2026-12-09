@@ -222,7 +222,7 @@ final class SSHTerminalSetupViewController: ListScreenController<
     }
 
     private var hostFooter: String {
-        var text = String(localized: "Remote Login (sshd) must be enabled. When Oppi’s Tailscale node is running, *.ts.net hosts use it; other hosts use your current network.")
+        var text = String(localized: "Remote Login (sshd) must be enabled. When Oppi’s Tailscale node is running, your tailnet’s names (such as *.ts.net) use it; other hosts use your current network.")
         if profile.authentication == .deviceKey {
             text += "\n\nA sudo password is optional. It stays in this device’s private Keychain, and at a terminal password prompt Fill Password types it after Face ID, Touch ID, or your passcode, without pressing Return. It goes to whatever program on that terminal shows the prompt. Changing the host, port, or user removes it."
         }

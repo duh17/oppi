@@ -245,6 +245,18 @@ struct SSHTerminalServerMatchTests {
         #expect(SSHTerminalServerMatch.serverId(forHost: "192.0.2.10", paired: paired) == "box")
     }
 
+    /// A Headscale name under the learned suffix shortens like a ts.net name;
+    /// with nothing learned it is just another name.
+    @Test func learnedTailnetNameAndShortNameAreTheSameMachine() {
+        let paired: [(id: String, host: String)] = [(id: "studio", host: "mac-studio.oppi.test")]
+        let headscale = TailnetHostMatch(learnedSuffix: "oppi.test")
+        #expect(SSHTerminalServerMatch.serverId(forHost: "mac-studio", paired: paired, hostMatch: headscale) == "studio")
+        #expect(SSHTerminalServerMatch.serverId(
+            forHost: "mac-studio.oppi.test", paired: [(id: "short", host: "mac-studio")], hostMatch: headscale
+        ) == "short")
+        #expect(SSHTerminalServerMatch.serverId(forHost: "mac-studio", paired: paired, hostMatch: .tailscale) == nil)
+    }
+
     @Test func twoServersWithTheSameShortNameMatchNothing() {
         let ambiguous: [(id: String, host: String)] = [
             (id: "a", host: "mac-studio.a1.ts.net"),

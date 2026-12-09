@@ -78,8 +78,8 @@
       "reason": "Cross-system map: runtime topology, ownership and projection, transport map, and cross-system invariants (~755 words; headroom max(15%, 100 words))."
     },
     "dev/networking.md": {
-      "words": 1330,
-      "reason": "Transport owners and trust boundaries: credentials, pairing, iOS routing, reverse-proxy trust, embedded Tailscale, and SSH setup (~1,240 words; headroom kept within prior cap)."
+      "words": 1600,
+      "reason": "Transport owners and trust boundaries: credentials, pairing, iOS routing, reverse-proxy trust, embedded Tailscale with a custom control server (Headscale), and SSH setup (~1,590 words)."
     },
     "dev/telemetry.md": {
       "words": 2040,

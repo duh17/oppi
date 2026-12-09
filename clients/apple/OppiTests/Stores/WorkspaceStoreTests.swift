@@ -529,25 +529,29 @@ struct ServerBadgeConnectionStateTests {
     @Test func preparingAndUnavailableStatusNamesPairedHostLane() throws {
         let cases = [
             ("studio.tailnet.ts.net", "Connecting over Tailscale", "Tailscale unavailable"),
+            ("studio.oppi.test", "Connecting over Tailscale", "Tailscale unavailable"),
             ("paired.test", "Connecting over HTTPS/WSS", "HTTPS/WSS server unavailable")
         ]
-        for (host, preparingTitle, unavailableTitle) in cases {
-            let server = try #require(PairedServer(from: laneCredentials(host: host), sortOrder: 0))
-            // A not-yet-configured connection must read the saved host just like nil.
-            let connections: [ServerConnection?] = [nil, ServerConnection()]
-            for connection in connections {
-                #expect(ServerConnectionLanePresentation.title(
-                    server: server,
-                    connection: connection,
-                    state: .connecting,
-                    isPreparing: true
-                ) == preparingTitle)
-                #expect(ServerConnectionLanePresentation.title(
-                    server: server,
-                    connection: connection,
-                    state: .disconnected,
-                    isPreparing: false
-                ) == unavailableTitle)
+        // `studio.oppi.test` is a tailnet name under a Headscale tailnet's learned suffix.
+        try TailnetHostMatch.$_currentForTesting.withValue(TailnetHostMatch(learnedSuffix: "oppi.test")) {
+            for (host, preparingTitle, unavailableTitle) in cases {
+                let server = try #require(PairedServer(from: laneCredentials(host: host), sortOrder: 0))
+                // A not-yet-configured connection must read the saved host just like nil.
+                let connections: [ServerConnection?] = [nil, ServerConnection()]
+                for connection in connections {
+                    #expect(ServerConnectionLanePresentation.title(
+                        server: server,
+                        connection: connection,
+                        state: .connecting,
+                        isPreparing: true
+                    ) == preparingTitle)
+                    #expect(ServerConnectionLanePresentation.title(
+                        server: server,
+                        connection: connection,
+                        state: .disconnected,
+                        isPreparing: false
+                    ) == unavailableTitle)
+                }
             }
         }
     }

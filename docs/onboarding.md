@@ -78,7 +78,7 @@ A code works once: it is used up when the server accepts the pairing or queues i
 | Network | Works when | Pair with |
 |---|---|---|
 | Same Wi-Fi | The server listens on the local network. It does not by default: run `oppi config set host 0.0.0.0` and restart. | `oppi pair` |
-| Tailscale | The phone and the server are on the same tailnet, through Oppi's in-app connection or the Tailscale app. | **Set Up a Computer**, or `oppi pair --host <name>.ts.net` |
+| Tailscale | The phone and the server are on the same tailnet, through Oppi's in-app connection or the Tailscale app. | **Set Up a Computer**, or `oppi pair --host <name>.ts.net` ([Headscale](#headscale-or-another-control-server)) |
 | Public HTTPS URL | A reverse proxy you run serves Oppi at a public hostname. | `oppi pair` after setting `publicUrl` ([Reverse proxy](server-admin.md#reverse-proxy)) |
 
 - `--host` takes a hostname or IP only, with no scheme or port.
@@ -92,6 +92,23 @@ A code works once: it is used up when the server accepts the pairing or queues i
 
   On its first start the server chooses Tailscale TLS by itself when `tailscale cert` can issue a certificate, and a self-signed certificate otherwise.
 - When the macOS firewall asks whether `node` may accept incoming connections, choose **Allow**.
+
+### Headscale or another control server
+
+On iPhone and iPad, Oppi's in-app Tailscale connection can sign in to a control server you run, such as Headscale, instead of Tailscale. On a Mac, use a Tailscale client that you point at your server.
+
+1. In Oppi, set **Settings → Tailscale → Control Server** to the server's `https://` address. Leave it blank to use Tailscale. Changing it signs Oppi out of the current tailnet.
+2. Choose **Connect to Tailscale** and sign in, then approve the device on your server: run the `headscale auth register …` command its sign-in page shows, or use its web UI.
+3. Turn MagicDNS on in the server (`dns.magic_dns: true` on Headscale). Oppi learns your tailnet's MagicDNS domain only with MagicDNS on.
+
+   The control server you pick decides that domain (`dns.base_domain` on Headscale). While Oppi's in-app connection runs, Oppi sends every paired server under that domain only through it, never over your normal network, even if the connection fails. `*.ts.net` names still fall back to the Tailscale VPN app when the in-app connection is gone. With the in-app connection off, every server uses your normal network.
+4. Give the Oppi server a certificate the phone trusts for its MagicDNS name, then run `oppi pair --host <name>.<your-base-domain>`. Either:
+   - a certificate from a public certificate authority (`tls.mode manual`; the base domain must be a public domain you control), or
+   - Oppi's self-signed certificate, after you install its CA on the phone. The CA is `tls/self-signed/ca.crt` in the server's data directory. Open it on the phone, install the profile, then turn on full trust for it in **Settings → General → About → Certificate Trust Settings**.
+
+   `tls.mode tailscale` needs Headscale 0.30 or later, which can issue certificates through `tailscale cert`. Pairing from the Online Machines list needs it too. On older versions the server uses a self-signed certificate.
+
+The Share extension cannot use the in-app connection, with Tailscale or with your own control server. It reaches the server through the Tailscale app or another network.
 
 ## Keep it running
 

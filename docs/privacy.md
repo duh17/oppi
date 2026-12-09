@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-05_
+_Last updated: 2026-12-09_
 
 This policy describes the current Oppi Apple client and the Oppi server that you run yourself. Oppi is a native client for a paired, self-hosted Oppi server. That server runs Pi through its SDK; Pi does not ship a server mode. Oppi provides no hosted account service, central session store, or Oppi-operated external analytics service. Its only hosted service is the optional push relay described under [Push notifications](#push-notifications). Pi may collect its own install or update telemetry outside this policy; see Pi's documentation.
 
@@ -19,7 +19,7 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 - Before your content first goes to one of those services, the app names it, says what is sent, and asks; nothing is sent until you tap **Allow**. See [AI sharing consent](#ai-sharing-consent).
 - Public builds upload diagnostics only after you enable **Settings → Privacy & Security → Send Diagnostics**, and they go to your paired server, not a hosted Oppi service.
 - Push notifications and Live Activities are off until you turn them on for a server, and a server operator can turn push off for that server. When on, alert content is encrypted on your server to a key only your device holds; a push relay and Apple carry it without being able to read it. See [Push notifications](#push-notifications).
-- Signing in to Tailscale in the app (optional) makes the app its own device on your tailnet, registered with Tailscale. See [Tailscale](#tailscale).
+- Signing in to Tailscale in the app (optional) makes the app its own device on your tailnet, registered with the control server you choose: Tailscale, unless you set your own, such as Headscale. See [Tailscale](#tailscale).
 - Remote connections use authenticated HTTPS/WSS, including LAN and Tailscale HTTPS. The network path can see ordinary connection metadata such as IP addresses, hostnames, timing, and traffic volume.
 - Unsaved workspace file edits are kept as protected draft files in the app's sandbox until the paired server confirms the save, or until you choose Use Disk Version.
 - Removing a server from the app removes its local pairing credential and the session history, lists, and file indexes cached for it on this device. It does not delete the server, workspace files, session history on the server, provider data, or backups.
@@ -179,11 +179,16 @@ Turn the experiment off to stop reading, or remove Oppi's calendar access in iOS
 
 ## Tailscale
 
-Oppi's Tailscale connection is off until you choose **Connect to Tailscale** (in **Settings → Tailscale** or **Set Up a Computer**) and sign in to your own Tailscale account. Oppi then runs its own Tailscale node in the app, named `oppi-ios`, which joins your tailnet as a separate device. Like any Tailscale device, it registers with Tailscale's coordination server: its node keys, its name, its operating system, and the network addresses at which peers can reach it. Tailscale's privacy policy and your Tailscale account settings apply. Traffic to your other devices is encrypted end to end, and Tailscale's relays can carry it when there is no direct path. The node does not upload logs to Tailscale. Its keys and sign-in state stay in the app's container and are excluded from device backups. **Disconnect** in **Settings → Tailscale** stops the node; to delete its registration, remove the device from your tailnet in Tailscale's admin console.
+Oppi's Tailscale connection is off until you choose **Connect to Tailscale** (in **Settings → Tailscale** or **Set Up a Computer**) and sign in. Oppi then runs its own Tailscale node in the app, named `oppi-ios`, which joins your tailnet as a separate device. Like any Tailscale device, it registers with the tailnet's control server: its node keys, its name, its operating system, and the network addresses at which peers can reach it. That server is Tailscale's coordination server unless you set **Settings → Tailscale → Control Server** to one you choose, such as Headscale.
+
+- With Tailscale, Tailscale's privacy policy and your Tailscale account settings apply.
+- With your own control server, its operator receives what Tailscale would, and Tailscale's privacy policy does not cover it. If this device cannot look up that server's name, or cannot connect to the addresses it got, the node can ask Tailscale's public relay servers to look the name up, so Tailscale sees the name and this device's IP address. A control server address that is an IP address is never looked up.
+
+Traffic to your other devices is encrypted end to end, and the relays your control server lists can carry it when there is no direct path. The node does not upload logs to Tailscale. Its keys and sign-in state stay in the app's container and are excluded from device backups; changing the control server deletes them, which signs the node out. **Disconnect** in **Settings → Tailscale** stops the node; to delete its registration, remove the device from your tailnet in your control server's admin console or CLI.
 
 ## Terminal
 
-Terminal connects from this device directly to an SSH host you add, not through the Oppi server. A host under `*.ts.net` connects through Oppi's Tailscale node while it runs, and Tailscale may relay the encrypted traffic; other hosts use your current network. Nothing connects until you add a host and tap Connect. Oppi shows the host's key fingerprint first and sends no credentials until you trust it. Everything you type, paste, or dictate into a terminal goes to that host, and its programs decide what to do with it.
+Terminal connects from this device directly to an SSH host you add, not through the Oppi server. A host on your tailnet (a `*.ts.net` name, or a name under your own control server's MagicDNS domain) connects through Oppi's Tailscale node while it runs, and your tailnet's relays may carry the encrypted traffic; other hosts use your current network. Nothing connects until you add a host and tap Connect. Oppi shows the host's key fingerprint first and sends no credentials until you trust it. Everything you type, paste, or dictate into a terminal goes to that host, and its programs decide what to do with it.
 
 A pasted image or file attached from the terminal is saved on the host in a private owner-only folder (`oppi-ssh-<uid>`) under its `$TMPDIR` (or `/tmp` without one), and its path is typed into the shell. Oppi does not delete it; it stays until the host's temporary-folder cleanup removes it. A program on the host can copy text to this device's clipboard while you view its terminal. That copy stays on this device (it does not reach Universal Clipboard), and a host can never read your clipboard or a file on this device. Terminal notifications appear only as cards inside Oppi. If the SSH host is also a server you paired, opening a path from the terminal reads that file through the paired server, not over SSH.
 
