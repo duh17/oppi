@@ -192,7 +192,8 @@ describe("sandbox git: repository-controlled execution", () => {
       addedLines: 2,
       removedLines: 1,
     });
-    expect(status.recentCommits.map((commit) => commit.message)).toEqual(["second", "first"]);
+    expect(status.recentCommits).toEqual([]);
+    expect(status.lastCommitMessage).toBe("second");
     expect(status.files.map((file) => [file.status, file.path]).sort()).toEqual([
       [" M", "a.txt"],
       ["??", "b.md"],
@@ -219,7 +220,13 @@ describe("sandbox git: repository-controlled execution", () => {
       trust,
       path: "a.txt",
     });
-    expect(reviewDiff).toMatchObject({ baselineText: "two\n", currentText: "six\n" });
+    expect(reviewDiff).toMatchObject({ baselineText: "", currentText: "six\n" });
+    expect(
+      reviewDiff.hunks.flatMap((hunk) => hunk.lines.map((line) => [line.kind, line.text])),
+    ).toEqual([
+      ["removed", "two"],
+      ["added", "six"],
+    ]);
 
     expect(markerLines(marker)).toEqual([]);
   });

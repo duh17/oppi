@@ -57,7 +57,8 @@ export interface WorkspaceReviewDiffHunk {
 export interface WorkspaceReviewDiffResponse {
   workspaceId: string;
   path: string;
-  baselineText: string;
+  /** Kept as an empty string for non-optional client decoders; diffs come from `hunks`. */
+  baselineText: "";
   currentText: string;
   addedLines: number;
   removedLines: number;

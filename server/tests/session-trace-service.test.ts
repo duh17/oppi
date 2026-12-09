@@ -657,7 +657,7 @@ describe("SessionTraceService", () => {
       diff: {
         workspaceId: "ws-1",
         path: "file.txt",
-        baselineText: "hello\nold\nbye",
+        baselineText: "",
         currentText: "hello\nnew\nbye",
         addedLines: 1,
         removedLines: 1,
@@ -666,6 +666,16 @@ describe("SessionTraceService", () => {
       },
     });
     expect(result.kind === "ok" ? result.diff.hunks.length : 0).toBeGreaterThan(0);
+    expect(
+      result.kind === "ok"
+        ? result.diff.hunks[0]?.lines.map((line) => [line.kind, line.text])
+        : [],
+    ).toEqual(
+      expect.arrayContaining([
+        ["removed", "old"],
+        ["added", "new"],
+      ]),
+    );
   });
 
   it("does not read home files for an empty-folder sandbox overall diff", async () => {

@@ -162,7 +162,7 @@ describe("GET /workspaces/:wid/git/diff", () => {
 
       expect(body.workspaceId).toBe("w1");
       expect(body.path).toBe("review.swift");
-      expect(body.baselineText).toContain("oldName");
+      expect(body.baselineText).toBe("");
       expect(body.currentText).toContain("newName");
       expect(body.addedLines).toBe(1);
       expect(body.removedLines).toBe(1);

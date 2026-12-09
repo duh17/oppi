@@ -12,7 +12,7 @@ import { join } from "node:path";
 
 import { execGit, isGitRepository, type GitTrust } from "./git-safe.js";
 import { expandHome } from "./path-utils.js";
-import type { GitCommitSummary, GitFileStatus, GitStatus, WorkspaceGitSummary } from "./types.js";
+import type { GitFileStatus, GitStatus, WorkspaceGitSummary } from "./types.js";
 
 const FILE_CAP = 500;
 
@@ -139,11 +139,8 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
     return empty;
   }
 
-  const RECENT_COMMITS_CAP = 20;
-  const COMMIT_RECORD_SEP = "---commit-sep---";
-
   // Run all git commands in parallel
-  const [branchOut, shaOut, statusOut, stashOut, logOut, upstreamOut, numstatOut, recentOut] =
+  const [branchOut, shaOut, statusOut, stashOut, logOut, upstreamOut, numstatOut] =
     await Promise.all([
       git(trust, resolved, ["branch", "--show-current"]),
       git(trust, resolved, ["rev-parse", "--short", "HEAD"]),
@@ -152,11 +149,6 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
       git(trust, resolved, ["log", "-1", "--format=%s%n%aI"]),
       git(trust, resolved, ["rev-list", "--left-right", "--count", "@{u}...HEAD"]),
       git(trust, resolved, ["diff-index", "--numstat", "HEAD", "--"]),
-      git(trust, resolved, [
-        "log",
-        `--max-count=${RECENT_COMMITS_CAP}`,
-        `--format=%h${COMMIT_RECORD_SEP}%s${COMMIT_RECORD_SEP}%aI`,
-      ]),
     ]);
 
   // Branch (empty string means detached HEAD)
@@ -279,18 +271,6 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
     }
   }
 
-  // Recent commits
-  const recentCommits: GitCommitSummary[] = [];
-  if (recentOut) {
-    const lines = recentOut.split("\n").filter((l) => l.length > 0);
-    for (const line of lines) {
-      const parts = line.split(COMMIT_RECORD_SEP);
-      if (parts.length >= 3) {
-        recentCommits.push({ sha: parts[0], message: parts[1], date: parts[2] });
-      }
-    }
-  }
-
   return {
     isGitRepo: true,
     branch,
@@ -307,7 +287,7 @@ export async function getGitStatus(dir: string, trust: GitTrust): Promise<GitSta
     stashCount,
     lastCommitMessage,
     lastCommitDate,
-    recentCommits,
+    recentCommits: [],
   };
 }
 

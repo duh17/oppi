@@ -18,15 +18,6 @@ export interface GitFileStatus extends GitFileChange {
   status: string;
 }
 
-export interface GitCommitSummary {
-  /** Short SHA (7-char) */
-  sha: string;
-  /** Commit subject line */
-  message: string;
-  /** ISO timestamp */
-  date: string;
-}
-
 /** A ref that points at a commit in the graph, from `git log --format=%D`. */
 export interface GitGraphRef {
   /**
@@ -118,6 +109,6 @@ export interface GitStatus {
   lastCommitMessage: string | null;
   /** ISO timestamp of most recent commit */
   lastCommitDate: string | null;
-  /** Recent commits (newest first, capped at 20) */
-  recentCommits: GitCommitSummary[];
+  /** Kept as an empty array for non-optional client decoders; commit history comes from `/git/graph`. */
+  recentCommits: [];
 }

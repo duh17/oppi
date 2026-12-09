@@ -231,9 +231,10 @@ describe("credential files in Git reads", () => {
     const review = await getWorkspaceRoute(dir, "/workspaces/ws-1/git/diff", { path: ".env" });
     expect(review.status).toBe(200);
     expect(JSON.parse(review.body.toString("utf8"))).toMatchObject({
-      baselineText: "TOKEN=old\n",
+      baselineText: "",
       currentText: "TOKEN=live\n",
     });
+    expect(review.body.toString("utf8")).toContain("TOKEN=old");
     const commit = await getWorkspaceRoute(dir, `/workspaces/ws-1/git/commits/${sha}/diff`, {
       path: ".env",
     });

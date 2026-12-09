@@ -1,7 +1,16 @@
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
+import { HOST_GIT_TRUST } from "../src/git-safe.js";
 import type { WorkspaceReviewDiffHunk, WorkspaceReviewDiffLine } from "../src/types.js";
-import { applyWordSpansToNumberedHunks } from "../src/workspace-review-diff.js";
+import {
+  applyWordSpansToNumberedHunks,
+  buildWorkspaceReviewDiff,
+} from "../src/workspace-review-diff.js";
 
 function line(
   kind: WorkspaceReviewDiffLine["kind"],
@@ -169,5 +178,52 @@ describe("applyWordSpansToNumberedHunks", () => {
     applyWordSpansToNumberedHunks(hunks);
 
     expect(hunks[0]?.lines.every((entry) => entry.spans === undefined)).toBe(true);
+  });
+});
+
+describe("buildWorkspaceReviewDiff", () => {
+  it("omits baselineText content (sends empty string) while keeping currentText and hunks", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "oppi-review-diff-baseline-"));
+    try {
+      const git = (...args: string[]) => execFileSync("git", args, { cwd: dir, stdio: "pipe" });
+      git("init", "-b", "main");
+      git("config", "user.email", "test@example.com");
+      git("config", "user.name", "Test");
+
+      const lines = Array.from(
+        { length: 1024 },
+        (_, i) => `export const line_${String(i).padStart(4, "0")} = "payload_${"x".repeat(26)}_${i}";`,
+      );
+      const original = `${lines.join("\n")}\n`;
+      writeFileSync(join(dir, "module.ts"), original, "utf8");
+      git("add", "module.ts");
+      git("commit", "-m", "initial");
+
+      lines[500] = lines[500]!.replace("payload_", "updated_");
+      const updated = `${lines.join("\n")}\n`;
+      writeFileSync(join(dir, "module.ts"), updated, "utf8");
+
+      const diff = await buildWorkspaceReviewDiff({
+        workspaceId: "w1",
+        workspaceRoot: dir,
+        trust: HOST_GIT_TRUST,
+        path: "module.ts",
+      });
+
+      expect(Object.hasOwn(diff, "baselineText")).toBe(true);
+      expect(diff.baselineText).toBe("");
+      expect(diff.currentText).toBe(updated);
+      expect(diff.addedLines).toBe(1);
+      expect(diff.removedLines).toBe(1);
+      expect(diff.hunks).toHaveLength(1);
+      expect(diff.hunks[0]?.lines).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ kind: "removed", oldLine: 501 }),
+          expect.objectContaining({ kind: "added", newLine: 501 }),
+        ]),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

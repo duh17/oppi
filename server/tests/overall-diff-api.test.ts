@@ -174,7 +174,7 @@ describe("GET /workspaces/:wid/sessions/:id/diff", () => {
       expect(body.workspaceId).toBe("w1");
       expect(body.path).toBe("file.txt");
       expect(body.revisionCount).toBe(1);
-      expect(body.baselineText).toBe("A");
+      expect(body.baselineText).toBe("");
       expect(body.currentText).toBe("B");
       expect(body.addedLines).toBe(1);
       expect(body.removedLines).toBe(1);
@@ -253,9 +253,10 @@ describe("GET /workspaces/:wid/sessions/:id/diff", () => {
 
       expect(res.statusCode).toBe(200);
       expect(JSON.parse(res.body)).toMatchObject({
-        baselineText: "TOKEN=old\nDB_PASSWORD=hunter2\n",
+        baselineText: "",
         currentText: "TOKEN=new\nDB_PASSWORD=hunter2\n",
       });
+      expect(res.body).toContain("TOKEN=old");
     } finally {
       rmSync(baseDir, { recursive: true, force: true });
     }
@@ -479,7 +480,7 @@ describe("GET /workspaces/:wid/sessions/:id/diff", () => {
         currentText: string;
       };
       expect(body.path).toBe("file.txt");
-      expect(body.baselineText).toBe("A");
+      expect(body.baselineText).toBe("");
       expect(body.currentText).toBe("B");
     } finally {
       rmSync(baseDir, { recursive: true, force: true });

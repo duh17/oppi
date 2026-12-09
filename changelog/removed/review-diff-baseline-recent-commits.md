@@ -1,0 +1,1 @@
+- **Protocol:** `baselineText` in review and session diffs is always `""`, and `recentCommits` in Git status is always `[]`. Both are kept so older apps still decode; diffs come from `hunks`, and commit history from `/git/graph`.

@@ -388,7 +388,7 @@ export class SessionTraceService {
       diff: {
         workspaceId: params.session.workspaceId ?? "",
         path: params.path,
-        baselineText,
+        baselineText: "",
         currentText,
         addedLines: stats.added,
         removedLines: stats.removed,

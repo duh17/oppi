@@ -1,11 +1,16 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, afterAll, vi } from "vitest";
 import { execSync } from "node:child_process";
 import { mkdtempSync, rmSync, statSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { homedir, tmpdir } from "node:os";
-import { HOST_GIT_TRUST } from "../src/git-safe.js";
+import { execGit, HOST_GIT_TRUST } from "../src/git-safe.js";
 import { getGitStatus, getWorkspaceGitSummary } from "../src/git-status.js";
+
+vi.mock("../src/git-safe.js", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/git-safe.js")>();
+  return { ...actual, execGit: vi.fn(actual.execGit) };
+});
 
 // ─── Helpers ───
 
@@ -344,5 +349,22 @@ describe("getGitStatus", () => {
     } finally {
       gitIn(repoDir, "update-index --refresh");
     }
+  });
+
+  it("returns empty recentCommits without spawning a recent-commits git log", async () => {
+    vi.mocked(execGit).mockClear();
+    const status = await getGitStatus(repoDir, HOST_GIT_TRUST);
+
+    expect(Object.hasOwn(status, "recentCommits")).toBe(true);
+    expect(status.recentCommits).toEqual([]);
+    expect(status.lastCommitMessage).toBe("initial commit");
+    expect(status.lastCommitDate).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+
+    const hasRecentCommitsLog = vi
+      .mocked(execGit)
+      .mock.calls.some(
+        ([, , args]) => args[0] === "log" && args.some((arg) => arg.startsWith("--max-count")),
+      );
+    expect(hasRecentCommitsLog).toBe(false);
   });
 });

@@ -605,7 +605,7 @@ export async function buildWorkspaceReviewDiff(args: {
   return {
     workspaceId,
     path: reqPath,
-    baselineText: baseline.text,
+    baselineText: "",
     currentText: current.text,
     addedLines: stats.added,
     removedLines: stats.removed,
