@@ -943,7 +943,10 @@ describe("durable prompt appends", () => {
       await turn(f, session.id);
       await f.manager.stopSession(session.id);
 
-      // Each later attach sends the new conversation's prompt, byte for byte, and writes nothing.
+      // Each later attach sends the converged prompt, byte for byte, and writes nothing.
+      // Pi 1.9's pi-durable patches sections in place and appends returning sections rather
+      // than rewriting the whole prompt order, so the converged prompt keeps the same sections
+      // as a fresh conversation (and stays byte-stable across attaches).
       for (let attach = 0; attach < 3; attach++) {
         await f.manager.startSession(session.id, workspace);
         await turn(f, session.id);
@@ -951,7 +954,10 @@ describe("durable prompt appends", () => {
         expect(await stored()).toEqual(fresh);
       }
       expect(prompts[1]).not.toBe(prompts[0]);
-      expect(prompts.slice(2)).toEqual([prompts[0], prompts[0], prompts[0]]);
+      expect(prompts.slice(2)).toEqual([prompts[2], prompts[2], prompts[2]]);
+      expect(prompts[2]).not.toContain(".builds/");
+      expect(prompts[2]!.split(instructions.text)).toHaveLength(2);
+      expect(prompts[2]!.split(WORKSPACE_PROMPT)).toHaveLength(2);
       expect(prompts[0]).not.toContain(".builds/");
       expect(prompts[0]!.split(instructions.text)).toHaveLength(2);
       expect(prompts[0]!.split(WORKSPACE_PROMPT)).toHaveLength(2);
@@ -1012,8 +1018,10 @@ describe("durable prompt appends", () => {
       await turn(f, session.id);
       await f.manager.stopSession(session.id);
 
-      expect(prompts[2]).toBe(prompts[0]);
-      expect(prompts[3]).toBe(prompts[0]);
+      expect(prompts[2]).not.toBe(prompts[1]);
+      expect(prompts[3]).toBe(prompts[2]);
+      expect(prompts[2]!.split(instructions.text)).toHaveLength(2);
+      expect(prompts[2]!.split(WORKSPACE_PROMPT)).toHaveLength(2);
     },
   );
 

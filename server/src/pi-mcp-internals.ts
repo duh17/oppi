@@ -56,11 +56,6 @@ export interface McpServerListing {
   connection?: Pick<McpServerConnection, "instructions">;
 }
 
-export interface ToolSearchDocument {
-  name: string;
-  text: string;
-}
-
 export interface PiMcpInternals {
   loadMcpConfig: (options: {
     agentDir: string;
@@ -102,17 +97,6 @@ export interface PiMcpInternals {
   createToolNameMatcher: (entries: readonly string[]) => (name: string) => boolean;
   /** A server tool (`mcp__<server>__<tool>`) or one of the MCP resource tools. */
   isMcpToolName: (name: string) => boolean;
-  createToolSearchDocument: (
-    tool: { name: string; description: string; parameters: unknown },
-    namespace?: { name: string; description?: string; instructions?: string },
-  ) => ToolSearchDocument;
-  Bm25Ranker: new () => {
-    rank(
-      query: string,
-      documents: readonly ToolSearchDocument[],
-      limit: number,
-    ): { name: string; score: number }[];
-  };
   TOOL_SEARCH_DESCRIPTION: string;
   DEFAULT_TOOL_SEARCH_LIMIT: number;
   /** `list_mcp_resources`, `list_mcp_resource_templates`, `read_mcp_resource`. */
@@ -162,8 +146,6 @@ async function loadInternals(): Promise<PiMcpInternals> {
     ]),
     importPiDist("extensions/mcp/index.js", ["renderServersSection"]),
     importPiDist("extensions/tool-search/tool.js", [
-      "createToolSearchDocument",
-      "Bm25Ranker",
       "TOOL_SEARCH_DESCRIPTION",
       "DEFAULT_TOOL_SEARCH_LIMIT",
     ]),
@@ -183,8 +165,6 @@ async function loadInternals(): Promise<PiMcpInternals> {
     mcpNamespace: naming.mcpNamespace,
     createToolNameMatcher: toolNames.createToolNameMatcher,
     isMcpToolName: toolNames.isMcpToolName,
-    createToolSearchDocument: search.createToolSearchDocument,
-    Bm25Ranker: search.Bm25Ranker,
     TOOL_SEARCH_DESCRIPTION: search.TOOL_SEARCH_DESCRIPTION,
     DEFAULT_TOOL_SEARCH_LIMIT: search.DEFAULT_TOOL_SEARCH_LIMIT,
     MCP_RESOURCE_TOOL_NAMES: [

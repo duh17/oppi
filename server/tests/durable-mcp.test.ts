@@ -478,14 +478,14 @@ describe("server durable MCP (host)", () => {
     await prompt(f.manager, f.session.id, "Which MCP namespaces are there?");
 
     // The configured description's first line, or a fixed one: never what a connection reports.
-    expect(prompts[0]).toContain("## mcp__echo\\nEcho text back.");
+    expect(prompts[0]).toContain("- mcp__echo: Echo text back.");
     expect(prompts[0]).not.toContain("A second line the prompt leaves out.");
-    expect(prompts[0]).toContain('## mcp__down\\nTools of the MCP server \\"down\\".');
+    expect(prompts[0]).toContain('- mcp__down: Tools of the MCP server \\"down\\".');
     // The codemode section describes both servers, so the MCP server list does not again.
     expect(prompts[0]).not.toContain("<mcp_servers>");
     // Nor does it repeat a declared tool whose script result is its text; it names it instead.
-    // `bash` returns an object, which only its declaration there says.
-    expect(prompts[0]).toContain("### `bash`");
+    // `bash` returns an object, which the offered-tools line calls out.
+    expect(prompts[0]).toContain("`tools.bash()` to `{ output, truncated, fullOutputPath?, exitCode }`");
     expect(prompts[0]).not.toContain("### `write`");
     expect(prompts[0]).toMatch(
       /declared to you directly; each resolves to its text output: [^"]*`write`/,
@@ -513,7 +513,7 @@ describe("server durable MCP (host)", () => {
     await prompt(f.manager, f.session.id, "Which MCP tools are there?");
 
     const system = getCurrentSystemPrompt(sent[0]!.messages);
-    expect(system).toContain("## mcp__catalog\nFixture catalog.");
+    expect(system).toContain("- mcp__catalog: Fixture catalog.");
     expect(system).not.toMatch(CATALOG_TOOL);
     expect(getCurrentTools(sent[0]!.messages).map((tool) => tool.name)).not.toContainEqual(
       expect.stringMatching(/^mcp__/),

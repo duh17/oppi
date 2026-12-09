@@ -56,12 +56,16 @@ import { recordMcpConnect } from "./mcp-connect-metrics.js";
 import { McpToolCache, mcpToolCachePath, type McpServerSnapshot } from "./mcp-tool-cache.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
 import {
+  searchCatalog,
+  type DiscoveryNamespace,
+  type DiscoveryTool,
+} from "@earendil-works/pi-codemode/discovery";
+import {
   loadPiMcpInternals,
   type McpOAuthCredentialStore,
   type McpServerConnection,
   type McpTool,
   type PiMcpInternals,
-  type ToolSearchDocument,
 } from "./pi-mcp-internals.js";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import type { AgentMcpSelection, AgentMcpServerFact } from "./agent-definition.js";
@@ -110,7 +114,8 @@ interface Server {
 interface Registered {
   tool: ToolRegistration;
   exposure: McpExposure;
-  document: ToolSearchDocument;
+  discovery: DiscoveryTool;
+  namespace?: DiscoveryNamespace;
 }
 
 export interface DurableMcpOptions {
@@ -870,7 +875,13 @@ export class DurableMcp {
       current.set(name, {
         tool: durableTool(definition, exposure, openCall),
         exposure,
-        document: this.internals.createToolSearchDocument(definition, namespace),
+        discovery: {
+          name: definition.name,
+          description: definition.description,
+          inputSchema: definition.parameters as DiscoveryTool["inputSchema"],
+          namespace: namespace.name,
+        },
+        namespace,
       });
     }
     this.serverTools.set(server, current);
@@ -909,7 +920,11 @@ export class DurableMcp {
       .map((definition) => ({
         tool: durableTool(definition, exposure),
         exposure,
-        document: this.internals.createToolSearchDocument(definition),
+        discovery: {
+          name: definition.name,
+          description: definition.description,
+          inputSchema: definition.parameters as DiscoveryTool["inputSchema"],
+        },
       }));
   }
 
@@ -1033,9 +1048,16 @@ export class DurableMcp {
         !offered.has(item.tool.name) &&
         this.permitted(item.tool.name, item.exposure),
     );
-    const matches = new this.internals.Bm25Ranker().rank(
+    const namespaces = new Map<string, DiscoveryNamespace>();
+    for (const item of candidates) {
+      if (item.namespace) namespaces.set(item.namespace.name, item.namespace);
+    }
+    const matches = searchCatalog(
+      {
+        tools: candidates.map((item) => item.discovery),
+        namespaces: [...namespaces.values()],
+      },
       query,
-      candidates.map((item) => item.document),
       max,
     );
     const loaded = matches.flatMap((match) => {
