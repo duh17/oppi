@@ -182,6 +182,14 @@ extension AppOpener {
                 guard invitePairingGate.shouldRun(attempt) else { return }
                 invitePairingWaitExpiresAt = expiresAt
             },
+            confirmFullTunnel: { [self] profileName, host in
+                guard invitePairingGate.shouldRun(attempt),
+                      let window = navigation.window,
+                      let screen = Router.focusedScreen(in: window) ?? window.rootViewController else {
+                    return .cancel
+                }
+                return await WireGuardPairingPrompt.ask(profileName: profileName, host: host, from: screen)
+            },
             confirmTrust: { reason in
                 await BiometricService.shared.authenticate(reason: reason)
             }

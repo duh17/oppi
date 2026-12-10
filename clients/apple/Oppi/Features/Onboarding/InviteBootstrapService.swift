@@ -390,6 +390,7 @@ enum InviteBootstrapService {
         serverStore: ServerStore,
         coordinator: ConnectionCoordinator,
         onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
+        confirmFullTunnel: ConnectionCoordinator.ConfirmFullTunnelPairing? = nil,
         confirmTrust: @MainActor (String) async -> Bool
     ) async throws -> InviteEnrollment {
         guard let credentials = ServerCredentials.decodeInviteURLString(inviteURL) else {
@@ -403,6 +404,7 @@ enum InviteBootstrapService {
             serverStore: serverStore,
             coordinator: coordinator,
             onWaitingForApproval: onWaitingForApproval,
+            confirmFullTunnel: confirmFullTunnel,
             confirmTrust: confirmTrust
         )
     }
@@ -416,6 +418,7 @@ enum InviteBootstrapService {
         serverStore: ServerStore,
         coordinator: ConnectionCoordinator,
         onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
+        confirmFullTunnel: ConnectionCoordinator.ConfirmFullTunnelPairing? = nil,
         confirmTrust: @MainActor (String) async -> Bool,
         /// nil builds `APIClient`s on the pairing's route (its WireGuard tunnel, if any).
         apiFactory: (@MainActor (URL, String, String?) -> any InviteBootstrapAPI)? = nil,
@@ -424,7 +427,12 @@ enum InviteBootstrapService {
         },
         sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws -> InviteEnrollment {
-        try await save(credentials: credentials, serverStore: serverStore, coordinator: coordinator) { existing, route in
+        try await save(
+            credentials: credentials,
+            serverStore: serverStore,
+            coordinator: coordinator,
+            confirmFullTunnel: confirmFullTunnel
+        ) { existing, route in
             try await validateAndBootstrap(
                 credentials: credentials,
                 existingCredentials: existing,
@@ -452,6 +460,7 @@ enum InviteBootstrapService {
         credentials: ServerCredentials,
         serverStore: ServerStore,
         coordinator: ConnectionCoordinator,
+        confirmFullTunnel: ConnectionCoordinator.ConfirmFullTunnelPairing? = nil,
         bootstrap: @MainActor (_ existing: ServerCredentials?, _ route: TunnelRoute.Snapshot?) async throws -> InviteBootstrapResult
     ) async throws -> InviteEnrollment {
         let existingServer = credentials.normalizedServerFingerprint.flatMap {
@@ -459,13 +468,23 @@ enum InviteBootstrapService {
         } ?? serverStore.server(forHost: credentials.host, port: credentials.port)
         let attempt = coordinator.beginPairingAttempt()
         let wireGuardProfileId: String?
-        do {
-            wireGuardProfileId = try await coordinator.beginWireGuardPairing(host: credentials.host, existing: existingServer)
-        } catch is CancellationError {
-            throw PairingEnrollment.Failure.cancelled
-        } catch {
-            // Nothing was sent, so the code is still good.
-            throw InviteBootstrapError(message: error.localizedDescription, recovery: .retry)
+        if credentials.normalizedServerFingerprint != nil, credentials.resolvedScheme == .https {
+            do {
+                wireGuardProfileId = try await coordinator.beginWireGuardPairing(
+                    host: credentials.host,
+                    existing: existingServer,
+                    confirmFullTunnel: confirmFullTunnel
+                )
+            } catch is CancellationError {
+                // Nothing was sent to the server yet (e.g., Cancel on the
+                // full-tunnel prompt), so stop quietly without spending the code.
+                throw CancellationError()
+            } catch {
+                // Nothing was sent, so the code is still good.
+                throw InviteBootstrapError(message: error.localizedDescription, recovery: .retry)
+            }
+        } else {
+            wireGuardProfileId = nil
         }
         defer { if let wireGuardProfileId { coordinator.endWireGuardPairing(profileId: wireGuardProfileId) } }
         let result = try await bootstrap(

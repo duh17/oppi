@@ -1,0 +1,1 @@
+- **Client:** **Settings → WireGuard → Add Configuration** now lets you scan a WireGuard QR code or choose a `.conf` file in addition to pasting. When pairing a new IP address that only matches a full-tunnel (`/0`) configuration, Oppi now asks whether to pair through that tunnel or directly.

@@ -36,6 +36,9 @@ final class WireGuardSettingsUITests: XCTestCase, PreviewUITestCase {
         XCTAssertEqual(profileRows.count, 0)
 
         app.buttons["settings.wireGuard.add"].firstMatch.tap()
+        let paste = app.buttons["settings.wireGuard.add.paste"].firstMatch
+        XCTAssertTrue(paste.waitUntilExists(timeout: 5), "Add Configuration menu did not offer Paste")
+        paste.tap()
         let text = app.textViews["settings.wireGuard.add.config"]
         XCTAssertTrue(text.waitUntilExists(timeout: 5), "Add Configuration did not open")
         text.tap()
@@ -67,6 +70,35 @@ final class WireGuardSettingsUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(waitFor(!text.exists, timeout: 5), "Saving a usable configuration closes the sheet")
         XCTAssertTrue(waitFor(self.profileRows.count == 1, timeout: 5), "The saved configuration is listed")
         XCTAssertEqual(profileRows.firstMatch.label, "vpn.example.net", "An unnamed configuration takes its peer's host")
+        assertRunning()
+    }
+
+    func testAddConfigurationMenuOffersPasteQRAndFile() {
+        launchSettingsSweep(page: "wireguard")
+        let add = app.buttons["settings.wireGuard.add"].firstMatch
+        XCTAssertTrue(add.waitUntilExists(timeout: 5), "Add Configuration did not appear")
+
+        add.tap()
+        XCTAssertTrue(app.buttons["settings.wireGuard.add.paste"].firstMatch.waitUntilExists(timeout: 5), "Menu did not offer Paste")
+        XCTAssertTrue(app.buttons["settings.wireGuard.add.scanQR"].firstMatch.exists, "Menu did not offer Scan QR Code")
+        let chooseFile = app.buttons["settings.wireGuard.add.chooseFile"].firstMatch
+        XCTAssertTrue(chooseFile.exists, "Menu did not offer Choose File")
+
+        chooseFile.tap()
+        let pickerCancel = app.buttons["Cancel"].firstMatch
+        XCTAssertTrue(pickerCancel.waitUntilExists(timeout: 8), "Document picker did not present")
+        pickerCancel.tap()
+        XCTAssertTrue(add.waitUntilExists(timeout: 5), "Closing document picker did not return to WireGuard settings")
+
+        add.tap()
+        let scanQR = app.buttons["settings.wireGuard.add.scanQR"].firstMatch
+        XCTAssertTrue(scanQR.waitUntilExists(timeout: 5), "Menu did not reopen")
+        scanQR.tap()
+        let qrCancel = app.buttons["settings.wireGuard.qr.cancel"].firstMatch
+        XCTAssertTrue(qrCancel.waitUntilExists(timeout: 5), "QR scanner sheet did not present")
+        XCTAssertTrue(element("settings.wireGuard.qr.unavailable").exists, "Simulator did not show QR camera unavailable state")
+        qrCancel.tap()
+        XCTAssertTrue(waitFor(!qrCancel.exists, timeout: 5), "Cancelling QR scanner did not dismiss it")
         assertRunning()
     }
 

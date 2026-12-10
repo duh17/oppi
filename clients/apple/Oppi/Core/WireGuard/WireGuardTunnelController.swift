@@ -251,44 +251,52 @@ final class WireGuardTunnelController {
 
 extension WireGuardTunnelController {
     /// Which profile a new pairing with `host` goes through.
-    enum PairingMatch: Equatable {
+    enum PairingMatch: Equatable, Sendable {
         /// Not an IP literal, or inside no profile's AllowedIPs.
         case none
+        /// One profile matched on a specific (non-`/0`) prefix: auto-bind.
         case profile(String)
+        /// No specific prefix matched, and exactly one profile matched on a
+        /// `/0` default route of the address's family: ask before binding.
+        case fullTunnel(profileId: String, name: String)
         /// Inside more than one profile's AllowedIPs at the same, longest
         /// prefix: Oppi cannot tell which one the person means.
         case ambiguous
     }
 
     /// The profile whose peers' AllowedIPs hold `host` with the longest prefix.
-    /// A host name never matches: tunnels carry IP addresses only.
+    /// A host name never matches: tunnels carry IP addresses only. A `/0`
+    /// default route never auto-binds: when it is the only match, callers get
+    /// `.fullTunnel` so they can ask the person before binding.
     nonisolated static func pairingMatch(forHost host: String, among profiles: [WireGuardProfile]) -> PairingMatch {
         let literal = host.hasPrefix("[") && host.hasSuffix("]") ? String(host.dropFirst().dropLast()) : host
         guard !literal.contains("/"), let address = Self.addressBytes(literal) else { return .none }
         var best = -1
-        var bestIds: [String] = []
+        var bestProfiles: [(id: String, name: String)] = []
         for profile in profiles {
             let length = profile.configuration.peers
                 .flatMap(\.allowedIPs)
-                // A default route (/0) holds every address: a full-tunnel
-                // profile never claims a pairing on its own.
                 .filter { prefix in
-                    prefix.length > 0 && Self.addressBytes(prefix.address).map { Self.prefix($0, length: prefix.length, holds: address) } ?? false
+                    Self.addressBytes(prefix.address).map { Self.prefix($0, length: prefix.length, holds: address) } ?? false
                 }
                 .map(\.length)
                 .max() ?? -1
             guard length >= 0 else { continue }
             if length > best {
                 best = length
-                bestIds = [profile.id]
+                bestProfiles = [(profile.id, profile.name)]
             } else if length == best {
-                bestIds.append(profile.id)
+                bestProfiles.append((profile.id, profile.name))
             }
         }
-        switch bestIds.count {
-        case 0: return .none
-        case 1: return .profile(bestIds[0])
-        default: return .ambiguous
+        switch bestProfiles.count {
+        case 0:
+            return .none
+        case 1:
+            let winner = bestProfiles[0]
+            return best == 0 ? .fullTunnel(profileId: winner.id, name: winner.name) : .profile(winner.id)
+        default:
+            return .ambiguous
         }
     }
 

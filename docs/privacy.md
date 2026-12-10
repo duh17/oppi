@@ -20,6 +20,7 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 - Public builds upload diagnostics only after you enable **Settings → Privacy & Security → Send Diagnostics**, and they go to your paired server, not a hosted Oppi service.
 - Push notifications and Live Activities are off until you turn them on for a server, and a server operator can turn push off for that server. When on, alert content is encrypted on your server to a key only your device holds; a push relay and Apple carry it without being able to read it. See [Push notifications](#push-notifications).
 - Signing in to Tailscale in the app (optional) makes the app its own device on your tailnet, registered with the control server you choose: Tailscale, unless you set your own, such as Headscale. See [Tailscale](#tailscale).
+- Adding a WireGuard configuration (optional, iPhone and iPad) keeps its private key in this device's Keychain only and sends traffic for bound servers only through your configured peer. See [WireGuard](#wireguard).
 - Remote connections use authenticated HTTPS/WSS, including LAN and Tailscale HTTPS. The network path can see ordinary connection metadata such as IP addresses, hostnames, timing, and traffic volume.
 - Unsaved workspace file edits are kept as protected draft files in the app's sandbox until the paired server confirms the save, or until you choose Use Disk Version.
 - Removing a server from the app removes its local pairing credential and the session history, lists, and file indexes cached for it on this device. It does not delete the server, workspace files, session history on the server, provider data, or backups.
@@ -185,6 +186,13 @@ Oppi's Tailscale connection is off until you choose **Connect to Tailscale** (in
 - With your own control server, its operator receives what Tailscale would, and Tailscale's privacy policy does not cover it. If this device cannot look up that server's name, or cannot connect to the addresses it got, the node can ask Tailscale's public relay servers to look the name up, so Tailscale sees the name and this device's IP address. A control server address that is an IP address is never looked up.
 
 Traffic to your other devices is encrypted end to end, and the relays your control server lists can carry it when there is no direct path. The node does not upload logs to Tailscale. Its keys and sign-in state stay in the app's container and are excluded from device backups; changing the control server deletes them, which signs the node out. **Disconnect** in **Settings → Tailscale** stops the node; to delete its registration, remove the device from your tailnet in your control server's admin console or CLI.
+
+## WireGuard
+
+In-app WireGuard on iPhone and iPad is off until you add a configuration in **Settings → WireGuard** and bind a server to it (or choose to pair a server through it).
+
+- **What stays on this device:** each configuration—including its private key and any preshared key—is stored in this device's Keychain (`WhenUnlockedThisDeviceOnly`). It is never backed up, never synced to iCloud Keychain or other devices, and never sent to Oppi's developer. Deleting a configuration removes it from the Keychain and unbinds servers that used it, which then connect directly.
+- **What is sent:** traffic for servers bound to a configuration travels encrypted to the WireGuard peer you configured, and your peer's operator can see the metadata any WireGuard endpoint sees (your device's IP address, handshake timing, and encrypted packet sizes). If the peer `Endpoint` is a hostname rather than an IP address, Oppi resolves that hostname once using this device's normal DNS when the tunnel starts; IP-literal endpoints trigger no DNS lookup.
 
 ## Terminal
 

@@ -1,6 +1,7 @@
 #if DEBUG
 import CryptoKit
 import Foundation
+import UIKit
 
 /// The settings sweep's WireGuard pages (`wireguard*`, `server-settings-wireguard*`):
 /// two configurations in memory, Home used by the sweep's server. Every key is
@@ -90,6 +91,45 @@ enum WireGuardPreviewFixture {
 
     private static func prefixes(_ texts: String...) -> [WireGuardIPPrefix] {
         texts.compactMap(WireGuardIPPrefix.init)
+    }
+}
+
+/// Hosts OnboardingViewController and immediately presents the full-tunnel
+/// "Pair Through WireGuard?" alert once mounted, for design review captures.
+@MainActor
+final class WireGuardFullTunnelPromptPreviewController: UIViewController {
+    private let root: AppRootEnvironment
+    private var didPresentPrompt = false
+
+    init(root: AppRootEnvironment) {
+        self.root = root
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let onboarding = OnboardingViewController(root: root, mode: .addServer, canScan: true)
+        addChild(onboarding)
+        onboarding.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(onboarding.view)
+        NSLayoutConstraint.activate([
+            onboarding.view.topAnchor.constraint(equalTo: view.topAnchor),
+            onboarding.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            onboarding.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            onboarding.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        onboarding.didMove(toParent: self)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !didPresentPrompt else { return }
+        didPresentPrompt = true
+        WireGuardPairingPrompt.confirmation(profileName: "Home VPN", host: "10.67.0.1")
+            .present(from: self, anchor: nil, onConfirm: {}, onCancel: {})
     }
 }
 #endif

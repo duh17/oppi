@@ -14,7 +14,7 @@ final class WireGuardAddViewController: ListScreenController<WireGuardAddViewCon
 
     private let store: WireGuardProfileStore
     private var nameText: String
-    private var configText: String
+    private(set) var configText: String
     /// Whether Save was tried: a problem shows from then on, not while pasting.
     private var triedSave = false
     /// Why the Keychain refused the last save, until the text changes.
@@ -113,7 +113,7 @@ final class WireGuardAddViewController: ListScreenController<WireGuardAddViewCon
             ListSection(
                 .configuration,
                 header: String(localized: "Configuration"),
-                footer: String(localized: "Paste the contents of a WireGuard .conf file. Its private key is kept in this \(UIDevice.current.model)\u{2019}s keychain."),
+                footer: String(localized: "Paste or review the contents of a WireGuard .conf file. Its private key is kept in this \(UIDevice.current.model)\u{2019}s keychain."),
                 items: items
             ),
         ]
@@ -239,7 +239,7 @@ final class WireGuardAddViewController: ListScreenController<WireGuardAddViewCon
         view.endEditing(true)
         discardPrompt = Confirmation(
             title: String(localized: "Discard Configuration?"),
-            message: String(localized: "The pasted configuration will be lost."),
+            message: String(localized: "This configuration will be lost."),
             actionTitle: String(localized: "Discard"),
             cancelTitle: String(localized: "Keep Editing"),
             actionIdentifier: "settings.wireGuard.add.discard"

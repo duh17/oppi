@@ -1,6 +1,7 @@
 import Foundation
 import Network
 import Testing
+import UIKit
 @testable import Oppi
 
 /// Servers bound to a WireGuard profile: their every connection goes through
@@ -605,21 +606,278 @@ struct WireGuardRoutingTests {
         #expect(WireGuardTunnelController.pairingMatch(forHost: "[fd00::1]", among: [home]) == .none)
     }
 
-    /// A full-tunnel profile's default routes hold every address, LAN ones
-    /// included; they never bind a pairing on their own.
-    @Test func aDefaultRouteNeverBindsAPairing() async throws {
-        let home = try makeProfile(id: "home", allowedIPs: "10.66.0.0/24, fd66::/64")
-        let everything = try makeProfile(id: "everything", allowedIPs: "0.0.0.0/0, ::/0")
+    /// A full-tunnel profile's default routes hold every address of that
+    /// address family; they never auto-bind on their own and instead report
+    /// `.fullTunnel` so pairing can ask the person first. A specific prefix
+    /// still wins without asking, and two `/0` profiles tie as `.ambiguous`.
+    @Test func aDefaultRouteReportsFullTunnelAndNeverAutoBindsWithoutConfirmation() async throws {
+        let home = try makeProfile(id: "home", name: "Home", allowedIPs: "10.66.0.0/24, fd66::/64")
+        let everything = try makeProfile(id: "everything", name: "Everything VPN", allowedIPs: "0.0.0.0/0, ::/0")
+        let backup = try makeProfile(id: "backup", name: "Backup VPN", allowedIPs: "0.0.0.0/0")
         let match = WireGuardTunnelController.pairingMatch
-        #expect(match("192.168.1.20", [everything]) == .none)
-        #expect(match("[fd00::1]", [everything]) == .none)
+        #expect(match("192.168.1.20", [everything]) == .fullTunnel(profileId: "everything", name: "Everything VPN"))
+        #expect(match("[fd00::1]", [everything]) == .fullTunnel(profileId: "everything", name: "Everything VPN"))
+        #expect(match("192.168.1.20", [everything, backup]) == .ambiguous)
+        #expect(match("[fd00::1]", [everything, backup]) == .fullTunnel(profileId: "everything", name: "Everything VPN"))
+        #expect(match("studio.example.com", [everything]) == .none, "a host name never matches /0")
         #expect(match("10.66.0.1", [home, everything]) == .profile("home"))
         #expect(match("[fd66::1]", [home, everything]) == .profile("home"))
 
         let bridge = FakeWireGuardBridge()
         let coordinator = makeCoordinator(profiles: [everything], bridge: bridge)
         #expect(try await coordinator.beginWireGuardPairing(host: "192.168.1.20", existing: nil) == nil)
-        #expect(bridge.events.isEmpty, "the pairing goes direct; no tunnel starts")
+        #expect(bridge.events.isEmpty, "without confirmation, the pairing goes direct; no tunnel starts")
+    }
+
+    @Test func fullTunnelMatchAsksAndChoosingUseBindsAndPairsThroughTunnel() async throws {
+        let bridge = FakeWireGuardBridge()
+        let host = uniqueHost()
+        let profile = try makeProfile(name: "Full VPN", allowedIPs: "0.0.0.0/0")
+        let coordinator = makeCoordinator(profiles: [profile], bridge: bridge)
+        let serverId = "sha256:wg-full-use-\(UUID().uuidString)"
+        let invite = makeInvite(host: host, serverId: serverId)
+        defer {
+            coordinator.serverStore.remove(id: serverId)
+            coordinator.wireGuardTunnels.stopAll()
+        }
+        let api = TunnelCheckingInviteAPI(provider: .wireGuard(profileId: profile.id))
+        var asked: [(profileName: String, host: String)] = []
+
+        _ = try await InviteBootstrapService.enroll(
+            credentials: invite,
+            serverStore: coordinator.serverStore,
+            coordinator: coordinator,
+            confirmFullTunnel: { profileName, askedHost in
+                asked.append((profileName, askedHost))
+                return .useTunnel
+            },
+            confirmTrust: { _ in true },
+            apiFactory: { _, _, _ in api },
+            deviceKeyProvider: { InMemoryP256DeviceKey() }
+        )
+
+        #expect(asked.count == 1)
+        #expect(asked.first?.profileName == "Full VPN")
+        #expect(asked.first?.host == host)
+        #expect(await api.callsWithoutTunnel() == 0, "probe and /pair ran while the full-tunnel proxy was up")
+        #expect(await api.calls() > 0)
+        let saved = try #require(coordinator.serverStore.server(for: serverId))
+        #expect(saved.wireGuardProfileId == profile.id)
+        coordinator.connection(for: serverId)?.disconnectAppEventStream()
+        #expect(coordinator.connection(for: serverId)?.apiClient?.tunnelRoute.provider == .wireGuard(profileId: profile.id))
+    }
+
+    @Test func fullTunnelMatchChoosingDirectPairsWithoutBindingOrTunnel() async throws {
+        let bridge = FakeWireGuardBridge()
+        let host = uniqueHost()
+        let profile = try makeProfile(name: "Full VPN", allowedIPs: "0.0.0.0/0")
+        let coordinator = makeCoordinator(profiles: [profile], bridge: bridge)
+        let serverId = "sha256:wg-full-direct-\(UUID().uuidString)"
+        let invite = makeInvite(host: host, serverId: serverId)
+        defer {
+            coordinator.serverStore.remove(id: serverId)
+            coordinator.wireGuardTunnels.stopAll()
+        }
+        let api = TunnelCheckingInviteAPI(provider: .wireGuard(profileId: profile.id))
+        var promptCount = 0
+
+        _ = try await InviteBootstrapService.enroll(
+            credentials: invite,
+            serverStore: coordinator.serverStore,
+            coordinator: coordinator,
+            confirmFullTunnel: { _, _ in
+                promptCount += 1
+                return .pairDirectly
+            },
+            confirmTrust: { _ in true },
+            apiFactory: { _, _, _ in api },
+            deviceKeyProvider: { InMemoryP256DeviceKey() }
+        )
+
+        #expect(promptCount == 1)
+        #expect(bridge.events.isEmpty, "choosing Pair Directly starts no tunnel")
+        #expect(await api.calls() > 0)
+        let saved = try #require(coordinator.serverStore.server(for: serverId))
+        #expect(saved.wireGuardProfileId == nil)
+        coordinator.connection(for: serverId)?.disconnectAppEventStream()
+        #expect(coordinator.connection(for: serverId)?.apiClient?.tunnelRoute == .direct)
+    }
+
+    @Test func fullTunnelMatchChoosingCancelStopsBeforeServerWithoutBindingOrTunnel() async throws {
+        let bridge = FakeWireGuardBridge()
+        let host = uniqueHost()
+        let profile = try makeProfile(name: "Full VPN", allowedIPs: "0.0.0.0/0")
+        let coordinator = makeCoordinator(profiles: [profile], bridge: bridge)
+        let serverId = "sha256:wg-full-cancel-\(UUID().uuidString)"
+        let invite = makeInvite(host: host, serverId: serverId)
+        defer {
+            coordinator.serverStore.remove(id: serverId)
+            coordinator.wireGuardTunnels.stopAll()
+        }
+        let api = TunnelCheckingInviteAPI(provider: .wireGuard(profileId: profile.id))
+        var promptCount = 0
+        var trustCount = 0
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await InviteBootstrapService.enroll(
+                credentials: invite,
+                serverStore: coordinator.serverStore,
+                coordinator: coordinator,
+                confirmFullTunnel: { _, _ in
+                    promptCount += 1
+                    return .cancel
+                },
+                confirmTrust: { _ in
+                    trustCount += 1
+                    return true
+                },
+                apiFactory: { _, _, _ in api },
+                deviceKeyProvider: { InMemoryP256DeviceKey() }
+            )
+        }
+
+        #expect(promptCount == 1)
+        #expect(trustCount == 0, "cancelling stops before trust or any network call")
+        #expect(bridge.events.isEmpty, "cancelling starts no tunnel")
+        #expect(await api.calls() == 0, "cancelling contacts no server")
+        #expect(coordinator.serverStore.server(for: serverId) == nil, "no server or binding is saved")
+    }
+
+    @Test func onboardingFullTunnelCancelAfterSheetDismissReturnsToIdle() async throws {
+        let bridge = FakeWireGuardBridge()
+        let host = uniqueHost()
+        let profile = try makeProfile(name: "Home VPN", allowedIPs: "0.0.0.0/0")
+        let coordinator = makeCoordinator(profiles: [profile], bridge: bridge)
+        let serverId = "sha256:wg-onboarding-cancel-\(UUID().uuidString)"
+        let invite = makeInvite(host: host, serverId: serverId)
+        defer {
+            coordinator.serverStore.remove(id: serverId)
+            coordinator.wireGuardTunnels.stopAll()
+        }
+
+        let root = makeTestAppRoot(coordinator: coordinator)
+        let onboarding = OnboardingViewController(root: root, mode: .addServer, canScan: false)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        window.rootViewController = onboarding
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        defer { hideTestWindow(window) }
+
+        // Present a sheet over onboarding, then dismiss animated and immediately
+        // startPairing — reproducing the exact ManualEntry/QRScanner handoff.
+        let sheet = UIViewController()
+        Router.present(sheet, presentation: .sheet.inNavigation(), from: onboarding, theme: root.themeStore)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            onboarding.presentedViewController != nil && onboarding.presentedViewController?.isBeingPresented == false
+        })
+
+        Router.finish(sheet)
+        onboarding.startPairing(invite)
+
+        var presentedAlert: UIAlertController?
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            guard let alert = onboarding.presentedViewController as? UIAlertController,
+                  !alert.isBeingPresented else { return false }
+            presentedAlert = alert
+            return true
+        }, "Pair Through WireGuard? alert must appear after the sheet finishes dismissing")
+
+        let alert = try #require(presentedAlert)
+        #expect(alert.title == "Pair Through WireGuard?")
+        #expect(alert.actions.map(\.title) == ["Use Home VPN", "Pair Directly", "Cancel"])
+        #expect(alert.actions.map(\.style) == [.default, .default, .cancel])
+        #expect(alert.preferredAction?.title == "Use Home VPN")
+
+        let cancelAction = try #require(alert.actions.first { $0.style == .cancel })
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let block = unsafeBitCast(try #require(cancelAction.value(forKey: "handler") as AnyObject?), to: Handler.self)
+        alert.dismiss(animated: false)
+        block(cancelAction)
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            onboarding.updatePropertiesIfNeeded()
+            let pairing = Self.descendant("onboarding.pairing", in: onboarding.view)
+            let failure = Self.descendant("onboarding.failure", in: onboarding.view)
+            let manual = Self.descendant("onboarding.manual", in: onboarding.view)
+            return pairing.map(Self.isVisible) == false
+                && failure.map(Self.isVisible) == false
+                && manual.map(Self.isVisible) == true
+        }, "Cancel returns onboarding to idle with no error card")
+        #expect(bridge.events.isEmpty)
+        #expect(coordinator.serverStore.server(for: serverId) == nil)
+    }
+
+    private static func isVisible(_ view: UIView) -> Bool {
+        var current: UIView? = view
+        while let node = current {
+            if node.isHidden { return false }
+            current = node.superview
+        }
+        return true
+    }
+
+    private static func descendant(_ identifier: String, in view: UIView) -> UIView? {
+        if view.accessibilityIdentifier == identifier { return view }
+        for subview in view.subviews {
+            if let found = descendant(identifier, in: subview) { return found }
+        }
+        return nil
+    }
+
+    @Test func specificPrefixMatchAutoBindsWithoutAskingFullTunnelPrompt() async throws {
+        let bridge = FakeWireGuardBridge()
+        let host = uniqueHost()
+        let network = host.split(separator: ".").prefix(3).joined(separator: ".") + ".0/24"
+        let specific = try makeProfile(id: "specific", name: "Lab", allowedIPs: network)
+        let full = try makeProfile(id: "full", name: "Full VPN", allowedIPs: "0.0.0.0/0")
+        let coordinator = makeCoordinator(profiles: [specific, full], bridge: bridge)
+        let serverId = "sha256:wg-specific-\(UUID().uuidString)"
+        let invite = makeInvite(host: host, serverId: serverId)
+        defer {
+            coordinator.serverStore.remove(id: serverId)
+            coordinator.wireGuardTunnels.stopAll()
+        }
+        let api = TunnelCheckingInviteAPI(provider: .wireGuard(profileId: specific.id))
+        var promptCount = 0
+
+        _ = try await InviteBootstrapService.enroll(
+            credentials: invite,
+            serverStore: coordinator.serverStore,
+            coordinator: coordinator,
+            confirmFullTunnel: { _, _ in
+                promptCount += 1
+                return .pairDirectly
+            },
+            confirmTrust: { _ in true },
+            apiFactory: { _, _, _ in api },
+            deviceKeyProvider: { InMemoryP256DeviceKey() }
+        )
+
+        #expect(promptCount == 0, "a non-/0 match auto-binds without asking")
+        #expect(await api.callsWithoutTunnel() == 0)
+        let saved = try #require(coordinator.serverStore.server(for: serverId))
+        #expect(saved.wireGuardProfileId == specific.id)
+        coordinator.connection(for: serverId)?.disconnectAppEventStream()
+    }
+
+    @Test func fullTunnelPromptCopyNamesConfigurationAndHost() {
+        let confirmation = WireGuardPairingPrompt.confirmation(profileName: "Home VPN", host: "10.67.0.1")
+        #expect(confirmation.title == "Pair Through WireGuard?")
+        #expect(confirmation.message?.contains("Home VPN") == true)
+        #expect(confirmation.message?.contains("10.67.0.1") == true)
+        #expect(confirmation.actionTitle == "Use Home VPN")
+        #expect(confirmation.actionIdentifier == "onboarding.wireGuard.use")
+        #expect(confirmation.prefersAction)
+        #expect(confirmation.additionalActions.count == 1)
+        #expect(confirmation.additionalActions.first?.title == "Pair Directly")
+        #expect(confirmation.additionalActions.first?.identifier == "onboarding.wireGuard.direct")
+        #expect(confirmation.additionalActions.first?.style == .default)
+        #expect(confirmation.cancelTitle == "Cancel")
+        #expect(confirmation.cancelIdentifier == "onboarding.wireGuard.cancel")
+        #expect(confirmation.style == .alert)
+        #expect(!confirmation.isDestructive)
     }
 
     @Test func pairingAnAddressInsideAProfileGoesThroughItsTunnelAndBindsTheServer() async throws {
@@ -629,16 +887,7 @@ struct WireGuardRoutingTests {
         let profile = try makeProfile(allowedIPs: network)
         let coordinator = makeCoordinator(profiles: [profile], bridge: bridge)
         let serverId = "sha256:wg-pairing-\(UUID().uuidString)"
-        let invite = ServerCredentials(
-            host: host,
-            port: 7749,
-            token: "",
-            name: "Tunnel Server",
-            scheme: .https,
-            pairingToken: "one-time-token",
-            serverFingerprint: serverId,
-            tlsCertFingerprint: "sha256:pinned"
-        )
+        let invite = makeInvite(host: host, serverId: serverId)
         defer {
             coordinator.serverStore.remove(id: serverId)
             coordinator.wireGuardTunnels.stopAll()
@@ -664,7 +913,20 @@ struct WireGuardRoutingTests {
 
     // MARK: - Fixtures
 
-    private func makeProfile(id: String = UUID().uuidString, allowedIPs: String) throws -> WireGuardProfile {
+    private func makeInvite(host: String, serverId: String) -> ServerCredentials {
+        ServerCredentials(
+            host: host,
+            port: 7749,
+            token: "",
+            name: "Tunnel Server",
+            scheme: .https,
+            pairingToken: "one-time-token",
+            serverFingerprint: serverId,
+            tlsCertFingerprint: "sha256:pinned"
+        )
+    }
+
+    private func makeProfile(id: String = UUID().uuidString, name: String = "Test", allowedIPs: String) throws -> WireGuardProfile {
         let text = """
             [Interface]
             PrivateKey = \(Data(repeating: 3, count: 32).base64EncodedString())
@@ -674,7 +936,7 @@ struct WireGuardRoutingTests {
             Endpoint = 127.0.0.1:51820
             AllowedIPs = \(allowedIPs)
             """
-        return WireGuardProfile(id: id, name: "Test", configuration: try WireGuardConfigParser.parse(text).configuration)
+        return WireGuardProfile(id: id, name: name, configuration: try WireGuardConfigParser.parse(text).configuration)
     }
 
     private func makeCoordinator(profiles: [WireGuardProfile], bridge: FakeWireGuardBridge) -> ConnectionCoordinator {

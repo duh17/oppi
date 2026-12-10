@@ -49,7 +49,7 @@
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Oppi shows your calendar events beside scheduled runs in Schedules. Events stay on this device unless you schedule an agent for one, which sends that event's details to your server in the schedule's prompt.</string>
 	<key>NSCameraUsageDescription</key>
-	<string>Oppi uses the camera to scan pairing QR codes and take photos for agent conversations.</string>
+	<string>Oppi uses the camera to scan pairing and WireGuard configuration QR codes and take photos for agent conversations.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>Oppi uses Face ID to unlock the app when App Lock is on, to confirm new or changed servers, and to approve protected actions like removing a server or setting an API key.</string>
 	<key>NSLocalNetworkUsageDescription</key>

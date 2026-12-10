@@ -316,4 +316,52 @@ struct ErrorAlertPresenterTests {
         try await tap("Delete", on: second)
         #expect((confirmed, cancelled) == (1, 1))
     }
+
+    /// Presenting `ask` right after a sheet starts an animated dismissal (as
+    /// onboarding does after `Router.finish(entry)`) must wait for the
+    /// dismissal to finish instead of letting UIKit drop the alert and hang.
+    @Test func askWhileASheetIsDismissingWaitsForDismissalAndResolves() async throws {
+        let screen = UIViewController()
+        let (window, navigation) = try mount(screen)
+        defer { hideTestWindow(window) }
+
+        let sheet = UIViewController()
+        sheet.modalPresentationStyle = .pageSheet
+        navigation.present(sheet, animated: false)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { sheet.presentingViewController != nil })
+
+        // Start an animated dismiss and immediately ask without awaiting.
+        sheet.dismiss(animated: true)
+        let confirmation = Confirmation(
+            title: "Pair Through WireGuard?",
+            actionTitle: "Use Home VPN",
+            style: .alert,
+            isDestructive: false,
+            prefersAction: true,
+            additionalActions: [
+                .init(title: "Pair Directly", style: .default, handler: {}),
+            ]
+        )
+        let pending = Task { @MainActor in
+            await confirmation.askResult(from: screen)
+        }
+
+        let alert = try #require(await settledAlert(in: window))
+        #expect(alert.title == "Pair Through WireGuard?")
+        #expect(alert.actions.map(\.title) == ["Use Home VPN", "Pair Directly", "Cancel"])
+        #expect(alert.actions.map(\.style) == [.default, .default, .cancel])
+        #expect(alert.preferredAction?.title == "Use Home VPN")
+
+        try await tap("Pair Directly", on: alert)
+        #expect(await pending.value == .additional(0))
+    }
+
+    @Test func askOnDetachedScreenResolvesCancelledWithoutHanging() async {
+        let detached = UIViewController()
+        let confirmation = Confirmation(title: "Continue?", actionTitle: "Continue", style: .alert, isDestructive: false)
+
+        let result = await confirmation.askResult(from: detached)
+        #expect(result == .cancelled)
+        #expect(await confirmation.ask(from: detached) == false)
+    }
 }

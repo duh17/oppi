@@ -79,6 +79,7 @@ A code works once: it is used up when the server accepts the pairing or queues i
 |---|---|---|
 | Same Wi-Fi | The server listens on the local network. It does not by default: run `oppi config set host 0.0.0.0` and restart. | `oppi pair` |
 | Tailscale | The phone and the server are on the same tailnet, through Oppi's in-app connection or the Tailscale app. | **Set Up a Computer**, or `oppi pair --host <name>.ts.net` ([Headscale](#headscale-or-another-control-server)) |
+| WireGuard | The server is reachable by IP address through a WireGuard peer you run or subscribe to. | Add a configuration in **Settings → WireGuard**, then `oppi pair --host <ip>` ([WireGuard](#wireguard)) |
 | Public HTTPS URL | A reverse proxy you run serves Oppi at a public hostname. | `oppi pair` after setting `publicUrl` ([Reverse proxy](server-admin.md#reverse-proxy)) |
 
 - `--host` takes a hostname or IP only, with no scheme or port.
@@ -109,6 +110,22 @@ On iPhone and iPad, Oppi's in-app Tailscale connection can sign in to a control 
    `tls.mode tailscale` needs Headscale 0.30 or later, which can issue certificates through `tailscale cert`. Pairing from the Online Machines list needs it too. On older versions the server uses a self-signed certificate.
 
 The Share extension cannot use the in-app connection, with Tailscale or with your own control server. It reaches the server through the Tailscale app or another network.
+
+### WireGuard
+
+On iPhone and iPad, Oppi can connect to a paired server through an in-app WireGuard tunnel without installing a VPN profile.
+
+1. Open **Settings → WireGuard → Add Configuration** and choose **Paste**, **Scan QR Code**, or **Choose File** (a wg-quick `.conf` file). Review the configuration, give it a name, and tap **Save**.
+2. Reach a server through it in either way:
+   - **Already paired:** open **Server Settings → WireGuard** and choose the configuration.
+   - **New pairing:** pair an IP-literal invite whose address falls inside one configuration's `AllowedIPs`. A specific subnet binds automatically; a full-tunnel (`/0`) configuration asks first (**Use `<name>`**, **Pair Directly**, or **Cancel**).
+
+Current limits:
+
+- **What works:** authenticated HTTPS and WebSocket connections to an IP-literal server address.
+- **Not carried in v1:** DNS names inside the tunnel, SSH Terminal, Rex direct connections, the Share extension (servers bound to WireGuard are hidden there), and the Mac app (use the system WireGuard client on macOS).
+- **Foreground only:** iOS stops the in-app tunnel when Oppi is suspended, so live chats disconnect in the background and reconnect when you return to the app.
+- **Fail-closed:** a bound server never connects directly if its tunnel cannot start or its configuration cannot be read. Deleting a configuration in **Settings → WireGuard** unbinds the servers that used it, and they connect directly after that.
 
 ## Keep it running
 

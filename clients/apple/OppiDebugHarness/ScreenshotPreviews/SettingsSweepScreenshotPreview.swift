@@ -536,7 +536,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         case "wireguard-root":
             return stack { SettingsRootViewController(root: root) }
         case "wireguard", "wireguard-empty":
-            return stack { WireGuardSettingsViewController(coordinator: root.coordinator) }
+            return stack { WireGuardSettingsViewController(coordinator: root.coordinator, canScan: true) }
         case "wireguard-add", "wireguard-add-error":
             return stack {
                 WireGuardAddViewController(
@@ -546,6 +546,8 @@ final class SettingsSweepPreviewController: PreviewRootController {
             }
         case "wireguard-detail":
             return stack { WireGuardProfileViewController(profileId: WireGuardPreviewFixture.homeId, coordinator: root.coordinator) }
+        case "wireguard-full-tunnel-prompt":
+            return WireGuardFullTunnelPromptPreviewController(root: root)
         case "prompt-texts":
             // Oppi's prompt texts: the guide as the owner changed it, the hints as Oppi ships them.
             // The reader's pencil needs the server's `oppiFileEditing` capability first.

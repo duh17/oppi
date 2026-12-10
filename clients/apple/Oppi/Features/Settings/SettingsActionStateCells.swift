@@ -75,6 +75,7 @@ final class SettingsActionRowCell: UICollectionViewListCell {
     ///   - isBusy: shows a spinner and holds the row still while its work runs.
     ///   - hint: what the row does when that is not clear from its title (a link
     ///     that leaves the app).
+    ///   - menu: when non-nil, tapping the row opens this menu instead of running `action`.
     func configure(
         title: String,
         systemImage: String? = nil,
@@ -84,14 +85,15 @@ final class SettingsActionRowCell: UICollectionViewListCell {
         isBusy: Bool = false,
         hint: String? = nil,
         confirmation: Confirmation? = nil,
-        action: @escaping () -> Void
+        menu: UIMenu? = nil,
+        action: @escaping () -> Void = {}
     ) {
         let style = SettingsStyle.current
         let color = tint == .destructive ? style.destructive : style.accent
         let isActive = isEnabled && !isBusy
         self.tint = tint
-        self.confirmation = confirmation
-        self.action = action
+        self.confirmation = menu == nil ? confirmation : nil
+        self.action = menu == nil ? action : nil
         titleLabel.text = title
         titleLabel.textColor = isEnabled ? color : color.withAlphaComponent(0.4)
         iconView.image = systemImage.flatMap { UIImage(systemName: $0) }
@@ -106,6 +108,13 @@ final class SettingsActionRowCell: UICollectionViewListCell {
             accessories = [.customView(configuration: .init(customView: spinner, placement: .trailing()))]
         } else {
             accessories = []
+        }
+        button.menu = menu
+        button.showsMenuAsPrimaryAction = menu != nil
+        if menu == nil {
+            button.setTapAction { [weak self] in self?.activate() }
+        } else {
+            button.setTapAction(nil)
         }
         button.isEnabled = isActive
         button.accessibilityIdentifier = identifier
@@ -132,6 +141,9 @@ final class SettingsActionRowCell: UICollectionViewListCell {
         super.prepareForReuse()
         action = nil
         confirmation = nil
+        button.menu = nil
+        button.showsMenuAsPrimaryAction = false
+        button.setTapAction(nil)
         accessories = []
         button.accessibilityIdentifier = nil
         button.accessibilityLabel = nil

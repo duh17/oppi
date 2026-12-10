@@ -588,6 +588,9 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     }
 
     private func leave() {
+        pairingGeneration &+= 1
+        pairingTask?.cancel()
+        pairingTask = nil
         switch mode {
         case .initial:
             phase = .idle
@@ -615,7 +618,7 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
 
     // MARK: Pairing
 
-    private func startPairing(_ credentials: ServerCredentials) {
+    func startPairing(_ credentials: ServerCredentials) {
         lastCredentials = credentials
         pairingTask?.cancel()
         pairingGeneration &+= 1
@@ -654,6 +657,10 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
                     guard let self, generation == self.pairingGeneration else { return }
                     self.phase = expiresAt.map { .waitingForApproval(expiresAt: $0) } ?? .pairing
                 },
+                confirmFullTunnel: { [weak self] profileName, host in
+                    guard let self, generation == self.pairingGeneration else { return .cancel }
+                    return await WireGuardPairingPrompt.ask(profileName: profileName, host: host, from: self)
+                },
                 confirmTrust: { reason in
                     await BiometricService.shared.authenticate(reason: reason)
                 }
@@ -679,10 +686,60 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             try? await Task.sleep(for: .milliseconds(600))
             guard generation == pairingGeneration else { return }
             leaveOnboardingAfterPair()
+        } catch is CancellationError {
+            guard generation == pairingGeneration else { return }
+            phase = .idle
         } catch {
             guard generation == pairingGeneration else { return }
             root.windowConnectionOrStandIn.sessionStore.markSyncFailed()
             phase = .failed(OnboardingPairingFailure(error, host: credentials.host))
+        }
+    }
+}
+
+// MARK: - Full-tunnel WireGuard choice
+
+/// Asks once before pairing a new IP-literal server whose only WireGuard match
+/// is a `/0` (full-tunnel) configuration: "Use <name>" binds and pairs through
+/// the tunnel; "Pair Directly" pairs without a binding; "Cancel" stops pairing.
+@MainActor
+enum WireGuardPairingPrompt {
+    static func confirmation(
+        profileName: String,
+        host: String
+    ) -> Confirmation {
+        Confirmation(
+            title: String(localized: "Pair Through WireGuard?"),
+            message: String(localized: "Connect to \(host) through \u{201C}\(profileName)\u{201D}, or pair directly over your current network?"),
+            actionTitle: String(localized: "Use \(profileName)"),
+            style: .alert,
+            isDestructive: false,
+            prefersAction: true,
+            actionIdentifier: "onboarding.wireGuard.use",
+            cancelIdentifier: "onboarding.wireGuard.cancel",
+            additionalActions: [
+                Confirmation.AdditionalAction(
+                    title: String(localized: "Pair Directly"),
+                    identifier: "onboarding.wireGuard.direct",
+                    style: .default,
+                    handler: {}
+                ),
+            ]
+        )
+    }
+
+    static func ask(
+        profileName: String,
+        host: String,
+        from screen: UIViewController
+    ) async -> ConnectionCoordinator.FullTunnelPairingChoice {
+        switch await confirmation(profileName: profileName, host: host).askResult(from: screen) {
+        case .confirmed:
+            return .useTunnel
+        case .additional(0):
+            return .pairDirectly
+        case .additional, .cancelled:
+            return .cancel
         }
     }
 }

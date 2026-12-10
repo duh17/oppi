@@ -36,14 +36,157 @@ enum AlertAnchor {
     }
 
     /// Presents `alert` from the front-most controller over `screen`.
+    ///
+    /// If a modal presentation or dismissal is already in flight over `screen`
+    /// (for example, a sheet that just called `Router.finish`), waits until that
+    /// transition ends before presenting instead of letting UIKit drop the
+    /// alert. When presentation cannot happen (the screen left its window or
+    /// retries ran out), runs `onUnableToPresent`.
     static func present(
         _ alert: UIAlertController,
         from screen: UIViewController,
         anchor: UIView?,
-        barItem: UIBarButtonItem? = nil
+        barItem: UIBarButtonItem? = nil,
+        shouldPresent: @escaping @MainActor () -> Bool = { true },
+        onUnableToPresent: (@MainActor () -> Void)? = nil
     ) {
         apply(to: alert, screen: screen, anchor: anchor, barItem: barItem)
-        Router.topPresenter(from: screen).present(alert, animated: true)
+        PendingPresentation(
+            alert: alert,
+            screen: screen,
+            anchor: anchor,
+            barItem: barItem,
+            shouldPresent: shouldPresent,
+            onUnableToPresent: onUnableToPresent
+        ).attempt()
+    }
+}
+
+/// Defers presenting an alert while a modal transition is in flight over its
+/// screen, following the same transition-coordinator and bounded-retry approach
+/// as `ErrorAlertPresenter`.
+@MainActor
+private final class PendingPresentation {
+    private static let maxRetries = 40
+    private static let retryInterval: Duration = .milliseconds(50)
+
+    private enum Readiness {
+        case ready(UIViewController)
+        case wait(UIViewControllerTransitionCoordinator?)
+        case unavailable
+    }
+
+    private let alert: UIAlertController
+    private weak var screen: UIViewController?
+    private weak var anchor: UIView?
+    private weak var barItem: UIBarButtonItem?
+    private let shouldPresent: @MainActor () -> Bool
+    private var onUnableToPresent: (@MainActor () -> Void)?
+    private var retries = 0
+
+    init(
+        alert: UIAlertController,
+        screen: UIViewController,
+        anchor: UIView?,
+        barItem: UIBarButtonItem?,
+        shouldPresent: @escaping @MainActor () -> Bool,
+        onUnableToPresent: (@MainActor () -> Void)?
+    ) {
+        self.alert = alert
+        self.screen = screen
+        self.anchor = anchor
+        self.barItem = barItem
+        self.shouldPresent = shouldPresent
+        self.onUnableToPresent = onUnableToPresent
+    }
+
+    func attempt() {
+        guard shouldPresent() else {
+            onUnableToPresent = nil
+            return
+        }
+        guard let screen else {
+            fail()
+            return
+        }
+        switch readiness(for: screen) {
+        case .ready(let presenter):
+            AlertAnchor.apply(to: alert, screen: screen, anchor: anchor, barItem: barItem)
+            presenter.present(alert, animated: true)
+            if alert.presentingViewController != nil || alert.isBeingPresented {
+                onUnableToPresent = nil
+                return
+            }
+            retry(after: presenter.transitionCoordinator ?? presenter.presentedViewController?.transitionCoordinator)
+        case .wait(let coordinator):
+            retry(after: coordinator)
+        case .unavailable:
+            fail()
+        }
+    }
+
+    private func readiness(for screen: UIViewController) -> Readiness {
+        var holder = screen
+        while let parent = holder.parent { holder = parent }
+        if screen.isBeingDismissed || holder.isBeingDismissed {
+            return .unavailable
+        }
+        if let coordinator = screen.transitionCoordinator
+            ?? screen.navigationController?.transitionCoordinator
+            ?? holder.transitionCoordinator {
+            return .wait(coordinator)
+        }
+        guard let window = screen.viewIfLoaded?.window ?? holder.viewIfLoaded?.window,
+              let root = window.rootViewController else {
+            if screen.isBeingPresented || holder.isBeingPresented {
+                return .wait(screen.transitionCoordinator ?? holder.transitionCoordinator)
+            }
+            return .unavailable
+        }
+        if root.isBeingPresented || root.isBeingDismissed {
+            return .wait(root.transitionCoordinator)
+        }
+        var top = root
+        while let presented = top.presentedViewController {
+            if presented.isBeingPresented || presented.isBeingDismissed {
+                return .wait(presented.transitionCoordinator ?? top.transitionCoordinator)
+            }
+            if let coordinator = presented.transitionCoordinator {
+                return .wait(coordinator)
+            }
+            top = presented
+        }
+        if let coordinator = top.transitionCoordinator {
+            return .wait(coordinator)
+        }
+        return .ready(top)
+    }
+
+    private func retry(after coordinator: UIViewControllerTransitionCoordinator?) {
+        guard retries < Self.maxRetries else {
+            fail()
+            return
+        }
+        retries += 1
+        // `animate` returns false when the coordinator has nothing to wait on.
+        // Dispatch to the next main turn after completion so UIKit has finished
+        // clearing `presentedViewController`.
+        if let coordinator,
+           coordinator.animate(alongsideTransition: nil, completion: { _ in
+               Task { @MainActor in self.attempt() }
+           }) {
+            return
+        }
+        Task { @MainActor in
+            try? await Task.sleep(for: Self.retryInterval)
+            self.attempt()
+        }
+    }
+
+    private func fail() {
+        let callback = onUnableToPresent
+        onUnableToPresent = nil
+        callback?()
     }
 }
 
@@ -75,8 +218,51 @@ struct Confirmation {
     var prefersAction = false
     /// The confirming button's accessibility identifier, for a test to find it.
     var actionIdentifier: String?
+    /// The cancel button's accessibility identifier, for a test to find it.
+    var cancelIdentifier: String?
     /// Extra answers between the confirming button and Cancel, in order.
     var additionalActions: [AdditionalAction] = []
+
+    /// The person's answer to an async confirmation (`askResult`).
+    enum AskResult: Equatable, Sendable {
+        /// The confirming button (`actionTitle`) was chosen.
+        case confirmed
+        /// An entry in `additionalActions` at this index was chosen.
+        case additional(Int)
+        /// Cancel was chosen, the task was cancelled, or the alert could not present.
+        case cancelled
+    }
+
+    @MainActor
+    private func buildAlert(
+        onConfirm: @escaping () -> Void,
+        onAdditional: ((Int) -> Void)? = nil,
+        onCancel: (() -> Void)? = nil
+    ) -> UIAlertController {
+        let alert = UIAlertController(
+            title: title,
+            message: message,
+            preferredStyle: style == .alert ? .alert : .actionSheet
+        )
+        let confirm = UIAlertAction(title: actionTitle, style: isDestructive ? .destructive : .default) { _ in
+            onConfirm()
+        }
+        confirm.accessibilityIdentifier = actionIdentifier
+        alert.addAction(confirm)
+        for (index, additional) in additionalActions.enumerated() {
+            let action = UIAlertAction(title: additional.title, style: additional.style) { _ in
+                additional.handler()
+                onAdditional?(index)
+            }
+            action.accessibilityIdentifier = additional.identifier
+            alert.addAction(action)
+        }
+        let cancel = UIAlertAction(title: cancelTitle, style: .cancel) { _ in onCancel?() }
+        cancel.accessibilityIdentifier = cancelIdentifier
+        alert.addAction(cancel)
+        if prefersAction { alert.preferredAction = confirm }
+        return alert
+    }
 
     /// Presents the confirmation over `screen`. `anchor` is where an action
     /// sheet points on iPad: the row that asked, or nil when nothing does (it
@@ -97,27 +283,83 @@ struct Confirmation {
         onConfirm: @escaping () -> Void,
         onCancel: (() -> Void)? = nil
     ) -> UIAlertController {
-        let alert = UIAlertController(
-            title: title,
-            message: message,
-            preferredStyle: style == .alert ? .alert : .actionSheet
-        )
-        let confirm = UIAlertAction(title: actionTitle, style: isDestructive ? .destructive : .default) { _ in
-            onConfirm()
-        }
-        confirm.accessibilityIdentifier = actionIdentifier
-        alert.addAction(confirm)
-        for additional in additionalActions {
-            let action = UIAlertAction(title: additional.title, style: additional.style) { _ in
-                additional.handler()
-            }
-            action.accessibilityIdentifier = additional.identifier
-            alert.addAction(action)
-        }
-        alert.addAction(UIAlertAction(title: cancelTitle, style: .cancel) { _ in onCancel?() })
-        if prefersAction { alert.preferredAction = confirm }
+        let alert = buildAlert(onConfirm: onConfirm, onCancel: onCancel)
         AlertAnchor.present(alert, from: screen, anchor: anchor, barItem: barItem)
         return alert
+    }
+
+    /// Presents the confirmation over `screen` (waiting for any transition in
+    /// flight to finish) and suspends until the person chooses an action or
+    /// cancels. Cancelling the surrounding task dismisses the alert and returns
+    /// `.cancelled`; if presentation cannot happen, resolves `.cancelled`
+    /// rather than hanging.
+    @MainActor
+    func askResult(
+        from screen: UIViewController,
+        anchor: UIView? = nil,
+        barItem: UIBarButtonItem? = nil
+    ) async -> AskResult {
+        final class AnswerBox: @unchecked Sendable {
+            var continuation: CheckedContinuation<AskResult, Never>?
+            weak var alert: UIAlertController?
+            var finished = false
+
+            @MainActor
+            func resolve(_ value: AskResult) {
+                guard !finished else { return }
+                finished = true
+                let cont = continuation
+                continuation = nil
+                alert = nil
+                cont?.resume(returning: value)
+            }
+
+            @MainActor
+            func cancel() {
+                guard !finished else { return }
+                alert?.dismiss(animated: false)
+                resolve(.cancelled)
+            }
+        }
+
+        let box = AnswerBox()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                if Task.isCancelled {
+                    continuation.resume(returning: .cancelled)
+                    return
+                }
+                box.continuation = continuation
+                let alert = buildAlert(
+                    onConfirm: { box.resolve(.confirmed) },
+                    onAdditional: { index in box.resolve(.additional(index)) },
+                    onCancel: { box.resolve(.cancelled) }
+                )
+                box.alert = alert
+                AlertAnchor.present(
+                    alert,
+                    from: screen,
+                    anchor: anchor,
+                    barItem: barItem,
+                    shouldPresent: { !box.finished },
+                    onUnableToPresent: { box.resolve(.cancelled) }
+                )
+            }
+        } onCancel: {
+            Task { @MainActor in box.cancel() }
+        }
+    }
+
+    /// Presents the confirmation over `screen` and suspends until the person
+    /// confirms (`true`) or cancels (`false`). Cancelling the surrounding task
+    /// dismisses the alert and returns `false`.
+    @MainActor
+    func ask(
+        from screen: UIViewController,
+        anchor: UIView? = nil,
+        barItem: UIBarButtonItem? = nil
+    ) async -> Bool {
+        await askResult(from: screen, anchor: anchor, barItem: barItem) == .confirmed
     }
 }
 

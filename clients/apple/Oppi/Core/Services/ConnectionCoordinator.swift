@@ -918,11 +918,35 @@ final class ConnectionCoordinator {
         for retry in retries { await retry.value }
     }
 
+    /// The person's choice when a new IP-literal pairing matches only a
+    /// full-tunnel (`/0`) WireGuard configuration.
+    enum FullTunnelPairingChoice: Equatable, Sendable {
+        /// Bind the new server to the full-tunnel configuration and pair through it.
+        case useTunnel
+        /// Pair directly over the current network without a WireGuard binding.
+        case pairDirectly
+        /// Stop this pairing attempt before contacting the server.
+        case cancel
+    }
+
+    /// Called when the only WireGuard match for a new IP-literal pairing is a
+    /// full-tunnel (`/0`) configuration.
+    typealias ConfirmFullTunnelPairing = @MainActor (_ profileName: String, _ host: String) async -> FullTunnelPairingChoice
+
     /// The WireGuard profile a pairing with `host` goes through, its tunnel
     /// started: a known server's own binding, else, for a server this device
     /// has not paired, the one profile whose AllowedIPs hold the address with
-    /// the longest prefix. A tie binds none. Call `endWireGuardPairing` after.
-    func beginWireGuardPairing(host: String, existing: PairedServer?) async throws -> String? {
+    /// the longest prefix. A `/0`-only match asks `confirmFullTunnel` first
+    /// (binding on `.useTunnel`, going direct on `.pairDirectly`, and throwing
+    /// `CancellationError` on `.cancel`). Only Tailscale same-user pairing,
+    /// SSH computer setup (which pair tailnet or already-reachable hosts), and
+    /// headless E2E launch omit `confirmFullTunnel`, where pairing directly is
+    /// right. A tie binds none. Call `endWireGuardPairing` after.
+    func beginWireGuardPairing(
+        host: String,
+        existing: PairedServer?,
+        confirmFullTunnel: ConfirmFullTunnelPairing? = nil
+    ) async throws -> String? {
         let profileId: String?
         if let existing {
             profileId = existing.wireGuardProfileId
@@ -933,6 +957,21 @@ final class ConnectionCoordinator {
                 profileId = nil
             case .profile(let id):
                 profileId = id
+            case .fullTunnel(let id, let name):
+                if let confirmFullTunnel {
+                    switch await confirmFullTunnel(name, host) {
+                    case .useTunnel:
+                        try Task.checkCancellation()
+                        profileId = id
+                    case .pairDirectly:
+                        try Task.checkCancellation()
+                        profileId = nil
+                    case .cancel:
+                        throw CancellationError()
+                    }
+                } else {
+                    profileId = nil
+                }
             case .ambiguous:
                 ClientLog.info("Pairing", "Address is in more than one WireGuard configuration; pairing without WireGuard")
                 profileId = nil

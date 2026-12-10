@@ -78,8 +78,8 @@
       "reason": "Cross-system map: runtime topology, ownership and projection, transport map, and cross-system invariants (~755 words; headroom max(15%, 100 words))."
     },
     "dev/networking.md": {
-      "words": 1820,
-      "reason": "Transport owners and trust boundaries: credentials, pairing, iOS routing, reverse-proxy trust, embedded Tailscale with a custom control server (Headscale), in-app WireGuard routing with its host keys and intent routes, and SSH setup (~1,810 words)."
+      "words": 1900,
+      "reason": "Transport owners and trust boundaries: credentials, pairing, iOS routing, reverse-proxy trust, embedded Tailscale with a custom control server (Headscale) and TailscaleKit WireGuard build patch, in-app WireGuard routing, QR/file import, and /0 pairing prompt, and SSH setup (~1,845 words)."
     },
     "dev/telemetry.md": {
       "words": 2040,

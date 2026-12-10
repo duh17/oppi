@@ -1,23 +1,30 @@
 import UIKit
 
 /// Settings › WireGuard: the WireGuard configurations on this device, each
-/// opening its detail, and Add Configuration, which takes a pasted `.conf`.
-/// A server connects through one when its settings choose it
-/// (`ServerWireGuardViewController`).
+/// opening its detail, and Add Configuration, which takes a pasted `.conf`,
+/// a scanned QR code, or a picked `.conf` file. A server connects through one
+/// when its settings choose it (`ServerWireGuardViewController`).
 ///
 /// The list is read from the Keychain each time the page shows until a read
 /// succeeds; a read that fails (the device is locked) says so with Retry and
 /// never shows the list as empty.
 @MainActor
-final class WireGuardSettingsViewController: ListScreenController<WireGuardSettingsViewController.Section, WireGuardSettingsViewController.Item> {
+final class WireGuardSettingsViewController: ListScreenController<WireGuardSettingsViewController.Section, WireGuardSettingsViewController.Item>,
+    UIDocumentPickerDelegate {
     enum Section: Hashable, Sendable { case profiles, add }
     enum Item: Hashable, Sendable { case profile(String), add }
 
     private let coordinator: ConnectionCoordinator
+    private let canScan: Bool
     private var store: WireGuardProfileStore { coordinator.wireGuardProfiles }
 
-    init(coordinator: ConnectionCoordinator) {
+    /// `canScan` defaults to whether this device supports VisionKit scanning
+    /// (`QRScannerViewController.isSupported`, which stays true when camera
+    /// permission is denied so the scanner sheet can show its recovery state).
+    /// Previews and tests can override it because the simulator has no camera.
+    init(coordinator: ConnectionCoordinator, canScan: Bool? = nil) {
         self.coordinator = coordinator
+        self.canScan = canScan ?? QRScannerViewController.isSupported
         // The profiles are this device's own.
         super.init(
             title: String(localized: "WireGuard"),
@@ -63,7 +70,9 @@ final class WireGuardSettingsViewController: ListScreenController<WireGuardSetti
             ListSection(.profiles, header: String(localized: "Configurations"), items: store.profiles.map { .profile($0.id) }),
             ListSection(
                 .add,
-                footer: String(localized: "Paste a configuration from your WireGuard server or VPN provider. To reach a server through it, choose it in that server\u{2019}s settings."),
+                footer: canScan
+                    ? String(localized: "Add a configuration by pasting it, scanning a QR code, or choosing a .conf file. To reach a server through it, choose it in that server\u{2019}s settings.")
+                    : String(localized: "Add a configuration by pasting it or choosing a .conf file. To reach a server through it, choose it in that server\u{2019}s settings."),
                 items: [.add]
             ),
         ]
@@ -102,8 +111,9 @@ final class WireGuardSettingsViewController: ListScreenController<WireGuardSetti
         cell.configure(
             title: String(localized: "Add Configuration"),
             systemImage: "plus",
-            identifier: "settings.wireGuard.add"
-        ) { [weak self] in self?.presentAdd() }
+            identifier: "settings.wireGuard.add",
+            menu: self?.makeAddMenu()
+        )
     }
 
     override func prepareRegistrations() {
@@ -125,7 +135,101 @@ final class WireGuardSettingsViewController: ListScreenController<WireGuardSetti
         Router.push(WireGuardProfileViewController(profileId: id, coordinator: coordinator), from: self)
     }
 
-    private func presentAdd() {
-        Router.present(WireGuardAddViewController(store: store), presentation: .sheet.inNavigation(), from: self)
+    func makeAddMenu() -> UIMenu {
+        let paste = UIAction(
+            title: String(localized: "Paste"),
+            image: UIImage(systemName: "doc.on.clipboard")
+        ) { [weak self] _ in
+            self?.presentAdd()
+        }
+        paste.accessibilityIdentifier = "settings.wireGuard.add.paste"
+
+        var actions: [UIAction] = [paste]
+        if canScan {
+            let scanQR = UIAction(
+                title: String(localized: "Scan QR Code"),
+                image: UIImage(systemName: "qrcode.viewfinder")
+            ) { [weak self] _ in
+                self?.presentQRScanner()
+            }
+            scanQR.accessibilityIdentifier = "settings.wireGuard.add.scanQR"
+            actions.append(scanQR)
+        }
+
+        let chooseFile = UIAction(
+            title: String(localized: "Choose File"),
+            image: UIImage(systemName: "doc")
+        ) { [weak self] _ in
+            self?.presentFilePicker()
+        }
+        chooseFile.accessibilityIdentifier = "settings.wireGuard.add.chooseFile"
+        actions.append(chooseFile)
+
+        return UIMenu(children: actions)
+    }
+
+    func presentAdd(text: String = "") {
+        Router.present(WireGuardAddViewController(store: store, text: text), presentation: .sheet.inNavigation(), from: self)
+    }
+
+    private func presentQRScanner() {
+        let scanner = makeQRScanner()
+        Router.present(scanner, presentation: .sheet.inNavigation(), from: self)
+    }
+
+    /// Builds the WireGuard QR scanner. Exposed internally so unit tests can
+    /// verify valid and invalid scanned payloads directly without a camera.
+    func makeQRScanner(availabilityOverride: QRScannerViewController.Availability? = nil) -> QRScannerViewController {
+        QRScannerViewController(
+            identifierPrefix: "settings.wireGuard.qr",
+            availabilityOverride: availabilityOverride,
+            unsupportedMessage: String(localized: "This \(UIDevice.current.model) can\u{2019}t scan QR codes here. Paste the configuration or choose a .conf file instead.")
+        ) { [weak self] scanner, payload in
+            do {
+                let text = try WireGuardConfigurationImport.validateQRPayload(payload)
+                let container = scanner.navigationController ?? scanner
+                if container.presentingViewController != nil {
+                    container.dismiss(animated: true) { [weak self] in
+                        self?.presentAdd(text: text)
+                    }
+                } else {
+                    self?.presentAdd(text: text)
+                }
+                return .accept
+            } catch {
+                return .reject(error.localizedDescription)
+            }
+        }
+    }
+
+    private func presentFilePicker() {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: WireGuardConfigurationImport.supportedContentTypes)
+        picker.allowsMultipleSelection = false
+        picker.delegate = self
+        present(picker, animated: true)
+    }
+
+    /// Reads a picked `.conf` file in place (never copying it) and opens Add
+    /// Configuration pre-filled, or shows an error alert if the file cannot be used.
+    @discardableResult
+    func importFile(at url: URL) -> Result<String, WireGuardConfigurationImport.ImportError> {
+        do {
+            let text = try WireGuardConfigurationImport.readFile(at: url)
+            presentAdd(text: text)
+            return .success(text)
+        } catch {
+            errorAlerts.show(
+                title: String(localized: "Couldn\u{2019}t Import Configuration"),
+                message: error.localizedDescription
+            )
+            return .failure(error)
+        }
+    }
+
+    // MARK: - UIDocumentPickerDelegate
+
+    func documentPicker(_ controller: UIDocumentPickerViewController, didPickDocumentsAt urls: [URL]) {
+        guard let url = urls.first else { return }
+        importFile(at: url)
     }
 }
