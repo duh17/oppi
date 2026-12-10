@@ -23,7 +23,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 import { buildRootFor } from "./build-root";
 import { cloneDirectory } from "./sim-pool-clone";
-import { flockFd, LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN } from "./sim-pool-lock";
+import { flockFd, LOCK_EX, LOCK_NB, LOCK_SH, LOCK_UN, processAlive } from "./sim-pool-lock";
 
 /** How `sim-pool run` executes an xcodebuild command. */
 export type RunPlan =
@@ -543,7 +543,7 @@ const HEAVY_CLASSES = {
   // whatever the pool size. Eleven pool devices running at once drove the host to load 60+ with
   // idle CPUs (each booted simulator is about 115 processes), so the cap is on concurrent test
   // phases, not on slots.
-  "ui-suite": { knob: "OPPI_HEAVY_UI_SUITE", slots: 4 },
+  "ui-suite": { knob: "OPPI_HEAVY_UI_SUITE", slots: 6 },
 } as const;
 
 /** Where a waiting gate job (LAND_QUEUE_BATCH) leaves `<class>.<pid>` markers, next to the slot files. */
@@ -770,11 +770,3 @@ export function pruneRunDirectories(buildBase: string, nowMs = Date.now()): void
   }
 }
 
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "EPERM";
-  }
-}

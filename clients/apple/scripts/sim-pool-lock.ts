@@ -388,7 +388,8 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
 }
 
-function alive(pid: number): boolean {
+/** `pid` names a live process (one this user may not signal counts). */
+export function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
@@ -430,7 +431,7 @@ export function abandonedRun(state: SlotState, writtenAtMs?: number): { reclaim:
   if (kept.length > 0) {
     return no(`owner pid ${state.pid} is gone but its run left ${kept.map((proc) => `pid ${proc.pid} (${proc.command.slice(0, 80)})`).join(", ")}`);
   }
-  const reaped = orphans.filter((proc) => alive(proc.pid));
+  const reaped = orphans.filter((proc) => processAlive(proc.pid));
   for (const proc of reaped) {
     try {
       process.kill(proc.pid, "SIGKILL");
@@ -438,8 +439,8 @@ export function abandonedRun(state: SlotState, writtenAtMs?: number): { reclaim:
       // Already gone.
     }
   }
-  for (let waited = 0; waited < 2_000 && reaped.some((proc) => alive(proc.pid)); waited += 50) sleepSync(50);
-  const stuck = reaped.filter((proc) => alive(proc.pid));
+  for (let waited = 0; waited < 2_000 && reaped.some((proc) => processAlive(proc.pid)); waited += 50) sleepSync(50);
+  const stuck = reaped.filter((proc) => processAlive(proc.pid));
   if (stuck.length > 0) return { reclaim: false, detail: `could not reap ${stuck.map((proc) => `pid ${proc.pid}`).join(", ")}`, reaped };
   return { reclaim: true, reaped };
 }

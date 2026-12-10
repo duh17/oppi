@@ -16,7 +16,7 @@
 //    others run, so a test type the scan misses still runs.
 // 4. Run every shard in its own pool slot with `test-without-building -xctestrun` at once.
 // Fails when any shard fails or runs zero tests; a shard that ran none is reported as an
-// infrastructure failure, apart from test failures. Default N: OPPI_UNIT_SHARDS or 4.
+// infrastructure failure, apart from test failures. Default N: OPPI_UNIT_SHARDS or 6.
 // A failed shard reruns its failed tests once; every rerun outcome goes to the rerun ledger, a red
 // run in a land-queue batch to the red-lane ledger, and the summary prints the hidden flakes and the
 // longest shard against its budget (scripts/gate-report.ts).
@@ -467,7 +467,7 @@ async function main(argv: string[]): Promise<number> {
     return 0;
   }
   const shardsArg = argv.indexOf("--shards");
-  const shards = Number(shardsArg >= 0 ? argv[shardsArg + 1] : process.env.OPPI_UNIT_SHARDS ?? "4");
+  const shards = Number(shardsArg >= 0 ? argv[shardsArg + 1] : process.env.OPPI_UNIT_SHARDS ?? "6");
   if (!Number.isInteger(shards) || shards < 1) throw new Error(`invalid shard count ${shards}`);
   const schemeArg = argv.indexOf("--scheme");
   const scheme = schemeArg >= 0 ? argv[schemeArg + 1] : "OppiUnitTests";

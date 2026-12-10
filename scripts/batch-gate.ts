@@ -93,7 +93,7 @@ import { buildVolumeMissing } from "../clients/apple/scripts/build-root";
 import { resolveDeveloperDir } from "../clients/apple/scripts/xcode-toolchain";
 import {
   budgetVerdict, failedTestsInOutput, failedXCTestCases, flakesAtHead, hiddenFlakesLine, lastArtifact, loadBudgets, logOfSummary, passedXCTestCases,
-  headOf, recordRedLane, recordRerun, redLaneLine, xctestRerun, zeroTestLine,
+  headOf, recordRedLane, recordRerun, redLaneLine, SERVER_RUN_RECORD, serverRunRecordPath, xctestRerun, zeroTestLine,
 } from "./gate-report";
 import { planForPaths } from "./pre-push-plan";
 
@@ -130,6 +130,9 @@ export const TESTS_VALID = "batch-gate: tests-valid";
 /** What a reused queue worktree keeps: everything the Apple builds can build incrementally from. */
 export const BUILD_CACHE_PATHS = [
   "clients/apple/.build/dd",
+  // Incremental Debug Mac Catalyst compile (run_catalyst_gate); unlike Release's whole-module build,
+  // keeping its DerivedData avoids rebuilding Catalyst cold on every batch.
+  "clients/apple/.build/pre-push-catalyst",
   // Generated, not tracked: kept, its xcodegen cache skips regenerating an unchanged spec, so the
   // project file keeps its mtime and the next build plans incrementally.
   "clients/apple/Oppi.xcodeproj",
@@ -190,16 +193,25 @@ const PROFILES = new Set(["iphone", "ipad", "duo"]);
 
 /**
  * `resolutions`: one line per bare iOS selector, naming the prefixed filter it became.
- * `notes`: what the plan left out or made non-blocking, and why (a covered ios-unit lane, quarantine).
+ * `notes`: what the plan left out or made non-blocking, and why (covered pre-push lanes, quarantine).
  */
-export type Plan = { lanes: Lane[]; errors: string[]; resolutions: string[]; notes: string[]; unit: string[] };
+export type Plan = { lanes: Lane[]; errors: string[]; resolutions: string[]; notes: string[]; unit: string[]; server: string[] };
 
 /**
  * `unitShardsRan`: the pre-push gate of this checkout ran every OppiUnitTests test (prePushRanUnitShards),
  * so named OppiTests selectors are checked but not run again.
+ * `serverFullRan`: the pre-push gate planned `server=full`, so named server test files are checked against
+ * `server-bun-last.json` instead of queued ahead of time.
+ * `serverCovered`: server test files (`tests/...`) already executed and passed in the pre-push `server-bun`
+ * lane at this HEAD, omitted from the `server-bun` lane.
  * `quarantined`: entries in force from dev/testing/quarantine.json; the E2E lane honours its own bundle's.
  */
-export type PlanOptions = { unitShardsRan?: boolean; quarantined?: QuarantineEntry[] };
+export type PlanOptions = {
+  unitShardsRan?: boolean;
+  serverFullRan?: boolean;
+  serverCovered?: readonly string[];
+  quarantined?: QuarantineEntry[];
+};
 
 /**
  * `functionsOf`: functions declared in the files that declare or extend each type.
@@ -350,17 +362,32 @@ export function planGate(
   // win over the worktree under test, or the gate would build and test different code.
   const pinned = { OPPI_ROOT: worktree };
   const lanes: Lane[] = [];
-  if (server.size > 0) {
-    // Under the pinned Bun, as the pre-push server lane runs the suite; the pin check fails first on any other.
-    const cwd = join(worktree, "server");
-    lanes.push({
-      name: "server-bun",
-      profile: null,
-      steps: [
-        { cwd, command: "node", args: ["scripts/check-bun-version.mjs"] },
-        { cwd, command: "bun", args: ["--bun", "node_modules/vitest/vitest.mjs", "run", ...server] },
-      ],
-    });
+  const serverFiles = [...server];
+  if (serverFiles.length > 0) {
+    if (options.serverFullRan) {
+      notes.push(`server-bun: not run; the pre-push gate already ran the full server-bun suite, including ${serverFiles.join(", ")}`);
+    } else {
+      const covered = new Set(options.serverCovered ?? []);
+      const remaining = serverFiles.filter((file) => !covered.has(file));
+      if (remaining.length === 0) {
+        notes.push(`server-bun: not run; the pre-push gate already ran ${serverFiles.join(", ")}`);
+      } else {
+        if (remaining.length < serverFiles.length) {
+          const skipped = serverFiles.filter((file) => covered.has(file));
+          notes.push(`server-bun: pre-push already ran ${skipped.join(", ")}; running ${remaining.join(", ")}`);
+        }
+        // Under the pinned Bun, as the pre-push server lane runs the suite; the pin check fails first on any other.
+        const cwd = join(worktree, "server");
+        lanes.push({
+          name: "server-bun",
+          profile: null,
+          steps: [
+            { cwd, command: "node", args: ["scripts/check-bun-version.mjs"] },
+            { cwd, command: "bun", args: ["--bun", "node_modules/vitest/vitest.mjs", "run", ...remaining] },
+          ],
+        });
+      }
+    }
   }
   const unitHeld = holdQuarantined([...unit], options.quarantined ?? [], "OppiTests");
   // The pre-push unit shards run the whole OppiUnitTests scheme, whose only test target is OppiTests,
@@ -430,7 +457,7 @@ export function planGate(
   }
   // One filter or group per step, so a step that ran zero tests is caught exactly.
   if (e2eSteps.length > 0) lanes.push({ name: "e2e", profile: process.env.OPPI_SIM_DEVICE_PROFILE ?? "iphone", steps: e2eSteps });
-  return { lanes, errors, resolutions, notes, unit: [...unit] };
+  return { lanes, errors, resolutions, notes, unit: [...unit], server: serverFiles };
 }
 
 /** A selector's last segment without its Swift Testing parentheses: `Suite/test()` and `Suite/test` name one test. */
@@ -486,22 +513,67 @@ export function unmatchedUnitSelectors(worktree: string, head: string, selectors
 }
 
 /**
- * Whether the pre-push gate on this checkout ran the full unit shards: its plan (scripts/pre-push-plan.ts,
- * the same classifier the hook runs) for the paths between `merge-base(HEAD, target)` and HEAD has an
- * Apple lane, and the Apple lane always runs every OppiUnitTests test. A gate runs after pre-push passed
- * on the same HEAD. If the target moved since, its merge base is still the batch's base; if anything
- * is unknown, the answer is no and the ios-unit lane runs.
+ * Which named server test files (`tests/...`) did not execute in the pre-push `server-bun` run at
+ * `head`, read from `<git-dir>/oppi/server-bun-last.json`. Without a readable record at this HEAD,
+ * returns a reason so the gate runs the `server-bun` lane.
  */
-export function prePushRanUnitShards(worktree: string, target: string | undefined): { ran: boolean; why: string; apple?: "none" | "unit" | "all" } {
-  if (!target) return { ran: false, why: "no --target, so the pre-push plan is unknown" };
+export function unmatchedServerFiles(
+  worktree: string,
+  head: string,
+  files: string[],
+): { unmatched: string[]; mode?: "full" | "changed" } | { reason: string } {
+  const path = serverRunRecordPath(worktree);
+  if (!path || !existsSync(path)) return { reason: `no ${SERVER_RUN_RECORD} from the pre-push server-bun lane` };
+  let record: { head?: string; mode?: unknown; files?: unknown };
+  try {
+    record = JSON.parse(readFileSync(path, "utf8"));
+  } catch {
+    return { reason: `${SERVER_RUN_RECORD} is not JSON` };
+  }
+  if (record.head !== head) return { reason: `the last server-bun lane ran at ${String(record.head).slice(0, 9)}, not at HEAD ${head.slice(0, 9)}` };
+  if (!Array.isArray(record.files) || !record.files.every((file) => typeof file === "string")) {
+    return { reason: `${SERVER_RUN_RECORD} has no readable files list` };
+  }
+  const executed = new Set(record.files);
+  const mode = record.mode === "full" || record.mode === "changed" ? record.mode : undefined;
+  return { unmatched: files.filter((file) => !executed.has(file)), mode };
+}
+
+/**
+ * Whether the pre-push gate on this checkout ran the full unit shards (and what server mode it
+ * planned): its plan (scripts/pre-push-plan.ts, the same classifier the hook runs) for the paths
+ * between `merge-base(HEAD, target)` and HEAD. A gate runs after pre-push passed on the same HEAD.
+ * If the target moved since, its merge base is still the batch's base; if anything is unknown, the
+ * answer is no and the gate runs its lanes.
+ */
+export function prePushRanUnitShards(
+  worktree: string,
+  target: string | undefined,
+): { ran: boolean; why: string; apple?: "none" | "unit" | "all"; server?: "none" | "changed" | "full"; serverWhy: string } {
+  if (!target) {
+    const why = "no --target, so the pre-push plan is unknown";
+    return { ran: false, why, serverWhy: why };
+  }
   const git = (args: string[]) => spawnSync("git", args, { cwd: worktree, encoding: "utf8" });
   const base = git(["merge-base", "HEAD", target]);
-  if (base.status !== 0) return { ran: false, why: `no merge base of HEAD and ${target}` };
+  if (base.status !== 0) {
+    const why = `no merge base of HEAD and ${target}`;
+    return { ran: false, why, serverWhy: why };
+  }
   const sha = base.stdout.trim();
   const diff = git(["diff", "--name-only", "--diff-filter=ACMRD", "-z", sha, "HEAD"]);
-  if (diff.status !== 0) return { ran: false, why: `git diff ${sha.slice(0, 9)}..HEAD failed` };
+  if (diff.status !== 0) {
+    const why = `git diff ${sha.slice(0, 9)}..HEAD failed`;
+    return { ran: false, why, serverWhy: why };
+  }
   const plan = planForPaths(diff.stdout.split("\0"));
-  return { ran: plan.apple !== "none", why: `the pre-push plan for ${sha.slice(0, 9)}..HEAD has apple=${plan.apple}`, apple: plan.apple };
+  return {
+    ran: plan.apple !== "none",
+    why: `the pre-push plan for ${sha.slice(0, 9)}..HEAD has apple=${plan.apple}`,
+    apple: plan.apple,
+    server: plan.server,
+    serverWhy: `the pre-push plan for ${sha.slice(0, 9)}..HEAD has server=${plan.server}`,
+  };
 }
 
 /**
@@ -889,26 +961,32 @@ async function main(argv: string[]): Promise<number> {
     reportRed(worktree, { lane: "quarantine", profile: null, exit: 1, seconds: null, tests: [], output: quarantine.problems.join("\n") });
     return 1;
   }
-  const unitShards = prePushRanUnitShards(worktree, target);
-  // The gate's own lanes are unit (ios-unit) and E2E; UI lanes read the file themselves (ui-shards.ts).
+  const prePushPlan = prePushRanUnitShards(worktree, target);
+  // The gate's own lanes are unit (ios-unit), server (server-bun), and E2E; UI lanes read the file themselves (ui-shards.ts).
   const quarantined = [...loadQuarantine(quarantinePath, "OppiTests").active, ...quarantine.active];
-  let plan = planGate(worktree, tests, profiles, undefined, { unitShardsRan: unitShards.ran, quarantined });
+  let unitShardsRan = prePushPlan.ran;
+  let serverFullRan = prePushPlan.server === "full";
+  let serverCovered: string[] | undefined;
+  const makePlan = () => planGate(worktree, tests, profiles, undefined, { unitShardsRan, serverFullRan, serverCovered, quarantined });
+  let plan = makePlan();
   for (const line of plan.resolutions) console.log(`[batch-gate] ${line}`);
   if (plan.errors.length > 0) {
     for (const error of plan.errors) console.error(`[batch-gate] ${error}`);
     reportRed(worktree, { lane: "plan", profile: null, exit: 2, seconds: null, tests: [], output: plan.errors.join("\n") });
     return 2;
   }
-  if (plan.unit.length > 0) console.log(`[batch-gate] ios-unit: ${unitShards.why}`);
+  if (plan.unit.length > 0) console.log(`[batch-gate] ios-unit: ${prePushPlan.why}`);
+  if (plan.server.length > 0) console.log(`[batch-gate] server-bun: ${prePushPlan.serverWhy}`);
   // A dropped ios-unit lane no longer proves that a named selector names a test: the pre-push unit
   // run's results must show one. Without them, the lane runs after all. With --with-pre-push that
   // run is still going, so this waits for the hook to pass.
   const checkUnitSelectors = (): LaneResult[] => {
-    if (!unitShards.ran || plan.unit.length === 0) return [];
+    if (!unitShardsRan || plan.unit.length === 0) return [];
     const check = unmatchedUnitSelectors(worktree, headOf(worktree), plan.unit);
     if ("reason" in check) {
       console.log(`[batch-gate] ios-unit: cannot check the named unit selectors against the pre-push unit run (${check.reason}); running the ios-unit lane`);
-      plan = planGate(worktree, tests, profiles, undefined, { unitShardsRan: false, quarantined });
+      unitShardsRan = false;
+      plan = makePlan();
       return [];
     }
     if (check.unmatched.length > 0) {
@@ -917,6 +995,41 @@ async function main(argv: string[]): Promise<number> {
       return [{ lane: { name: "ios-unit", profile: "iphone", steps: [] }, code: 1, seconds: 0, failed: [], output: `${line}\n` }];
     }
     console.log(`[batch-gate] ios-unit: every named unit selector matched a test the pre-push unit shards ran at this HEAD`);
+    return [];
+  };
+  // Mirror ios-unit for server-bun: check named server test files against server-bun-last.json
+  // written by the pre-push server-bun lane at this HEAD. Skip when pre-push already covered them,
+  // fail if server=full executed none of them, or run only uncovered files after server=changed.
+  const checkServerFiles = (): LaneResult[] => {
+    if (plan.server.length === 0 || (prePushPlan.server !== "full" && prePushPlan.server !== "changed")) return [];
+    const check = unmatchedServerFiles(worktree, headOf(worktree), plan.server);
+    if ("reason" in check) {
+      console.log(`[batch-gate] server-bun: cannot check the named server tests against the pre-push server-bun run (${check.reason}); running the server-bun lane`);
+      serverFullRan = false;
+      serverCovered = undefined;
+      plan = makePlan();
+      return [];
+    }
+    if (check.unmatched.length === 0) {
+      console.log(`[batch-gate] server-bun: every named server test file already ran in the pre-push server-bun lane at this HEAD`);
+      serverCovered = plan.server;
+      plan = makePlan();
+      return [];
+    }
+    if (prePushPlan.server === "full" && check.mode === "full") {
+      const line = `${zeroTestLine(check.unmatched, true)}; checked against the tests the pre-push server-bun lane ran at this HEAD`;
+      console.log(`[batch-gate] server-bun: ${line}`);
+      return [{ lane: { name: "server-bun", profile: null, steps: [] }, code: 1, seconds: 0, failed: [], output: `${line}\n` }];
+    }
+    const covered = plan.server.filter((file) => !check.unmatched.includes(file));
+    serverFullRan = false;
+    serverCovered = covered.length > 0 ? covered : undefined;
+    if (covered.length > 0) {
+      console.log(`[batch-gate] server-bun: pre-push already ran ${covered.join(", ")}; running uncovered ${check.unmatched.join(", ")}`);
+    } else {
+      console.log(`[batch-gate] server-bun: none of the named server tests ran in the pre-push server-bun lane; running the server-bun lane`);
+    }
+    plan = makePlan();
     return [];
   };
   const results: LaneResult[] = [];
@@ -936,7 +1049,7 @@ async function main(argv: string[]): Promise<number> {
   // the hook starts, so the two never install into one node_modules at once.
   const syncDeps = async () => (await runStep("server-deps", { cwd: join(worktree, "server"), command: "node", args: ["scripts/ensure-installed-deps.mjs"] })).code;
   if (prePushRow === undefined) {
-    results.push(...checkUnitSelectors());
+    results.push(...checkUnitSelectors(), ...checkServerFiles());
     for (const note of plan.notes) console.log(`[batch-gate] ${note}`);
     if (plan.lanes.length === 0 && results.length === 0) {
       console.log("[batch-gate] no lanes to run; the pre-push gate is the whole gate");
@@ -949,7 +1062,7 @@ async function main(argv: string[]): Promise<number> {
       results.push(...await Promise.all(plan.lanes.map(runLane)));
     }
   } else {
-    if (plan.lanes.length > 0 || plan.unit.length > 0) {
+    if (plan.lanes.length > 0 || plan.unit.length > 0 || plan.server.length > 0) {
       const deps = await syncDeps();
       if (deps !== 0) return deps;
     }
@@ -970,9 +1083,9 @@ async function main(argv: string[]): Promise<number> {
         eventsPath,
         early: plan.lanes.filter(startsEarly),
         // The UI lanes build the Oppi scheme into the hook's .build/dd: after its Apple build that is a skip.
-        earlyStart: unitShards.apple === undefined ? "end" : unitShards.apple === "none" ? "now" : { after: "apple" },
+        earlyStart: prePushPlan.apple === undefined ? "end" : prePushPlan.apple === "none" ? "now" : { after: "apple" },
         afterPrePush: () => {
-          const decided = checkUnitSelectors();
+          const decided = [...checkUnitSelectors(), ...checkServerFiles()];
           for (const note of plan.notes) console.log(`[batch-gate] ${note}`);
           return { lanes: plan.lanes.filter((lane) => !startsEarly(lane)), results: decided };
         },
@@ -997,6 +1110,7 @@ async function main(argv: string[]): Promise<number> {
     console.log(`[batch-gate] pre-push: ${verdict} ${prePush.seconds}s`);
   }
   if (plan.notes.some((note) => note.startsWith("ios-unit: not run"))) console.log("[batch-gate] ios-unit: not run (covered by the pre-push unit shards)");
+  if (plan.notes.some((note) => note.startsWith("server-bun: not run"))) console.log("[batch-gate] server-bun: not run (covered by the pre-push server-bun lane)");
   for (const result of results) {
     if (result.cancelled) {
       console.log(`[batch-gate] ${result.lane.name}: CANCELLED ${result.seconds}s; stopped because the pre-push gate failed`);

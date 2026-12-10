@@ -686,9 +686,9 @@ exec "${join(fx.root, "bin", "xcodebuild.real")}" "$@"
     const fx = slotlessFixture("ui-suite-busy");
     const env = { ...fx.env, OPPI_SIM_POOL_WAIT: "60" };
     const idle = { canceled: false, waitWhileIdle: async () => {} };
-    // Four test phases already run on the machine: every default token is taken.
+    // Six test phases already run on the machine: every default token is taken.
     const held = [];
-    for (let i = 0; i < 4; i += 1) held.push((await acquireHeavySlot("ui-suite", env, idle, () => {}, 0))!);
+    for (let i = 0; i < 6; i += 1) held.push((await acquireHeavySlot("ui-suite", env, idle, () => {}, 0))!);
     const child = spawn("bun", [cli, "run", "--", "xcodebuild", "-scheme", "OppiUnitTests", "test", "-only-testing:OppiTests/FooTests"], {
       cwd: fx.apple, env,
     });

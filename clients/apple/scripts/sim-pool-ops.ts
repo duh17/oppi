@@ -3042,7 +3042,7 @@ run builds outside the simulator slots. Every build goes to one DerivedData per
 checkout (clients/apple/.build/dd) for a generic arm64 simulator, under a
 checkout lock and one of the machine-wide heavy.sh xcode-build slots
 (OPPI_HEAVY_XCODE_BUILD, default 2). Every test phase takes one of the
-machine-wide ui-suite slots (OPPI_HEAVY_UI_SUITE, default 4) before it takes a
+machine-wide ui-suite slots (OPPI_HEAVY_UI_SUITE, default 6) before it takes a
 simulator, waiting at most OPPI_SIM_POOL_WAIT seconds (default 1800) and logging
 the wait. A build with no test action
 (build, build-for-testing) takes no simulator at all. A test run builds, clones

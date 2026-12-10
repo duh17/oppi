@@ -880,14 +880,19 @@ run_server_gate() {
   (cd "$REPO_ROOT/server" && node scripts/check-bun-version.mjs)
   (cd "$REPO_ROOT/server" && npm run check:server)
   # The classic entries of these built-in plugins keep `bun test` suites, which Vitest excludes
-  # (server/vitest.config.ts); together they take a few seconds.
+  # (server/vitest.config.ts). A server/plugins/ change makes the lane full and runs them all;
+  # otherwise only the ones whose import graph a pushed path touches run, as `vitest --changed` below.
   local plugin
   for plugin in background-jobs subagents; do
-    (cd "$REPO_ROOT/server/plugins/$plugin" && run_without_git_local_env bun test --silent)
+    if [[ "$SERVER_MODE" == "full" ]]; then
+      (cd "$REPO_ROOT/server/plugins/$plugin" && run_without_git_local_env bun test --silent)
+    else
+      (cd "$REPO_ROOT/server/plugins/$plugin" && run_without_git_local_env bun test --silent --changed="$BASE_SHA")
+    fi
   done
   # A full run takes the one machine-wide server-full slot; an affected-tests run takes none.
   # A red run leaves its log under the lane's name.
-  local log_dir test_log
+  local log_dir test_log json_report failed_tests_file
   # Absolute: the suites below run from server/, and the log redirect resolves there.
   # Common dir, not the per-worktree git dir: the land queue deletes a batch worktree (and
   # its private git dir) after the gate, and the log must outlive it to explain a red lane.
@@ -896,6 +901,8 @@ run_server_gate() {
   # mktemp, not the bare timestamp: the folder is shared by every worktree, and two lanes started
   # in the same second would open (and truncate) one file. BSD mktemp wants the X's last.
   test_log="$(mktemp "$log_dir/$lane-$(date +%Y%m%d-%H%M%S)-XXXXXX")"
+  json_report="${test_log}.json"
+  failed_tests_file="${test_log}.failed.json"
   echo "[$lane] test log: $test_log"
 
   local started="$SECONDS"
@@ -905,22 +912,42 @@ run_server_gate() {
     # "slots busy; waiting" notice reaches the hook's stderr, not the log.
     (cd "$REPO_ROOT/server" && run_without_git_local_env \
       "$HEAVY" server-full -- bash -c 'exec "$@" >"$0" 2>&1' "$test_log" \
-      npm run test:bun -- --reporter=dot --silent=passed-only)
+      npm run test:bun -- --reporter=dot --reporter=json --outputFile="$json_report" --silent=passed-only)
   else
     (cd "$REPO_ROOT/server" && run_without_git_local_env \
       bun --bun node_modules/vitest/vitest.mjs run --changed "$BASE_SHA" --passWithNoTests \
-      --reporter=dot --silent=passed-only) >"$test_log" 2>&1
+      --reporter=dot --reporter=json --outputFile="$json_report" --silent=passed-only) >"$test_log" 2>&1
   fi
   local status=$?
+  if [[ "$status" -ne 0 ]]; then
+    # Rerun up to 5 failed tests once, log confirmed flakes to test-flakes.jsonl, and fail on 2-head repeat flakes.
+    (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/gate-report.ts server-rerun \
+      --server-dir "$REPO_ROOT/server" --report "$json_report" --log "$test_log" \
+      --mode "$SERVER_MODE" --failed-out "$failed_tests_file")
+    local rerun_status=$?
+    if [[ "$rerun_status" -eq 0 ]]; then
+      status=0
+    fi
+  else
+    # Record executed files at this HEAD so batch-gate can skip redundant server-bun runs. gate-report
+    # records nothing while server/ differs from HEAD, so a run over uncommitted edits never counts.
+    (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/gate-report.ts server-record \
+      --server-dir "$REPO_ROOT/server" --report "$json_report" --mode "$SERVER_MODE") || true
+  fi
   set -e
   local seconds=$((SECONDS - started))
   # Wall time against dev/testing/lane-budgets.json; over budget is a warning, never a failure.
   (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/gate-report.ts budget "$lane" "$seconds") || true
+  rm -f "$json_report"
 
   if [[ "$status" -ne 0 ]]; then
     # In a land-queue batch, one row in the red-lane ledger with a cause guessed from the log.
-    (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/gate-report.ts red-lane \
-      --lane "$lane" --exit "$status" --seconds "$seconds" --log "$test_log") || true
+    local -a red_args=(--lane "$lane" --exit "$status" --seconds "$seconds" --log "$test_log")
+    if [[ -s "$failed_tests_file" ]]; then
+      red_args+=(--tests-file "$failed_tests_file")
+    fi
+    (cd "$REPO_ROOT" && run_without_git_local_env bun scripts/gate-report.ts red-lane "${red_args[@]}") || true
+    rm -f "$failed_tests_file"
     # Name the failures in the gate output itself: the log path may not be readable by whoever
     # reads the gate log. Capped so a flood of failures cannot bury it; the full log has the rest.
     local fail_lines="" max_fail_lines=40
@@ -948,6 +975,7 @@ run_server_gate() {
     echo "[$lane] full log: $test_log" >&2
     return "$status"
   fi
+  rm -f "$failed_tests_file"
   grep -E '^ Test Files|^      Tests|^   Duration' "$test_log" || true
   # A green lane has nothing to explain; only red logs stay in the shared folder.
   rm -f "$test_log"
@@ -995,7 +1023,7 @@ apple_scheme() {
   if [[ "$APPLE_MODE" == "all" || "${OPPI_PRE_PUSH_UI_LANES:-0}" == "1" ]]; then echo Oppi; else echo OppiUnitTests; fi
 }
 
-# Every OppiTests test, in OPPI_UNIT_SHARDS (4) pool slots (~3.5 min). The shards build the scheme
+# Every OppiTests test, in OPPI_UNIT_SHARDS (6) pool slots (~3 min). The shards build the scheme
 # the Apple lane just built, so sim-pool skips the build ("nothing changed") and the shards need no
 # xcode-build slot: they never wait behind the Release compile. A build of the other
 # scheme would also rewrite .build/dd's products and make every later Oppi build (the batch UI
@@ -1087,14 +1115,15 @@ run_compile_lane() {
 
 echo "pre-push: $CHANGED_COUNT changed paths; server=$SERVER_MODE apple=$APPLE_MODE harness=$HARNESS_CHANGED sim_pool=$SIM_POOL_CHANGED docs=$DOCS_CHANGED changelog=$CHANGELOG_CHANGED"
 
-# Cheap repo-wide invariant that no lane owns: tracked source and configuration
-# must not record an absolute home directory. It runs on every push because an
-# iOS-only or doc-only change otherwise never reaches the server lane, and a
-# stale home path only fails later, at runtime. See
+# Cheap repo-wide invariant: tracked source and configuration must not record an absolute home
+# directory. `npm run check:server` already runs it inside the server-bun lane, so only run it
+# directly here when no server lane will run (iOS-only, harness-only, or doc pushes). See
 # server/scripts/check-home-paths.ts.
-if ! run_without_git_local_env bun "$REPO_ROOT/server/scripts/check-home-paths.ts"; then
-  echo "pre-push: absolute home paths in tracked files; see the list above." >&2
-  exit 1
+if [[ "$SERVER_MODE" == "none" ]]; then
+  if ! run_without_git_local_env bun "$REPO_ROOT/server/scripts/check-home-paths.ts"; then
+    echo "pre-push: absolute home paths in tracked files; see the list above." >&2
+    exit 1
+  fi
 fi
 
 # Contributor docs stay to the standard in dev/README.md ("What belongs in dev/"): word budgets

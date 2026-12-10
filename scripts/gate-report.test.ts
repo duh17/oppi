@@ -3,7 +3,9 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpath
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import {
-  budgetVerdict, failedTestsInOutput, flakesAt, flakesAtHead, guessCause, hiddenFlakesLine, loadBudgets, parseFlakes, recordRedLane, recordRerun, redLaneLine, xctestRerun,
+  budgetVerdict, evaluateVitestFileRerun, failedTestsInOutput, flakesAt, flakesAtHead, guessCause, hiddenFlakesLine, loadBudgets, parseFlakes, recordRedLane,
+  recordRerun, redLaneLine, rerunVitestFailures, serverRunRecordPath, vitestExecutedFiles, vitestFullTestName, vitestNamePattern, vitestRerunCandidates,
+  writeServerRunRecord, xctestRerun, type VitestJsonReport,
 } from "./gate-report";
 
 const temps: string[] = [];
@@ -291,5 +293,192 @@ describe("lane budgets", () => {
     const broken = loadBudgets(path);
     expect(broken.budgets).toEqual({});
     expect(broken.warnings).toEqual([expect.stringContaining("WARNING lane budgets unreadable, no lane has a budget")]);
+  });
+});
+
+describe("vitest rerun, flake ratchet, and server-bun run record", () => {
+  const reportFor = (serverDir: string, files: { file: string; status: "passed" | "failed"; message?: string; cases: { ancestors?: string[]; title: string; status: string }[] }[]): VitestJsonReport => ({
+    success: files.every((f) => f.status === "passed"),
+    testResults: files.map((f) => ({
+      name: join(serverDir, f.file),
+      status: f.status,
+      message: f.message ?? "",
+      assertionResults: f.cases.map((c) => ({
+        ancestorTitles: c.ancestors ?? [],
+        title: c.title,
+        fullName: [...(c.ancestors ?? []), c.title].join(" "),
+        status: c.status,
+      })),
+    })),
+  });
+
+  test("vitestFullTestName joins ancestors with ' > ' and vitestNamePattern escapes regex metacharacters", () => {
+    expect(vitestFullTestName({ ancestorTitles: ["Outer.Suite", "Inner [2]"], title: "test (a+b) $1?" })).toBe("Outer.Suite > Inner [2] > test (a+b) $1?");
+    expect(vitestFullTestName({ ancestorTitles: [], title: "top-level" })).toBe("top-level");
+    const re = new RegExp(vitestNamePattern(["Outer.Suite > Inner [2] > test (a+b) $1?", "top-level"]));
+    expect(re.test("Outer.Suite > Inner [2] > test (a+b) $1?")).toBe(true);
+    expect(re.test("OuterXSuite > Inner [2] > test (a+b) $1?")).toBe(false);
+    expect(re.test("top-level")).toBe(true);
+    expect(re.test("top-level extra")).toBe(false);
+  });
+
+  test("vitestExecutedFiles keeps passed and rerun-cleared files with executed tests, dropping all-skipped and failed files", () => {
+    const dir = checkout();
+    const serverDir = join(dir, "server");
+    mkdirSync(serverDir, { recursive: true });
+    const report = reportFor(serverDir, [
+      { file: "tests/a.test.ts", status: "passed", cases: [{ title: "ok", status: "passed" }] },
+      { file: "tests/skipped.test.ts", status: "passed", cases: [{ title: "skip", status: "pending" }] },
+      { file: "tests/flaky.test.ts", status: "failed", cases: [{ title: "f", status: "failed" }] },
+      { file: "tests/red.test.ts", status: "failed", cases: [{ title: "r", status: "failed" }] },
+    ]);
+    expect(vitestExecutedFiles(report, serverDir)).toEqual(["tests/a.test.ts"]);
+    expect(vitestExecutedFiles(report, serverDir, ["tests/flaky.test.ts"])).toEqual(["tests/a.test.ts", "tests/flaky.test.ts"]);
+  });
+
+  test("vitestRerunCandidates accepts <=5 clean test failures and rejects >5, suite/hook errors, unhandled errors, or missing reports", () => {
+    const dir = checkout();
+    const serverDir = join(dir, "server");
+    mkdirSync(serverDir, { recursive: true });
+    const ok = reportFor(serverDir, [
+      { file: "tests/a.test.ts", status: "failed", cases: [{ ancestors: ["S"], title: "t1", status: "failed" }, { ancestors: ["S"], title: "t2", status: "passed" }] },
+    ]);
+    expect(vitestRerunCandidates(ok, "", serverDir)).toEqual({
+      tests: [{ file: "tests/a.test.ts", fullTestName: "S > t1", id: "server/tests/a.test.ts > S > t1" }],
+    });
+    expect(vitestRerunCandidates(undefined, "", serverDir)).toHaveProperty("reason");
+    expect((vitestRerunCandidates(ok, "     Errors  1 error\n", serverDir) as { reason: string }).reason).toContain("unhandled errors");
+    const hookErr = reportFor(serverDir, [{ file: "tests/a.test.ts", status: "failed", message: "beforeAll boom", cases: [{ title: "t1", status: "skipped" }] }]);
+    expect((vitestRerunCandidates(hookErr, "", serverDir) as { reason: string }).reason).toContain("suite-level failure");
+    const noFailedCase = reportFor(serverDir, [{ file: "tests/a.test.ts", status: "failed", cases: [{ title: "t1", status: "passed" }] }]);
+    expect((vitestRerunCandidates(noFailedCase, "", serverDir) as { reason: string }).reason).toContain("outside any test case");
+    const sixFailed = reportFor(serverDir, [
+      { file: "tests/a.test.ts", status: "failed", cases: Array.from({ length: 6 }, (_, i) => ({ title: `t${i}`, status: "failed" })) },
+    ]);
+    expect((vitestRerunCandidates(sixFailed, "", serverDir) as { reason: string }).reason).toContain("6 failed tests, more than the rerun limit of 5");
+  });
+
+  test("rerunVitestFailures passes a first-head flake, logs to test-flakes.jsonl, and fails on a second-head repeat flake", () => {
+    const dir = checkout();
+    const serverDir = join(dir, "server");
+    mkdirSync(serverDir, { recursive: true });
+    const initial = reportFor(serverDir, [
+      { file: "tests/a.test.ts", status: "failed", cases: [{ ancestors: ["Suite"], title: "flaky (1)", status: "failed" }, { ancestors: ["Suite"], title: "ok", status: "passed" }] },
+    ]);
+    const calls: { file: string; pattern: string }[] = [];
+    const passRunner = (file: string, pattern: string, reportPath: string) => {
+      calls.push({ file, pattern });
+      writeFileSync(reportPath, JSON.stringify(reportFor(serverDir, [
+        { file, status: "passed", cases: [{ ancestors: ["Suite"], title: "flaky (1)", status: "passed" }, { ancestors: ["Suite"], title: "ok", status: "skipped" }] },
+      ])));
+      return { exitCode: 0, output: "" };
+    };
+
+    // First head: flake passes, recorded in test-flakes.jsonl, hidden flake line printed.
+    const first = rerunVitestFailures({ cwd: dir, serverDir, report: initial, logText: "", runner: passRunner });
+    expect(first.cleared).toBe(true);
+    expect(first.flaky).toEqual(["server/tests/a.test.ts > Suite > flaky (1)"]);
+    expect(first.failing).toEqual([]);
+    expect(first.clearedFiles).toEqual(["tests/a.test.ts"]);
+    expect(calls).toEqual([{ file: "tests/a.test.ts", pattern: "^(?:Suite > flaky \\(1\\))$" }]);
+    expect(first.lines.join("\n")).toContain("FLAKY server/tests/a.test.ts > Suite > flaky (1): failed, then passed on rerun (flaked in 1 gate");
+    expect(first.lines.join("\n")).toContain("1 flake hidden by rerun: server/tests/a.test.ts > Suite > flaky (1) (server-bun)");
+    const ledger = rows(join(dir, ".git", "oppi", "test-flakes.jsonl"));
+    expect(ledger).toHaveLength(1);
+    expect(ledger[0]).toMatchObject({ id: "server/tests/a.test.ts > Suite > flaky (1)", lane: "server-bun", profile: null, outcome: "flaky" });
+
+    // Second head (new commit): same test flakes again -> 2-head repeat flake ratchet FAILS the lane!
+    commit(dir);
+    const second = rerunVitestFailures({ cwd: dir, serverDir, report: initial, logText: "", runner: passRunner });
+    expect(second.cleared).toBe(false);
+    expect(second.failing).toEqual(["server/tests/a.test.ts > Suite > flaky (1)"]);
+    expect(second.flaky).toEqual([]);
+    expect(second.lines.join("\n")).toContain("FLAKY AGAIN server/tests/a.test.ts > Suite > flaky (1): failed, then passed on rerun, and has flaked in 2 gates");
+    expect(second.lines.join("\n")).not.toContain("hidden by rerun");
+  });
+
+  test("rerunVitestFailures stays red when a test fails again, is skipped on rerun, or exits non-zero outside tests", () => {
+    const dir = checkout();
+    const serverDir = join(dir, "server");
+    mkdirSync(serverDir, { recursive: true });
+    const twoFailed = reportFor(serverDir, [
+      { file: "tests/a.test.ts", status: "failed", cases: [{ title: "flaky", status: "failed" }, { title: "broken", status: "failed" }] },
+    ]);
+    // Partial pass: flaky passes, broken fails again -> lane stays red with only broken in failing.
+    const partial = rerunVitestFailures({
+      cwd: dir,
+      serverDir,
+      report: twoFailed,
+      logText: "",
+      runner: (file, _pattern, reportPath) => {
+        writeFileSync(reportPath, JSON.stringify(reportFor(serverDir, [
+          { file, status: "failed", cases: [{ title: "flaky", status: "passed" }, { title: "broken", status: "failed" }] },
+        ])));
+        return { exitCode: 1, output: "" };
+      },
+    });
+    expect(partial.cleared).toBe(false);
+    expect(partial.flaky).toEqual(["server/tests/a.test.ts > flaky"]);
+    expect(partial.failing).toEqual(["server/tests/a.test.ts > broken"]);
+
+    // Skipped on rerun (e.g. pattern miss) never passes even with exitCode 0.
+    const skippedEval = evaluateVitestFileRerun(
+      reportFor(serverDir, [{ file: "tests/a.test.ts", status: "passed", cases: [{ title: "flaky", status: "skipped" }] }]),
+      0,
+      "",
+      serverDir,
+      [{ file: "tests/a.test.ts", fullTestName: "flaky", id: "server/tests/a.test.ts > flaky" }],
+    );
+    expect([...skippedEval.passed]).toEqual([]);
+    expect([...skippedEval.failed]).toEqual(["server/tests/a.test.ts > flaky"]);
+
+    // All tests passed in JSON, but Vitest exited non-zero (e.g. teardown/crash): clear none.
+    const nonzeroEval = evaluateVitestFileRerun(
+      reportFor(serverDir, [{ file: "tests/a.test.ts", status: "passed", cases: [{ title: "flaky", status: "passed" }] }]),
+      1,
+      "",
+      serverDir,
+      [{ file: "tests/a.test.ts", fullTestName: "flaky", id: "server/tests/a.test.ts > flaky" }],
+    );
+    expect([...nonzeroEval.passed]).toEqual([]);
+    expect([...nonzeroEval.failed]).toEqual(["server/tests/a.test.ts > flaky"]);
+  });
+
+  test("server-record CLI writes per-worktree server-bun-last.json and red-lane --tests-file overrides log parsing", () => {
+    const dir = checkout();
+    const serverDir = join(dir, "server");
+    mkdirSync(serverDir, { recursive: true });
+    const reportPath = join(dir, "vitest.json");
+    writeFileSync(reportPath, JSON.stringify(reportFor(serverDir, [
+      { file: "tests/z.test.ts", status: "passed", cases: [{ title: "ok", status: "passed" }] },
+      { file: "tests/a.test.ts", status: "passed", cases: [{ title: "ok", status: "passed" }] },
+    ])));
+    const rec = Bun.spawnSync(["bun", join(import.meta.dir, "gate-report.ts"), "server-record", "--server-dir", serverDir, "--report", reportPath, "--mode", "full"], { cwd: dir });
+    expect(rec.exitCode).toBe(0);
+    const saved = JSON.parse(readFileSync(serverRunRecordPath(dir)!, "utf8"));
+    expect(saved).toMatchObject({ mode: "full", files: ["tests/a.test.ts", "tests/z.test.ts"] });
+    expect(saved.head).toMatch(/^[0-9a-f]{40}$/);
+
+    // red-lane --tests-file records only the tests that stayed red, not flakes cleared by rerun.
+    const log = join(dir, "server.log");
+    const failedFile = join(dir, "failed.json");
+    writeFileSync(log, " FAIL  tests/flaky.test.ts > cleared\n FAIL  tests/real.test.ts > broken\n");
+    writeFileSync(failedFile, JSON.stringify(["server/tests/real.test.ts > broken"]));
+    const red = Bun.spawnSync(
+      ["bun", join(import.meta.dir, "gate-report.ts"), "red-lane", "--lane", "server-bun", "--exit", "1", "--seconds", "42", "--log", log, "--tests-file", failedFile],
+      { cwd: dir, env: { ...process.env, LAND_QUEUE_BATCH: "b2" } },
+    );
+    expect(red.exitCode).toBe(0);
+    expect(rows(join(dir, ".git", "oppi", "land-queue", "red-lanes.jsonl"))[0]).toMatchObject({
+      batch: "b2", lane: "server-bun", tests: ["server/tests/real.test.ts > broken"], cause_guess: "test-failure",
+    });
+
+    // Helper sanity: writeServerRunRecord updates existing record atomically.
+    writeServerRunRecord(dir, "changed", ["tests/only.test.ts"]);
+    expect(JSON.parse(readFileSync(serverRunRecordPath(dir)!, "utf8"))).toMatchObject({ mode: "changed", files: ["tests/only.test.ts"] });
+    // A run over an edited server/ did not test HEAD: nothing is recorded.
+    writeFileSync(join(serverDir, "edited.ts"), "");
+    expect(writeServerRunRecord(dir, "full", ["tests/dirty.test.ts"])).toBeUndefined();
+    expect(JSON.parse(readFileSync(serverRunRecordPath(dir)!, "utf8"))).toMatchObject({ mode: "changed", files: ["tests/only.test.ts"] });
   });
 });

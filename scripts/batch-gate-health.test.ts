@@ -50,6 +50,12 @@ function fakeCheckout() {
   chmodSync(join(root, "bin", "xcrun"), 0o755);
   writeFileSync(join(apple, "OppiE2ETests", "ChatE2ETests.swift"), "final class ChatE2ETests: E2ETestCase { func testSend() {} func testOther() {} }\n");
   writeFileSync(join(checkout, "server", "scripts", "ensure-installed-deps.mjs"), "");
+  writeFileSync(join(checkout, "server", "scripts", "check-bun-version.mjs"), "");
+  // A stand-in vitest: records its args in vitest.calls and passes.
+  mkdirSync(join(checkout, "server", "node_modules", "vitest"), { recursive: true });
+  writeFileSync(join(checkout, "server", "node_modules", "vitest", "vitest.mjs"), `import { appendFileSync } from "node:fs";
+appendFileSync(${JSON.stringify(state)} + "/vitest.calls", process.argv.slice(2).join(" ") + "\\n");
+`);
   for (const name of ["sim-pool", "e2e"]) {
     writeFileSync(join(apple, "scripts", `${name}.sh`), fakeRunner(state, name));
     chmodSync(join(apple, "scripts", `${name}.sh`), 0o755);
@@ -90,7 +96,13 @@ function fakeCheckout() {
     mkdirSync(join(apple, ".build"), { recursive: true });
     writeFileSync(join(apple, ".build", "unit-shards-last.json"), JSON.stringify({ head, summaries: [join(state, "shard-1.summary.json")] }));
   };
-  return { checkout, git, script, calls, run, ledger, unitRun };
+  /** The record a pre-push server-bun run at the current HEAD leaves (`<git-dir>/oppi/server-bun-last.json`). */
+  const serverRun = (mode: "full" | "changed", files: string[], headOverride?: string) => {
+    const head = headOverride ?? Bun.spawnSync(["git", "-C", checkout, "rev-parse", "HEAD"]).stdout.toString().trim();
+    mkdirSync(join(checkout, ".git", "oppi"), { recursive: true });
+    writeFileSync(join(checkout, ".git", "oppi", "server-bun-last.json"), JSON.stringify({ head, at: new Date().toISOString(), mode, files }));
+  };
+  return { checkout, git, script, calls, run, ledger, unitRun, serverRun };
 }
 
 /** The xcresult counts sim-pool records as a run's `test_results`: `passed` tests that passed, none skipped. */
@@ -555,8 +567,70 @@ ${ending}
     const cache = probe("--build-cache");
     expect(cache.exitCode).toBe(0);
     const lines = cache.stdout.toString().trim().split("\n");
-    expect(lines.filter((line) => line.startsWith("batch-gate: build-cache "))).toContain("batch-gate: build-cache clients/apple/.build/dd");
+    const cachedPaths = lines.filter((line) => line.startsWith("batch-gate: build-cache "));
+    expect(cachedPaths).toContain("batch-gate: build-cache clients/apple/.build/dd");
+    expect(cachedPaths).toContain("batch-gate: build-cache clients/apple/.build/pre-push-catalyst");
     expect(lines.filter((line) => line.startsWith("batch-gate: build-cache-key "))).toHaveLength(1);
+  });
+});
+
+describe("batch gate: the server-bun lane and pre-push server-bun", () => {
+  const serverChange = (file: string, content = "export const x = 1;\n") => {
+    const fx = fakeCheckout();
+    fx.git("checkout", "-q", "-b", "feature");
+    const full = join(fx.checkout, file);
+    mkdirSync(join(full, ".."), { recursive: true });
+    writeFileSync(full, content);
+    fx.git("add", ".");
+    fx.git("commit", "-q", "-m", "server change");
+    return fx;
+  };
+
+  test("a batch whose pre-push plan ran server=full skips redundant server-bun runs when server-bun-last.json covers them", () => {
+    const fx = serverChange("server/vitest.config.ts");
+    fx.serverRun("full", ["tests/a.test.ts", "tests/b.test.ts"]);
+    const covered = fx.run(["--target", "main", "--test", "server/tests/a.test.ts", "--test", "tests/b.test.ts"]);
+    expect(covered.code).toBe(0);
+    expect(fx.calls("vitest")).toEqual([]);
+    expect(covered.out).toContain("server-bun: the pre-push plan for");
+    expect(covered.out).toContain("has server=full");
+    expect(covered.out).toContain("server-bun: every named server test file already ran in the pre-push server-bun lane at this HEAD");
+    expect(covered.out).toContain("server-bun: not run; the pre-push gate already ran the full server-bun suite, including tests/a.test.ts, tests/b.test.ts");
+  });
+
+  test("under server=full, a named server test file missing from server-bun-last.json fails as a selector without rerunning Vitest", () => {
+    const fx = serverChange("server/vitest.config.ts");
+    fx.serverRun("full", ["tests/a.test.ts"]);
+    const result = fx.run(["--target", "main", "--test", "server/tests/missing.test.ts"]);
+    expect(result.code).toBe(1);
+    expect(fx.calls("vitest")).toEqual([]);
+    expect(result.out).toContain("server-bun: zero tests ran for tests/missing.test.ts: no test matches the selector");
+    expect(fx.ledger("land-queue/red-lanes.jsonl")[0]).toMatchObject({ lane: "server-bun", exit: 1, cause_guess: "selector" });
+  });
+
+  test("without a readable server-bun-last.json at HEAD, server-bun runs after all", () => {
+    const fx = serverChange("server/vitest.config.ts");
+    const result = fx.run(["--target", "main", "--test", "server/tests/a.test.ts"]);
+    expect(result.code).toBe(0);
+    expect(result.out).toContain("cannot check the named server tests against the pre-push server-bun run (no server-bun-last.json");
+    expect(fx.calls("vitest")).toHaveLength(1);
+    expect(fx.calls("vitest")[0]).toContain("tests/a.test.ts");
+  });
+
+  test("under server=changed, pre-push-covered files are skipped and only uncovered files run", () => {
+    const fx = serverChange("server/src/a.ts");
+    fx.serverRun("changed", ["tests/a.test.ts"]);
+    const allCovered = fx.run(["--target", "main", "--test", "server/tests/a.test.ts"]);
+    expect(allCovered.code).toBe(0);
+    expect(fx.calls("vitest")).toEqual([]);
+    expect(allCovered.out).toContain("server-bun: not run; the pre-push gate already ran tests/a.test.ts");
+
+    const partial = fx.run(["--target", "main", "--test", "server/tests/a.test.ts", "--test", "server/tests/b.test.ts"]);
+    expect(partial.code).toBe(0);
+    expect(partial.out).toContain("pre-push already ran tests/a.test.ts; running uncovered tests/b.test.ts");
+    expect(fx.calls("vitest")).toHaveLength(1);
+    expect(fx.calls("vitest")[0]).toContain("tests/b.test.ts");
+    expect(fx.calls("vitest")[0]).not.toContain("tests/a.test.ts");
   });
 });
 

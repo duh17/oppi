@@ -419,10 +419,10 @@ describe("acquireHeavySlot ui-suite tokens", () => {
 
   const session = { canceled: false, waitWhileIdle: async () => {} };
 
-  test("a fifth concurrent test phase waits for a token and logs the wait", async () => {
+  test("a seventh concurrent test phase waits for a token and logs the wait", async () => {
     const e = env();
     const held = [];
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 6; i += 1) {
       const token = await acquireHeavySlot("ui-suite", e, session, () => {}, 0);
       expect(token?.lock).toBeDefined();
       held.push(token!);
@@ -431,7 +431,7 @@ describe("acquireHeavySlot ui-suite tokens", () => {
     // The waiter is canceled after its first busy round: it got no token and said it was waiting.
     const canceling = { canceled: false, waitWhileIdle: async () => { canceling.canceled = true; } };
     expect(await acquireHeavySlot("ui-suite", e, canceling, (line) => { message = line; })).toBeUndefined();
-    expect(message).toContain("all 4 machine-wide ui-suite slots busy");
+    expect(message).toContain("all 6 machine-wide ui-suite slots busy");
     for (const token of held) token.lock!.release();
   });
 
@@ -445,7 +445,7 @@ describe("acquireHeavySlot ui-suite tokens", () => {
   test("a released token unblocks a waiter", async () => {
     const e = env();
     const held = [];
-    for (let i = 0; i < 4; i += 1) held.push((await acquireHeavySlot("ui-suite", e, session, () => {}, 0))!);
+    for (let i = 0; i < 6; i += 1) held.push((await acquireHeavySlot("ui-suite", e, session, () => {}, 0))!);
     // Each poll round yields to the event loop and is counted, so the test waits on rounds in which
     // every token was busy rather than on the clock.
     let busyRounds = 0;

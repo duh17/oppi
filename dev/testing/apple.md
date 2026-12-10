@@ -46,7 +46,7 @@ Without the pool, use a unique `-derivedDataPath` and `-destination 'platform=iO
   xcodebuild -project Oppi.xcodeproj -scheme OppiUnitTests test -only-testing:OppiTests
 ./scripts/sim-pool.sh run --root /path/to/worktree -- \
   xcodebuild -project Oppi.xcodeproj -scheme OppiUnitTests test -only-testing:OppiTests
-bun clients/apple/scripts/unit-shards.ts     # whole suite, OPPI_UNIT_SHARDS (4) slots, what pre-push runs
+bun clients/apple/scripts/unit-shards.ts     # whole suite, OPPI_UNIT_SHARDS (6) slots, what pre-push runs
 ```
 
 - Use `OppiUnitTests` for `OppiTests` (an OppiTests-only `-scheme Oppi` run is rewritten to it). `run` executes in the resolved checkout (`--root`, `OPPI_ROOT`, or this git root) wherever it was launched. Run baselines in a separate worktree, never a checkout Xcode.app has open.

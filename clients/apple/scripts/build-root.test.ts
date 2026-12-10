@@ -1,8 +1,9 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { buildRoot, buildRootFor, buildVolumeLost, buildVolumeMissing, buildVolumeOf, ensureBuildLink, isManagedBuildLink, relieveBuildRoot } from "./build-root";
+import { flockFd, LOCK_EX, LOCK_NB } from "./sim-pool-lock";
 
 const made: string[] = [];
 function temp(): string {
@@ -108,50 +109,133 @@ describe("build root", () => {
     expect(existsSync(join(folderA, "kept"))).toBe(true);
   });
 
-  test("low on space, a build start frees stale runs oldest first, then the compile cache only while no xcodebuild runs", () => {
+  test("low on space, a build start frees stale runs (>=15m), then idle worktree dd/, then compile cache only while no xcodebuild runs", () => {
     const base = temp();
     const root = join(base, "ram");
     mkdirSync(root);
-    const folder = ensureBuildLink(checkout(base, "wt-a"), { OPPI_BUILD_ROOT: root })!;
-    const file = (path: string, bytes: number, ageHours = 0) => {
+    const folderA = ensureBuildLink(checkout(base, "wt-a"), { OPPI_BUILD_ROOT: root })!;
+    const folderB = ensureBuildLink(checkout(base, "wt-b"), { OPPI_BUILD_ROOT: root })!;
+    const folderC = ensureBuildLink(checkout(base, "wt-c"), { OPPI_BUILD_ROOT: root })!;
+    const folderBusy = ensureBuildLink(checkout(base, "wt-busy"), { OPPI_BUILD_ROOT: root })!;
+    const folderFresh = ensureBuildLink(checkout(base, "wt-fresh"), { OPPI_BUILD_ROOT: root })!;
+    const file = (path: string, bytes: number, ageMinutes = 0) => {
       mkdirSync(dirname(path), { recursive: true });
       writeFileSync(path, "x".repeat(bytes));
-      const at = new Date(Date.now() - ageHours * 3_600_000);
+      const at = new Date(Date.now() - ageMinutes * 60_000);
       utimesSync(path, at, at);
       utimesSync(dirname(path), at, at);
     };
-    file(join(folder, "runs", "older", "out"), 1000, 30);
-    file(join(folder, "runs", "old", "out"), 1000, 20);
-    file(join(folder, "runs", "busy", "out"), 1000, 40);
-    file(join(folder, "runs", "fresh", "out"), 1000);
-    file(join(folder, "dd", "out"), 1000, 40);
-    file(join(root, "xcode-cache", "Xcode-1.app", "cas", "blob"), 3000, 40);
-    file(join(root, "xcode-cache", "Xcode-1.app", "modulecache", "m"), 1000, 40);
-    // A volume of 10,000 bytes: free space is what the files under the root leave (about 900 now).
+    // Runs: 30m and 20m are stale (>= 15m); 5m is fresh; busy is in use.
+    file(join(folderA, "runs", "older", "out"), 1000, 30);
+    file(join(folderA, "runs", "old", "out"), 1000, 20);
+    file(join(folderA, "runs", "busy", "out"), 1000, 40);
+    file(join(folderA, "runs", "fresh", "out"), 1000, 5);
+    // Worktree DerivedData: folderA is keepFolder (caller), folderB/folderC are idle (>= 15m),
+    // folderBusy is in use, folderFresh has an old dd/ dir but a fresh build stamp.
+    file(join(folderA, "dd", "out"), 1000, 120);
+    file(join(folderB, "dd", "out"), 1000, 90);
+    file(join(folderC, "dd", "out"), 1000, 30);
+    file(join(folderBusy, "dd", "out"), 1000, 120);
+    file(join(folderFresh, "dd", "out"), 1000, 120);
+    const freshStamp = join(folderFresh, "dd", "oppi-build-stamp.json");
+    writeFileSync(freshStamp, "{}");
+    const oldDdAt = new Date(Date.now() - 120 * 60_000);
+    utimesSync(join(folderFresh, "dd"), oldDdAt, oldDdAt);
+    file(join(root, "xcode-cache", "Xcode-1.app", "cas", "blob"), 3000, 2400);
+    file(join(root, "xcode-cache", "Xcode-1.app", "modulecache", "m"), 1000, 2400);
+
+    // Total files ~13,000 bytes (plus tiny .checkout files) on a 14,000-byte volume (~800 free initially).
     const used = (dir: string): number =>
       readdirSync(dir, { withFileTypes: true }).reduce((n, e) => n + (e.isDirectory() ? used(join(dir, e.name)) : statSync(join(dir, e.name)).size), 0);
     let building = true;
-    const probe = { freeBytes: () => 10_000 - used(root), inUse: (dir: string) => dir.endsWith("busy"), xcodebuildRunning: () => building };
-    const runs = () => readdirSync(join(folder, "runs")).sort();
+    const probe = {
+      freeBytes: () => 14_000 - used(root),
+      inUse: (dir: string) => dir.endsWith("busy") || dir === join(folderBusy, "dd"),
+      xcodebuildRunning: () => building,
+    };
+    const runs = () => readdirSync(join(folderA, "runs")).sort();
 
     // Enough room: nothing goes.
-    expect(relieveBuildRoot(root, 500, probe)).toEqual([]);
-    // Short by about 600 bytes: the oldest stale run that nothing uses goes, and that is enough.
-    expect(relieveBuildRoot(root, 1500, probe).join("\n")).toContain(join(folder, "runs", "older"));
+    expect(relieveBuildRoot(root, 500, probe, folderA)).toEqual([]);
+    // Short: oldest stale run (30m) goes first and is enough; idle dd/ and cache stay untouched.
+    const step1 = relieveBuildRoot(root, 1500, probe, folderA).join("\n");
+    expect(step1).toContain(join(folderA, "runs", "older"));
+    expect(step1).toContain("idle 30m");
     expect(runs()).toEqual(["busy", "fresh", "old"]);
-    // Still short after every stale run: the cache stays while a build runs, and the log says why.
-    const kept = relieveBuildRoot(root, 3000, probe);
-    expect(runs()).toEqual(["busy", "fresh"]);
-    expect(kept.join("\n")).toContain("xcodebuild is running");
+    expect(existsSync(join(folderB, "dd", "out"))).toBe(true);
     expect(existsSync(join(root, "xcode-cache", "Xcode-1.app", "cas", "blob"))).toBe(true);
-    // With no build running, cas and modulecache go; a live checkout's runs in use, fresh runs, and DerivedData stay.
+    // Need more room: 20m stale run goes (proving 15m threshold), then oldest idle worktree dd/ (folderB, 90m)
+    // goes BEFORE xcode-cache is touched; folderC (30m), folderA (keepFolder), busy, fresh, and cache all stay.
+    const step2 = relieveBuildRoot(root, 3500, probe, folderA).join("\n");
+    expect(step2).toContain(join(folderA, "runs", "old"));
+    expect(step2).toContain(join(folderB, "dd"));
+    expect(runs()).toEqual(["busy", "fresh"]);
+    expect(existsSync(join(folderB, "dd"))).toBe(false);
+    expect(existsSync(join(folderC, "dd", "out"))).toBe(true);
+    expect(existsSync(join(folderA, "dd", "out"))).toBe(true);
+    expect(existsSync(join(root, "xcode-cache", "Xcode-1.app", "cas", "blob"))).toBe(true);
+    // Still short after the remaining idle worktree dd/ (folderC): cache stays while a build runs, and log says why.
+    const kept = relieveBuildRoot(root, 5000, probe, folderA);
+    expect(kept.join("\n")).toContain(join(folderC, "dd"));
+    expect(kept.join("\n")).toContain("xcodebuild is running");
+    expect(existsSync(join(folderC, "dd"))).toBe(false);
+    expect(existsSync(join(root, "xcode-cache", "Xcode-1.app", "cas", "blob"))).toBe(true);
+    // With no build running, cas and modulecache go; keepFolder dd/, busy dd/, fresh dd/, busy/fresh runs, and .checkout stay.
     building = false;
-    const cleared = relieveBuildRoot(root, 3000, probe);
+    const cleared = relieveBuildRoot(root, 5000, probe, folderA);
     expect(cleared.join("\n")).toContain(join(root, "xcode-cache", "Xcode-1.app", "cas"));
     expect(readdirSync(join(root, "xcode-cache", "Xcode-1.app"))).toEqual([]);
     expect(runs()).toEqual(["busy", "fresh"]);
-    expect(existsSync(join(folder, "dd", "out"))).toBe(true);
-    expect(existsSync(join(folder, ".checkout"))).toBe(true);
+    expect(existsSync(join(folderA, "dd", "out"))).toBe(true);
+    expect(existsSync(join(folderBusy, "dd", "out"))).toBe(true);
+    expect(existsSync(join(folderFresh, "dd", "out"))).toBe(true);
+    expect(existsSync(join(folderA, ".checkout"))).toBe(true);
+    expect(existsSync(join(folderB, ".checkout"))).toBe(true);
+  });
+
+  test("relief skips a locked dd/, goes on past one that vanished, keeps a live run, and sweeps a dead relief's leftovers", () => {
+    const base = temp();
+    const root = join(base, "ram");
+    mkdirSync(root);
+    const [locked, vanishing, idle] = ["wt-locked", "wt-vanishing", "wt-idle"].map((name) => ensureBuildLink(checkout(base, name), { OPPI_BUILD_ROOT: root })!);
+    const aged = (path: string, minutes: number) => {
+      mkdirSync(path, { recursive: true });
+      const at = new Date(Date.now() - minutes * 60_000);
+      utimesSync(path, at, at);
+    };
+    // Oldest first: the locked dd/, then the one another relief removes mid-scan, then an idle one.
+    aged(join(locked, "dd"), 120);
+    aged(join(vanishing, "dd"), 90);
+    aged(join(idle, "dd"), 60);
+    const deadPid = Bun.spawnSync(["true"]).pid;
+    aged(join(idle, "runs", `20240101-${process.pid}`), 180);
+    aged(join(idle, "runs", `20240101-${deadPid}`), 180);
+    aged(join(locked, `dd.removing-${deadPid}`, "x"), 0);
+    aged(join(locked, `dd.removing-${process.pid}`, "x"), 0);
+    aged(join(root, "xcode-cache", "Xcode-1.app", `cas.removing-${deadPid}`), 0);
+    const lock = openSync(join(locked, "dd.lock"), "a");
+    try {
+      expect(flockFd(lock, LOCK_EX | LOCK_NB)).toBe(0);
+      const probe = {
+        freeBytes: () => 0,
+        inUse: (dir: string) => {
+          if (dir === join(vanishing, "dd")) rmSync(dir, { recursive: true });
+          return false;
+        },
+        xcodebuildRunning: () => true,
+      };
+      const lines = relieveBuildRoot(root, 1, probe).join("\n");
+      expect(lines).toContain(`removed ${join(idle, "dd")} `);
+      expect(lines).not.toContain(`removed ${join(locked, "dd")} `);
+      expect(lines).not.toContain(`removed ${join(vanishing, "dd")} `);
+    } finally {
+      closeSync(lock);
+    }
+    expect(existsSync(join(locked, "dd"))).toBe(true);
+    expect(existsSync(join(idle, "dd"))).toBe(false);
+    expect(readdirSync(join(idle, "runs"))).toEqual([`20240101-${process.pid}`]);
+    expect(readdirSync(locked).filter((name) => name.includes(".removing-"))).toEqual([`dd.removing-${process.pid}`]);
+    expect(readdirSync(join(root, "xcode-cache", "Xcode-1.app"))).toEqual([]);
   });
 
   test("a link to another checkout's folder is relinked; a link outside the root is left alone", () => {
