@@ -1,12 +1,13 @@
 import UIKit
 
-/// A custom event in the chat style, such as a background job's result, as one
-/// `ChatFoldLine`: the event's status mark in its accent colour, then its title and
-/// status word in the line's dim text ("Background job bash-82 \u{00B7} failed \u{203A}").
-/// Nothing is bordered, filled, or monospaced; a tap opens the row Full draws.
+/// A non-work event in the chat style, such as a background job's result, a child's
+/// report, or a compaction, as one `ChatFoldLine`: the event's status mark in its
+/// accent colour, then its title and status in the line's dim text
+/// ("Background job bash-82 \u{00B7} failed \u{203A}"). Nothing is bordered, filled, or
+/// monospaced; a tap opens the row Full draws.
 ///
-/// It reads only what every event sends (`presentation.title`, `status`, and
-/// `accent`), so no row here knows a tool, extension, or job by name.
+/// It reads only a title, a status, and an accent, so no row here knows a tool,
+/// extension, or job by name.
 struct QuietCardTimelineRowConfiguration: UIContentConfiguration {
     let itemID: String
     let title: String
@@ -58,13 +59,12 @@ final class QuietCardTimelineRowContentView: UIView, UIContentView {
         markView.contentMode = .center
         markView.setContentHuggingPriority(.required, for: .horizontal)
         markView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // Only the row's width truncates the title, and the status word stays whole.
+        // The longer of title and status truncates when the row is too narrow (`apply`).
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.lineBreakMode = .byTruncatingTail
-        titleLabel.setContentCompressionResistancePriority(.defaultHigh - 1, for: .horizontal)
         statusLabel.adjustsFontForContentSizeCategory = true
+        statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.setContentHuggingPriority(.required, for: .horizontal)
-        statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         chevronView.contentMode = .center
         chevronView.preferredSymbolConfiguration = ChatFoldLine.chevronConfiguration
         chevronView.image = UIImage(systemName: "chevron.right")
@@ -129,12 +129,19 @@ final class QuietCardTimelineRowContentView: UIView, UIContentView {
         markView.image = UIImage(systemName: TraceEventCardChrome.symbolName(for: configuration.accent))
         markView.tintColor = TraceEventCardChrome.color(for: configuration.accent, palette: palette)
 
-        let status = configuration.status?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let status = configuration.status?.trimmingCharacters(in: .whitespacesAndNewlines)
         let shownStatus = status?.isEmpty == false ? status : nil
+        // The shorter part stays whole: a job's title gives way to its status word, a
+        // report's first line to its sender.
+        let statusTruncates = (shownStatus?.count ?? 0) > configuration.title.count
+        titleLabel.setContentCompressionResistancePriority(statusTruncates ? .defaultHigh : .defaultHigh - 1, for: .horizontal)
+        statusLabel.setContentCompressionResistancePriority(statusTruncates ? .defaultHigh - 1 : .defaultHigh, for: .horizontal)
         titleLabel.text = configuration.title
         titleLabel.textColor = palette.ui.fgDim
-        statusLabel.text = shownStatus.map { "\u{00B7} \($0)" }
+        statusLabel.text = shownStatus.map { " \u{00B7} \($0)" }
         statusLabel.isHidden = shownStatus == nil
+        // The status text starts with its " \u{00B7} ", so every dot in the line has the same gaps.
+        stack.setCustomSpacing(shownStatus == nil ? ChatFoldLine.markTextGap : 0, after: titleLabel)
         statusLabel.textColor = palette.ui.fgDim
         let canOpen = configuration.onOpen != nil
         chevronView.isHidden = !canOpen

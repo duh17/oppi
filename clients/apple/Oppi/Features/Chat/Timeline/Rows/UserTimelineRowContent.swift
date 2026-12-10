@@ -649,7 +649,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         agentSenderButton.isEnabled = card.onOpenSender != nil
         agentSenderButton.accessibilityIdentifier = scope.map { "\($0).open-sender" }
 
-        agentIntentLabel.text = card.origin.intentTitle
+        agentIntentLabel.text = card.origin.intentSubtitle
         agentIntentLabel.textColor = palette.ui.fgDim
 
         agentChevronView.isHidden = !card.canExpand

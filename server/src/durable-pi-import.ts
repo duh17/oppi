@@ -63,7 +63,7 @@ export interface PiHistoryStep {
   model?: Message[];
   /**
    * A tool result's diagnostics, a compaction's trigger, or how a context note shows
-   * (`contextNoteDisplay`): hidden, or as a card.
+   * (`entryDisplay`): hidden, or as a card.
    */
   data?:
     | { diagnostics: [] }

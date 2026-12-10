@@ -38,7 +38,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 **Style** applies to every chat unless the chat's Agent overrides it (**Edit Agent → Chat Style**, saved on the server):
 
 - **Full** (default): shows every tool call and thinking block.
-- **Chat**: bubbles for your messages, plain text replies, and collapsed `"Worked"` summaries you tap to expand.
+- **Chat**: bubbles for your messages, plain text replies, and collapsed `"Worked"` summaries you tap to expand. A subagent's report, a compaction, a fresh start, and a background job's result are each one line you tap to open in place.
 
 **Animations** is **On**, **Short**, or **Off** (Reduce Motion and Low Power Mode always hold animations still). **Busy Animation** picks what a running turn shows, with a live preview: **Orbiting**, **Searching**, **Solving**, **Pi** (braille dots), **GoL** (Game of Life), or **Elves** (the sidebar's π, two elves in the model's color moving its blocks around). **Top Bar** chooses and orders **Files**, **Git**, **Outline**, **Context**, and **Terminal** on the chat bar; the rest stay in **…**.
 
@@ -112,6 +112,7 @@ Switchable built-in plugins (in addition to always-on core file/context tools an
 | `auto-name` | Names unnamed sessions from their first message (`~/.pi/agent/auto-name.json`: `{ "model": "provider/model-id" }`; required for OpenAI Codex subscriptions) | Off |
 | `rex-panes` | `rex_start`, `rex_send`, `rex_read` tools running commands in [Rex](terminal.md#rex) panes (`rex_send` with `wait: true` runs one turn of an agent in a pane, like a subagent), and a chat **Rex Panes** pill with each pane's live status ([README](https://github.com/duh17/oppi/tree/main/server/plugins/rex-panes)); needs Rex on the server's Mac | Off |
 | `composer-suggestions` | After each reply, a small-model side call suggests up to 3 short next messages, shown as chips above the empty composer; a tap fills the composer and never sends (`~/.pi/agent/composer-suggestions.json`: `{ "model": "provider/model-id" }`; cost and what is sent in its [README](https://github.com/duh17/oppi/tree/main/server/plugins/composer-suggestions)) | Off |
+| `fresh-start` | `fresh_start` tool: the agent continues in a new model context of the same chat, carrying its hand-off and every message it has not answered yet; shows as a **Fresh start** row. Meant for a long-lived Agent: name it in the Agent's plugins | Off |
 | `example-*` | Five [example plugins](extensions/plugins.md#examples) | Off |
 
 A saved [Agent](agents.md) receives every plugin it names even if disabled here.

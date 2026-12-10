@@ -1,0 +1,7 @@
+{
+  "name": "fresh-start",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Oppi built-in (off by default): the fresh_start tool, which continues a run in a new model context of the same session, carrying a hand-off and every unanswered message.",
+  "type": "module"
+}

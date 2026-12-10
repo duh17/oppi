@@ -54,8 +54,9 @@ const GOLDEN_DIR = "/tmp/oppi-conversation-golden";
 const GOLDEN_TIME = 1_800_000_000_000;
 
 /**
- * Rewrites the temp folder to `GOLDEN_DIR` and each `timestamp` taken during the run (epoch ms or
- * its ISO form) to `GOLDEN_TIME`. Fixed times the script sets itself fall outside the run and stay.
+ * Rewrites the temp folder to `GOLDEN_DIR` and each `timestamp` or card `at` taken during the run
+ * (epoch ms or its ISO form) to `GOLDEN_TIME`. Fixed times the script sets itself fall outside the
+ * run and stay.
  */
 function pinRunValues(
   value: unknown,
@@ -64,7 +65,7 @@ function pinRunValues(
   end: number,
   key?: string,
 ): unknown {
-  if (key === "timestamp") {
+  if (key === "timestamp" || key === "at") {
     if (typeof value === "number" && value >= start && value <= end) return GOLDEN_TIME;
     if (typeof value === "string") {
       const ms = Date.parse(value);
@@ -250,10 +251,22 @@ export async function buildConversationStreamGolden(): Promise<string> {
       type: "input",
       content: `${header}Child finished: 3 files changed.`,
       entry: agentMessageEntry(
-        { kind: "session", sessionId: "child-session-1", name: "Child", intent: "report" },
+        {
+          kind: "session",
+          sessionId: "child-session-1",
+          name: "Child",
+          intent: "report",
+          outcome: "done",
+        },
         header.length,
       ),
     });
+
+    // A fresh start: a reset whose hand-off the model reads as a user message; it shows as its
+    // card in the stream and the trace alike.
+    await conversation.reset("Notes: the child changed 3 files; next, the rename.", context);
+    await conversation.waitForIdle(context);
+    await settle();
 
     // A user input with places from panes, placed as `oppi.user-input`: the context block
     // before `textOffset` is for the model only; the entry keeps the places and quotes, without anchors.

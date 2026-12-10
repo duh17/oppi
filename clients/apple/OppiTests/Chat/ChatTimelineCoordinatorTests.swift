@@ -639,7 +639,7 @@ struct ChatTimelineCoordinatorTests {
         let chatRow = try firstRow(chat, .conversation)
         let line = try #require(chatRow as? QuietCardTimelineRowConfiguration)
         #expect(line.title == "Background job bash-82")
-        #expect(line.status == "Failed")
+        #expect(line.status == "failed")
         #expect(line.accent == "error")
         let lineView = QuietCardTimelineRowContentView(configuration: line)
         #expect(fittedTimelineSize(for: lineView, width: 358).height >= 44)
@@ -735,6 +735,46 @@ struct ChatTimelineCoordinatorTests {
         #expect(fullRow.text.contains("○ Full refactor"))
     }
 
+    /// Open in the chat style, a card with a long body shows all of it as wrapped text
+    /// under a collapse chevron, never clipped in a terminal viewport; Full keeps the
+    /// viewport for an expanded body.
+    @MainActor
+    @Test func chatStyleOpenCardShowsItsWholeBodyUnderACollapseChevron() throws {
+        let body = (1...30).map { "hand-off line \($0)" }.joined(separator: "\n")
+        func view(foldsToLine: Bool) -> CustomTimelineRowContentView {
+            var configuration = CustomTimelineRowConfiguration(
+                message: "Fresh start",
+                presentation: TraceEventPresentation(
+                    kind: "custom", title: "Fresh start", subtitle: nil, status: "hand-off",
+                    body: body, fields: nil, accent: "info"
+                ),
+                isExpanded: true,
+                bodyWidth: 320
+            )
+            configuration.foldsToLine = foldsToLine
+            let view = CustomTimelineRowContentView(configuration: configuration)
+            view.frame = CGRect(x: 0, y: 0, width: 360, height: 1_000)
+            view.layoutIfNeeded()
+            return view
+        }
+        func part<T>(_ view: CustomTimelineRowContentView, _ name: String) throws -> T {
+            try #require(Mirror(reflecting: view).children.first { $0.label == name }?.value as? T)
+        }
+
+        let chat = view(foldsToLine: true)
+        let label: UILabel = try part(chat, "bodyLabel")
+        #expect(!label.isHidden && label.numberOfLines == 0 && label.text == body)
+        let chevron: UIImageView = try part(chat, "foldChevronView")
+        #expect(!chevron.isHidden && chevron.image != nil)
+        let terminal: BashToolRowView = try part(chat, "bashBodyView")
+        #expect(terminal.isHidden)
+
+        let full = view(foldsToLine: false)
+        let fullTerminal: BashToolRowView = try part(full, "bashBodyView")
+        let fullChevron: UIImageView = try part(full, "foldChevronView")
+        #expect(!fullTerminal.isHidden && fullChevron.isHidden)
+    }
+
     /// A card opens from its line to the card Full draws, and that card's tap closes
     /// it back to the line even when its body has nothing more to expand. A card with
     /// nothing past its title is a line that opens nothing.
@@ -771,6 +811,100 @@ struct ChatTimelineCoordinatorTests {
         #expect(!harness.reducer.expandedItemIDs.contains("card-fields"))
         let closed = try cell(0)
         #expect(closed is QuietCardTimelineRowConfiguration)
+    }
+
+    /// A child's report in the chat style is one line of its sender, how its run ended,
+    /// and its first line; a tap opens the whole card in place, whose tap folds it back.
+    /// Full draws the card.
+    @MainActor
+    @Test func chatStyleFoldsAReportToOneLineThatOpensInPlace() throws {
+        let origin = MessageOrigin(
+            kind: "session", sessionId: "child", name: "netaccess-lead", intent: "report", outcome: "done"
+        )
+        let items: [ChatItem] = [
+            .agentMessage(id: "report", text: "**B4** nits fixed, re-reviewed.\n\nAll green.", origin: origin, timestamp: Date()),
+            .agentMessage(
+                id: "task",
+                text: "Fix the B4 nits.",
+                origin: MessageOrigin(kind: "session", sessionId: "lead", name: "Lead", intent: "task"),
+                timestamp: Date()
+            ),
+        ]
+        func row(_ harness: TimelineTestHarness, _ style: ChatTimelineChromeStyle, _ index: Int = 0) throws -> UIContentConfiguration? {
+            harness.coordinator.apply(configuration: makeTimelineConfiguration(
+                items: items, sessionId: "session-a", reducer: harness.reducer,
+                toolOutputStore: harness.toolOutputStore, toolArgsStore: harness.toolArgsStore,
+                connection: harness.connection, scrollController: harness.scrollController,
+                audioPlayer: harness.audioPlayer, chromeStyle: style
+            ), to: harness.collectionView)
+            return try configuredTimelineCell(in: harness.collectionView, item: index).contentConfiguration
+        }
+
+        let chat = makeTimelineHarness(sessionId: "session-a")
+        let line = try #require(try row(chat, .conversation) as? QuietCardTimelineRowConfiguration)
+        #expect(line.title == "netaccess-lead")
+        #expect(line.status == "Done \u{00B7} B4 nits fixed, re-reviewed.")
+        #expect(line.accent == "success")
+        // Without an outcome the line is the sender and the first line.
+        let task = try #require(try row(chat, .conversation, 1) as? QuietCardTimelineRowConfiguration)
+        #expect(task.status == "Fix the B4 nits." && task.accent == nil)
+
+        // The sender stays whole and the long status gives way on a narrow row.
+        let lineView = QuietCardTimelineRowContentView(configuration: line)
+        lineView.frame = CGRect(x: 0, y: 0, width: 240, height: 44)
+        lineView.layoutIfNeeded()
+        let title = try #require(Mirror(reflecting: lineView).children.first { $0.label == "titleLabel" }?.value as? UILabel)
+        #expect(title.frame.width >= title.intrinsicContentSize.width - 0.5, "the sender is cut: \(title.frame)")
+
+        let open = try #require(line.onOpen)
+        open()
+        #expect(chat.reducer.expandedItemIDs.contains("report"))
+        let card = try #require(try row(chat, .conversation) as? UserTimelineRowConfiguration)
+        let message = try #require(card.agentMessage)
+        #expect(message.isExpanded && message.canExpand && message.showsWholeMessage)
+        // The open card keeps the outcome its line showed.
+        #expect(message.origin.intentSubtitle == "Report \u{00B7} Done")
+        let fold = try #require(message.onToggleExpand)
+        fold()
+        #expect(!chat.reducer.expandedItemIDs.contains("report"))
+        #expect(try row(chat, .conversation) is QuietCardTimelineRowConfiguration)
+
+        let full = makeTimelineHarness(sessionId: "session-a")
+        let fullRow = try #require(try row(full, .standard) as? UserTimelineRowConfiguration)
+        #expect(fullRow.agentMessage?.isExpanded == false)
+    }
+
+    /// A finished compaction in the chat style is one line, with no size: a count before
+    /// alone would read as the context's size now. A tap opens the compaction row Full
+    /// draws, whose toggle closes it back.
+    @MainActor
+    @Test func chatStyleFoldsACompactionToOneLine() throws {
+        let summary = (1...6).map { "Summary line \($0)" }.joined(separator: "\n")
+        let items: [ChatItem] = [.systemEvent(id: "compaction", message: "Context compacted (182,400 tokens): \(summary)")]
+        func row(_ harness: TimelineTestHarness, _ style: ChatTimelineChromeStyle) throws -> UIContentConfiguration? {
+            harness.coordinator.apply(configuration: makeTimelineConfiguration(
+                items: items, sessionId: "session-a", reducer: harness.reducer,
+                toolOutputStore: harness.toolOutputStore, toolArgsStore: harness.toolArgsStore,
+                connection: harness.connection, scrollController: harness.scrollController,
+                audioPlayer: harness.audioPlayer, chromeStyle: style
+            ), to: harness.collectionView)
+            return try configuredTimelineCell(in: harness.collectionView, item: 0).contentConfiguration
+        }
+
+        let chat = makeTimelineHarness(sessionId: "session-a")
+        let line = try #require(try row(chat, .conversation) as? QuietCardTimelineRowConfiguration)
+        #expect(line.title == "Context compacted" && line.status == nil)
+        let open = try #require(line.onOpen)
+        open()
+        let opened = try #require(try row(chat, .conversation) as? CompactionTimelineRowConfiguration)
+        #expect(opened.isExpanded)
+        let close = try #require(opened.onToggleExpand)
+        close()
+        #expect(try row(chat, .conversation) is QuietCardTimelineRowConfiguration)
+
+        let full = makeTimelineHarness(sessionId: "session-a")
+        let fullRow = try #require(try row(full, .standard) as? CompactionTimelineRowConfiguration)
+        #expect(!fullRow.isExpanded)
     }
 
     @MainActor

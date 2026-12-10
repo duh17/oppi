@@ -16,6 +16,8 @@ export type MessageOrigin = {
   name?: string;
   /** task: handed over at spawn; report: a background child's answer; message: `subagent send`. */
   intent: "task" | "report" | "message";
+  /** A report only: how the child's run ended. Absent on other intents and older reports. */
+  outcome?: "done" | "failed";
 };
 
 /** What an agent message entry stores. */
@@ -30,17 +32,41 @@ export function agentMessageEntry(
   origin: MessageOrigin,
   textOffset?: number,
 ): { kind: string; data: { [key: string]: JsonValue } } {
-  const { kind, sessionId, name, intent } = origin;
+  const { kind, sessionId, name, intent, outcome } = origin;
   return {
     kind: AGENT_MESSAGE_ENTRY_KIND,
     data: {
-      origin: { kind, sessionId, intent, ...(name ? { name } : {}) },
+      origin: {
+        kind,
+        sessionId,
+        intent,
+        ...(name ? { name } : {}),
+        ...(outcome ? { outcome } : {}),
+      },
       ...(textOffset ? { textOffset } : {}),
     },
   };
 }
 
+/** The `entry` of a submission `sender` sends as `intent`; none without a sender. */
+export function sentBy(
+  sender: { sessionId: string; name?: string } | undefined,
+  intent: MessageOrigin["intent"],
+  textOffset?: number,
+  outcome?: MessageOrigin["outcome"],
+): { entry?: ReturnType<typeof agentMessageEntry> } {
+  return sender
+    ? {
+        entry: agentMessageEntry(
+          { kind: "session", ...sender, intent, ...(outcome ? { outcome } : {}) },
+          textOffset,
+        ),
+      }
+    : {};
+}
+
 const INTENTS = new Set<MessageOrigin["intent"]>(["task", "report", "message"]);
+const OUTCOMES = new Set<NonNullable<MessageOrigin["outcome"]>>(["done", "failed"]);
 
 /** The origin of an entry, if it is a well-formed agent message. */
 export function agentMessageOrigin(
@@ -50,7 +76,7 @@ export function agentMessageOrigin(
   if (kind !== AGENT_MESSAGE_ENTRY_KIND || !data || typeof data !== "object") return undefined;
   const { origin, textOffset } = data as Record<string, unknown>;
   if (!origin || typeof origin !== "object") return undefined;
-  const { kind: originKind, sessionId, name, intent } = origin as Record<string, unknown>;
+  const { kind: originKind, sessionId, name, intent, outcome } = origin as Record<string, unknown>;
   if (originKind !== "session") return undefined;
   if (typeof sessionId !== "string" || !sessionId) return undefined;
   if (typeof intent !== "string" || !INTENTS.has(intent as MessageOrigin["intent"]))
@@ -61,6 +87,9 @@ export function agentMessageOrigin(
       sessionId,
       ...(typeof name === "string" && name ? { name: name.slice(0, 200) } : {}),
       intent: intent as MessageOrigin["intent"],
+      ...(OUTCOMES.has(outcome as NonNullable<MessageOrigin["outcome"]>)
+        ? { outcome: outcome as NonNullable<MessageOrigin["outcome"]> }
+        : {}),
     },
     ...(Number.isSafeInteger(textOffset) && (textOffset as number) > 0
       ? { textOffset: textOffset as number }

@@ -303,13 +303,14 @@ describe("plugins from Pi packages", () => {
     });
     const listed = await f.rows();
     // Every feature built-in but the SQL explorer ships off, with the examples,
-    // cached-compaction and composer-suggestions.
+    // cached-compaction, composer-suggestions and fresh-start.
     expect(
       listed.filter((row) => row.plugin && !row.plugin.enabled).map((row) => row.name),
     ).toEqual([
       "ask",
       "background-jobs",
       "composer-suggestions",
+      "fresh-start",
       "oppi-cached-compaction",
       "oppi-example-board",
       "oppi-example-bookmarks",

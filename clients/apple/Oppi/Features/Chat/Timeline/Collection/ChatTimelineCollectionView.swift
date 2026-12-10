@@ -1905,7 +1905,9 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         case .agentMessage:
             // An agent message folds like a long custom card: the card tap, the
             // header's accessibility activation, and this selection share the owner.
-            guard let row = userRowConfiguration(itemID: itemID, item: item),
+            // A chat-style line opens through its own button.
+            guard agentMessageLine(itemID: itemID, item: item) == nil,
+                  let row = userRowConfiguration(itemID: itemID, item: item),
                   row.agentMessage?.canExpand == true else { return }
             toggleMessageFold(itemID: itemID, indexPath: indexPath, in: collectionView)
 
@@ -1934,7 +1936,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     /// Opens or closes a folded message (an agent card, an answered ask's recap).
     /// Folding from a tap deep inside an open message must not carry it above the
     /// viewport: its top stays at or below the viewport's top.
-    private func toggleMessageFold(itemID: String, indexPath: IndexPath, in collectionView: UICollectionView) {
+    func toggleMessageFold(itemID: String, indexPath: IndexPath, in collectionView: UICollectionView) {
         guard let reducer else { return }
         AppHaptics.toolbarExpansion()
         if reducer.expandedItemIDs.contains(itemID) {

@@ -1153,6 +1153,13 @@ describe("durable-native threads: messaging, jobs, and agents", () => {
           `[session Builder (${child.id}) finished, no reply needed] WAITING_ON_JOB\n\n` +
             `[session Builder (${child.id}) failed: provider down]`,
         ]);
+        // The report says the child's run failed, not only in its text.
+        const trace = await readDurableTrace(harness, parentConversation, "full");
+        expect(
+          trace
+            .filter((event) => event.origin?.intent === "report")
+            .map((event) => event.origin?.outcome),
+        ).toEqual(["failed"]);
       });
 
       it("returns that failure from a wait that withdraws its report", async () => {

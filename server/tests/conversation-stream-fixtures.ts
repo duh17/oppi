@@ -186,6 +186,41 @@ const inputCardEntry: ConversationEntryView = {
   inputCard: true,
 };
 
+/** A child's report: who sent it and how its run ended; the text after `textOffset` shows. */
+const reportEntry: ConversationEntryView = {
+  id: 24,
+  kind: "oppi.agent-message",
+  model: [
+    {
+      role: "user",
+      content: "[session Review (child-session-1) finished, no reply needed] Verdict: correct.",
+      timestamp: 1_791_650_008_000,
+    },
+  ],
+  origin: {
+    kind: "session",
+    sessionId: "child-session-1",
+    name: "Review",
+    intent: "report",
+    outcome: "done",
+  },
+  textOffset: 61,
+};
+
+/** A fresh start: the reset's hand-off shows as its card, not as the person's message. */
+const resetEntry: ConversationEntryView = {
+  id: 25,
+  kind: "pi.reset",
+  card: {
+    kind: "custom",
+    title: "Fresh start",
+    status: "hand-off",
+    body: "Notes: the release branch is cut.",
+    accent: "info",
+    at: 1_791_650_009_000,
+  },
+};
+
 /** A code mode script: its calls show in `pi.live.nestedCalls` while it runs, then on its result. */
 const scriptCallEntry: ConversationEntryView = {
   id: 22,
@@ -491,6 +526,11 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
     conversationId: 3,
     entries: [userEntry, toolCallEntry, toolResultEntry],
     hasOlder: false,
+  },
+  update_fresh_start: {
+    type: "update",
+    conversationId: 3,
+    entries: [reportEntry, resetEntry],
   },
   // A socket that attached with `previewBytes: 16` (`client.attach_preview`): the result's text
   // is its first 16 bytes, and `GET …/tool-output/call-0` answers the whole of it.

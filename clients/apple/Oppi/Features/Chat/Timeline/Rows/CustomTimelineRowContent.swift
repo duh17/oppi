@@ -8,7 +8,8 @@ struct CustomTimelineRowConfiguration: UIContentConfiguration {
     var openFullScreen: ((ChatReaderPayload) -> Void)?
     var onToggleExpand: (() -> Void)?
     /// The chat style draws a closed event as one line (`QuietCardTimelineRowContent`),
-    /// so the open card's tap always closes it, whether or not its body expands.
+    /// so the card is always open: its whole (bounded) body wraps, a collapse chevron
+    /// shows, and its tap closes it, whether or not its body expands.
     var foldsToLine = false
 
     /// Whether a tap on the card opens or closes it.
@@ -45,6 +46,7 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
     private let statusLabel = CustomTimelinePillLabel()
+    private let foldChevronView = UIImageView()
     private let bodyLabel = UILabel()
     private let bashBodyView = BashToolRowView()
     private let terminalHitControl = UIButton(type: .custom)
@@ -133,6 +135,10 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         statusLabel.layer.masksToBounds = true
         statusLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        foldChevronView.contentMode = .center
+        foldChevronView.setContentHuggingPriority(.required, for: .horizontal)
+        foldChevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
+
         bodyLabel.font = .preferredFont(forTextStyle: .caption1)
         bodyLabel.adjustsFontForContentSizeCategory = true
         bodyLabel.numberOfLines = 2
@@ -157,6 +163,7 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         headerStack.addArrangedSubview(iconImageView)
         headerStack.addArrangedSubview(titleStack)
         headerStack.addArrangedSubview(statusLabel)
+        headerStack.addArrangedSubview(foldChevronView)
 
         stackView.addArrangedSubview(headerStack)
         stackView.addArrangedSubview(bodyLabel)
@@ -216,8 +223,17 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         statusLabel.textColor = accent
         statusLabel.backgroundColor = accent.withAlphaComponent(0.16)
 
+        // Open in the chat style, the card reads like the other open rows: a collapse
+        // chevron, and its whole body as wrapped text rather than a terminal viewport.
+        foldChevronView.isHidden = !configuration.foldsToLine
+        foldChevronView.tintColor = palette.ui.comment
+        foldChevronView.image = configuration.foldsToLine
+            ? UIImage.scaledSymbol("chevron.up", style: .caption1, weight: .semibold)
+            : nil
+
         let body = configuration.presentation.body?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let showTerminal = configuration.canExpand && configuration.isExpanded
+        let showTerminal = !configuration.foldsToLine && configuration.canExpand && configuration.isExpanded
+        bodyLabel.numberOfLines = configuration.foldsToLine ? 0 : 2
         bodyLabel.isHidden = body?.isEmpty ?? true || showTerminal
         bodyLabel.textColor = palette.ui.fg.withAlphaComponent(0.9)
         bodyLabel.text = body

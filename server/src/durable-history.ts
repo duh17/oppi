@@ -35,7 +35,7 @@ import {
 } from "./trace-paging.js";
 import { readSessionTraceOutlineFromEntries, type TraceOutlineResult } from "./trace-outline.js";
 import type { MobileRendererRegistry } from "./mobile-renderer.js";
-import { contextNoteDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
+import { entryDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
 import {
   asCacheMissAssistantMessage,
   replayCacheMissHistory,
@@ -238,7 +238,7 @@ async function projectEntries(
         : await isRecoveredPartial(entry, harness, records)
     )
       continue;
-    const note = contextNoteDisplay(entry.kind, entry.data);
+    const note = entryDisplay(entry);
     if (note && "hidden" in note) continue;
     const message = withNestedCalls(clientToolResult(entry.model?.[0], entry.data));
     const timestamp = new Date(message?.timestamp ?? 0).toISOString();
@@ -256,7 +256,12 @@ async function projectEntries(
         ? {
             type: "custom",
             customType: entry.kind,
-            data: inputCards.entries.has(entry.id) ? { card, inputCard: true } : entry.data,
+            // The card a note or reset shows is derived, not stored: a reset's data has none.
+            data: inputCards.entries.has(entry.id)
+              ? { card, inputCard: true }
+              : note
+                ? { card }
+                : entry.data,
             id: String(entry.id),
             parentId,
             timestamp: new Date(card.at).toISOString(),

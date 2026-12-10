@@ -227,6 +227,29 @@ struct MessageOrigin: Codable, Equatable, Sendable {
     /// `task` (handed over at spawn), `report` (a background child's answer),
     /// or `message` (session_send). Unknown values still decode.
     let intent: String
+    /// A report only: how the child's run ended, `done` or `failed`. Nil from an older
+    /// server and on other intents; an unknown value still decodes.
+    var outcome: String? = nil
+
+    /// The outcome as a word for the chat's fold line: "Done", "Failed", or an unknown
+    /// value as sent. Nil without an outcome.
+    var outcomeTitle: String? {
+        switch outcome {
+        case nil: nil
+        case "done": String(localized: "Done")
+        case "failed": String(localized: "Failed")
+        case let other?: other
+        }
+    }
+
+    /// The fold line's mark: success for a finished report, error for a failed one.
+    var outcomeAccent: String? {
+        switch outcome {
+        case "done": "success"
+        case "failed": "error"
+        default: nil
+        }
+    }
 
     /// The sender's session name, or `another session` when it has none.
     var senderName: String {
@@ -245,6 +268,11 @@ struct MessageOrigin: Codable, Equatable, Sendable {
         case "task": return String(localized: "Task")
         default: return String(localized: "Message")
         }
+    }
+
+    /// The open card's subtitle: what it is, and a report's outcome ("Report \u{00B7} Done").
+    var intentSubtitle: String {
+        [intentTitle, outcomeTitle].compactMap(\.self).joined(separator: " \u{00B7} ")
     }
 
     /// Row caption: what it is and who sent it, e.g. "Report from Review".

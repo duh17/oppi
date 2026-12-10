@@ -201,7 +201,13 @@ describe("durable-native threads: pill, watch, and stop", () => {
     ]);
 
     // The model reads the header; the transcript shows the child's answer, attributed to it.
-    const report = { kind: "session", sessionId: child.id, name: "Later", intent: "report" };
+    const report = {
+      kind: "session",
+      sessionId: child.id,
+      name: "Later",
+      intent: "report",
+      outcome: "done",
+    };
     const parentTrace = await readDurableTrace(harness, parentConversation, "full");
     expect(parentTrace.filter((event) => event.origin)).toEqual([
       expect.objectContaining({ type: "user", text: "BACKGROUND_ANSWER", origin: report }),

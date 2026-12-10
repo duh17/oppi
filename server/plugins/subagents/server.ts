@@ -34,23 +34,13 @@ import {
   type SubagentWorktreeRequest,
 } from "oppi/v1";
 import { DurableJobs, endsOnItsOwn } from "../background-jobs/contract.js";
-import { agentMessageEntry, agentMessageOrigin, type MessageOrigin } from "./agent-message.js";
+import { agentMessageOrigin, sentBy, type MessageOrigin } from "./agent-message.js";
 import { Subagents, ensureSubagentWidget, type Child, type SubagentWorktree } from "./contract.js";
 import { ChildChanged, childState, isLive, liveTasks, type ChildOutside } from "./wakers.js";
 import { subagentsView } from "./view.js";
 import { SubagentWidget } from "./widget.js";
 
 type Sender = SessionSender;
-
-function sentBy(
-  sender: Sender | undefined,
-  intent: MessageOrigin["intent"],
-  textOffset?: number,
-): { entry?: ReturnType<typeof agentMessageEntry> } {
-  return sender
-    ? { entry: agentMessageEntry({ kind: "session", ...sender, intent }, textOffset) }
-    : {};
-}
 
 /**
  * Owner of a background child. It finishes at once; being a background task it is the
@@ -94,6 +84,8 @@ type ReporterState =
       after?: EntryId;
       /** The newest child answer this report carries; its request id is `reportRequestId`. */
       answer?: EntryId;
+      /** How the child's run ended; absent on a report checkpointed before outcomes. */
+      outcome?: MessageOrigin["outcome"];
     }
   | {
       phase: "follow";
@@ -303,9 +295,10 @@ function answerReport(
   state: string | undefined,
 ): { status: "running"; checkpoint: ReporterState } {
   const failed = failure === undefined ? "" : `[session ${name} (${sessionId}) failed: ${failure}]`;
+  const outcome = failure === undefined ? "done" : "failed";
   const answer = answers.at(-1)?.id;
   if (answer === undefined)
-    return { status: "running", checkpoint: { phase: "report", report: failed, after } };
+    return { status: "running", checkpoint: { phase: "report", report: failed, after, outcome } };
   if (record) record.reported = [answer];
   const texts = shownTexts(answers);
   const header = reportHeader(name, sessionId, texts.length);
@@ -316,7 +309,7 @@ function answerReport(
     (state ? `\n\n[${state}]` : "");
   return {
     status: "running",
-    checkpoint: { phase: "report", report, textOffset: header.length, after, answer },
+    checkpoint: { phase: "report", report, textOffset: header.length, after, answer, outcome },
   };
 }
 
@@ -572,6 +565,7 @@ function defineReporter(
                 checkpoint: {
                   phase: "report",
                   report: `[session ${name} (${sessionId}) failed: could not start: ${delivered.failed}]`,
+                  outcome: "failed",
                 },
               }),
               context,
@@ -653,7 +647,7 @@ function defineReporter(
         }, context);
       },
       report: async (reporter, runtime, context) => {
-        const { report, textOffset: saved, after, answer } = reporter.state.checkpoint;
+        const { report, textOffset: saved, after, answer, outcome } = reporter.state.checkpoint;
         const { sessionId, name } = reporter.input;
         // A report checkpointed before agent messages has no offset; its header is the same text.
         const header = reportHeader(name, sessionId);
@@ -672,7 +666,7 @@ function defineReporter(
                 answer === undefined
                   ? `oppi-report:${reporter.id}`
                   : reportRequestId(reporter.input.conversationId, answer),
-              ...sentBy({ sessionId, name }, "report", textOffset),
+              ...sentBy({ sessionId, name }, "report", textOffset, outcome),
             },
             context,
           );

@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Experimental durable conversation stream frames — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 24
+    "messageCount": 25
   },
   "messages": {
     "server.snapshot": {
@@ -913,6 +913,43 @@
         }
       ],
       "hasOlder": false
+    },
+    "server.update_fresh_start": {
+      "type": "update",
+      "conversationId": 3,
+      "entries": [
+        {
+          "id": 24,
+          "kind": "oppi.agent-message",
+          "model": [
+            {
+              "role": "user",
+              "content": "[session Review (child-session-1) finished, no reply needed] Verdict: correct.",
+              "timestamp": 1791650008000
+            }
+          ],
+          "origin": {
+            "kind": "session",
+            "sessionId": "child-session-1",
+            "name": "Review",
+            "intent": "report",
+            "outcome": "done"
+          },
+          "textOffset": 61
+        },
+        {
+          "id": 25,
+          "kind": "pi.reset",
+          "card": {
+            "kind": "custom",
+            "title": "Fresh start",
+            "status": "hand-off",
+            "body": "Notes: the release branch is cut.",
+            "accent": "info",
+            "at": 1791650009000
+          }
+        }
+      ]
     },
     "server.older_preview": {
       "type": "older",

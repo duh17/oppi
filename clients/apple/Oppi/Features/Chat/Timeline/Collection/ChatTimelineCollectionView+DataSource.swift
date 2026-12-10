@@ -512,6 +512,7 @@ extension ChatTimelineController {
                 itemID: itemID,
                 rowLabel: "user"
             ) { item in
+                if let line = self.agentMessageLine(itemID: itemID, item: item) { return line }
                 let row = self.userRowConfiguration(itemID: itemID, item: item)
                 if TimelineReducer.askAnswerToolCallID(itemID: itemID) != nil {
                     self.drawnAskRecapByID[itemID] = row?.askRecap != nil

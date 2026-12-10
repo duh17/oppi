@@ -269,7 +269,8 @@ extension ChatTimelineController {
             origin: origin,
             preview: preview.text,
             isExpanded: reducer?.expandedItemIDs.contains(itemID) == true,
-            canExpand: preview.isTruncated || AgentMessageCard.canExpand(
+            // In the chat style an open card always folds back to its line.
+            canExpand: chromeStyle == .conversation || preview.isTruncated || AgentMessageCard.canExpand(
                 preview: preview.text,
                 width: agentMessageBodyWidth(),
                 font: AppFont.messageBody
@@ -284,6 +285,32 @@ extension ChatTimelineController {
             },
             onOpenSender: openSender,
             sender: senderLaunch?(origin.sessionId)
+        )
+    }
+
+    /// An agent message in the chat style while it is closed: one `ChatFoldLine` of its
+    /// sender, then how the sender's run ended and the message's first line
+    /// ("Review \u{00B7} Done \u{00B7} Verdict: correct. \u{203A}"). A tap opens the card in
+    /// place, whose sender name still opens the sender's chat. Nil in Full and once open.
+    func agentMessageLine(itemID: String, item: ChatItem) -> QuietCardTimelineRowConfiguration? {
+        guard chromeStyle == .conversation,
+              case .agentMessage(_, let text, let origin, _) = item,
+              reducer?.expandedItemIDs.contains(itemID) != true else { return nil }
+        let firstLine = AgentMessageCard.preview(forMarkdown: text).text
+            .split(separator: "\n", maxSplits: 1).first.map(String.init)
+        let status = [origin.outcomeTitle, firstLine]
+            .compactMap { $0?.isEmpty == false ? $0 : nil }
+            .joined(separator: " \u{00B7} ")
+        return QuietCardTimelineRowConfiguration(
+            itemID: itemID,
+            title: origin.senderName,
+            status: status.isEmpty ? nil : status,
+            accent: origin.outcomeAccent,
+            onOpen: { [weak self] in
+                guard let self, let collectionView = self.collectionView,
+                      let index = self.currentIDs.firstIndex(of: itemID) else { return }
+                self.toggleMessageFold(itemID: itemID, indexPath: IndexPath(item: index, section: 0), in: collectionView)
+            }
         )
     }
 
@@ -409,6 +436,21 @@ extension ChatTimelineController {
 
         if let compaction = Self.compactionPresentation(from: message) {
             let isExpanded = reducer?.expandedItemIDs.contains(itemID) == true
+            // In the chat style a finished compaction is a line until opened; open, it is
+            // the row Full draws, whose toggle closes it back to the line.
+            if chromeStyle == .conversation, compaction.phase == .completed, !isExpanded {
+                return QuietCardTimelineRowConfiguration(
+                    itemID: itemID,
+                    title: String(localized: "Context compacted"),
+                    // No size: a count before alone reads as the context's size now, and the
+                    // conversation stream's compaction entry carries no size after.
+                    status: nil,
+                    accent: nil,
+                    onOpen: compaction.canExpand ? { [weak self] in
+                        self?.toggleCompactionExpansion(itemID: itemID)
+                    } : nil
+                )
+            }
             let onToggleExpand: (() -> Void)?
             if compaction.canExpand {
                 onToggleExpand = { [weak self] in
@@ -607,7 +649,8 @@ extension ChatTimelineController {
         return QuietCardTimelineRowConfiguration(
             itemID: itemID,
             title: presentation.title,
-            status: presentation.status,
+            // A card's status is one word, shown lower case in the line's text.
+            status: presentation.status?.lowercased(),
             accent: presentation.accent,
             onOpen: Self.cardHasDetails(presentation) ? open : nil
         )

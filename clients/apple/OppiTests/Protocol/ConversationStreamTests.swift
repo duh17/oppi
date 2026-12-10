@@ -11,6 +11,7 @@ struct ConversationStreamTests {
         "snapshot", "update_append", "update_landing", "update_running_tool", "update_output_window",
         "update_queue", "update_partial", "update_hidden", "update_resume", "snapshot_after_compaction",
         "update_input_card", "update_script_running", "update_script_landing", "older",
+        "update_fresh_start",
     ]
     /// The live tail of conversation 5, a subagent of 3, on the same socket.
     private static let liveSequence = ["live_snapshot", "live_update"]
@@ -218,6 +219,18 @@ struct ConversationStreamTests {
         #expect(trace[6].presentation?.output == .init(kind: "terminal", entryId: "21", command: "npm test", truncated: nil))
         #expect(trace[6].text == "Background job 3\n\nnpm test\nResult: Exit 0")
         #expect(trace[6].timestamp == "2026-10-10T16:33:26.000Z")
+
+        // A child's report says how its run ended; a fresh start shows its hand-off as a card,
+        // never as the person's message.
+        try apply("update_fresh_start")
+        let fresh = ConversationTraceProjector.traceEvents(from: replica.entries).suffix(2)
+        let report = try #require(fresh.first)
+        #expect(report.type == .user && report.text == "Verdict: correct.")
+        #expect(report.origin?.outcome == "done" && report.origin?.outcomeTitle == "Done")
+        let reset = try #require(fresh.last)
+        #expect(reset.id == "25" && reset.type == .system)
+        #expect(reset.presentation?.title == "Fresh start" && reset.presentation?.status == "hand-off")
+        #expect(reset.presentation?.body == "Notes: the release branch is cut.")
     }
 
     /// A user entry's stored image block projects to `media`, not to inline bytes, and an

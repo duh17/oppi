@@ -20,7 +20,7 @@ import {
 } from "@earendil-works/pi-durable";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { OppiToolLiveStream } from "./durable-extension-api.js";
-import { contextNoteDisplay, DurableUIClientDoc, sanitizeTranscriptCard } from "./durable-ui.js";
+import { DurableUIClientDoc, entryDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
 import { agentMessageOrigin } from "../plugins/subagents/agent-message.js";
 import { userInputData } from "./prompt-context.js";
 import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
@@ -399,11 +399,12 @@ export function projectEntry(
   scope?: MessageMediaStoreScope,
 ): ConversationEntryView {
   const view: ConversationEntryView = { id: entry.id, kind: entry.kind };
-  const note = contextNoteDisplay(entry.kind, entry.data);
+  const note = entryDisplay(entry);
   if (presentation.hidden || (note && "hidden" in note)) return { ...view, hidden: true };
   // Like the trace, an extension-generated input shows only its card, never the raw input.
   if (presentation.inputCard) return { ...view, card: presentation.inputCard, inputCard: true };
-  // A context note with a card shows the card, as the trace does, not the text the model reads.
+  // A context note with a card, or a reset, shows the card, as the trace does, not the text the
+  // model reads.
   if (note) return { ...view, card: note.card };
   if (entry.model) {
     const model: ConversationMessageView[] = [];
