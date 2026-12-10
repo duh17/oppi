@@ -80,6 +80,7 @@
       "With your own computer",
       "These need your own Mac or Linux computer, and some need setup there:",
       "• Set up from your iPhone: sign in to Tailscale in the app or enter an SSH host, and Oppi installs its server there and pairs",
+      "• Connect through Tailscale, signed in inside the app (Tailscale's service or your own Headscale server), or through your own WireGuard configuration. These carry only Oppi's own connections, while the app is open.",
       "• Terminal and Rex panes for any other command-line tool or agent you run, connected straight from your device",
       "• Notifications when an agent needs you or finishes, encrypted on your server so the relay that delivers them cannot read them",
       "• Server dictation through your server's speech service",
@@ -89,7 +90,7 @@
     ]
   },
   "appStoreReviewDetail": {
-    "$comment": "Notes written for build 63. These statements need build 63 (and the review server running a matching oppi-server); check each against what lands: (1) the code pairs up to 3 devices; (2) Oppi says it is connecting while the server wakes; (3) Remove Server asks to confirm; (4) Oppi hides Terminal, Rex, Sandbox, Model Providers sign-in, voice and local models, or says why, when the server does not provide them. Fills: review code, code expiry date, demo video URL.",
+    "$comment": "Notes written for build 63. These statements need build 63 (and the review server running a matching oppi-server); check each against what lands: (1) the code pairs up to 3 devices; (2) Oppi says it is connecting while the server wakes; (3) Remove Server asks to confirm; (4) Oppi hides Terminal, Rex, Sandbox, Model Providers sign-in, voice and local models, or says why, when the server does not provide them. Fills: review code, code expiry date.",
     "demoAccountRequired": false,
     "notes": [
       "Oppi is a native client for a server the user runs on their own Mac or Linux computer. No Oppi account; no desktop mirroring. \"Pi\" is the open-source MIT Pi coding agent (pi.dev) the server runs.",
@@ -119,7 +120,7 @@
       "FEATURES",
       "- Share sheet, Controls, and Siri/Shortcuts start a session; \"Start a session in Oppi\" confirms first, \"Ask Oppi\" sends in the background.",
       "- Pinned: sessions, folders, files, web pages. iPad: split panes for sessions, files, Git, terminal, or a web page (WKWebView, no native bridge).",
-      "- Tailscale: in-app sign-in runs a userspace node for Oppi's own connections; no VPN profile or Network Extension.",
+      "- Tailscale (or the user's Headscale) and the user's own WireGuard configuration run in-app, for Oppi's connections only: no VPN service, profile or Network Extension.",
       "- Model Providers, MCP Servers: keys stay on the user's server.",
       "",
       "NOTES",

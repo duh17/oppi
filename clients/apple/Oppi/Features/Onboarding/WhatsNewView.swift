@@ -104,16 +104,52 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 63 · Changes since Build 62
-    private static let features: [WhatsNewFeature] = [
+    /// Build 63 · Changes since Build 62. The control server and WireGuard rows
+    /// show only where their settings do (not on the Mac).
+    private static let features: [WhatsNewFeature] = ([
+        !PlatformCapabilities.inAppTailnet ? nil : WhatsNewFeature(
+            id: "control-server",
+            icon: .symbol("point.3.connected.trianglepath.dotted"),
+            iconColor: \.blue,
+            title: String(localized: "Your Own Control Server"),
+            description: String(localized: "Settings → Tailscale → Control Server connects Oppi’s in-app Tailscale to a control server you host, such as Headscale.")
+        ),
+        !PlatformCapabilities.inAppWireGuard ? nil : WhatsNewFeature(
+            id: "wireguard",
+            icon: .symbol("lock.shield"),
+            iconColor: \.cyan,
+            title: String(localized: "WireGuard"),
+            description: String(localized: "Add a WireGuard configuration in Settings → WireGuard and reach a server through it. The tunnel runs while Oppi is open and reconnects when you return.")
+        ),
+        WhatsNewFeature(
+            id: "faster",
+            icon: .symbol("bolt.horizontal.circle"),
+            iconColor: \.orange,
+            title: String(localized: "Faster Reconnects, Lighter Chats"),
+            description: String(localized: "After a drop, Oppi picks up the updates it missed instead of reloading. Chats open with short previews of tool output, and the server compresses its replies.")
+        ),
+        WhatsNewFeature(
+            id: "google-ai-ultra",
+            icon: .symbol("sparkles"),
+            iconColor: \.purple,
+            title: String(localized: "Google AI Ultra"),
+            description: String(localized: "Sign in with your Google AI Ultra plan in Model Providers to use its models, such as Gemini 4 Neon.")
+        ),
+        WhatsNewFeature(
+            id: "quotas",
+            icon: .symbol("gauge.with.dots.needle.50percent"),
+            iconColor: \.yellow,
+            title: String(localized: "Clearer Quotas"),
+            description: String(localized: "Model Providers shows usage for every connected provider, how fresh it is, and whether you are ahead of or behind pace. Model Picker headers are larger and easier to tap.")
+        ),
         WhatsNewFeature(
             id: "fixes",
             icon: .symbol("checkmark.shield"),
             iconColor: \.green,
-            title: String(localized: "Bug Fixes and Stability"),
-            description: String(localized: "Connection, pairing and plugin page fixes, plus stability improvements.")
+            title: String(localized: "Fixes and Stability"),
+            description: String(localized: "Oppi connects on its own when a sleeping server wakes, says when a server no longer accepts this device, and starts dictation more reliably. Most of this release needs oppi-server 0.59.0.")
         ),
-    ]
+    ] as [WhatsNewFeature?]).compactMap { $0 }
 
     /// `onContinue` runs after the build is marked seen; it closes the screen.
     init(onContinue: @escaping (WhatsNewViewController) -> Void) {

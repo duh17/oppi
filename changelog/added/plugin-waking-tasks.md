@@ -1,1 +1,0 @@
-- **Server:** Plugins can call `declareWakingTask` from `oppi/v1` so a live task of that kind keeps its chat awake until it ends; Stop aborts it. See [Plugins](docs/extensions/plugins.md#keep-the-session-awake).
