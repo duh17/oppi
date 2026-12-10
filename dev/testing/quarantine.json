@@ -22,5 +22,37 @@
     "addedAt": "2026-12-10",
     "expires": "2026-12-24",
     "backlog": "file-browser/full-screen-code-mount-flake"
+  },
+  {
+    "id": "OppiTests/ChatFilePanelFolderNavigationTests/backAndForwardRetraceTheFolderTrailUntilANewFolderOpens()",
+    "owner": "lead",
+    "reason": "Repeat flake (2 gates on 2026-12-10, 'Folder row src never showed'), passes on rerun; blocks the build-63 Worked-row fix.",
+    "addedAt": "2026-12-10",
+    "expires": "2026-12-24",
+    "backlog": "files/folder-trail-flake"
+  },
+  {
+    "id": "OppiTests/DictationHintWiringTests/dismissDuringDictionaryFetchNeverStartsCapture(cancelBeforeReply:)",
+    "owner": "lead",
+    "reason": "Repeat flake (3 gates by 2026-12-10), passes on rerun; blocks the build-63 Worked-row fix.",
+    "addedAt": "2026-12-10",
+    "expires": "2026-12-24",
+    "backlog": "dictation/hint-wiring-flake"
+  },
+  {
+    "id": "OppiTests/DictationHintWiringTests/serverDictationFetchesDictionaryWhenConsentIsOnAndBoundsStalledFetch()",
+    "owner": "lead",
+    "reason": "Repeat flake (2 gates by 2026-12-10), passes on rerun; blocks the build-63 Worked-row fix.",
+    "addedAt": "2026-12-10",
+    "expires": "2026-12-24",
+    "backlog": "dictation/hint-wiring-flake"
+  },
+  {
+    "id": "OppiTests/DictationHintWiringTests/onDeviceClassicTakeGetsDictionaryHintsWithoutServerConsent()",
+    "owner": "lead",
+    "reason": "Flaked with its two siblings on 2026-12-10 (same waitForMainActorCondition fixture), passes on rerun.",
+    "addedAt": "2026-12-10",
+    "expires": "2026-12-24",
+    "backlog": "dictation/hint-wiring-flake"
   }
 ]
