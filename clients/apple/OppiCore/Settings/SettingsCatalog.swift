@@ -282,7 +282,7 @@ enum SettingsCatalog {
         default: AppPreferenceStore.RemoteImages.autoloadDefault,
         copy: SettingCopy(
             title: String(localized: "Load Remote Images"),
-            footer: String(localized: "Images from websites load without a tap. A website can see when you open the message, and a session that has been tricked could put private data in an image link.")
+            footer: String(localized: "When on, images from websites load without a tap. A website can see when you open the message, and a session that has been tricked could put private data in an image link.")
         )
     )
 

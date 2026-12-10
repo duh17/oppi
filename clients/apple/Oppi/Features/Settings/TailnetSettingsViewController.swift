@@ -589,8 +589,8 @@ final class TailnetSettingsViewController: ListScreenController<TailnetSettingsV
                     guard let self, generation == pairingGeneration else { return }
                     pairingWaitExpiresAt = expiresAt
                 },
-                confirmTrust: { reason in
-                    await BiometricService.shared.authenticate(reason: reason)
+                confirmTrust: { [weak self] request in
+                    await BiometricService.shared.confirmTrust(request, from: self)
                 }
             )
             guard generation == pairingGeneration, !Task.isCancelled else { return }

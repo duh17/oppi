@@ -150,10 +150,12 @@ struct SettingsPrivacyPageTests {
         let faceID = SettingsPrivacyCopy.appLockFooter(timeout: .immediately, isAvailable: true, method: .faceID, deviceName: "iPhone")
         #expect(faceID.contains("every time you return"))
         #expect(faceID.contains("Your iPhone passcode also unlocks it."))
-        #expect(SettingsPrivacyCopy.confirmNewServersFooter(isOn: false, method: .faceID, deviceName: "iPhone")
+        #expect(SettingsPrivacyCopy.confirmNewServersFooter(isOn: false, method: .faceID, deviceName: "iPhone", canAuthenticate: true)
             == "New and changed servers are trusted without device authentication.")
-        #expect(SettingsPrivacyCopy.confirmNewServersFooter(isOn: true, method: .passcode, deviceName: "iPhone")
+        #expect(SettingsPrivacyCopy.confirmNewServersFooter(isOn: true, method: .passcode, deviceName: "iPhone", canAuthenticate: true)
             .hasPrefix("Asks for your iPhone passcode before Oppi trusts a new server"))
+        #expect(SettingsPrivacyCopy.confirmNewServersFooter(isOn: true, method: .passcode, deviceName: "iPhone", canAuthenticate: false)
+            == "Asks you to confirm in Oppi before it trusts a new server or a server whose identity changed, because this iPhone has no passcode.")
     }
 
     private static func appLockButton(in page: SettingsPrivacyViewController) -> UIButton? {

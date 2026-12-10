@@ -54,7 +54,7 @@ enum FeatureEducationTips {
     static let answerPrompt = FeatureEducationTipDescriptor(
         id: "answer-prompt",
         title: "Answer prompts here",
-        message: "Pick an option or type a response without returning to the Mac.",
+        message: "Pick an option or type a response without returning to your computer.",
         systemImageName: "checkmark.bubble"
     )
 

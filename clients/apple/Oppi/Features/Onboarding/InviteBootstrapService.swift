@@ -28,9 +28,11 @@ enum PairingRecovery: Equatable, Sendable {
     /// The address or certificate cannot work from this device. The server's
     /// setup must change first.
     case serverSetup
-    /// Nothing reached the server (the trust prompt was declined). The same
-    /// code works again.
+    /// Nothing reached the server. The same code works again.
     case retry
+    /// The person did not confirm trust, so nothing was sent. The same code
+    /// works again, and Retry asks again.
+    case confirmTrust
 }
 
 /// Why a code cannot be used again, for a screen that words it with its own
@@ -95,7 +97,7 @@ enum InviteBootstrapService {
     static func validateAndBootstrap(
         credentials: ServerCredentials,
         existingCredentials: ServerCredentials?,
-        confirmTrust: @MainActor (String) async -> Bool,
+        confirmTrust: @MainActor (ServerTrustRequest) async -> Bool,
         apiFactory: @MainActor (URL, String, String?) -> any InviteBootstrapAPI = { baseURL, token, tlsCertFingerprint in
             APIClient(baseURL: baseURL, token: token, tlsCertFingerprint: tlsCertFingerprint)
         },
@@ -130,11 +132,15 @@ enum InviteBootstrapService {
             )
         }
         let existingFingerprint = existingCredentials?.normalizedServerFingerprint
-        let reason = existingFingerprint != nil && existingFingerprint != inviteFingerprint
+        let identityChanged = existingFingerprint != nil && existingFingerprint != inviteFingerprint
+        let reason = identityChanged
             ? "Server identity changed for \(displayTarget(credentials)). Confirm trust reset."
             : "Trust \(displayTarget(credentials)) (\(shortFingerprint(inviteFingerprint)))"
-        guard await confirmTrust(reason) else {
-            throw InviteBootstrapError(message: "Trust confirmation cancelled", recovery: .retry)
+        guard await confirmTrust(ServerTrustRequest(reason: reason, resetsIdentity: identityChanged)) else {
+            throw InviteBootstrapError(
+                message: "Trust was not confirmed, so nothing was sent.",
+                recovery: .confirmTrust
+            )
         }
 
         let api: any InviteBootstrapAPI
@@ -391,7 +397,7 @@ enum InviteBootstrapService {
         coordinator: ConnectionCoordinator,
         onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
         confirmFullTunnel: ConnectionCoordinator.ConfirmFullTunnelPairing? = nil,
-        confirmTrust: @MainActor (String) async -> Bool
+        confirmTrust: @MainActor (ServerTrustRequest) async -> Bool
     ) async throws -> InviteEnrollment {
         guard let credentials = ServerCredentials.decodeInviteURLString(inviteURL) else {
             throw InviteBootstrapError(
@@ -419,7 +425,7 @@ enum InviteBootstrapService {
         coordinator: ConnectionCoordinator,
         onWaitingForApproval: (@MainActor (Int64?) -> Void)? = nil,
         confirmFullTunnel: ConnectionCoordinator.ConfirmFullTunnelPairing? = nil,
-        confirmTrust: @MainActor (String) async -> Bool,
+        confirmTrust: @MainActor (ServerTrustRequest) async -> Bool,
         /// nil builds `APIClient`s on the pairing's route (its WireGuard tunnel, if any).
         apiFactory: (@MainActor (URL, String, String?) -> any InviteBootstrapAPI)? = nil,
         deviceKeyProvider: @MainActor () throws -> any DeviceKey = {

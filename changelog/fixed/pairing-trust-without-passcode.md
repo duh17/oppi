@@ -1,0 +1,1 @@
+- **Client:** Pairing on an iPhone or iPad with no passcode now asks you to confirm trust inside Oppi instead of failing on a passcode prompt it cannot show, and canceling offers a Retry that says what it asks. A server whose identity changed no longer makes Trust the highlighted default.

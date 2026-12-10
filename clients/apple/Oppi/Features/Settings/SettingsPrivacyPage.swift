@@ -62,7 +62,8 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
                 footer: SettingsPrivacyCopy.confirmNewServersFooter(
                     isOn: BiometricService.shared.isEnabled,
                     method: appLock.method,
-                    deviceName: Self.deviceName
+                    deviceName: Self.deviceName,
+                    canAuthenticate: appLock.isAvailable
                 ),
                 items: [.confirmNewServers]
             ),
@@ -104,7 +105,7 @@ final class SettingsPrivacyViewController: ListScreenController<SettingsPrivacyV
         case .appLock:
             AnyHashable([AnyHashable(appLock.timeout), AnyHashable(appLock.isAvailable), AnyHashable(appLock.isAuthenticating)])
         case .confirmNewServers:
-            AnyHashable([AnyHashable(BiometricService.shared.isEnabled), AnyHashable(appLock.isAuthenticating)])
+            AnyHashable([AnyHashable(BiometricService.shared.isEnabled), AnyHashable(appLock.isAvailable), AnyHashable(appLock.isAuthenticating)])
         case .diagnostics:
             AnyHashable(AppPreferences.Telemetry.isEnabled)
         case .remoteImages:
@@ -329,10 +330,19 @@ enum SettingsPrivacyCopy {
             : "\(method.name) or your \(deviceName) passcode"
     }
 
-    static func confirmNewServersFooter(isOn: Bool, method: DeviceOwnerAuthentication.Method, deviceName: String) -> String {
-        isOn
-            ? "Asks for \(authenticationPhrase(method: method, deviceName: deviceName)) before Oppi trusts a new server or a server whose identity changed."
-            : "New and changed servers are trusted without device authentication."
+    static func confirmNewServersFooter(
+        isOn: Bool,
+        method: DeviceOwnerAuthentication.Method,
+        deviceName: String,
+        canAuthenticate: Bool
+    ) -> String {
+        guard isOn else {
+            return "New and changed servers are trusted without device authentication."
+        }
+        guard canAuthenticate else {
+            return "Asks you to confirm in Oppi before it trusts a new server or a server whose identity changed, because this \(deviceName) has no passcode."
+        }
+        return "Asks for \(authenticationPhrase(method: method, deviceName: deviceName)) before Oppi trusts a new server or a server whose identity changed."
     }
 
     static func appLockFooter(

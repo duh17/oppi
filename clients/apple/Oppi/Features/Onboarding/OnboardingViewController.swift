@@ -131,7 +131,7 @@ struct OnboardingPairingFailure: Equatable {
     /// Retry sends the same code again, so it shows only while the code
     /// is unspent.
     var offersRetry: Bool {
-        recovery == .reachability || recovery == .retry
+        recovery == .reachability || recovery == .retry || recovery == .confirmTrust
     }
 
     func hint(deviceModel: String) -> String? {
@@ -140,6 +140,8 @@ struct OnboardingPairingFailure: Equatable {
             String(localized: "On your computer, run oppi pair for a new code, or choose Set Up a Computer.")
         case .reachability:
             String(localized: "Check that this \(deviceModel) and the computer are on the same network, or that Tailscale is on for both. Then try again.")
+        case .confirmTrust:
+            String(localized: "Tap Retry to confirm trust for this server again.")
         case .serverSetup, .retry:
             nil
         }
@@ -661,8 +663,8 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
                     guard let self, generation == self.pairingGeneration else { return .cancel }
                     return await WireGuardPairingPrompt.ask(profileName: profileName, host: host, from: self)
                 },
-                confirmTrust: { reason in
-                    await BiometricService.shared.authenticate(reason: reason)
+                confirmTrust: { [weak self] request in
+                    await BiometricService.shared.confirmTrust(request, from: self)
                 }
             )
             // A newer attempt only takes over the UI; this pairing is saved.

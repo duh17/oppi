@@ -190,8 +190,9 @@ extension AppOpener {
                 }
                 return await WireGuardPairingPrompt.ask(profileName: profileName, host: host, from: screen)
             },
-            confirmTrust: { reason in
-                await BiometricService.shared.authenticate(reason: reason)
+            confirmTrust: { [self] request in
+                let screen = navigation.window.flatMap { Router.focusedScreen(in: $0) ?? $0.rootViewController }
+                return await BiometricService.shared.confirmTrust(request, from: screen)
             }
         )
     }

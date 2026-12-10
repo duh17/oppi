@@ -19,8 +19,8 @@ struct InviteBootstrapServiceTests {
         let result = try await InviteBootstrapService.validateAndBootstrap(
             credentials: credentials(),
             existingCredentials: nil,
-            confirmTrust: { reason in
-                await log.append("trust:\(reason)")
+            confirmTrust: { request in
+                await log.append("trust:\(request.reason)")
                 return true
             },
             apiFactory: { _, token, _ in
@@ -98,7 +98,11 @@ struct InviteBootstrapServiceTests {
         let log = InviteBootstrapCallLog()
         var factoryCalled = false
 
-        await #expect(throws: InviteBootstrapError(message: "Trust confirmation cancelled", recovery: .retry)) {
+        let expected = InviteBootstrapError(
+            message: "Trust was not confirmed, so nothing was sent.",
+            recovery: .confirmTrust
+        )
+        do {
             _ = try await InviteBootstrapService.validateAndBootstrap(
                 credentials: credentials(),
                 existingCredentials: nil,
@@ -108,6 +112,12 @@ struct InviteBootstrapServiceTests {
                     return RecordingInviteBootstrapAPI(log: log)
                 }
             )
+            Issue.record("Expected validateAndBootstrap to throw when trust is not confirmed")
+        } catch let error as InviteBootstrapError {
+            #expect(error == expected)
+            let failure = OnboardingPairingFailure(error, host: host)
+            #expect(failure.offersRetry)
+            #expect(failure.hint(deviceModel: "iPhone") == "Tap Retry to confirm trust for this server again.")
         }
 
         #expect(!factoryCalled)
@@ -512,16 +522,19 @@ struct InviteBootstrapServiceTests {
             coordinator.serverStore.remove(id: "sha256:identity-new")
         }
         _ = try #require(coordinator.serverStore.addOrUpdate(from: saved))
-        var reasons: [String] = []
+        var requests: [ServerTrustRequest] = []
         var factoryCalled = false
 
-        await #expect(throws: InviteBootstrapError(message: "Trust confirmation cancelled", recovery: .retry)) {
+        await #expect(throws: InviteBootstrapError(
+            message: "Trust was not confirmed, so nothing was sent.",
+            recovery: .confirmTrust
+        )) {
             _ = try await InviteBootstrapService.enroll(
                 credentials: invite,
                 serverStore: coordinator.serverStore,
                 coordinator: coordinator,
-                confirmTrust: { reason in
-                    reasons.append(reason)
+                confirmTrust: { request in
+                    requests.append(request)
                     return false
                 },
                 apiFactory: { _, _, _ in
@@ -531,7 +544,8 @@ struct InviteBootstrapServiceTests {
             )
         }
 
-        #expect(reasons == ["Server identity changed for pairing.example.test. Confirm trust reset."])
+        #expect(requests.map(\.resetsIdentity) == [true])
+        #expect(requests.map(\.reason) == ["Server identity changed for pairing.example.test. Confirm trust reset."])
         #expect(!factoryCalled)
         #expect(coordinator.serverStore.server(for: "sha256:identity-new") == nil)
         #expect(coordinator.serverStore.server(for: "sha256:identity-old") != nil)

@@ -1006,8 +1006,8 @@ final class SSHPreflightViewController: ListScreenController<
             inviteURL: invite.inviteURL,
             serverStore: coordinator.serverStore,
             coordinator: coordinator
-        ) { reason in
-            await BiometricService.shared.authenticate(reason: reason)
+        ) { [weak self] request in
+            await BiometricService.shared.confirmTrust(request, from: self)
         }
         return (String(localized: "Paired with \(enrolled.name)."), enrolled.selected)
     }

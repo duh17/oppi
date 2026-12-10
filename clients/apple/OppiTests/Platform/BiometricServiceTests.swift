@@ -29,4 +29,14 @@ struct BiometricServiceTests {
 
         #expect(AppPreferences.Biometric.isEnabled)
     }
+
+    @Test func aDeviceWithNoPasscodeConfirmsInTheApp() {
+        #expect(ServerTrustConfirmation.decision(confirmNewServers: true, availability: .noPasscode) == .inApp)
+        #expect(ServerTrustConfirmation.decision(confirmNewServers: true, availability: .available) == .deviceOwner)
+        #expect(ServerTrustConfirmation.decision(confirmNewServers: true, availability: .unavailable) == .deviceOwner)
+    }
+
+    @Test func confirmNewServersOffAsksNothing() {
+        #expect(ServerTrustConfirmation.decision(confirmNewServers: false, availability: .noPasscode) == .allowed)
+    }
 }

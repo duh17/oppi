@@ -58,7 +58,7 @@ Sessions need at least one Pi model provider on the server.
    - **Scan QR Code** reads the code.
    - **Enter manually** takes the invite link, the QR code's contents, or the output of `oppi pair --json`.
    - **Set Up a Computer** signs in to Oppi's in-app Tailscale connection and pairs over SSH. It does not install the Tailscale VPN app.
-3. Confirm that you trust the server. With **Settings → Privacy & Security → Confirm New Servers** on, iOS asks for Face ID, Touch ID, or the passcode first.
+3. Confirm that you trust the server. With **Settings → Privacy & Security → Confirm New Servers** on, iOS asks for Face ID, Touch ID, or the passcode first. On a device with no passcode, Oppi asks in the app instead.
 
 Oppi then opens **All Sessions**. A server with no workspaces opens **Create Workspace**. Next: [Sessions](sessions.md).
 
