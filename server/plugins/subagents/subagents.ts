@@ -358,7 +358,7 @@ export function needsYou(item: Subagent): boolean {
   return item.state === "warning" || item.state === "error";
 }
 
-/** Needs you or works: what keeps the pill on screen. */
+/** Needs you or works: live work counted before finished children. */
 export function isLive(item: Subagent): boolean {
   return item.state !== "success";
 }

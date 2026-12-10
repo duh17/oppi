@@ -13,6 +13,7 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 import { SubagentDismissals, Subagents } from "../plugins/subagents/contract.js";
 import type { Subagent } from "../plugins/subagents/subagents.js";
 import {
+  launchedSubagents,
   loadSubagents,
   STOP,
   subagentsPage,
@@ -113,6 +114,84 @@ describe("the subagents page", () => {
     ];
     expect(subagentsSummary(running)).toMatchObject({ title: "Subagents", since: 2_000 });
     expect(subagentsSummary([child("a", "error")]).since).toBeUndefined();
+  });
+
+  it("shows a quiet N done pill with no status tint when every child has finished", () => {
+    const done = [
+      child("a", "success"),
+      child("b", "success", { dismissed: true }),
+      child("c", "success", { stopped: true }),
+    ];
+    expect(subagentsSummary(done)).toEqual({
+      title: "Subagents",
+      symbol: "person.2",
+      status: { text: "3 done", tone: "secondary" },
+    });
+    expect(subagentsSummary([])).toEqual({
+      title: "Subagents",
+      symbol: "person.2",
+    });
+  });
+
+  it("maps launched child sessions from program status and skips ids already in subagent rows", () => {
+    const statuses = new Map([
+      ["spawned-1", { state: "working" as const, message: "spawned", since: 1_000 }],
+      ["lead-work", { state: "working" as const, message: "oppi-lead-1", since: 2_000 }],
+      ["lead-compact", { state: "working" as const, message: "Compacting context", since: 2_500 }],
+      ["lead-ask", { state: "blocked" as const, message: "Approve deploy?", since: 3_000 }],
+      ["lead-err", { state: "error" as const, message: "Quota exceeded", since: 4_000 }],
+      ["lead-done", { state: "done" as const, message: "oppi-lead-done", since: 5_000 }],
+      ["lead-idle", { state: "idle" as const, since: 6_000 }],
+    ]);
+    const names = new Map<string, string | undefined>([
+      ["spawned-1", "spawned"],
+      ["lead-work", "oppi-lead-1"],
+      ["lead-compact", "oppi-lead-2"],
+      ["lead-ask", "oppi-lead-3"],
+      ["lead-err", "oppi-lead-4"],
+      ["lead-done", "oppi-lead-done"],
+      ["lead-idle", "oppi-lead-idle"],
+    ]);
+    const rows = launchedSubagents(statuses, names, new Set(["spawned-1"]));
+    expect(rows.map((r) => r.id)).not.toContain("spawned-1");
+    expect(rows).toHaveLength(6);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    expect(byId.get("lead-work")).toEqual({
+      id: "lead-work",
+      title: "oppi-lead-1",
+      subtitle: "leadwork",
+      link: "oppi://session/lead-work",
+      state: "running",
+      since: 2_000,
+    });
+    expect(byId.get("lead-compact")).toMatchObject({
+      title: "oppi-lead-2",
+      state: "running",
+      activity: "Compacting context",
+      since: 2_500,
+    });
+    expect(byId.get("lead-ask")).toMatchObject({
+      title: "oppi-lead-3",
+      state: "warning",
+      activity: "Approve deploy?",
+      since: 3_000,
+    });
+    expect(byId.get("lead-err")).toMatchObject({
+      title: "oppi-lead-4",
+      state: "error",
+      activity: "Quota exceeded",
+      finishedAt: 4_000,
+    });
+    expect(byId.get("lead-done")).toMatchObject({
+      title: "oppi-lead-done",
+      state: "success",
+      finishedAt: 5_000,
+    });
+    expect(byId.get("lead-idle")).toMatchObject({
+      title: "oppi-lead-idle",
+      state: "success",
+      finishedAt: 6_000,
+    });
   });
 
   it("lists Needs You, Working, and Recent folded, each row opening its child", () => {
@@ -393,6 +472,7 @@ async function fixture() {
   };
   return {
     storage,
+    manager: () => server.manager,
     chat,
     app() {
       const client = screensClient(server.screens);
@@ -483,7 +563,8 @@ describe("the subagents view of a chat", () => {
         ?.dismissed ?? {},
     ).toEqual({});
 
-    // Stop: the working child's Session stops, and with nothing live the pill goes.
+    // Stop: the working child's Session stops, and with nothing live the pill stays quietly as
+    // `3 done` with no status tint.
     expect(await act(app, "w1", "c2", STOP, work!.sessionId)).toEqual({
       type: "result",
       call: "c2",
@@ -492,14 +573,119 @@ describe("the subagents view of a chat", () => {
     await vi.waitFor(() => expect(f.storage.getSession(work!.sessionId)?.status).toBe("stopped"), {
       timeout: 10_000,
     });
-    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([]), { timeout: 10_000 });
+    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual(["Subagents \u00b7 3 done"]), {
+      timeout: 10_000,
+    });
+    expect(row(app.replica("i1"), "subagents")?.status).toEqual({
+      text: "3 done",
+      tone: "secondary",
+    });
+    expect(row(app.replica("i1"), "subagents")?.since).toBeUndefined();
 
-    // After a restart the children's Sessions say the same: the failures stay dismissed.
+    // After a restart the children's Sessions say the same: the failures stay dismissed and the
+    // pill stays quietly at `3 done`.
     await f.restart();
     const after = await loadSubagents(parent.target().conversation, context);
-    expect(after).toBeUndefined();
-    for (const failed of [fail1!, fail2!])
+    expect(after?.rows).toHaveLength(3);
+    expect(after?.rows.filter((item) => item.state === "error")).toEqual([]);
+    expect(subagentsSummary(after!.rows).status).toEqual({ text: "3 done", tone: "secondary" });
+    for (const failed of [fail1!, fail2!]) {
       expect(f.storage.getSession(failed.sessionId)?.programStatus?.state).toBe("idle");
+      expect(after?.rows.find((item) => item.id === failed.sessionId)).toMatchObject({
+        state: "success",
+        dismissed: true,
+      });
+    }
+  }, 60_000);
+
+  it("lists launched child sessions beside spawned ones without duplicates and counts them in the pill", async () => {
+    const f = await fixture();
+    const parent = await f.chat("Orchestrator");
+    const app = f.app();
+    watch(app, "i1", CHAT_INDEX_ID, parent.session);
+    // A chat with no children has no pill.
+    await vi.waitFor(() => expect(app.replica("i1")).toBeDefined());
+    expect(pills(app.replica("i1"))).toEqual([]);
+    expect(await loadSubagents(parent.target().conversation, context)).toBeUndefined();
+
+    // A Session launched with this chat as its parent outside the `subagent` tool (e.g. `oppi agent launch`).
+    const lead = f.storage.createSession("oppi-lead-2026-12-10", "faux/faux-1");
+    lead.workspaceId = parent.session.workspaceId;
+    lead.launch = {
+      source: "agent",
+      parentSessionId: parent.session.id,
+      status: "launching",
+      requestedAt: Date.now(),
+    };
+    lead.programStatus = {
+      state: "working",
+      message: "oppi-lead-2026-12-10",
+      since: 2_000,
+    };
+    f.storage.saveSession(lead);
+    f.manager().emit("program_status_change", lead);
+
+    await vi.waitFor(
+      () => expect(pills(app.replica("i1"))).toEqual(["Subagents \u00b7 1 working"]),
+      { timeout: 10_000 },
+    );
+    expect(row(app.replica("i1"), "subagents")?.status).toEqual({
+      text: "1 working",
+      tone: "accent",
+    });
+
+    watch(app, "w1", "subagents", parent.session);
+    await vi.waitFor(() => expect(row(app.replica("w1"), lead.id)).toBeDefined());
+    expect(row(app.replica("w1"), lead.id)).toMatchObject({
+      id: lead.id,
+      title: "oppi-lead-2026-12-10",
+      link: `oppi://session/${lead.id}`,
+      status: { text: "Working", tone: "accent" },
+      since: 2_000,
+      actions: [{ id: STOP, values: { child: lead.id } }],
+    });
+
+    // Spawn a regular subagent child too: it is in both `oppi.subagents` and `childSessions`,
+    // and must appear only once.
+    await parent.spawn(["scout"]);
+    await vi.waitFor(
+      () => expect(pills(app.replica("i1"))).toEqual(["Subagents \u00b7 2 working"]),
+      { timeout: 20_000 },
+    );
+    const { scout } = await parent.children();
+    expect(scout).toBeDefined();
+
+    // Release the spawned child so it finishes while the launched lead keeps working.
+    for (const release of parked.splice(0)) release();
+    await vi.waitFor(
+      () => expect(pills(app.replica("i1"))).toEqual(["Subagents \u00b7 1 working"]),
+      { timeout: 10_000 },
+    );
+    const state = (await loadSubagents(parent.target().conversation, context))!;
+    expect(state.rows.map((r) => r.id).sort()).toEqual([lead.id, scout!.sessionId].sort());
+    const page = subagentsPage(state) as Page;
+    expect(page.sections.map((s) => [s.header, s.collapsed ?? false])).toEqual([
+      ["Working", false],
+      ["Recent", true],
+    ]);
+    expect(page.sections[0]!.rows.map((r) => r.id)).toEqual([lead.id]);
+    expect(page.sections[1]!.rows.map((r) => r.id)).toEqual([scout!.sessionId]);
+
+    // When the launched lead also finishes, the pill stays quietly as `2 done` with no status tint.
+    const finishedLead: Session = {
+      ...lead,
+      programStatus: { state: "done", message: "oppi-lead-2026-12-10", since: 9_000 },
+    };
+    f.storage.saveSession(finishedLead);
+    f.manager().emit("program_status_change", finishedLead);
+    await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual(["Subagents \u00b7 2 done"]), {
+      timeout: 10_000,
+    });
+    expect(row(app.replica("i1"), "subagents")?.status).toEqual({
+      text: "2 done",
+      tone: "secondary",
+    });
+    expect(row(app.replica("i1"), "subagents")?.since).toBeUndefined();
   }, 60_000);
 
   it("keeps two chats' children apart: Stop reaches only the chat's own child, though their conversation ids are the same", async () => {

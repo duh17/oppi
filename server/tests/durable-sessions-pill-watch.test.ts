@@ -1082,7 +1082,10 @@ describe("durable-native threads: pill, watch, and stop", () => {
     changed.mockClear();
     expect(f.manager.dismissError(child.id)?.changed).toBe(true);
     expect(changed).toHaveBeenCalledOnce();
-    expect(await loadSubagents(target.conversation, context)).toBeUndefined();
+    const afterDismiss = await loadSubagents(target.conversation, context);
+    expect(afterDismiss?.rows).toEqual([
+      expect.objectContaining({ id: child.id, state: "success", dismissed: true }),
+    ]);
     // A Session that is not one of this chat's children does not draw it.
     changed.mockClear();
     f.manager.emit("program_status_change", f.storage.getSession(f.parent.id));

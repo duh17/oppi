@@ -47,10 +47,11 @@ import {
 // link to `oppi://session/<id>`, which the app already opens; when the page's sections leave
 // children without a row, a last row links to `oppi://thread/<this session>`, the whole thread.
 //
-// The pill shows while a child needs you or works, and counts those; the rows are every child:
-// those that need you (a dialog, or a failure not stopped since), the working ones, and the
-// finished ones, newest first. A row discloses the child's answer, kept from the same read as its
-// first line.
+// The pill shows whenever the chat has any child (spawned by `subagent` or launched with this
+// chat as its parent); it counts live children while any needs you or works, and rests quietly as
+// `N done` once all are finished. The rows are every child: those that need you (a dialog, or a
+// failure not stopped since), the working ones, and the finished ones, newest first. A row
+// discloses the child's answer, kept from the same read as its first line.
 // So every child's state is followed, not only the shown ones: a child that was done and starts
 // again, or opens a dialog, takes a row at once. Each child's `pi.live` (busy, its current
 // activity, and why its newest run failed) and `oppi.extension-ui` (an open dialog, and when the

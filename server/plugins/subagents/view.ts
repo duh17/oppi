@@ -5,6 +5,7 @@ import {
   ViewError,
   type Context,
   type OppiChildSessions,
+  type OppiSessionStatus,
   type ScreenStatus,
   type ScreenSummary,
   type ViewConversation,
@@ -23,17 +24,19 @@ import {
   rowDetail,
   rowMetaLine,
   rowNote,
+  sessionLink,
   subagentGroups,
   threadLink,
   widgetChrome,
   type Subagent,
 } from "./subagents.js";
 
-// The subagents view of a durable chat: a pill by the composer while a child needs you or works,
-// and a page of the children in three sections. Needs You (a question, or a failure with Dismiss,
-// and Clear Failed once two fail), Working (what each does now, and how long), and Recent,
-// folded. A row opens the child's Session; its detail holds the child's newest answer and its
-// session id and branch, selectable to copy.
+// The subagents view of a durable chat: a pill by the composer whenever the chat has any child
+// (spawned by the `subagent` tool, or launched with this chat as its parent), and a page of the
+// children in three sections. Needs You (a question, or a failure with Dismiss, and Clear Failed
+// once two fail), Working (what each does now, and how long), and Recent, folded. When nothing is
+// live the pill stays quietly as `N done` with no status tint. A row opens the child's Session;
+// its detail holds the child's newest answer and its session id and branch, selectable to copy.
 //
 // It is drawn whenever someone looks from the rows the watcher (`widget.ts`) writes in the
 // parent's conversation and from each child's Session, which owns its failure's dismissal (Dismiss
@@ -135,7 +138,86 @@ function conversationOf(target: ViewTarget): ViewConversation | undefined {
   return target.scope === "session" ? target.conversation : undefined;
 }
 
-/** A chat's state: the watcher's rows, with each child's Session read for its dismissal. */
+function shortId(sessionId: string): string {
+  return sessionId.replace(/-/g, "").slice(0, 8);
+}
+
+/**
+ * Sessions launched with this chat as their parent outside the `subagent` tool (`oppi agent launch`,
+ * `oppi session create`), drawn from their names and program statuses. Any id already in `known` is
+ * skipped so a child spawned by `subagent` never appears twice.
+ */
+export function launchedSubagents(
+  statuses: ReadonlyMap<string, OppiSessionStatus>,
+  names: ReadonlyMap<string, string | undefined> = new Map(),
+  known: ReadonlySet<string> = new Set(),
+): Subagent[] {
+  const rows: Subagent[] = [];
+  const seen = new Set(known);
+  // Newest first for ties: `sessionActivity().children` arrives oldest first.
+  const orderedIds = [...[...names.keys()].reverse(), ...statuses.keys()];
+  for (const id of orderedIds) {
+    if (seen.has(id)) continue;
+    const status = statuses.get(id);
+    if (!status) continue;
+    seen.add(id);
+    const fallbackName =
+      status.state === "done" ||
+      (status.state === "working" && status.message !== "Compacting context")
+        ? status.message
+        : undefined;
+    const title = names.get(id)?.trim() || fallbackName?.trim() || shortId(id);
+    const base = {
+      id,
+      title,
+      subtitle: shortId(id),
+      link: sessionLink(id),
+    };
+    switch (status.state) {
+      case "working": {
+        const activity = status.message && status.message !== title ? status.message : undefined;
+        rows.push({
+          ...base,
+          state: "running",
+          since: status.since,
+          ...(activity ? { activity } : {}),
+        });
+        break;
+      }
+      case "blocked":
+        rows.push({
+          ...base,
+          state: "warning",
+          since: status.since,
+          ...(status.message ? { activity: status.message } : {}),
+        });
+        break;
+      case "error":
+        rows.push({
+          ...base,
+          state: "error",
+          since: status.since,
+          finishedAt: status.since,
+          ...(status.message ? { activity: status.message } : {}),
+        });
+        break;
+      case "done":
+      case "idle":
+        rows.push({
+          ...base,
+          state: "success",
+          finishedAt: status.since,
+        });
+        break;
+    }
+  }
+  return rows;
+}
+
+/**
+ * A chat's state: the watcher's rows with each child's Session read for its dismissal, plus any
+ * Session launched with this chat as its parent outside the `subagent` tool.
+ */
 export async function loadSubagents(
   conversation: ViewConversation,
   context: Context,
@@ -155,9 +237,20 @@ export async function loadSubagents(
     // Read again: those dismissals changed the children's statuses.
     if (applied.dismissed) children = await oppiHost().childSessions(conversation, context);
   }
-  const rows = applyDismissals(watched, children?.statuses ?? new Map(), saved);
-  if (!rows.some(isLive)) return undefined;
-  return { rows, ...(pill?.threadSessionId ? { threadSessionId: pill.threadSessionId } : {}) };
+  const statuses = children?.statuses ?? new Map<string, OppiSessionStatus>();
+  const known = new Set(watched.map((row) => row.id));
+  const hasLaunched = [...statuses.keys()].some((childId) => !known.has(childId));
+  const activity = hasLaunched
+    ? await oppiHost().sessionActivity(conversation, context)
+    : undefined;
+  const names = new Map(activity?.children.map((child) => [child.id, child.name]) ?? []);
+  const rows = [
+    ...applyDismissals(watched, statuses, saved),
+    ...launchedSubagents(statuses, names, known),
+  ];
+  if (rows.length === 0) return undefined;
+  const threadSessionId = pill?.threadSessionId ?? activity?.sessionId;
+  return { rows, ...(threadSessionId ? { threadSessionId } : {}) };
 }
 
 /**
@@ -192,7 +285,8 @@ async function applyLegacyDismissals(
 
 /**
  * The one thing most urgent, in its tone: `4 failed`, else `1 needs you` (`2 need you`), else
- * `2 working`. Short enough that the pill never cuts it.
+ * `2 working`, else a quiet `7 done` (`secondary`, no status tint) once every child has finished.
+ * Short enough that the pill never cuts it.
  */
 function urgentStatus(rows: readonly Subagent[]): ScreenStatus | undefined {
   const count = (state: Subagent["state"]): number =>
@@ -203,12 +297,14 @@ function urgentStatus(rows: readonly Subagent[]): ScreenStatus | undefined {
   if (asking > 0)
     return { text: asking === 1 ? "1 needs you" : `${asking} need you`, tone: "warning" };
   const working = count("running");
-  return working > 0 ? { text: `${working} working`, tone: "accent" } : undefined;
+  if (working > 0) return { text: `${working} working`, tone: "accent" };
+  return rows.length > 0 ? { text: `${rows.length} done`, tone: "secondary" } : undefined;
 }
 
 /**
- * The pill: the most urgent count as its status, every live child counted, most urgent first, as
- * its subtitle (`1 failed · 1 needs you · 2 working`), and the oldest working run's time.
+ * The pill: the most urgent count as its status (or a quiet `N done` when every child finished),
+ * every live child counted, most urgent first, as its subtitle (`1 failed · 1 needs you · 2
+ * working`), and the oldest working run's time.
  */
 export function subagentsSummary(rows: Subagent[]): ScreenSummary {
   const working = rows.flatMap((row) =>
