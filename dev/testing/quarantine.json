@@ -1,1 +1,18 @@
-[]
+[
+  {
+    "id": "OppiTests/WireGuardRoutingTests/aTailnetRouteChangeLeavesWireGuardBoundServersAlone()",
+    "owner": "lead",
+    "reason": "Flaked in three gates on 2026-12-10 (builds == priorBuilds), passes on rerun; blocks the build-63 fixes.",
+    "addedAt": "2026-12-10",
+    "expires": "2026-12-24",
+    "backlog": "wireguard/route-change-build-count-flake"
+  },
+  {
+    "id": "OppiTests/AuthenticatedMediaPlaybackAudioTests/captureKeepsAuthenticatedMediaPlaying()",
+    "owner": "lead",
+    "reason": "Flaked 2026-11-02 and 2026-12-10 (fixture did not play before capture), passes on rerun; simulator audio under machine load.",
+    "addedAt": "2026-12-10",
+    "expires": "2026-12-24",
+    "backlog": "audio/authenticated-media-capture-flake"
+  }
+]
