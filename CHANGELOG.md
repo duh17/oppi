@@ -16,15 +16,18 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 ## [Unreleased]
 <!-- Entries for the next release are fragments in changelog/; the release cut moves them here. Don't add entries to this section. -->
 
-## [0.59.0] - 2026-12-07
+## [0.59.0] - 2026-12-09
 
-Target: iOS `1.2` Build `63` (the first App Store release), `oppi-server@0.59.0`, and `oppi-mirror@0.59.0` (Pi and pi-durable 1.8.0).
+Target: iOS `1.2` Build `63` (the first App Store release), `oppi-server@0.59.0`, and `oppi-mirror@0.59.0` (Pi and pi-durable 1.9.0).
 
-A device can pair by typing a server's address and a code, and a server that no longer accepts it says so, with Pair Again, instead of loading forever. A sleeping server connects on its own when it wakes, and the server accepts connections right away after a restart while it brings chats back in the background. Plugin pages reconnect after a network change or a server restart and can show a note under the bar. Tables sort by what a column holds, and HTML lists draw inside cells. Hosted servers can drop Classic sessions, sandbox VMs and provider sign-in, keep their state in a state store, and use any OpenAI-compatible host for dictation and read aloud.
+Oppi adds self-hosted Headscale control servers and in-app WireGuard tunnels on iPhone and iPad, pairs by code without a link, and shows "Not Paired" with Pair Again when a server revokes a device. Reconnecting and opening chats transfer less data through compressed JSON responses, cursor-resumed app events, and preview-first durable tool outputs, while sleeping servers wake on their own and restarted servers accept connections right away. The server runs on Pi 1.9.0 with native Google AI Ultra sign-in, Model Providers and the Model Picker clarify quota status and pace, Rex panes track unseen results and share one agent registry, dictation starts more reliably, tables sort by value kind, and hosted servers gain durable-only mode, state-store sync, and OpenAI-compatible voice hosts.
 
 ### Added
 
+- **Client/Server:** **Settings → Tailscale → Control Server** connects Oppi's in-app Tailscale node to a self-hosted control server (such as Headscale), learns its MagicDNS suffix, and routes matching servers fail-closed; the server accepts that suffix for invites, TLS, and pairing. See [Headscale](docs/onboarding.md#headscale-or-another-control-server).
+- **Client:** **Settings → WireGuard** keeps WireGuard configurations on iPhone and iPad, and a server can route through one from **Server Settings** or automatically when paired at an address inside a non-`/0` `AllowedIPs`. Oppi routes bound servers fail-closed through the tunnel and never connects directly.
 - **Client/Server:** A device can pair from a code instead of a link: `oppi pair --code` prints a 12-character code (one device, or up to 10 with `--max-uses`), and **Set Up a Computer → Enter Manually** takes the HTTPS address and that code. Minting one needs an origin the phone trusts (`publicUrl`, Tailscale TLS, or a manual certificate). `oppi devices list` shows a real last-seen time.
+- **Client:** Rex panes that finish or error in the background now keep an unseen dot until you open them, and `oppi://terminal/rex` links accept `?server=<id>` to open a pane on a specific paired server.
 - **Client:** The new workspace **Sandbox** switch shows only when the server's host has QEMU, so a hosted server no longer offers sandbox VMs it cannot boot. The empty Terminal and Rex pages say they connect from this device to your own computer.
 - **Server:** A **Provider Sign-In** switch in Server Settings (`features.providerAuth`) turns off sign-in, API keys, and sign-out for a server whose providers are set up outside Oppi, and ends sign-ins still running; **Model Providers** then says so instead of offering **Connect**.
 - **Server:** `oppi config set profile durable-only` runs a server with only durable sessions, for a cloud deploy: Classic, Incognito, and Oppi Mirror are turned off and refused, terminal Pi sessions import as durable copies, Pi extensions without a plugin leave the extension list, and nothing is deleted. See [Durable-only servers](docs/sessions.md#durable-only-servers).
@@ -39,6 +42,16 @@ A device can pair by typing a server's address and a code, and a server that no 
 
 ### Changed
 
+- **Client/Server:** Runs on Pi 1.9.0, adding native **Google AI Ultra** OAuth sign-in (`google-ai-ultra`, including Gemini 4 Neon) with the Google icon, blue accent, and **Google AI Ultra** label. Short Gemini model names now keep their `gemini-` prefix in session controls and audio playback.
+- **Server:** JSON HTTP API responses of 1 KiB or larger are now compressed with Brotli or gzip when supported by the client, reducing wire size across session lists, diffs, files, and metrics.
+- **Client/Server:** Returning to the app after a short drop or time in the background now resumes the event stream from a cursor (`appEventStream` v2) and replays missed updates instead of reloading the session list and pending pairing approvals each time. Older clients and servers fall back to a full reload.
+- **Client/Server:** Opening, reconnecting, or paging back in a durable chat now downloads short previews of finished tool outputs (`conversationStream` v3) instead of every full result up front, loading the full text when you expand or copy a row. Older apps and servers stay compatible.
+- **Client/Server:** **Model Providers** shows a usage state for every connected provider, grey guidance notes, **Reset — refreshing** past reset, and **Usage as of** from the oldest reading; signed-out readings are no longer cached. Pace reads Ahead of, On, or Behind pace in the app and `oppi quota`. See [Provider quotas](docs/provider-quotas.md).
+- **Client:** **Model Picker** provider section headers now use larger primary-color Dynamic Type titles, 16 pt provider icons, clearer spacing between providers, a 44 pt minimum tap target, and Dynamic Type quota pills that re-measure cleanly when usage loads.
+- **Client/Server:** Rex coding-agent detection now shares one registry across Rex lists, agent keybars, Send/Stop controls, comment delivery, and `rex-panes`: adds **Kilo** and unifies `agy` (Antigravity) and **Vibe**, while **Herdr** keeps plain shell keys.
+- **Client:** A message an agent sends with the notify tool now shows as a banner, with your usual notification sound, even while its chat is on screen. Other session alerts stay quiet while you are in that chat.
+- **Client:** The chat title no longer shows **Durable** beside a durable session's name, so the name has more room. The **∞** in the session list still marks durable sessions.
+- **Server:** The ask tool now tells agents to ask about approvals and real trade-offs and decide the rest, and a backgrounded job's notice asks the agent to hold an answer that depends on the job's result.
 - **Server:** After a restart the server accepts connections right away and brings sessions that were open back in the background, several at a time. Opening or messaging one of them brings it back first instead of waiting for the rest; until then it shows as starting.
 - **Client:** Table headers sort by what a column holds: sizes, money, durations, month-name and locale dates, relatives like "yesterday", percentages, versions in a version column, ticks and yes/no. A cell that leads with a value ("83 (Dec 1)") sorts by it; unrelated short values offer no sort; the header rule is thinner.
 - **Server:** Read aloud's OpenAI-compatible backend is now `tts.provider: openai` and streams `pcm` as the host returns it, using a Pi model provider's key and base URL (`tts.modelProvider`) or a keyless local `tts.endpoint`. `tts.responseFormat: "wav"` supports hosts without `pcm`; cloud hosts need `tts.model` and usually `tts.voice`. See [Voice](docs/server-admin.md#voice).
@@ -48,6 +61,12 @@ A device can pair by typing a server's address and a code, and a server that no 
 
 ### Fixed
 
+- **Client:** Dictation starts faster and more reliably: early readiness replies no longer race to a timeout, Dictation Dictionary lookups are bounded (and skipped when send consent is off), and iOS Bluetooth headset setup ignores early category changes.
+- **Server:** Streaming STT caches engine model info off the startup path, OpenAI-compatible dictation keeps short words (at least 80 ms) on stop with concurrent in-order uploads and a 10 s stop-drain limit, and xAI dictation reports committed/active splits and incomplete takes cleanly.
+- **Client:** A chat reply whose pictures load smaller than their placeholders shrinks to fit them, instead of leaving blank space at the bottom of the chat. A picture whose label is a number under 16, such as `![1](shot.png)`, shows at its usual size with that number as its label, instead of a few points wide.
+- **Client:** A terminal in a pane (a Rex pane, a folder terminal, the chat's Terminal) resizes its program after a divider drag that pauses before you let go, such as dragging the pane to fill the window. Before, the program kept its old rows and the rest of the pane stayed empty, even after the keyboard hid.
+- **Client:** Dictating a terminal comment on iPad no longer lifts the terminal's bottom bar, leaves the terminal keyboard behind it, or leaves a stray Dictate bar in the corner; staged **Send** and **Paste** now show icon-only buttons so **Paste** no longer wraps.
+- **Client:** **Settings → Experiments** hides **Live Voice** (and stops counting it in the Experiments summary) when no connected server supports a voice backend, restoring it when a server does.
 - **Client:** A paired server waking from sleep now connects on its own: while the app is open it retries every few seconds for about 90 seconds, and the session list, sidebar and other pages say "Connecting to Studio… (waking up)" (with your server's name) instead of showing saved data until you pull to retry.
 - **Client:** Plugin pages such as **Server Metrics** reconnect after the network changes (Wi-Fi to cellular or Tailscale) or the server restarts while the app is away, instead of spinning until the app is relaunched.
 - **Client/Server:** A server that no longer accepts this device (store reset or revoked) now shows "Not Paired with …" with Pair Again on the session list, sidebar, Pinned, plugin pages, iPad panes, the server row and above a chat, instead of loading forever or "Pull to retry". A rate limit or server restart never shows it.
@@ -65,11 +84,12 @@ A device can pair by typing a server's address and a code, and a server that no 
 
 ### Removed
 
+- **Protocol:** `baselineText` in review and session diffs is always `""`, and `recentCommits` in Git status is always `[]`. Both are kept so older apps still decode; diffs come from `hunks`, and commit history from `/git/graph`.
 - **Server:** The unsupported `tls.mode` value `cloudflare` is gone; a config that still sets it now fails validation as an unknown mode. Terminate TLS at your reverse proxy and set `publicUrl` plus `proxy.trustedPeers`.
 
 ### Migration notes
 
-- **Compatibility:** Build 63 works with `oppi-server@0.57.0` and later, and with a server that speaks a newer protocol. Pairing by code, page notes, the Sandbox and Provider Sign-In switches, **Share Session**'s availability and the "Not Paired" state need `oppi-server@0.59.0`.
+- **Compatibility:** Build 63 works with `oppi-server@0.57.0` and later, and with newer server protocols. Code pairing, Headscale suffixes, Google AI Ultra sign-in, event cursor resume, lean tool previews, quota and page notes, capability switches, and "Not Paired" need `oppi-server@0.59.0`.
 - **Server:** An existing `tts.provider: http` migrates once to `openai`, and its endpoint becomes the OpenAI-style base URL (`/v1` is added when missing). It keeps `responseFormat: "wav"`, so it requests the same WAV audio as before; `http` is no longer read, so a hand-written config with `provider: http` fails validation with the new allowed values.
 
 ## [0.58.0] - 2026-12-03

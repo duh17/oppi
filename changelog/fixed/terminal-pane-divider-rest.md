@@ -1,1 +1,0 @@
-- **Client:** A terminal in a pane (a Rex pane, a folder terminal, the chat's Terminal) resizes its program after a divider drag that pauses before you let go, such as dragging the pane to fill the window. Before, the program kept its old rows and the rest of the pane stayed empty, even after the keyboard hid.

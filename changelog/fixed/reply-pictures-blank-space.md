@@ -1,1 +1,0 @@
-- **Client:** A chat reply whose pictures load smaller than their placeholders shrinks to fit them, instead of leaving blank space at the bottom of the chat. A picture whose label is a number under 16, such as `![1](shot.png)`, shows at its usual size with that number as its label, instead of a few points wide.

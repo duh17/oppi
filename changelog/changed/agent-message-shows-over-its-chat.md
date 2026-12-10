@@ -1,1 +1,0 @@
-- **Client:** A message an agent sends with the notify tool now shows as a banner, with your usual notification sound, even while its chat is on screen. Other session alerts stay quiet while you are in that chat.

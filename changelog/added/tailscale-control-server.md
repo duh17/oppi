@@ -1,1 +1,0 @@
-- **Client:** **Settings → Tailscale → Control Server** points Oppi's in-app Tailscale connection at a self-hosted control server, such as Headscale. Leave it blank, or tap Use Tailscale, to use Tailscale.
