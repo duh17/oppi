@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Speech
 import Testing
 @testable import Oppi
@@ -45,6 +46,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
         manager.setEngineMode(.onDevice)
         _ = manager.beginStandaloneComposer(
             serverId: "server", credentials: nil, connection: connection
@@ -134,6 +136,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
         manager.setEngineMode(.remote)
         _ = manager.beginStandaloneComposer(
             serverId: serverId, credentials: testCredentials(host: "remote.example"), connection: connection
@@ -618,13 +621,16 @@ struct DictationHintWiringTests {
         #expect(session.startCallCount == 0)
     }
 
-    @Test(arguments: [true, false])
+    // The waits on the held read have no deadline of their own: a regression that never asks
+    // fails here instead of hanging the shard.
+    @Test(.timeLimit(.minutes(1)), arguments: [true, false])
     func dismissDuringDictionaryFetchNeverStartsCapture(cancelBeforeReply: Bool) async throws {
         resetHintPreferences()
         defer { resetHintPreferences() }
 
-        let entered = DispatchSemaphore(value: 0)
-        let release = DispatchSemaphore(value: 0)
+        let entered = AsyncGate()
+        let release = AsyncGate()
+        let asks = OSAllocatedUnfairLock(initialState: 0)
         let config = URLSessionConfiguration.ephemeral
         TestURLProtocol.install(in: config)
         let api = try APIClient(
@@ -632,8 +638,14 @@ struct DictationHintWiringTests {
             token: "sk_test", configuration: config
         )
         TestURLProtocol.handler = { request in
-            entered.signal()
-            release.wait()
+            // Hold the first ask until `release` (Held never blocks the thread URLSession
+            // shares with other requests); the double asks again then, and gets the answer.
+            if asks.withLock({ $0 += 1; return $0 }) == 1 {
+                Task { await entered.open() }
+                throw TestURLProtocol.Held { resume in
+                    Task { await release.wait(); resume() }
+                }
+            }
             let url = testUnwrap(request.url)
             let response = try #require(HTTPURLResponse(
                 url: url, statusCode: 200, httpVersion: nil,
@@ -641,7 +653,7 @@ struct DictationHintWiringTests {
             ))
             return (Data(#"{"phrases":[],"revision":0}"#.utf8), response)
         }
-        defer { release.signal(); TestURLProtocol.handler = nil }
+        defer { TestURLProtocol.handler = nil }
         let connection = ServerConnection()
         connection.setAPIClientForTesting(api)
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
@@ -649,9 +661,8 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        // Keep the dictionary fetch in flight long enough for the test to simulate
-        // dismiss-during-fetch even under parallel test-suite MainActor contention.
-        manager.dictionaryFetchTimeout = .seconds(10)
+        // The dismiss must land while the read is held, not after the bound gave up on it.
+        manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
         manager.setEngineMode(.onDevice)
         let generation = manager.beginStandaloneComposer(
             serverId: "server", credentials: nil, connection: connection
@@ -659,9 +670,7 @@ struct DictationHintWiringTests {
         let start = Task { @MainActor in
             try await manager.startRecording(source: "test")
         }
-        #expect(await waitForMainActorCondition {
-            entered.wait(timeout: .now()) == .success
-        })
+        await entered.wait()
         let identity = ComposerShared.takeIdentityForDismissedComposer(
             manager: manager, generation: generation
         )
@@ -670,7 +679,7 @@ struct DictationHintWiringTests {
         if cancelBeforeReply {
             await ComposerShared.cancelVoiceInputOnDismiss(manager: manager, matching: identity)
         }
-        release.signal()
+        await release.open()
         _ = try? await start.value
         if !cancelBeforeReply {
             await ComposerShared.cancelVoiceInputOnDismiss(manager: manager, matching: identity)
@@ -917,6 +926,13 @@ private extension VoiceInputManager {
         )
     }
 }
+
+/// A dictionary-fetch bound no test reaches. The production bound (350 ms) is wall clock,
+/// and on a loaded gate URLSession hands a request to `TestURLProtocol` seconds after the
+/// take asked, while the main actor keeps time: the bound fires first and the take starts
+/// without hints. A test about the hints, or about a dismiss during the read, waits for
+/// the stub's answer instead.
+private let fetchBoundOutOfTheWay: Duration = .seconds(60)
 
 private func testCredentials(host: String) -> ServerCredentials {
     ServerCredentials(host: host, port: 7749, token: "tok", name: host)
