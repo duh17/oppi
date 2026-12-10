@@ -55,7 +55,7 @@ struct QuietWorkLineRowContentTests {
             )
         )
         let summary = try #require(summaryLabel(in: view))
-        #expect(summary.attributedText?.string == "Worked")
+        #expect(summary.text == "Worked")
         #expect(try #require(durationLabel(in: view)).text == "12s \u{00B7} 1 step")
         #expect(try #require(durationLabel(in: view)).isHidden == false)
         #expect(try #require(accessibilityButton(in: view)).accessibilityLabel == "Worked 12s \u{00B7} 1 step")
@@ -85,20 +85,67 @@ struct QuietWorkLineRowContentTests {
         )
         view.frame = CGRect(x: 0, y: 0, width: 390, height: 44)
         view.layoutIfNeeded()
-        let line = try #require(lineView(in: view))
-        for drawn in [view, line] + view.subviews {
+        let line = try #require(foldLineView(in: view))
+        for drawn in [view, line, line.stack] + line.subviews {
             #expect((drawn.backgroundColor?.cgColor.alpha ?? 0) == 0)
             #expect(drawn.layer.borderWidth == 0)
         }
         let summary = try #require(summaryLabel(in: view))
+        let summaryFrame = summary.convert(summary.bounds, to: view)
         #expect(line.frame.minX == 0)
-        #expect(summary.frame.minX < 30, "the text starts right after the glyph: \(summary.frame)")
+        #expect(summaryFrame.minX < 30, "the text starts right after the glyph: \(summaryFrame)")
 
         let button = try #require(accessibilityButton(in: view))
         button.isHighlighted = true
-        #expect(summary.alpha < 1)
+        #expect(line.stack.alpha < 1)
         button.isHighlighted = false
-        #expect(summary.alpha == 1)
+        #expect(line.stack.alpha == 1)
+    }
+
+    /// The Worked fold row shares `ChatFoldLineView` with report-back/card fold rows:
+    /// its leading terminal mark uses `ChatFoldLine.markConfiguration(for:)` and sits
+    /// centred on the text at the exact same vertical centre as a card fold row.
+    @Test func markAlignsWithTextAndMatchesCardFoldLine() throws {
+        let workView = QuietWorkLineTimelineRowContentView(
+            configuration: QuietWorkLineTimelineRowConfiguration(
+                workLine: makeWorkLine(
+                    buckets: [.init(kind: .tooling, count: 1)],
+                    startedAt: timestamp,
+                    intervalEndedAt: Date(timeIntervalSince1970: 4)
+                )
+            )
+        )
+        let cardView = QuietCardTimelineRowContentView(
+            configuration: QuietCardTimelineRowConfiguration(
+                itemID: "report-1",
+                title: "oppi-lead-2026-12-10",
+                status: "Subagent pill bug: no regression",
+                accent: nil,
+                onOpen: {}
+            )
+        )
+        workView.frame = CGRect(x: 0, y: 0, width: 390, height: 44)
+        cardView.frame = CGRect(x: 0, y: 0, width: 390, height: 44)
+        workView.layoutIfNeeded()
+        cardView.layoutIfNeeded()
+
+        let workFold = try #require(foldLineView(in: workView))
+        let cardFold = try #require(firstFoldLineView(in: cardView))
+
+        #expect(workFold.markView.preferredSymbolConfiguration == ChatFoldLine.markConfiguration(for: workFold.titleLabel.font))
+        #expect(workFold.markView.preferredSymbolConfiguration == cardFold.markView.preferredSymbolConfiguration)
+
+        let workMark = workFold.markView.convert(workFold.markView.bounds, to: workView)
+        let workTitle = workFold.titleLabel.convert(workFold.titleLabel.bounds, to: workView)
+        let workChevron = workFold.chevronView.convert(workFold.chevronView.bounds, to: workView)
+        let cardMark = cardFold.markView.convert(cardFold.markView.bounds, to: cardView)
+        let cardTitle = cardFold.titleLabel.convert(cardFold.titleLabel.bounds, to: cardView)
+
+        #expect(abs(workMark.midY - workTitle.midY) < 0.5, "work mark \(workMark) off title \(workTitle)")
+        #expect(abs(workMark.midY - workChevron.midY) < 0.5, "work mark \(workMark) off chevron \(workChevron)")
+        #expect(abs(workMark.midY - cardMark.midY) < 0.5, "work mark \(workMark) off card mark \(cardMark)")
+        #expect(abs(workTitle.midY - cardTitle.midY) < 0.5, "work title \(workTitle) off card title \(cardTitle)")
+        #expect(abs(workMark.minX - cardMark.minX) < 0.5, "work mark \(workMark) off card mark minX \(cardMark)")
     }
 
     @Test func themeChangeRecolorsAnUnchangedPill() throws {
@@ -115,13 +162,11 @@ struct QuietWorkLineRowContentTests {
         ThemeRuntimeState.setThemeID(.dark)
         let view = QuietWorkLineTimelineRowContentView(configuration: configuration)
         let label = try #require(summaryLabel(in: view))
-        let darkText = try #require(label.attributedText)
-        let darkForeground = try #require(attributedColor(in: darkText, for: "Worked"))
+        let darkForeground = label.textColor
 
         ThemeRuntimeState.setThemeID(.light)
         view.configuration = configuration
-        let lightText = try #require(label.attributedText)
-        let lightForeground = try #require(attributedColor(in: lightText, for: "Worked"))
+        let lightForeground = label.textColor
 
         #expect(color(darkForeground, approximatelyEquals: ThemePalettes.dark.fgDim))
         #expect(color(lightForeground, approximatelyEquals: ThemePalettes.light.fgDim))
@@ -134,9 +179,8 @@ struct QuietWorkLineRowContentTests {
             )
         )
         let label = try #require(summaryLabel(in: view))
-        let summary = try #require(label.attributedText)
-        let foreground = try #require(attributedColor(in: summary, for: "Working"))
-        #expect(color(foreground, approximatelyEquals: ThemeRuntimeState.currentPalette().ui.blue))
+        #expect(label.text == "Working")
+        #expect(color(label.textColor, approximatelyEquals: ThemeRuntimeState.currentPalette().ui.blue))
         #expect(try #require(accessibilityButton(in: view)).accessibilityValue == "Working, Collapsed")
     }
 
@@ -176,9 +220,13 @@ struct QuietWorkLineRowContentTests {
         }
         view.layoutIfNeeded()
         #expect(detail.isHidden)
-        let chip = try #require(lineView(in: view)).frame
-        // The summary's frame ends one stacked padding (10 pt) above the line's bottom edge.
-        #expect(abs(chip.maxY - summary.frame.maxY - 10) < 1, "gap under the summary: \(chip.maxY - summary.frame.maxY)")
+        let line = try #require(foldLineView(in: view))
+        let summaryInLine = summary.convert(summary.bounds, to: line)
+        // The summary's frame ends one vertical inset above the line's bottom edge, with no gap for the hidden detail.
+        #expect(
+            abs(line.bounds.maxY - summaryInLine.maxY - ChatFoldLine.verticalInset) < 1,
+            "gap under the summary: \(line.bounds.maxY - summaryInLine.maxY)"
+        )
     }
 
     /// A timeline cell sizes itself from this view. At an accessibility size its
@@ -225,29 +273,39 @@ struct QuietWorkLineRowContentTests {
 
         view.frame.size.height = height
         view.layoutIfNeeded()
-        let chip = try #require(lineView(in: view)).frame
+        let line = try #require(foldLineView(in: view))
         for label in [try #require(summaryLabel(in: view)), try #require(durationLabel(in: view))] where !label.isHidden {
+            let labelInView = label.convert(label.bounds, to: view)
             #expect(
-                chip.insetBy(dx: -0.5, dy: -0.5).contains(label.frame),
-                "\"\(label.attributedText?.string ?? label.text ?? "")\" spills out of the line at AX5: \(label.frame) outside \(chip)"
+                line.frame.insetBy(dx: -0.5, dy: -0.5).contains(labelInView),
+                "\"\(label.text ?? "")\" spills out of the line at AX5: \(labelInView) outside \(line.frame)"
             )
         }
     }
 }
 
 @MainActor
-private func lineView(in view: QuietWorkLineTimelineRowContentView) -> UIView? {
-    Mirror(reflecting: view).children.first { $0.label == "lineView" }?.value as? UIView
+private func foldLineView(in view: QuietWorkLineTimelineRowContentView) -> ChatFoldLineView? {
+    firstFoldLineView(in: view)
+}
+
+@MainActor
+private func firstFoldLineView(in view: UIView) -> ChatFoldLineView? {
+    if let match = view as? ChatFoldLineView { return match }
+    for subview in view.subviews {
+        if let found = firstFoldLineView(in: subview) { return found }
+    }
+    return nil
 }
 
 @MainActor
 private func summaryLabel(in view: QuietWorkLineTimelineRowContentView) -> UILabel? {
-    Mirror(reflecting: view).children.first { $0.label == "summaryLabel" }?.value as? UILabel
+    foldLineView(in: view)?.titleLabel
 }
 
 @MainActor
 private func durationLabel(in view: QuietWorkLineTimelineRowContentView) -> UILabel? {
-    Mirror(reflecting: view).children.first { $0.label == "durationLabel" }?.value as? UILabel
+    foldLineView(in: view)?.detailLabel
 }
 
 /// The views VoiceOver would stop on: elements that are not hidden, in a tree
@@ -261,13 +319,7 @@ private func accessibilityElements(in view: UIView) -> [UIView] {
 
 @MainActor
 private func accessibilityButton(in view: QuietWorkLineTimelineRowContentView) -> UIButton? {
-    Mirror(reflecting: view).children.first { $0.label == "button" }?.value as? UIButton
-}
-
-private func attributedColor(in attributed: NSAttributedString, for text: String) -> UIColor? {
-    let range = (attributed.string as NSString).range(of: text)
-    guard range.location != NSNotFound else { return nil }
-    return attributed.attribute(.foregroundColor, at: range.location, effectiveRange: nil) as? UIColor
+    foldLineView(in: view)?.button
 }
 
 private func color(_ lhs: UIColor?, approximatelyEquals rhs: UIColor, tolerance: CGFloat = 0.01) -> Bool {

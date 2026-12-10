@@ -645,7 +645,7 @@ struct ChatTimelineCoordinatorTests {
         #expect(fittedTimelineSize(for: lineView, width: 358).height >= 44)
         lineView.frame = CGRect(x: 0, y: 0, width: 358, height: 44)
         lineView.layoutIfNeeded()
-        let title = try #require(Mirror(reflecting: lineView).children.first { $0.label == "titleLabel" }?.value as? UILabel)
+        let title = try #require(ChatTimelineController.firstSubview(ofType: ChatFoldLineView.self, in: lineView)?.titleLabel)
         #expect(title.frame.width >= title.intrinsicContentSize.width - 0.5, "the title is cut on a row it fits: \(title.frame)")
         let button = try #require(ChatTimelineController.firstSubview(ofType: ChatFoldLineButton.self, in: lineView))
         #expect(button.accessibilityLabel == "Background job bash-82, failed")
@@ -853,7 +853,7 @@ struct ChatTimelineCoordinatorTests {
         let lineView = QuietCardTimelineRowContentView(configuration: line)
         lineView.frame = CGRect(x: 0, y: 0, width: 240, height: 44)
         lineView.layoutIfNeeded()
-        let title = try #require(Mirror(reflecting: lineView).children.first { $0.label == "titleLabel" }?.value as? UILabel)
+        let title = try #require(ChatTimelineController.firstSubview(ofType: ChatFoldLineView.self, in: lineView)?.titleLabel)
         #expect(title.frame.width >= title.intrinsicContentSize.width - 0.5, "the sender is cut: \(title.frame)")
 
         let open = try #require(line.onOpen)

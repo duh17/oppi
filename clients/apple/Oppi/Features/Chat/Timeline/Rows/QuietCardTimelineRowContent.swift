@@ -30,12 +30,7 @@ struct QuietCardTimelineRowConfiguration: UIContentConfiguration {
 }
 
 final class QuietCardTimelineRowContentView: UIView, UIContentView {
-    private let stack = UIStackView()
-    private let markView = UIImageView()
-    private let titleLabel = UILabel()
-    private let statusLabel = UILabel()
-    private let chevronView = UIImageView()
-    private let button = ChatFoldLineButton(type: .custom)
+    private let foldLine = ChatFoldLineView()
     private let actionsView = TimelineCardActionsView()
     private var actionsGap: NSLayoutConstraint?
     private var currentConfiguration: QuietCardTimelineRowConfiguration
@@ -62,113 +57,64 @@ final class QuietCardTimelineRowContentView: UIView, UIContentView {
         backgroundColor = .clear
         isAccessibilityElement = false
 
-        markView.contentMode = .center
-        markView.setContentHuggingPriority(.required, for: .horizontal)
-        markView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        // The longer of title and status truncates when the row is too narrow (`apply`).
-        titleLabel.adjustsFontForContentSizeCategory = true
-        titleLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.adjustsFontForContentSizeCategory = true
-        statusLabel.lineBreakMode = .byTruncatingTail
-        statusLabel.setContentHuggingPriority(.required, for: .horizontal)
-        chevronView.contentMode = .center
-        chevronView.preferredSymbolConfiguration = ChatFoldLine.chevronConfiguration
-        chevronView.image = UIImage(systemName: "chevron.right")
-        chevronView.setContentHuggingPriority(.required, for: .horizontal)
-        chevronView.setContentCompressionResistancePriority(.required, for: .horizontal)
-        for label in [titleLabel, statusLabel] {
-            // The line's button reads the whole line; its parts are not elements.
-            label.isAccessibilityElement = false
-        }
+        foldLine.translatesAutoresizingMaskIntoConstraints = false
+        foldLine.chevronView.image = UIImage(systemName: "chevron.right")
+        foldLine.onTap = { [weak self] in self?.currentConfiguration.onOpen?() }
+        addSubview(foldLine)
 
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.axis = .horizontal
-        stack.alignment = .center
-        stack.spacing = ChatFoldLine.markTextGap
-        stack.isUserInteractionEnabled = false
-        for view in [markView, titleLabel, statusLabel, chevronView] {
-            stack.addArrangedSubview(view)
-        }
-        button.translatesAutoresizingMaskIntoConstraints = false
-        // The button takes the line's width; its own (empty) size must not narrow the line.
-        button.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
-        button.setContentCompressionResistancePriority(.fittingSizeLevel, for: .horizontal)
-        button.addAction(UIAction { [weak self] _ in self?.currentConfiguration.onOpen?() }, for: .primaryActionTriggered)
-        button.onHighlightChange = { [weak self] pressed in
-            self?.stack.alpha = pressed ? ChatFoldLine.pressedAlpha : 1
-        }
-        addSubview(stack)
-        addSubview(button)
         actionsView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(actionsView)
 
-        // The line starts at the row's text edge, level with the replies, inside a
-        // 44 pt touch row; a larger text size makes the row taller around it.
-        let minimumHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: ChatFoldLine.minimumHeight)
-        minimumHeight.priority = .required - 1
         // The actions follow the line; the line gives way before they do.
-        let actionsGap = actionsView.leadingAnchor.constraint(equalTo: stack.trailingAnchor)
+        let actionsGap = actionsView.leadingAnchor.constraint(equalTo: foldLine.trailingAnchor)
         self.actionsGap = actionsGap
         NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            foldLine.leadingAnchor.constraint(equalTo: leadingAnchor),
+            foldLine.topAnchor.constraint(equalTo: topAnchor),
+            foldLine.bottomAnchor.constraint(equalTo: bottomAnchor),
             actionsGap,
             actionsView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
             actionsView.centerYAnchor.constraint(equalTo: centerYAnchor),
             actionsView.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
             actionsView.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
-            stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Self.verticalInset),
-            stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -Self.verticalInset),
-            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            minimumHeight,
-            button.leadingAnchor.constraint(equalTo: stack.leadingAnchor),
-            button.trailingAnchor.constraint(equalTo: stack.trailingAnchor),
-            button.topAnchor.constraint(equalTo: topAnchor),
-            button.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
             self.apply(configuration: self.currentConfiguration)
         }
     }
 
-    private static let verticalInset: CGFloat = 11
-
     private func apply(configuration: QuietCardTimelineRowConfiguration) {
         currentConfiguration = configuration
         let palette = ThemeRuntimeState.currentPalette()
-        let font = ChatFoldLine.font(compatibleWith: traitCollection)
-        let wraps = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
-        titleLabel.font = font
-        statusLabel.font = font
-        titleLabel.numberOfLines = wraps ? 0 : 1
-        markView.preferredSymbolConfiguration = ChatFoldLine.markConfiguration(for: font)
-        markView.image = UIImage(systemName: TraceEventCardChrome.symbolName(for: configuration.accent))
-        markView.tintColor = TraceEventCardChrome.color(for: configuration.accent, palette: palette)
+        let font = foldLine.applyTypography(compatibleWith: traitCollection)
+        let isStacked = traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        foldLine.markView.image = UIImage(systemName: TraceEventCardChrome.symbolName(for: configuration.accent))
+        foldLine.markView.tintColor = TraceEventCardChrome.color(for: configuration.accent, palette: palette)
 
         let status = configuration.status?.trimmingCharacters(in: .whitespacesAndNewlines)
         let shownStatus = status?.isEmpty == false ? status : nil
         // The shorter part stays whole: a job's title gives way to its status word, a
         // report's first line to its sender.
         let statusTruncates = (shownStatus?.count ?? 0) > configuration.title.count
-        titleLabel.setContentCompressionResistancePriority(statusTruncates ? .defaultHigh : .defaultHigh - 1, for: .horizontal)
-        statusLabel.setContentCompressionResistancePriority(statusTruncates ? .defaultHigh - 1 : .defaultHigh, for: .horizontal)
-        titleLabel.text = configuration.title
-        titleLabel.textColor = palette.ui.fgDim
-        statusLabel.text = shownStatus.map { " \u{00B7} \($0)" }
-        statusLabel.isHidden = shownStatus == nil
-        // The status text starts with its " \u{00B7} ", so every dot in the line has the same gaps.
-        stack.setCustomSpacing(shownStatus == nil ? ChatFoldLine.markTextGap : 0, after: titleLabel)
-        statusLabel.textColor = palette.ui.fgDim
+        foldLine.titleLabel.setContentCompressionResistancePriority(statusTruncates ? .defaultHigh : .defaultHigh - 1, for: .horizontal)
+        foldLine.detailLabel.setContentCompressionResistancePriority(statusTruncates ? .defaultHigh - 1 : .defaultHigh, for: .horizontal)
+        foldLine.titleLabel.text = configuration.title
+        foldLine.titleLabel.textColor = palette.ui.fgDim
+        // Inline, the status text starts with its " · ", so every dot in the line has the same gaps.
+        foldLine.detailLabel.text = isStacked ? shownStatus : shownStatus.map { " \u{00B7} \($0)" }
+        foldLine.detailLabel.isHidden = shownStatus == nil
+        foldLine.detailLabel.textColor = palette.ui.fgDim
         let canOpen = configuration.onOpen != nil
-        chevronView.isHidden = !canOpen
-        chevronView.tintColor = palette.ui.fgDim
-        stack.alpha = button.isHighlighted ? ChatFoldLine.pressedAlpha : 1
+        foldLine.chevronView.isHidden = !canOpen
+        foldLine.chevronView.tintColor = palette.ui.fgDim
+        foldLine.syncHighlight()
 
-        button.isUserInteractionEnabled = canOpen
-        button.isAccessibilityElement = true
-        button.accessibilityIdentifier = "chat.timeline.row.\(configuration.itemID).line"
-        button.accessibilityLabel = [configuration.title, shownStatus].compactMap(\.self).joined(separator: ", ")
-        button.accessibilityTraits = canOpen ? .button : .staticText
-        button.accessibilityHint = canOpen ? String(localized: "Shows details") : nil
+        foldLine.button.isUserInteractionEnabled = canOpen
+        foldLine.button.isAccessibilityElement = true
+        foldLine.button.accessibilityIdentifier = "chat.timeline.row.\(configuration.itemID).line"
+        foldLine.button.accessibilityLabel = [configuration.title, shownStatus].compactMap(\.self).joined(separator: ", ")
+        foldLine.button.accessibilityTraits = canOpen ? .button : .staticText
+        foldLine.button.accessibilityHint = canOpen ? String(localized: "Shows details") : nil
 
         actionsView.apply(
             actions: configuration.actions,
