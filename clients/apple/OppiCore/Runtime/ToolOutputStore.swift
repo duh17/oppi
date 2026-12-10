@@ -14,6 +14,8 @@ final class ToolOutputStore {
         var text: String
         var previewOnly: Bool
         var totalBytes: Int?
+        /// The whole output came from a fetch, never from streamed chunks.
+        var fetched = false
     }
 
     /// Max total bytes across stored outputs before FIFO eviction.
@@ -62,7 +64,8 @@ final class ToolOutputStore {
         _ output: String,
         for itemID: String,
         previewOnly: Bool = false,
-        totalBytes: Int? = nil
+        totalBytes: Int? = nil,
+        fetched: Bool = false
     ) -> Bool {
         let existing = entries[itemID]
         let existingBytes = existing?.text.utf8.count ?? 0
@@ -75,10 +78,12 @@ final class ToolOutputStore {
         let storedText = output
         let storedBytes = storedText.utf8.count
         let normalizedTotalBytes = previewOnly ? max(totalBytes ?? storedBytes, storedBytes) : nil
+        let fetched = fetched && !previewOnly
         if let existing,
            existing.text == storedText,
            existing.previewOnly == previewOnly,
-           existing.totalBytes == normalizedTotalBytes {
+           existing.totalBytes == normalizedTotalBytes,
+           existing.fetched == fetched {
             return false
         }
 
@@ -86,7 +91,8 @@ final class ToolOutputStore {
         entries[itemID] = StoredOutput(
             text: storedText,
             previewOnly: previewOnly,
-            totalBytes: normalizedTotalBytes
+            totalBytes: normalizedTotalBytes,
+            fetched: fetched
         )
         self.totalBytes += storedBytes
 
@@ -110,6 +116,13 @@ final class ToolOutputStore {
             return false
         }
         return !entry.previewOnly
+    }
+
+    /// Whole output a fetch stored, which a history rebuild over a preview may keep.
+    /// Streamed output can be half a result, so it never counts.
+    func hasFetchedOutput(for itemID: String) -> Bool {
+        guard let entry = entries[itemID] else { return false }
+        return entry.fetched && !entry.text.isEmpty
     }
 
     func hasPreviewOnlyOutput(for itemID: String) -> Bool {

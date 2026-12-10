@@ -141,7 +141,7 @@ extension ServerConnection {
         )
     }
 
-    func applyCleanupEffects(_ effects: ServerMessageCleanupEffects) {
+    func applyCleanupEffects(_ effects: ServerMessageCleanupEffects, isReplay: Bool = false) {
         if effects.stopSilenceWatchdog {
             silenceWatchdog.stop()
         }
@@ -149,7 +149,7 @@ extension ServerConnection {
             clearAskState(for: sessionId)
         }
         for requestId in effects.clearAskRequestIds {
-            clearAskRequest(id: requestId)
+            clearAskRequest(id: requestId, isReplay: isReplay)
         }
         for sessionId in effects.clearExtensionDialogSessionIds {
             clearExtensionDialog(for: sessionId)

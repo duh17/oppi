@@ -4,8 +4,16 @@ import Foundation
 
 extension ServerConnection {
 
-    func storeAskRequest(_ ask: AskRequest, for sessionId: String, isFocusedSession: Bool) {
+    func storeAskRequest(
+        _ ask: AskRequest,
+        for sessionId: String,
+        isFocusedSession: Bool,
+        isReplay: Bool = false
+    ) {
         let inserted = askRequestStore.set(ask, for: sessionId)
+        if inserted, isReplay {
+            replayedAskIds.insert(ask.id)
+        }
         if let workspaceId = attentionWorkspaceId(
             explicitWorkspaceId: ask.workspaceId,
             sessionId: sessionId
@@ -14,17 +22,27 @@ extension ServerConnection {
         }
         if inserted {
             notePushDiscoveryMoment()
-            AttentionNotificationService.shared.notifyAskIfNeeded(
-                ask,
-                serverId: currentServerId,
-                activeSessionId: focusedSessionId,
-                hidesQuestionText: askTextIsLocked(ask)
-            )
+            if !isReplay {
+                notifyAskIfNeeded(ask, for: sessionId)
+            }
         }
         if isFocusedSession {
             // The agent is blocked waiting for user input, so silence is expected.
             silenceWatchdog.stop()
         }
+    }
+
+    func notifyAskIfNeeded(_ ask: AskRequest, for sessionId: String) {
+        let requestId = ask.id
+        AttentionNotificationService.shared.notifyAskIfNeeded(
+            ask,
+            serverId: currentServerId,
+            activeSessionId: focusedSessionId,
+            hidesQuestionText: askTextIsLocked(ask),
+            isStillPending: { [weak self] in
+                self?.askRequestStore.contains(id: requestId, for: sessionId) ?? false
+            }
+        )
     }
 
     /// A locked session, workspace, or server never puts question text in
@@ -141,7 +159,8 @@ extension ServerConnection {
         }
     }
 
-    func clearAskRequest(id requestId: String) {
+    func clearAskRequest(id requestId: String, isReplay: Bool = false) {
+        replayedAskIds.remove(requestId)
         let removals = askRequestStore.remove(id: requestId)
         guard !removals.isEmpty else { return }
 
@@ -160,13 +179,9 @@ extension ServerConnection {
 
         for sessionId in changedSessionIds {
             AttentionNotificationService.shared.cancelAskNotification(sessionId: sessionId)
-            if let nextAsk = askRequestStore.pending(for: sessionId) {
-                AttentionNotificationService.shared.notifyAskIfNeeded(
-                    nextAsk,
-                    serverId: currentServerId,
-                    activeSessionId: focusedSessionId,
-                    hidesQuestionText: askTextIsLocked(nextAsk)
-                )
+            if let nextAsk = askRequestStore.pending(for: sessionId),
+               !isReplay || !replayedAskIds.contains(nextAsk.id) {
+                notifyAskIfNeeded(nextAsk, for: sessionId)
             }
         }
 

@@ -82,6 +82,14 @@ struct ToolTimelineRowConfiguration: UIContentConfiguration {
     var fetchCompleteToolOutput: (() async throws -> String?)? = nil
     /// The row shows a preview while its whole text loads: no reader opens on the preview.
     var awaitsCompleteOutput = false
+    /// Set while a finished row holds only a preview of its output: the note the row and
+    /// reader show. Copy never falls back to the preview, and no reader settles on it.
+    var previewOutputNote: String? = nil
+    /// Fetches the whole output again after a fetch ended without it; a tap on the row does.
+    var retryToolOutputFetch: (() -> Void)? = nil
+
+    /// Done, with the whole output: what a reader may settle on.
+    var showsCompleteOutput: Bool { isDone && previewOutputNote == nil }
     /// The timeline's live traces, when this row belongs to one. A running
     /// call's reader is fed from the apply's rows by item id; the row's own
     /// streams stop as soon as its cell leaves the viewport, which is exactly
@@ -273,6 +281,14 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
 
     private lazy var commandSingleTapBlocker = makeTapBlocker(requiringFailureOf: commandDoubleTapGesture)
     private lazy var outputSingleTapBlocker = makeTapBlocker(requiringFailureOf: outputDoubleTapGesture)
+    /// A tap on the expanded body retries a failed whole-output fetch; otherwise the
+    /// tap passes to the timeline as before (`gestureRecognizerShouldBegin`).
+    private lazy var expandedRetryTap: UITapGestureRecognizer = {
+        let recognizer = makeTapBlocker(requiringFailureOf: expandedContainerDoubleTapGesture)
+        recognizer.addTarget(self, action: #selector(handlePreviewRetryTap))
+        recognizer.delegate = self
+        return recognizer
+    }()
 
     init(configuration: ToolTimelineRowConfiguration) {
         self.currentConfiguration = configuration
@@ -1084,6 +1100,8 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
 
         commandContainer.addGestureRecognizer(commandSingleTapBlocker)
         outputContainer.addGestureRecognizer(outputSingleTapBlocker)
+        outputSingleTapBlocker.addTarget(self, action: #selector(handlePreviewRetryTap))
+        expandedContainer.addGestureRecognizer(expandedRetryTap)
 
         commandContainer.addInteraction(UIContextMenuInteraction(delegate: self))
         outputContainer.addInteraction(UIContextMenuInteraction(delegate: self))
@@ -2101,6 +2119,10 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         copy(text: text, feedbackView: bashToolRowView.commandContainer)
     }
 
+    @objc private func handlePreviewRetryTap() {
+        currentConfiguration.retryToolOutputFetch?()
+    }
+
     @objc private func handleImagePreviewTap() {
         _ = presentCollapsedImagePreviewIfAvailable()
     }
@@ -2182,6 +2204,8 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         return nil
     }
 
+    /// Nil when there is nothing to copy, or when a row holding a preview cannot fetch its
+    /// whole output: copying the preview would pass it off as the whole.
     func resolveOutputCopyText() async -> String? {
         // Capture the row contract before awaiting I/O; reuse may replace it.
         let configuration = currentConfiguration
@@ -2194,10 +2218,10 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
                     }
                 }
             } catch {
-                // Keep the already-held preview rather than failing copy.
+                // A sidecar row keeps the already-held preview rather than failing copy.
             }
         }
-        guard let preview = configuration.copyOutputText else { return nil }
+        guard configuration.previewOutputNote == nil, let preview = configuration.copyOutputText else { return nil }
         return await resolveTerminalCopy(preview, content: configuration.expandedContent)
     }
 
@@ -2226,6 +2250,8 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         currentConfiguration.currentFileOpenIntent != nil
             && currentConfiguration.openCurrentFile != nil
     }
+
+    var awaitsCompleteOutput: Bool { currentConfiguration.awaitsCompleteOutput }
 
     var canActivateExpandedContent: Bool {
         currentFileActivationAvailable || canShowFullScreenContent
@@ -2369,9 +2395,18 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
     }
 
     func copyResolvedOutput(feedbackView: UIView) {
+        let refusesPreview = currentConfiguration.previewOutputNote != nil
         Task { @MainActor [weak self] in
             guard let self else { return }
-            guard let text = await self.resolveOutputCopyText() else { return }
+            guard let text = await self.resolveOutputCopyText() else {
+                if refusesPreview {
+                    UIAccessibility.post(
+                        notification: .announcement,
+                        argument: String(localized: "Couldn't load full output to copy")
+                    )
+                }
+                return
+            }
             self.copy(text: text, feedbackView: feedbackView)
             FeatureEducationTips.markToolOutputShortcutUsed()
             self.dismissFeatureEducationTipForAction()
@@ -2432,6 +2467,13 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         if resumesTailFollow {
             scheduleExpandedAutoScrollToBottomIfNeeded()
         }
+    }
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        guard gestureRecognizer === expandedRetryTap else {
+            return super.gestureRecognizerShouldBegin(gestureRecognizer)
+        }
+        return currentConfiguration.retryToolOutputFetch != nil
     }
 
     func gestureRecognizer(

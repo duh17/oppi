@@ -59,6 +59,7 @@ final class AppEventStreamCoordinator {
         connection.setAppEventStreamTransportState(.connecting)
 
         consumptionTask = Task { @MainActor [weak self, weak connection] in
+            var replayEndCursor: Int64?
             for await delivery in stream {
                 guard let self,
                       let connection,
@@ -67,7 +68,12 @@ final class AppEventStreamCoordinator {
                 let event = delivery.event
                 if case .connected(_, let snapshotRequired) = event {
                     // The lists are read again: events from here on count from this handshake.
-                    if snapshotRequired { self.resumePoint = nil }
+                    if snapshotRequired {
+                        self.resumePoint = nil
+                        replayEndCursor = nil
+                    } else {
+                        replayEndCursor = delivery.cursor
+                    }
                     connection.setAppEventStreamTransportState(.connected)
                     // Repair may leave lastSyncFailed set; keep the socket so
                     // late-failure follow-up and live events can still recover
@@ -83,7 +89,10 @@ final class AppEventStreamCoordinator {
                 }
                 // A replay of an event this connection applied before its socket dropped.
                 if let cursor = delivery.cursor, let point = self.resumePoint, cursor <= point.cursor { continue }
-                connection.handleAppEvent(event)
+                let isReplay = delivery.cursor.flatMap { cursor in
+                    replayEndCursor.map { cursor <= $0 }
+                } ?? false
+                connection.handleAppEvent(event, isReplay: isReplay)
                 if let cursor = delivery.cursor { self.resumePoint?.cursor = cursor }
             }
             guard let self, self.generation == activeGeneration else { return }

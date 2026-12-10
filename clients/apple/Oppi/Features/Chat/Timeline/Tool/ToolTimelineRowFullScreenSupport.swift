@@ -14,7 +14,8 @@ enum ToolTimelineRowFullScreenSupport {
 
         guard interactionPolicy?.supportsFullScreenPreview ?? true else { return nil }
 
-        if !configuration.isDone {
+        // A running call, or a preview of a finished one: the reader follows the row.
+        if !configuration.showsCompleteOutput {
             switch content {
             case .bash(let command, let output, _):
                 let terminalOutput = outputCopyText ?? output ?? ""
@@ -83,8 +84,10 @@ enum ToolTimelineRowFullScreenSupport {
         return TerminalSnapshot(
             output: output,
             command: configuration.copyCommandText,
-            isDone: configuration.isDone && !configuration.awaitsCompleteOutput,
-            sidecarSource: configuration.toolOutputSidecarSource
+            isDone: configuration.showsCompleteOutput,
+            sidecarSource: configuration.toolOutputSidecarSource,
+            previewNote: configuration.previewOutputNote,
+            retryPreviewFetch: configuration.retryToolOutputFetch
         )
     }
 
@@ -100,7 +103,7 @@ enum ToolTimelineRowFullScreenSupport {
         ) else {
             return nil
         }
-        let isDone = configuration.isDone && !configuration.awaitsCompleteOutput
+        let isDone = configuration.showsCompleteOutput
         let finalContent: FullScreenCodeContent?
         if isDone {
             finalContent = staticFullScreenContent(
@@ -115,7 +118,9 @@ enum ToolTimelineRowFullScreenSupport {
             text: snapshot.text,
             filePath: snapshot.filePath,
             isDone: isDone,
-            finalContent: finalContent
+            finalContent: finalContent,
+            previewNote: configuration.previewOutputNote,
+            retryPreviewFetch: configuration.retryToolOutputFetch
         )
     }
 

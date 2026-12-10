@@ -513,12 +513,13 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             return (id, output, toolOutputStore.fullOutput(for: id))
         }
         // Likewise a tool row's whole output fetched on expand, where the rebuilt history holds
-        // only a preview of it (a trace page or conversation stream preview).
+        // only a preview of it (a trace page or conversation stream preview). Only fetched output:
+        // streamed output may stop halfway, and must not pass as the whole result.
         let retainedToolOutput: [(String, String)] = events.compactMap { event in
             guard event.type == .toolResult,
                   event.outputTruncated == true || event.outputAvailability?.complete == false else { return nil }
             let id = event.toolCallId ?? event.id
-            guard toolOutputStore.hasCompleteOutput(for: id) else { return nil }
+            guard toolOutputStore.hasFetchedOutput(for: id) else { return nil }
             return (id, toolOutputStore.fullOutput(for: id))
         }
         loadedTraceEvents = events
@@ -606,7 +607,7 @@ final class TimelineReducer { // swiftlint:disable:this type_body_length
             toolOutputStore.replace(text, for: id)
         }
         for (id, text) in retainedToolOutput where toolOutputStore.hasPreviewOnlyOutput(for: id) {
-            toolOutputStore.replace(text, for: id)
+            toolOutputStore.replace(text, for: id, fetched: true)
         }
 
         // Re-insert orphaned user messages at their chronological position.

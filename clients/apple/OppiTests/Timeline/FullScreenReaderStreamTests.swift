@@ -427,6 +427,92 @@ struct FullScreenReaderStreamTests {
         #expect(rendered.contains("FINAL COMPLETE TAIL"))
     }
 
+    @Test("a reader over a failed preview says so, refuses to copy it, and settles once a retry lands")
+    func failedPreviewReaderRetriesToTheWholeOutput() async throws {
+        actor FetchController {
+            var attempts = 0
+            var shouldFail = true
+            func fetch() throws -> ExpandedToolOutputFetch.Result {
+                attempts += 1
+                if shouldFail { throw NSError(domain: "FullScreenReaderStreamTests", code: 503) }
+                return ExpandedToolOutputFetch.Result(text: "preview line\nFINAL COMPLETE TAIL\n")
+            }
+            func allowSuccess() { shouldFail = false }
+            func attemptCount() -> Int { attempts }
+        }
+
+        let fixture = ReaderTimelineFixture(sessionId: "session-reader-preview-retry")
+        defer { fixture.window.isHidden = true }
+
+        let previewOutput = "preview line\n"
+        let fullOutput = "preview line\nFINAL COMPLETE TAIL\n"
+        let fetchController = FetchController()
+        fixture.controller._fetchToolOutputForTesting = { _, _ in try await fetchController.fetch() }
+        let item = ChatItem.toolCall(
+            id: "tool-1",
+            tool: "bash",
+            argsSummary: "swift build",
+            outputPreview: previewOutput,
+            outputByteCount: 20_480,
+            isError: false,
+            isDone: true
+        )
+        fixture.reducer.expandedItemIDs.insert("tool-1")
+        fixture.toolOutputStore.replace(previewOutput, for: "tool-1", previewOnly: true, totalBytes: 20_480)
+        fixture.apply(items: [item], liveRowIDs: [], isBusy: false)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let attempts = await fetchController.attemptCount()
+            let failed = await MainActor.run {
+                let config = fixture.controller.toolRowConfiguration(itemID: "tool-1", item: item)
+                    as? ToolTimelineRowConfiguration
+                return config?.retryToolOutputFetch != nil && config?.awaitsCompleteOutput == false
+            }
+            return attempts == 1 && failed
+        })
+
+        let cell = try configuredTimelineCell(in: fixture.collectionView, item: 0)
+        let row = try #require(
+            ChatTimelineController.firstSubview(ofType: ToolTimelineRowContentView.self, in: cell.contentView)
+        )
+        row.showFullScreenContent()
+        let payload = try #require(fixture.opened)
+        guard case .document(let content, _) = payload.kind,
+              case let .terminal(_, _, openedStream, _) = content else {
+            Issue.record("expected a live terminal reader over the failed preview, got \(payload.kind)")
+            return
+        }
+        let stream = try #require(openedStream)
+        #expect(!stream.snapshot.isDone, "a reader never settles on a preview")
+
+        let reader = fixture.presentReader(content: content)
+        let notice = try #require(
+            timelineAllLabels(in: reader.view).first { $0.accessibilityIdentifier == "terminal-output-status" }
+        )
+        #expect(!notice.isHidden)
+        #expect(notice.text?.hasSuffix("Couldn't load full output · Tap to retry") == true)
+
+        // Copy writes nothing over a preview; it retries the fetch instead.
+        await fetchController.allowSuccess()
+        let sentinel = "clipboard-\(UUID().uuidString)"
+        UIPasteboard.general.string = sentinel
+        let copy = try #require(reader.contentHostController?.navigationItem.rightBarButtonItems?.first {
+            $0.accessibilityIdentifier == "fullscreen-code.copy"
+        })
+        _ = copy.target?.perform(copy.action)
+        #expect(UIPasteboard.general.string == sentinel)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_500) {
+            let attempts = await fetchController.attemptCount()
+            let done = await MainActor.run {
+                stream.snapshot.isDone && stream.snapshot.output == fullOutput && stream.snapshot.previewNote == nil
+            }
+            return attempts == 2 && done
+        })
+        await drainMainQueue()
+        #expect(notice.isHidden)
+    }
+
     private func completedTool(output: String) -> ChatItem {
         .toolCall(
             id: "tool-1",

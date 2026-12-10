@@ -290,12 +290,7 @@ extension ServerConnection {
         for sessionId in changedAskSessionIds {
             AttentionNotificationService.shared.cancelAskNotification(sessionId: sessionId)
             if let nextAsk = askRequestStore.pending(for: sessionId) {
-                AttentionNotificationService.shared.notifyAskIfNeeded(
-                    nextAsk,
-                    serverId: currentServerId,
-                    activeSessionId: focusedSessionId,
-                    hidesQuestionText: askTextIsLocked(nextAsk)
-                )
+                notifyAskIfNeeded(nextAsk, for: sessionId)
             }
         }
 

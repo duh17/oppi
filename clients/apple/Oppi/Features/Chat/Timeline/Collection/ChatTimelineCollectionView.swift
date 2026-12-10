@@ -1144,17 +1144,6 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
             (collectionView.collectionViewLayout as? ChatTimelineCachedHeightLayout)?
                 .removeCachedHeights(for: expandedChanged)
         }
-        var finishedToolIDs: Set<String> = []
-        for item in configuration.items {
-            guard case .toolCall(let id, _, _, _, _, _, true) = item,
-                  case .toolCall(_, _, _, _, _, _, false) = previousItemByID[id] else {
-                continue
-            }
-            finishedToolIDs.insert(id)
-        }
-        if !finishedToolIDs.isEmpty {
-            toolOutputLoader.clearSettledWithoutCompleteOutput(for: finishedToolIDs)
-        }
         let timelineBusyChanged = configuration.isBusy != isTimelineBusy
         isAssistantStreamingPresentationActive = configuration.isBusy
         // Rows that started or stopped being written; their readers follow the change.
@@ -2217,7 +2206,8 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
                     fetched.text,
                     for: itemID,
                     previewOnly: fetched.previewOnly,
-                    totalBytes: fetched.totalBytes
+                    totalBytes: fetched.totalBytes,
+                    fetched: true
                 )
             },
             reconfigureItem: { [weak self, weak collectionView] in
@@ -2244,6 +2234,15 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         return { [weak self] _, toolCallId in
             try await access.fetchForExpand(availability: self?.toolArgsStore?.outputAvailability(for: toolCallId), toolCallId: toolCallId)
         }
+    }
+
+    /// Fetches a finished row's whole output again after a fetch ended without it.
+    /// The row and an open reader show the loading note at once.
+    func retryToolOutputFetch(itemID: String) {
+        guard let collectionView,
+              case .toolCall(_, let tool, _, _, let outputByteCount, _, true) = currentItemByID[itemID] else { return }
+        ensureExpandedToolOutputLoaded(itemID: itemID, tool: tool, outputByteCount: outputByteCount, in: collectionView)
+        reconfigureItems([itemID], in: collectionView)
     }
 
     func cancelToolOutputRetryWork(for itemID: String) {

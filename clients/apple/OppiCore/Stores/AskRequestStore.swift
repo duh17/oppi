@@ -107,6 +107,11 @@ final class AskRequestStore {
         !(activePendingQueues[sessionId]?.isEmpty ?? true)
     }
 
+    /// Check whether a specific ask request is still queued for a session.
+    func contains(id requestId: String, for sessionId: String) -> Bool {
+        activePendingQueues[sessionId]?.contains(where: { $0.id == requestId }) ?? false
+    }
+
     /// Apply an authoritative workspace-scoped HTTP attention snapshot.
     ///
     /// Returns session IDs where a snapshot-managed ask was removed.

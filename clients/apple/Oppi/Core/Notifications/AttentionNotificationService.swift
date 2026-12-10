@@ -119,11 +119,16 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
     // Test seams
     var _applicationStateForTesting: UIApplication.State?
     var _skipSchedulingForTesting = false
+    /// Replaces authorization in `schedule(identifier:)` when set.
+    var _authorizeForTesting: (@MainActor () async -> Bool)?
     /// Replaces authorization and `UNUserNotificationCenter.add`.
     var _deliverForTesting: ((UNNotificationRequest) -> Void)?
     var _appLockEnabledForTesting: Bool?
 
     private var didConfigureForLaunch = false
+    /// Active scheduling token per identifier; invalidated on cancel or superseding schedule.
+    private var nextScheduleToken: UInt64 = 0
+    private var activeScheduleTokens: [String: UInt64] = [:]
 
     override private init() {
         super.init()
@@ -179,14 +184,18 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
     // MARK: - Fire Notifications
 
     /// Schedule a local notification for an agent question.
-    /// - Parameter hidesQuestionText: true when the session, its workspace,
-    ///   or its server is locked; read when the request is added. Required so
-    ///   no caller can forget the scoped lock.
+    /// - Parameters:
+    ///   - hidesQuestionText: true when the session, its workspace, or its server
+    ///     is locked; read when the request is added. Required so no caller can
+    ///     forget the scoped lock.
+    ///   - isStillPending: re-checked after the authorization await so an ask
+    ///     settled while authorization was pending never delivers a stale banner.
     func notifyAskIfNeeded(
         _ ask: AskRequest,
         serverId: String?,
         activeSessionId: String?,
-        hidesQuestionText: @escaping @MainActor () -> Bool
+        hidesQuestionText: @escaping @MainActor () -> Bool,
+        isStillPending: @escaping @MainActor () -> Bool = { true }
     ) {
         let appState = _applicationStateForTesting ?? UIApplication.shared.applicationState
         let isAppActive = appState == .active
@@ -202,7 +211,10 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
         // The body is decided when the request is added, not now: App Lock may
         // turn on while authorization is pending, after it removed delivered
         // asks.
-        schedule(identifier: AttentionNotificationPolicy.askRequestIdentifier(sessionId: ask.sessionId)) { [self] in
+        schedule(
+            identifier: AttentionNotificationPolicy.askRequestIdentifier(sessionId: ask.sessionId),
+            isStillPending: isStillPending
+        ) { [self] in
             let payload = AttentionNotificationPolicy.askPayload(
                 for: ask,
                 serverId: serverId,
@@ -327,6 +339,7 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
     /// Cancel ask notification when the ask is answered or superseded.
     func cancelAskNotification(sessionId: String) {
         let identifier = AttentionNotificationPolicy.askRequestIdentifier(sessionId: sessionId)
+        activeScheduleTokens.removeValue(forKey: identifier)
         UNUserNotificationCenter.current()
             .removePendingNotificationRequests(withIdentifiers: [identifier])
         UNUserNotificationCenter.current()
@@ -371,10 +384,18 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
     }
 
     /// Local banners carry the same app icon badge as pushes: the sessions waiting on the user.
-    private func schedule(identifier: String, content: @escaping @MainActor () -> UNMutableNotificationContent) {
+    private func schedule(
+        identifier: String,
+        isStillPending: @escaping @MainActor () -> Bool,
+        content: @escaping @MainActor () -> UNMutableNotificationContent
+    ) {
         guard !_skipSchedulingForTesting else {
             return
         }
+
+        nextScheduleToken &+= 1
+        let token = nextScheduleToken
+        activeScheduleTokens[identifier] = token
 
         // Fire immediately (0.1s minimum for time-interval triggers)
         func request(badge: Int? = nil) -> UNNotificationRequest {
@@ -387,12 +408,28 @@ final class AttentionNotificationService: NSObject, UNUserNotificationCenterDele
             )
         }
 
-        Task { @MainActor in
-            if let deliver = _deliverForTesting {
-                deliver(request())
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.activeScheduleTokens[identifier] == token {
+                    self.activeScheduleTokens.removeValue(forKey: identifier)
+                }
+            }
+            let authorized: Bool
+            if let authorize = self._authorizeForTesting {
+                authorized = await authorize()
+            } else if self._deliverForTesting != nil {
+                authorized = true
+            } else {
+                authorized = await self.notificationsAuthorized()
+            }
+            guard authorized,
+                  self.activeScheduleTokens[identifier] == token,
+                  isStillPending() else {
                 return
             }
-            guard await notificationsAuthorized() else {
+            if let deliver = self._deliverForTesting {
+                deliver(request())
                 return
             }
             do {

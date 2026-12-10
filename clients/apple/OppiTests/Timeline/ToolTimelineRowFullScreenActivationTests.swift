@@ -74,6 +74,7 @@ struct ToolTimelineRowFullScreenActivationTests {
             isExpanded: true
         )
         configuration.awaitsCompleteOutput = true
+        configuration.previewOutputNote = "Output preview only · Loading full output…"
         #expect(ToolTimelineRowFullScreenSupport.fullScreenContent(
             configuration: configuration, outputCopyText: "first 4 KB", interactionPolicy: nil,
             terminalTrace: nil, sourceTrace: nil
@@ -87,13 +88,28 @@ struct ToolTimelineRowFullScreenActivationTests {
             isExpanded: true
         )
         sourceConfig.awaitsCompleteOutput = true
+        sourceConfig.previewOutputNote = "Output preview only · Loading full output…"
         let awaitingSource = try #require(ToolTimelineRowFullScreenSupport.sourceTraceUpdate(
             configuration: sourceConfig,
             outputCopyText: "let x = 1"
         ))
         #expect(!awaitingSource.isDone)
 
+        // After a failed fetch the reader opens, but follows the row and never settles on the preview.
         configuration.awaitsCompleteOutput = false
+        configuration.previewOutputNote = "Output preview only · Couldn't load full output · Tap to retry"
+        let failed = ToolTimelineRowFullScreenSupport.terminalTraceUpdate(configuration: configuration)
+        #expect(!failed.isDone)
+        #expect(failed.previewNote == configuration.previewOutputNote)
+        guard case .terminal(_, _, nil, _)? = ToolTimelineRowFullScreenSupport.fullScreenContent(
+            configuration: configuration, outputCopyText: "first 4 KB", interactionPolicy: nil,
+            terminalTrace: nil, sourceTrace: nil
+        ) else {
+            Issue.record("expected a terminal reader over the failed preview")
+            return
+        }
+
+        configuration.previewOutputNote = nil
         #expect(ToolTimelineRowFullScreenSupport.fullScreenContent(
             configuration: configuration, outputCopyText: "first 4 KB", interactionPolicy: nil,
             terminalTrace: nil, sourceTrace: nil
@@ -101,11 +117,79 @@ struct ToolTimelineRowFullScreenActivationTests {
         #expect(ToolTimelineRowFullScreenSupport.terminalTraceUpdate(configuration: configuration).isDone)
 
         sourceConfig.awaitsCompleteOutput = false
+        sourceConfig.previewOutputNote = nil
         let completedSource = try #require(ToolTimelineRowFullScreenSupport.sourceTraceUpdate(
             configuration: sourceConfig,
             outputCopyText: "let x = 1"
         ))
         #expect(completedSource.isDone)
+    }
+
+    @Test("a row holding a preview never copies it as the whole output; a sidecar row still may")
+    func previewCopyRefusesThePreview() async {
+        let preview = "first 4 KB preview\n"
+        var configuration = makeTimelineToolConfiguration(
+            expandedContent: .bash(command: "cat big.log", output: preview, unwrapped: true),
+            copyCommandText: "cat big.log",
+            copyOutputText: preview,
+            isExpanded: true
+        )
+        configuration.previewOutputNote = "Output preview only · Couldn't load full output · Tap to retry"
+        configuration.fetchCompleteToolOutput = { throw NSError(domain: "CopyTest", code: 503) }
+        let view = ToolTimelineRowContentView(configuration: configuration)
+        #expect(await view.resolveOutputCopyText() == nil)
+
+        configuration.fetchCompleteToolOutput = { "   \n" }
+        view.configuration = configuration
+        #expect(await view.resolveOutputCopyText() == nil)
+
+        configuration.fetchCompleteToolOutput = nil
+        view.configuration = configuration
+        #expect(await view.resolveOutputCopyText() == nil)
+
+        let sentinel = "clipboard-\(UUID().uuidString)"
+        UIPasteboard.general.string = sentinel
+        view.copyResolvedOutput(feedbackView: view.bashToolRowView.outputContainer)
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(UIPasteboard.general.string == sentinel)
+
+        configuration.fetchCompleteToolOutput = { "WHOLE OUTPUT\n" }
+        view.configuration = configuration
+        #expect(await view.resolveOutputCopyText() == "WHOLE OUTPUT\n")
+
+        // A sidecar row has no preview note: a failed fetch still copies what it holds.
+        configuration.previewOutputNote = nil
+        configuration.toolOutputSidecarSource = ToolOutputSidecarWindowSource(
+            loadFirst: { nil },
+            loadNext: { _ in nil }
+        )
+        configuration.fetchCompleteToolOutput = { throw NSError(domain: "CopyTest", code: 404) }
+        view.configuration = configuration
+        #expect(await view.resolveOutputCopyText() == preview)
+    }
+
+    @Test("activating a row that loads its whole output neither opens the preview nor copies it")
+    func activationWaitsForTheWholeOutput() async {
+        let preview = "first 4 KB preview\n"
+        var opened: ChatReaderPayload?
+        var configuration = makeTimelineToolConfiguration(
+            expandedContent: .bash(command: "cat big.log", output: preview, unwrapped: true),
+            copyCommandText: "cat big.log",
+            copyOutputText: preview,
+            isExpanded: true
+        )
+        configuration.previewOutputNote = "Output preview only · Loading full output…"
+        configuration.awaitsCompleteOutput = true
+        configuration.fetchCompleteToolOutput = { "WHOLE OUTPUT\n" }
+        configuration.openFullScreen = { opened = $0 }
+
+        let view = ToolTimelineRowContentView(configuration: configuration)
+        let sentinel = "clipboard-\(UUID().uuidString)"
+        UIPasteboard.general.string = sentinel
+        view.performOutputActivation()
+        try? await Task.sleep(for: .milliseconds(50))
+        #expect(opened == nil)
+        #expect(UIPasteboard.general.string == sentinel)
     }
 
     @Test("eligible current-file activation uses navigation action without presenting output")

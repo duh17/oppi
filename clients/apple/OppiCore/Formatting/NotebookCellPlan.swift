@@ -73,7 +73,8 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
         isDone: Bool,
         isError: Bool,
         previewOnly: Bool,
-        totalBytes: Int?
+        totalBytes: Int?,
+        previewFetch: ToolCallDocumentBuilder.PreviewFetch? = nil
     ) -> NotebookCellPlan? {
         let codeSources = input.compactMap { field -> Source? in
             guard field.role == "code" else { return nil }
@@ -102,7 +103,7 @@ struct NotebookCellPlan: Equatable, Hashable, Sendable {
                 detailsAreRedundant: !isDone || !recorded.isEmpty
             ),
             availabilityNote: ToolCallDocumentBuilder.previewNote(
-                output: output, previewOnly: previewOnly, totalBytes: totalBytes
+                output: output, previewOnly: previewOnly, totalBytes: totalBytes, fetch: previewFetch
             ),
             running: !isDone,
             failed: isError

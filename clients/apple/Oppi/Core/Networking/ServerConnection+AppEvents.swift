@@ -8,9 +8,10 @@ extension ServerConnection {
     /// This path is intentionally separate from focused-session timeline routing.
     /// Do not convert these events into `ServerMessage` or feed them to
     /// `ChatSessionManager.routeToTimeline(...)` / `TimelineReducer`.
-    func handleAppEvent(_ event: AppEventMessage) {
+    func handleAppEvent(_ event: AppEventMessage, isReplay: Bool = false) {
         switch event {
         case .connected(_, let snapshotRequired):
+            replayedAskIds.removeAll()
             // A resumed handshake replays every request and settlement it missed, so the
             // approvals are read again only when their last read is out or failed.
             if snapshotRequired || !pairingApprovals.isCurrent {
@@ -66,7 +67,12 @@ extension ServerConnection {
                 routedRequest.workspaceId = workspaceId
             }
             if let ask = routedRequest.askRequest {
-                storeAskRequest(ask, for: routedRequest.sessionId, isFocusedSession: isFocusedSession(routedRequest.sessionId))
+                storeAskRequest(
+                    ask,
+                    for: routedRequest.sessionId,
+                    isFocusedSession: isFocusedSession(routedRequest.sessionId),
+                    isReplay: isReplay
+                )
             } else {
                 storeExtensionDialog(
                     routedRequest,
@@ -76,7 +82,7 @@ extension ServerConnection {
             }
 
         case .extensionUISettled(_, let sessionId, let workspaceId, _):
-            applyCleanupEffects(ServerMessageEffects.cleanupEffects(for: event))
+            applyCleanupEffects(ServerMessageEffects.cleanupEffects(for: event), isReplay: isReplay)
             if let workspaceId {
                 syncWorkspaceSummary(workspaceId: workspaceId)
             } else if let resolvedWorkspaceId = sessionStore.workspaceId(for: sessionId) {

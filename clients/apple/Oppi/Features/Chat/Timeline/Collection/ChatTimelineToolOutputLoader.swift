@@ -96,10 +96,6 @@ final class ExpandedToolOutputLoader {
         settledWithoutCompleteOutputIDs.contains(itemID)
     }
 
-    func clearSettledWithoutCompleteOutput(for itemIDs: Set<String>) {
-        settledWithoutCompleteOutputIDs.subtract(itemIDs)
-    }
-
     func loadIfNeeded(_ request: LoadRequest) {
         guard !request.hasExistingOutput(),
               !loadState.isLoading(request.itemID) else {

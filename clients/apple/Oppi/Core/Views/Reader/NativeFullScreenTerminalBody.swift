@@ -86,6 +86,8 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
     private var usingCompletedSidecar = false
     private let streamNoticeLabel = UILabel()
     private let streamNoticeContainer = UIStackView()
+    /// A tap on the notice line retries a failed whole-output fetch.
+    private var retryPreviewFetch: (() -> Void)?
     private let reviewCommentSelectionRouter: ReviewCommentSelectionRouter?
     private let reviewCommentSourceContext: ReviewCommentSourceContext?
     private var readerPreferences: FullScreenReaderPreferences
@@ -277,6 +279,9 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
         streamNoticeContainer.isLayoutMarginsRelativeArrangement = true
         streamNoticeContainer.layoutMargins = .zero
         streamNoticeContainer.addArrangedSubview(streamNoticeLabel)
+        streamNoticeContainer.addGestureRecognizer(
+            UITapGestureRecognizer(target: self, action: #selector(handleStreamNoticeTap))
+        )
         addSubview(streamNoticeContainer)
         stack.addArrangedSubview(commandView)
         stack.addArrangedSubview(outputView)
@@ -317,8 +322,20 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
         setNeedsLayout()
     }
 
+    @objc private func handleStreamNoticeTap() {
+        retryPreviewFetch?()
+    }
+
+    /// The notice line says when the output is only a preview of a finished call.
+    func showPreviewNote(of snapshot: TerminalSnapshot) {
+        retryPreviewFetch = snapshot.retryPreviewFetch
+        guard streamNoticeLabel.text != snapshot.previewNote else { return }
+        setStreamNotice(snapshot.previewNote)
+    }
+
     /// Shows the running call's next output.
     func apply(_ snapshot: TerminalSnapshot) {
+        showPreviewNote(of: snapshot)
         latestSnapshot = Frame(output: snapshot.output, command: snapshot.command, isDone: snapshot.isDone)
         render(snapshot: latestSnapshot)
     }

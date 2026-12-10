@@ -103,6 +103,7 @@ final class FullScreenCodeViewController: UIViewController {
     )
     private var showSource = false
     private var largeFileNote: LargeFileNoteView?
+    private var previewNoteView: LargeFileNoteView?
     private var completeRawText: String?
     private var rawSidecarTask: Task<Void, Never>?
     private var copyButton: UIBarButtonItem?
@@ -577,6 +578,7 @@ final class FullScreenCodeViewController: UIViewController {
         // See FullScreenViewerChrome.
         configureFloatingAnnotateButton(on: viewController, palette: palette)
         configureFloatingStashButton(on: viewController, palette: palette)
+        updatePreviewNote(on: viewController)
         updateAnnotateAvailability()
 
         let navigationPresentation = NavigationPresentation(presentation)
@@ -1089,6 +1091,12 @@ final class FullScreenCodeViewController: UIViewController {
     }
 
     @objc private func copyTapped() {
+        if let preview = content.outputPreview {
+            // Copying the preview would pass it off as the whole output.
+            preview.retry?()
+            UIAccessibility.post(notification: .announcement, argument: String(localized: "Full output not loaded yet"))
+            return
+        }
         if let live = installedBodyView?.liveCopyText {
             finishCopy(live)
             return
@@ -1303,17 +1311,22 @@ final class FullScreenCodeViewController: UIViewController {
             action: action,
             palette: bodyThemeID.palette
         ) { [weak self] in self?.toggleSource() }
-        note.translatesAutoresizingMaskIntoConstraints = false
-        viewController.view.addSubview(note)
-        let guide = viewController.view.safeAreaLayoutGuide
-        NSLayoutConstraint.activate([
-            note.centerXAnchor.constraint(equalTo: guide.centerXAnchor),
-            note.bottomAnchor.constraint(equalTo: guide.bottomAnchor, constant: -12),
-            // Clear of the floating Annotate and comment stash at the corners.
-            note.leadingAnchor.constraint(greaterThanOrEqualTo: guide.leadingAnchor, constant: 68),
-            note.trailingAnchor.constraint(lessThanOrEqualTo: guide.trailingAnchor, constant: -68),
-        ])
+        note.pin(to: viewController.view)
         largeFileNote = note
+    }
+
+    /// A source reader over a preview says so at the bottom unless its body does.
+    private func updatePreviewNote(on viewController: UIViewController) {
+        let preview = content.floatingPreviewNote(showingSource: showSource)
+        guard previewNoteView?.superview !== viewController.view
+            || previewNoteView?.accessibilityLabel != preview?.note else { return }
+        previewNoteView?.removeFromSuperview()
+        previewNoteView = preview.map { preview in
+            let note = LargeFileNoteView(message: preview.note, action: nil, identifier: "reader.previewOutputNote",
+                                         palette: bodyThemeID.palette) { preview.retry?() }
+            note.pin(to: viewController.view)
+            return note
+        }
     }
 
     @objc private func toggleSource() {

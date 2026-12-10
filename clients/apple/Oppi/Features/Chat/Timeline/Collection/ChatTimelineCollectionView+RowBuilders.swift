@@ -482,6 +482,7 @@ extension ChatTimelineController {
 
         let details = toolDetailsStore?.details(for: itemID)
         let isExpanded = reducer?.expandedItemIDs.contains(itemID) == true
+        let previewFetch = previewFetch(itemID: itemID, isDone: isDone, isExpanded: isExpanded)
         let outputBytes = toolOutputStore?.outputByteCount(for: itemID) ?? 0
         let inspectContext = ToolContentDescriptorBuilder.Context(
             args: toolArgsStore?.args(for: itemID), details: details,
@@ -491,7 +492,7 @@ extension ChatTimelineController {
             previewOnly: toolOutputStore?.hasCompleteOutput(for: itemID) != true,
             totalBytes: outputBytes > 0 ? outputBytes : nil, display: toolArgsStore?.display(for: itemID),
             outputPresentation: toolArgsStore?.outputPresentation(for: itemID), outputAvailability: toolArgsStore?.outputAvailability(for: itemID),
-            terminalResolved: false)
+            previewFetch: isExpanded ? previewFetch : nil, terminalResolved: false)
         let resolved = ToolPresentationBuilder.resolveInspection(
             tool: tool, argsSummary: argsSummary, outputPreview: outputPreview,
             isError: isError, isDone: isDone, isExpanded: isExpanded, context: inspectContext
@@ -525,8 +526,21 @@ extension ChatTimelineController {
             isDone: isDone,
             details: details,
             inspection: inspection,
-            notebook: resolved.notebook
+            notebook: resolved.notebook,
+            previewFetch: previewFetch
         )
+    }
+
+    /// Nil unless a finished row holds only a preview of output it has no sidecar for.
+    private func previewFetch(itemID: String, isDone: Bool, isExpanded: Bool) -> ToolCallDocumentBuilder.PreviewFetch? {
+        guard isDone,
+              toolArgsStore?.outputAvailability(for: itemID)?.hasSidecar != true,
+              toolOutputStore?.hasPreviewOnlyOutput(for: itemID) == true else { return nil }
+        guard hasToolOutputFetchCapability else { return .unavailable }
+        // Expanding (or resuming) fetches the whole text; a collapsed row fetches only on retry.
+        let settled = toolOutputLoader.hasSettledWithoutCompleteOutput(itemID)
+        if toolOutputLoader.isLoading(itemID) || (isExpanded && !settled) { return .loading }
+        return settled ? .failed : .unavailable
     }
 
     private func makeCollapsedToolRowConfiguration(
@@ -619,6 +633,7 @@ extension ChatTimelineController {
         details: JSONValue?,
         inspection: ToolInspection,
         notebook: NotebookCellPlan? = nil,
+        previewFetch: ToolCallDocumentBuilder.PreviewFetch? = nil,
         card: TraceEventPresentation? = nil
     ) -> ToolTimelineRowConfiguration {
         var context = ToolPresentationBuilder.Context(
@@ -685,17 +700,16 @@ extension ChatTimelineController {
                 store: toolOutputStore
             )
         }
-        if card == nil,
-           !hasSidecar,
-           isDone,
-           configuration.isExpanded,
-           toolOutputStore?.hasPreviewOnlyOutput(for: itemID) == true,
-           hasToolOutputFetchCapability,
-           toolOutputLoader.isLoading(itemID) || !toolOutputLoader.hasSettledWithoutCompleteOutput(itemID) {
+        if let previewFetch {
+            configuration.previewOutputNote = ToolCallDocumentBuilder.previewNote(
+                output: inspection.raw, previewOnly: true, totalBytes: inspection.totalBytes, fetch: previewFetch
+            )
             // The row holds a preview while expanding or resuming fetches the whole text:
-            // the reader (and its find) opens on the whole text once it lands, and an
-            // already-open live trace waits for it instead of settling on the preview.
-            configuration.awaitsCompleteOutput = true
+            // the reader (and its find) opens on the whole text once it lands.
+            configuration.awaitsCompleteOutput = previewFetch == .loading && configuration.isExpanded
+            if previewFetch == .failed {
+                configuration.retryToolOutputFetch = { [weak self] in self?.retryToolOutputFetch(itemID: itemID) }
+            }
         }
         return configuration
             .withReviewCommentSelection(router: interactionCtx.reviewCommentSelectionRouter, sessionId: interactionCtx.sessionId)

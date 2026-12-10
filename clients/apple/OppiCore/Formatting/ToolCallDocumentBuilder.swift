@@ -3,15 +3,25 @@ import Foundation
 /// One UI-free policy for the inline viewport and full-screen reader. Raw and
 /// copy output are separate: composing a document must never change the clipboard.
 enum ToolCallDocumentBuilder {
+    /// Where the whole output of a finished row that holds only a preview stands.
+    enum PreviewFetch: Equatable, Sendable {
+        /// Nothing can fetch it, as in a stopped session.
+        case unavailable
+        case loading
+        /// The fetch ended without the whole output; another try may get it.
+        case failed
+    }
+
     static func build(args: [String: JSONValue]?, inputPresentation: ToolInputPresentation?,
                       nestedCalls: NestedToolCalls?, output: String, rawOutput: String,
-                      details: JSONValue?, isDone: Bool, previewOnly: Bool = false, totalBytes: Int? = nil, toolName: String? = nil) -> ToolContentDescriptor.Markdown? {
+                      details: JSONValue?, isDone: Bool, previewOnly: Bool = false, totalBytes: Int? = nil,
+                      previewFetch: PreviewFetch? = nil, toolName: String? = nil) -> ToolContentDescriptor.Markdown? {
         var sections: [(String, String)] = []
         let hints = inputPresentation?.fields.filter { $0.value.role == "code" || $0.value.role == "command" }.compactMapValues(\.language) ?? [:]
         let input = (toolName.map { "**Tool**\n\n" + inlineCode($0) + "\n\n" } ?? "") + input(args ?? [:], hints: hints)
         if !input.isEmpty { sections.append(("Input", input)) }
         if let nestedCalls { sections.append(("Calls", calls(nestedCalls))) }
-        let availability = previewNote(output: rawOutput, previewOnly: previewOnly, totalBytes: totalBytes)
+        let availability = previewNote(output: rawOutput, previewOnly: previewOnly, totalBytes: totalBytes, fetch: previewFetch)
             .map { $0 + "\n\n" } ?? ""
         let body = availability + outputBody(output, details: details)
         if !body.isEmpty { sections.append(("Output", body)) }
@@ -91,11 +101,17 @@ enum ToolCallDocumentBuilder {
     }
 
     /// Availability caption for a notebook cell, kept out of the body so the
-    /// cell can caption it instead of rendering it as prose.
-    static func previewNote(output: String, previewOnly: Bool, totalBytes: Int?) -> String? {
+    /// cell can caption it instead of rendering it as prose. A terminal shows it
+    /// under the output, and the reader over it. Without a fetch state the
+    /// whole output may be unavailable, as in a stopped session.
+    static func previewNote(output: String, previewOnly: Bool, totalBytes: Int?, fetch: PreviewFetch? = nil) -> String? {
         guard previewOnly && !output.isEmpty else { return nil }
-        return "Output preview only" + (totalBytes.map { " (\(output.utf8.count) of \($0) bytes)" } ?? "")
-            + ". Full output may be unavailable for a stopped session."
+        let note = "Output preview only" + (totalBytes.map { " (\(output.utf8.count) of \($0) bytes)" } ?? "")
+        switch fetch {
+        case nil, .unavailable: return note + ". Full output may be unavailable for a stopped session."
+        case .loading: return note + " · Loading full output…"
+        case .failed: return note + " · Couldn't load full output · Tap to retry"
+        }
     }
 
     /// Formatted result body for a notebook cell.

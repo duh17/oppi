@@ -77,9 +77,14 @@ struct TerminalSnapshot {
     /// The finished call's sidecar. A reader built after completion loads the
     /// whole output from it when its content passed none. Never news by itself.
     var sidecarSource: ToolOutputSidecarWindowSource?
+    /// Set while the finished call's row holds only a preview: the reader shows it.
+    var previewNote: String?
+    /// Fetches the whole output again after a fetch failed. Never news by itself.
+    var retryPreviewFetch: (() -> Void)?
 
     static func isNews(_ current: Self, _ next: Self) -> Bool {
         current.output != next.output || current.command != next.command || current.isDone != next.isDone
+            || current.previewNote != next.previewNote
     }
 }
 
@@ -88,6 +93,10 @@ struct SourceSnapshot {
     let filePath: String?
     let isDone: Bool
     let finalContent: FullScreenCodeContent?
+    /// Set while the finished call's row holds only a preview: the reader shows it.
+    var previewNote: String?
+    /// Fetches the whole output again after a fetch failed. Never news by itself.
+    var retryPreviewFetch: (() -> Void)?
 
     /// A change of final kind is news; another final payload of the same kind
     /// waits for the next text. A notebook cell is the exception: its text is
@@ -97,6 +106,7 @@ struct SourceSnapshot {
         current.text != next.text
             || current.filePath != next.filePath
             || current.isDone != next.isDone
+            || current.previewNote != next.previewNote
             || current.finalContent?.kindName != next.finalContent?.kindName
             || current.notebookPlan != next.notebookPlan
     }

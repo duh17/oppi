@@ -13,6 +13,7 @@ import {
 import {
   APP_EVENT_ALLOWED_TYPES,
   APP_EVENT_FORBIDDEN_SERVER_MESSAGE_TYPES,
+  APP_EVENT_REPLAY_MAX_AGE_MS,
   APP_EVENT_REPLAY_MAX_BYTES,
   APP_EVENT_REPLAY_MAX_EVENTS,
   AppEventStreamMux,
@@ -77,7 +78,7 @@ class FakeWebSocket extends EventEmitter {
   }
 }
 
-function makeMux(): {
+function makeMux(now: () => number = () => 1_791_650_100_000): {
   mux: AppEventStreamMux;
   session: Session;
   pendingMessages: ServerMessage[];
@@ -103,7 +104,7 @@ function makeMux(): {
     ensureSessionContextWindow: (value) => value,
     trackConnection,
     untrackConnection,
-    now: () => 1_791_650_100_000,
+    now,
   });
 
   return { mux, session, pendingMessages, trackConnection, untrackConnection };
@@ -484,6 +485,94 @@ describe("AppEventStreamMux resume", () => {
     const resumed = connect(mux, { streamEpoch, afterCursor: 0 });
     expect(resumed.sent).toHaveLength(1);
     expect(resumed.sent[0]).toMatchObject({ snapshotRequired: true });
+  });
+
+  it("replays missed frames when the resume point and missed frames are within the age limit", () => {
+    let now = 1_791_650_100_000;
+    const { mux } = makeMux(() => now);
+    const { streamEpoch } = position(connect(mux, {}));
+    emitPins(mux, [1]);
+
+    now += 10_000;
+    emitPins(mux, [2]);
+
+    // Exactly at the limit from cursor 1 (the resume point): still replays.
+    now = 1_791_650_100_000 + APP_EVENT_REPLAY_MAX_AGE_MS;
+    const withinLimit = connect(mux, { streamEpoch, afterCursor: 1 });
+    expect(withinLimit.sent).toEqual([
+      {
+        type: "app_events_connected",
+        serverTime: now,
+        snapshotRequired: false,
+        streamEpoch,
+        cursor: 2,
+      },
+      expect.objectContaining({ type: "pins_changed", revision: 2, cursor: 2 }),
+    ]);
+
+    // Quiet server (zero missed events) within the limit from cursor 2: still resumes.
+    now = 1_791_650_100_000 + 10_000 + APP_EVENT_REPLAY_MAX_AGE_MS;
+    const quietWithinLimit = connect(mux, { streamEpoch, afterCursor: 2 });
+    expect(quietWithinLimit.sent).toEqual([
+      {
+        type: "app_events_connected",
+        serverTime: now,
+        snapshotRequired: false,
+        streamEpoch,
+        cursor: 2,
+      },
+    ]);
+  });
+
+  it("asks for a snapshot once the resume point exceeds the age limit", () => {
+    let now = 1_791_650_100_000;
+    const { mux } = makeMux(() => now);
+    const { streamEpoch } = position(connect(mux, {}));
+
+    // Quiet server from cursor 0: past the age limit forces a snapshot.
+    now = 1_791_650_100_000 + APP_EVENT_REPLAY_MAX_AGE_MS + 1;
+    const staleCursorZero = connect(mux, { streamEpoch, afterCursor: 0 });
+    expect(staleCursorZero.sent).toEqual([
+      {
+        type: "app_events_connected",
+        serverTime: now,
+        snapshotRequired: true,
+        streamEpoch,
+        cursor: 0,
+      },
+    ]);
+
+    // Cursor 1 emitted now; cursor 2 emitted just before reconnect (itself fresh),
+    // but the resume point (cursor 1) is older than APP_EVENT_REPLAY_MAX_AGE_MS.
+    const cursor1At = now;
+    emitPins(mux, [1]);
+    now = cursor1At + APP_EVENT_REPLAY_MAX_AGE_MS;
+    emitPins(mux, [2]);
+    now = cursor1At + APP_EVENT_REPLAY_MAX_AGE_MS + 1;
+
+    const staleResumePoint = connect(mux, { streamEpoch, afterCursor: 1 });
+    expect(staleResumePoint.sent).toEqual([
+      {
+        type: "app_events_connected",
+        serverTime: now,
+        snapshotRequired: true,
+        streamEpoch,
+        cursor: 2,
+      },
+    ]);
+
+    // Quiet server with zero missed events after cursor 2: past the limit forces a snapshot.
+    now = cursor1At + APP_EVENT_REPLAY_MAX_AGE_MS + APP_EVENT_REPLAY_MAX_AGE_MS + 1;
+    const quietStale = connect(mux, { streamEpoch, afterCursor: 2 });
+    expect(quietStale.sent).toEqual([
+      {
+        type: "app_events_connected",
+        serverTime: now,
+        snapshotRequired: true,
+        streamEpoch,
+        cursor: 2,
+      },
+    ]);
   });
 
   it("keeps today's frames for an app that does not ask for numbering", () => {

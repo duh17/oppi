@@ -601,4 +601,226 @@ struct ToolOutputFetchTests {
         #expect(await failAttempts.current() == 1)
     }
 
+    @Test func failedPreviewFetchShowsRetryNoteOnBashRowAndRetryFetchesAgain() async throws {
+        actor AttemptTracker {
+            var count = 0
+            var shouldFail = true
+            func next() throws -> String {
+                count += 1
+                if shouldFail { throw NSError(domain: "ToolOutputFetchTests", code: 503) }
+                return "FULL RETRIED BASH OUTPUT\n"
+            }
+            func allowSuccess() { shouldFail = false }
+            func current() -> Int { count }
+        }
+
+        let windowed = makeWindowedTimelineHarness(sessionId: "session-preview-retry")
+        defer { windowed.window.isHidden = true }
+
+        let toolID = "tool-bash-preview-retry"
+        let preview = "preview line\n"
+        windowed.toolOutputStore.replace(preview, for: toolID, previewOnly: true, totalBytes: 20_480)
+        let item = ChatItem.toolCall(
+            id: toolID,
+            tool: "bash",
+            argsSummary: "command: cat big.log",
+            outputPreview: preview,
+            outputByteCount: 20_480,
+            isError: false,
+            isDone: true
+        )
+        let attempts = AttemptTracker()
+        windowed.coordinator._fetchToolOutputForTesting = { _, _ in
+            ExpandedToolOutputFetch.Result(text: try await attempts.next())
+        }
+        let configuration: @MainActor @Sendable () -> ToolTimelineRowConfiguration? = {
+            windowed.coordinator.toolRowConfiguration(itemID: toolID, item: item) as? ToolTimelineRowConfiguration
+        }
+
+        windowed.reducer.expandedItemIDs.insert(toolID)
+        windowed.applyItems([item], isBusy: false)
+        settleTimelineLayout(windowed.collectionView)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let count = await attempts.current()
+            let failed = await MainActor.run {
+                configuration()?.previewOutputNote?.hasSuffix("Couldn't load full output · Tap to retry") == true
+                    && configuration()?.awaitsCompleteOutput == false
+                    && configuration()?.retryToolOutputFetch != nil
+            }
+            return count == 1 && failed
+        })
+        let failedConfig = try #require(configuration())
+        #expect(!ToolTimelineRowFullScreenSupport.terminalTraceUpdate(configuration: failedConfig).isDone)
+        // The note shows under the bash row's output; copy text keeps the output alone.
+        guard case .bash(_, let shown?, _) = failedConfig.expandedContent else {
+            Issue.record("expected a bash row")
+            return
+        }
+        #expect(shown.contains("Output preview only (13 of 20480 bytes) · Couldn't load full output · Tap to retry"))
+        #expect(failedConfig.copyOutputText == preview)
+
+        await attempts.allowSuccess()
+        failedConfig.retryToolOutputFetch?()
+        #expect(configuration()?.previewOutputNote?.hasSuffix("Loading full output…") == true)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let count = await attempts.current()
+            let completed = await MainActor.run {
+                windowed.toolOutputStore.fullOutput(for: toolID) == "FULL RETRIED BASH OUTPUT\n"
+                    && windowed.toolOutputStore.hasFetchedOutput(for: toolID)
+                    && configuration()?.previewOutputNote == nil
+            }
+            return count == 2 && completed
+        })
+    }
+
+    @Test func failedPreviewFetchShowsRetryNoteOnNotebookRowAndRetryFetchesAgain() async throws {
+        actor AttemptTracker {
+            var count = 0
+            var shouldFail = true
+            func next() throws -> String {
+                count += 1
+                if shouldFail { throw NSError(domain: "ToolOutputFetchTests", code: 503) }
+                return "match\nLAST MATCH\n"
+            }
+            func allowSuccess() { shouldFail = false }
+            func current() -> Int { count }
+        }
+
+        let windowed = makeWindowedTimelineHarness(sessionId: "session-notebook-preview-retry")
+        defer { windowed.window.isHidden = true }
+
+        let toolID = "tool-grep-preview-retry"
+        let preview = "match\n"
+        windowed.toolArgsStore.set(["pattern": .string("match")], for: toolID)
+        windowed.toolOutputStore.replace(preview, for: toolID, previewOnly: true, totalBytes: 20_480)
+        let item = ChatItem.toolCall(
+            id: toolID, tool: "grep", argsSummary: "pattern: match", outputPreview: preview,
+            outputByteCount: 20_480, isError: false, isDone: true
+        )
+        let attempts = AttemptTracker()
+        windowed.coordinator._fetchToolOutputForTesting = { _, _ in
+            ExpandedToolOutputFetch.Result(text: try await attempts.next())
+        }
+        let configuration: @MainActor @Sendable () -> ToolTimelineRowConfiguration? = {
+            windowed.coordinator.toolRowConfiguration(itemID: toolID, item: item) as? ToolTimelineRowConfiguration
+        }
+        let cell: @MainActor @Sendable () -> NotebookCellPlan? = {
+            if case .notebook(let plan)? = configuration()?.expandedContent { return plan }
+            return nil
+        }
+
+        windowed.reducer.expandedItemIDs.insert(toolID)
+        windowed.applyItems([item], isBusy: false)
+        settleTimelineLayout(windowed.collectionView)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let count = await attempts.current()
+            let failed = await MainActor.run {
+                cell()?.availabilityNote == "Output preview only (6 of 20480 bytes) · Couldn't load full output · Tap to retry"
+                    && configuration()?.awaitsCompleteOutput == false
+                    && configuration()?.retryToolOutputFetch != nil
+            }
+            return count == 1 && failed
+        })
+        let failedConfig = try #require(configuration())
+        #expect(failedConfig.copyOutputText == preview)
+
+        await attempts.allowSuccess()
+        failedConfig.retryToolOutputFetch?()
+        #expect(cell()?.availabilityNote == "Output preview only (6 of 20480 bytes) · Loading full output…")
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let count = await attempts.current()
+            let completed = await MainActor.run {
+                guard let plan = cell(), case .stdout(let printed) = plan.output else { return false }
+                return printed.contains("LAST MATCH") && plan.availabilityNote == nil
+                    && configuration()?.retryToolOutputFetch == nil
+            }
+            return count == 2 && completed
+        })
+    }
+
+    @Test func previewOnlyReadRowShowsTheNoteUntilTheWholeFileLands() async throws {
+        actor AttemptTracker {
+            var count = 0
+            var shouldFail = true
+            func next() throws -> String {
+                count += 1
+                if shouldFail { throw NSError(domain: "ToolOutputFetchTests", code: 503) }
+                return "let whole = true\n"
+            }
+            func allowSuccess() { shouldFail = false }
+            func current() -> Int { count }
+        }
+
+        let windowed = makeWindowedTimelineHarness(sessionId: "session-read-preview")
+        defer { windowed.window.isHidden = true }
+
+        let toolID = "tool-read-preview"
+        let preview = "let part = 1\n"
+        windowed.toolArgsStore.set(["path": .string("src/main.swift")], for: toolID)
+        windowed.toolOutputStore.replace(preview, for: toolID, previewOnly: true, totalBytes: 20_480)
+        let item = ChatItem.toolCall(
+            id: toolID, tool: "read", argsSummary: "path: src/main.swift", outputPreview: preview,
+            outputByteCount: 20_480, isError: false, isDone: true
+        )
+        let attempts = AttemptTracker()
+        windowed.coordinator._fetchToolOutputForTesting = { _, _ in
+            ExpandedToolOutputFetch.Result(text: try await attempts.next())
+        }
+        let configuration: @MainActor @Sendable () -> ToolTimelineRowConfiguration? = {
+            windowed.coordinator.toolRowConfiguration(itemID: toolID, item: item) as? ToolTimelineRowConfiguration
+        }
+        let markdown: @MainActor @Sendable () -> String? = {
+            if case .markdown(let text, _)? = configuration()?.expandedContent { return text }
+            return nil
+        }
+
+        windowed.reducer.expandedItemIDs.insert(toolID)
+        windowed.applyItems([item], isBusy: false)
+        settleTimelineLayout(windowed.collectionView)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let count = await attempts.current()
+            let failed = await MainActor.run {
+                markdown()?.contains("Output preview only (13 of 20480 bytes) · Couldn't load full output · Tap to retry") == true
+                    && configuration()?.retryToolOutputFetch != nil
+            }
+            return count == 1 && failed
+        })
+
+        await attempts.allowSuccess()
+        try #require(configuration()).retryToolOutputFetch?()
+        #expect(markdown()?.contains("Output preview only (13 of 20480 bytes) · Loading full output…") == true)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let count = await attempts.current()
+            let restored = await MainActor.run {
+                guard case .code(let text, _, _, _)? = configuration()?.expandedContent else { return false }
+                return text.contains("let whole = true") && configuration()?.previewOutputNote == nil
+            }
+            return count == 2 && restored
+        })
+    }
+
+    @Test func previewWithoutFetchCapabilityShowsThePlainNoteWithoutRetry() throws {
+        let harness = makeTimelineHarness(sessionId: "session-no-fetch")
+        let toolID = "tool-bash-no-fetch"
+        harness.toolOutputStore.replace("preview line\n", for: toolID, previewOnly: true, totalBytes: 20_480)
+        harness.reducer.expandedItemIDs.insert(toolID)
+        let item = ChatItem.toolCall(
+            id: toolID, tool: "bash", argsSummary: "command: cat big.log", outputPreview: "preview line\n",
+            outputByteCount: 20_480, isError: false, isDone: true
+        )
+        harness.applyAndLayout(items: [item])
+        let configuration = try #require(
+            harness.coordinator.toolRowConfiguration(itemID: toolID, item: item) as? ToolTimelineRowConfiguration
+        )
+        #expect(configuration.previewOutputNote?.hasSuffix("Full output may be unavailable for a stopped session.") == true)
+        #expect(configuration.retryToolOutputFetch == nil)
+        #expect(!configuration.awaitsCompleteOutput)
+    }
+
 }

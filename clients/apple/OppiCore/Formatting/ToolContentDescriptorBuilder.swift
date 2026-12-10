@@ -16,6 +16,9 @@ enum ToolContentDescriptorBuilder {
         var display: ToolDisplay?
         var outputPresentation: ToolOutputPresentation?
         var outputAvailability: ToolOutputAvailability?
+        /// Set for a finished row that holds only a preview: its note says how
+        /// the whole output stands, and a terminal shows it too.
+        var previewFetch: ToolCallDocumentBuilder.PreviewFetch?
         var terminalResolved: Bool
 
         init(
@@ -30,6 +33,7 @@ enum ToolContentDescriptorBuilder {
             display: ToolDisplay? = nil,
             outputPresentation: ToolOutputPresentation? = nil,
             outputAvailability: ToolOutputAvailability? = nil,
+            previewFetch: ToolCallDocumentBuilder.PreviewFetch? = nil,
             terminalResolved: Bool = false
         ) {
             self.args = args
@@ -43,6 +47,7 @@ enum ToolContentDescriptorBuilder {
             self.display = display
             self.outputPresentation = outputPresentation
             self.outputAvailability = outputAvailability
+            self.previewFetch = previewFetch
             self.terminalResolved = terminalResolved
         }
     }
@@ -134,7 +139,12 @@ enum ToolContentDescriptorBuilder {
             // cumulative copy and must not hide a preview the phone already has.
             let expanded = context.details?.objectValue?["expandedText"]?.stringValue
             let expandedText = expanded?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? expanded : nil
-            let terminalText = !output.isEmpty ? output : (expandedText ?? output)
+            var terminalText = !output.isEmpty ? output : (expandedText ?? output)
+            if let fetch = context.previewFetch,
+               let note = ToolCallDocumentBuilder.previewNote(output: output, previewOnly: true, totalBytes: totalBytes, fetch: fetch) {
+                // Faint, after the output; copy keeps the output alone.
+                terminalText += (terminalText.hasSuffix("\n") ? "\n" : "\n\n") + "\u{1B}[2m" + note + "\u{1B}[0m"
+            }
             let leaf = ToolContentDescriptor.terminal(.init(output: terminalText.isEmpty ? nil : terminalText, language: nil))
             return ToolContentPresentation(
                 inspection: .init(input: input, calls: context.nestedCalls, output: [leaf], raw: output,
@@ -149,10 +159,12 @@ enum ToolContentDescriptorBuilder {
                                                   includeContent: includeFileContent) {
             let leaf: ToolContentDescriptor?
             if !includeOutput { leaf = nil }
-            else if isError {
+            else if isError || (context.previewFetch != nil && file.operation == .content) {
+                // A preview of file content says so until the whole output lands.
                 leaf = ToolCallDocumentBuilder.build(args: context.args, inputPresentation: context.inputPresentation,
                     nestedCalls: context.nestedCalls, output: output, rawOutput: output, details: context.details,
-                    isDone: isDone, previewOnly: previewOnly, totalBytes: totalBytes).map { .markdown($0) }
+                    isDone: isDone, previewOnly: previewOnly, totalBytes: totalBytes,
+                    previewFetch: context.previewFetch).map { .markdown($0) }
             } else if file.operation == .edits, isDone, let lines = file.diff {
                 leaf = .diff(.init(lines: lines, path: file.path))
             } else if !file.text.isEmpty || !mediaAttachments(from: context.details).isEmpty {
@@ -215,6 +227,7 @@ enum ToolContentDescriptorBuilder {
                     details: context.details, isDone: isDone,
                     previewOnly: previewOnly || (context.fullOutput.isEmpty && !outputPreview.isEmpty),
                     totalBytes: totalBytes,
+                    previewFetch: context.previewFetch,
                     toolName: context.display?.title.isEmpty == false ? tool : nil
                 ).map { .markdown($0) }
                 copyOutput = output.isEmpty ? nil : output

@@ -167,9 +167,8 @@ final class ChatTimelineReaderTraces {
     /// A running call's output and source follow its row until the row reports
     /// done with complete output: that apply carries the last text and the
     /// finished content, so it goes through exactly once and the trace is then
-    /// left alone. While a preview-only finished row awaits its full output
-    /// fetch (`awaitsCompleteOutput`), keep the trace live so it does not
-    /// settle on the truncated preview.
+    /// left alone. While a finished row holds only a preview, the trace stays
+    /// live and carries the row's note, so the reader never settles on it.
     private func updateToolTraces(
         _ entry: Entry,
         itemID: String,
@@ -179,15 +178,18 @@ final class ChatTimelineReaderTraces {
         let needsFeed = (entry.terminal.map { !$0.snapshot.isDone } ?? false)
             || (entry.source.map { !$0.snapshot.isDone } ?? false)
         guard needsFeed, let configuration = toolConfiguration(itemID, item) else { return }
-        guard !configuration.awaitsCompleteOutput else { return }
         if entry.terminal?.snapshot.isDone != true, let trace = entry.terminal {
             trace.update(ToolTimelineRowFullScreenSupport.terminalTraceUpdate(configuration: configuration))
         }
         if entry.source?.snapshot.isDone != true, let trace = entry.source {
-            trace.update(ToolTimelineRowFullScreenSupport.sourceTraceUpdate(
+            if let next = ToolTimelineRowFullScreenSupport.sourceTraceUpdate(
                 configuration: configuration,
                 outputCopyText: configuration.copyOutputText
-            ) ?? SourceSnapshot(text: "", filePath: nil, isDone: true, finalContent: nil))
+            ) {
+                trace.update(next)
+            } else if configuration.previewOutputNote == nil {
+                trace.update(SourceSnapshot(text: "", filePath: nil, isDone: true, finalContent: nil))
+            }
         }
     }
 

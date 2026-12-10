@@ -84,6 +84,8 @@ final class ServerConnection {
     private(set) var appEventStreamConnectedAt: Date?
     /// REST list repair for the current app-event window (owner slot, follow-up budget).
     var appEventListRepair = AppEventListRepair()
+    /// Ask ids stored from replayed app events since the last `app_events_connected` handshake.
+    var replayedAskIds: Set<String> = []
     private(set) var missingRequiredSplitStreamCapabilities: [String] = []
     private var streamCapabilitiesLoaded = false
     private var streamCapabilitiesRefreshFailed = false

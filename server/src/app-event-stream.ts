@@ -36,11 +36,13 @@ const PING_INTERVAL_MS = 30_000;
 const MAX_SESSION_ERROR_MESSAGE_LENGTH = 1_000;
 
 /**
- * The recent broadcast events a reconnect can replay: at most this many, and at most this many
- * bytes of them. A drop that missed more reads the lists again, which then costs less.
+ * The recent broadcast events a reconnect can replay: at most this many, at most this many
+ * bytes of them, and at most this old. A drop that missed more, or whose resume point is older,
+ * reads the lists again so stale rows do not persist across long quiet stretches.
  */
 export const APP_EVENT_REPLAY_MAX_EVENTS = 512;
 export const APP_EVENT_REPLAY_MAX_BYTES = 256 * 1024;
+export const APP_EVENT_REPLAY_MAX_AGE_MS = 5 * 60 * 1000;
 
 /**
  * What a socket's upgrade asked for (capability `appEventStream` v2): `resume=1` asks for
@@ -67,6 +69,7 @@ interface NumberedFrame {
   type: AppEventMessage["type"];
   text: string;
   bytes: number;
+  emittedAt: number;
 }
 
 export const APP_EVENT_ALLOWED_TYPES = [
@@ -229,8 +232,12 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
   /** The newest broadcast events, oldest first, ending at `lastCursor` with no gap. */
   private replayRing: NumberedFrame[] = [];
   private replayRingBytes = 0;
+  /** Emit time of the cursor just before `replayRing[0]` (cursor 0 at boot, or the last dropped frame). */
+  private baseCursorEmittedAt: number;
 
-  constructor(private readonly ctx: AppEventStreamContext) {}
+  constructor(private readonly ctx: AppEventStreamContext) {
+    this.baseCursorEmittedAt = this.now();
+  }
 
   private nextConnId(): string {
     this.connectionSeq += 1;
@@ -256,7 +263,7 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
     const metrics = this.ctx.metrics;
     const connId = this.nextConnId();
     const numbered = resume !== undefined;
-    const replay = resume ? this.replayAfter(resume) : undefined;
+    const replay = resume ? this.replayAfter(resume, connectedAt) : undefined;
 
     if (upgradeReceivedAt && metrics) {
       metrics.record(
@@ -392,10 +399,11 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
   }
 
   /**
-   * Every broadcast event after `afterCursor`, oldest first, when this boot still holds them all;
-   * undefined when the client must read its lists again.
+   * Every broadcast event after `afterCursor`, oldest first, when this boot still holds them all
+   * and the resume point is at most `APP_EVENT_REPLAY_MAX_AGE_MS` old; undefined when the client
+   * must read its lists again.
    */
-  private replayAfter(request: AppEventResumeRequest): NumberedFrame[] | undefined {
+  private replayAfter(request: AppEventResumeRequest, now: number): NumberedFrame[] | undefined {
     const after = request.afterCursor;
     if (
       request.streamEpoch !== this.streamEpoch ||
@@ -406,7 +414,12 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
     }
     const missed = this.lastCursor - after;
     if (missed > this.replayRing.length) return undefined;
-    return this.replayRing.slice(this.replayRing.length - missed);
+    const firstMissedIndex = this.replayRing.length - missed;
+    const resumePoint = firstMissedIndex > 0 ? this.replayRing[firstMissedIndex - 1] : undefined;
+    if (now - (resumePoint?.emittedAt ?? this.baseCursorEmittedAt) > APP_EVENT_REPLAY_MAX_AGE_MS) {
+      return undefined;
+    }
+    return this.replayRing.slice(firstMissedIndex);
   }
 
   private remember(frame: NumberedFrame): void {
@@ -419,6 +432,7 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
       const dropped = this.replayRing.shift();
       if (!dropped) break;
       this.replayRingBytes -= dropped.bytes;
+      this.baseCursorEmittedAt = dropped.emittedAt;
     }
   }
 
@@ -717,6 +731,7 @@ export class AppEventStreamMux implements AppEventEmitter, PairingApprovalEvents
       type: message.type,
       text,
       bytes: Buffer.byteLength(text),
+      emittedAt: this.now(),
     };
     this.remember(frame);
 

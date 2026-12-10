@@ -103,12 +103,30 @@ struct ConversationStreamSessionTests {
     /// fetched on expand stays.
     @Test func olderPageKeepsAWholeOutputFetchedOverAPreview() {
         let (reducer, driver) = Self.load(Self.previewRound(Self.previewResult()))
-        reducer.toolOutputStore.replace(Self.wholeOutput, for: "call-1")
-        let page = ConversationStreamServerMessage.older(.init(conversationId: 7, entries: [Wire.user(5, "earlier")], hasOlder: false))
+        reducer.toolOutputStore.replace(Self.wholeOutput, for: "call-1", fetched: true)
+        let page = ConversationStreamServerMessage.older(.init(conversationId: 7, entries: [Wire.user(5, "earlier")], hasOlder: true))
         #expect(driver.receive(page, into: reducer, presentationPaused: false) == .applied)
         #expect(reducer.items.first?.id == "5")
         #expect(reducer.toolOutputStore.hasCompleteOutput(for: "call-1"))
         #expect(reducer.toolOutputStore.fullOutput(for: "call-1") == Self.wholeOutput)
+        // A second rebuild keeps it too.
+        let next = ConversationStreamServerMessage.older(.init(conversationId: 7, entries: [Wire.user(4, "earliest")], hasOlder: false))
+        #expect(driver.receive(next, into: reducer, presentationPaused: false) == .applied)
+        #expect(reducer.toolOutputStore.fullOutput(for: "call-1") == Self.wholeOutput)
+    }
+
+    /// Streamed output may stop halfway (a dropped socket), so a rebuild over a preview never
+    /// keeps it as the whole result: the row stays a preview and expanding fetches.
+    @Test func olderPageDropsStreamedOutputOverAPreview() {
+        let (reducer, driver) = Self.load(Self.previewRound(Self.previewResult()))
+        let preview = reducer.toolOutputStore.fullOutput(for: "call-1")
+        reducer.toolOutputStore.clear(itemIDs: ["call-1"])
+        reducer.toolOutputStore.append("half-streamed chunk\n", to: "call-1")
+        #expect(reducer.toolOutputStore.hasCompleteOutput(for: "call-1"))
+        let page = ConversationStreamServerMessage.older(.init(conversationId: 7, entries: [Wire.user(5, "earlier")], hasOlder: false))
+        #expect(driver.receive(page, into: reducer, presentationPaused: false) == .applied)
+        #expect(reducer.toolOutputStore.hasPreviewOnlyOutput(for: "call-1"))
+        #expect(reducer.toolOutputStore.fullOutput(for: "call-1") == preview)
     }
 
     @Test func classicSessionKeepsTheEventPath() async {

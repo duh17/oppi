@@ -8,6 +8,31 @@ import UIKit
 /// keeps no `switch` over the content, and a new case makes the compiler point
 /// at each answer here.
 extension FullScreenCodeContent {
+    /// The note and retry of a finished call whose row holds only a preview of its output.
+    typealias OutputPreview = (note: String, retry: (() -> Void)?)
+
+    @MainActor var outputPreview: OutputPreview? {
+        switch self {
+        case .terminal(_, _, let trace?, _):
+            trace.snapshot.previewNote.map { (note: $0, retry: trace.snapshot.retryPreviewFetch) }
+        case .liveSource(let trace, _):
+            trace.snapshot.previewNote.map { (note: $0, retry: trace.snapshot.retryPreviewFetch) }
+        default:
+            nil
+        }
+    }
+
+    /// The preview note a live-source reader floats over its body: none when the
+    /// body, a notebook cell or Markdown document, already carries it (a terminal
+    /// shows it in its notice line).
+    @MainActor func floatingPreviewNote(showingSource: Bool) -> OutputPreview? {
+        guard case .liveSource(let trace, _) = self else { return nil }
+        switch showingSource ? nil : trace.snapshot.readerContent {
+        case .notebook?, .markdown?: return nil
+        default: return outputPreview
+        }
+    }
+
     /// The file the content was read from, when it names one. A reader uses it to
     /// find the live document behind the bytes.
     var filePath: String? {
@@ -495,6 +520,7 @@ extension FullScreenCodeContent {
                 sidecarSource: sidecarSource ?? (snapshot?.isDone == true ? snapshot?.sidecarSource : nil)
             )
             if let trace, !trace.snapshot.isDone {
+                body.showPreviewNote(of: trace.snapshot)
                 context.follow(trace, from: body) { [weak body] snapshot, _ in
                     body?.apply(snapshot)
                 }

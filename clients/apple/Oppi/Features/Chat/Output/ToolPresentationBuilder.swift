@@ -439,7 +439,8 @@ enum ToolPresentationBuilder {
         from inspection: ToolInspection,
         details: JSONValue?,
         isDone: Bool,
-        isError: Bool
+        isError: Bool,
+        previewFetch: ToolCallDocumentBuilder.PreviewFetch? = nil
     ) -> NotebookCellPlan? {
         guard !inspection.terminalOutput,
               !inspection.isInteractive,
@@ -454,7 +455,8 @@ enum ToolPresentationBuilder {
             isDone: isDone,
             isError: isError,
             previewOnly: inspection.previewOnly,
-            totalBytes: inspection.totalBytes
+            totalBytes: inspection.totalBytes,
+            previewFetch: previewFetch
         )
     }
 
@@ -475,7 +477,8 @@ enum ToolPresentationBuilder {
         )
         // The terminal branch ignores includeOutput, so the summary is already complete.
         guard isExpanded, !summary.terminalOutput else { return (summary, nil) }
-        if let plan = notebookCell(from: summary, details: context.details, isDone: isDone, isError: isError) {
+        if let plan = notebookCell(from: summary, details: context.details, isDone: isDone, isError: isError,
+                                   previewFetch: context.previewFetch) {
             return (summary, plan)
         }
         let full = ToolContentDescriptorBuilder.inspect(
