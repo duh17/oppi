@@ -2,7 +2,12 @@ import { defineFacet, defineRegistry, type Facet, type Principal } from "@earend
 import type { Extension, RegistrySnapshot, ToolRegistration } from "@earendil-works/pi-durable";
 import { Images, type PluginImage } from "./plugin-images.js";
 import { ServerDocs, type ServerDoc } from "./plugin-server-docs.js";
-import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
+import {
+  pluginRuntimes,
+  pluginSelection,
+  type PluginExtensionSelection,
+  type PluginRuntime,
+} from "./plugin-runtimes.js";
 import { Views, type View } from "./plugin-views.js";
 import { DataSources, type DataSourceDefinition } from "./sources.js";
 
@@ -395,8 +400,10 @@ export type {
 export type { ServerSkillDetail, ServerSkillSummary } from "./server-resource-service.js";
 export type { ProjectTrustState } from "./types/workspace.js";
 
-export type { PluginRuntime } from "./plugin-runtimes.js";
+export type { PluginExtensionSelection, PluginRuntime } from "./plugin-runtimes.js";
 /** Views: pages of rows a plugin computes, listed at a placement (built-in plugins only). */
+export type { ViewConversation, ViewSubmitDraft } from "./plugin-view-conversation.js";
+export type { AppPlace } from "./plugin-view-validation.js";
 export {
   appPlace,
   chat,
@@ -409,10 +416,8 @@ export {
   type ViewAction,
   type ViewActionInput,
   type ViewActionResult,
-  type AppPlace,
   type ViewAt,
   type ViewButtonRow,
-  type ViewConversation,
   type ViewConversationOf,
   type ViewDefinition,
   type ViewItemAction,
@@ -492,23 +497,32 @@ export { defineImage, Images, type PluginImage } from "./plugin-images.js";
 /** A message's typed text without the context block the server puts before it for the model. */
 export { stripPromptContext } from "./prompt-context.js";
 
-/** A durable extension with the runtimes whose sessions may select it. */
+/** A durable extension with the runtimes whose sessions may select it and how it is selected. */
 export interface PluginExtension<
   Tool extends ToolRegistration = ToolRegistration,
 > extends Extension<Tool> {
   readonly runtimes: readonly PluginRuntime[];
+  readonly selection: PluginExtensionSelection;
 }
 
 /**
- * pi-durable's `defineExtension`, plus `runtimes`: the runtimes whose sessions may select it, by
- * default `["host"]`. Code always runs in the server process; list `"sandbox"` only when every
- * command and file access goes through `api.env`.
+ * pi-durable's `defineExtension`, plus `runtimes` (by default `["host"]`) and `selection` (by
+ * default `"default"`). Code always runs in the server process; list `"sandbox"` only when every
+ * command and file access goes through `api.env`. Set `selection: "named"` so the extension loads
+ * only in sessions whose saved Agent names it in `capabilities.plugins`.
  * @public
  */
 export function defineExtension<Tool extends ToolRegistration = ToolRegistration>(
-  extension: Extension<Tool> & { readonly runtimes?: readonly PluginRuntime[] },
+  extension: Extension<Tool> & {
+    readonly runtimes?: readonly PluginRuntime[];
+    readonly selection?: PluginExtensionSelection;
+  },
 ): PluginExtension<Tool> {
-  return { ...extension, runtimes: pluginRuntimes(extension.runtimes) };
+  return {
+    ...extension,
+    runtimes: pluginRuntimes(extension.runtimes),
+    selection: pluginSelection(extension.selection),
+  };
 }
 
 /**

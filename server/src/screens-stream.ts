@@ -36,6 +36,7 @@ import { safeErrorMessage } from "./log-utils.js";
 import { screenPageIdProblem, screenPageToSend, SCREENS_VERSION } from "./plugin-screens.js";
 import {
   CHAT_INDEX_ID,
+  sessionSelectsNamedView,
   viewEnabled,
   viewOn,
   viewScope,
@@ -205,13 +206,24 @@ class ScreensSocket {
     host: ViewHost,
     view: HostedView,
     runtime: PluginRuntime | undefined,
+    namedSelected = true,
   ): string | undefined {
     if (!viewOn(view.view, this.options.features())) return "";
-    if (viewEnabled(view, (name) => host.extensionEnabled(name), runtime)) return undefined;
+    if (
+      viewEnabled(
+        view,
+        (name) => host.extensionEnabled(name),
+        runtime,
+        () => namedSelected,
+      )
+    )
+      return undefined;
     const extension = view.extension ?? view.plugin;
-    return viewEnabled(view, (name) => host.extensionEnabled(name))
-      ? `${extension} does not run in ${runtime} sessions.`
-      : `${extension} is turned off on this server: \`oppi extensions enable ${extension}\` turns it on.`;
+    if (!viewEnabled(view, (name) => host.extensionEnabled(name)))
+      return `${extension} is turned off on this server: \`oppi extensions enable ${extension}\` turns it on.`;
+    if (runtime !== undefined && !view.runtimes.includes(runtime))
+      return `${extension} does not run in ${runtime} sessions.`;
+    return `${extension} is not enabled for this session.`;
   }
 
   private async watch(message: Extract<ScreensClientMessage, { type: "watch" }>): Promise<void> {
@@ -258,6 +270,8 @@ class ScreensSocket {
       return ended("gone");
     }
     let runtime: PluginRuntime | undefined;
+    let namedSelected = true;
+    const context = withAbortSignal(watching.abort.signal, BACKGROUND_CONTEXT);
     if (scoped.scope === "session") {
       const session = viewSession(scoped.sessionId);
       if (!session) {
@@ -270,9 +284,13 @@ class ScreensSocket {
         return ended("gone", "Chat views need a durable session.");
       }
       runtime = session.runtime;
+      if (entryId !== CHAT_INDEX_ID && view.selection === "named") {
+        namedSelected = await sessionSelectsNamedView(view, session, context);
+        if (!current()) return;
+      }
     }
     const viewHost = host;
-    const off = (): string | undefined => this.offWords(viewHost, view, runtime);
+    const off = (): string | undefined => this.offWords(viewHost, view, runtime, namedSelected);
     const offNow = off();
     if (offNow !== undefined) {
       this.end(id);
@@ -280,7 +298,6 @@ class ScreensSocket {
     }
     watching.view = view;
     watching.off = off;
-    const context = withAbortSignal(watching.abort.signal, BACKGROUND_CONTEXT);
     try {
       const ref = await host.open(view, { scope, page }, context);
       if (!current()) return ref.release();

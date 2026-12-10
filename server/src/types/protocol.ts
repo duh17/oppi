@@ -10,9 +10,29 @@ import type { Session, SessionSummary } from "./session.js";
 import type { StyledSegment } from "./shared.js";
 import type { StreamAuthRenewResultMessage } from "./stream-auth-renewal.js";
 import type { ThinkingLevel } from "../thinking-levels.js";
-import type { MessageOrigin } from "../../plugins/subagents/agent-message.js";
 
-export type { MessageOrigin };
+/** Who sent a user-role input that the user did not type. Protocol shape. */
+export type MessageOrigin =
+  | {
+      kind: "session";
+      /** Sending session. */
+      sessionId: string;
+      name?: string;
+      /** task: handed over at spawn; report: a background child's answer; message: `subagent send`. */
+      intent: "task" | "report" | "message";
+      /** A report only: how the child's run ended. Absent on other intents and older reports. */
+      outcome?: "done" | "failed";
+    }
+  | {
+      kind: "view";
+      /** The view's own session (kept so older apps decode `MessageOrigin`). */
+      sessionId: string;
+      /** The view's display title (e.g. "Work"). */
+      name?: string;
+      intent: "message";
+      /** The calling view's id (e.g. "acme.work"). */
+      view: string;
+    };
 
 /** Producer-resolved identity; raw tool names remain separate. */
 export interface ToolDisplay {

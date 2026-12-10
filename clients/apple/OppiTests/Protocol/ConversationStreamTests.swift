@@ -11,7 +11,7 @@ struct ConversationStreamTests {
         "snapshot", "update_append", "update_landing", "update_running_tool", "update_output_window",
         "update_queue", "update_partial", "update_hidden", "update_resume", "snapshot_after_compaction",
         "update_input_card", "update_script_running", "update_script_landing", "older",
-        "update_fresh_start",
+        "update_fresh_start", "update_view_message",
     ]
     /// The live tail of conversation 5, a subagent of 3, on the same socket.
     private static let liveSequence = ["live_snapshot", "live_update"]
@@ -126,6 +126,7 @@ struct ConversationStreamTests {
         #expect(children.map(\.callIsRunning) == [true, true, true, false])
     }
 
+    @MainActor
     @Test func fixtureFramesApplyInOrder() throws {
         let messages = try fixtureMessages()
         var replica = ConversationReplica()
@@ -231,6 +232,33 @@ struct ConversationStreamTests {
         #expect(reset.id == "25" && reset.type == .system)
         #expect(reset.presentation?.title == "Fresh start" && reset.presentation?.status == "hand-off")
         #expect(reset.presentation?.body == "Notes: the release branch is cut.")
+
+        // A view-origin message keeps its view origin, hides the model-only header via textOffset,
+        // and projects to `.agentMessage` in the timeline — never `.userMessage`.
+        try apply("update_view_message")
+        let projectedAfterView = ConversationTraceProjector.traceEvents(from: replica.entries)
+        let viewEvent = try #require(projectedAfterView.last)
+        #expect(viewEvent.id == "26")
+        #expect(viewEvent.type == .user)
+        #expect(viewEvent.text == "Looks good: w12/a3")
+        #expect(viewEvent.origin == MessageOrigin(
+            kind: "view",
+            sessionId: "test-session-1",
+            name: "Work",
+            intent: "message",
+            view: "acme.work"
+        ))
+        let reducer = TimelineReducer()
+        reducer.loadSession([viewEvent])
+        #expect(reducer.items.count == 1)
+        guard case .agentMessage(let itemId, let itemText, let itemOrigin, _) = reducer.items[0] else {
+            Issue.record("Expected view message to project to .agentMessage, got \(reducer.items[0])")
+            return
+        }
+        #expect(itemId == "26")
+        #expect(itemText == "Looks good: w12/a3")
+        #expect(itemOrigin == viewEvent.origin)
+        #expect(itemOrigin.isView)
     }
 
     /// A user entry's stored image block projects to `media`, not to inline bytes, and an

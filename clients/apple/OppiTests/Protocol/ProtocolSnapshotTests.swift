@@ -167,6 +167,23 @@ struct ProtocolSnapshotTests {
         #expect(agentEntryId == "42")
         #expect(origin == MessageOrigin(kind: "session", sessionId: "child-session-1", name: "Review", intent: "report"))
 
+        let viewMessage = try decodeMessage("message_end_view")
+        guard case .messageEnd(let viewRole, let viewText, _, let viewEntryId, let viewOrigin, _) = viewMessage else {
+            Issue.record("Expected a view-origin message_end snapshot")
+            return
+        }
+        #expect(viewRole == "user")
+        #expect(viewText == "Looks good: w12/a3")
+        #expect(viewEntryId == "44")
+        #expect(viewOrigin == MessageOrigin(
+            kind: "view",
+            sessionId: "test-session-1",
+            name: "Work",
+            intent: "message",
+            view: "acme.work"
+        ))
+        #expect(viewOrigin?.isView == true)
+
         let withContext = try decodeMessage("message_end_context")
         guard case .messageEnd("user", let typed, _, "43", nil, let context?) = withContext else {
             Issue.record("Expected a user message_end with context")

@@ -240,6 +240,19 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
     entryId: "42",
     origin: { kind: "session", sessionId: "child-session-1", name: "Review", intent: "report" },
   },
+  message_end_view: {
+    type: "message_end",
+    role: "user",
+    content: "Looks good: w12/a3",
+    entryId: "44",
+    origin: {
+      kind: "view",
+      sessionId: "test-session-1",
+      name: "Work",
+      intent: "message",
+      view: "acme.work",
+    },
+  },
   message_end_context: {
     type: "message_end",
     role: "user",
@@ -999,6 +1012,7 @@ const SERVER_MESSAGE_ORDER = [
   "agent_settled",
   "message_end",
   "message_end_agent",
+  "message_end_view",
   "message_end_context",
   "cache_miss",
   "notice",

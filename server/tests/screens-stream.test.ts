@@ -16,13 +16,13 @@ afterAll(() => {
 
 import { PluginHost } from "../src/plugin-host.js";
 import { SCREEN_PAGE_MAX_BYTES } from "../src/plugin-screens.js";
+import type { ViewConversation } from "../src/plugin-view-conversation.js";
 import {
   announceViewListings,
   CHAT_INDEX_ID,
   serveViews,
   serveViewSessions,
   viewSwitchesChanged,
-  type ViewConversation,
   type ViewSession,
 } from "../src/plugin-views.js";
 import { ScreensStreamMux } from "../src/screens-stream.js";

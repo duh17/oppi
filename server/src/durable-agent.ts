@@ -455,6 +455,16 @@ export function resolveDurableAgent(input: DurableAgentInput): {
           .map((plugin) => plugin.extension),
         ...(compiled?.ask && input.ask ? [input.ask] : []),
       ];
+  // Extensions declaring `selection: "named"` load only where a saved Agent names them; a child
+  // without a saved Agent copying its parent drops them from both the copied base and stored doc.
+  const namedOnlyExtensions = new Set(
+    [...loaded, ...features]
+      .filter((entry) => entry.selection === "named" && entry.extension)
+      .map((entry) => entry.extension.name),
+  );
+  const namedOnlyPluginNames = new Set(
+    loaded.filter((entry) => entry.selection === "named").map((entry) => entry.name),
+  );
   const wantsSessions = !saved || compiled?.subagent === true;
   const wantsNotify = !saved || compiled?.notify === true;
   const kept = input.base.filter(
@@ -464,10 +474,11 @@ export function resolveDurableAgent(input: DurableAgentInput): {
       extension.name !== input.notify?.name &&
       // A call belongs to the session it attached to; a child spawned during one has no voice.
       extension.name !== LIVE_VOICE_EXTENSION &&
-      // A saved Agent picks its own plugins; a copy keeps the parent's.
+      // A saved Agent picks its own plugins; a copy keeps the parent's except `selection: "named"`.
       !(saved && pluginExtensions.has(extension.name)) &&
       !(saved && featureExtensions.has(extension.name)) &&
-      !(saved && extension.name === input.ask?.name),
+      !(saved && extension.name === input.ask?.name) &&
+      !(!saved && namedOnlyExtensions.has(extension.name)),
   );
   // An Agent with its own tool set gets codemode exactly when it names it or an admitted MCP
   // server is reached through it, even when the parent a child copies its base from dropped it;
@@ -541,6 +552,22 @@ export function resolveDurableAgent(input: DurableAgentInput): {
     ...(input.instructions ? { instructions: runtimeInstructions(input.instructions.cwd) } : {}),
   };
 
+  const inheritedDoc: Partial<OppiAgentState> = saved
+    ? {}
+    : (() => {
+        const copy = structuredClone(input.inherited ?? {}) as Partial<OppiAgentState>;
+        if (copy.extensions?.packages && namedOnlyPluginNames.size > 0) {
+          copy.extensions = {
+            ...copy.extensions,
+            packages: copy.extensions.packages.filter((name) => !namedOnlyPluginNames.has(name)),
+          };
+        }
+        if (copy.builtIns && namedOnlyExtensions.size > 0) {
+          copy.builtIns = copy.builtIns.filter((name) => !namedOnlyExtensions.has(name));
+        }
+        return copy;
+      })();
+
   const doc: OppiAgentState = saved
     ? {
         agent: {
@@ -585,8 +612,8 @@ export function resolveDurableAgent(input: DurableAgentInput): {
         ...(toolPolicy ? { tools: toolPolicy } : {}),
       }
     : {
-        // A copy of the parent, with its own delegation.
-        ...structuredClone(input.inherited ?? {}),
+        // A copy of the parent, with its own delegation and without `selection: "named"` plugins.
+        ...inheritedDoc,
         spawn: input.spawn,
         grant: input.grant,
         ...(toolPolicy ? { tools: toolPolicy } : {}),

@@ -1,7 +1,7 @@
 import type { Context } from "@earendil-works/chord/context";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@earendil-works/pi-coding-agent";
 import type { ToolExecutionApi } from "@earendil-works/pi-durable";
-import type { ViewConversation } from "./plugin-views.js";
+import type { ViewConversation } from "./plugin-view-conversation.js";
 import type { InternalUrlView } from "./types/protocol.js";
 
 // Internal URLs (`agent://`, `history://`, `mcp://`, `ssh://`, `proc://`) that the agent's `read` tool

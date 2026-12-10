@@ -874,6 +874,46 @@ struct ChatTimelineCoordinatorTests {
         #expect(fullRow.agentMessage?.isExpanded == false)
     }
 
+    /// A message stamped with a `view` origin draws as an agent message from the view (never as
+    /// the person's own bubble), with no sender link to another session.
+    @MainActor
+    @Test func viewOriginDrawsAsAgentMessageWithoutSenderLink() throws {
+        let origin = MessageOrigin(
+            kind: "view", sessionId: "session-a", name: "Work", intent: "message", view: "acme.work"
+        )
+        let items: [ChatItem] = [
+            .agentMessage(id: "view-msg", text: "Looks good: w12/a3", origin: origin, timestamp: Date()),
+        ]
+        func row(_ harness: TimelineTestHarness, _ style: ChatTimelineChromeStyle) throws -> UIContentConfiguration? {
+            harness.coordinator.apply(configuration: makeTimelineConfiguration(
+                items: items, sessionId: "session-a", reducer: harness.reducer,
+                toolOutputStore: harness.toolOutputStore, toolArgsStore: harness.toolArgsStore,
+                connection: harness.connection, scrollController: harness.scrollController,
+                audioPlayer: harness.audioPlayer, chromeStyle: style
+            ), to: harness.collectionView)
+            return try configuredTimelineCell(in: harness.collectionView, item: 0).contentConfiguration
+        }
+
+        let full = makeTimelineHarness(sessionId: "session-a")
+        let fullRow = try #require(try row(full, .standard) as? UserTimelineRowConfiguration)
+        let fullCard = try #require(fullRow.agentMessage)
+        #expect(fullCard.origin == origin)
+        #expect(fullCard.origin.senderName == "Work")
+        #expect(fullCard.onOpenSender == nil)
+        #expect(fullCard.sender == nil)
+
+        let chat = makeTimelineHarness(sessionId: "session-a")
+        let line = try #require(try row(chat, .conversation) as? QuietCardTimelineRowConfiguration)
+        #expect(line.title == "Work")
+        #expect(line.status == "Looks good: w12/a3")
+        let open = try #require(line.onOpen)
+        open()
+        let opened = try #require(try row(chat, .conversation) as? UserTimelineRowConfiguration)
+        let openedCard = try #require(opened.agentMessage)
+        #expect(openedCard.origin.isView)
+        #expect(openedCard.onOpenSender == nil)
+    }
+
     /// A finished compaction in the chat style is one line, with no size: a count before
     /// alone would read as the context's size now. A tap opens the compaction row Full
     /// draws, whose toggle closes it back.

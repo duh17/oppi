@@ -1,24 +1,17 @@
 // Pure transcript metadata: safe to import without loading the Durable runtime.
 import type { JsonValue } from "@earendil-works/chord/json";
+import type { MessageOrigin } from "../../src/types/protocol.js";
+
+export type { MessageOrigin };
 
 /**
- * Entry kind an input from another agent session is placed as, instead of `pi.user`
- * (pi-durable `InputEntry`). Its model message is still the plain user message; the
- * entry data says who sent it, so the transcript shows it as that session's message.
+ * Entry kind an input from another agent session or a chat view is placed as, instead of `pi.user`
+ * (pi-durable `InputEntry`). Its model message is still the plain user message; the entry data
+ * says who sent it, so the transcript shows it as that sender's message.
  */
 export const AGENT_MESSAGE_ENTRY_KIND = "oppi.agent-message";
 
-/** Who sent a user-role input that the user did not type. Protocol shape. */
-export type MessageOrigin = {
-  kind: "session";
-  /** Sending session. */
-  sessionId: string;
-  name?: string;
-  /** task: handed over at spawn; report: a background child's answer; message: `subagent send`. */
-  intent: "task" | "report" | "message";
-  /** A report only: how the child's run ended. Absent on other intents and older reports. */
-  outcome?: "done" | "failed";
-};
+type SessionOrigin = Extract<MessageOrigin, { kind: "session" }>;
 
 /** What an agent message entry stores. */
 export type AgentMessageData = {
@@ -27,11 +20,32 @@ export type AgentMessageData = {
   textOffset?: number;
 };
 
+/** The model-only header prefixed to a message sent from a chat view, hidden by `textOffset`. */
+export function viewMessageHeader(name: string): string {
+  return `From the ${name} view:\n\n`;
+}
+
 /** The pi-durable `InputEntry` an input from `origin` is placed as. */
 export function agentMessageEntry(
   origin: MessageOrigin,
   textOffset?: number,
 ): { kind: string; data: { [key: string]: JsonValue } } {
+  if (origin.kind === "view") {
+    const { kind, sessionId, name, intent, view } = origin;
+    return {
+      kind: AGENT_MESSAGE_ENTRY_KIND,
+      data: {
+        origin: {
+          kind,
+          sessionId,
+          intent,
+          view,
+          ...(name ? { name } : {}),
+        },
+        ...(textOffset ? { textOffset } : {}),
+      },
+    };
+  }
   const { kind, sessionId, name, intent, outcome } = origin;
   return {
     kind: AGENT_MESSAGE_ENTRY_KIND,
@@ -51,9 +65,9 @@ export function agentMessageEntry(
 /** The `entry` of a submission `sender` sends as `intent`; none without a sender. */
 export function sentBy(
   sender: { sessionId: string; name?: string } | undefined,
-  intent: MessageOrigin["intent"],
+  intent: SessionOrigin["intent"],
   textOffset?: number,
-  outcome?: MessageOrigin["outcome"],
+  outcome?: SessionOrigin["outcome"],
 ): { entry?: ReturnType<typeof agentMessageEntry> } {
   return sender
     ? {
@@ -65,8 +79,8 @@ export function sentBy(
     : {};
 }
 
-const INTENTS = new Set<MessageOrigin["intent"]>(["task", "report", "message"]);
-const OUTCOMES = new Set<NonNullable<MessageOrigin["outcome"]>>(["done", "failed"]);
+const INTENTS = new Set<SessionOrigin["intent"]>(["task", "report", "message"]);
+const OUTCOMES = new Set<NonNullable<SessionOrigin["outcome"]>>(["done", "failed"]);
 
 /** The origin of an entry, if it is a well-formed agent message. */
 export function agentMessageOrigin(
@@ -76,25 +90,51 @@ export function agentMessageOrigin(
   if (kind !== AGENT_MESSAGE_ENTRY_KIND || !data || typeof data !== "object") return undefined;
   const { origin, textOffset } = data as Record<string, unknown>;
   if (!origin || typeof origin !== "object") return undefined;
-  const { kind: originKind, sessionId, name, intent, outcome } = origin as Record<string, unknown>;
-  if (originKind !== "session") return undefined;
+  const {
+    kind: originKind,
+    sessionId,
+    name,
+    intent,
+    outcome,
+    view,
+  } = origin as Record<string, unknown>;
   if (typeof sessionId !== "string" || !sessionId) return undefined;
-  if (typeof intent !== "string" || !INTENTS.has(intent as MessageOrigin["intent"]))
-    return undefined;
-  return {
-    origin: {
-      kind: "session",
-      sessionId,
-      ...(typeof name === "string" && name ? { name: name.slice(0, 200) } : {}),
-      intent: intent as MessageOrigin["intent"],
-      ...(OUTCOMES.has(outcome as NonNullable<MessageOrigin["outcome"]>)
-        ? { outcome: outcome as NonNullable<MessageOrigin["outcome"]> }
-        : {}),
-    },
-    ...(Number.isSafeInteger(textOffset) && (textOffset as number) > 0
+  const offset =
+    Number.isSafeInteger(textOffset) && (textOffset as number) > 0
       ? { textOffset: textOffset as number }
-      : {}),
-  };
+      : {};
+  const displayName = typeof name === "string" && name ? { name: name.slice(0, 200) } : {};
+  if (originKind === "session") {
+    if (typeof intent !== "string" || !INTENTS.has(intent as SessionOrigin["intent"]))
+      return undefined;
+    return {
+      origin: {
+        kind: "session",
+        sessionId,
+        ...displayName,
+        intent: intent as SessionOrigin["intent"],
+        ...(OUTCOMES.has(outcome as NonNullable<SessionOrigin["outcome"]>)
+          ? { outcome: outcome as NonNullable<SessionOrigin["outcome"]> }
+          : {}),
+      },
+      ...offset,
+    };
+  }
+  if (originKind === "view") {
+    if (intent !== "message") return undefined;
+    if (typeof view !== "string" || !view) return undefined;
+    return {
+      origin: {
+        kind: "view",
+        sessionId,
+        ...displayName,
+        intent: "message",
+        view: view.slice(0, 200),
+      },
+      ...offset,
+    };
+  }
+  return undefined;
 }
 
 /** Displayed text of an agent message: the model text after its header. */

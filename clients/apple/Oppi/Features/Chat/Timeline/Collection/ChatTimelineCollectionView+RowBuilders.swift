@@ -262,9 +262,12 @@ extension ChatTimelineController {
     /// its whole text per configure.
     private func agentMessageCard(itemID: String, origin: MessageOrigin, text: String) -> AgentMessageCard {
         let preview = AgentMessageCard.preview(forMarkdown: text)
-        let openSender: (() -> Void)? = onOpenSession.map { open in
-            { open(origin.sessionId) }
-        }
+        // A view origin's `sessionId` is this chat itself, so it has no sender link to another session.
+        let openSender: (() -> Void)? = origin.isView
+            ? nil
+            : onOpenSession.map { open in
+                { open(origin.sessionId) }
+            }
         return AgentMessageCard(
             origin: origin,
             preview: preview.text,
@@ -284,7 +287,7 @@ extension ChatTimelineController {
                 )
             },
             onOpenSender: openSender,
-            sender: senderLaunch?(origin.sessionId)
+            sender: origin.isView ? nil : senderLaunch?(origin.sessionId)
         )
     }
 

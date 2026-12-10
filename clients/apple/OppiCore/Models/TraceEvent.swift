@@ -218,18 +218,23 @@ struct TraceMediaAttachment: Codable, Equatable, Sendable {
     }
 }
 
-/// Who sent a user-role input the user did not type: another agent session.
+/// Who sent a user-role input the user did not type: another agent session or a chat view.
 struct MessageOrigin: Codable, Equatable, Sendable {
-    /// `session` today; the field leaves room for other agent senders.
+    /// `session` or `view`; the field leaves room for other agent senders.
     let kind: String
     let sessionId: String
     let name: String?
     /// `task` (handed over at spawn), `report` (a background child's answer),
-    /// or `message` (session_send). Unknown values still decode.
+    /// or `message` (session_send or a chat view). Unknown values still decode.
     let intent: String
     /// A report only: how the child's run ended, `done` or `failed`. Nil from an older
     /// server and on other intents; an unknown value still decodes.
     var outcome: String? = nil
+    /// A view origin only: the calling view's id (e.g. `acme.work`).
+    var view: String? = nil
+
+    /// True when a chat view sent the message rather than another session.
+    var isView: Bool { kind == "view" }
 
     /// The outcome as a word for the chat's fold line: "Done", "Failed", or an unknown
     /// value as sent. Nil without an outcome.
@@ -251,11 +256,11 @@ struct MessageOrigin: Codable, Equatable, Sendable {
         }
     }
 
-    /// The sender's session name, or `another session` when it has none.
+    /// The sender's display name, or a fallback when none is set.
     var senderName: String {
         guard let name = name?.trimmingCharacters(in: .whitespacesAndNewlines),
               !name.isEmpty else {
-            return String(localized: "another session")
+            return isView ? String(localized: "a view") : String(localized: "another session")
         }
         return name
     }

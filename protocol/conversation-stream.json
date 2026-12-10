@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Experimental durable conversation stream frames — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 25
+    "messageCount": 26
   },
   "messages": {
     "server.snapshot": {
@@ -948,6 +948,31 @@
             "accent": "info",
             "at": 1791650009000
           }
+        }
+      ]
+    },
+    "server.update_view_message": {
+      "type": "update",
+      "conversationId": 3,
+      "entries": [
+        {
+          "id": 26,
+          "kind": "oppi.agent-message",
+          "model": [
+            {
+              "role": "user",
+              "content": "From the Work view:\n\nLooks good: w12/a3",
+              "timestamp": 1791650010000
+            }
+          ],
+          "origin": {
+            "kind": "view",
+            "sessionId": "test-session-1",
+            "name": "Work",
+            "intent": "message",
+            "view": "acme.work"
+          },
+          "textOffset": 21
         }
       ]
     },

@@ -332,10 +332,11 @@ export default definePlugin({
 ### Rules for chat views
 
 - **Durable sessions only:** Classic sessions have no durable conversation store and show no chat views.
-- **Session target:** `at.target` is `{ scope: "session", sessionId, conversation }`. Use `conversation` for `snapshot`/`commit`, or pass it to `oppiHost()` calls that accept `api`.
+- **Session target:** `at.target` is `{ scope: "session", sessionId, conversation }`. Use `conversation` for `snapshot`, `commit`, and `submit`, or pass it to `oppiHost()` calls that accept `api`.
+- **Message the agent:** An action can call `await conversation.submit({ text, requestId }, context)` to send a user-role message to its own chat's agent. If the session is stopped, the server wakes it first; if it is busy, the message queues as a follow-up (kept on abort). Reusing the same `requestId` is idempotent and never sends twice. The server stamps the calling view's origin (`kind: "view"`) and prefixes a model-only header (`From the <title> view:`) hidden from display by `textOffset`, so the message always draws as coming from the view rather than as the person's own bubble; a plugin cannot override the origin.
 - **Stateless projection:** Pages are drawn from saved state on demand, after actions, and on `watch` / `view.changed(api)`, so they survive server restarts automatically.
 - **Fast summaries:** The chat pill index calls `load` and `watch` with `at.summary` set. Skip expensive row-only work (such as sampling processes) when `at.summary` is true.
-- **Runtime matching:** A chat view appears while its extension is enabled and its `runtimes` includes the chat's runtime (`host` or `sandbox`).
+- **Runtime and session matching:** A chat view appears while its extension is enabled and its `runtimes` includes the chat's runtime (`host` or `sandbox`). For an extension declared with `selection: "named"`, a chat shows the view only when that session selected the extension.
 - **CLI inspection:**
   ```bash
   oppi view show oppi.chat --scope session:<id>   # list a chat's active pills

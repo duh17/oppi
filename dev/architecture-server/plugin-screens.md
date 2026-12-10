@@ -4,7 +4,7 @@ Built-in and owner plugins contribute views the app renders natively at its plac
 
 ## Owners
 
-- `server/src/plugin-views.ts` (`oppi/v1`): `defineView`, placements, `Views` registry, `/server/info` `viewListings`, chat index (`CHAT_INDEX_ID`), `viewEnabled` (extension switch + chat runtime), `ViewSessions`, and the single Chord object serving every view (`load`, redraw, errors as `failed` pages). No other file defines a Chord view object.
+- `server/src/plugin-views.ts` (`oppi/v1`): `defineView`, placements, `Views`, `viewListings`, `CHAT_INDEX_ID`, `viewEnabled` (switch, runtime, and per-session `AgentDoc` selection for `selection: "named"`), `ViewSessions`, and the single Chord view object. Siblings: `plugin-view-conversation.ts` (`ViewConversation.submit` via `wakeSession` with server-stamped `view` origin) and `plugin-view-validation.ts` (`viewProblem`).
 - `server/src/plugin-screens.ts`: page vocabulary, `ROW_KINDS` (validation beside text floor), collections (`collectionProblem`, `menuProblem`, `switcherProblem`), `screenPageToSend` (floors + budgets), `screenPageText` (`oppi view show`); a tiles section's item links validate via `pinLinkProblem` (`pane-link.ts`).
 - `server/src/plugin-server-docs.ts` (`defineServerDoc`): plugin state in `<dataDir>/plugins/<plugin>/<kind>.json`; `PluginHost`'s `ServerDocs` registry binds each to its plugin.
 - `server/src/cli/commands/view.ts`: `oppi view show` and `oppi view run`.

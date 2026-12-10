@@ -1,7 +1,8 @@
 import type { ConversationId } from "@earendil-works/pi-durable";
 import type { DurableHarness } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
-import { heldConversation, type ViewSessions } from "./plugin-views.js";
+import { heldConversation } from "./plugin-view-conversation.js";
+import type { ViewSessions } from "./plugin-views.js";
 import { admitSessionRoute, type SessionRouteStore } from "./session-route-scope.js";
 import { hasServerDurableBinding } from "./session-runtime-capabilities.js";
 

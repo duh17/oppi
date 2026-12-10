@@ -3,19 +3,14 @@ import type { FacetHost, Host } from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT, type Context } from "@earendil-works/chord/context";
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { Watchable } from "@earendil-works/chord/watch";
-import type {
-  CommitOptions,
-  ConversationId,
-  DocumentReader,
-  Harness,
-  Tx,
-} from "@earendil-works/pi-durable";
+import { AgentDoc, type ConversationId, type DocumentReader } from "@earendil-works/pi-durable";
 import { arr, bool, obj, opt, str, union, unknown } from "@earendil-works/pi-schema";
-import { EXTENSION_UI_SURFACE_ICON_NAMES } from "./extension-surface-icons.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
-import type { PluginRuntime } from "./plugin-runtimes.js";
+import type { PluginExtensionSelection, PluginRuntime } from "./plugin-runtimes.js";
 import { screenPageToSend } from "./plugin-screens.js";
+import { bindViewSender, type ViewConversation } from "./plugin-view-conversation.js";
+import { VIEW_REFRESH_ACTION, type AppPlace } from "./plugin-view-validation.js";
 import {
   actionOf,
   actionsOf,
@@ -27,7 +22,7 @@ import {
   sectionRun,
   viewPageLent,
 } from "./plugin-view-actions.js";
-import { isServerFeature, type ServerFeatureSwitches } from "./server-features.js";
+import type { ServerFeatureSwitches } from "./server-features.js";
 import type { ServerFeature } from "./types/config.js";
 import type {
   ScreenButtonRow,
@@ -80,49 +75,6 @@ import type {
  */
 
 const log = createLogger({ base: { component: "views" } });
-
-/**
- * A durable session's conversation, as a tool's `api` offers it: its documents to read, and
- * commits on it. A view's `load` and actions run outside any tool call, so this is how they read
- * and change the plugin's own durable state.
- */
-export interface ViewConversation extends DocumentReader {
-  readonly conversationId: ConversationId;
-  /** One atomic commit, as `api.commit` in a tool: stored before it resolves, or not at all. */
-  commit<T>(
-    change: (tx: Tx) => T | Promise<T>,
-    context: Context,
-    options?: CommitOptions,
-  ): Promise<T>;
-}
-
-/**
- * Conversation `id` as a `ViewConversation`, outside any tool call. `held` runs each read and
- * commit against the Harness that holds the conversation's store, for as long as that step runs.
- */
-export function heldConversation(
-  id: ConversationId,
-  held: <T>(run: (harness: Harness) => Promise<T>) => Promise<T>,
-): ViewConversation {
-  return {
-    conversationId: id,
-    // Both reads are overloaded, so they forward their arguments as they came.
-    snapshot: ((...args: unknown[]) =>
-      held((harness) =>
-        (harness.snapshot as (...read: unknown[]) => Promise<unknown>)(...args),
-      )) as ViewConversation["snapshot"],
-    snapshotAsOf: ((...args: unknown[]) =>
-      held((harness) =>
-        (harness.snapshotAsOf as (...read: unknown[]) => Promise<unknown>)(...args),
-      )) as ViewConversation["snapshotAsOf"],
-    commit: (change, context, options) =>
-      held(async (harness) => {
-        const handle = await harness.conversation(id, context);
-        if (!handle) throw new Error(`This chat's conversation ${id} is missing.`);
-        return handle.commit(change, context, options);
-      }),
-  };
-}
 
 /**
  * One chat: a chat view's target (`session:<id>` on the wire). Chat views need a durable session:
@@ -242,13 +194,6 @@ export function settings(options: Placed<"settings">): ViewPlacement {
 export function serverMenu(options: Placed<"serverMenu">): ViewPlacement {
   return { at: "serverMenu", ...options };
 }
-
-/**
- * The app places a built-in view may own: `pinned`, the sidebar's Pinned (and `oppi://pins`). The
- * app keeps the place's row, command and links, and opens the view there.
- */
-export const APP_PLACES = ["pinned"] as const;
-export type AppPlace = (typeof APP_PLACES)[number];
 
 /** The screen of the app's own `place`; built-ins only. */
 export function appPlace(place: AppPlace): ViewPlacement {
@@ -451,92 +396,8 @@ export interface HostedView {
   readonly extension?: string;
   /** The runtimes whose sessions that extension allows: where a chat view is offered. */
   readonly runtimes: readonly PluginRuntime[];
-}
-
-/** The action the app sends to read a page again: a pull to refresh, and Retry on a failed page. */
-export const VIEW_REFRESH_ACTION = "refresh";
-
-const ICONS = new Set<string>(EXTENSION_UI_SURFACE_ICON_NAMES);
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-const isText = (value: unknown): value is string => typeof value === "string" && value.length > 0;
-
-/** Why a contributed view cannot be served, or undefined. Checked when the host composes. */
-export function viewProblem(value: unknown): string | undefined {
-  if (!isRecord(value)) return "not an object";
-  if (typeof value.id !== "string" || !/^[a-z][a-z0-9._-]*$/.test(value.id))
-    return "its id must be a lowercase dotted name";
-  if (!isText(value.title)) return "it has no title";
-  if (!ICONS.has(value.icon as string))
-    return `icon ${JSON.stringify(value.icon)} is not an allowed symbol`;
-  if (typeof value.load !== "function") return "it has no load function";
-  if (typeof value.page !== "function") return "it has no page function";
-  if (value.watch !== undefined && typeof value.watch !== "function")
-    return "its watch is not a function";
-  if (value.placement !== undefined) {
-    const problem = placementProblem(value.placement);
-    if (problem) return `its placement ${problem}`;
-  }
-  if (value.actions !== undefined) {
-    if (!isRecord(value.actions)) return "its actions are not an object";
-    for (const [name, action] of Object.entries(value.actions)) {
-      const problem = actionProblem(name, action);
-      if (problem) return `action ${JSON.stringify(name)} ${problem}`;
-    }
-  }
-  return undefined;
-}
-
-function placementProblem(value: unknown): string | undefined {
-  if (!isRecord(value)) return "is not an object";
-  const { at } = value;
-  if (at === "place")
-    return (APP_PLACES as readonly unknown[]).includes(value.place)
-      ? undefined
-      : `names ${JSON.stringify(value.place)}, which is not an app place`;
-  if (at !== "sidebar" && at !== "settings" && at !== "serverMenu" && at !== "chat")
-    return "must be sidebar(), settings(), serverMenu(), chat() or appPlace()";
-  const ordered = typeof value.order === "number" && Number.isFinite(value.order);
-  if (!ordered && !(at === "chat" && value.order === undefined)) return "has no order number";
-  if (at === "chat") {
-    if (value.opens !== undefined && value.opens !== "drawer" && value.opens !== "pane")
-      return "opens neither a drawer nor a pane";
-    if (value.size !== undefined && !["narrow", "regular", "wide"].includes(value.size as string))
-      return "has a size other than narrow, regular or wide";
-    if (value.pinnable !== undefined && typeof value.pinnable !== "boolean")
-      return "has a pinnable that is not true or false";
-    return undefined;
-  }
-  if (at === "serverMenu") {
-    if (value.listedWhen !== undefined && typeof value.listedWhen !== "function")
-      return "has a listedWhen that is not a function";
-    return undefined;
-  }
-  if (value.workspace !== undefined && typeof value.workspace !== "boolean")
-    return "has a workspace that is not true or false";
-  if (value.feature !== undefined && !isServerFeature(value.feature))
-    return `names ${JSON.stringify(value.feature)}, which is not a feature switch`;
-  if (at === "settings" && value.topic !== undefined && value.topic !== "voice")
-    return "has a topic other than voice";
-  return undefined;
-}
-
-function actionProblem(name: string, value: unknown): string | undefined {
-  if (name === VIEW_REFRESH_ACTION) return "is the host's own";
-  if (!isRecord(value)) return "is not an object";
-  if (!isText(value.title)) return "has no title";
-  if (typeof value.run !== "function") return "has no run function";
-  if (value.symbol !== undefined && !ICONS.has(value.symbol as string))
-    return `has symbol ${JSON.stringify(value.symbol)}, which is not an allowed symbol`;
-  if (value.role !== undefined && value.role !== "destructive")
-    return "has a role other than destructive";
-  if (value.pending !== undefined && !isText(value.pending)) return "has an empty pending";
-  if (
-    value.confirm !== undefined &&
-    !(isRecord(value.confirm) && isText(value.confirm.title) && isText(value.confirm.button))
-  )
-    return "has a confirm without a title and a button";
-  return undefined;
+  /** `"named"` when the plugin's extension loads only for sessions whose Agent named it. */
+  readonly selection?: PluginExtensionSelection;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -594,16 +455,21 @@ export function viewOn(
 
 /**
  * Whether `hosted` is offered by its plugin's extension: on (`extensionEnabled`), and for a chat
- * of `runtime` allowed there. A views-only plugin has no switch and is always on.
+ * of `runtime` allowed there (and explicitly selected by that session when `selection === "named"`).
+ * A views-only plugin has no switch and is always on.
  */
 export function viewEnabled(
   hosted: HostedView,
   extensionEnabled: (name: string) => boolean,
   runtime?: PluginRuntime,
+  namedSelected?: (extension: string) => boolean,
 ): boolean {
   if (hosted.extension === undefined) return true;
   if (!extensionEnabled(hosted.extension)) return false;
-  return runtime === undefined || hosted.runtimes.includes(runtime);
+  if (runtime === undefined) return true;
+  if (!hosted.runtimes.includes(runtime)) return false;
+  if (hosted.selection === "named") return namedSelected?.(hosted.extension) ?? false;
+  return true;
 }
 
 /** The view as `/server/info` lists it: today's entry fields, and `at`. */
@@ -725,6 +591,37 @@ export interface ViewSession {
   readonly runtime: PluginRuntime;
 }
 
+/**
+ * Extension names explicitly listed in `session`'s `AgentDoc`, ignoring host defaults.
+ * Valid only for `selection: "named"` checks, because `named` extensions are never in host
+ * defaults.
+ */
+async function sessionExplicitExtensions(
+  session: ViewSession,
+  context: Context,
+): Promise<ReadonlySet<string>> {
+  const conversation = session.target?.conversation;
+  if (!conversation) return new Set();
+  const agent = await conversation.snapshot(AgentDoc, conversation.conversationId, context);
+  if (!agent?.extensions) return new Set();
+  if (Array.isArray(agent.extensions)) return new Set(agent.extensions);
+  const removed = new Set(agent.extensions.remove ?? []);
+  return new Set((agent.extensions.add ?? []).filter((name) => !removed.has(name)));
+}
+
+/**
+ * Whether `session` explicitly selected `hosted`'s `selection: "named"` extension in its
+ * `AgentDoc`. Always returns true for views that are not `selection: "named"`.
+ */
+export async function sessionSelectsNamedView(
+  hosted: HostedView,
+  session: ViewSession,
+  context: Context,
+): Promise<boolean> {
+  if (hosted.selection !== "named" || hosted.extension === undefined) return true;
+  return (await sessionExplicitExtensions(session, context)).has(hosted.extension);
+}
+
 /** The server's sessions, as views reach them (`serveViewSessions`). */
 export interface ViewSessions {
   /**
@@ -781,17 +678,31 @@ interface ChatIndex {
   readonly states: Readonly<Record<string, unknown>>;
 }
 
-/** The chat views offered in the chat `sessionId` names, by `order` then id. */
-function chatViews(sessionId: string): HostedView[] {
-  const host = loaded;
-  const session = viewSession(sessionId);
-  if (!host || !session) return [];
+function needsSessionSelection(views: readonly HostedView[]): boolean {
+  return views.some(
+    (hosted) =>
+      hosted.view.placement?.at === "chat" &&
+      hosted.extension !== undefined &&
+      hosted.selection === "named",
+  );
+}
+
+function filterChatViews(
+  host: ViewHost,
+  session: ViewSession,
+  selected: ReadonlySet<string> | undefined,
+): HostedView[] {
   return host
     .views()
     .filter(
       (hosted) =>
         hosted.view.placement?.at === "chat" &&
-        viewEnabled(hosted, (name) => host.extensionEnabled(name), session.runtime),
+        viewEnabled(
+          hosted,
+          (name) => host.extensionEnabled(name),
+          session.runtime,
+          selected ? (name) => selected.has(name) : undefined,
+        ),
     )
     .sort((a, b) => {
       const order = (hosted: HostedView): number =>
@@ -799,6 +710,17 @@ function chatViews(sessionId: string): HostedView[] {
       const [x, y] = [a.view.id, b.view.id];
       return order(a) - order(b) || (x < y ? -1 : x > y ? 1 : 0);
     });
+}
+
+/** The chat views offered in the chat `sessionId` names, by `order` then id. */
+async function chatViews(sessionId: string, context: Context): Promise<HostedView[]> {
+  const host = loaded;
+  const session = viewSession(sessionId);
+  if (!host || !session) return [];
+  const selected = needsSessionSelection(host.views())
+    ? await sessionExplicitExtensions(session, context)
+    : undefined;
+  return filterChatViews(host, session, selected);
 }
 
 /** A chat's index: one section of items, one per chat view live in that chat. */
@@ -834,8 +756,9 @@ const chatIndex: View<ChatIndex> = defineView<ChatIndex>({
     const { sessionId } = at.target;
     const first: ViewAt = { page: VIEW_FIRST_PAGE, target: at.target, summary: true };
     const states: Record<string, unknown> = {};
+    const offered = await chatViews(sessionId, context);
     const items = await Promise.all(
-      chatViews(sessionId).map(async ({ view, plugin }): Promise<ScreenItemRow | undefined> => {
+      offered.map(async ({ view, plugin }): Promise<ScreenItemRow | undefined> => {
         try {
           const state = await view.load(first, previous?.states[view.id], context);
           if (state === undefined) return undefined;
@@ -863,18 +786,45 @@ const chatIndex: View<ChatIndex> = defineView<ChatIndex>({
   page: ({ items }) => chatIndexPage(items),
   watch: (at, changed, context) => {
     if (at.target.scope !== "session") return () => undefined;
+    const { sessionId } = at.target;
     const first: ViewAt = { page: VIEW_FIRST_PAGE, target: at.target, summary: true };
-    const stops = chatViews(at.target.sessionId).flatMap(({ view, plugin }) => {
-      try {
-        const stop = view.watch?.call(view, first, changed, context);
-        return typeof stop === "function" ? [stop] : [];
-      } catch (error) {
-        log.warn("views.watch_failed", { plugin, view: view.id, error: safeErrorMessage(error) });
-        return [];
-      }
-    });
+    const startViews = (views: readonly HostedView[]): (() => void)[] =>
+      views.flatMap(({ view, plugin }) => {
+        try {
+          const stop = view.watch?.call(view, first, changed, context);
+          return typeof stop === "function" ? [stop] : [];
+        } catch (error) {
+          log.warn("views.watch_failed", { plugin, view: view.id, error: safeErrorMessage(error) });
+          return [];
+        }
+      });
+    const host = loaded;
+    const session = viewSession(sessionId);
+    if (!host || !session) return () => undefined;
+    if (!needsSessionSelection(host.views())) {
+      const stops = startViews(filterChatViews(host, session, undefined));
+      return () => {
+        for (const stop of stops) stop();
+      };
+    }
+    let stopped = false;
+    const stops: (() => void)[] = [];
+    void chatViews(sessionId, context)
+      .then((views) => {
+        if (stopped || context.abortSignal?.aborted) return;
+        stops.push(...startViews(views));
+      })
+      .catch((error) => {
+        if (!stopped && !context.abortSignal?.aborted)
+          log.warn("views.watch_failed", {
+            plugin: CORE_PLUGIN,
+            view: CHAT_INDEX_ID,
+            error: safeErrorMessage(error),
+          });
+      });
     return () => {
-      for (const stop of stops) stop();
+      stopped = true;
+      for (const stop of stops.splice(0)) stop();
     };
   },
 });
@@ -1170,7 +1120,24 @@ class LivePage {
   /** Where the page is for now: a chat's session read again, so its conversation is current. */
   private resolve(): ViewAt | undefined {
     const target = this.scope && targetOf(this.scope);
-    return target ? { page: this.page, target } : undefined;
+    if (!target) return undefined;
+    if (target.scope === "session" && this.id !== CHAT_INDEX_ID) {
+      const hosted = this.find(this.id);
+      if (hosted) {
+        return {
+          page: this.page,
+          target: {
+            ...target,
+            conversation: bindViewSender(target.conversation, {
+              id: hosted.view.id,
+              title: hosted.view.title,
+              sessionId: target.sessionId,
+            }),
+          },
+        };
+      }
+    }
+    return { page: this.page, target };
   }
 
   /**

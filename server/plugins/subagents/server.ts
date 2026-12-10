@@ -85,7 +85,7 @@ type ReporterState =
       /** The newest child answer this report carries; its request id is `reportRequestId`. */
       answer?: EntryId;
       /** How the child's run ended; absent on a report checkpointed before outcomes. */
-      outcome?: MessageOrigin["outcome"];
+      outcome?: Extract<MessageOrigin, { kind: "session" }>["outcome"];
     }
   | {
       phase: "follow";

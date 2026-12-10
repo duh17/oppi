@@ -93,6 +93,7 @@ export default definePlugin({
 ```
 
 - `runtimes` defaults to `["host"]`. Add `"sandbox"` only when all commands and file access go through `api.env`.
+- `selection` defaults to `"default"`. Set `selection: "named"` so the extension's tools and chat views load only in sessions whose saved Agent names it in `capabilities.plugins`—never in plain sessions or in child sessions copying a parent without a saved Agent. Turning the plugin off (`oppi extensions disable <name>`) still removes it everywhere.
 - `obj()` rejects undeclared arguments unless you pass `{ open: true }`.
 
 ### Type-checking
@@ -324,7 +325,8 @@ const callId = streams?.showOnRunningCall({ name: "browser", label: "Browser" })
 
 - **Discovery order:** built-ins → `~/.pi/agent/plugins/` (folders or `<name>.server.ts` single files) → enabled user-scope Pi packages with a top-level `server.ts` or `"chord": { "plugins": [...] }` in `package.json`. Project `.pi/extensions` are never loaded as plugins.
 - **Reloading:** plugins load at startup, on `oppi extensions reload`, and on `/reload`. Running tool calls finish on old code; a broken plugin keeps its previous working code and reports its error.
-- **Session scope:** enabled plugins load in every durable session matching their `runtimes`. Saved [Agents](../agents.md#tools) load the plugins they explicitly list.
+- **Session scope:** enabled plugins with `selection: "default"` (the default) load in every durable session matching their `runtimes`. Plugins with `selection: "named"` load their tools and chat views only where a saved [Agent](../agents.md#tools) explicitly names them in `capabilities.plugins`, and are dropped when a child session without a saved Agent copies its parent. Saved Agents always load only the plugins they list.
+- **View messages:** when a chat view action calls `conversation.submit({ text, requestId }, context)` ([Chat views](views.md#rules-for-chat-views)), the server stamps a `view` message origin (`{ kind: "view", sessionId, name, intent: "message", view }`) and prefixes a model-only header (`From the <name> view:`) hidden from display by `textOffset`. The app draws it as a message from the view with no session link, never as the person's own bubble.
 - **Allowed imports:** `server.ts` may import only `oppi/v1`, `oppi/v1/schema`, `node:*`, files inside its own folder, and packages listed in its own `dependencies`/`optionalDependencies` (never `@earendil-works/*`). Type-only imports (`import type`) are exempt. Include `server.ts` and all local imports in `package.json` `files`.
 - **Name collisions:** duplicate extension, tool, or view names fail the newcomer—except an owner plugin may override a non-core built-in by reusing its extension or tool name.
 - **Toggle or remove:** `oppi extensions enable|disable <name>`; `oppi extensions remove|restore <name>` unloads or restores a built-in completely.

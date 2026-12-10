@@ -231,6 +231,7 @@ export class DurablePluginCatalog {
       ...this.bundled
         .filter(
           (builtIn) =>
+            builtIn.selection !== "named" &&
             builtIn.runtimes.includes("host") &&
             builtIn.runtimes.includes("sandbox") &&
             !NEVER_DEFAULT.has(builtIn.extension.name) &&
@@ -252,6 +253,7 @@ export class DurablePluginCatalog {
       ...this.bundled
         .filter(
           (builtIn) =>
+            builtIn.selection !== "named" &&
             builtIn.runtimes.includes(runtime) &&
             !NEVER_DEFAULT.has(builtIn.extension.name) &&
             this.isExtensionEnabled(builtIn.extension.name),
@@ -339,6 +341,8 @@ export class DurablePluginCatalog {
     const features = new Set(this.featureBuiltIns);
     const selected = (builtIn: LoadedPlugin): boolean => {
       const name = builtIn.extension.name;
+      if (builtIn.selection === "named")
+        return Array.isArray(chosen) && chosen.includes(name) && this.isExtensionEnabled(name);
       if (!chosen || !features.has(builtIn)) return this.isExtensionEnabled(name);
       return (chosen === "allowed" || chosen.includes(name)) && this.isExtensionAllowed(name);
     };
@@ -363,6 +367,7 @@ export class DurablePluginCatalog {
     return this.packageExtensions
       .filter(
         (loaded) =>
+          loaded.selection !== "named" &&
           pluginAllowedIn(loaded, runtime, hostExtensionIds) &&
           this.isExtensionEnabled(loaded.extension.name),
       )

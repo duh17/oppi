@@ -43,12 +43,12 @@ import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import * as oppiV1 from "./oppi-v1.js";
 import { Extensions } from "./oppi-v1.js";
+import { viewProblem } from "./plugin-view-validation.js";
 import {
   CHAT_INDEX,
   openViewObject,
   serveViewObjects,
   serveViews,
-  viewProblem,
   Views,
   viewsReloaded,
   type HostedView,
@@ -71,7 +71,12 @@ import {
   type HostedSource,
   type DataSourceDefinition,
 } from "./sources.js";
-import { pluginRuntimes, type PluginRuntime } from "./plugin-runtimes.js";
+import {
+  pluginRuntimes,
+  pluginSelection,
+  type PluginExtensionSelection,
+  type PluginRuntime,
+} from "./plugin-runtimes.js";
 import * as oppiV1Schema from "./oppi-v1-schema.js";
 import {
   discoverPackage,
@@ -129,6 +134,7 @@ export interface LoadedPlugin {
   readonly required: boolean;
   readonly extension: Extension;
   readonly runtimes: readonly PluginRuntime[];
+  readonly selection: PluginExtensionSelection;
   /** Server resource IDs of the classic extensions of its Pi package, as saved Agents select them. */
   readonly extensionIds: readonly string[];
 }
@@ -332,6 +338,7 @@ export class PluginHost {
     order: new Map(),
     extensions: new Map(),
     runtimes: new Map(),
+    selections: new Map(),
     builtIns: new Set(),
   };
   private classicIndex: ClassicPluginIndex = {
@@ -506,7 +513,7 @@ export class PluginHost {
     // Each view follows its plugin's extension switch.
     host.serve(Views, {
       compose: (table, { report }) => {
-        const { order, builtIns, extensions, runtimes } = this.composition;
+        const { order, builtIns, extensions, runtimes, selections } = this.composition;
         const views: HostedView[] = [CHAT_INDEX];
         const sorted = [...table].sort(
           (a, b) => (order.get(a.plugin) ?? Infinity) - (order.get(b.plugin) ?? Infinity),
@@ -531,11 +538,13 @@ export class PluginHost {
               });
             else {
               const extension = extensions.get(plugin);
+              const selection = selections.get(plugin);
               views.push({
                 view,
                 plugin,
                 ...(extension !== undefined ? { extension } : {}),
                 runtimes: runtimes.get(plugin) ?? [],
+                ...(selection !== undefined ? { selection } : {}),
               });
             }
           }
@@ -769,7 +778,7 @@ export class PluginHost {
           if (problem) throw new Error(problem);
         }
         const facet = await evaluateFacet(found.facet);
-        const { extension, runtimes, views } = contributionOf(facet);
+        const { extension, runtimes, selection, views } = contributionOf(facet);
         candidates.push({
           fresh: true,
           facet,
@@ -781,6 +790,7 @@ export class PluginHost {
             required: found.source === "built-in" && this.options.required.has(found.name),
             ...(extension ? { extension } : {}),
             runtimes,
+            selection,
             extensionIds: found.extensionIds,
             views,
           },
@@ -1189,6 +1199,7 @@ function compositionOf(entries: readonly Entry[]): Composition {
       ),
     ),
     runtimes: new Map(entries.map((entry) => [entry.loaded.name, entry.loaded.runtimes])),
+    selections: new Map(entries.map((entry) => [entry.loaded.name, entry.loaded.selection])),
     builtIns: new Set(
       entries.filter((entry) => entry.loaded.source === "built-in").map((e) => e.loaded.name),
     ),
@@ -1201,6 +1212,8 @@ type Composition = {
   readonly extensions: ReadonlyMap<string, string>;
   /** The runtimes each plugin's extension allows: where its chat views are offered. */
   readonly runtimes: ReadonlyMap<string, readonly PluginRuntime[]>;
+  /** How each plugin's extension is selected (`"default"` or `"named"`). */
+  readonly selections: ReadonlyMap<string, PluginExtensionSelection>;
   readonly builtIns: ReadonlySet<string>;
 };
 
@@ -1320,6 +1333,7 @@ async function evaluateFacet(file: string): Promise<Facet<chord.Principal>> {
 function contributionOf(facet: Facet<chord.Principal>): {
   extension?: Extension;
   runtimes: readonly PluginRuntime[];
+  selection: PluginExtensionSelection;
   views: unknown;
 } {
   let contributed: unknown;
@@ -1352,13 +1366,18 @@ function contributionOf(facet: Facet<chord.Principal>): {
       throw new Error(
         "A plugin that contributes a data source must contribute its extension too (defineExtension), so it can be turned off",
       );
-    return { runtimes: [], views };
+    return { runtimes: [], selection: "default", views };
   }
   const problem = notAnExtension(contributed);
   if (problem)
     throw new Error(`Its contribution is not a durable extension (defineExtension): ${problem}`);
-  const extension = contributed as Extension & { runtimes?: unknown };
-  return { extension, runtimes: pluginRuntimes(extension.runtimes), views };
+  const extension = contributed as Extension & { runtimes?: unknown; selection?: unknown };
+  return {
+    extension,
+    runtimes: pluginRuntimes(extension.runtimes),
+    selection: pluginSelection(extension.selection),
+    views,
+  };
 }
 
 function notAnExtension(value: unknown): string | undefined {

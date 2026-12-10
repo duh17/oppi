@@ -221,6 +221,27 @@ const resetEntry: ConversationEntryView = {
   },
 };
 
+/** A message from a chat view: the server stamps `kind: "view"` and hides its header by `textOffset`. */
+const viewMessageEntry: ConversationEntryView = {
+  id: 26,
+  kind: "oppi.agent-message",
+  model: [
+    {
+      role: "user",
+      content: "From the Work view:\n\nLooks good: w12/a3",
+      timestamp: 1_791_650_010_000,
+    },
+  ],
+  origin: {
+    kind: "view",
+    sessionId: "test-session-1",
+    name: "Work",
+    intent: "message",
+    view: "acme.work",
+  },
+  textOffset: 21,
+};
+
 /** A code mode script: its calls show in `pi.live.nestedCalls` while it runs, then on its result. */
 const scriptCallEntry: ConversationEntryView = {
   id: 22,
@@ -531,6 +552,11 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
     type: "update",
     conversationId: 3,
     entries: [reportEntry, resetEntry],
+  },
+  update_view_message: {
+    type: "update",
+    conversationId: 3,
+    entries: [viewMessageEntry],
   },
   // A socket that attached with `previewBytes: 16` (`client.attach_preview`): the result's text
   // is its first 16 bytes, and `GET …/tool-output/call-0` answers the whole of it.

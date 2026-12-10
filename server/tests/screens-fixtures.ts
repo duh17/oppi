@@ -29,6 +29,7 @@ import { groups, groupsInChat } from "../plugins/example-groups/server.js";
 import { pinned } from "../plugins/pinned/server.js";
 import { SCREENS_VERSION, screenPageToSend } from "../src/plugin-screens.js";
 import { viewPageLent } from "../src/plugin-view-actions.js";
+import type { ViewConversation } from "../src/plugin-view-conversation.js";
 import {
   CHAT_INDEX_ID,
   chatIndexItem,
@@ -37,7 +38,6 @@ import {
   viewEntryInfo,
   type View,
   type ViewAt,
-  type ViewConversation,
 } from "../src/plugin-views.js";
 import type { ServerSkillSummary } from "../src/server-resource-service.js";
 import { SERVER_FEATURE_DEFAULTS } from "../src/server-features.js";
