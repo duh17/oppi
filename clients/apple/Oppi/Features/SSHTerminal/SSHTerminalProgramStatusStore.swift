@@ -93,12 +93,45 @@ final class SSHTerminalProgramStatusStore {
         let notice: UInt64
         /// When this record's latest report arrived.
         let reportedAt: ContinuousClock.Instant
+        /// Wall-clock time when this record entered its current state and kind.
+        /// A repeat report of the same state and kind keeps it, so a seen
+        /// outcome stays seen until a new run finishes.
+        let since: Date
+
+        init(
+            id: String,
+            state: GhosttyProgramStatusState,
+            kind: GhosttyProgramStatusKind,
+            progress: Int,
+            app: String,
+            title: String,
+            message: String,
+            revision: UInt64,
+            notice: UInt64,
+            reportedAt: ContinuousClock.Instant,
+            since: Date = .distantPast
+        ) {
+            self.id = id
+            self.state = state
+            self.kind = kind
+            self.progress = progress
+            self.app = app
+            self.title = title
+            self.message = message
+            self.revision = revision
+            self.notice = notice
+            self.reportedAt = reportedAt
+            self.since = since
+        }
     }
 
     private(set) var records = [String: Record]()
     @ObservationIgnored private var revision: UInt64 = 0
 
     var root: Record? { records[""] }
+
+    /// Newest wall-clock state-entry timestamp across all records.
+    var latestSince: Date? { records.values.map(\.since).max() }
 
     /// The root record if it was reported after the shell's latest prompt
     /// (OSC 133 A). A done or error root outlives that prompt to show its
@@ -137,7 +170,7 @@ final class SSHTerminalProgramStatusStore {
         }
     }
 
-    func apply(_ report: Report, at now: ContinuousClock.Instant = .now) {
+    func apply(_ report: Report, at now: ContinuousClock.Instant = .now, date: Date = Date()) {
         let kind = report.kind
         switch report.state {
         case GHOSTTY_PROGRAM_STATUS_STATE_CLEAR:
@@ -154,12 +187,15 @@ final class SSHTerminalProgramStatusStore {
             let title = SSHTerminalDisplayText.sanitized(report.title, limit: SSHTerminalDisplayText.titleLimit)
             let message = SSHTerminalDisplayText.sanitized(report.message, limit: SSHTerminalDisplayText.messageLimit)
             let notice: UInt64
+            let since: Date
             if let previous = records[report.id], previous.state == report.state, previous.kind == storedKind {
                 let newText = previous.title != title || previous.message != message
                 let paused = previous.reportedAt.duration(to: now) >= SSHTerminalNotice.burstInterval
                 notice = newText && paused ? revision : previous.notice
+                since = previous.since
             } else {
                 notice = revision
+                since = date
             }
             records[report.id] = Record(
                 id: report.id,
@@ -171,7 +207,8 @@ final class SSHTerminalProgramStatusStore {
                 message: message,
                 revision: revision,
                 notice: notice,
-                reportedAt: now)
+                reportedAt: now,
+                since: since)
         default:
             break // A state this build does not know is ignored, as the spec says.
         }

@@ -16,7 +16,8 @@ final class SSHTerminalRexSessionsViewController: UIViewController {
     var profileID: UUID { profile.id }
     private var session: SSHTerminalConnectSession { follower.session }
     private var monitor: RexMonitor { follower.monitor }
-    private lazy var content = SSHTerminalRexSessionsContent(monitor: monitor, session: session)
+    private let seenStore: RexPaneSeenStore
+    private lazy var content = SSHTerminalRexSessionsContent(monitor: monitor, session: session, seenStore: seenStore)
     private var chrome: SSHTerminalConnectChrome?
     private var isOnScreen = false
     /// Edit Host from a pane or the shell: that host's form opens once the
@@ -32,10 +33,12 @@ final class SSHTerminalRexSessionsViewController: UIViewController {
     init(
         profile: SSHTerminalProfile,
         suppliedPassword: String? = nil,
-        follower: SSHTerminalRexFollower? = nil
+        follower: SSHTerminalRexFollower? = nil,
+        seenStore: RexPaneSeenStore = .shared
     ) {
         self.follower = follower
             ?? SSHTerminalRexFollower(profile: profile, suppliedPassword: suppliedPassword, promptsAutomatically: true)
+        self.seenStore = seenStore
         super.init(nibName: nil, bundle: nil)
         title = self.follower.profile.endpointLabel
         navigationItem.largeTitleDisplayMode = .inline
@@ -192,10 +195,12 @@ final class SSHTerminalRexSessionsViewController: UIViewController {
 final class SSHTerminalRexSessionsContent: SSHTerminalOverviewContent {
     private let monitor: RexMonitor
     private let session: SSHTerminalConnectSession
+    private let seenStore: RexPaneSeenStore
 
-    init(monitor: RexMonitor, session: SSHTerminalConnectSession) {
+    init(monitor: RexMonitor, session: SSHTerminalConnectSession, seenStore: RexPaneSeenStore = .shared) {
         self.monitor = monitor
         self.session = session
+        self.seenStore = seenStore
     }
 
     let title = "Rex"
@@ -230,14 +235,17 @@ final class SSHTerminalRexSessionsContent: SSHTerminalOverviewContent {
         if monitor.snapshot != nil, monitor.failure == nil, let route = monitor.route {
             footer = [.init(id: "route", rows: [.init(id: "route", title: route.label, kind: .placeholder, focus: nil)])]
         }
-        return connection + Self.rexSections(monitor) + footer
+        return connection + Self.rexSections(monitor, seenAt: { [seenStore] in seenStore.seenAt(sessionID: $0, blockID: $1) }) + footer
     }
 
     /// What Rex reports: one section per session, the session, then its panes
     /// in window order, each with its program's status. The pane Rex types
     /// into is bold. A session with several windows names each pane's window.
     /// A pane row opens that pane on this device; a session row offers nothing.
-    static func rexSections(_ monitor: RexMonitor) -> [SSHTerminalOverviewSection] {
+    static func rexSections(
+        _ monitor: RexMonitor,
+        seenAt: (String, String) -> Date? = { _, _ in nil }
+    ) -> [SSHTerminalOverviewSection] {
         var sections: [SSHTerminalOverviewSection] = []
         // Why Rex cannot be read, with what to do about it; any other failure
         // shows as it came.
@@ -278,7 +286,7 @@ final class SSHTerminalRexSessionsContent: SSHTerminalOverviewContent {
                         kind: .item(
                             subtitle: [title, namesWindows ? window.label : nil].compactMap { $0 }.joined(separator: " \u{00B7} "),
                             focused: session.isFocused(pane, in: window),
-                            status: pane.status.map { .known($0) } ?? .none
+                            status: pane.status(seenAt: seenAt(session.sessionID, pane.blockID)).map { .known($0) } ?? .none
                         ),
                         focus: .init(scope: session.sessionID, id: pane.blockID, isGroup: false)
                     ))

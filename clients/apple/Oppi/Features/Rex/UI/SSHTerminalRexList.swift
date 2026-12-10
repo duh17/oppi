@@ -21,14 +21,19 @@ struct SSHTerminalRexListSession: Hashable, Sendable {
     /// Rex can be asked to rename or close it (the row offers those).
     let manages: Bool
 
-    init(_ session: RexSnapshot.Session, collapsed: Bool = false, manages: Bool = false) {
+    init(
+        _ session: RexSnapshot.Session,
+        collapsed: Bool = false,
+        manages: Bool = false,
+        seenAt: (String) -> Date? = { _ in nil }
+    ) {
         self.manages = manages
         let panes = session.allPanes
         sessionID = session.sessionID
         title = session.displayName
         windowCount = session.windows.count
         paneCount = panes.count
-        let statuses = panes.compactMap(\.status)
+        let statuses = panes.compactMap { $0.status(seenAt: seenAt($0.blockID)) }
         needsYou = session.needsYou
         status = SessionStatusRollup(root: nil, others: statuses).headline.map { .known($0) } ?? .none
         folder = session.openingPane?.folderName
@@ -84,7 +89,14 @@ struct SSHTerminalRexListPane: Hashable, Sendable {
     /// nil for a pane that reports nothing, which draws no time at all.
     let activity: String?
 
-    init(_ pane: RexSnapshot.Pane, session: RexSnapshot.Session, window: RexSnapshot.Window, windowName: String? = nil, now: Date = Date()) {
+    init(
+        _ pane: RexSnapshot.Pane,
+        session: RexSnapshot.Session,
+        window: RexSnapshot.Window,
+        windowName: String? = nil,
+        seenAt: Date? = nil,
+        now: Date = Date()
+    ) {
         self.windowName = windowName
         sessionID = session.sessionID
         blockID = pane.blockID
@@ -96,8 +108,9 @@ struct SSHTerminalRexListPane: Hashable, Sendable {
         let shown = pane.harness?.mark == nil ? title : Self.withoutLeadingMark(title)
         headline = shown.isEmpty ? program ?? pane.displayName : shown
         icon = SSHTerminalPaneIcon(program: pane.program)
-        status = pane.status.map { .known($0) } ?? .none
-        needsYou = pane.status?.isBlocked == true
+        let resolvedStatus = pane.status(seenAt: seenAt)
+        status = resolvedStatus.map { .known($0) } ?? .none
+        needsYou = resolvedStatus?.isBlocked == true
         isFocused = session.isFocused(pane, in: window)
         activity = pane.lastActivity.map { $0.relativeString(relativeTo: now) }
     }
@@ -268,15 +281,23 @@ struct SSHTerminalRexListHostName: Equatable {
 
 extension SSHTerminalRexListRow {
     /// Every row, in order: what `groups` lays out.
-    static func rows(hostName: String, state: SSHTerminalRexListState) -> [Self] {
-        groups(hostName: hostName, state: state).flatMap(\.rows)
+    static func rows(
+        hostName: String,
+        state: SSHTerminalRexListState,
+        seenAt: (String, String) -> Date? = { _, _ in nil }
+    ) -> [Self] {
+        groups(hostName: hostName, state: state, seenAt: seenAt).flatMap(\.rows)
     }
 
     /// The Rex's heading; then a card with the connection (connecting, failed,
     /// or waiting for a tap), why Rex cannot be read, and anything Rex refused;
     /// then each session's heading over the card of its panes, unless the
     /// session is folded. A Rex not answered yet shows Loading.
-    static func groups(hostName: String, state: SSHTerminalRexListState) -> [SSHTerminalRexListGroup] {
+    static func groups(
+        hostName: String,
+        state: SSHTerminalRexListState,
+        seenAt: (String, String) -> Date? = { _, _ in nil }
+    ) -> [SSHTerminalRexListGroup] {
         var groups = [SSHTerminalRexListGroup(
             id: "heading", style: .heading,
             rows: [.init(id: "header", kind: .header(name: hostName, needsYou: state.needsYou))]
@@ -333,7 +354,12 @@ extension SSHTerminalRexListRow {
             status.append(.init(id: "new", kind: .newSession(busy: true)))
         }
         for session in snapshot.sessions {
-            let row = SSHTerminalRexListSession(session, collapsed: state.collapsed.contains(session.sessionID), manages: state.canManage)
+            let row = SSHTerminalRexListSession(
+                session,
+                collapsed: state.collapsed.contains(session.sessionID),
+                manages: state.canManage,
+                seenAt: { seenAt(session.sessionID, $0) }
+            )
             groups.append(.init(id: "session|" + session.sessionID, style: .heading, rows: [.init(id: "session|" + session.sessionID, kind: .session(row))]))
             // An empty session's heading says so; it has no card to fold.
             guard row.isExpanded, !row.isEmpty else { continue }
@@ -348,7 +374,13 @@ extension SSHTerminalRexListRow {
                 for pane in window.panes {
                     panes.append(.init(
                         id: "pane|\(session.sessionID)|\(pane.blockID)",
-                        kind: .pane(.init(pane, session: session, window: window, windowName: namesWindows ? windowName : nil))
+                        kind: .pane(.init(
+                            pane,
+                            session: session,
+                            window: window,
+                            windowName: namesWindows ? windowName : nil,
+                            seenAt: seenAt(session.sessionID, pane.blockID)
+                        ))
                     ))
                 }
             }

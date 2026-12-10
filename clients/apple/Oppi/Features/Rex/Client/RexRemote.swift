@@ -47,7 +47,11 @@ struct RexSnapshot: Equatable, Sendable {
             records.first { $0.id.isEmpty }?.app ?? records.first?.app
         }
 
-        var status: SessionStatusKind? { SSHTerminalPaneRecord.headline(of: records) }
+        var status: SessionStatusKind? { status(seenAt: nil) }
+
+        func status(seenAt: Date?) -> SessionStatusKind? {
+            SSHTerminalPaneRecord.headline(of: records, seenAt: seenAt)
+        }
 
         /// The newest time any of its records reports: when the pane's program last
         /// changed something Rex passed on. Nil for a pane that reports nothing.

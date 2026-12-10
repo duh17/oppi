@@ -62,19 +62,30 @@ struct SSHTerminalPaneRecord: Decodable, Equatable, Hashable, Sendable {
         return try? Date(text, strategy: Date.ISO8601FormatStyle())
     }
 
-    /// A multiplexer keeps its own seen ledger, which Oppi cannot read: a done
-    /// or error it still reports is one nobody has looked at, so every outcome
-    /// counts as unseen. An unknown future state is nil.
-    static func status(state: ProgramStatusState, kind: ProgramStatusKind?) -> SessionStatusKind? {
-        SessionStatusKind.resolve(state: state, kind: kind, since: .distantFuture, seenAt: nil)
+    /// Resolves a pane record against `seenAt`: when a pane has never been
+    /// viewed (`seenAt == nil`), any `done` or `error` counts as unseen; once
+    /// viewed, `done` and `error` show only while `since` (`updatedAt`) is
+    /// newer than `seenAt`. An unknown future state is nil.
+    static func status(
+        state: ProgramStatusState,
+        kind: ProgramStatusKind?,
+        since: Date? = nil,
+        seenAt: Date? = nil
+    ) -> SessionStatusKind? {
+        let effectiveSince = since ?? (seenAt == nil ? .distantFuture : .distantPast)
+        return SessionStatusKind.resolve(state: state, kind: kind, since: effectiveSince, seenAt: seenAt)
     }
 
     /// A pane's status from its records, rolled up the way the terminal rolls
     /// up its own, so a blocked kind survives the multiplexer. Nil when the
     /// pane's program reported nothing.
-    static func headline(of records: [Self]) -> SessionStatusKind? {
-        let root = records.first { $0.id.isEmpty }.flatMap { status(state: $0.state, kind: $0.kind) }
-        let others = records.filter { !$0.id.isEmpty }.compactMap { status(state: $0.state, kind: $0.kind) }
+    static func headline(of records: [Self], seenAt: Date? = nil) -> SessionStatusKind? {
+        let root = records.first { $0.id.isEmpty }.flatMap {
+            status(state: $0.state, kind: $0.kind, since: $0.updatedAt, seenAt: seenAt)
+        }
+        let others = records.filter { !$0.id.isEmpty }.compactMap {
+            status(state: $0.state, kind: $0.kind, since: $0.updatedAt, seenAt: seenAt)
+        }
         return SessionStatusRollup(root: root, others: others).headline
     }
 }

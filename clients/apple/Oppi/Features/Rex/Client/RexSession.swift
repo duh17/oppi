@@ -186,7 +186,14 @@ struct RexSessionState: Equatable, Sendable {
         var theme = RexPaneTheme.builtIn
 
         /// The pane's program status, rolled up from `records`.
-        var status: SessionStatusKind? { SSHTerminalPaneRecord.headline(of: records) }
+        var status: SessionStatusKind? { status(seenAt: nil) }
+
+        func status(seenAt: Date?) -> SessionStatusKind? {
+            SSHTerminalPaneRecord.headline(of: records, seenAt: seenAt)
+        }
+
+        /// The newest time any of its records reports.
+        var lastActivity: Date? { records.compactMap(\.updatedAt).max() }
     }
 
     /// The name a reporting pane's icon starts from: the terminal's title (a

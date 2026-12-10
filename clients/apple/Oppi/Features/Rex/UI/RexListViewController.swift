@@ -44,6 +44,9 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
     /// Starts Oppi's own Tailscale node when the person connected it in
     /// Settings, for its machine list. Tests pass one that does nothing.
     private let startsTailnet: @MainActor () -> Void
+    /// Per-pane seen timestamps so finished/errored panes keep unseen
+    /// indicators until opened/viewed.
+    private let seenStore: RexPaneSeenStore
     /// What the Rex rows drew last, by item: `inputs(of:)` keys a row on its own
     /// value, so only a row that changed is configured again and a working
     /// pane's mark keeps animating.
@@ -73,12 +76,14 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
             SSHTerminalRexFollower(profile: $0, promptsAutomatically: false)
         },
         tailnetRex: RexTailnetSection = RexTailnetSection(),
-        startsTailnet: @escaping @MainActor () -> Void = { TailnetNodeController.shared.startIfEnabled() }
+        startsTailnet: @escaping @MainActor () -> Void = { TailnetNodeController.shared.startIfEnabled() },
+        seenStore: RexPaneSeenStore = .shared
     ) {
         self.profileStore = profileStore
         self.makeFollower = makeFollower
         self.tailnetRex = tailnetRex
         self.startsTailnet = startsTailnet
+        self.seenStore = seenStore
         super.init(title: String(localized: "Rex"), listIdentifier: "rex.list", headers: true)
     }
 
@@ -201,12 +206,17 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
             }
         }
         let tailscale = String(localized: "Tailscale")
+        let seenAt: (String, String) -> Date? = { [seenStore] in seenStore.seenAt(sessionID: $0, blockID: $1) }
         for follower in tailnetRex.listedFollowers {
-            add(follower.host.id, SSHTerminalRexListRow.groups(hostName: follower.host.name, state: follower.listState), route: tailscale)
+            add(
+                follower.host.id,
+                SSHTerminalRexListRow.groups(hostName: follower.host.name, state: follower.listState, seenAt: seenAt),
+                route: tailscale
+            )
         }
         for profile in listedProfiles {
             let overTailscale = if case .tailscale? = rexHosts[profile.id]?.follower.monitor.route { true } else { false }
-            add(profile.id, rexSectionGroups(for: profile), route: overTailscale ? tailscale : String(localized: "SSH"))
+            add(profile.id, rexSectionGroups(for: profile, seenAt: seenAt), route: overTailscale ? tailscale : String(localized: "SSH"))
         }
         rexRows = rows
         groupStyles = styles
@@ -412,7 +422,10 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
     /// A saved host's rows: its heading and what its follower last read. A host
     /// known to have no Rex has no follower this visit, and keeps one muted line
     /// and the way to ask again.
-    private func rexSectionGroups(for profile: SSHTerminalProfile) -> [SSHTerminalRexListGroup] {
+    private func rexSectionGroups(
+        for profile: SSHTerminalProfile,
+        seenAt: (String, String) -> Date?
+    ) -> [SSHTerminalRexListGroup] {
         guard let follower = rexHosts[profile.id]?.follower else {
             return [
                 .init(id: "heading", style: .heading, rows: [.init(id: "header", kind: .header(name: profile.endpointLabel, needsYou: 0))]),
@@ -422,7 +435,7 @@ final class RexListViewController: ListScreenController<RexListViewController.Se
                 ]),
             ]
         }
-        return SSHTerminalRexListRow.groups(hostName: profile.endpointLabel, state: follower.listState)
+        return SSHTerminalRexListRow.groups(hostName: profile.endpointLabel, state: follower.listState, seenAt: seenAt)
     }
 
     /// Which saved hosts are listed now (`RexListDedupe`), and their followers.

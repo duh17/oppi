@@ -59,6 +59,7 @@ export const HARNESSES: readonly Harness[] = [
   { id: "crush", names: ["crush"], paths: ["/@charmland/crush/"] },
   { id: "grok", names: ["grok"] },
   { id: "vibe", names: ["vibe"], paths: ["/vibe/_bin/vibe-rs"] },
+  { id: "kilo", names: ["kilo", "kilo-code", "kilocode"], paths: ["/@kilocode/cli/"] },
 ];
 
 /** Login and interactive shells: their pane is a plain terminal. */

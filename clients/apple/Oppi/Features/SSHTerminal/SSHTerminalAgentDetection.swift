@@ -7,18 +7,19 @@ import GhosttyVt
 /// goes. Herdr passes no pane's report through, so a Herdr
 /// client keeps the shell's keys.
 enum SSHTerminalAgentDetection {
-    /// OSC 7501 `app` ids of coding agents. An id also matches by its first
-    /// `-`/`_`/`.` segment, so `claude-code` reads as `claude`.
+    /// OSC 7501 `app` ids of coding agents, derived from `RexHarness` so the
+    /// Rex list, agent keybar, Send/Stop morphing, and comment delivery share
+    /// one registry. An id also matches its `RexHarness.names` aliases and its
+    /// first `-`/`_`/`.` segment, so `claude-code` reads as `claude` and
+    /// `antigravity` reads as `agy`. Non-agent multiplexers (`.herdr`) are
+    /// excluded so a Herdr client keeps the shell's keys.
     static let agentApps = Set(agents.map(\.id))
 
     /// The agents in the order a picker lists them, with the names people
     /// call them by.
-    static let agents: [(id: String, title: String)] = [
-        ("pi", "pi"), ("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode"),
-        ("gemini", "Gemini CLI"), ("amp", "Amp"), ("aider", "Aider"), ("goose", "Goose"),
-        ("crush", "Crush"), ("droid", "Droid"), ("cursor-agent", "Cursor Agent"), ("qwen", "Qwen Code"),
-        ("kimi", "Kimi"), ("copilot", "Copilot CLI"), ("kilo", "Kilo"), ("grok", "Grok"),
-    ]
+    static let agents: [(id: String, title: String)] = RexHarness.allCases
+        .filter(\.isAgent)
+        .map { ($0.rawValue, $0.title) }
 
     /// Whose key bindings the strips offer: the reporting agent, or the shell.
     static func keymapProgram(root: SSHTerminalProgramStatusStore.Record?, app: String) -> String {
@@ -50,13 +51,18 @@ enum SSHTerminalAgentDetection {
         return name
     }
 
-    /// The `agentApps` entry an app id names, whole or by its first segment.
+    /// The canonical `RexHarness` id an OSC 7501 `app` names, whole, by alias,
+    /// or by its first `-`/`_`/`.` segment. Returns nil for non-agent
+    /// harnesses such as `herdr`.
     static func agentName(_ app: String) -> String? {
         let name = normalizedApp(app)
         guard !name.isEmpty else { return nil }
-        if agentApps.contains(name) { return name }
+        if let harness = RexHarness(appName: name) {
+            return harness.isAgent ? harness.rawValue : nil
+        }
         let head = name.split(whereSeparator: { $0 == "-" || $0 == "_" || $0 == "." }).first.map(String.init) ?? name
-        return head != name && agentApps.contains(head) ? head : nil
+        guard head != name, let harness = RexHarness(appName: head), harness.isAgent else { return nil }
+        return harness.rawValue
     }
 
     static func isShellApp(_ app: String) -> Bool {

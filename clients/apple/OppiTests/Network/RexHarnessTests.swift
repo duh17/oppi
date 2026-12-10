@@ -1,4 +1,5 @@
 import Foundation
+import GhosttyVt
 import Testing
 import UIKit
 @testable import Oppi
@@ -25,6 +26,7 @@ struct RexHarnessTests {
         #expect(try harness(script: "/opt/homebrew/lib/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js") == .pi)
         #expect(try harness(script: "/opt/homebrew/lib/node_modules/@openai/codex/bin/codex.js") == .codex)
         #expect(try harness(script: "/usr/local/lib/node_modules/@github/copilot/npm-loader.js") == .copilot)
+        #expect(try harness(script: "/usr/local/lib/node_modules/@kilocode/cli/dist/index.js") == .kilo)
         #expect(try harness(script: "/srv/job.js") == nil, "a script no harness has is no harness")
     }
 
@@ -34,6 +36,8 @@ struct RexHarnessTests {
         #expect(claude.paneForeground == RexPaneForeground(command: "claude", harness: .claude, cwd: "/Users/alex/oppi"))
         #expect(RexHarness(processes: [Running(name: "agy")]) == .antigravity)
         #expect(RexHarness(processes: [Running(name: "cursor-agent")]) == .cursor)
+        #expect(RexHarness(processes: [Running(name: "kilo")]) == .kilo)
+        #expect(RexHarness(processes: [Running(name: "kilocode")]) == .kilo)
     }
 
     /// A tool a harness runs in front of it still shows the harness above it; a
@@ -77,5 +81,79 @@ struct RexHarnessTests {
             guard let mark = harness.mark else { continue }
             #expect(UIImage(named: mark) != nil, "\(harness) has no image \(mark)")
         }
+    }
+
+    /// `SSHTerminalAgentDetection` derives from `RexHarness`, resolving every
+    /// coding agent and its aliases (`agy`/`antigravity`, `vibe`, `kilo`) while
+    /// excluding non-agent multiplexers (`herdr`).
+    @Test func agentDetectionStaysInParityWithRexHarness() {
+        #expect(!RexHarness.herdr.isAgent)
+        #expect(!SSHTerminalAgentDetection.agentApps.contains("herdr"))
+        #expect(!SSHTerminalAgentDetection.agents.contains { $0.id == "herdr" })
+
+        for harness in RexHarness.allCases {
+            for alias in harness.names {
+                let expected = harness.isAgent ? harness.rawValue : nil
+                #expect(
+                    SSHTerminalAgentDetection.agentName(alias) == expected,
+                    "alias \(alias) should resolve to \(expected ?? "nil")"
+                )
+            }
+        }
+
+        #expect(SSHTerminalAgentDetection.agentName("agy") == "agy")
+        #expect(SSHTerminalAgentDetection.agentName("antigravity") == "agy")
+        #expect(SSHTerminalAgentDetection.agentName("antigravity-cli") == "agy")
+        #expect(SSHTerminalAgentDetection.agentName("Antigravity_v2") == "agy")
+        #expect(SSHTerminalAgentDetection.agentName("vibe") == "vibe")
+        #expect(SSHTerminalAgentDetection.agentName("herdr") == nil)
+        #expect(SSHTerminalAgentDetection.agentName("herdr-client") == nil)
+        #expect(SSHTerminalAgentDetection.agentName("kilo") == "kilo")
+        #expect(SSHTerminalAgentDetection.agentName("kilocode") == "kilo")
+        #expect(SSHTerminalAgentDetection.agentName("open-code") == "opencode")
+        #expect(SSHTerminalAgentDetection.agentName("claudette") == nil)
+        #expect(SSHTerminalAgentDetection.agentName("terraform") == nil)
+    }
+
+    /// Antigravity (`agy`/`antigravity`), `vibe`, and `kilo` get agent keybar
+    /// detection, Return-to-Send morphing, and one-tap comment delivery, while
+    /// `herdr` (a terminal multiplexer) keeps the shell's keys.
+    @Test func antigravityAndNewlyUnifiedHarnessesActivateAgentKeybarAndCommentSend() {
+        let enter = [SSHTerminalKeyStroke(key: GHOSTTY_KEY_ENTER, text: "", modifiers: 0, label: "Enter")]
+        for (app, expected) in [
+            ("agy", "agy"),
+            ("antigravity", "agy"),
+            ("antigravity-cli", "agy"),
+            ("vibe", "vibe"),
+            ("kilo", "kilo"),
+            ("kilocode", "kilo"),
+        ] {
+            let root = SSHTerminalProgramStatusStore.Record(
+                id: "", state: GHOSTTY_PROGRAM_STATUS_STATE_IDLE,
+                kind: GHOSTTY_PROGRAM_STATUS_KIND_NONE, progress: -1,
+                app: app, title: "", message: "",
+                revision: 1, notice: 1, reportedAt: .now
+            )
+            #expect(SSHTerminalAgentDetection.agentApp(root: root, app: app) == expected)
+            #expect(SSHTerminalAgentDetection.keymapProgram(root: root, app: app) == expected)
+            let keys = SSHTerminalAgentKeys(root: root, app: app, interrupt: [])
+            #expect(keys.isAgent)
+            #expect(keys.role(for: enter) == .send)
+            #expect(SSHTerminalCommentDelivery(root: root, app: app, bracketedPaste: true) == .send)
+            #expect(SSHTerminalCommentDelivery(root: root, app: app, bracketedPaste: false) == .paste)
+        }
+
+        let herdrRoot = SSHTerminalProgramStatusStore.Record(
+            id: "", state: GHOSTTY_PROGRAM_STATUS_STATE_IDLE,
+            kind: GHOSTTY_PROGRAM_STATUS_KIND_NONE, progress: -1,
+            app: "herdr", title: "", message: "",
+            revision: 1, notice: 1, reportedAt: .now
+        )
+        #expect(SSHTerminalAgentDetection.agentApp(root: herdrRoot, app: "herdr") == nil)
+        #expect(SSHTerminalAgentDetection.keymapProgram(root: herdrRoot, app: "herdr") == "shell")
+        let herdrKeys = SSHTerminalAgentKeys(root: herdrRoot, app: "herdr", interrupt: [])
+        #expect(!herdrKeys.isAgent)
+        #expect(herdrKeys.role(for: enter) == nil)
+        #expect(SSHTerminalCommentDelivery(root: herdrRoot, app: "herdr", bracketedPaste: true) == .paste)
     }
 }

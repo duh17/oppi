@@ -25,6 +25,7 @@ enum RexHarness: String, CaseIterable, Sendable {
     case crush
     case grok
     case vibe
+    case kilo
 
     /// What the harness calls itself.
     var title: String {
@@ -47,12 +48,20 @@ enum RexHarness: String, CaseIterable, Sendable {
         case .crush: "Crush"
         case .grok: "Grok"
         case .vibe: "Vibe"
+        case .kilo: "Kilo"
         }
+    }
+
+    /// Whether this harness is a coding agent rather than a terminal
+    /// multiplexer (`herdr`). `SSHTerminalAgentDetection` uses this so a Herdr
+    /// client keeps the shell's keys and stays out of agent pickers.
+    var isAgent: Bool {
+        self != .herdr
     }
 
     /// Program names: an executable, script, or OSC 7501 `app` with one of
     /// these basenames is the harness.
-    private var names: [String] {
+    var names: [String] {
         switch self {
         case .claude: ["claude", "claude-code"]
         case .antigravity: ["agy", "antigravity", "antigravity-cli"]
@@ -60,6 +69,7 @@ enum RexHarness: String, CaseIterable, Sendable {
         case .amp: ["amp", "amp-local"]
         case .kimi: ["kimi", "kimi-code"]
         case .qwen: ["qwen", "qwen-code"]
+        case .kilo: ["kilo", "kilo-code", "kilocode"]
         default: [rawValue]
         }
     }
@@ -77,6 +87,7 @@ enum RexHarness: String, CaseIterable, Sendable {
         case .qwen: ["/@qwen-code/qwen-code/"]
         case .crush: ["/@charmland/crush/"]
         case .vibe: ["/vibe/_bin/vibe-rs"]
+        case .kilo: ["/@kilocode/cli/"]
         default: []
         }
     }
@@ -102,8 +113,16 @@ enum RexHarness: String, CaseIterable, Sendable {
         case .kimi: "rex-provider-kimi"
         case .grok: "rex-provider-xai"
         case .vibe: "rex-provider-mistral"
-        case .aider, .goose: nil
+        case .aider, .goose, .kilo: nil
         }
+    }
+
+    /// The harness an already-normalized OSC 7501 `app` or executable basename
+    /// names; nil for anything else.
+    init?(appName: String) {
+        guard !appName.isEmpty,
+              let found = Self.allCases.first(where: { $0.names.contains(appName) }) else { return nil }
+        self = found
     }
 
     /// The harness a name (`claude`, `/opt/homebrew/bin/pi`, `-zsh`) or a path

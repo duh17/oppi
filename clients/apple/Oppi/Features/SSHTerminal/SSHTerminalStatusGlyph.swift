@@ -417,12 +417,13 @@ extension SSHTerminalProgramStatusPresentation {
     @MainActor
     static func detailRows(
         store: SSHTerminalProgramStatusStore,
-        isStopped: Bool
+        isStopped: Bool,
+        seenAt: Date? = .distantFuture
     ) -> [SSHTerminalStatusRow] {
         var records = store.subtree()
         if let root = store.root { records.insert(root, at: 0) }
         return records.compactMap { record in
-            guard let status = status(of: record, isStopped: isStopped) else { return nil }
+            guard let status = status(of: record, isStopped: isStopped, seenAt: seenAt) else { return nil }
             let title = remoteText(message: "", title: record.title)
             let app = SSHTerminalDisplayText.sanitized(record.app, limit: SSHTerminalDisplayText.titleLimit)
             let name = title.isEmpty ? (app.isEmpty ? "Program" : app) : title

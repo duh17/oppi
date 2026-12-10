@@ -1,18 +1,24 @@
 import UIKit
 
-/// `oppi://terminal/rex?session=&block=`: opens the SSH terminal on one Rex pane.
+/// `oppi://terminal/rex?session=&block=[&server=]`: opens the SSH terminal on
+/// one Rex pane.
 ///
 /// Open-only: the link never types or runs anything. The saved SSH host comes
-/// from the server the link belongs to (the chat it was tapped in, else the
-/// active server) through `SSHTerminalHostMatch`. Sign-in is the terminal's
-/// own, so Face ID for the key works as it does for any host; a Rex reached
-/// over Tailscale needs none.
+/// from the server the link belongs to (its own `?server=`, else the chat it
+/// was tapped in, else the active server) through `SSHTerminalHostMatch`.
+/// Sign-in is the terminal's own, so Face ID for the key works as it does for
+/// any host; a Rex reached over Tailscale needs none.
 extension AppOpener {
     func performTerminal(_ open: TerminalOpen, generation: UInt64) async -> AppOpenOutcome {
-        let serverId = open.sourceServerID ?? windowServerId
+        let resolved = TerminalLinkRoute.resolveServer(
+            for: open,
+            activeServerID: windowServerId,
+            servers: serverStore.servers.map { (id: $0.id, host: $0.host) }
+        )
+        let serverId = resolved.serverID
         let route = TerminalLinkRoute.decide(
             link: open.link,
-            serverHost: serverId.flatMap { serverStore.server(for: $0)?.host },
+            serverHost: resolved.serverHost,
             profiles: SSHTerminalProfileStore().load(),
             // The Rexes this device reaches over Tailscale with no saved host:
             // the ones added by Tailscale name, which the Rex screen lists too.

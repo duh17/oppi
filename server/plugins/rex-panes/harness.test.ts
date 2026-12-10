@@ -33,6 +33,12 @@ describe("harnessOf", () => {
         ],
       }),
     ).toBe("copilot");
+    expect(
+      harnessOf({
+        command: [],
+        processes: [{ ...node, script: "/usr/local/lib/node_modules/@kilocode/cli/dist/index.js" }],
+      }),
+    ).toBe("kilo");
   });
 
   test("a native harness resolves by its executable's name, a symlinked one by its link", () => {
@@ -51,6 +57,8 @@ describe("harnessOf", () => {
     ).toBe("claude");
     expect(harnessOf({ command: [], processes: [{ name: "agy" }] })).toBe("agy");
     expect(harnessOf({ command: [], processes: [{ name: "cursor-agent" }] })).toBe("cursor-agent");
+    expect(harnessOf({ command: [], processes: [{ name: "kilo" }] })).toBe("kilo");
+    expect(harnessOf({ command: [], processes: [{ name: "kilocode" }] })).toBe("kilo");
   });
 
   test("a tool a harness runs in the foreground still shows the harness above it", () => {

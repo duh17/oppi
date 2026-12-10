@@ -1,15 +1,24 @@
 import Foundation
 
-/// `oppi://terminal/rex?session=<session id>&block=<block id>`: opens one Rex
-/// pane in the SSH terminal. Rex names a pane by its session and block ids
-/// (`session:<uuid>`, `block:<uuid>`, as `rex ls --json` and `rex split --json`
-/// print them).
+/// `oppi://terminal/rex?session=<session id>&block=<block id>[&server=<server id>]`:
+/// opens one Rex pane in the SSH terminal. Rex names a pane by its session and
+/// block ids (`session:<uuid>`, `block:<uuid>`, as `rex ls --json` and
+/// `rex split --json` print them). Optional `server` names the paired Oppi
+/// server whose host the pane lives on (matching `oppi://session/<id>?server=`).
 ///
-/// The link only opens. It carries no command, and any parameter beyond the
-/// two ids makes it invalid, so nothing a link says is ever typed or run.
+/// The link only opens. It carries no command, and any parameter beyond
+/// `session`, `block`, and `server` makes it invalid, so nothing a link says is
+/// ever typed or run.
 struct TerminalDeepLink: Equatable, Sendable {
     let sessionID: String
     let blockID: String
+    let serverID: String?
+
+    init(sessionID: String, blockID: String, serverID: String? = nil) {
+        self.sessionID = sessionID
+        self.blockID = blockID
+        self.serverID = serverID
+    }
 }
 
 enum TerminalDeepLinkError: Error, Equatable, Sendable {
@@ -60,7 +69,9 @@ struct TerminalOpen: Equatable, Sendable {
         var seen: Set<String> = []
         for item in query {
             let name = item.name.lowercased()
-            guard name == "session" || name == "block" else { return .failure(.unknownParameter(item.name)) }
+            guard name == "session" || name == "block" || name == "server" else {
+                return .failure(.unknownParameter(item.name))
+            }
             let value = item.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             // A repeated name could mean two things; refuse rather than pick one.
             guard values[name] == nil, !seen.contains(name) else { return .failure(.duplicateParameter(name)) }
@@ -69,7 +80,7 @@ struct TerminalOpen: Equatable, Sendable {
         }
         guard let session = values["session"] else { return .failure(.missing("session")) }
         guard let block = values["block"] else { return .failure(.missing("block")) }
-        return .success(TerminalDeepLink(sessionID: session, blockID: block))
+        return .success(TerminalDeepLink(sessionID: session, blockID: block, serverID: values["server"]))
     }
 }
 
@@ -103,6 +114,35 @@ enum TerminalLinkRoute: Equatable {
         case .openPane, .openHostPane, .openTailnetPane: true
         case .invalid, .noServerHost, .addHost: false
         }
+    }
+
+    /// Picks the server ID and host for `open`, preferring the link's own
+    /// `?server=` parameter over `sourceServerID` and `activeServerID`.
+    /// When `?server=` names an unpaired server, returns `(named, nil)` rather
+    /// than falling back to another server's host.
+    static func resolveServer(
+        for open: TerminalOpen,
+        activeServerID: String?,
+        servers: [(id: String, host: String)]
+    ) -> (serverID: String?, serverHost: String?) {
+        let requested: String?
+        let explicitServer: Bool
+        if case .success(let pane) = open.link, let serverID = pane.serverID {
+            requested = serverID
+            explicitServer = true
+        } else {
+            requested = open.sourceServerID ?? activeServerID
+            explicitServer = false
+        }
+        guard let requested else { return (nil, nil) }
+        if let exact = servers.first(where: { $0.id == requested }) {
+            return (exact.id, exact.host)
+        }
+        if explicitServer,
+           let normalized = servers.first(where: { WorkspaceDeepLink.fingerprintsMatch($0.id, requested) }) {
+            return (normalized.id, normalized.host)
+        }
+        return (requested, nil)
     }
 
     static func decide(

@@ -78,7 +78,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private let barStore: SSHTerminalBarStore
     private lazy var barLayout = barStore.layout
     private lazy var barCustomKeys = barStore.customKeys
-    private lazy var rexPanelSettings = barStore.rexPanel
+    lazy var rexPanelSettings = barStore.rexPanel
     /// What the bar drew on the last pass. The … menu offers its `menu`,
     /// so the menu opened now matches the bar on screen.
     private var barPlacement = SSHTerminalBarPlacement(bar: [], menu: [])
@@ -135,7 +135,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// The password prompt ended while that task was waiting on the person.
     private var passwordFillPromptEnded = false
     private var herdr = HerdrMonitor()
-    private var rex: RexMonitor
+    var rex: RexMonitor
     private var keymap = SSHTerminalKeymapLoader()
     private var keyboardUp = false
     private var controlsVisible = true
@@ -213,6 +213,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     /// confirmation can show over the terminal.
     var sendsCommentsAfterSheet = false
 
+    /// Per-pane seen slot for Rex panes shown on this screen (`SSHTerminalViewController+RexSeen.swift`).
+    let rexSeen: RexPaneSeenViewer
+
     init(
         channel: SSHTerminalChannel,
         reconnect: @escaping () -> Void,
@@ -223,9 +226,11 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         rexPaneOpener: ((RexPaneTarget) -> Void)? = nil,
         barStore: SSHTerminalBarStore = SSHTerminalBarStore(),
         dictation: SSHTerminalDictation = SSHTerminalDictation(),
-        comments: ChatReviewCommentsController = ChatReviewCommentsController()
+        comments: ChatReviewCommentsController = ChatReviewCommentsController(),
+        rexSeenStore: RexPaneSeenStore = .shared
     ) {
         self.comments = comments
+        self.rexSeen = RexPaneSeenViewer(store: rexSeenStore)
         self.rexPaneOpener = rexPaneOpener
         self.dictation = dictation
         self.barStore = barStore
@@ -315,6 +320,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // The panes beside the shown one stream while the screen shows them, so
         // a swipe slides in a pane that is already live.
         channel.rex?.isWarming = paneShown
+        syncRexPaneSeen(active: paneShown && AppScenePhase.shared.phase == .active)
         attentionFeedback.prepare()
         if presentsStatusDetailOnAppear, !presentingStatusDetail, programRollup != nil {
             presentsStatusDetailOnAppear = false
@@ -383,6 +389,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // Off screen the terminal keeps its shown pane only: the neighbours'
         // streams go back to the host.
         channel.rex?.isWarming = false
+        syncRexPaneSeen(active: false)
         passwordFillTask?.cancel()
         pasteNoticeTask?.cancel()
         copyNoticeTask?.cancel()
@@ -801,6 +808,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // longer in front, so its remote clipboard writes are dropped.
         channel.isViewed = false
         channel.rex?.isWarming = false
+        syncRexPaneSeen(active: false)
         channel.cancelPendingResize()
         stopOverviewPolls()
         keymapTask?.cancel()
@@ -1120,21 +1128,6 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         setNeedsUpdateProperties()
     }
 
-    /// What the Rex pane switcher's icon says (`SSHTerminalRexPillStatus`): the
-    /// shown pane's program status and OSC 9;4 progress, and how many other
-    /// panes need you; none of it when the person turned it off.
-    private func rexPillStatus(headline: SessionStatusKind?, progress: SSHTerminalProgressReport?) -> SSHTerminalRexPillStatus {
-        guard rexPanelSettings.showsStatusOnIcon else { return .none }
-        let state = channel.rex?.state
-        return SSHTerminalRexPillStatus(
-            // The terminal's own OSC 7501 reports, else what Rex reports for the pane.
-            headline: headline ?? state?.panes.first { $0.blockID == state?.shown }?.status,
-            progress: progress,
-            needsYou: rex.failure == nil
-                ? SSHTerminalRexPanelContent.needsYou(state: state, snapshot: rex.snapshot, sessionID: channel.rex?.sessionID) : 0
-        )
-    }
-
     /// Customize for the bottom bar (Settings > Terminal > Bottom Bar), as a
     /// sheet over the terminal.
     private func customizeBar() {
@@ -1320,7 +1313,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         let swipes = channel.rex != nil
         // A session that arrives (or reconnects) while this screen is up warms
         // its neighbours too; idempotent, so every pass may ask.
-        channel.rex?.isWarming = isSeen && AppScenePhase.shared.phase == .active
+        let active = isSeen && AppScenePhase.shared.phase == .active
+        channel.rex?.isWarming = active
+        syncRexPaneSeen(active: active)
         // One owner of "the pane on screen is the pane typing reaches": a switch
         // with no slide of its own (a pane closed in Rex, a refusal recovered, a
         // new pane) lands here. A slide owns the pixels until it ends.
@@ -1702,10 +1697,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
 
     private var programIsStopped: Bool { !channel.connected && !channel.connecting }
     private var programRollup: SessionStatusRollup? {
-        SSHTerminalProgramStatusPresentation.rollup(
-            store: channel.programStatus,
-            isStopped: programIsStopped
-        )
+        SSHTerminalProgramStatusPresentation.rollup(store: channel.programStatus, isStopped: programIsStopped, seenAt: currentRexPaneSeenAt)
     }
     private var visibleNotice: SSHTerminalNotice? {
         attention.notice(from: SSHTerminalAttention.candidates(
@@ -1713,10 +1705,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         ))
     }
     private var programStatusRows: [SSHTerminalStatusRow] {
-        SSHTerminalProgramStatusPresentation.detailRows(
-            store: channel.programStatus,
-            isStopped: programIsStopped
-        )
+        SSHTerminalProgramStatusPresentation.detailRows(store: channel.programStatus, isStopped: programIsStopped, seenAt: currentRexPaneSeenAt)
     }
     private var statusText: String {
         if channel.connected, channel.rex?.state.reconnecting == true { return "Connection lost \u{2014} reconnecting to Rex\u{2026}" }
@@ -1969,8 +1958,12 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 let own = programStatusRows
                 if !own.isEmpty { return own }
                 let state = model?.state
-                return SSHTerminalRexPanelContent.statusRows(from: state?.panes.first { $0.blockID == state?.shown }?.records ?? [])
+                return SSHTerminalRexPanelContent.statusRows(
+                    from: state?.panes.first { $0.blockID == state?.shown }?.records ?? [],
+                    seenAt: currentRexPaneSeenAt
+                )
             },
+            seenStore: rexSeen.store,
             perform: { [weak self] action, target in
                 guard let self else { return false }
                 return try await performRexPanel(action, on: target, sessionID: sessionID)
@@ -2684,6 +2677,7 @@ extension SSHTerminalViewController: PaneVisibilityObserving, PaneLiveResizing {
         let active = isSeen && AppScenePhase.shared.phase == .active
         channel.isViewed = active
         channel.rex?.isWarming = active
+        syncRexPaneSeen(active: active)
         updatePolling()
         setNeedsUpdateProperties()
     }

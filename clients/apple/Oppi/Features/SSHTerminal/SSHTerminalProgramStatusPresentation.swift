@@ -30,32 +30,38 @@ enum SSHTerminalProgramStatusPresentation {
         }
     }
 
-    /// A terminal's records are never unseen, so Done and Error settle to Idle
-    /// (Stopped once the connection ended); the resolved status has no green or
-    /// red phase. The terminal on screen already shows them, and the switcher and
-    /// attention surfaces read only blocked states. `SSHTerminalStatusHold` alone
-    /// briefly colours the button when the root just finished.
+    /// Resolves a terminal record into the shared `SessionStatusKind`.
+    ///
+    /// Pass `since` and `seenAt` for panes that track per-pane seen state
+    /// (`RexPaneSeenStore`): a `done` or `error` that finished after `seenAt`
+    /// (or with `seenAt == nil`) stays `.done` (green) or `.error` (red) until
+    /// viewed. Plain terminals on screen default to `seenAt: .distantFuture`
+    /// so `done` and `error` settle to Idle (`SSHTerminalStatusHold` briefly
+    /// holds the outcome colour).
     static func status(
         state: GhosttyProgramStatusState,
         kind: GhosttyProgramStatusKind = GHOSTTY_PROGRAM_STATUS_KIND_NONE,
-        isStopped: Bool = false
+        isStopped: Bool = false,
+        since: Date = .distantPast,
+        seenAt: Date? = .distantFuture
     ) -> SessionStatusKind? {
         guard let programState = programState(state) else { return nil }
         let programKind = programState == .blocked ? programKind(kind) : nil
         return SessionStatusKind.resolve(
             state: programState,
             kind: programKind,
-            since: .distantPast, // with `seenAt` below: never newer than seen
+            since: since,
             isStopped: isStopped,
-            seenAt: .distantFuture
+            seenAt: seenAt
         )
     }
 
     static func status(
         of record: SSHTerminalProgramStatusStore.Record,
-        isStopped: Bool = false
+        isStopped: Bool = false,
+        seenAt: Date? = .distantFuture
     ) -> SessionStatusKind? {
-        status(state: record.state, kind: record.kind, isStopped: isStopped)
+        status(state: record.state, kind: record.kind, isStopped: isStopped, since: record.since, seenAt: seenAt)
     }
 
     /// Nil when no program has reported. The root record is the roll-up root;
@@ -63,10 +69,11 @@ enum SSHTerminalProgramStatusPresentation {
     @MainActor
     static func rollup(
         store: SSHTerminalProgramStatusStore,
-        isStopped: Bool
+        isStopped: Bool,
+        seenAt: Date? = .distantFuture
     ) -> SessionStatusRollup? {
-        let root = store.root.flatMap { status(of: $0, isStopped: isStopped) }
-        let others = store.subtree().compactMap { status(of: $0, isStopped: isStopped) }
+        let root = store.root.flatMap { status(of: $0, isStopped: isStopped, seenAt: seenAt) }
+        let others = store.subtree().compactMap { status(of: $0, isStopped: isStopped, seenAt: seenAt) }
         guard root != nil || !others.isEmpty else { return nil }
         return SessionStatusRollup(root: root, others: others)
     }

@@ -465,6 +465,7 @@ final class HarnessLaunchReset {
         FeatureEducationTipPresentationCoordinator.shared.resetForTesting()
         InlineVideoStillFrameStore.shared.removeAll()
         FileBrowserViewOptionsStore.shared.resetForTesting()
+        RexPaneSeenStore.shared.reset()
     }
 }
 

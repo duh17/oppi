@@ -84,6 +84,48 @@ struct SSHTerminalProgramStatusPresentationTests {
         #expect(error == .stopped)
     }
 
+    @Test func backgroundDoneAndErrorStayUnseenUntilViewed() {
+        let earlier = Date(timeIntervalSince1970: 1_000)
+        let finished = Date(timeIntervalSince1970: 2_000)
+        let viewed = Date(timeIntervalSince1970: 2_500)
+        let laterFinish = Date(timeIntervalSince1970: 3_000)
+
+        #expect(SSHTerminalProgramStatusPresentation.status(
+            state: GHOSTTY_PROGRAM_STATUS_STATE_DONE, since: finished, seenAt: nil
+        ) == .done)
+        #expect(SSHTerminalProgramStatusPresentation.status(
+            state: GHOSTTY_PROGRAM_STATUS_STATE_ERROR, since: finished, seenAt: earlier
+        ) == .error)
+        #expect(SSHTerminalProgramStatusPresentation.status(
+            state: GHOSTTY_PROGRAM_STATUS_STATE_DONE, since: finished, seenAt: viewed
+        ) == .idle)
+        #expect(SSHTerminalProgramStatusPresentation.status(
+            state: GHOSTTY_PROGRAM_STATUS_STATE_ERROR, isStopped: true, since: finished, seenAt: viewed
+        ) == .stopped)
+
+        let store = SSHTerminalProgramStatusStore()
+        var clock = ContinuousClock.now
+        store.apply(report(GHOSTTY_PROGRAM_STATUS_STATE_WORKING, app: "agy"), at: clock, date: earlier)
+        clock += .seconds(1)
+        store.apply(report(GHOSTTY_PROGRAM_STATUS_STATE_DONE, app: "agy"), at: clock, date: finished)
+        #expect(SSHTerminalProgramStatusPresentation.rollup(store: store, isStopped: false, seenAt: nil)?.headline == .done)
+        #expect(SSHTerminalProgramStatusPresentation.rollup(store: store, isStopped: false, seenAt: earlier)?.headline == .done)
+        #expect(SSHTerminalProgramStatusPresentation.detailRows(store: store, isStopped: false, seenAt: earlier).first?.status == .done)
+
+        // Repeated done report keeps its original `since` so an already-viewed outcome stays seen.
+        clock += .seconds(1)
+        store.apply(report(GHOSTTY_PROGRAM_STATUS_STATE_DONE, app: "agy"), at: clock, date: laterFinish)
+        #expect(SSHTerminalProgramStatusPresentation.rollup(store: store, isStopped: false, seenAt: viewed)?.headline == .idle)
+
+        // A new run that ends in error advances `since` and becomes unseen again.
+        clock += .seconds(1)
+        store.apply(report(GHOSTTY_PROGRAM_STATUS_STATE_WORKING, app: "agy"), at: clock, date: laterFinish)
+        clock += .seconds(1)
+        store.apply(report(GHOSTTY_PROGRAM_STATUS_STATE_ERROR, app: "agy"), at: clock, date: laterFinish)
+        #expect(SSHTerminalProgramStatusPresentation.rollup(store: store, isStopped: false, seenAt: viewed)?.headline == .error)
+        #expect(SSHTerminalProgramStatusPresentation.detailRows(store: store, isStopped: false, seenAt: viewed).first?.status == .error)
+    }
+
     @Test func aTerminalTreeRollsUpWithoutCountingTheRootTwice() {
         let store = SSHTerminalProgramStatusStore()
         store.apply(report(GHOSTTY_PROGRAM_STATUS_STATE_WORKING, app: "deploy"))

@@ -46,6 +46,7 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
     private let sessionState: () -> RexSessionState?
     private let sessionID: String?
     private let statusRows: () -> [SSHTerminalStatusRow]
+    private let seenStore: RexPaneSeenStore
     /// What a row's action does, by the terminal that shows this session: it
     /// owns the confirmation (which is an alert over this panel) and Rex's own
     /// calls. True closes the panel; it stays up while Rex reports the change
@@ -58,6 +59,7 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
         sessionID: String?,
         sessionState: @escaping () -> RexSessionState?,
         statusRows: @escaping () -> [SSHTerminalStatusRow],
+        seenStore: RexPaneSeenStore = .shared,
         perform: @escaping (SSHTerminalRexPanelAction, SSHTerminalRexPanelTarget) async throws -> Bool
     ) {
         self.monitor = monitor
@@ -65,6 +67,7 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
         self.sessionID = sessionID
         self.sessionState = sessionState
         self.statusRows = statusRows
+        self.seenStore = seenStore
         performAction = perform
     }
 
@@ -84,7 +87,8 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
     var sections: [SSHTerminalOverviewSection] {
         Self.sections(
             settings: settings, sessionID: sessionID, state: sessionState(),
-            snapshot: monitor.snapshot, statusRows: statusRows()
+            snapshot: monitor.snapshot, statusRows: statusRows(),
+            seenAt: { [seenStore] in seenStore.seenAt(sessionID: $0, blockID: $1) }
         )
     }
 
@@ -115,7 +119,8 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
         sessionID: String?,
         state: RexSessionState?,
         snapshot: RexSnapshot?,
-        statusRows: [SSHTerminalStatusRow]
+        statusRows: [SSHTerminalStatusRow],
+        seenAt: (String, String) -> Date? = { _, _ in nil }
     ) -> [SSHTerminalOverviewSection] {
         var sections: [SSHTerminalOverviewSection] = []
         func heading(_ id: String, _ title: String, symbol: String) -> SSHTerminalOverviewRow {
@@ -155,7 +160,8 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
             for (index, pane) in state.panes.enumerated() {
                 // Rex's own report for the pane first (it is live), else the host snapshot.
                 let reported = current?.allPanes.first { $0.blockID == pane.blockID }
-                let status = pane.status ?? reported?.status
+                let paneSeenAt = sessionID.flatMap { seenAt($0, pane.blockID) }
+                let status = pane.status(seenAt: paneSeenAt) ?? reported?.status(seenAt: paneSeenAt)
                 let identifier = "\(identifierPrefix).pane.\(pane.blockID)"
                 rows.append(.init(
                     id: "pane|\(pane.blockID)", title: pane.name,
@@ -188,9 +194,9 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
                 // others: a tap opens any of them, and closing the rest is only
                 // offered on the row of the session this terminal is in.
                 let others = snapshot.sessions.filter { $0.sessionID != sessionID }
-                if let current { rows.append(sessionRow(current, isCurrent: true)) }
+                if let current { rows.append(sessionRow(current, isCurrent: true, seenAt: seenAt)) }
                 for session in others {
-                    rows.append(sessionRow(session, isCurrent: false))
+                    rows.append(sessionRow(session, isCurrent: false, seenAt: seenAt))
                 }
                 if others.isEmpty {
                     rows.append(.init(
@@ -234,14 +240,19 @@ final class SSHTerminalRexPanelContent: SSHTerminalOverviewContent {
     /// them need you, and its headline status. A tap opens its opening pane
     /// (`RexSnapshot.Session.openingPane`), which a session with no panes has
     /// none of; its actions still act on it, through `targetSessionID`.
-    private static func sessionRow(_ session: RexSnapshot.Session, isCurrent: Bool) -> SSHTerminalOverviewRow {
+    private static func sessionRow(
+        _ session: RexSnapshot.Session,
+        isCurrent: Bool,
+        seenAt: (String, String) -> Date?
+    ) -> SSHTerminalOverviewRow {
         let panes = session.allPanes
         let identifier = "\(identifierPrefix).session.\(session.sessionID)"
+        let statuses = panes.compactMap { $0.status(seenAt: seenAt(session.sessionID, $0.blockID)) }
         return .init(
             id: "session|\(session.sessionID)", title: session.displayName,
             kind: .item(
                 subtitle: RexSnapshot.paneSummary(panes: panes.count, needsYou: session.needsYou), focused: false,
-                status: SessionStatusRollup(root: nil, others: panes.compactMap(\.status)).headline.map { .known($0) } ?? .none
+                status: SessionStatusRollup(root: nil, others: statuses).headline.map { .known($0) } ?? .none
             ),
             focus: session.openingPane.map { .init(scope: session.sessionID, id: $0.blockID, isGroup: false) },
             accessibilityID: identifier,
@@ -475,9 +486,11 @@ struct SSHTerminalRexPanelClose: Equatable, Sendable {
 extension SSHTerminalRexPanelContent {
     /// The status rows of a pane from the records Rex reports for it, root
     /// first, for when the terminal's own stream has carried none.
-    static func statusRows(from records: [SSHTerminalPaneRecord]) -> [SSHTerminalStatusRow] {
+    static func statusRows(from records: [SSHTerminalPaneRecord], seenAt: Date? = nil) -> [SSHTerminalStatusRow] {
         records.sorted { $0.id.isEmpty && !$1.id.isEmpty }.compactMap { record in
-            guard let status = SSHTerminalPaneRecord.status(state: record.state, kind: record.kind) else { return nil }
+            guard let status = SSHTerminalPaneRecord.status(
+                state: record.state, kind: record.kind, since: record.updatedAt, seenAt: seenAt
+            ) else { return nil }
             let app = SSHTerminalDisplayText.sanitized(record.app ?? "", limit: SSHTerminalDisplayText.titleLimit)
             return SSHTerminalStatusRow(
                 id: record.id.isEmpty ? "root" : record.id,

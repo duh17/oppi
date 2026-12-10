@@ -428,7 +428,7 @@ struct SSHTerminalBarOfferTests {
         let choices = SSHTerminalCustomKey.ShowFor.choices
         #expect(Array(choices.prefix(2)) == [.all, .shell])
         #expect(Set(choices.dropFirst(2)) == Set(SSHTerminalAgentDetection.agentApps.map { .agent($0) }))
-        #expect(Array(choices.dropFirst(2).prefix(3)).map(\.title) == ["pi", "Claude Code", "Codex"])
+        #expect(Array(choices.dropFirst(2).prefix(3)).map(\.title) == ["Claude Code", "pi", "Codex"])
     }
 
     @Test func aKeyForAnotherProgramIsNeitherDrawnNorInTheMenuEvenWhenTurnedOff() {
