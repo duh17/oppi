@@ -1,6 +1,9 @@
 // Cohere Transcribe 2 — safetensors header reader, bfloat16 and per-row int8
 // quantization math, packed model manifest types, and memory-mapped weight store.
 //
+// `CohereInt8RowQuantizer` computes what Yuwp's `cohere_quantize_q8` kernel does,
+// after cohere-metal's `quantize_rows` (commit 03ee5b8, credited below).
+//
 // The memory-mapped `makeBuffer(bytesNoCopy:...)` weight-loading approach in
 // `CohereWeightStore` is adapted from cohere-metal
 // (https://github.com/BradleyFarquharson/cohere-metal, commit 03ee5b8):

@@ -1,9 +1,10 @@
 import UIKit
 
-/// One text an extension gives the model, pushed from its detail or tool page: a
-/// prompt section's Markdown, or a tool's JSON Schema. It is the full-screen
-/// reader with its own floating Back, so the stack's bar hides while it shows.
-/// The text is in memory (the detail answer), so there is nothing to load.
+/// One text already in memory, pushed as a page of its own: a prompt section's
+/// Markdown or a tool's JSON Schema from an extension's detail or tool page (or
+/// the Context inspector), or a third-party notice from Settings ›
+/// Acknowledgements. It is the full-screen reader with its own floating Back, so
+/// the stack's bar hides while it shows. There is nothing to load.
 @MainActor
 final class ServerExtensionReaderViewController: UIViewController, NavigationBarHiding {
     /// What the reader shows.

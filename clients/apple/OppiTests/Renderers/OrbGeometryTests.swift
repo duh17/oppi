@@ -513,14 +513,6 @@ struct ThinkingOrbAttributionTests {
         #expect(ThinkingOrbAttribution.originalDesignURLString == "https://github.com/Jakubantalik/thinking-orbs")
         #expect(ThinkingOrbAttribution.swiftPortURLString == "https://github.com/haplollc/ThinkingOrbs")
     }
-    /// `Shared/Renderers/Orbs/LICENSE` is copied into the test bundle (project.yml), so this reads
-    /// the file the repository ships rather than a path computed from this source file.
-    @Test func bundledLicenseFileKeepsBothCopyrights() throws {
-        let license = try String(contentsOf: TestFixtures.url("LICENSE"), encoding: .utf8)
-        #expect(license.contains("Haplo LLC"))
-        #expect(license.contains("Jakub Antalik"))
-        #expect(license.contains("MIT License"))
-    }
 }
 
 private func centered(_ dot: OrbDot, _ size: Double) -> SIMD3<Double> {

@@ -1,4 +1,10 @@
 // Cohere Transcribe 2 — FastConformer encoder Metal 4 runtime.
+//
+// Port of Yuwp's `CohereEncoder` (`CohereAsrV2Encoder`, transformers, Apache-2.0)
+// and its tensor-op products (`CohereEncoderKernels`) onto Metal 4 without MLX. The
+// Conformer blocks' per-row int8 linears follow cohere-metal 03ee5b8's `gemm_q8`
+// directly, and the cross-attention key/value preparation its
+// `cross_kv_norm_transpose` through Yuwp (see `CohereEncoder.metal`).
 
 import Foundation
 import Metal

@@ -1,5 +1,10 @@
 // Cohere Transcribe 2 — on-device Metal 4 batch engine actor.
 //
+// The batch path is Yuwp's `CohereTranscriber.transcribe`: audio over 35 s split at
+// quiet points (`CohereAudioFrontEnd.chunkRanges`), each chunk encoded and decoded
+// greedily, and the chunks' text joined as its `join` does (here
+// `CohereTokenizer.joinChunks`).
+//
 // Public entry point for Oppi's on-device Cohere dictation: loads a packed
 // directory produced by `CohereConverter`, prebuilds every Metal 4 pipeline
 // from `Cohere.metallib`, and runs batch transcription on 16 kHz mono Float32 PCM.

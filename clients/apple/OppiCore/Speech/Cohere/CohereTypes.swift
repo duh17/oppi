@@ -1,3 +1,8 @@
+// Cohere Transcribe 2 — device support, packed model format, errors, and stage timings.
+//
+// The checkpoint, tokenizer, and alignment-head errors follow Yuwp's
+// `CohereTranscribeError`; the rest are Oppi's.
+
 import Foundation
 import Metal
 

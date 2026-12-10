@@ -115,10 +115,49 @@ targets:
           - "Resources/PrivacyInfo.xcprivacy"
           # Contributor note beside the highlighter; nothing in the app reads it.
           - "Core/Formatting/SYNTAX-HIGHLIGHTING.md"
+          # Third-party notices, pinned as resources below.
+          - "Resources/CohereTranscribe-NOTICE.txt"
+          - "Resources/GhosttyVt-LICENSE.txt"
+          - "Resources/GitLogo-LICENSE.txt"
+          - "Resources/MultiplexerLogos-NOTICE.txt"
+          - "Resources/TailscaleKit-LICENSES.md"
+          - "Resources/Fonts/LICENSES.md"
+          - "Resources/VegaEngine/VegaEngine-LICENSES.md"
+          - "Features/Rex/Resources/RexHarnessMarks-NOTICE.txt"
       - path: Oppi/Resources/AppIcon.icon
         type: file
         buildPhase: resources
       - path: Oppi/Resources/PrivacyInfo.xcprivacy
+        type: file
+        buildPhase: resources
+      # Third-party notices: Settings › Acknowledgements lists and shows each one,
+      # and `SettingsAcknowledgementsTests` reads each from the built app. Named
+      # here, so they ship whatever file types the groups above copy.
+      - path: Oppi/Resources/CohereTranscribe-NOTICE.txt
+        type: file
+        buildPhase: resources
+      - path: Oppi/Resources/GhosttyVt-LICENSE.txt
+        type: file
+        buildPhase: resources
+      - path: Oppi/Resources/GitLogo-LICENSE.txt
+        type: file
+        buildPhase: resources
+      - path: Oppi/Resources/MultiplexerLogos-NOTICE.txt
+        type: file
+        buildPhase: resources
+      - path: Oppi/Resources/TailscaleKit-LICENSES.md
+        type: file
+        buildPhase: resources
+      - path: Oppi/Resources/Fonts/LICENSES.md
+        type: file
+        buildPhase: resources
+      - path: Oppi/Resources/VegaEngine/VegaEngine-LICENSES.md
+        type: file
+        buildPhase: resources
+      - path: Oppi/Features/Rex/Resources/RexHarnessMarks-NOTICE.txt
+        type: file
+        buildPhase: resources
+      - path: Shared/Renderers/Orbs/LICENSE
         type: file
         buildPhase: resources
       # Install & Start sends this over SSH (`SSHInstallScript`). The repo-root
@@ -136,6 +175,7 @@ targets:
       - path: Shared
         type: group
         excludes:
+          # Pinned as a resource with the other notices above.
           - "Renderers/Orbs/LICENSE"
       # Debug harnesses and screenshot previews (and their fixtures). UI and E2E
       # tests launch the Debug app with harness launch arguments, so the folder
@@ -786,10 +826,6 @@ targets:
       # Cross-language contract fixtures: tests read them from the bundle, never by source path.
       - path: ../../protocol
         type: folder
-        buildPhase: resources
-      # The Orb attribution license test reads the shipped LICENSE file.
-      - path: Shared/Renderers/Orbs/LICENSE
-        type: file
         buildPhase: resources
     dependencies:
       - target: Oppi

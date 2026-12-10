@@ -31,7 +31,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
 | **Experiments** | **Live Voice**, **Live Activity**, **Calendar Events** (all off by default) |
-| **Storage & About** | **Clear Local Cache**, version, **Support & Contact** |
+| **Storage & About** | **Clear Local Cache**, version, **Acknowledgements** (the third-party notices the app carries), **Support & Contact** |
 
 ### Chat
 

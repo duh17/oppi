@@ -1,5 +1,10 @@
 // Cohere Transcribe 2 — Transformer decoder Metal 4 runtime (per-row int8 weights).
 //
+// Port of Yuwp's decoder (`CohereDecoder`, `CohereDecoderKernels`: the per-row int8
+// step and prompt prefill it took from cohere-metal 03ee5b8) and greedy loop
+// (`CohereTranscriber.greedyDecode`; the repetition stop grows its `isRepeating`)
+// onto Metal 4 without MLX.
+//
 // Runs the prompt in one prefill pass (each matrix read once for every prompt
 // token), then the greedy generation loop through the single-token step kernels,
 // with 4-step GPU lookahead and repetition detection. The self-attention cache is

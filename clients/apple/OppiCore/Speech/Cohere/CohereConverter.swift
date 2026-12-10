@@ -1,5 +1,12 @@
 // Cohere Transcribe 2 — streaming safetensors -> packed model converter.
 //
+// Writes once the layout Yuwp builds at every load (`CohereWeights`, `CohereEncoder`,
+// `CohereDecoder`): q/k/v and gate/up stacked into one matrix each, every decoder
+// layer's cross-attention keys and values in one stack, and BatchNorm folded into a
+// scale and shift (`CohereBatchNorm`). The decoder's matrices and the encoder blocks'
+// linears are per-row int8 (`CohereInt8RowQuantizer`), as Yuwp's `cohere_quantize_q8`
+// quantizes its decoder after cohere-metal's `quantize_rows`.
+//
 // Reads a Hugging Face snapshot directory (model.safetensors + JSON config/tokenizer
 // files) tensor by tensor, writes to `<output>.partial`, and atomically renames to
 // `<output>`. Packs fp32 `aux_ctc.*` timing heads into `timing-heads.bin` when

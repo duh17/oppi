@@ -1,5 +1,12 @@
 // Cohere Transcribe 2 — BPE tokenizer (encode + decode) & prompt builder.
 //
+// Yuwp tokenizes with swift-transformers' `Tokenizers` 1.4.0 (Apache-2.0,
+// https://github.com/huggingface/swift-transformers); this file adapts its BPE merge
+// loop and merge table (`BPETokenizer.swift`: "Copyright © 2019 Hugging Face. All
+// rights reserved."), its precompiled-charsmap normalizer (`Normalizer.swift`), and
+// its byte-fallback decoding (`Decoder.swift`). Chunk joining is Yuwp's
+// (`CohereTranscriber.join`).
+//
 // Reads `tokenizer.json` and optional `processor_config.json`:
 // - Encoding follows tokenizer.json's added_tokens splitting, normalizer pipeline
 //   (Sequence, Precompiled SentencePiece charsmap, Replace string/regex, Strip, Prepend),

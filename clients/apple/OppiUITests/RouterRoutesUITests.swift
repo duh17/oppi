@@ -329,7 +329,7 @@ final class RouterRoutesUITests: XCTestCase, PreviewUITestCase {
             ("settings.sshTerminal", "Terminal", []),
             ("settings.row.privacy", "Privacy & Security", []),
             ("settings.row.experiments", "Experiments", []),
-            ("settings.row.storage", "Storage & About", []),
+            ("settings.row.storage", "Storage & About", [("settings.storage.acknowledgements", "Acknowledgements")]),
         ]
         for page in pages {
             let row = reveal(app.buttons[page.row])

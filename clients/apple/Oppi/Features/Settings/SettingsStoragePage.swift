@@ -1,11 +1,12 @@
 import UIKit
 
-/// Settings > Storage & About: the app version, the Support & Contact link, the
-/// size of what Oppi caches from servers on this device, and Clear Local Cache
+/// Settings > Storage & About: the app version, Acknowledgements (the
+/// third-party notices the app carries), the Support & Contact link, the size
+/// of what Oppi caches from servers on this device, and Clear Local Cache
 /// behind a confirmation. The cache itself is `LocalCache`.
 final class SettingsStorageViewController: ListScreenController<SettingsStorageViewController.Section, SettingsStorageViewController.Item> {
     enum Section: Hashable, Sendable { case about, support, cache }
-    enum Item: Hashable, Sendable { case version, support, cacheSize, clearCache }
+    enum Item: Hashable, Sendable { case version, acknowledgements, support, cacheSize, clearCache }
 
     private let root: AppRootEnvironment
 
@@ -32,7 +33,7 @@ final class SettingsStorageViewController: ListScreenController<SettingsStorageV
 
     override func sections() -> [ListSection<Section, Item>] {
         [
-            ListSection(.about, items: [.version]),
+            ListSection(.about, items: [.version, .acknowledgements]),
             ListSection(
                 .support,
                 footer: String(localized: "Where to report a problem or ask for help. Opens using your Open Links setting."),
@@ -48,7 +49,7 @@ final class SettingsStorageViewController: ListScreenController<SettingsStorageV
 
     override func inputs(of item: Item) -> AnyHashable {
         switch item {
-        case .version, .support: AnyHashable(0)
+        case .version, .acknowledgements, .support: AnyHashable(0)
         case .cacheSize: AnyHashable(cacheSizeText)
         case .clearCache: AnyHashable(isClearing)
         }
@@ -80,14 +81,28 @@ final class SettingsStorageViewController: ListScreenController<SettingsStorageV
         }
     }
 
+    private lazy var acknowledgementsRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, _ in
+        cell.configure(
+            title: String(localized: "Acknowledgements"),
+            image: nil,
+            value: nil,
+            identifier: "settings.storage.acknowledgements"
+        ) { [weak self] in
+            guard let self else { return }
+            Router.push(SettingsAcknowledgementsViewController(root: root), from: self)
+        }
+    }
+
     override func prepareRegistrations() {
-        _ = (actionRow, supportRow)
+        _ = (actionRow, supportRow, acknowledgementsRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .clearCache: collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
         case .support: collectionView.dequeueConfiguredReusableCell(using: supportRow, for: indexPath, item: item)
+        case .acknowledgements:
+            collectionView.dequeueConfiguredReusableCell(using: acknowledgementsRow, for: indexPath, item: item)
         case .version, .cacheSize: super.dequeue(item, at: indexPath)
         }
     }
@@ -104,7 +119,7 @@ final class SettingsStorageViewController: ListScreenController<SettingsStorageV
             content.text = String(localized: "Local Cache")
             content.secondaryText = cacheSizeText ?? String(localized: "Calculating…")
             cell.accessibilityIdentifier = "settings.storage.cacheSize"
-        case .support, .clearCache:
+        case .acknowledgements, .support, .clearCache:
             break
         }
         cell.contentConfiguration = content
