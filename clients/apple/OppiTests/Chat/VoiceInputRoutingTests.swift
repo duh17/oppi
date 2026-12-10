@@ -10,13 +10,13 @@ struct VoiceInputRoutingTests {
             engine == .classicDictation || engine == .modernSpeech
         }
 
-        let resolved = await resolver.resolveEngine(
+        let resolved = await resolver.resolveRoute(
             mode: .onDevice,
             fallback: .classicDictation,
             locale: Locale(identifier: "en-US")
         )
 
-        #expect(resolved == .classicDictation)
+        #expect(resolved.engine == .classicDictation)
     }
 
     @Test func onDeviceKeepsModernSpeechWhenAvailable() async {
@@ -24,13 +24,13 @@ struct VoiceInputRoutingTests {
             engine == .modernSpeech
         }
 
-        let resolved = await resolver.resolveEngine(
+        let resolved = await resolver.resolveRoute(
             mode: .onDevice,
             fallback: .modernSpeech,
             locale: Locale(identifier: "en-US")
         )
 
-        #expect(resolved == .modernSpeech)
+        #expect(resolved.engine == .modernSpeech)
     }
 
     @Test func onDeviceFallsBackToClassicDictation() async {
@@ -38,25 +38,25 @@ struct VoiceInputRoutingTests {
             engine == .classicDictation
         }
 
-        let resolved = await resolver.resolveEngine(
+        let resolved = await resolver.resolveRoute(
             mode: .onDevice,
             fallback: .modernSpeech,
             locale: Locale(identifier: "en-US")
         )
 
-        #expect(resolved == .classicDictation)
+        #expect(resolved.engine == .classicDictation)
     }
 
     @Test func onDeviceKeepsPreferredEngineWhenNeitherEngineIsAvailable() async {
         let resolver = VoiceInputRouteResolver { _, _ in false }
 
-        let resolved = await resolver.resolveEngine(
+        let resolved = await resolver.resolveRoute(
             mode: .onDevice,
             fallback: .modernSpeech,
             locale: Locale(identifier: "zz-ZZ")
         )
 
-        #expect(resolved == .modernSpeech)
+        #expect(resolved.engine == .modernSpeech)
     }
 
     @Test func onDeviceCanFallForwardFromClassicToModernSpeech() async {
@@ -64,13 +64,13 @@ struct VoiceInputRoutingTests {
             engine == .modernSpeech
         }
 
-        let resolved = await resolver.resolveEngine(
+        let resolved = await resolver.resolveRoute(
             mode: .onDevice,
             fallback: .classicDictation,
             locale: Locale(identifier: "en-US")
         )
 
-        #expect(resolved == .modernSpeech)
+        #expect(resolved.engine == .modernSpeech)
     }
 
     @Test func remoteModeDoesNotProbeOnDeviceCapabilities() async {
@@ -80,14 +80,14 @@ struct VoiceInputRoutingTests {
             return true
         }
 
-        let resolved = await resolver.resolveEngine(
+        let resolved = await resolver.resolveRoute(
             mode: .remote,
             fallback: .modernSpeech,
             locale: Locale(identifier: "en-US"),
             serverDictationAvailable: true
         )
 
-        #expect(resolved == .serverDictation)
+        #expect(resolved.engine == .serverDictation)
         #expect(probeCount == 0)
     }
 
@@ -98,14 +98,14 @@ struct VoiceInputRoutingTests {
             engine == .classicDictation
         }
 
-        let resolved = await resolver.resolveEngine(
+        let resolved = await resolver.resolveRoute(
             mode: .remote,
             fallback: .modernSpeech,
             locale: Locale(identifier: "en-US"),
             serverDictationAvailable: false
         )
 
-        #expect(resolved == .classicDictation)
+        #expect(resolved.engine == .classicDictation)
     }
 }
 

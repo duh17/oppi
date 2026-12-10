@@ -101,7 +101,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             serverDictation: serverTakesDictation,
             cohereAvailable: showsCohere
         )
-        if effective == .cohere, !modelStore.isDeviceSupported {
+        if effective == .cohere, modelStore.deviceSupport == .unsupported {
             return .onDevice
         }
         return effective
@@ -120,13 +120,13 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
 
     private var modelsFooter: String {
         Self.modelsFooter(
-            isSupported: modelStore.isDeviceSupported,
+            isSupported: modelStore.deviceSupport != .unsupported,
             deviceName: deviceName
         )
     }
 
     private var modelsFooterLink: ListFooterLink? {
-        guard modelStore.isDeviceSupported else { return nil }
+        guard modelStore.deviceSupport != .unsupported else { return nil }
         let url = modelStore.spec.modelCardURL
         return ListFooterLink(
             text: String(localized: "Cohere Labs on Hugging Face"),
@@ -244,6 +244,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                 AnyHashable(engineMode),
                 AnyHashable(engineModes),
                 AnyHashable(modelStore.state),
+                AnyHashable(modelStore.deviceSupport),
             ])
         case .animation: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .micPreview: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
@@ -322,7 +323,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             subtitle = nil
             isEnabled = true
         case .cohere:
-            if !modelStore.isDeviceSupported {
+            if modelStore.deviceSupport == .unsupported {
                 subtitle = String(localized: "Needs a newer \(deviceName) with more memory")
                 isEnabled = false
             } else if !modelStore.isNanoReady {

@@ -8,6 +8,10 @@
 import Foundation
 
 public enum CohereConverter {
+    /// Marker file written inside `<output>.partial` right before the atomic swap
+    /// so the swap into `<output>` is the single commit point for a ready model.
+    public static let readyMarkerFileName = ".cohere-ready"
+
     private static let alignment: UInt64 = 256
 
     /// Converts a downloaded HF snapshot dir (`model.safetensors` bf16 + JSON files +
@@ -248,8 +252,12 @@ public enum CohereConverter {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             let manifestData = try encoder.encode(manifest)
             try manifestData.write(to: partialDir.appendingPathComponent("cohere-packed.json"), options: .atomic)
+            try Data("ready\n".utf8).write(
+                to: partialDir.appendingPathComponent(Self.readyMarkerFileName),
+                options: .atomic
+            )
 
-            // Atomic swap `<out>.partial` -> `<out>`.
+            // Atomic swap `<out>.partial` -> `<out>` is the single commit point.
             try Task.checkCancellation()
             if fm.fileExists(atPath: output.path) {
                 _ = try fm.replaceItemAt(output, withItemAt: partialDir)

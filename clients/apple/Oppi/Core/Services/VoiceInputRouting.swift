@@ -49,9 +49,10 @@ struct VoiceRouteResolution: Sendable, Equatable {
 }
 
 /// Runtime hardware, model, memory, and thermal gates for on-device Cohere dictation.
+@MainActor
 struct CohereRoutingGates {
     var isPlatformEnabled: () -> Bool
-    var isDeviceSupported: () -> Bool
+    var isDeviceSupported: () async -> Bool
     var isModelReady: () -> Bool
     var isModelLoaded: () -> Bool
     var availableMemoryBytes: () -> Int
@@ -59,7 +60,7 @@ struct CohereRoutingGates {
 
     init(
         isPlatformEnabled: @escaping () -> Bool,
-        isDeviceSupported: @escaping () -> Bool,
+        isDeviceSupported: @escaping () async -> Bool,
         isModelReady: @escaping () -> Bool,
         isModelLoaded: @escaping () -> Bool = { false },
         availableMemoryBytes: @escaping () -> Int,
@@ -73,14 +74,13 @@ struct CohereRoutingGates {
         self.thermalState = thermalState
     }
 
-    @MainActor
     static func live(
         modelStore: CohereModelStore? = nil,
         isModelLoaded: (() -> Bool)? = nil
     ) -> Self {
         Self(
             isPlatformEnabled: { PlatformCapabilities.cohereDictation },
-            isDeviceSupported: { (modelStore ?? .shared).isDeviceSupported },
+            isDeviceSupported: { await (modelStore ?? .shared).resolveDeviceSupportIfNeeded() },
             isModelReady: { (modelStore ?? .shared).isNanoReady },
             isModelLoaded: isModelLoaded ?? {
                 guard PlatformCapabilities.cohereDictation else { return false }
@@ -93,12 +93,14 @@ struct CohereRoutingGates {
 
     /// Returns `nil` when Cohere can run for `locale`, or the gate reason that forces Apple fallback.
     ///
+    /// Awaits the background device support probe if it is still running so a take or prewarm
+    /// at launch never spuriously falls back with `.deviceUnsupported`.
     /// Skips the `os_proc_available_memory()` check when `CohereVoiceProvider` already holds
     /// the model in memory so a loaded model is never counted against itself; the load-time
     /// gate in `CohereVoiceProvider.ensureEngineLoaded` still guards cold loads.
-    func fallbackReason(for locale: Locale, spec: CohereModelSpec = .nano) -> CohereFallbackReason? {
+    func fallbackReason(for locale: Locale, spec: CohereModelSpec = .nano) async -> CohereFallbackReason? {
         guard isPlatformEnabled() else { return .platformDisabled }
-        guard isDeviceSupported() else { return .deviceUnsupported }
+        guard await isDeviceSupported() else { return .deviceUnsupported }
         guard isModelReady() else { return .modelNotReady }
         guard CohereModelCatalog.supports(locale: locale) else { return .localeUnsupported }
         if !isModelLoaded() {
@@ -112,8 +114,8 @@ struct CohereRoutingGates {
         return nil
     }
 
-    func canUseCohere(for locale: Locale, spec: CohereModelSpec = .nano) -> Bool {
-        fallbackReason(for: locale, spec: spec) == nil
+    func canUseCohere(for locale: Locale, spec: CohereModelSpec = .nano) async -> Bool {
+        await fallbackReason(for: locale, spec: spec) == nil
     }
 }
 
@@ -163,26 +165,12 @@ final class VoiceInputRouteResolver {
                 engine: await resolveOnDeviceEngine(preferred: fallback, locale: locale)
             )
         case .cohere:
-            if let reason = cohereGates.fallbackReason(for: locale) {
+            if let reason = await cohereGates.fallbackReason(for: locale) {
                 let appleEngine = await resolveOnDeviceEngine(preferred: fallback, locale: locale)
                 return VoiceRouteResolution(engine: appleEngine, cohereFallbackReason: reason)
             }
             return VoiceRouteResolution(engine: .cohere)
         }
-    }
-
-    func resolveEngine(
-        mode: VoiceInputManager.EngineMode,
-        fallback: VoiceInputManager.TranscriptionEngine,
-        locale: Locale = .current,
-        serverDictationAvailable: Bool = false
-    ) async -> VoiceInputManager.TranscriptionEngine {
-        await resolveRoute(
-            mode: mode,
-            fallback: fallback,
-            locale: locale,
-            serverDictationAvailable: serverDictationAvailable
-        ).engine
     }
 
     private func resolveOnDeviceEngine(

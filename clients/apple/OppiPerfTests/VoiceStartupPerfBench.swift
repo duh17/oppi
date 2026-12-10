@@ -171,7 +171,7 @@ struct VoiceStartupPerfBench {
         let resolver = VoiceInputRouteResolver()
 
         let us = await Self.measureMedianUsAsync {
-            _ = await resolver.resolveEngine(
+            _ = await resolver.resolveRoute(
                 mode: .onDevice,
                 fallback: .classicDictation
             )

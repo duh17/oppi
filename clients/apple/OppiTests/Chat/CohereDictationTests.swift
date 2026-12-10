@@ -174,13 +174,14 @@ struct CohereRoutingTests {
             "zh", "zh-Hans", "zh-CN", "zh-SG",
         ]
         for id in supported {
-            let engine = await resolver.resolveEngine(
+            let route = await resolver.resolveRoute(
                 mode: .cohere,
                 fallback: .classicDictation,
                 locale: Locale(identifier: id),
                 serverDictationAvailable: true
             )
-            #expect(engine == .cohere, "Expected .cohere for \(id)")
+            #expect(route.engine == .cohere, "Expected .cohere for \(id)")
+            #expect(route.cohereFallbackReason == nil)
         }
     }
 
@@ -191,13 +192,14 @@ struct CohereRoutingTests {
         }
         let excluded = ["zh-Hant", "zh-Hant-TW", "zh-TW", "zh-HK", "zh-MO", "yue", "yue-HK", "ru-RU", "hi-IN", "sv-SE"]
         for id in excluded {
-            let engine = await resolver.resolveEngine(
+            let route = await resolver.resolveRoute(
                 mode: .cohere,
                 fallback: .classicDictation,
                 locale: Locale(identifier: id),
                 serverDictationAvailable: true
             )
-            #expect(engine == .classicDictation, "Expected Apple fallback for \(id), never server")
+            #expect(route.engine == .classicDictation, "Expected Apple fallback for \(id), never server")
+            #expect(route.cohereFallbackReason == .localeUnsupported)
         }
     }
 
@@ -206,13 +208,14 @@ struct CohereRoutingTests {
         let resolver = VoiceInputRouteResolver(cohereGates: makeGates(deviceSupported: false)) { engine, _ in
             engine == .modernSpeech
         }
-        let engine = await resolver.resolveEngine(
+        let route = await resolver.resolveRoute(
             mode: .cohere,
             fallback: .classicDictation,
             locale: Locale(identifier: "en-US"),
             serverDictationAvailable: true
         )
-        #expect(engine == .modernSpeech)
+        #expect(route.engine == .modernSpeech)
+        #expect(route.cohereFallbackReason == .deviceUnsupported)
     }
 
     @Test("Mac Catalyst (platform disabled) falls back to Apple (never server)")
@@ -220,13 +223,14 @@ struct CohereRoutingTests {
         let resolver = VoiceInputRouteResolver(cohereGates: makeGates(platformEnabled: false)) { engine, _ in
             engine == .classicDictation
         }
-        let engine = await resolver.resolveEngine(
+        let route = await resolver.resolveRoute(
             mode: .cohere,
             fallback: .classicDictation,
             locale: Locale(identifier: "en-US"),
             serverDictationAvailable: true
         )
-        #expect(engine == .classicDictation)
+        #expect(route.engine == .classicDictation)
+        #expect(route.cohereFallbackReason == .platformDisabled)
     }
 
     @Test("Model not ready falls back to Apple (never server)")
@@ -234,13 +238,14 @@ struct CohereRoutingTests {
         let resolver = VoiceInputRouteResolver(cohereGates: makeGates(modelReady: false)) { engine, _ in
             engine == .classicDictation
         }
-        let engine = await resolver.resolveEngine(
+        let route = await resolver.resolveRoute(
             mode: .cohere,
             fallback: .classicDictation,
             locale: Locale(identifier: "en-US"),
             serverDictationAvailable: true
         )
-        #expect(engine == .classicDictation)
+        #expect(route.engine == .classicDictation)
+        #expect(route.cohereFallbackReason == .modelNotReady)
     }
 
     @Test("Memory gate enforces 1.5x measuredPeakBytes threshold when not loaded, and skips check when loaded")
@@ -354,14 +359,110 @@ struct CohereRoutingTests {
             let resolver = VoiceInputRouteResolver(cohereGates: makeGates(thermalState: state)) { engine, _ in
                 engine == .classicDictation
             }
-            let engine = await resolver.resolveEngine(
+            let route = await resolver.resolveRoute(
                 mode: .cohere,
                 fallback: .classicDictation,
                 locale: Locale(identifier: "en-US"),
                 serverDictationAvailable: true
             )
-            #expect(engine == expected, "Thermal \(state.rawValue)")
+            #expect(route.engine == expected, "Thermal \(state.rawValue)")
+            if expected == .cohere {
+                #expect(route.cohereFallbackReason == nil)
+            } else {
+                #expect(route.cohereFallbackReason == .thermal)
+            }
         }
+    }
+
+    @Test("Router awaits in-flight device support probe instead of falling back with device_unsupported")
+    func routerAwaitsInFlightDeviceProbe() async throws {
+        // 1. Supported device: probe blocked at launch must NOT fall back to Apple with .deviceUnsupported.
+        let supportedDir = try makeTempDir(prefix: "cohere-probe-route-ok")
+        defer { try? FileManager.default.removeItem(at: supportedDir) }
+        try Data("ready\n".utf8).write(to: supportedDir.appendingPathComponent(CohereConverter.readyMarkerFileName))
+
+        let supportedGate = DispatchSemaphore(value: 0)
+        var supportedSignaled = false
+        defer { if !supportedSignaled { supportedGate.signal() } }
+
+        let supportedStore = CohereModelStore(
+            factory: CohereEngineFactory(
+                support: {
+                    supportedGate.wait()
+                    return (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024)
+                },
+                load: { _ in FakeCohereEngine() },
+                convert: { _, _, _ in }
+            ),
+            storageDirectory: supportedDir,
+            isPlatformEnabled: true
+        )
+        #expect(supportedStore.deviceSupport == .unknown)
+        #expect(supportedStore.isNanoReady)
+
+        let supportedResolver = VoiceInputRouteResolver(
+            cohereGates: .live(modelStore: supportedStore, isModelLoaded: { true })
+        ) { engine, _ in engine == .classicDictation }
+
+        let supportedRouteTask = Task {
+            await supportedResolver.resolveRoute(
+                mode: .cohere,
+                fallback: .classicDictation,
+                locale: Locale(identifier: "en-US"),
+                serverDictationAvailable: true
+            )
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(supportedStore.deviceSupport == .unknown)
+
+        supportedSignaled = true
+        supportedGate.signal()
+        let supportedRoute = await supportedRouteTask.value
+        #expect(supportedRoute.engine == .cohere)
+        #expect(supportedRoute.cohereFallbackReason == nil)
+        #expect(supportedStore.deviceSupport == .supported)
+
+        // 2. Unsupported device: probe resolves false -> Apple fallback with .deviceUnsupported.
+        let unsupportedDir = try makeTempDir(prefix: "cohere-probe-route-no")
+        defer { try? FileManager.default.removeItem(at: unsupportedDir) }
+        try Data("ready\n".utf8).write(to: unsupportedDir.appendingPathComponent(CohereConverter.readyMarkerFileName))
+
+        let unsupportedGate = DispatchSemaphore(value: 0)
+        var unsupportedSignaled = false
+        defer { if !unsupportedSignaled { unsupportedGate.signal() } }
+
+        let unsupportedStore = CohereModelStore(
+            factory: CohereEngineFactory(
+                support: {
+                    unsupportedGate.wait()
+                    return (metal4: false, physicalMemory: 4 * 1024 * 1024 * 1024)
+                },
+                load: { _ in FakeCohereEngine() },
+                convert: { _, _, _ in }
+            ),
+            storageDirectory: unsupportedDir,
+            isPlatformEnabled: true
+        )
+        #expect(unsupportedStore.deviceSupport == .unknown)
+
+        let unsupportedResolver = VoiceInputRouteResolver(
+            cohereGates: .live(modelStore: unsupportedStore, isModelLoaded: { true })
+        ) { engine, _ in engine == .classicDictation }
+
+        let unsupportedRouteTask = Task {
+            await unsupportedResolver.resolveRoute(
+                mode: .cohere,
+                fallback: .classicDictation,
+                locale: Locale(identifier: "en-US"),
+                serverDictationAvailable: true
+            )
+        }
+        unsupportedSignaled = true
+        unsupportedGate.signal()
+        let unsupportedRoute = await unsupportedRouteTask.value
+        #expect(unsupportedRoute.engine == .classicDictation)
+        #expect(unsupportedRoute.cohereFallbackReason == .deviceUnsupported)
+        #expect(unsupportedStore.deviceSupport == .unsupported)
     }
 
     @Test("Device support requires Metal 4 and >= 6 GB class memory")
@@ -379,7 +480,7 @@ struct CohereRoutingTests {
 @MainActor
 struct CohereSettingsVoiceTests {
     private func makePage(
-        state: CohereModelStore.State,
+        modelStore: CohereModelStore,
         showsCohere: Bool = true,
         serverDictation: Bool = true
     ) throws -> (page: SettingsVoiceViewController, window: UIWindow, cleanup: () -> Void) {
@@ -397,8 +498,7 @@ struct CohereSettingsVoiceTests {
             dictationStream: serverDictation, pluginSidebar: []
         )
         let root = makeTestAppRoot(coordinator: coordinator)
-        let store = CohereModelStore.preview(state: state)
-        let page = SettingsVoiceViewController(root: root, modelStore: store, showsCohere: showsCohere)
+        let page = SettingsVoiceViewController(root: root, modelStore: modelStore, showsCohere: showsCohere)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
@@ -410,6 +510,33 @@ struct CohereSettingsVoiceTests {
             window.isHidden = true
             window.rootViewController = nil
         })
+    }
+
+    private func makePage(
+        state: CohereModelStore.State,
+        showsCohere: Bool = true,
+        serverDictation: Bool = true
+    ) throws -> (page: SettingsVoiceViewController, window: UIWindow, cleanup: () -> Void) {
+        try makePage(
+            modelStore: CohereModelStore.preview(state: state),
+            showsCohere: showsCohere,
+            serverDictation: serverDictation
+        )
+    }
+
+    private func footers(in page: SettingsVoiceViewController) -> [String] {
+        page.view.layoutIfNeeded()
+        page.collectionView.layoutIfNeeded()
+        let kind = UICollectionView.elementKindSectionFooter
+        return page.collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
+            .sorted { $0.section < $1.section }
+            .compactMap { indexPath in
+                if let linkFooter = page.collectionView.supplementaryView(forElementKind: kind, at: indexPath) as? ListLinkFooterCell {
+                    return linkFooter.footerText
+                }
+                return (page.collectionView.supplementaryView(forElementKind: kind, at: indexPath) as? UICollectionViewListCell)
+                    .flatMap { ($0.contentConfiguration as? UIListContentConfiguration)?.text }
+            }
     }
 
     private func cell(
@@ -467,7 +594,7 @@ struct CohereSettingsVoiceTests {
     func nanoRowAllStates() async throws {
         let expectedOnDisk = CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes)
         let cases: [(CohereModelStore.State, String, String?)] = [
-            (.notDownloaded, expectedOnDisk, "Download"),
+            (.notDownloaded, "914 MB download · 855 MB on this", "Download"),
             (.downloading(progress: 0.34, downloadedBytes: 312_000_000, totalBytes: 912_147_414), "Downloading", "Cancel download"),
             (.converting(progress: 0.64), "64%", "Cancel preparation"),
             (.ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes), expectedOnDisk, "Model actions"),
@@ -545,6 +672,65 @@ struct CohereSettingsVoiceTests {
         let macBtn = try #require(accessibilityView(id: "settings.voice.engine", in: cell(for: .engine, in: catalyst.page)) as? UIButton)
         #expect(!KitMenuRow.actions(of: macBtn).contains { $0.title == "On-device (Cohere)" })
         #expect(catalyst.page.indexPath(for: .cohereNano) == nil)
+    }
+
+    @Test("Settings never flashes unsupported copy while the background device probe is still running")
+    func settingsDoesNotFlashUnsupportedWhileProbeInFlight() async throws {
+        let dir = try makeTempDir(prefix: "cohere-settings-probe")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let gate = DispatchSemaphore(value: 0)
+        var signaled = false
+        defer { if !signaled { gate.signal() } }
+
+        let store = CohereModelStore(
+            factory: CohereEngineFactory(
+                support: {
+                    gate.wait()
+                    return (metal4: false, physicalMemory: 4 * 1024 * 1024 * 1024)
+                },
+                load: { _ in FakeCohereEngine() },
+                convert: { _, _, _ in }
+            ),
+            storageDirectory: dir,
+            isPlatformEnabled: true
+        )
+        #expect(store.deviceSupport == .unknown)
+
+        let savedEngine = AppPreferences.Voice.engineMode
+        AppPreferences.Voice.setEngineMode(.cohere)
+        let h = try makePage(modelStore: store, showsCohere: true)
+        defer {
+            h.cleanup()
+            AppPreferences.Voice.setEngineMode(savedEngine)
+        }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            cell(for: .engine, in: h.page) != nil && !footers(in: h.page).isEmpty
+        })
+        let engineBtn = try #require(accessibilityView(id: "settings.voice.engine", in: cell(for: .engine, in: h.page)) as? UIButton)
+        #expect(store.deviceSupport == .unknown)
+        #expect(engineBtn.accessibilityValue == "On-device (Cohere)")
+        let cohereWhileProbing = try #require(KitMenuRow.actions(of: engineBtn).first { $0.title == "On-device (Cohere)" })
+        #expect(!cohereWhileProbing.attributes.contains(.disabled))
+        #expect(!(cohereWhileProbing.subtitle?.contains("Needs a newer") ?? false))
+        #expect(!footers(in: h.page).contains { $0.contains("needs a newer") })
+
+        // Once the probe confirms the device is unsupported, Settings updates to disabled/unsupported copy.
+        signaled = true
+        gate.signal()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
+            store.deviceSupport == .unsupported && store.state.isUnsupported
+        })
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            guard let btn = accessibilityView(id: "settings.voice.engine", in: cell(for: .engine, in: h.page)) as? UIButton,
+                  let action = KitMenuRow.actions(of: btn).first(where: { $0.title == "On-device (Cohere)" }) else {
+                return false
+            }
+            return action.attributes.contains(.disabled)
+                && (action.subtitle?.contains("Needs a newer") ?? false)
+                && footers(in: h.page).contains { $0.contains("needs a newer") }
+        })
     }
 }
 
@@ -1195,6 +1381,80 @@ struct CohereModelStoreTests {
         #expect(endedTaskIDs.withLock { $0 } == [expectedTaskID])
     }
 
+    @Test("Swapped-in model folder restores Ready without post-swap marker write and ignores post-swap background expiration")
+    func swappedInFolderRestoresReadyAndIgnoresPostSwapExpiration() async throws {
+        let dir = try makeTempDir(prefix: "cohere-atomic-swap")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let converterPartial = dir.deletingLastPathComponent()
+            .appendingPathComponent(dir.lastPathComponent + ".partial", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: converterPartial) }
+
+        let configData = Data("{}".utf8)
+        let weightsData = Data(repeating: 0x88, count: 512)
+        let spec = makeTinySpec(configData: configData, weightsData: weightsData)
+
+        let downloader = FakeCohereDownloader { req, dst, _ in
+            let payload = req.url.lastPathComponent == "config.json" ? configData : weightsData
+            try FileManager.default.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try payload.write(to: dst)
+            return dst
+        }
+
+        let expirationHandlerBox = Mutex<(@Sendable () -> Void)?>(nil)
+        let factory = CohereEngineFactory(
+            support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+            load: { _ in FakeCohereEngine() },
+            convert: { _, outputDir, progress in
+                let fm = FileManager.default
+                let partial = outputDir.deletingLastPathComponent()
+                    .appendingPathComponent(outputDir.lastPathComponent + ".partial", isDirectory: true)
+                try fm.createDirectory(at: partial, withIntermediateDirectories: true)
+                try Data("packed-weights".utf8).write(to: partial.appendingPathComponent("weights.bin"))
+                try Data("ready\n".utf8).write(
+                    to: partial.appendingPathComponent(CohereConverter.readyMarkerFileName),
+                    options: .atomic
+                )
+                _ = try fm.replaceItemAt(outputDir, withItemAt: partial)
+                // Simulate background grace expiring immediately after the atomic swap.
+                expirationHandlerBox.withLock { $0 }?()
+                progress(1.0)
+            }
+        )
+
+        let store = CohereModelStore(
+            spec: spec,
+            factory: factory,
+            downloader: downloader,
+            storageDirectory: dir,
+            availableDiskSpace: { 4_000_000_000 },
+            isExpensiveNetwork: { false },
+            isAppForeground: { true },
+            isPlatformEnabled: true,
+            beginBackgroundTask: { _, onExpire in
+                expirationHandlerBox.withLock { $0 = onExpire }
+                return UIBackgroundTaskIdentifier(rawValue: 99)
+            },
+            endBackgroundTask: { _ in }
+        )
+
+        store.startDownload()
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { store.state.isReady })
+        #expect(FileManager.default.fileExists(atPath: dir.appendingPathComponent(CohereConverter.readyMarkerFileName).path))
+
+        // Restoring a fresh store from the swapped-in folder is immediately Ready.
+        let restored = CohereModelStore(
+            spec: spec,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in FakeCohereEngine() },
+                convert: { _, _, _ in }
+            ),
+            storageDirectory: dir,
+            isPlatformEnabled: true
+        )
+        #expect(restored.state.isReady)
+    }
+
     @Test("Catalyst never probes factory.support(), and iOS probes support off the main thread")
     func platformCheckBeforeSupportAndOffMainThreadProbe() async throws {
         let catDir = try makeTempDir(prefix: "cohere-cat")
@@ -1213,7 +1473,7 @@ struct CohereModelStoreTests {
             isPlatformEnabled: false
         )
         #expect(catalystStore.state.isUnsupported)
-        #expect(!catalystStore.isDeviceSupported)
+        #expect(catalystStore.deviceSupport == .unsupported)
         #expect(catalystProbeCount.withLock { $0 } == 0)
 
         let iosDir = try makeTempDir(prefix: "cohere-ios-probe")
@@ -1232,9 +1492,16 @@ struct CohereModelStoreTests {
             isPlatformEnabled: true
         )
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
-            probedOnMainThread.withLock { $0 != nil } && iosStore.isDeviceSupported
+            probedOnMainThread.withLock { $0 != nil } && iosStore.deviceSupport == .supported
         })
         #expect(probedOnMainThread.withLock { $0 } == false)
+    }
+
+    @Test("formattedSize formats megabyte model sizes as whole megabytes")
+    func formattedSizeUsesWholeMegabytes() {
+        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.totalDownloadBytes) == "914 MB")
+        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes) == "855 MB")
+        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.requiredFreeSpaceBytes) == "1.9 GB")
     }
 
     @Test("Download progress publishes only when the whole percent changes")
@@ -1367,7 +1634,7 @@ struct CohereModelStoreTests {
             isPlatformEnabled: true
         )
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { store.state.isUnsupported })
-        #expect(!store.isDeviceSupported)
+        #expect(store.deviceSupport == .unsupported)
     }
 }
 

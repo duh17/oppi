@@ -588,5 +588,115 @@ struct CohereConverterHeaderTests {
         }
         #expect(!fm.fileExists(atPath: partialDir.path))
         #expect(!fm.fileExists(atPath: outputDir.path))
+        #expect(!fm.fileExists(atPath: outputDir.appendingPathComponent(CohereConverter.readyMarkerFileName).path))
+    }
+
+    @Test @MainActor func converterWritesReadyMarkerBeforeSwapSoSwappedFolderRestoresReady() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("cohere-conv-ready-\(UUID().uuidString)", isDirectory: true)
+        let snapshotDir = tempDir.appendingPathComponent("snapshot", isDirectory: true)
+        let outputDir = tempDir.appendingPathComponent("packed", isDirectory: true)
+        let partialDir = tempDir.appendingPathComponent("packed.partial", isDirectory: true)
+        try fm.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let configJSON: [String: Any] = [
+            "encoder_config": [
+                "hidden_size": 32,
+                "num_hidden_layers": 0,
+                "num_attention_heads": 1,
+                "intermediate_size": 32,
+                "subsampling_factor": 2,
+                "subsampling_conv_channels": 32,
+            ],
+            "decoder_config": [
+                "vocab_size": 32,
+                "hidden_size": 32,
+                "num_hidden_layers": 0,
+                "num_attention_heads": 1,
+                "num_key_value_heads": 1,
+                "head_dim": 32,
+            ],
+            "eos_token_id": 3,
+            "decoder_start_token_id": 300,
+        ]
+        try JSONSerialization.data(withJSONObject: configJSON)
+            .write(to: snapshotDir.appendingPathComponent("config.json"))
+
+        let tokenizerJSON: [String: Any] = [
+            "added_tokens": [
+                ["id": 0, "content": "<unk>", "special": true],
+                ["id": 3, "content": "<|endoftext|>", "special": true],
+                ["id": 4, "content": "<|startoftranscript|>", "special": true],
+                ["id": 5, "content": "<|pnc|>", "special": true],
+                ["id": 7, "content": "<|startofcontext|>", "special": true],
+                ["id": 20, "content": "<|unklang|>", "special": true],
+                ["id": 21, "content": "<|en|>", "special": true],
+                ["id": 221, "content": "<|verbatim|>", "special": true],
+                ["id": 222, "content": "<|clean|>", "special": true],
+            ],
+            "model": [
+                "type": "BPE",
+                "vocab": [
+                    "<unk>": 0, "<|endoftext|>": 3, "<|startoftranscript|>": 4,
+                    "<|pnc|>": 5, "<|startofcontext|>": 7, "<|unklang|>": 20,
+                    "<|en|>": 21, "<|verbatim|>": 221, "<|clean|>": 222, "▁": 300,
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: tokenizerJSON)
+            .write(to: snapshotDir.appendingPathComponent("tokenizer.json"))
+
+        let procJSON: [String: Any] = [
+            "prompt_template": ["▁", "<|startofcontext|>", "<|startoftranscript|>", "<|pnc|>", "<|{transcript_mode}|>", "<|{language}|>"],
+            "prompt_slots": [
+                "language": ["values": ["en"], "auto": "unklang"],
+                "transcript_mode": ["values": ["verbatim", "clean"], "default": "verbatim"],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: procJSON)
+            .write(to: snapshotDir.appendingPathComponent("processor_config.json"))
+
+        // Minimal 0-layer safetensors payload covering subsampler + encoder final norm + decoder shared weights.
+        var offset = 0
+        var header: [String: Any] = [:]
+        func addBF16(_ name: String, shape: [Int]) {
+            let count = shape.reduce(1, *)
+            let bytes = count * 2
+            header[name] = [
+                "dtype": "BF16",
+                "shape": shape,
+                "data_offsets": [offset, offset + bytes],
+            ]
+            offset += bytes
+        }
+        addBF16("encoder.pre_encode.conv.0.weight", shape: [32, 1, 3, 3])
+        addBF16("encoder.pre_encode.out.weight", shape: [32, 32])
+        addBF16("encoder.final_norm.weight", shape: [32])
+        addBF16("transf_decoder._decoder.embedding.token_embedding.weight", shape: [32, 32])
+        addBF16("transf_decoder._decoder.encoder_bridge.weight", shape: [32, 32])
+        addBF16("transf_decoder._decoder.final_norm.weight", shape: [32])
+
+        let safetensors = try Self.makeSafetensorsBlob(header: header, payloadBytes: offset)
+        try safetensors.write(to: snapshotDir.appendingPathComponent("model.safetensors"))
+
+        try CohereConverter.convert(snapshot: snapshotDir, to: outputDir, format: .nano8) { _ in }
+
+        #expect(!fm.fileExists(atPath: partialDir.path))
+        #expect(fm.fileExists(atPath: outputDir.appendingPathComponent("weights.bin").path))
+        #expect(fm.fileExists(atPath: outputDir.appendingPathComponent("cohere-packed.json").path))
+        #expect(fm.fileExists(atPath: outputDir.appendingPathComponent(CohereConverter.readyMarkerFileName).path))
+
+        // Restoring CohereModelStore directly from the swapped folder is immediately Ready.
+        let store = CohereModelStore(
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in fatalError("load unused") },
+                convert: { _, _, _ in }
+            ),
+            storageDirectory: outputDir,
+            isPlatformEnabled: true
+        )
+        #expect(store.state.isReady)
     }
 }

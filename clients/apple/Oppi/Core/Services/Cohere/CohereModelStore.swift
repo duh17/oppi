@@ -39,12 +39,20 @@ final class CohereModelStore {
         }
     }
 
+    /// Tri-state hardware support status so callers distinguish an in-flight
+    /// background probe (`.unknown`) from a confirmed unsupported device.
+    enum DeviceSupport: Hashable, Sendable {
+        case unknown
+        case supported
+        case unsupported
+    }
+
     static let shared = CohereModelStore()
 
     static let unsupportedReasonText =
         "On-device Cohere needs a newer device with more memory."
 
-    private static let readyMarkerFileName = ".cohere-ready"
+    nonisolated private static let readyMarkerFileName = CohereConverter.readyMarkerFileName
     private static let stagingDirectoryName = "staging"
     private static let resumeDataFileName = "resume.data"
     private static let resumeMetadataFileName = "resume-meta.json"
@@ -172,10 +180,20 @@ final class CohereModelStore {
 
     // MARK: - Queries
 
-    var isDeviceSupported: Bool {
-        if isPreviewFixed { return !state.isUnsupported }
-        guard isPlatformEnabled else { return false }
-        return hardwareSupport == true && !state.isUnsupported
+    var deviceSupport: DeviceSupport {
+        if isPreviewFixed {
+            return state.isUnsupported ? .unsupported : .supported
+        }
+        guard isPlatformEnabled else { return .unsupported }
+        if state.isUnsupported { return .unsupported }
+        switch hardwareSupport {
+        case .none:
+            return .unknown
+        case .some(true):
+            return .supported
+        case .some(false):
+            return .unsupported
+        }
     }
 
     var isNanoReady: Bool {
@@ -339,10 +357,12 @@ final class CohereModelStore {
         let freedBytes = Self.directorySize(at: storageDirectory)
         inMemoryResumeData = nil
         inMemoryResumeFileName = nil
+        // The marker goes first: a kill mid-delete must never leave a Ready model without weights.
+        try? FileManager.default.removeItem(at: readyMarkerURL)
         try? FileManager.default.removeItem(at: storageDirectory)
         try? FileManager.default.removeItem(at: converterPartialDirectory)
 
-        if isDeviceSupported {
+        if deviceSupport != .unsupported {
             state = .notDownloaded
         }
         recordModelTelemetry(
@@ -668,7 +688,6 @@ final class CohereModelStore {
         let converterPartial = converterPartialDirectory
         let convertClosure = factory.convert
         let smallFiles = spec.files.filter { !$0.isWeightsFile }.map(\.name)
-        let readyMarker = readyMarkerURL
         let currentTask = activeTask
 
         let bgToken = beginShortBackgroundGraceTask {
@@ -716,19 +735,18 @@ final class CohereModelStore {
                 try await group.next()
             }
 
-            // Install step: verify cancellation before writing `.cohere-ready`.
-            let wasCancelled = Task.isCancelled
-                || cancelFlag.isSet
-                || conversionGeneration != generation
-            if wasCancelled {
-                handleCancelledConversion(
-                    generation: generation,
-                    expiredByBackground: expiredByBackground.isSet
-                )
+            // `CohereConverter` writes `.cohere-ready` inside `<output>.partial`
+            // before the atomic swap, so returning here means the model is already
+            // committed on disk. Do not check background/task cancellation after the
+            // swap; only discard if the user explicitly cancelled or deleted (`generation`
+            // changed).
+            guard conversionGeneration == generation else {
+                if activeTask == nil {
+                    clearAllPartialOutputs()
+                }
                 return
             }
 
-            try Data("ready\n".utf8).write(to: readyMarker, options: .atomic)
             try? ensureStorageDirectoryExcludedFromBackup()
             let diskBytes = Self.directorySize(at: finalDir)
             state = .ready(bytes: diskBytes)
@@ -738,9 +756,7 @@ final class CohereModelStore {
                 durationMs: start.elapsedMs(),
                 modelBytes: Int(diskBytes)
             )
-            if conversionGeneration == generation {
-                activeTask = nil
-            }
+            activeTask = nil
         } catch {
             let wasCancelled = error is CancellationError
                 || Task.isCancelled
@@ -790,19 +806,14 @@ final class CohereModelStore {
 
         try convertClosure(staging, finalDir, onProgress)
 
-        try Task.checkCancellation()
-        if cancelFlag.isSet {
-            throw CancellationError()
-        }
-
-        // Real `CohereConverter` atomically replaces `finalDir` with its packed output
-        // (including runtime JSON files and removing `staging`). For injected test
-        // converters that write directly into `finalDir`, copy any missing small files
-        // and clean up `staging` here.
+        // Real `CohereConverter` writes `.cohere-ready` inside `<output>.partial` and
+        // atomically replaces `finalDir` (including runtime JSON files and removing
+        // `staging`), making the swap the single commit point. For injected test
+        // converters that write directly into `finalDir`, copy any missing small files,
+        // clean up `staging`, and write `.cohere-ready` if absent.
         let fm = FileManager.default
         if fm.fileExists(atPath: staging.path) {
             for name in smallFiles {
-                try Task.checkCancellation()
                 let src = staging.appendingPathComponent(name)
                 let dst = finalDir.appendingPathComponent(name)
                 if fm.fileExists(atPath: src.path), !fm.fileExists(atPath: dst.path) {
@@ -811,12 +822,15 @@ final class CohereModelStore {
             }
             try fm.removeItem(at: staging)
         }
+        let readyMarker = finalDir.appendingPathComponent(readyMarkerFileName)
+        if !fm.fileExists(atPath: readyMarker.path) {
+            try Data("ready\n".utf8).write(to: readyMarker, options: .atomic)
+        }
     }
 
     private func handleCancelledConversion(generation: Int, expiredByBackground: Bool) {
         if expiredByBackground {
             try? FileManager.default.removeItem(at: converterPartialDirectory)
-            try? FileManager.default.removeItem(at: readyMarkerURL)
             if conversionGeneration == generation {
                 activeTask = nil
                 state = allStagedFilesExist() ? .downloaded : .notDownloaded
@@ -914,7 +928,9 @@ final class CohereModelStore {
         }
     }
 
-    private func resolveDeviceSupportIfNeeded() async -> Bool {
+    /// Awaits the background hardware probe if it has not completed yet.
+    func resolveDeviceSupportIfNeeded() async -> Bool {
+        if isPreviewFixed { return !state.isUnsupported }
         guard isPlatformEnabled else { return false }
         if let hardwareSupport {
             return hardwareSupport
@@ -1084,7 +1100,7 @@ final class CohereModelStore {
         formatter.allowedUnits = [.useMB, .useGB]
         formatter.countStyle = .file
         formatter.includesUnit = true
-        formatter.isAdaptive = true
+        formatter.isAdaptive = false
         return formatter.string(fromByteCount: max(0, bytes))
     }
 
