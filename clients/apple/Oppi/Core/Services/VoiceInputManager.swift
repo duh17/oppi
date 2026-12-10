@@ -101,12 +101,14 @@ final class VoiceInputManager {
         case modernSpeech
         case classicDictation
         case serverDictation
+        case cohere
 
         var logName: String {
             switch self {
             case .modernSpeech: return "speech"
             case .classicDictation: return "dictation"
             case .serverDictation: return "server"
+            case .cohere: return "cohere"
             }
         }
 
@@ -115,6 +117,7 @@ final class VoiceInputManager {
             case .modernSpeech: .speech
             case .classicDictation: .dictation
             case .serverDictation: .server
+            case .cohere: .cohere
             }
         }
     }
@@ -683,13 +686,13 @@ final class VoiceInputManager {
             switch activeEngine {
             case .serverDictation:
                 return .remote
-            case .modernSpeech, .classicDictation:
+            case .modernSpeech, .classicDictation, .cohere:
                 return .onDevice
             }
         }
 
         switch engineMode {
-        case .onDevice:
+        case .onDevice, .cohere:
             return .onDevice
         case .remote:
             return .remote
@@ -998,35 +1001,18 @@ final class VoiceInputManager {
     // MARK: - Locale Resolution
     /// Resolve the effective engine, considering mode + server availability. Server dictation
     /// needs `connection`'s `capabilities.dictationStream`; without it the take goes on-device.
-    private func effectiveEngine(
+    private func effectiveRoute(
         for locale: Locale,
         connection: ServerConnection?
-    ) async -> TranscriptionEngine {
+    ) async -> VoiceRouteResolution {
         let fallback = Self.preferredEngine(for: locale)
-        let resolved = await routeResolver.resolveEngine(
+        let resolution = await routeResolver.resolveRoute(
             mode: engineMode,
             fallback: fallback,
             locale: locale,
             serverDictationAvailable: connection?.dictationStreamAvailable ?? false
         )
-
-        // Tests and previews often register only one on-device provider. Keep
-        // capability-aware production routing while allowing narrow registries
-        // to exercise startup behavior with their registered fallback provider.
-        if providerRegistry.provider(for: resolved) == nil,
-           resolved != .serverDictation {
-            if providerRegistry.provider(for: fallback) != nil {
-                return fallback
-            }
-            let alternative: TranscriptionEngine = fallback == .modernSpeech
-                ? .classicDictation
-                : .modernSpeech
-            if providerRegistry.provider(for: alternative) != nil {
-                return alternative
-            }
-        }
-
-        return resolved
+        return resolution.applyingProviderRegistry(providerRegistry, fallback: fallback)
     }
 
     private func validateServerDictationAvailabilityIfNeeded(
@@ -1056,8 +1042,17 @@ final class VoiceInputManager {
     func prewarm(keyboardLanguage: String? = nil, source: String = "unknown") async {
         let locale = Self.resolvedLocale(keyboardLanguage: keyboardLanguage)
         let localeID = locale.identifier(.bcp47)
-        let engine = await effectiveEngine(for: locale, connection: serverConnection)
-        let take = VoiceTakeTelemetry(voiceEngine: engine.telemetryEngine, locale: localeID, trigger: source)
+        let route = await effectiveRoute(for: locale, connection: serverConnection)
+        let engine = route.engine
+        if let reason = route.cohereFallbackReason {
+            logger.info("Cohere prewarm fell back to \(engine.logName) (reason: \(reason.rawValue), locale: \(localeID))")
+        }
+        let take = VoiceTakeTelemetry(
+            voiceEngine: engine.telemetryEngine,
+            locale: localeID,
+            trigger: source,
+            fallbackReason: route.cohereFallbackReason?.rawValue
+        )
         let prewarmStart = ContinuousClock.now
         guard state == .idle else { return }
 
@@ -1184,7 +1179,11 @@ final class VoiceInputManager {
 
         let locale = Self.resolvedLocale(keyboardLanguage: keyboardLanguage)
         let localeID = locale.identifier(.bcp47)
-        let engine = await effectiveEngine(for: locale, connection: frozenConnection)
+        let route = await effectiveRoute(for: locale, connection: frozenConnection)
+        let engine = route.engine
+        if let reason = route.cohereFallbackReason {
+            logger.info("Cohere take fell back to \(engine.logName) (reason: \(reason.rawValue), locale: \(localeID))")
+        }
         guard activeStartRequestID == requestID, state == .preparingModel else {
             ownsOperation = false
             throw CancellationError()
@@ -1286,7 +1285,12 @@ final class VoiceInputManager {
             ownsOperation = false
             throw CancellationError()
         }
-        let take = VoiceTakeTelemetry(voiceEngine: engine.telemetryEngine, locale: localeID, trigger: source)
+        let take = VoiceTakeTelemetry(
+            voiceEngine: engine.telemetryEngine,
+            locale: localeID,
+            trigger: source,
+            fallbackReason: route.cohereFallbackReason?.rawValue
+        )
         activeTake = take
 
         let context = VoiceProviderContext(
@@ -2286,7 +2290,7 @@ final class VoiceInputManager {
         switch activeEngine {
         case .classicDictation, .modernSpeech:
             return true
-        case .serverDictation, nil:
+        case .serverDictation, .cohere, nil:
             return false
         }
     }
@@ -2546,6 +2550,7 @@ extension VoiceInputManager.EngineMode {
         switch self {
         case .onDevice: return "on_device"
         case .remote: return "remote"
+        case .cohere: return "cohere"
         }
     }
 }

@@ -353,6 +353,10 @@ enum TelemetryTag {
         case runtimeCrash = "runtime_crash"
         case http4xx = "http_4xx"
         case http5xx = "http_5xx"
+        case checksumMismatch = "checksum_mismatch"
+        case insufficientSpace = "insufficient_space"
+        case conversionFailed = "conversion_failed"
+        case insufficientMemory = "insufficient_memory"
         case other
     }
 
@@ -370,6 +374,10 @@ enum TelemetryTag {
         case playerItem = "player_item"
         case playerState = "player_state"
         case stall
+        case download
+        case convert
+        case delete
+        case unload
     }
 
     /// Client connection transport path. `local` is on-device work with no server connection.
@@ -603,11 +611,12 @@ enum TelemetryTag {
         case off
     }
 
-    /// Client voice input engine: Apple SpeechTranscriber, Apple DictationTranscriber, or server dictation.
+    /// Client voice input engine: Apple SpeechTranscriber, Apple DictationTranscriber, server dictation, or on-device Cohere.
     enum VoiceEngine: String, Sendable, CaseIterable {
         case speech
         case dictation
         case server
+        case cohere
     }
 
     /// How the dictation model or stream was obtained at setup.
@@ -2638,6 +2647,7 @@ struct AppDictationPrewarm: TelemetryEvent {
     let voiceEngine: TelemetryTag.VoiceEngine
     let locale: String?
     let trigger: String?
+    let fallbackReason: String?
     let status: Status
     let errorKind: TelemetryTag.ErrorKind?
 
@@ -2646,6 +2656,7 @@ struct AppDictationPrewarm: TelemetryEvent {
         voiceEngine: TelemetryTag.VoiceEngine,
         locale: String? = nil,
         trigger: String? = nil,
+        fallbackReason: String? = nil,
         status: Status,
         errorKind: TelemetryTag.ErrorKind? = nil
     ) {
@@ -2653,6 +2664,7 @@ struct AppDictationPrewarm: TelemetryEvent {
         self.voiceEngine = voiceEngine
         self.locale = locale
         self.trigger = trigger
+        self.fallbackReason = fallbackReason
         self.status = status
         self.errorKind = errorKind
     }
@@ -2672,6 +2684,7 @@ struct AppDictationPrewarm: TelemetryEvent {
         values["voice_engine"] = voiceEngine.rawValue
         if let locale { values["locale"] = TelemetryName.sanitize(locale) }
         if let trigger { values["trigger"] = TelemetryName.sanitize(trigger) }
+        if let fallbackReason { values["fallback_reason"] = TelemetryName.sanitize(fallbackReason) }
         values["status"] = status.rawValue
         if let errorKind { values["error_kind"] = errorKind.rawValue }
         return values
@@ -2712,6 +2725,7 @@ struct AppDictationSetup: TelemetryEvent {
     let audioInputs: String?
     let audioOutputs: String?
     let audioRoute: TelemetryTag.AudioRoute?
+    let fallbackReason: String?
     let status: Status
     let errorKind: TelemetryTag.ErrorKind?
 
@@ -2740,6 +2754,7 @@ struct AppDictationSetup: TelemetryEvent {
         audioInputs: String? = nil,
         audioOutputs: String? = nil,
         audioRoute: TelemetryTag.AudioRoute? = nil,
+        fallbackReason: String? = nil,
         status: Status,
         errorKind: TelemetryTag.ErrorKind? = nil
     ) {
@@ -2767,6 +2782,7 @@ struct AppDictationSetup: TelemetryEvent {
         self.audioInputs = audioInputs
         self.audioOutputs = audioOutputs
         self.audioRoute = audioRoute
+        self.fallbackReason = fallbackReason
         self.status = status
         self.errorKind = errorKind
     }
@@ -2806,6 +2822,7 @@ struct AppDictationSetup: TelemetryEvent {
         if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
         if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
         if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        if let fallbackReason { values["fallback_reason"] = TelemetryName.sanitize(fallbackReason) }
         values["status"] = status.rawValue
         if let errorKind { values["error_kind"] = errorKind.rawValue }
         return values
@@ -3315,6 +3332,69 @@ struct AppDictationFinalPassUndone: TelemetryEvent {
         if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
         if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
         if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        return values
+    }
+}
+
+/// How did a Cohere on-device model lifecycle step go: download, conversion, delete, load, or unload, its duration, bytes, and any failure kind?
+struct AppCohereModel: TelemetryEvent {
+    static let name = "app.cohere_model"
+    static let spansBackground = true
+
+    enum Phase: String, Sendable, CaseIterable {
+        case download
+        case convert
+        case delete
+        case load
+        case unload
+    }
+
+    enum Status: String, Sendable, CaseIterable {
+        case ok
+        case cancelled
+        case error
+    }
+
+    let durationMs: Double?
+    let modelBytes: Int?
+    let sttModel: String
+    let phase: Phase
+    let status: Status
+    let errorKind: TelemetryTag.ErrorKind?
+
+    init(
+        durationMs: Double? = nil,
+        modelBytes: Int? = nil,
+        sttModel: String,
+        phase: Phase,
+        status: Status,
+        errorKind: TelemetryTag.ErrorKind? = nil
+    ) {
+        self.durationMs = durationMs
+        self.modelBytes = modelBytes
+        self.sttModel = sttModel
+        self.phase = phase
+        self.status = status
+        self.errorKind = errorKind
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        if let durationMs { values["duration_ms"] = durationMs }
+        if let modelBytes { values["model_bytes"] = Double(modelBytes) }
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["stt_model"] = TelemetryName.sanitize(sttModel)
+        values["phase"] = phase.rawValue
+        values["status"] = status.rawValue
+        if let errorKind { values["error_kind"] = errorKind.rawValue }
         return values
     }
 }

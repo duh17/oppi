@@ -337,6 +337,11 @@ const TAGS = {
       "runtime_crash",
       "http_4xx",
       "http_5xx",
+      // app.cohere_model
+      "checksum_mismatch",
+      "insufficient_space",
+      "conversion_failed",
+      "insufficient_memory",
       "other",
     ],
     description:
@@ -357,6 +362,10 @@ const TAGS = {
       "player_item",
       "player_state",
       "stall",
+      "download",
+      "convert",
+      "delete",
+      "unload",
     ],
     description: "Step of the operation in which the event happened; each event narrows it.",
   },
@@ -586,9 +595,9 @@ const TAGS = {
   },
   voice_engine: {
     kind: "enum",
-    values: ["speech", "dictation", "server"],
+    values: ["speech", "dictation", "server", "cohere"],
     description:
-      "Client voice input engine: Apple SpeechTranscriber, Apple DictationTranscriber, or server dictation.",
+      "Client voice input engine: Apple SpeechTranscriber, Apple DictationTranscriber, server dictation, or on-device Cohere.",
   },
   locale: { kind: "name", description: "BCP 47 dictation locale." },
   trigger: {
@@ -731,7 +740,7 @@ const TAGS = {
   fallback_reason: {
     kind: "name",
     description:
-      "Why a chart block did not draw natively: one of the app's reason kinds (`invalid_json`, `file_unreadable`, …), or the subset key the spec went outside (`mark:geoshape`, `transform:loess`). Never spec text, a field name, a title, or data.",
+      "Why an operation fell back instead of using its primary path: for chart blocks, a reason kind (`invalid_json`, `file_unreadable`, …) or outside-subset key (`mark:geoshape`, `transform:loess`); for dictation routing, why Cohere fell back to Apple (`platform_disabled`, `device_unsupported`, `model_not_ready`, `locale_unsupported`, `insufficient_memory`, `thermal`). Never spec text, a field name, a title, or data.",
   },
   feature: {
     kind: "enum",
@@ -1282,6 +1291,7 @@ const EVENTS = {
     fields: { duration_ms: "ms" },
     tags: {
       ...DICTATION_TAGS,
+      fallback_reason: {},
       status: { required: true, values: ["ok", "cancelled", "error"] },
       error_kind: {},
     },
@@ -1316,6 +1326,7 @@ const EVENTS = {
     tags: {
       ...DICTATION_TAGS,
       ...DICTATION_PROVIDER_TAGS,
+      fallback_reason: {},
       status: { required: true, values: ["ok", "cancelled", "error"] },
       error_kind: {},
     },
@@ -1390,6 +1401,22 @@ const EVENTS = {
       changed_words: "count",
     },
     tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS },
+  },
+  "app.cohere_model": {
+    description:
+      "How did a Cohere on-device model lifecycle step go: download, conversion, delete, load, or unload, its duration, bytes, and any failure kind?",
+    group: "dictation_ux",
+    fields: {
+      duration_ms: OPT_MS,
+      model_bytes: { unit: "bytes", optional: true },
+    },
+    tags: {
+      stt_model: { required: true },
+      phase: { required: true, values: ["download", "convert", "delete", "load", "unload"] },
+      status: { required: true, values: ["ok", "cancelled", "error"] },
+      error_kind: {},
+    },
+    spansBackground: true,
   },
   "app.live_voice_call_playback": {
     description: "How smoothly did Live Voice call audio play?",

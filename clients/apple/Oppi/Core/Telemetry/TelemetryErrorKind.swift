@@ -15,6 +15,12 @@ enum TelemetryErrorKind {
         if let voiceError = error as? VoiceInputError {
             return voiceError.telemetryKind
         }
+        if let cohereError = error as? CohereEngineError {
+            switch cohereError {
+            case .insufficientMemory: return .insufficientMemory
+            case .modelNotReady: return .other
+            }
+        }
         if let commandError = error as? CommandRequestError {
             switch commandError {
             case .timeout: return .timeout

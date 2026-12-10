@@ -79,6 +79,7 @@ options:
   bundleIdPrefix: dev.chenda
   deploymentTarget:
     iOS: "26.0"
+    macOS: "26.0"
   xcodeVersion: "27.1"
   generateEmptyDirectories: true
   defaultLocalization: en
@@ -128,6 +129,10 @@ targets:
         buildPhase: resources
       - path: OppiCore
         type: group
+        excludes:
+          # Compiled separately as Metal 4.0 into Cohere.metallib so default.metallib
+          # stays loadable on non-Metal-4 devices.
+          - "Speech/Cohere/*.metal"
       - path: Shared
         type: group
         excludes:
@@ -444,6 +449,12 @@ targets:
           export PATH="$(dirname "$BUN"):/opt/homebrew/bin:$PATH"
           "$BUN" "$SRCROOT/scripts/bundle-mac-server-bun.ts" build-phase
         name: BundleMacServer
+        basedOnDependencyAnalysis: false
+        shell: /bin/bash
+        showEnvVars: false
+      - script: |
+          "$SRCROOT/scripts/build-cohere-metallib.sh"
+        name: BuildCohereMetallib
         basedOnDependencyAnalysis: false
         shell: /bin/bash
         showEnvVars: false
@@ -840,6 +851,37 @@ targets:
         CODE_SIGNING_ALLOWED: "NO"
         # QAVerificationSupport/OppiTestLaunch.swift picks the E2E reset token by it.
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) OPPI_E2E_TESTS"
+
+  # Dev-only macOS CLI for Cohere model conversion and parity benchmarking.
+  # Never shipped and excluded from all app schemes.
+  CohereBench:
+    type: tool
+    platform: macOS
+    sources:
+      - path: CohereBench
+        type: group
+      - path: OppiCore/Speech/Cohere
+        type: group
+        excludes:
+          - "*.metal"
+    settings:
+      base:
+        PRODUCT_NAME: CohereBench
+        ENABLE_USER_SCRIPT_SANDBOXING: false
+        CODE_SIGN_IDENTITY: "-"
+        CODE_SIGNING_ALLOWED: "YES"
+        MACOSX_DEPLOYMENT_TARGET: "26.0"
+        ARCHS: arm64
+        TARGETED_DEVICE_FAMILY: ""
+        INFOPLIST_KEY_UISupportedInterfaceOrientations: ""
+        INFOPLIST_KEY_UILaunchScreen_Generation: ""
+    postBuildScripts:
+      - script: |
+          "$SRCROOT/scripts/build-cohere-metallib.sh" "$BUILT_PRODUCTS_DIR/Cohere.metallib"
+        name: BuildCohereMetallib
+        basedOnDependencyAnalysis: false
+        shell: /bin/bash
+        showEnvVars: false
 
 schemes:
   OppiUnitTests:

@@ -70,7 +70,10 @@ struct SettingsVoicePageTests {
         return page.collectionView.indexPathsForVisibleSupplementaryElements(ofKind: kind)
             .sorted { $0.section < $1.section }
             .compactMap { indexPath in
-                (page.collectionView.supplementaryView(forElementKind: kind, at: indexPath) as? UICollectionViewListCell)
+                if let linkFooter = page.collectionView.supplementaryView(forElementKind: kind, at: indexPath) as? ListLinkFooterCell {
+                    return linkFooter.footerText
+                }
+                return (page.collectionView.supplementaryView(forElementKind: kind, at: indexPath) as? UICollectionViewListCell)
                     .flatMap { ($0.contentConfiguration as? UIListContentConfiguration)?.text }
             }
     }
@@ -93,7 +96,8 @@ struct SettingsVoicePageTests {
 
         let alone = try makeHarness(withServer: false, pluginSidebar: [words])
         defer { alone.restore() }
-        #expect(await waitForMainActorCondition { footers(alone.page).count == 2 })
+        let expectedFooters = PlatformCapabilities.cohereDictation ? 3 : 2
+        #expect(await waitForMainActorCondition { footers(alone.page).count == expectedFooters })
         #expect(alone.page.indexPath(for: .plugin("acme.words")) == nil)
     }
 
@@ -187,10 +191,13 @@ struct SettingsVoicePageTests {
         AppPreferences.Voice.setEngineMode(.remote)
         h.page.setNeedsUpdateProperties()
         #expect(await waitForMainActorCondition {
-            button(.engine, in: h.page)?.accessibilityValue == "On-device"
+            button(.engine, in: h.page)?.accessibilityValue == "On-device (Apple)"
         })
         let row = try #require(button(.engine, in: h.page))
-        #expect(KitMenuRow.actions(of: row).map(\.title) == ["On-device"])
+        let expectedWithoutServer = PlatformCapabilities.cohereDictation
+            ? ["On-device (Apple)", "On-device (Cohere)"]
+            : ["On-device (Apple)"]
+        #expect(KitMenuRow.actions(of: row).map(\.title) == expectedWithoutServer)
         #expect(KitMenuRow.actions(of: row).first?.state == .on)
         #expect(await waitForMainActorCondition {
             footers(h.page).contains { $0.contains("no dictation set up") }
@@ -206,7 +213,10 @@ struct SettingsVoicePageTests {
         #expect(await waitForMainActorCondition {
             button(.engine, in: alone.page)?.accessibilityValue == "Server"
         })
-        #expect(KitMenuRow.actions(of: try #require(button(.engine, in: alone.page))).map(\.title) == ["Server", "On-device"])
+        let expectedFull = PlatformCapabilities.cohereDictation
+            ? ["Server", "On-device (Apple)", "On-device (Cohere)"]
+            : ["Server", "On-device (Apple)"]
+        #expect(KitMenuRow.actions(of: try #require(button(.engine, in: alone.page))).map(\.title) == expectedFull)
         #expect(await waitForMainActorCondition {
             footers(alone.page).contains { $0.contains("configured on your paired server") }
         })
@@ -222,7 +232,10 @@ struct SettingsVoicePageTests {
         #expect(await waitForMainActorCondition {
             button(.engine, in: h.page)?.accessibilityValue == "Server"
         })
-        #expect(KitMenuRow.actions(of: try #require(button(.engine, in: h.page))).map(\.title) == ["Server", "On-device"])
+        let expectedFull = PlatformCapabilities.cohereDictation
+            ? ["Server", "On-device (Apple)", "On-device (Cohere)"]
+            : ["Server", "On-device (Apple)"]
+        #expect(KitMenuRow.actions(of: try #require(button(.engine, in: h.page))).map(\.title) == expectedFull)
         #expect(await waitForMainActorCondition {
             footers(h.page).contains { $0.contains("configured on your paired server") }
         })
@@ -235,7 +248,7 @@ struct SettingsVoicePageTests {
             let h = try makeHarness(withServer: true, dictation: false)
             defer { h.restore() }
             AppPreferences.Voice.setEngineMode(.remote)
-            #expect(try await rootVoiceRow(h.root) == "On-device")
+            #expect(try await rootVoiceRow(h.root) == "On-device (Apple)")
         }
         do {
             let h = try makeHarness(withServer: true, dictation: true)
@@ -277,12 +290,15 @@ struct SettingsVoicePageTests {
         AppPreferences.Voice.setEngineMode(.remote)
         h.page.setNeedsUpdateProperties()
         #expect(await waitForMainActorCondition {
-            button(.engine, in: h.page)?.accessibilityValue == "On-device"
+            button(.engine, in: h.page)?.accessibilityValue == "On-device (Apple)"
         })
         let row = try #require(button(.engine, in: h.page))
-        #expect(KitMenuRow.actions(of: row).map(\.title) == ["On-device"])
+        let expectedWithoutServer = PlatformCapabilities.cohereDictation
+            ? ["On-device (Apple)", "On-device (Cohere)"]
+            : ["On-device (Apple)"]
+        #expect(KitMenuRow.actions(of: row).map(\.title) == expectedWithoutServer)
         #expect(KitMenuRow.actions(of: row).first?.state == .on)
-        try KitMenuRow.choose("On-device", in: row)
+        try KitMenuRow.choose("On-device (Apple)", in: row)
         await Task.yield()
         #expect(
             AppPreferences.Voice.engineMode == .remote,
@@ -300,7 +316,10 @@ struct SettingsVoicePageTests {
             button(.engine, in: h.page)?.accessibilityValue == "Server"
         })
         let row = try #require(button(.engine, in: h.page))
-        #expect(KitMenuRow.actions(of: row).map(\.title) == ["Server", "On-device"])
+        let expectedFull = PlatformCapabilities.cohereDictation
+            ? ["Server", "On-device (Apple)", "On-device (Cohere)"]
+            : ["Server", "On-device (Apple)"]
+        #expect(KitMenuRow.actions(of: row).map(\.title) == expectedFull)
         #expect(KitMenuRow.actions(of: row).first?.state == .on)
         #expect(await waitForMainActorCondition {
             footers(h.page).contains { $0.contains("configured on your paired server") }

@@ -70,14 +70,22 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
     let locale: String
     /// What started the take (`composer_mic`, `quick_session`, …).
     let trigger: String
+    /// Why Cohere routing fell back to Apple on-device dictation, if it did.
+    var fallbackReason: String?
     var modelPath: TelemetryTag.ModelPath?
     var provider = VoiceProviderTelemetry()
     var route = VoiceAudioRouteTelemetry()
 
-    init(voiceEngine: TelemetryTag.VoiceEngine, locale: String, trigger: String) {
+    init(
+        voiceEngine: TelemetryTag.VoiceEngine,
+        locale: String,
+        trigger: String,
+        fallbackReason: String? = nil
+    ) {
         self.voiceEngine = voiceEngine
         self.locale = locale
         self.trigger = trigger
+        self.fallbackReason = fallbackReason
     }
 
     func prewarmEvent(
@@ -90,6 +98,7 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             voiceEngine: voiceEngine,
             locale: locale,
             trigger: trigger,
+            fallbackReason: fallbackReason,
             status: status,
             errorKind: errorKind
         )
@@ -128,6 +137,7 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioInputs: route.inputs,
             audioOutputs: route.outputs,
             audioRoute: route.builtInFallback ? .builtInFallback : nil,
+            fallbackReason: fallbackReason,
             status: status,
             errorKind: errorKind
         )

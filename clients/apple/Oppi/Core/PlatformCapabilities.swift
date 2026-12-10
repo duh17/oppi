@@ -34,6 +34,9 @@ enum PlatformCapabilities {
     /// WireGuard app.
     static let inAppWireGuard = !isMacCatalyst
 
+    /// On-device Cohere dictation and its model downloads are iOS/iPadOS only in v1.
+    static let cohereDictation = !isMacCatalyst
+
     /// Where a link the person consented to open in an Ask card goes. iOS shows
     /// Safari's own sheet over the app, which cannot read the page; a Mac opens
     /// the default browser, because that is where a Mac opens a page and its

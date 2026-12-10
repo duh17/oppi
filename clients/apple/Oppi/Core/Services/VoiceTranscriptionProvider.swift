@@ -6,6 +6,7 @@ enum VoiceProviderID: String, Sendable {
     case appleModernSpeech
     case appleClassicDictation
     case oppiServer
+    case cohere
 }
 
 @MainActor
@@ -145,14 +146,16 @@ struct VoiceProviderRegistry {
         providersByEngine = byEngine
     }
 
-    static func makeDefault() -> Self {
-        Self(
-            providers: [
-                AppleOnDeviceVoiceProvider(engine: .modernSpeech),
-                AppleOnDeviceVoiceProvider(engine: .classicDictation),
-                OppiDictationProvider(),
-            ]
-        )
+    static func makeDefault(includeCohere: Bool = PlatformCapabilities.cohereDictation) -> Self {
+        var providers: [any VoiceTranscriptionProvider] = [
+            AppleOnDeviceVoiceProvider(engine: .modernSpeech),
+            AppleOnDeviceVoiceProvider(engine: .classicDictation),
+            OppiDictationProvider(),
+        ]
+        if includeCohere {
+            providers.append(CohereVoiceProvider.shared)
+        }
+        return Self(providers: providers)
     }
 
     func provider(

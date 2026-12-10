@@ -122,3 +122,88 @@ enum ListScreen {
         cell.setNeedsUpdateConfiguration()
     }
 }
+
+/// A tappable link inside a section footer (`ListSection.footerLink`).
+struct ListFooterLink {
+    /// Exact substring of `ListSection.footer` rendered as a link.
+    var text: String
+    var url: URL
+    var action: @MainActor () -> Void
+}
+
+/// A section footer containing a tappable inline link (`ListSection.footerLink`).
+final class ListLinkFooterCell: UICollectionViewListCell, UITextViewDelegate {
+    private let textView = UITextView()
+    private var openLinkAction: (@MainActor () -> Void)?
+
+    var footerText: String? { textView.attributedText?.string }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        textView.translatesAutoresizingMaskIntoConstraints = false
+        textView.backgroundColor = .clear
+        textView.isEditable = false
+        textView.isScrollEnabled = false
+        textView.isSelectable = true
+        textView.textContainerInset = .zero
+        textView.textContainer.lineFragmentPadding = 0
+        textView.adjustsFontForContentSizeCategory = true
+        textView.delegate = self
+        contentView.addSubview(textView)
+        NSLayoutConstraint.activate([
+            textView.leadingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.leadingAnchor),
+            textView.trailingAnchor.constraint(equalTo: contentView.layoutMarginsGuide.trailingAnchor),
+            textView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 7),
+            textView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func configure(text: String?, link: ListFooterLink?) {
+        let style = SettingsStyle.current
+        openLinkAction = link?.action
+        guard let text, !text.isEmpty else {
+            textView.attributedText = nil
+            return
+        }
+        let font = UIFont.preferredFont(forTextStyle: .footnote)
+        let attributed = NSMutableAttributedString(
+            string: text,
+            attributes: [
+                .font: font,
+                .foregroundColor: style.value,
+            ]
+        )
+        if let link {
+            let range = (text as NSString).range(of: link.text)
+            if range.location != NSNotFound {
+                attributed.addAttribute(.link, value: link.url, range: range)
+            }
+        }
+        textView.linkTextAttributes = [
+            .foregroundColor: style.accent,
+        ]
+        textView.attributedText = attributed
+    }
+
+    func textView(
+        _ textView: UITextView,
+        primaryActionFor textItem: UITextItem,
+        defaultAction: UIAction
+    ) -> UIAction? {
+        guard case .link = textItem.content, let action = openLinkAction else {
+            return defaultAction
+        }
+        return UIAction { _ in
+            MainActor.assumeIsolated { action() }
+        }
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        openLinkAction = nil
+        textView.attributedText = nil
+    }
+}

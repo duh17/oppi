@@ -220,14 +220,25 @@ final class SettingsRowButton: UIButton {
 /// choice the row shows.
 struct SettingsMenuOption {
     var title: String
+    var subtitle: String?
     var image: UIImage?
     var selected: Bool
+    var isEnabled: Bool
     var action: () -> Void
 
-    init(title: String, image: UIImage? = nil, selected: Bool = false, action: @escaping () -> Void) {
+    init(
+        title: String,
+        subtitle: String? = nil,
+        image: UIImage? = nil,
+        selected: Bool = false,
+        isEnabled: Bool = true,
+        action: @escaping () -> Void
+    ) {
         self.title = title
+        self.subtitle = subtitle
         self.image = image
         self.selected = selected
+        self.isEnabled = isEnabled
         self.action = action
     }
 }
@@ -407,7 +418,9 @@ final class SettingsMenuRowCell: UICollectionViewListCell {
         (menuOptions?() ?? []).map { option in
             UIAction(
                 title: option.title,
+                subtitle: option.subtitle,
                 image: option.image,
+                attributes: option.isEnabled ? [] : .disabled,
                 state: option.selected ? .on : .off
             ) { _ in option.action() }
         }

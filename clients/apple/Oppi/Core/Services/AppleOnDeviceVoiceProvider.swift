@@ -44,8 +44,8 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
             id = .appleModernSpeech
         case .classicDictation:
             id = .appleClassicDictation
-        case .serverDictation:
-            preconditionFailure("AppleOnDeviceVoiceProvider cannot wrap server dictation")
+        case .serverDictation, .cohere:
+            preconditionFailure("AppleOnDeviceVoiceProvider cannot wrap \(engine.rawValue)")
         }
     }
 
@@ -145,7 +145,7 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
             return await SpeechTranscriber.supportedLocale(equivalentTo: locale) != nil
         case .classicDictation:
             return await DictationTranscriber.supportedLocale(equivalentTo: locale) != nil
-        case .serverDictation:
+        case .serverDictation, .cohere:
             return true
         }
     }
@@ -175,7 +175,7 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
                 sttBackend: "apple_dictation",
                 sttModel: "DictationTranscriber"
             )
-        case .serverDictation:
+        case .serverDictation, .cohere:
             return VoiceProviderTelemetry()
         }
     }
@@ -193,7 +193,7 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
             supportedLocale = await SpeechTranscriber.supportedLocale(equivalentTo: requestedLocale)
         case .classicDictation:
             supportedLocale = await DictationTranscriber.supportedLocale(equivalentTo: requestedLocale)
-        case .serverDictation:
+        case .serverDictation, .cohere:
             return requestedLocale
         }
 
@@ -207,7 +207,7 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
         engine: VoiceInputManager.TranscriptionEngine,
         locale: Locale
     ) async throws -> AVAudioFormat? {
-        if engine == .serverDictation {
+        if engine == .serverDictation || engine == .cohere {
             return nil
         }
 
@@ -222,7 +222,7 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
         case .classicDictation:
             let installed = await DictationTranscriber.installedLocales
             isInstalled = installed.contains(where: { $0.identifier(.bcp47) == localeID })
-        case .serverDictation:
+        case .serverDictation, .cohere:
             return nil
         }
 
@@ -264,8 +264,8 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
                     preset: AppleOnDeviceSpeechSettings.dictationPreset
                 )
             )
-        case .serverDictation:
-            fatalError("makeTranscriber called for .serverDictation")
+        case .serverDictation, .cohere:
+            fatalError("makeTranscriber called for \(engine.rawValue)")
         }
     }
 }

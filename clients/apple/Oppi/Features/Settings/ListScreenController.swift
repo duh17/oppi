@@ -62,6 +62,7 @@ struct ListSection<Section: Hashable & Sendable, Item: Hashable & Sendable> {
     var id: Section
     var header: String?
     var footer: String?
+    var footerLink: ListFooterLink?
     var scope: SettingsScope?
     var items: [Item]
     /// The list's own state where the section's rows would be: loading, empty,
@@ -79,6 +80,7 @@ struct ListSection<Section: Hashable & Sendable, Item: Hashable & Sendable> {
         _ id: Section,
         header: String? = nil,
         footer: String? = nil,
+        footerLink: ListFooterLink? = nil,
         scope: SettingsScope? = nil,
         items: [Item],
         state: ListStateRow? = nil,
@@ -87,6 +89,7 @@ struct ListSection<Section: Hashable & Sendable, Item: Hashable & Sendable> {
         self.id = id
         self.header = header
         self.footer = footer
+        self.footerLink = footerLink
         self.scope = scope
         self.items = items
         self.state = state
@@ -1146,7 +1149,10 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         let shownSections = Set(dataSource.snapshot().sectionIdentifiers)
         let flipped = sections.filter { section in
             shownSections.contains(section.id)
-                && previous[section.id].map { ($0.fold == nil) != (section.fold == nil) } == true
+                && previous[section.id].map {
+                    ($0.fold == nil) != (section.fold == nil)
+                        || ($0.footerLink == nil) != (section.footerLink == nil)
+                } == true
         }
         if !flipped.isEmpty { snapshot.reloadSections(flipped.map(\.id)) }
         dataSource.apply(snapshot, animatingDifferences: animatesUpdates)
@@ -1228,6 +1234,9 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         let footer = UICollectionView.SupplementaryRegistration<UICollectionViewListCell>(elementKind: UICollectionView.elementKindSectionFooter) { [weak self] view, kind, indexPath in
             self?.configureSupplementary(view, kind: kind, at: indexPath)
         }
+        let linkFooter = UICollectionView.SupplementaryRegistration<ListLinkFooterCell>(elementKind: UICollectionView.elementKindSectionFooter) { [weak self] view, kind, indexPath in
+            self?.configureSupplementary(view, kind: kind, at: indexPath)
+        }
         dataSource = UICollectionViewDiffableDataSource(collectionView: collectionView, cellProvider: { [weak self] collectionView, indexPath, slot in
             guard let self else { return nil }
             let cell: UICollectionViewCell?
@@ -1240,10 +1249,12 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             return cell.map(card)
         })
         dataSource?.supplementaryViewProvider = { [weak self] collectionView, kind, indexPath in
-            guard kind == UICollectionView.elementKindSectionHeader else {
-                return collectionView.dequeueConfiguredReusableSupplementary(using: footer, for: indexPath)
-            }
             let section = self?.dataSource?.sectionIdentifier(for: indexPath.section)
+            guard kind == UICollectionView.elementKindSectionHeader else {
+                return section.flatMap { self?.models[$0]?.footerLink } == nil
+                    ? collectionView.dequeueConfiguredReusableSupplementary(using: footer, for: indexPath)
+                    : collectionView.dequeueConfiguredReusableSupplementary(using: linkFooter, for: indexPath)
+            }
             return section.flatMap { self?.models[$0]?.fold } == nil
                 ? collectionView.dequeueConfiguredReusableSupplementary(using: header, for: indexPath)
                 : collectionView.dequeueConfiguredReusableSupplementary(using: foldHeader, for: indexPath)
@@ -1341,6 +1352,9 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
                 accessories = [.customView(configuration: .init(customView: chevron, placement: .trailing()))]
             }
             view.accessories = accessories + hostControls
+        } else if let linkFooter = view as? ListLinkFooterCell {
+            let text = SettingsScope.footer(model.footer, scope: model.scope, pageScope: pageScope)
+            linkFooter.configure(text: text, link: model.footerLink)
         } else {
             var content = UIListContentConfiguration.footer()
             content.text = SettingsScope.footer(model.footer, scope: model.scope, pageScope: pageScope)

@@ -1,0 +1,55 @@
+import Foundation
+
+/// On-device Cohere transcription engine contract.
+///
+/// `CohereEngine` conforms in production; tests inject fakes through
+/// `CohereEngineFactory`.
+protocol CohereTranscribing: Actor {
+    var residentBytes: Int { get }
+    func transcribe(samples: [Float], language: String?, mode: String) async throws -> String
+}
+
+extension CohereEngine: CohereTranscribing {}
+
+/// Errors raised by the Cohere provider lifecycle and runtime memory gates.
+enum CohereEngineError: LocalizedError, Sendable {
+    case modelNotReady
+    case insufficientMemory(availableBytes: Int, requiredBytes: Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .modelNotReady:
+            "The Cohere dictation model is not ready."
+        case .insufficientMemory:
+            "Not enough memory is available for on-device Cohere dictation."
+        }
+    }
+}
+
+/// Injectable factory wiring the live `CohereEngine`, `CohereConverter`, and
+/// `CohereDeviceSupport` in production and fakes in tests.
+struct CohereEngineFactory: Sendable {
+    var support: @Sendable () -> (metal4: Bool, physicalMemory: UInt64)
+    var load: @Sendable (URL) async throws -> any CohereTranscribing
+    var convert: @Sendable (URL, URL, @escaping @Sendable (Double) -> Void) throws -> Void
+}
+
+extension CohereEngineFactory {
+    static let live = Self(
+        support: {
+            let support = CohereDeviceSupport.current()
+            return (metal4: support.metal4, physicalMemory: support.physicalMemory)
+        },
+        load: { modelDirectory in
+            try await CohereEngine(modelDirectory: modelDirectory)
+        },
+        convert: { snapshot, output, progress in
+            try CohereConverter.convert(
+                snapshot: snapshot,
+                to: output,
+                format: .nano8,
+                progress: progress
+            )
+        }
+    )
+}

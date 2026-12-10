@@ -12,13 +12,15 @@ enum AppPreferenceStore {
         enum EngineMode: String, CaseIterable, Identifiable, Sendable {
             case onDevice
             case remote
+            case cohere
 
             var id: String { rawValue }
 
             var label: String {
                 switch self {
-                case .onDevice: return "On-device"
+                case .onDevice: return "On-device (Apple)"
                 case .remote: return "Server"
+                case .cohere: return "On-device (Cohere)"
                 }
             }
         }
@@ -47,7 +49,7 @@ enum AppPreferenceStore {
         }
 
         /// User-facing engine choices.
-        static let supportedModes: [EngineMode] = [.remote, .onDevice]
+        static let supportedModes: [EngineMode] = [.remote, .onDevice, .cohere]
 
         static let engineModeKey = "\(AppIdentifiers.subsystem).voice.engineMode"
         static let replyModeKey = "\(AppIdentifiers.subsystem).voice.replyMode"

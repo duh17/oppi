@@ -679,9 +679,57 @@ final class SettingsSweepPreviewController: PreviewRootController {
                 cliInstalled: { page == "mac-server-cli" }
             )
             return stack { MacServerSettingsViewController(agent: agent) }
+        case "voice-cohere-none",
+             "voice-cohere-downloading",
+             "voice-cohere-preparing",
+             "voice-cohere-ready",
+             "voice-cohere-error",
+             "voice-cohere-unsupported":
+            return stack {
+                Self.makeVoiceCoherePreview(page: page, root: root, connection: connection)
+            }
         default:
             return PreviewHost.unknownScreen("Unknown SCREENSHOT_SWEEP_PAGE \(page)")
         }
+    }
+
+    private static func makeVoiceCoherePreview(
+        page: String,
+        root: AppRootEnvironment,
+        connection: ServerConnection
+    ) -> UIViewController {
+        connection.setSplitStreamCapabilitiesForTesting(dictationStream: true, pluginSidebar: [])
+        let engineRaw = page == "voice-cohere-unsupported"
+            ? AppPreferenceStore.Voice.EngineMode.onDevice.rawValue
+            : AppPreferenceStore.Voice.EngineMode.cohere.rawValue
+        ScreenshotVolatileDefaults.apply([
+            AppPreferenceStore.Voice.engineModeKey: engineRaw,
+            AppPreferenceStore.Voice.replyModeKey: AppPreferenceStore.Voice.ReplyMode.manual.rawValue,
+            AppPreferenceStore.Appearance.dictationIndicatorStyleKey: DictationIndicatorStyle.ring.rawValue,
+        ])
+        let storeState: CohereModelStore.State = switch page {
+        case "voice-cohere-downloading":
+            .downloading(progress: 0.34, downloadedBytes: 312_000_000, totalBytes: 912_147_414)
+        case "voice-cohere-preparing":
+            .converting(progress: 0.64)
+        case "voice-cohere-ready":
+            .ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes)
+        case "voice-cohere-error":
+            .failed(
+                reason: "Download stopped. Check your connection. 312 MB kept.",
+                resumable: true,
+                keptBytes: 312_000_000
+            )
+        case "voice-cohere-unsupported":
+            .unsupported(reason: CohereModelStore.unsupportedReasonText)
+        default:
+            .notDownloaded
+        }
+        return SettingsVoiceViewController(
+            root: root,
+            modelStore: CohereModelStore.preview(state: storeState),
+            showsCohere: true
+        )
     }
 
     /// A login item that stays in the state the page asked for.

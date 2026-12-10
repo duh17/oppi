@@ -48,6 +48,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         // Reconnect attachment uploads that outlived the last run, so a send of the
         // same file picks them up instead of starting over.
         _ = AttachmentUploadTransport.background
+        // Reconnect any Cohere model download that outlived the last run.
+        if PlatformCapabilities.cohereDictation {
+            _ = BackgroundCohereModelDownloader.shared
+        }
         app = OppiApp()
         // Before `didFinishLaunching` returns: a notification response
         // delivered during launch must already have its destination.
@@ -64,12 +68,21 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         handleEventsForBackgroundURLSession identifier: String,
         completionHandler: @escaping () -> Void
     ) {
-        guard identifier == AttachmentUploadTransport.backgroundIdentifier else {
-            completionHandler()
+        nonisolated(unsafe) let completion = completionHandler
+        if identifier == AttachmentUploadTransport.backgroundIdentifier {
+            AttachmentUploadTransport.background.finishEventsWhenDelivered { completion() }
             return
         }
-        nonisolated(unsafe) let completion = completionHandler
-        AttachmentUploadTransport.background.finishEventsWhenDelivered { completion() }
+        if identifier == BackgroundCohereModelDownloader.backgroundIdentifier {
+            BackgroundCohereModelDownloader.shared.finishEventsWhenDelivered {
+                Task { @MainActor in
+                    CohereModelStore.shared.refreshFromDisk()
+                    completion()
+                }
+            }
+            return
+        }
+        completionHandler()
     }
 
     /// The window's opener, for entry points that run before a scene lookup

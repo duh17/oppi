@@ -281,6 +281,10 @@ final class OppiApp {
         PairingApprovalController.shared.sceneDidBecomeActive(coordinator: coordinator)
         // Idle timer changes made in the background were held until now.
         ScreenAwakeController.shared.applicationDidBecomeActive()
+        // Resume any Cohere model conversion that waited for foreground.
+        if PlatformCapabilities.cohereDictation {
+            CohereModelStore.shared.startConversionIfNeeded()
+        }
     }
     func sceneWillResignActive() { changeScenePhase(to: .inactive) }
     func sceneDidEnterBackground() {
@@ -710,6 +714,9 @@ final class OppiApp {
             }
             // The server keeps the cards current from here and dims them two hours on.
             LiveActivityManager.shared.enterBackground()
+            if PlatformCapabilities.cohereDictation {
+                CohereVoiceProvider.shared.handleDidEnterBackground()
+            }
             let draftFallbackInterval = lifecycleSignposter.beginInterval("scene.background.draft_fallback")
             composerDraftStore.saveQuickSessionLifecycleFallback()
             composerDraftStore.saveLifecycleFallback(activeComposerDraftRecord())
@@ -798,6 +805,9 @@ final class OppiApp {
 
         ToolRowRenderCache.evictAll()
         VegaEngine.shared.release()
+        if PlatformCapabilities.cohereDictation {
+            CohereVoiceProvider.shared.handleMemoryWarning()
+        }
         let cacheStats = MarkdownSegmentCache.shared.snapshot()
         MarkdownSegmentCache.shared.clearAll()
 
