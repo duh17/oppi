@@ -119,3 +119,60 @@ export function label(text: string, fallback: string): string {
     .slice(0, 60);
   return cleaned || fallback;
 }
+
+export type RexSessionClient = {
+  client_id?: string;
+  info?: { kind?: string; name?: string; platform?: string };
+  connection_state?: string;
+};
+
+export type RexSessionInfo = {
+  revision?: number;
+  session_id?: string;
+  label?: string;
+  active_window_id?: string;
+  windows?: unknown[];
+  clients?: RexSessionClient[];
+};
+
+/**
+ * True when any non-CLI client (Rex.app, Rex for iOS, Oppi terminal) is currently connected to
+ * the session. CLI calls (including this plugin's own `rex events` children) report `kind: "cli"`,
+ * and disconnected/lost clients do not have `connection_state: "connected"`.
+ */
+export function isOwnerAttached(info: RexSessionInfo | undefined): boolean {
+  if (!info || !Array.isArray(info.clients)) return false;
+  return info.clients.some(
+    (client) => client?.connection_state === "connected" && client.info?.kind !== "cli",
+  );
+}
+
+/**
+ * True only when `info` has the `rex session inspect` shape (a string `session_id` and an array
+ * `clients`) and `windows` is absent or an empty array. Any unknown or partial shape returns
+ * false so we never kill a session on an unrecognized response.
+ */
+export function isSessionEmpty(info: unknown): boolean {
+  if (!info || typeof info !== "object") return false;
+  const candidate = info as Record<string, unknown>;
+  if (typeof candidate.session_id !== "string" || candidate.session_id.length === 0) return false;
+  if (!Array.isArray(candidate.clients)) return false;
+  if (candidate.windows === undefined) return true;
+  return Array.isArray(candidate.windows) && candidate.windows.length === 0;
+}
+
+/** Inspects a Rex session via `rex session inspect <session> --json`. */
+export async function inspectSession(
+  session: string,
+): Promise<{ status: "ok"; info: RexSessionInfo } | { status: "gone" } | { status: "error" }> {
+  const result = await rex(["session", "inspect", session, "--json"]).catch(() => undefined);
+  if (!result) return { status: "error" };
+  if (gone(result)) return { status: "gone" };
+  if (result.code !== 0) return { status: "error" };
+  try {
+    const info = JSON.parse(result.stdout) as RexSessionInfo;
+    return info && typeof info === "object" ? { status: "ok", info } : { status: "error" };
+  } catch {
+    return { status: "error" };
+  }
+}

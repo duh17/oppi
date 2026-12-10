@@ -1,4 +1,17 @@
-import { appendFileSync, chmodSync, readFileSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
@@ -17,6 +30,7 @@ import {
   type ServerExtensionSummary,
 } from "../src/server-resource-service.js";
 import { SessionManager } from "../src/sessions.js";
+import { recordLiveSessionsForRestart } from "../src/session-restart-resume.js";
 import { Storage } from "../src/storage.js";
 import { iconAssetIdOf } from "../src/storage/icon-asset-store.js";
 import { createRouteHelpers } from "../src/routes/http.js";
@@ -111,6 +125,10 @@ const rexEventsFile = (dir: string, session: string): string =>
 function fakeRex(): {
   dir: string;
   calls(): string[][];
+  sessions(): string[];
+  blocks(session: string): string[];
+  setClients(session: string, clients: object[]): void;
+  addExtraBlock(session: string, block: string): void;
   end(block: string, exitCode: number): void;
   moveTo(block: string, session: string): void;
   report(block: string, record: object): void;
@@ -125,7 +143,7 @@ const argv = process.argv.slice(2);
 fs.appendFileSync(path.join(dir, "calls.jsonl"), JSON.stringify(argv) + "\\n");
 const state = fs.existsSync(file)
   ? JSON.parse(fs.readFileSync(file, "utf8"))
-  : { next: 1, sessions: {}, programs: {}, screens: {} };
+  : { next: 1, sessions: {}, labels: {}, clients: {}, programs: {}, screens: {} };
 const args = [...argv];
 while (args[0] && (args[0].startsWith("--autostart") || args[0] === "--timeout"))
   args.splice(0, args[0] === "--timeout" ? 2 : 1);
@@ -145,11 +163,20 @@ const open = (session) => {
   state.screens[block] = ["$ " + rest.join(" ")];
   return block;
 };
+const emit = (sess, type, payload) => {
+  const events = path.join(dir, "events-" + sess.replace(/[^a-z0-9-]/gi, "_") + ".ndjson");
+  fs.appendFileSync(events, JSON.stringify({ type: "session_event", payload: { session_id: sess, event: { type, payload } } }) + "\\n");
+};
+const saveState = () => {
+  const tmp = file + "." + process.pid + ".tmp";
+  fs.writeFileSync(tmp, JSON.stringify(state));
+  fs.renameSync(tmp, file);
+};
 const print = (value) => process.stdout.write(JSON.stringify(value) + "\\n");
 let save = false;
 const block = flag("-b");
 const session = flag("-s");
-const verb = words[0] === "window" || words[0] === "block" ? words[0] + " " + words[1] : words[0];
+const verb = words[0] === "window" || words[0] === "block" || words[0] === "session" ? words[0] + " " + words[1] : words[0];
 if (verb === "events") {
   if (!state.sessions[session]) missing("session", session);
   print({ type: "session_event", payload: { session_id: session, event: { type: "client_connected", payload: {} } } });
@@ -165,13 +192,51 @@ if (verb === "events") {
   save = true;
   const created = "session:fake-" + state.next++;
   state.sessions[created] = [];
+  state.labels = state.labels || {};
+  state.labels[created] = words[1] || "oppi-chat";
+  state.clients = state.clients || {};
+  state.clients[created] = [];
   print({ session_id: created, initial_windows: [{ block_ids: [open(created)] }] });
+} else if (verb === "session inspect") {
+  const target = words[2];
+  if (!state.sessions[target]) missing("session", target);
+  const blocks = state.sessions[target];
+  // Real Rex 1.0.2 omits "windows" completely when a session has no windows left.
+  const payload = {
+    revision: 1,
+    session_id: target,
+    label: (state.labels || {})[target] || "",
+    clients: (state.clients || {})[target] || [],
+  };
+  if (blocks.length > 0) {
+    payload.active_window_id = "window:" + blocks[0];
+    payload.windows = blocks.map((id) => ({
+      window_id: "window:" + id,
+      label: "Window",
+      focused_block_id: id,
+      layers: [{ layer_id: "layer:" + id, kind: "tiled", bounds: [0, 0, 1, 1], blocks: [{ block_id: id }] }],
+    }));
+  }
+  print(payload);
+} else if (verb === "kill") {
+  const target = words[1];
+  if (!state.sessions[target]) missing("session", target);
+  save = true;
+  delete state.sessions[target];
 } else if (verb === "block ls" && words.includes("-A")) {
   process.stdout.write(Object.values(state.sessions).flat().map((id) => id + "\\n").join(""));
 } else if (verb === "block inspect") {
   const owner = Object.keys(state.sessions).find((id) => state.sessions[id].includes(words[2]));
   if (!owner) missing("block", words[2]);
   print({ session_id: owner, block: { block_id: words[2] } });
+} else if (verb === "block close") {
+  const owner = Object.keys(state.sessions).find((id) => state.sessions[id].includes(words[2]));
+  if (!owner) missing("block", words[2]);
+  save = true;
+  state.sessions[owner] = state.sessions[owner].filter((id) => id !== words[2]);
+  saveState();
+  save = false;
+  emit(owner, "block_closed", { block_id: words[2] });
 } else if (verb === "run") {
   if (!state.sessions[session]) missing("session", session);
   save = true;
@@ -188,10 +253,21 @@ if (verb === "events") {
   else if (verb === "capture") process.stdout.write(state.screens[block].join("\\n") + "\\n");
 }
 // Only a call that changes Rex writes: reads run alongside the tools' calls.
-if (save) fs.writeFileSync(file, JSON.stringify(state));
+if (save) saveState();
 `;
   writeFileSync(join(dir, "rex"), script);
   chmodSync(join(dir, "rex"), 0o755);
+  const stateFile = join(dir, "state.json");
+  const readState = (): {
+    sessions: Record<string, string[]>;
+    clients?: Record<string, object[]>;
+    status?: Record<string, object[]>;
+  } => JSON.parse(readFileSync(stateFile, "utf8"));
+  const writeState = (state: object): void => {
+    const tmp = `${stateFile}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(state));
+    renameSync(tmp, stateFile);
+  };
   return {
     dir,
     calls: () =>
@@ -199,6 +275,18 @@ if (save) fs.writeFileSync(file, JSON.stringify(state));
         .trim()
         .split("\n")
         .map((line) => JSON.parse(line) as string[]),
+    sessions: () => Object.keys(readState().sessions),
+    blocks: (session) => readState().sessions[session] ?? [],
+    setClients(session, clients) {
+      const state = readState();
+      state.clients = { ...state.clients, [session]: clients };
+      writeState(state);
+    },
+    addExtraBlock(session, block) {
+      const state = readState();
+      state.sessions[session] = [...(state.sessions[session] ?? []), block];
+      writeState(state);
+    },
     /** The pane's program exits with `exitCode`: Rex closes its block. */
     end(block, exitCode) {
       const held = take(block);
@@ -215,23 +303,16 @@ if (save) fs.writeFileSync(file, JSON.stringify(state));
      */
     moveTo(block, session) {
       const held = take(block);
-      const file = join(dir, "state.json");
-      const state = JSON.parse(readFileSync(file, "utf8")) as {
-        sessions: Record<string, string[]>;
-      };
+      const state = readState();
       state.sessions[session] = [...(state.sessions[session] ?? []), block];
-      writeFileSync(file, JSON.stringify(state));
+      writeState(state);
       emit(held, "block_closed", { block_id: block });
     },
     /** The pane's program reports an OSC 7501 program status record. */
     report(block, record) {
-      const file = join(dir, "state.json");
-      const state = JSON.parse(readFileSync(file, "utf8")) as {
-        sessions: Record<string, string[]>;
-        status?: Record<string, object[]>;
-      };
+      const state = readState();
       state.status = { ...state.status, [block]: [record] };
-      writeFileSync(file, JSON.stringify(state));
+      writeState(state);
       const held = Object.keys(state.sessions).find((id) => state.sessions[id]!.includes(block))!;
       emit(held, "block_event", {
         block_id: block,
@@ -243,11 +324,10 @@ if (save) fs.writeFileSync(file, JSON.stringify(state));
 
   /** Removes `block` from its session; returns that session. */
   function take(block: string): string {
-    const file = join(dir, "state.json");
-    const state = JSON.parse(readFileSync(file, "utf8")) as { sessions: Record<string, string[]> };
+    const state = readState();
     const held = Object.keys(state.sessions).find((id) => state.sessions[id]!.includes(block))!;
     state.sessions[held] = state.sessions[held]!.filter((candidate) => candidate !== block);
-    writeFileSync(file, JSON.stringify(state));
+    writeState(state);
     return held;
   }
 
@@ -302,7 +382,9 @@ function textOf(message: Message | undefined): string {
 const callsPromptedTool: FauxResponseFactory = (transcript) => {
   const last = transcript.messages.findLast((message) => message.role !== "system")!;
   if (last.role === "toolResult") return fauxAssistantMessage("DONE");
-  const { tool, args } = JSON.parse(textOf(last)) as { tool: string; args: object };
+  const text = textOf(last);
+  if (!text.startsWith("{")) return fauxAssistantMessage("NOTED");
+  const { tool, args } = JSON.parse(text) as { tool: string; args: object };
   return fauxAssistantMessage([fauxToolCall(tool, args)], { stopReason: "toolUse" });
 };
 
@@ -417,6 +499,11 @@ async function fixture() {
       storage.saveSession(session);
       await manager.startSession(session.id, ws);
       return session;
+    },
+    /** The SessionHost of `session`'s store, as last opened. */
+    host(session: Session): SessionHost {
+      const index = opening.mock.contexts.findLastIndex((host) => host.storeId === session.id);
+      return opening.mock.contexts[index]!;
     },
     /** The Harness of `session`'s store, as last opened. */
     async harness(session: Session): Promise<Harness> {
@@ -917,6 +1004,516 @@ describe("example plugins", () => {
       process.env.PATH = path;
     }
   });
+
+  it("rex-panes agy subagent: brief launch, waking report task, transcript result, Turns subpage, Stop, and blocked/error/exit reports", async () => {
+    const rex = fakeRex();
+    const fakeHome = makeTempDir("oppi-rex-agy-home-");
+    const customCwd = makeTempDir("oppi-rex-agy-cwd-");
+    const path = process.env.PATH;
+    const prevHome = process.env.HOME;
+    process.env.PATH = `${rex.dir}${delimiter}${path}`;
+    process.env.HOME = fakeHome;
+
+    const convId = "e69d9e29-4c83-4d96-8595-3ef65875a955";
+    const sampleTranscript = readFileSync(
+      new URL("../plugins/rex-panes/testdata/agy-transcript.jsonl", import.meta.url),
+      "utf8",
+    );
+    const sampleStatusline = JSON.parse(
+      readFileSync(
+        new URL("../plugins/rex-panes/testdata/agy-statusline.json", import.meta.url),
+        "utf8",
+      ),
+    ) as Record<string, unknown>;
+
+    const waitFor = async <T>(
+      fn: () => Promise<T | undefined>,
+      what: string,
+      ms = 8_000,
+    ): Promise<T> => {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const val = await fn();
+        if (val !== undefined) return val;
+        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    };
+
+    const userInputs = async (
+      f: Awaited<ReturnType<typeof fixture>>,
+      session: Session,
+    ): Promise<string[]> => {
+      const conv = await (await f.harness(session)).conversation(f.conversation(session), context);
+      const page = await conv!.entries({}, 200, undefined, context);
+      return page.items
+        .map((entry) => entry.model?.[0])
+        .filter((m): m is Message => m?.role === "user")
+        .map((m) => textOf(m))
+        .reverse();
+    };
+
+    const wakingTasksOf = async (
+      f: Awaited<ReturnType<typeof fixture>>,
+      session: Session,
+    ): Promise<number[]> => f.host(session).pendingWakers(f.conversation(session));
+
+    try {
+      const f = await fixture();
+      await f.manager.setPluginEnabled("rex-panes", true);
+      const chat = await f.session("Agy lead");
+
+      // 1. Start agy with cwd override and file-backed brief.
+      const launched = await f.call(chat, "rex_start", {
+        command: ["agy", "--model", "gemini-4-neon-high", "--dangerously-skip-permissions"],
+        name: "agy-worker",
+        cwd: customCwd,
+        brief: "Count the files and reply.",
+      });
+      expect(launched.isError).toBe(false);
+      expect(launched.text).toContain('Started "agy-worker" as pane-1.');
+      expect(launched.text).toContain("trustedWorkspaces");
+      expect(launched.text).toContain("statusLine");
+      expect(launched.text).toContain("Watching launch brief (report task");
+
+      // Verify Rex received `-c <customCwd>`, `--settings`, and `-i "Read <brief.md> and do it."`.
+      const launchCall = rex
+        .calls()
+        .map((args) => args.slice(3))
+        .find((args) => args[0] === "new")!;
+      expect(launchCall).toContain(customCwd);
+      const settingsIdx = launchCall.indexOf("--settings");
+      expect(settingsIdx).toBeGreaterThan(0);
+      const settings = JSON.parse(launchCall[settingsIdx + 1]!) as {
+        trustedWorkspaces: string[];
+        statusLine: { type: string; command: string; stack_with_default: boolean };
+      };
+      expect(settings.trustedWorkspaces).toEqual([customCwd]);
+      expect(settings.statusLine.stack_with_default).toBe(true);
+      const iIdx = launchCall.indexOf("-i");
+      const briefPathMatch = /^Read (.+\/brief\.md) and do it\.$/.exec(launchCall[iIdx + 1]!);
+      expect(briefPathMatch).not.toBeNull();
+      const briefPath = briefPathMatch![1]!;
+      expect(readFileSync(briefPath, "utf8")).toBe("Count the files and reply.");
+      expect(statSync(briefPath).mode & 0o777).toBe(0o600);
+
+      // Pending report task is in the session's waking list.
+      const pending1 = await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length > 0 ? list : undefined;
+      }, "pending report task");
+      expect(pending1).toHaveLength(1);
+
+      // `rex_send` with `wait: true` is refused while a report is outstanding; plain send works.
+      const waitRefused = await f.call(chat, "rex_send", {
+        pane: "pane-1",
+        text: "ping",
+        wait: true,
+      });
+      expect(waitRefused.isError).toBe(true);
+      expect(waitRefused.text).toContain(`task ${pending1[0]}`);
+      const plainSend = await f.call(chat, "rex_send", { pane: "pane-1", text: "steer" });
+      expect(plainSend.isError).toBe(false);
+
+      // Run the real sidecar script with sample JSON + an extra email field (must be stripped).
+      const paneDir = briefPath.slice(0, briefPath.lastIndexOf("/"));
+      const sidecarPath = join(paneDir, "sidecar.json");
+      const helperPath = new URL("../plugins/rex-panes/agy-statusline.mjs", import.meta.url)
+        .pathname;
+      const scRun = spawnSync(process.execPath, [helperPath, sidecarPath], {
+        input: JSON.stringify({ ...sampleStatusline, email: "secret@example.com" }),
+        encoding: "utf8",
+      });
+      expect(scRun.status).toBe(0);
+      expect(readFileSync(sidecarPath, "utf8")).not.toContain("secret@example.com");
+
+      // Write sample transcript with current timestamps so turn 2 matches this launch's `since`.
+      const logsDir = join(
+        fakeHome,
+        ".gemini",
+        "antigravity-cli",
+        "brain",
+        convId,
+        ".system_generated",
+        "logs",
+      );
+      mkdirSync(logsDir, { recursive: true });
+      const nowIso = new Date().toISOString();
+      const freshTranscript = sampleTranscript
+        .replaceAll("2026-12-10T02:02:00Z", nowIso)
+        .replaceAll("2026-12-10T02:02:09Z", nowIso);
+      writeFileSync(join(logsDir, "transcript.jsonl"), freshTranscript);
+
+      // Only a connected `cli` client and a `lost` app client: NOT attached, so `done` closes the
+      // pane and empty `session:fake-1` is pruned automatically.
+      rex.setClients("session:fake-1", [
+        { info: { kind: "cli" }, connection_state: "connected" },
+        { info: { kind: "app" }, connection_state: "lost" },
+      ]);
+
+      let eventClock = Date.now();
+      const tick = (ms = 20): string => {
+        eventClock = Math.max(eventClock + ms, Date.now() + ms);
+        return new Date(eventClock).toISOString();
+      };
+
+      // Startup blocked:auth blip (30 ms) must NOT end the turn; idle -> working -> done does.
+      rex.report("block:fake-2", {
+        state: "blocked",
+        kind: "auth",
+        msg: "Sign in required",
+        updated_at: tick(50),
+        owner: { pid: 9001, name: "agy" },
+      });
+      await new Promise((r) => setTimeout(r, 40));
+      rex.report("block:fake-2", {
+        state: "idle",
+        updated_at: tick(40),
+        owner: { pid: 9001, name: "agy" },
+      });
+      rex.report("block:fake-2", {
+        state: "working",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      rex.report("block:fake-2", {
+        state: "done",
+        msg: "rex-panes",
+        updated_at: tick(40),
+        owner: { pid: 9001, name: "agy" },
+      });
+
+      // Follow-up arrives with the transcript's final answer + resume command, and the waking task settles.
+      const report1 = await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find((msg) => msg.includes("pane-1 (agy-worker) reported Done"));
+      }, "first report follow-up");
+      expect(report1).toContain("rex-panes\n5\nfinished");
+      expect(report1).toContain(
+        `\n\nClosing the pane; resume with: \`cd ${customCwd} && agy -r ${convId}\``,
+      );
+      expect(report1).not.toContain("Target directory evaluation");
+
+      await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length === 0 ? true : undefined;
+      }, "waking list cleared after delivery");
+
+      // Both the finished agy pane AND the now-empty `oppi-` Rex session are cleaned up.
+      await waitFor(
+        async () => (!rex.sessions().includes("session:fake-1") ? true : undefined),
+        "empty oppi- session killed after last pane closed",
+      );
+
+      // Ended row keeps its final Done status, answer-only Result preview, Model, Details, and copyable Resume block.
+      const app = f.screens();
+      app.send({
+        type: "watch",
+        watch: "w1",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "list",
+        v: 1,
+      });
+      await app.until(() => {
+        const page = app.replica("w1") as Page | undefined;
+        const endedSection = page?.sections.find((s) => s.id === "ended");
+        const row = endedSection?.rows[0];
+        expect(row).toMatchObject({
+          id: "pane-1",
+          title: "agy-worker",
+          status: { text: expect.stringMatching(/^Done · \d+ s$/), tone: "success" },
+        });
+        const detail = row?.detail as Record<string, unknown>[] | undefined;
+        expect(detail?.map((d) => d.id)).toEqual([
+          "pane-1.result",
+          "pane-1.model",
+          "pane-1.details",
+          "pane-1.resume",
+        ]);
+        expect(detail?.[0]).toEqual({
+          kind: "markdown",
+          id: "pane-1.result",
+          markdown: "**Result**\n\nrex-panes\n5\nfinished",
+        });
+        expect(detail?.[3]).toEqual({
+          kind: "markdown",
+          id: "pane-1.resume",
+          markdown: `**Resume**\n\n\`\`\`bash\ncd ${customCwd} && agy -r ${convId}\n\`\`\``,
+        });
+      });
+
+      app.send({
+        type: "watch",
+        watch: "turns1",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "pane/pane-1",
+        v: 1,
+      });
+      await app.until(() => {
+        const page = app.replica("turns1") as Page | undefined;
+        expect(page?.title).toBe("agy-worker · Details");
+        expect(page?.sections.map((s) => s.id)).toEqual([
+          "brief",
+          "summary",
+          "turn-1",
+          "turn-2",
+          "pane",
+        ]);
+        expect(page?.sections.some((s) => s.header === "Result")).toBe(false);
+        const serialized = JSON.stringify(page);
+        expect(serialized).toContain("Count the files and reply.");
+        expect(serialized).toContain("rex-panes");
+        expect(serialized).toContain("List top-level TypeScript files");
+        expect(serialized).toContain("read_file ×2");
+        expect(serialized).toContain(
+          "agy --model gemini-4-neon-high --dangerously-skip-permissions",
+        );
+        expect(serialized).toContain(`cd ${customCwd} && agy -r ${convId}`);
+        expect(serialized).not.toContain("--settings");
+        expect(serialized).not.toContain("Target directory evaluation");
+        expect(serialized).not.toContain("CommandLine");
+      });
+
+      // 2. Starting a new pane after empty session cleanup creates a fresh `oppi-` session.
+      // With a connected `app` client attached, `done` leaves the pane open and says so.
+      const second = await f.call(chat, "rex_start", {
+        command: ["agy", "--model", "gemini-4-neon-high", "--dangerously-skip-permissions"],
+        name: "agy-live",
+        cwd: customCwd,
+      });
+      expect(second.isError).toBe(false);
+      expect(second.text).toContain('Started "agy-live" as pane-2.');
+      const sess2 = /Rex session_id: (\S+)/.exec(second.text)![1]!;
+      const block2 = /Rex block_id: (\S+)/.exec(second.text)![1]!;
+      expect(sess2).not.toBe("session:fake-1");
+
+      // Record sidecar conversation id for pane-2 and mark an `app` client as connected.
+      const launch2Call = rex
+        .calls()
+        .map((args) => args.slice(3))
+        .findLast((args) => args[0] === "new")!;
+      const settings2 = JSON.parse(launch2Call[launch2Call.indexOf("--settings") + 1]!) as {
+        statusLine: { command: string };
+      };
+      const sidecar2Path = /"([^"]+sidecar\.json)"/.exec(settings2.statusLine.command)![1]!;
+      const pane2Dir = sidecar2Path.slice(0, sidecar2Path.lastIndexOf("/"));
+      expect(
+        spawnSync(process.execPath, [helperPath, sidecar2Path], {
+          input: JSON.stringify(sampleStatusline),
+          encoding: "utf8",
+        }).status,
+      ).toBe(0);
+      rex.setClients(sess2, [{ info: { kind: "app" }, connection_state: "connected" }]);
+
+      // Answering a pane sitting on `blocked:question` with `rex_send { report: true }` is NOT
+      // ended by the old blocked state (even if repainted), and reports `done` after working -> done.
+      rex.report(block2, {
+        state: "blocked",
+        kind: "question",
+        msg: "Which file should I count lines in?",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      await app.until(() => {
+        const row = (app.replica("w1") as Page | undefined)?.sections[0]?.rows[0];
+        expect(row?.status).toMatchObject({
+          text: "Needs you · Which file should I count lines in?",
+        });
+      });
+
+      // Refresh transcript timestamp for pane-2's turn so C4 confirms this turn in the transcript
+      // and the attached-app check decides to leave the pane open.
+      const nowIso2 = new Date().toISOString();
+      writeFileSync(
+        join(logsDir, "transcript.jsonl"),
+        sampleTranscript
+          .replaceAll("2026-12-10T02:02:00Z", nowIso2)
+          .replaceAll("2026-12-10T02:02:09Z", nowIso2),
+      );
+
+      const ansSend = await f.call(chat, "rex_send", {
+        pane: "pane-2",
+        text: "1",
+        report: true,
+      });
+      expect(ansSend.isError).toBe(false);
+      // Repaint the same blocked:question right after sending: must NOT end the turn!
+      rex.report(block2, {
+        state: "blocked",
+        kind: "question",
+        msg: "Which file should I count lines in?",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      await new Promise((r) => setTimeout(r, 100));
+      rex.report(block2, {
+        state: "working",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      rex.report(block2, {
+        state: "done",
+        msg: "counted 42 lines",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      const report2 = await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find((msg) => msg.includes("pane-2 (agy-live) reported Done"));
+      }, "report after answering blocked:question");
+      expect(report2).toContain("Left the pane open: you are attached to it.");
+      expect(report2).not.toContain("Needs you");
+      expect(rex.blocks(sess2)).toContain(block2);
+
+      // Remove transcript so subsequent turns exercise msg + screen fallback cleanly.
+      rmSync(join(logsDir, "transcript.jsonl"));
+
+      // 3. Error, blocked (held 2 s), and exited are each reported and never auto-close the pane.
+      await f.call(chat, "rex_send", { pane: "pane-2", text: "cause error", report: true });
+      rex.report(block2, {
+        state: "working",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      rex.report(block2, {
+        state: "error",
+        msg: "model not specified",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find(
+          (msg) => msg.includes("reported Error") && msg.includes("model not specified"),
+        );
+      }, "error report");
+      expect(rex.blocks(sess2)).toContain(block2);
+
+      await f.call(chat, "rex_send", { pane: "pane-2", text: "ask me", report: true });
+      rex.report(block2, {
+        state: "blocked",
+        kind: "permission",
+        msg: "Trust this folder?",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find((msg) => msg.includes("Needs you · permission: Trust this folder?"));
+      }, "blocked report after 2 s hold");
+      expect(rex.blocks(sess2)).toContain(block2);
+
+      // 4b. Server restart mid-turn: a turn that finishes while the server is down is still
+      // reported once after restart (never doubled).
+      await f.call(chat, "rex_send", { pane: "pane-2", text: "survive restart", report: true });
+      await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length > 0 ? list : undefined;
+      }, "pending report before restart");
+      recordLiveSessionsForRestart(f.storage, [f.manager.getActiveSession(chat.id)!]);
+      await f.restart();
+      // While the server is down / restarting, Rex finishes the turn with a `done` newer than `since`.
+      rex.report(block2, {
+        state: "done",
+        msg: "finished-during-restart",
+        updated_at: tick(200),
+        owner: { pid: 9001, name: "agy" },
+      });
+      await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find((msg) => msg.includes("finished-during-restart"));
+      }, "report delivered after server restart");
+      await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length === 0 ? true : undefined;
+      }, "waking list empty after restart delivery");
+      const restartMatches = (await userInputs(f, chat)).filter((msg) =>
+        msg.includes("finished-during-restart"),
+      );
+      expect(restartMatches).toHaveLength(1);
+
+      // 5. Stop aborts a pending report task (does not report after Stop).
+      await f.call(chat, "rex_send", { pane: "pane-2", text: "will stop", report: true });
+      await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length > 0 ? list : undefined;
+      }, "pending report before Stop");
+      await f.manager.stopSession(chat.id);
+      await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length === 0 ? true : undefined;
+      }, "report aborted on Stop");
+
+      // Re-attach session; add a user-opened tab to `sess2` so `sess2` survives when `pane-2` exits.
+      await f.manager.startSession(chat.id, f.workspace);
+      rex.addExtraBlock(sess2, "block:user-tab");
+      const appAfter = f.screens();
+      appAfter.send({
+        type: "watch",
+        watch: "w2",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "list",
+        v: 1,
+      });
+      await f.call(chat, "rex_send", { pane: "pane-2", text: "exit now", report: true });
+      await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length > 0 ? list : undefined;
+      }, "pending report before exit");
+      rex.report(block2, {
+        state: "working",
+        updated_at: tick(20),
+        owner: { pid: 9001, name: "agy" },
+      });
+      rex.end(block2, 7);
+      await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find((msg) => msg.includes("Ended · exit 7"));
+      }, "exited report");
+      // Because `block:user-tab` is still in `sess2`, `sess2` stays alive.
+      await new Promise((r) => setTimeout(r, 150));
+      expect(rex.sessions()).toContain(sess2);
+
+      // Clear Ended removes both ended panes and deletes their `oppi-rex-*` folders.
+      await appAfter.until(() =>
+        expect(paneRows(appAfter.replica("w2"))).toEqual([
+          "Ended: agy-live · Ended · exit 7 · -",
+          expect.stringMatching(/^Ended: agy-worker · Done · \d+ s · -$/),
+        ]),
+      );
+      const seen = appAfter.ws.sent.length;
+      appAfter.send({
+        type: "act",
+        watch: "w2",
+        call: "clear-agy",
+        action: "clear-ended",
+        row: "clear-ended",
+      });
+      expect(await appAfter.frame("result", seen)).toEqual({
+        type: "result",
+        call: "clear-agy",
+        ok: true,
+      });
+      expect(existsSync(paneDir)).toBe(false);
+      expect(existsSync(pane2Dir)).toBe(false);
+    } finally {
+      (globalThis as { [key: symbol]: { stop(): void } | undefined })[
+        Symbol.for("oppi.rex-panes.monitor")
+      ]?.stop();
+      process.env.PATH = path;
+      if (prevHome === undefined) delete process.env.HOME;
+      else process.env.HOME = prevHome;
+      // Clean up any leftover pane temp dirs in vitest's TMPDIR so the temp guard stays clean.
+      for (const entry of readdirSync(tmpdir())) {
+        if (entry.startsWith("oppi-rex-")) {
+          rmSync(join(tmpdir(), entry), { recursive: true, force: true });
+        }
+      }
+    }
+  }, 30_000);
 
   it("release-notes: returns the top of the workspace's CHANGELOG.md, and an error without one", async () => {
     const f = await fixture();

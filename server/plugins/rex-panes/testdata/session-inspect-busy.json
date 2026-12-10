@@ -1,0 +1,50 @@
+{
+  "revision": 1,
+  "session_id": "session:00000000-0000-7000-8000-000000000001",
+  "label": "oppi-chat",
+  "active_window_id": "window:00000000-0000-7000-8000-000000000002",
+  "windows": [
+    {
+      "window_id": "window:00000000-0000-7000-8000-000000000002",
+      "label": "Window 00000002",
+      "focused_block_id": "block:00000000-0000-7000-8000-000000000004",
+      "layers": [
+        {
+          "layer_id": "layer:00000000-0000-7000-8000-000000000003",
+          "kind": "tiled",
+          "bounds": [0, 0, 1, 1],
+          "layout": {
+            "rect": [0, 0, 1, 1],
+            "block_id": "block:00000000-0000-7000-8000-000000000004"
+          },
+          "blocks": [
+            {
+              "block_id": "block:00000000-0000-7000-8000-000000000004",
+              "label": "shell",
+              "creator_name": "com.superlogical.terminal",
+              "flavor": "com.superlogical.terminal.shell",
+              "host_id": "00000000-0000-4000-8000-000000000005"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "clients": [
+    {
+      "client_id": "client:00000000-0000-7000-8000-000000000006",
+      "principal": {
+        "kind": "peer",
+        "transport": "unix"
+      },
+      "info": {
+        "kind": "cli",
+        "platform": "macos",
+        "name": "rex",
+        "version": "1.0.2-preview.1"
+      },
+      "connected_at": "2026-12-09T19:43:42.79176-08:00",
+      "connection_state": "connected"
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "revision": 2,
+  "session_id": "session:00000000-0000-7000-8000-000000000001",
+  "label": "oppi-chat",
+  "clients": [
+    {
+      "client_id": "client:00000000-0000-7000-8000-000000000007",
+      "principal": {
+        "kind": "peer",
+        "transport": "unix"
+      },
+      "info": {
+        "kind": "cli",
+        "platform": "macos",
+        "name": "rex",
+        "version": "1.0.2-preview.1"
+      },
+      "connected_at": "2026-12-09T19:43:46.828628-08:00",
+      "connection_state": "connected"
+    }
+  ]
+}

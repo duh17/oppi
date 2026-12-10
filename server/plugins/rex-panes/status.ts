@@ -10,12 +10,22 @@
 import type { ChildProcess } from "node:child_process";
 
 import type { ProcessFacts } from "./harness.js";
-import { gone, rex, rexEvents } from "./rex.js";
+import { gone, inspectSession, isSessionEmpty, rex, rexEvents } from "./rex.js";
 
 export type ProgramState = "idle" | "working" | "done" | "blocked" | "error";
 export type BlockedKind = "permission" | "question" | "auth";
 /** One OSC 7501 record: the root one's id is "", a child's `build/test`. */
-export type ProgramRecord = { state: ProgramState; kind?: BlockedKind; progress?: number };
+export type ProgramRecord = {
+  state: ProgramState;
+  kind?: BlockedKind;
+  progress?: number;
+  /** One-line status detail from OSC 7501 `msg` (control chars to spaces, <= 2,048 bytes). */
+  msg?: string;
+  /** When the record was last reported, as epoch ms (`updated_at`). */
+  updatedAt?: number;
+  /** PID of the process that wrote the record (`owner.pid`), when Rex reported one. */
+  ownerPid?: number;
+};
 
 export type BlockStatus = {
   /** Rex still has the block; undefined until Rex has been asked. */
@@ -50,11 +60,56 @@ const CONNECTED_AFTER_MS = 1_000;
 /** Rex's exit code when the session it was asked for does not exist. */
 const NOT_FOUND = 3;
 
-/** A record Rex sent, or undefined when its state is not one this plugin knows (ignored). */
-function record(value: unknown): ProgramRecord | undefined {
+/** The most UTF-8 bytes kept from a status record's `msg`. */
+const MAX_MSG_BYTES = 2_048;
+
+/** One line of text from OSC 7501 `msg`: control chars to spaces, trimmed, at most `MAX_MSG_BYTES`. */
+function cleanMsg(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const line = value.replace(/[\p{Cc}\u2028\u2029]+/gu, " ").trim();
+  if (!line) return undefined;
+  if (Buffer.byteLength(line, "utf8") <= MAX_MSG_BYTES) return line;
+  let bytes = 0;
+  let end = 0;
+  for (const ch of line) {
+    const size = Buffer.byteLength(ch, "utf8");
+    if (bytes + size > MAX_MSG_BYTES) break;
+    bytes += size;
+    end += ch.length;
+  }
+  const cut = line.slice(0, end).trimEnd();
+  return cut || undefined;
+}
+
+/** Epoch ms from OSC 7501 `updated_at` (RFC 3339 string or epoch ms number). */
+function parseUpdatedAt(value: unknown): number | undefined {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value !== "string" || !value) return undefined;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) ? parsed : undefined;
+}
+
+function ownerPidOf(value: unknown): number | undefined {
   if (!value || typeof value !== "object") return undefined;
-  const { state, kind, progress } = value as Record<string, unknown>;
+  const pid = (value as { pid?: unknown }).pid;
+  return typeof pid === "number" && Number.isInteger(pid) && pid > 0 ? pid : undefined;
+}
+
+/** A record Rex sent, or undefined when its state is not one this plugin knows (ignored). */
+export function record(value: unknown): ProgramRecord | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const {
+    state,
+    kind,
+    progress,
+    msg,
+    updated_at: updatedAtRaw,
+    owner,
+  } = value as Record<string, unknown>;
   if (typeof state !== "string" || !STATES.has(state)) return undefined;
+  const cleanedMsg = cleanMsg(msg);
+  const updatedAt = parseUpdatedAt(updatedAtRaw);
+  const ownerPid = ownerPidOf(owner);
   return {
     state: state as ProgramState,
     ...(state === "blocked" && typeof kind === "string" && KINDS.has(kind)
@@ -67,6 +122,9 @@ function record(value: unknown): ProgramRecord | undefined {
     progress <= 100
       ? { progress }
       : {}),
+    ...(cleanedMsg !== undefined ? { msg: cleanedMsg } : {}),
+    ...(updatedAt !== undefined ? { updatedAt } : {}),
+    ...(ownerPid !== undefined ? { ownerPid } : {}),
   };
 }
 
@@ -161,10 +219,18 @@ export class RexMonitor {
   readonly #statuses = new Map<string, BlockStatus>();
   /** Followed blocks, each to the Rex session that holds it. */
   readonly #followed = new Map<string, string>();
+  /** Rex sessions created/managed by this plugin (eligible for empty `oppi-` cleanup). */
+  readonly #ownedSessions = new Set<string>();
+  /** Sessions currently running an empty-session inspection/kill check. */
+  readonly #pruning = new Set<string>();
+  /** In-progress `rex_start` calls per Rex session: skip empty-session pruning while > 0. */
+  readonly #starting = new Map<string, number>();
   readonly #streams = new Map<string, Stream>();
   readonly #listeners = new Set<(block: string) => void>();
   /** Events seen per block: a probe that saw one arrive meanwhile keeps the newer event's word. */
   readonly #seen = new Map<string, number>();
+  /** Latest `updated_at` epoch ms a block reported `working`, used to distinguish repeated answers. */
+  readonly #lastWorkingAt = new Map<string, number>();
   readonly #closed: string[] = [];
   readonly #queued = new Set<string>();
   #probing = 0;
@@ -191,6 +257,33 @@ export class RexMonitor {
   }
 
   /**
+   * Marks `session` as a chat's `rexSession` created by this plugin. When its last followed block
+   * closes, the monitor inspects it and kills it only if its label starts with `oppi-` and it has
+   * no remaining windows or blocks.
+   */
+  trackSession(session: string): void {
+    if (this.#stopped || !session) return;
+    this.#ownedSessions.add(session);
+  }
+
+  /**
+   * Marks a `rex_start` call as in progress for `session`. While the count is above zero,
+   * empty-session pruning is skipped for `session`. Returns an idempotent release function.
+   */
+  beginStart(session: string): () => void {
+    if (this.#stopped || !session) return () => undefined;
+    this.#starting.set(session, (this.#starting.get(session) ?? 0) + 1);
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      const left = (this.#starting.get(session) ?? 1) - 1;
+      if (left <= 0) this.#starting.delete(session);
+      else this.#starting.set(session, left);
+    };
+  }
+
+  /**
    * What `block` is doing; undefined while Rex cannot be asked about it (not connected yet, or
    * Rex is not answering). A closed block keeps its last status.
    */
@@ -206,6 +299,11 @@ export class RexMonitor {
     return this.#followed.get(block);
   }
 
+  /** Latest `updated_at` epoch ms when `block` reported `working`, if any. */
+  lastWorkingAt(block: string): number | undefined {
+    return this.#lastWorkingAt.get(block);
+  }
+
   /** Calls `listener` with each block whose status changed. Returns its stop. */
   subscribe(listener: (block: string) => void): () => void {
     this.#listeners.add(listener);
@@ -217,6 +315,10 @@ export class RexMonitor {
     this.#stopped = true;
     for (const session of [...this.#streams.keys()]) this.#release(session);
     this.#followed.clear();
+    this.#ownedSessions.clear();
+    this.#pruning.clear();
+    this.#starting.clear();
+    this.#lastWorkingAt.clear();
     this.#listeners.clear();
   }
 
@@ -359,6 +461,9 @@ export class RexMonitor {
       case "program_status_changed": {
         const changed = record(data.record);
         if (!changed) return;
+        if (changed.state === "working" && changed.updatedAt !== undefined) {
+          this.#recordWorking(block, changed.updatedAt);
+        }
         const id = typeof data.id === "string" ? data.id : "";
         const app = appOf(data.record);
         next = {
@@ -419,9 +524,53 @@ export class RexMonitor {
     const current = this.#statuses.get(block) ?? { records: {} };
     this.#statuses.set(block, { ...current, open: false, running: false });
     this.#closed.push(block);
-    while (this.#closed.length > CLOSED_KEPT) this.#statuses.delete(this.#closed.shift() ?? "");
-    if (session !== undefined && this.#blocksOf(session).length === 0) this.#release(session);
+    while (this.#closed.length > CLOSED_KEPT) {
+      const evicted = this.#closed.shift() ?? "";
+      this.#statuses.delete(evicted);
+      this.#lastWorkingAt.delete(evicted);
+    }
+    if (session !== undefined && this.#blocksOf(session).length === 0) {
+      this.#release(session);
+      if (this.#ownedSessions.has(session)) void this.#pruneEmptySession(session);
+    }
     this.#emit(block);
+  }
+
+  /**
+   * Event-driven cleanup for an empty Rex session the plugin created: inspects the session and
+   * kills it only if its label starts with `oppi-` and it has no windows or blocks left at all.
+   * Safe to run more than once (a session already gone is a no-op).
+   */
+  async #pruneEmptySession(session: string): Promise<void> {
+    if (this.#stopped || !this.#ownedSessions.has(session) || this.#pruning.has(session)) return;
+    if (this.#blocksOf(session).length > 0 || (this.#starting.get(session) ?? 0) > 0) return;
+    this.#pruning.add(session);
+    try {
+      const inspected = await inspectSession(session);
+      if (this.#stopped) return;
+      if (inspected.status === "gone") {
+        this.#ownedSessions.delete(session);
+        return;
+      }
+      if (inspected.status !== "ok") return;
+      if (typeof inspected.info.label !== "string" || !inspected.info.label.startsWith("oppi-")) {
+        return;
+      }
+      if (!isSessionEmpty(inspected.info)) return;
+      // Re-check in case a new pane started (or is starting) in this session while inspect ran.
+      if (this.#blocksOf(session).length > 0 || (this.#starting.get(session) ?? 0) > 0) return;
+      const killed = await rex(["kill", session]).catch(() => undefined);
+      if (killed && (killed.code === 0 || gone(killed))) {
+        this.#ownedSessions.delete(session);
+      }
+    } finally {
+      this.#pruning.delete(session);
+    }
+  }
+
+  #recordWorking(block: string, updatedAt: number): void {
+    const prev = this.#lastWorkingAt.get(block);
+    if (prev === undefined || updatedAt > prev) this.#lastWorkingAt.set(block, updatedAt);
   }
 
   #emit(block: string): void {
@@ -477,7 +626,10 @@ export class RexMonitor {
       // Its tab moved to another Rex session: follow that one's events instead.
       this.#followed.set(block, holder);
       if (!this.#streams.has(holder)) this.#start(holder);
-      if (this.#blocksOf(before).length === 0) this.#release(before);
+      if (this.#blocksOf(before).length === 0) {
+        this.#release(before);
+        if (this.#ownedSessions.has(before)) void this.#pruneEmptySession(before);
+      }
     }
     const current = this.#statuses.get(block) ?? { records: {} };
     // An event that arrived while Rex was asked is newer than the answer.
@@ -506,6 +658,14 @@ export class RexMonitor {
     const exitCode = facts?.last_exit?.exit_code;
     const busy =
       facts?.child && facts.foreground ? facts.foreground.pid !== facts.child.pid : undefined;
+    const parsedRecords = status ? records(status.records) : current.records;
+    if (status) {
+      for (const value of Object.values(parsedRecords)) {
+        if (value.state === "working" && value.updatedAt !== undefined) {
+          this.#recordWorking(block, value.updatedAt);
+        }
+      }
+    }
     this.#statuses.set(block, {
       open: true,
       ...(facts ? { running: Boolean(facts.child) } : { running: current.running }),
@@ -523,7 +683,7 @@ export class RexMonitor {
         : current.exitCode !== undefined
           ? { exitCode: current.exitCode }
           : {}),
-      records: status ? records(status.records) : current.records,
+      records: parsedRecords,
     });
     this.#emit(block);
   }

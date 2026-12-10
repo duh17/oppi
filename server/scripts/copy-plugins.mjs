@@ -2,8 +2,9 @@
 // Complete Oppi's plugins in the build. tsc emits each plugin's JavaScript under dist/plugins/;
 // this copies what tsc does not: the built-in root's package.json (its `chord.plugins` list is the
 // built-ins' order), every plugin's package.json, the images it ships (`defineImage` reads PNG and
-// WebP files beside its code) with its NOTICE.txt, and the TypeScript of each Pi package (one whose
-// package.json declares `pi.extensions`), because Pi loads a classic entry's TypeScript itself.
+// WebP files beside its code) with its NOTICE.txt, non-facet `.mjs` helper scripts, and the
+// TypeScript of each Pi package (one whose package.json declares `pi.extensions`), because Pi
+// loads a classic entry's TypeScript itself.
 // A facet file (`server.ts`) is never copied: tsc emits `server.js`, and a folder with both would
 // have two facets. The build fails when a listed built-in has no `server.js` afterwards, a Pi
 // package misses a declared entry, or a built-in fails to load (check-built-plugins.mjs).
@@ -28,7 +29,7 @@ const source = join(serverRoot, "plugins");
 const target = join(buildRoot, "plugins");
 
 const FACET = /^server\.(ts|tsx|js|mjs)$/;
-const SHIPPED = /^(package\.json|NOTICE\.txt)$|\.(png|webp)$/;
+const SHIPPED = /^(package\.json|NOTICE\.txt)$|\.(png|webp|mjs)$/;
 const SKIPPED = (name) =>
   name === "node_modules" || name.startsWith(".") || name.endsWith(".test.ts");
 

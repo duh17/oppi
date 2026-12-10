@@ -11,9 +11,19 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { isOwnerAttached, isSessionEmpty } from "./rex.ts";
 import { panesSummary, paneStatus, type PaneState } from "./server.ts";
-import { RexMonitor, type BlockStatus } from "./status.ts";
-import { newOutput, sendTurn, type Capture, type Turn, type TurnOptions } from "./turn.ts";
+import { record, RexMonitor, type BlockStatus } from "./status.ts";
+import {
+  newOutput,
+  sendTurn,
+  statusKey,
+  typeText,
+  watchTurn,
+  type Capture,
+  type Turn,
+  type TurnOptions,
+} from "./turn.ts";
 
 // A fake `rex` on PATH. `events` follows events-<n>.ndjson (the n-th start) as the test appends
 // to it, or prints events-<n>.once and exits; with neither it fails, as Rex that is not running.
@@ -42,6 +52,17 @@ send|send-key|capture)
   send-key) printf 'key %s\\n' "$4" >> "$dir/sent";;
   capture) cat "$dir/screen";;
   esac;;
+session)
+  if [ "$2" = inspect ]; then
+    sess="$3"
+    if [ -e "$dir/gone.$sess" ]; then echo "Error: session target \\"$sess\\" not found" >&2; exit 3; fi
+    if [ -e "$dir/session.$sess.json" ]; then cat "$dir/session.$sess.json"; else cat "$dir/session.json"; fi
+  else exit 2; fi;;
+kill)
+  sess="$2"
+  if [ -e "$dir/gone.$sess" ]; then echo "Error: session target \\"$sess\\" not found" >&2; exit 3; fi
+  printf '%s\\n' "$sess" >> "$dir/killed"
+  touch "$dir/gone.$sess";;
 *) exit 2;;
 esac
 `;
@@ -134,14 +155,22 @@ describe("RexMonitor", () => {
     expect(paneStatus(status).text).toBe("Running · sh");
 
     status = (await emit([RECORDED[11]!]))!;
-    expect(status.records[""]).toEqual({ state: "working" });
+    expect(status.records[""]).toEqual({
+      state: "working",
+      updatedAt: Date.parse("2026-12-02T17:38:06.07219-08:00"),
+    });
     expect(paneStatus(status)).toEqual({ text: "Working", tone: "accent" });
 
     status = (await emit([RECORDED[12]!]))!;
     expect(status.program).toBe("bash");
     status = (await emit([RECORDED[13]!]))!;
-    expect(status.records[""]).toEqual({ state: "blocked", kind: "permission" });
-    expect(paneStatus(status)).toEqual({ text: "Needs you · permission", tone: "warning" });
+    expect(status.records[""]).toEqual({
+      state: "blocked",
+      kind: "permission",
+      msg: "Allow rm?",
+      updatedAt: Date.parse("2026-12-02T17:38:07.182366-08:00"),
+    });
+    expect(paneStatus(status)).toEqual({ text: "Needs you · Allow rm?", tone: "warning" });
 
     // Rex drops a kind it does not know; the plugin shows the block as blocked with no kind.
     status = (await emit([RECORDED[14]!]))!;
@@ -149,7 +178,10 @@ describe("RexMonitor", () => {
 
     // A child record and its removal; the root record still speaks for the block.
     status = (await emit([RECORDED[15]!]))!;
-    expect(status.records["build/test"]).toEqual({ state: "working" });
+    expect(status.records["build/test"]).toEqual({
+      state: "working",
+      updatedAt: Date.parse("2026-12-02T17:38:09.416961-08:00"),
+    });
     status = (await emit([RECORDED[16]!]))!;
     expect(Object.keys(status.records)).toEqual([""]);
 
@@ -247,7 +279,7 @@ describe("RexMonitor", () => {
       () => monitor.status(BLOCK)?.records[""]?.state === "blocked" && monitor.status(BLOCK),
       "the blocked report from the new session",
     );
-    expect(paneStatus(status)).toEqual({ text: "Needs you · permission", tone: "warning" });
+    expect(paneStatus(status)).toEqual({ text: "Needs you · Allow rm?", tone: "warning" });
   });
 
   test("a block Rex no longer has is closed, and its session followed no more", async () => {
@@ -259,24 +291,46 @@ describe("RexMonitor", () => {
     expect(paneStatus(monitor.status(BLOCK))).toEqual({ text: "Ended", tone: "secondary" });
   });
 
-  test("a pane whose Rex session is killed reads Ended, whatever its program last reported", async () => {
+  test("a closed pane keeps its final done/error status, turns blocked into Ended · msg, and uses Ended without one", async () => {
     writeFileSync(join(dir, "events-0.ndjson"), "");
     writeFileSync(
       join(dir, "program_status.json"),
-      JSON.stringify({ records: [{ id: "", state: "done" }] }),
+      JSON.stringify({ records: [{ id: "", state: "done", msg: "all tests pass" }] }),
     );
     monitor.follow(SESSION, BLOCK);
     await emit([RECORDED[0]!]);
     await until(() => monitor.status(BLOCK)?.open, "the probe");
-    expect(paneStatus(monitor.status(BLOCK))).toEqual({ text: "Done", tone: "success" });
-    // `rex kill` closes the block with no child_exited first, as recorded from Rex.
+    expect(paneStatus(monitor.status(BLOCK))).toEqual({
+      text: "Done · all tests pass",
+      tone: "success",
+    });
+    // Closing the block keeps the final `done` status and message.
     writeFileSync(join(dir, `gone.${BLOCK}`), "");
     await emit([event("block_closed", { block_id: BLOCK })]);
     await until(() => monitor.status(BLOCK)?.open === false, "the block to close");
-    expect(paneStatus(monitor.status(BLOCK))).toEqual({ text: "Ended", tone: "secondary" });
-    // A known exit code still shows.
-    const exited: BlockStatus = { open: false, exitCode: 0, records: { "": { state: "done" } } };
-    expect(paneStatus(exited)).toEqual({ text: "Ended · exit 0", tone: "success" });
+    expect(paneStatus(monitor.status(BLOCK))).toEqual({
+      text: "Done · all tests pass",
+      tone: "success",
+    });
+    // Error stays Error · msg; blocked becomes Ended · msg (never Needs you once ended);
+    // no final status uses Ended · exit N / Ended.
+    expect(
+      paneStatus({ open: false, records: { "": { state: "error", msg: "quota exceeded" } } }),
+    ).toEqual({ text: "Error · quota exceeded", tone: "danger" });
+    expect(
+      paneStatus({
+        open: false,
+        records: { "": { state: "blocked", kind: "permission", msg: "Trust this folder?" } },
+      }),
+    ).toEqual({ text: "Ended · Trust this folder?", tone: "secondary" });
+    expect(paneStatus({ open: false, exitCode: 0, records: {} })).toEqual({
+      text: "Ended · exit 0",
+      tone: "success",
+    });
+    expect(paneStatus({ open: false, records: {} })).toEqual({
+      text: "Ended",
+      tone: "secondary",
+    });
   });
 
   test("an events child dies with a server that is SIGKILLed", async () => {
@@ -408,7 +462,7 @@ describe("a turn: rex_send with wait", () => {
   });
 
   test("ends when the program needs the person", async () => {
-    const { turn } = await send("idle");
+    const { turn } = await send("idle", { blockedHoldMs: 50 });
     append(programStatus("working"), programStatus("blocked", "permission"));
     expect(await turn).toMatchObject({ reason: "status", state: "blocked", kind: "permission" });
   });
@@ -500,5 +554,620 @@ describe("newOutput", () => {
     // Fewer lines than the anchor match, up to the line typed on.
     const short = { text: "ne 5\nline 6\n$ ", cut: true };
     expect(newOutput(short, { text: "e 5\nline 6\n$ hi", cut: true })).toBe("$ hi");
+  });
+});
+
+describe("status detail from agy events and program_status probe", () => {
+  const AGY_EVENTS = readFileSync(join(import.meta.dir, "testdata/agy-events.ndjson"), "utf8")
+    .trim()
+    .split("\n");
+  const AGY_QE = readFileSync(join(import.meta.dir, "testdata/agy-question-error.ndjson"), "utf8")
+    .trim()
+    .split("\n");
+  const PROBE = JSON.parse(
+    readFileSync(join(import.meta.dir, "testdata/program-status-probe.json"), "utf8"),
+  ) as { first: { records: unknown[] }; second: { records: unknown[] } };
+
+  test("record() preserves msg (one line, <= 2048 UTF-8 bytes), updatedAt, and ownerPid", () => {
+    const first = record(PROBE.first.records[0]);
+    const second = record(PROBE.second.records[0]);
+    expect(first).toEqual({
+      state: "done",
+      msg: "hi",
+      updatedAt: Date.parse("2026-12-09T18:14:01.565892-08:00"),
+      ownerPid: 26342,
+    });
+    expect(second!.updatedAt).toBeGreaterThan(first!.updatedAt!);
+
+    // Control characters collapse to spaces, trimmed, and UTF-8 byte cap holds.
+    const multiline = record({ state: "error", msg: "  line 1\r\n\tline 2\x07  " });
+    expect(multiline?.msg).toBe("line 1 line 2");
+
+    const huge = record({ state: "done", msg: "é".repeat(1500) });
+    expect(Buffer.byteLength(huge!.msg!, "utf8")).toBeLessThanOrEqual(2_048);
+    expect(Buffer.byteLength(huge!.msg!, "utf8")).toBeGreaterThan(2_000);
+  });
+
+  test("monitor reads msg and updatedAt from real agy events and probe responses", async () => {
+    const agySession = "session:01a25dad-eda9-71dc-80ce-60003a9a405e";
+    const trustBlock = "block:01a25dad-eda9-727c-906b-b6ab7491c69c";
+    const qeBlock = "block:01a25dcb-191d-7e3c-9cf3-cca70ed72261";
+    const errBlock = "block:01a25dcc-2ee4-7cc5-8fbf-8e636b4c3d99";
+
+    writeFileSync(join(dir, "events-0.ndjson"), "");
+    writeFileSync(join(dir, "inspect.json"), JSON.stringify({ session_id: agySession }));
+    writeFileSync(join(dir, `program_status.${trustBlock}.json`), JSON.stringify(PROBE.first));
+
+    monitor.follow(agySession, trustBlock);
+    monitor.follow(agySession, qeBlock);
+    monitor.follow(agySession, errBlock);
+
+    // Probe populates msg and updatedAt from `program_status`.
+    appendFileSync(join(dir, "events-0.ndjson"), `${RECORDED[0]!.replace(SESSION, agySession)}\n`);
+    const probed = await until(() => monitor.status(trustBlock)?.records[""], "probe record");
+    expect(probed).toEqual({
+      state: "done",
+      msg: "hi",
+      updatedAt: Date.parse("2026-12-09T18:14:01.565892-08:00"),
+      ownerPid: 26342,
+    });
+    expect(paneStatus(monitor.status(trustBlock))).toEqual({ text: "Done · hi", tone: "success" });
+
+    // Real agy trust prompt, question, and error events.
+    const trustStatus = (await emit([AGY_EVENTS[0]!], trustBlock))!;
+    expect(paneStatus(trustStatus)).toEqual({
+      text: "Needs you · Trust this folder?",
+      tone: "warning",
+    });
+
+    const qStatus = (await emit([AGY_QE[2]!], qeBlock))!;
+    expect(paneStatus(qStatus)).toEqual({
+      text: "Needs you · Which file should I count lines in?",
+      tone: "warning",
+    });
+
+    const errStatus = (await emit([AGY_QE[11]!], errBlock))!;
+    expect(paneStatus(errStatus)).toEqual({
+      text: "Error · failed to construct executor: plan model not specified; you…",
+      tone: "danger",
+    });
+  });
+});
+
+describe("shared end rule (watchTurn & typeText)", () => {
+  const statusEvent = (
+    state: string,
+    opts: { kind?: string; msg?: string; updatedAt?: number; pid?: number } = {},
+  ): string =>
+    event("block_event", {
+      block_id: BLOCK,
+      name: "program_status_changed",
+      payload: {
+        id: "",
+        record: {
+          state,
+          ...(opts.kind ? { kind: opts.kind } : {}),
+          ...(opts.msg !== undefined ? { msg: opts.msg } : {}),
+          ...(opts.updatedAt !== undefined
+            ? { updated_at: new Date(opts.updatedAt).toISOString() }
+            : {}),
+          ...(opts.pid !== undefined ? { owner: { pid: opts.pid, name: "agy" } } : {}),
+        },
+      },
+    });
+  const append = (...lines: string[]): void =>
+    appendFileSync(join(dir, "events-0.ndjson"), lines.map((line) => `${line}\n`).join(""));
+  const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+
+  async function primeMonitor(records: unknown[] = []): Promise<void> {
+    writeFileSync(join(dir, "events-0.ndjson"), `${RECORDED[0]}\n`);
+    writeFileSync(join(dir, "program_status.json"), JSON.stringify({ records }));
+    monitor.follow(SESSION, BLOCK);
+    await until(() => monitor.status(BLOCK)?.open === true, "monitor ready");
+  }
+
+  test("startup blocked:auth blip ends nothing; a held blocked ends after the hold", async () => {
+    await primeMonitor([]);
+    const since = Date.now();
+    const progressEvents: { started: boolean; worked: boolean }[] = [];
+
+    // 1. Short blocked:auth blip (40 ms) followed by idle -> working -> done does NOT end on blocked.
+    const watch1 = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      {
+        since,
+        blockedHoldMs: 120,
+        timeoutMs: 3_000,
+        onProgress: (state) => {
+          progressEvents.push(state);
+        },
+      },
+    );
+    append(
+      statusEvent("blocked", { kind: "auth", msg: "Sign in required", updatedAt: since + 10 }),
+    );
+    await sleep(40);
+    append(statusEvent("idle", { updatedAt: since + 50 }));
+    await sleep(120);
+    append(statusEvent("working", { updatedAt: since + 170 }));
+    append(statusEvent("done", { msg: "ok", updatedAt: since + 200 }));
+    const res1 = await watch1;
+    expect(res1.end).toMatchObject({ reason: "status", state: "done", msg: "ok" });
+    expect(progressEvents).toEqual([
+      { started: true, worked: false },
+      { started: true, worked: true },
+    ]);
+
+    // 2. A blocked state that holds past blockedHoldMs ends the turn.
+    const since2 = since + 500;
+    const watch2 = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      {
+        since: since2,
+        priorKey: statusKey(monitor.status(BLOCK)?.records[""]),
+        blockedHoldMs: 120,
+        timeoutMs: 3_000,
+      },
+    );
+    const t0 = Date.now();
+    append(
+      statusEvent("blocked", {
+        kind: "permission",
+        msg: "Trust this folder?",
+        updatedAt: since2 + 10,
+      }),
+    );
+    const res2 = await watch2;
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(100);
+    expect(res2.end).toMatchObject({
+      reason: "status",
+      state: "blocked",
+      kind: "permission",
+      msg: "Trust this folder?",
+    });
+  });
+
+  test("ignores done before since and repainted done before started; fast idle -> done ends turn", async () => {
+    const tOld = Date.now() - 5_000;
+    await primeMonitor([
+      {
+        id: "",
+        state: "done",
+        msg: "old",
+        updated_at: new Date(tOld).toISOString(),
+        owner: { pid: 7 },
+      },
+    ]);
+    const since = Date.now();
+    const watch = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      { since, priorKey: statusKey(monitor.status(BLOCK)?.records[""]), timeoutMs: 3_000 },
+    );
+    let settled = false;
+    watch.then(() => (settled = true));
+
+    // Stale done (updated_at <= since) is ignored.
+    append(statusEvent("done", { msg: "old", updatedAt: tOld, pid: 7 }));
+    // Repainted done with updated_at > since before `started` is ALSO ignored.
+    append(statusEvent("done", { msg: "old", updatedAt: since + 20, pid: 7 }));
+    await sleep(120);
+    expect(settled).toBe(false);
+
+    // Fast turn: `idle` (no `working` seen) marks started, then `done` ends the turn.
+    append(statusEvent("idle", { updatedAt: since + 150, pid: 7 }));
+    await sleep(50);
+    expect(settled).toBe(false);
+    append(statusEvent("done", { msg: "fast answer", updatedAt: since + 200, pid: 7 }));
+    const res = await watch;
+    expect(res.end).toMatchObject({
+      reason: "status",
+      state: "done",
+      msg: "fast answer",
+      ownerPid: 7,
+    });
+  });
+
+  test("after a restart (resumed: true), a new done newer than since ends turn while a repainted prior done is ignored", async () => {
+    const since = Date.now();
+    await primeMonitor([
+      {
+        id: "",
+        state: "done",
+        msg: "prev",
+        updated_at: new Date(since + 50).toISOString(),
+        owner: { pid: 42 },
+      },
+    ]);
+    const watch = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      {
+        since,
+        started: false,
+        resumed: true,
+        priorDone: { msg: "prev", ownerPid: 42 },
+        timeoutMs: 3_000,
+      },
+    );
+    let settled = false;
+    watch.then(() => (settled = true));
+
+    // Matches priorDone (msg + ownerPid): treated as repaint and ignored.
+    await sleep(100);
+    expect(settled).toBe(false);
+
+    // Different done newer than since: ends immediately even without seeing working/idle.
+    append(statusEvent("done", { msg: "after restart", updatedAt: since + 200, pid: 42 }));
+    const res = await watch;
+    expect(res.end).toMatchObject({ reason: "status", state: "done", msg: "after restart" });
+  });
+
+  test("typeText with empty text and enter: true presses Return only", async () => {
+    expect(await typeText(BLOCK, "", true)).toBe(true);
+    expect(readFileSync(join(dir, "sent"), "utf8")).toBe("key enter\n");
+  });
+
+  test("fast done present on first look (and launch done without working) ends immediately unless priorDone repaint", async () => {
+    const since = Date.now();
+    await primeMonitor([
+      {
+        id: "",
+        state: "done",
+        msg: "fast-2s-turn",
+        updated_at: new Date(since + 50).toISOString(),
+        owner: { pid: 55 },
+      },
+    ]);
+    // 1. First look sees a new `done` newer than `since` -> ends immediately without seeing working/idle.
+    const fast = await watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      { since, priorDone: { msg: "older", ownerPid: 55 }, timeoutMs: 3_000 },
+    );
+    expect(fast.end).toMatchObject({ reason: "status", state: "done", msg: "fast-2s-turn" });
+
+    // 2. First look sees a repaint of `priorDone` -> ignored (does not end until a new done arrives).
+    const repaintWatch = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      { since, priorDone: { msg: "fast-2s-turn", ownerPid: 55 }, timeoutMs: 3_000 },
+    );
+    let repaintSettled = false;
+    repaintWatch.then(() => (repaintSettled = true));
+    await sleep(80);
+    expect(repaintSettled).toBe(false);
+    append(statusEvent("working", { updatedAt: since + 100, pid: 55 }));
+    append(statusEvent("done", { msg: "real-next", updatedAt: since + 120, pid: 55 }));
+    expect((await repaintWatch).end).toMatchObject({
+      reason: "status",
+      state: "done",
+      msg: "real-next",
+    });
+
+    // 3. Launch brief (`isLaunch: true`): empty initial look, then straight to `done` without `working`/`idle`.
+    const launchBlock = OTHER;
+    writeFileSync(join(dir, `program_status.${launchBlock}.json`), JSON.stringify({ records: [] }));
+    monitor.follow(SESSION, launchBlock);
+    await until(() => monitor.status(launchBlock)?.open === true, "launch block ready");
+    const launchSince = Date.now();
+    const launchWatch = watchTurn(
+      monitor,
+      { session: SESSION, block: launchBlock },
+      { since: launchSince, isLaunch: true, timeoutMs: 3_000 },
+    );
+    append(
+      event("block_event", {
+        block_id: launchBlock,
+        name: "program_status_changed",
+        payload: {
+          id: "",
+          record: {
+            state: "done",
+            msg: "launch-fast",
+            updated_at: new Date(launchSince + 80).toISOString(),
+            owner: { pid: 88, name: "agy" },
+          },
+        },
+      }),
+    );
+    expect((await launchWatch).end).toMatchObject({
+      reason: "status",
+      state: "done",
+      msg: "launch-fast",
+    });
+  });
+
+  test("repeated identical done msg and pid after working since send ends on first look instead of hanging", async () => {
+    const turn1Done = Date.now() - 1_000;
+    await primeMonitor([
+      {
+        id: "",
+        state: "done",
+        msg: "ready",
+        updated_at: new Date(turn1Done).toISOString(),
+        owner: { pid: 55 },
+      },
+    ]);
+
+    const since = Date.now();
+    // Before watchTurn starts, the pane works and finishes with the exact same msg and pid.
+    append(
+      statusEvent("working", { updatedAt: since + 20, pid: 55 }),
+      statusEvent("done", { msg: "ready", updatedAt: since + 60, pid: 55 }),
+    );
+    await until(
+      () => (monitor.status(BLOCK)?.records[""]?.updatedAt ?? 0) >= since + 60,
+      "repeated done received by monitor",
+    );
+    expect(monitor.lastWorkingAt(BLOCK)).toBe(since + 20);
+
+    const res = await watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      { since, priorDone: { msg: "ready", ownerPid: 55 }, timeoutMs: 3_000 },
+    );
+    expect(res.end).toMatchObject({ reason: "status", state: "done", msg: "ready", ownerPid: 55 });
+  });
+
+  test("timestamped working -> idle ends the turn; idle -> working -> done does not end at initial idle", async () => {
+    const since = Date.now();
+    await primeMonitor([]);
+    const watch = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      { since, timeoutMs: 3_000 },
+    );
+    let settled = false;
+    watch.then(() => (settled = true));
+
+    // Initial idle before working does not end the turn.
+    append(statusEvent("idle", { updatedAt: since + 10, pid: 10 }));
+    await sleep(60);
+    expect(settled).toBe(false);
+
+    // Working, then idle -> ends the turn with state: "idle".
+    append(statusEvent("working", { updatedAt: since + 80, pid: 10 }));
+    await sleep(40);
+    expect(settled).toBe(false);
+    append(statusEvent("idle", { msg: "ready", updatedAt: since + 130, pid: 10 }));
+    expect((await watch).end).toMatchObject({
+      reason: "status",
+      state: "idle",
+      msg: "ready",
+      ownerPid: 10,
+    });
+  });
+
+  test("watchTurn with timeoutMs <= 0 probes once and reports a turn that ended while down", async () => {
+    const since = Date.now() - 10_000;
+    writeFileSync(join(dir, "events-0.ndjson"), `${RECORDED[0]}\n`);
+    writeFileSync(
+      join(dir, "program_status.json"),
+      JSON.stringify({
+        records: [
+          {
+            id: "",
+            state: "done",
+            msg: "finished-while-down",
+            updated_at: new Date(since + 5_000).toISOString(),
+            owner: { pid: 33 },
+          },
+        ],
+      }),
+    );
+    // Monitor is NOT connected yet; timeout is already up (`timeoutMs: 0`).
+    const res = await watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      { since, resumed: true, timeoutMs: 0 },
+    );
+    expect(res.end).toMatchObject({
+      reason: "status",
+      state: "done",
+      msg: "finished-while-down",
+    });
+  });
+
+  test("a Rex disconnect mid-hold resumes the blocked hold when reconnect probe reports blocked", async () => {
+    // First events stream prints one line and exits; wait so we can trigger reconnect cleanly.
+    writeFileSync(join(dir, "events-0.ndjson"), `${RECORDED[0]}\n`);
+    writeFileSync(join(dir, "events-1.ndjson"), `${RECORDED[0]}\n`);
+    writeFileSync(join(dir, "program_status.json"), JSON.stringify({ records: [] }));
+    monitor.follow(SESSION, BLOCK);
+    await until(() => monitor.status(BLOCK)?.open === true, "monitor ready");
+
+    const since = Date.now();
+    const blockedRecord = {
+      id: "",
+      state: "blocked",
+      kind: "permission",
+      msg: "Allow edit?",
+      updated_at: new Date(since + 20).toISOString(),
+      owner: { pid: 71 },
+    };
+    writeFileSync(join(dir, "program_status.json"), JSON.stringify({ records: [blockedRecord] }));
+
+    const watch = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      { since, blockedHoldMs: 180, timeoutMs: 3_000 },
+    );
+    append(
+      statusEvent("blocked", {
+        kind: "permission",
+        msg: "Allow edit?",
+        updatedAt: since + 20,
+        pid: 71,
+      }),
+    );
+    // Wait for `blocked` to start its hold timer, then kill the `events-0` child mid-hold.
+    await sleep(50);
+    process.kill(pid(0), "SIGTERM");
+    // Monitor reconnects via `events-1`, probes `program_status.json` (same blocked record), and
+    // finishes the hold instead of dropping it.
+    const res = await watch;
+    expect(res.end).toMatchObject({
+      reason: "status",
+      state: "blocked",
+      kind: "permission",
+      msg: "Allow edit?",
+    });
+  });
+});
+
+describe("session attach detection and empty oppi- session cleanup", () => {
+  const BUSY_SAMPLE = JSON.parse(
+    readFileSync(join(import.meta.dir, "testdata/session-inspect-busy.json"), "utf8"),
+  ) as Record<string, unknown>;
+  const EMPTY_SAMPLE = JSON.parse(
+    readFileSync(join(import.meta.dir, "testdata/session-inspect-empty.json"), "utf8"),
+  ) as Record<string, unknown>;
+
+  test("isSessionEmpty matches real Rex 1.0.2 shapes (empty has no windows key) and rejects unknown shapes", () => {
+    expect("windows" in EMPTY_SAMPLE).toBe(false);
+    expect(isSessionEmpty(EMPTY_SAMPLE)).toBe(true);
+    expect(isSessionEmpty(BUSY_SAMPLE)).toBe(false);
+    expect(isSessionEmpty({ ...EMPTY_SAMPLE, windows: [] })).toBe(true);
+    // Unknown / partial shapes must NEVER count as empty.
+    expect(isSessionEmpty(null)).toBe(false);
+    expect(isSessionEmpty(undefined)).toBe(false);
+    expect(isSessionEmpty({})).toBe(false);
+    expect(isSessionEmpty({ session_id: SESSION })).toBe(false);
+    expect(isSessionEmpty({ clients: [] })).toBe(false);
+    expect(isSessionEmpty({ session_id: "", clients: [] })).toBe(false);
+    expect(isSessionEmpty({ session_id: SESSION, clients: [], windows: "not-an-array" })).toBe(
+      false,
+    );
+  });
+
+  test("isOwnerAttached counts only connected non-cli clients", () => {
+    expect(isOwnerAttached(undefined)).toBe(false);
+    expect(isOwnerAttached({ clients: [] })).toBe(false);
+    expect(
+      isOwnerAttached({
+        clients: [
+          { info: { kind: "cli" }, connection_state: "connected" },
+          { info: { kind: "app" }, connection_state: "lost" },
+        ],
+      }),
+    ).toBe(false);
+    expect(
+      isOwnerAttached({
+        clients: [
+          { info: { kind: "cli" }, connection_state: "connected" },
+          { info: { kind: "app" }, connection_state: "connected" },
+        ],
+      }),
+    ).toBe(true);
+  });
+
+  test("kills an empty plugin-made oppi- session (real no-windows shape) when its last block closes", async () => {
+    writeFileSync(join(dir, "events-0.ndjson"), `${RECORDED[0]}\n`);
+    writeFileSync(
+      join(dir, `session.${SESSION}.json`),
+      JSON.stringify({ ...EMPTY_SAMPLE, session_id: SESSION, label: "oppi-lead" }),
+    );
+    monitor.trackSession(SESSION);
+    monitor.follow(SESSION, BLOCK);
+    await until(() => monitor.status(BLOCK)?.open === true, "block open");
+
+    writeFileSync(join(dir, `gone.${BLOCK}`), "");
+    await emit([event("block_closed", { block_id: BLOCK })]);
+    await until(
+      () => existsSync(join(dir, "killed")) && readFileSync(join(dir, "killed"), "utf8").trim(),
+      "empty oppi- session killed",
+    );
+    expect(readFileSync(join(dir, "killed"), "utf8")).toBe(`${SESSION}\n`);
+
+    // A second close/prune on an already-gone session does nothing harmful.
+    monitor.trackSession(SESSION);
+    writeFileSync(join(dir, `gone.${OTHER}`), "");
+    monitor.follow(SESSION, OTHER);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(readFileSync(join(dir, "killed"), "utf8")).toBe(`${SESSION}\n`);
+  });
+
+  test("leaves a session alive if busy, non-oppi-, unknown shape, or while beginStart is held", async () => {
+    // 1. oppi- session with the real busy sample shape survives.
+    writeFileSync(join(dir, "events-0.ndjson"), `${RECORDED[0]}\n`);
+    writeFileSync(
+      join(dir, `session.${SESSION}.json`),
+      JSON.stringify({ ...BUSY_SAMPLE, session_id: SESSION, label: "oppi-lead" }),
+    );
+    monitor.trackSession(SESSION);
+    monitor.follow(SESSION, BLOCK);
+    await until(() => monitor.status(BLOCK)?.open === true, "block open");
+    writeFileSync(join(dir, `gone.${BLOCK}`), "");
+    await emit([event("block_closed", { block_id: BLOCK })]);
+    await until(() => monitor.status(BLOCK)?.open === false, "block closed");
+    await new Promise((r) => setTimeout(r, 120));
+    expect(existsSync(join(dir, "killed"))).toBe(false);
+
+    // 2. Empty session whose label does NOT start with `oppi-` survives.
+    const userSession = "session:user-own-session";
+    writeFileSync(join(dir, "events-1.ndjson"), `${RECORDED[0]!.replace(SESSION, userSession)}\n`);
+    writeFileSync(join(dir, `inspect.${OTHER}.json`), JSON.stringify({ session_id: userSession }));
+    writeFileSync(
+      join(dir, `session.${userSession}.json`),
+      JSON.stringify({ ...EMPTY_SAMPLE, session_id: userSession, label: "work" }),
+    );
+    monitor.trackSession(userSession);
+    monitor.follow(userSession, OTHER);
+    await until(() => monitor.status(OTHER)?.open === true, "other block open");
+    writeFileSync(join(dir, `gone.${OTHER}`), "");
+    appendFileSync(
+      join(dir, "events-1.ndjson"),
+      `${JSON.stringify({
+        type: "session_event",
+        payload: {
+          session_id: userSession,
+          event: { type: "block_closed", payload: { block_id: OTHER } },
+        },
+      })}\n`,
+    );
+    await until(() => monitor.status(OTHER)?.open === false, "other block closed");
+    await new Promise((r) => setTimeout(r, 120));
+    expect(existsSync(join(dir, "killed"))).toBe(false);
+
+    // 3. P3 prune race: empty `oppi-` session is NOT killed while `beginStart` is in progress.
+    const racingSession = "session:oppi-racing";
+    const racingBlock = "block:racing-1";
+    writeFileSync(
+      join(dir, "events-2.ndjson"),
+      `${RECORDED[0]!.replace(SESSION, racingSession)}\n`,
+    );
+    writeFileSync(
+      join(dir, `inspect.${racingBlock}.json`),
+      JSON.stringify({ session_id: racingSession }),
+    );
+    writeFileSync(
+      join(dir, `session.${racingSession}.json`),
+      JSON.stringify({ ...EMPTY_SAMPLE, session_id: racingSession, label: "oppi-race" }),
+    );
+    monitor.trackSession(racingSession);
+    const release = monitor.beginStart(racingSession);
+    try {
+      monitor.follow(racingSession, racingBlock);
+      await until(() => monitor.status(racingBlock)?.open === true, "racing block open");
+      writeFileSync(join(dir, `gone.${racingBlock}`), "");
+      appendFileSync(
+        join(dir, "events-2.ndjson"),
+        `${JSON.stringify({
+          type: "session_event",
+          payload: {
+            session_id: racingSession,
+            event: { type: "block_closed", payload: { block_id: racingBlock } },
+          },
+        })}\n`,
+      );
+      await until(() => monitor.status(racingBlock)?.open === false, "racing block closed");
+      await new Promise((r) => setTimeout(r, 120));
+      expect(existsSync(join(dir, "killed"))).toBe(false);
+    } finally {
+      release();
+    }
   });
 });

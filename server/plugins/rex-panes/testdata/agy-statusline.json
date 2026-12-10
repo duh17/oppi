@@ -1,0 +1,58 @@
+{
+  "cwd": "/Users/me/workspace/scratch",
+  "session_id": "e69d9e29-4c83-4d96-8595-3ef65875a955",
+  "conversation_id": "e69d9e29-4c83-4d96-8595-3ef65875a955",
+  "transcript_path": "/Users/me/.gemini/antigravity/brain/e69d9e29-4c83-4d96-8595-3ef65875a955/.system_generated/logs/transcript.jsonl",
+  "model": {
+    "id": "Gemini 4 Neon (High)",
+    "display_name": "Gemini 4 Neon (High)",
+    "effort": "high"
+  },
+  "workspace": {
+    "current_dir": "/Users/me/workspace/scratch",
+    "project_dir": "/Users/me/workspace/scratch"
+  },
+  "version": "1.5.27",
+  "context_window": {
+    "total_input_tokens": 17956,
+    "total_output_tokens": 367,
+    "context_window_size": 1048576,
+    "used_percentage": 1.7124176025390625,
+    "remaining_percentage": 98.28758239746094,
+    "current_usage": {
+      "input_tokens": 2443,
+      "output_tokens": 96,
+      "cache_creation_input_tokens": 0,
+      "cache_read_input_tokens": 10485
+    }
+  },
+  "exceeds_200k_tokens": false,
+  "product": "antigravity",
+  "quota": {
+    "3p-5h": {
+      "remaining_fraction": 1
+    },
+    "3p-weekly": {
+      "remaining_fraction": 1
+    },
+    "gemini-5h": {
+      "remaining_fraction": 0.9089539,
+      "reset_time": "2026-12-10T03:05:36Z",
+      "reset_in_seconds": 3504
+    },
+    "gemini-weekly": {
+      "remaining_fraction": 0.9664738,
+      "reset_time": "2026-12-16T22:05:36Z",
+      "reset_in_seconds": 590304
+    }
+  },
+  "agent_state": "idle",
+  "vcs": {
+    "type": "git"
+  },
+  "cycle_mode": "auto",
+  "sandbox": {
+    "enabled": false
+  },
+  "terminal_width": 80
+}

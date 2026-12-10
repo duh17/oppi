@@ -2,9 +2,9 @@
 
 A built-in Oppi plugin, off by default because it needs Rex. It lets a durable chat run other programs, such as another coding agent (`claude`, `agy`, `pi`) or a shell, as jobs in [Rex](https://www.superlogical.com/rex/docs) terminal panes on the server's Mac, and shows what each one is doing:
 
-- three tools: `rex_start` runs a command in a new Rex pane (`rex run --label <name> --focus=false`) and records it for the chat, `rex_send` types text into a recorded pane and presses Return (with `wait: true` it also waits for the turn that text starts, see [Waiting for a turn](#waiting-for-a-turn)), and `rex_read` returns the last lines of a recorded pane's screen;
-- the chat's panes kept in a pi-durable document (`defineDoc`), so they are listed after a server restart;
-- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane, a view placed with `chat()`. Open panes come first, newest first; ended ones wait in a folded **Ended** section (see [Ended panes](#ended-panes)). A row leads with the mark of the harness in the pane (see [Row icons](#row-icons)), says what runs and where (see [Row subtitles](#row-subtitles)), shows the pane's status and, once its program exits, the exit code (**Ended · exit 0**, **Ended · exit 3**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)). Swiping a row (on a Mac, right-clicking it) offers **Close** while the pane is open, which asks first and then closes the pane in Rex (`rex block close`), ending its program, and **Remove** once it ended, which takes the row off the chat's list.
+- three tools: `rex_start` runs a command in a new Rex pane (`rex run --label <name> --focus=false`, with optional `cwd`, launch `brief`, and session-only harness adapters) and records it for the chat, `rex_send` types text into a recorded pane and presses Return (empty text with `enter: true` presses Return only; with `wait: true` it waits synchronously for the turn, and with `report: true` it returns at once and delivers the result as a follow-up, see [Waiting and reporting](#waiting-and-reporting)), and `rex_read` returns the last lines of a recorded pane's screen;
+- the chat's panes saved with the chat, so they are listed after a server restart;
+- a pill by the composer while at least one of the chat's panes is open, such as **Rex Panes · 1 needs you · 2 working**, and a drawer with a row per pane. Open panes come first, newest first; ended ones wait in a folded **Ended** section (see [Ended panes](#ended-panes)). A row leads with the mark of the harness in the pane (see [Row icons](#row-icons)), says what runs and its folder name (see [Row subtitles](#row-subtitles)), shows the pane's status and OSC 7501 detail (**Needs you · Trust this folder?**, **Done · rex-panes**, **Error · `<msg>`**) and, once ended, keeps a final **Done · `<msg>`** or **Error · `<msg>`** status (or shows **Ended · `<msg>`** / **Ended · exit N** / **Ended**); it opens the pane in the app's terminal through `oppi://terminal/rex?session=<id>&block=<id>` ([Terminal links](../../../docs/deeplinks.md#terminal-links)). Expanding a row shows its **Result** preview (or a short **Brief** preview while there is no result yet), **Model** (with context % once above 0%), a **Details** link (`pane/<id>`) holding the full Brief, Result, **Took** duration, turns, launched command, and full directory, and a copyable **Resume** code block once ended. Swiping a row (on a Mac, right-clicking it) offers **Close** while the pane is open, which asks first and then closes the pane in Rex (`rex block close`), ending its program, and **Remove** once it ended, which takes the row off the chat's list.
 
 The tools pass every argument to `rex` as a list, so no shell reads the agent's text. The first pane of a chat opens a new Rex session named after the chat; later panes are tabs in it that do not take the Mac's focus.
 
@@ -14,33 +14,89 @@ Status comes from Rex's events, not from asking on a timer. For each Rex session
 
 After each connection it asks Rex once what every pane is doing, so a pane's status catches up after the child was down or the server was off. An exit code it can recover only from a pane that is still open; `rex_start` panes close when their program exits, so a pane that ended while the child was down or the server was off shows **Ended** without a code.
 
-| Rex says                                                           | Row                                                       | Pill                      |
-| ------------------------------------------------------------------ | --------------------------------------------------------- | ------------------------- |
-| program status `blocked` (kind `permission`, `question` or `auth`) | **Needs you · permission**                                | **N needs you**, orange   |
-| program status `working`                                           | **Working**                                               | **N working**             |
-| `idle`, `done`, `error` while the program runs                     | **Idle**, **Done**, **Error**                             | **N open**                |
-| no program status                                                  | **Running · `<program>`** from the process                | **N open**                |
-| the program exited in a pane kept open                             | **Done · exit 0**, **Error · exit 1**, **Ended · exit 3** | none once no pane is open |
-| the pane closed: its program exited, or its Rex session was killed | **Ended · exit 0**, **Ended**                             | none once no pane is open |
-| Rex cannot be asked                                                | **Unknown**                                               | hidden                    |
+| Rex says                                                                       | Row                                                                                         | Pill                      |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------- | ------------------------- |
+| program status `blocked` (kind `permission`, `question` or `auth`)             | **Needs you · `<msg>`** (or **Needs you · `<kind>`** with no msg)                           | **N needs you**, orange   |
+| program status `working`                                                       | **Working** (or **Working · `<msg>`**)                                                      | **N working**             |
+| `idle`, `done`, `error` while the program runs                                 | **Idle**, **Done · `<msg>`**, **Error · `<msg>`**                                           | **N open**                |
+| no program status                                                              | **Running · `<program>`** from the process                                                  | **N open**                |
+| the program exited or its pane closed after reporting `done`/`error`/`blocked` | **Done · `<msg>`**, **Error · `<msg>`**, or **Ended · `<msg>`** (persisted across restarts) | none once no pane is open |
+| the program exited or its pane closed without a final status                   | **Ended · exit 0**, **Ended · exit 3**, or **Ended**                                        | none once no pane is open |
+| Rex cannot be asked                                                            | **Unknown**                                                                                 | hidden                    |
 
-Program status is what the program running in a pane reports through the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status). Any program can claim any status, so the plugin only shows it: it never approves, sends, or types anything because of a status. Unknown event types, states and kinds are ignored. Exit codes are kept in memory only.
+Program status is what the program running in a pane reports through the [OSC 7501 program status protocol](https://www.superlogical.com/rex/docs/build/program-status), including its one-line `msg` (control characters collapsed to spaces, at most 2,048 bytes) and `updated_at` timestamp. Any program can claim any status, so the plugin only shows it: it never approves, sends, or types anything because of a status. (Closing a finished pane after a delivered report is the plugin acting on its own report task's outcome, never typing into or approving for the program.) Unknown event types, states and kinds are ignored. Exit codes are kept in memory only.
+
+## Harness adapters and launch briefs
+
+`rex_start` accepts two optional launch parameters in addition to `command` and `name`:
+
+- `cwd`: overrides the directory passed to `rex run -c` (by default the chat's working directory; relative paths are resolved against the chat's working directory), so an agent does not need to wrap a command in `bash -lc 'cd … && …'`.
+- `brief`: writes an initial prompt to `brief.md` (mode `0600`) inside a per-pane `0700` folder in `$TMPDIR` (`oppi-rex-*`, outside any repo), keeps the brief text on the pane for the drawer, launches the harness with its prompt flag, and automatically starts a [report](#waiting-and-reporting) for that first turn. Refused for programs without a launch-prompt adapter (use `rex_send` instead).
+
+Session-only launch adapters match `command[0]` directly (never when the command is wrapped in a shell script). Every change an adapter makes is named in `rex_start`'s result, while the pane's Details page shows the command as originally launched (without the adapter's `--settings` JSON or `-i` launch prompt):
+
+- **`agy`**: appends `--settings <json>` with a `statusLine` command (`stack_with_default: true`) that records the pane's conversation id, model, and rounded context usage in `sidecar.json` without touching Antigravity's own settings. When the command already passes `--dangerously-skip-permissions`, it also adds `trustedWorkspaces: [<cwd>]` to that session-only `--settings` object; without that flag, `agy` keeps its own trust prompt. If the command already passes `--settings`, the adapter leaves `--settings` untouched and says so. With `brief`, it appends `-i "Read <brief.md> and do it."`.
+
+When a pane leaves the chat's list (by **Remove**, **Clear Ended**, or aging out), its `oppi-rex-*` folder is deleted.
+
+## Waiting and reporting
+
+`rex_send` drives one turn of the program in a pane in two modes (`wait` and `report` are mutually exclusive):
+
+- **`wait: true`** types the text, waits synchronously for the turn to end (`timeout` default 600 s, at most 3,600 s), and returns how it ended and the output since the send (at most its last 16,000 characters). Cancelling the tool call stops the wait; the program keeps running. Refused while a live `report` is already outstanding on the pane.
+- **`report: true`** (and `rex_start` with `brief`) starts a background report and returns immediately. While a report is waiting, it keeps the chat session awake (out of auto-stop and idle timeout), keeps parent subagent waits waiting, and stops if you stop the session (the pane itself keeps running). When the turn ends (`timeout` default 2 h, at most 24 h), the plugin delivers the result once as a follow-up to the chat and saves the answer text alone (at most 4,000 bytes) plus the turn duration on the pane for the drawer:
+  - for `done` when the turn's answer is found in the pane's conversation transcript, the result is that final answer (end capped at 16,000 characters); otherwise it falls back to the `done` message plus the screen output since the send;
+  - `blocked` reports **Needs you · `<kind>`: `<msg>`**, `error` reports the error message, exit reports **Ended · exit N** with the screen tail, and timeout reports `"still working; stopped watching"`.
+  - **`done` auto-close and attach rule**: after a `done` follow-up has been delivered, if the pane's harness supports resuming (`agy`: `cd <cwd> && agy -r <id>`), the turn's whole (uncut) answer was confirmed in the tracked conversation transcript, and no non-CLI client (Rex.app, Rex for iOS, or Oppi's terminal) is attached to the pane's Rex session, the plugin ends the follow-up (after a blank line) with ``Closing the pane; resume with: `cd <cwd> && agy -r <id>` `` and closes the pane once on a best-effort basis (skipping close if you attached in between, Rex inspect failed, or a newer report started). Otherwise it leaves the pane open and says why (`Left the pane open: you are attached to it.`, `Left the pane open: could not ask Rex who is attached.`, `Left the pane open: agy's transcript cut the answer.`, or `Left the pane open: this turn was not found in the tracked conversation transcript.`). When `agy`'s compact transcript cuts an answer, both the follow-up report and the Details page note that the answer was cut. Panes are never auto-closed on `blocked`, `error`, exit, timeout, a replaced report, or without a known conversation id. Ended rows keep their conversation id, final status, and a copyable **Resume** fenced code block in their detail.
+- **One report per pane**: sending again with `report: true` replaces any outstanding report on that pane (the older watcher exits without reporting or closing the pane). A plain `rex_send` (neither `wait` nor `report`) is allowed while a report is active so you can steer the running turn.
+
+### What ends a turn
+
+Both `wait` and `report` follow the same event-driven end rule:
+
+| What happens after the send (or launch)                                                                                                                                                                | Turn ends as                                                |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------- |
+| Program reports `done` or `error` newer than the send once the turn has started, on the watcher's first look, on a launch brief, or after a restart (ignoring a repaint of the previous turn's `done`) | **Done** or **Error**                                       |
+| Program reports `idle` after reporting `working` (or after text was sent while it was already `working`)                                                                                               | **Idle**                                                    |
+| Program reports a new `blocked` state that holds for 2 seconds (skipping brief startup flashes such as `agy`'s `blocked:auth`, and ignoring a pre-existing `blocked` prompt you are answering)         | **Needs you**                                               |
+| Program reports no status (such as a shell) and its own process holds the foreground, quiet, for 2 seconds                                                                                             | **Quiet** (not used for launch briefs or adapted harnesses) |
+| The program exits, or its pane closes in Rex                                                                                                                                                           | **Ended** (with exit code when Rex has it)                  |
+| `timeout` seconds pass (checking the pane's current status once first after a long outage)                                                                                                             | **Timeout** (pane keeps running)                            |
+
+Programs that omit timestamps on status records fall back to detecting changes from the status known before the send (keeping the 2-second hold for `blocked`). Text sent while the program is already working stays in that turn (for example, `agy` remains `working` and finishes the combined work with one `done`) and ends at that work's end, noting that it was already working.
+
+## Details page
+
+Each drawer row keeps its status chip short and plain: Markdown is stripped, whitespace is collapsed, and messages are cut at a word boundary to ~60 characters with `…`. When a `done` status message just repeats the start of the Result preview below it, the chip shows `Done · <took>` (or plain `Done`).
+
+Expanding a pane row in the drawer shows, in order: a **Result** preview (the answer's first sentence, at most ~160 bytes, Markdown-safe and cut at a sentence or word boundary with `…`; before a result arrives, a 2-line / ~120-byte **Brief** preview is shown instead), **Model** (adding `· context N%` once rounded usage is above 0%), a **Details** link to `pane/<id>`, and (when ended) a copyable **Resume** fenced code block.
+
+Opening **Details** (`pane/<id>`, titled `<name> · Details`) shows the full **Brief**, a **Took** duration row (plus a **Result** section only when there are no transcript turns to show), any conversation turns read on demand from `transcript.jsonl` (the drawer list never reads transcripts, and turns are never stored on the chat), and a **Pane** section with **Command**, **Directory**, and (when ended) the copyable **Resume** code block. Any length cap on the page cuts only between whole Markdown blocks with `…` (collapsing, then dropping, the oldest turns first while keeping the newest turn's answer whole if the page approaches the byte budget). Each turn renders without repeating the launch brief on Turn 1, merges consecutive unlabelled tool calls (`read_file ×8`) while keeping labelled `toolSummary` steps individual, and shows the Markdown answer, time, and token counts.
+
+## Privacy
+
+- **Allow-listed sidecar**: `agy`'s status-line helper writes only `{ conversationId, model, contextUsedPercent }` into the pane's `0700` folder (`0600` file, atomic rename), rewriting only when the first conversation id, model, or rounded context percentage changes. Account email, plan, quota, and workspace paths are never written.
+- **Scoped transcript reads**: the plugin accepts only a UUID-shaped `conversationId`, keeps the first one recorded for a pane, verifies the resolved path and realpath stay under `~/.gemini/antigravity-cli/brain/`, and never lists `brain/`.
+- **Redacted turn data**: `thinking`, raw tool arguments, and `GENERIC` tool outputs are never read out into the Turns page or follow-up reports.
+- **Session-only configuration**: Antigravity's own settings and auth are never modified; everything passes through the session-only `--settings` flag. The brief's text is kept in a `0600` file, not on the command line shown in `ps`.
 
 ## Ended panes
 
-A pane has ended once Rex closes it or its program exits. The first time the drawer or the pill loads after that, the plugin saves the time in the chat's document, so an ended pane stays ended after a server restart, even while Rex cannot be asked (its row then reads **Ended** without a code).
+A pane has ended once Rex closes it or its program exits. The first time the drawer or the pill loads after that, the plugin saves the end time and any final program status (`done`, `error`, or `blocked`) in the chat's document, so an ended pane stays ended and keeps its final status (**Done · `<msg>`**, **Error · `<msg>`**, or **Ended · `<msg>`**) after a server restart, even while Rex cannot be asked (a pane with no final status reads **Ended** without an exit code).
 
 - Ended panes are listed in the **Ended** section, folded until you open it, the most recently ended first. The pill counts open panes only.
 - An ended pane leaves the chat's list an hour after it ended, and the chat keeps the 5 most recently ended at most. There is no timer: a pane past its hour goes the next time the drawer or pill loads.
 - **Clear Ended**, at the end of the section, takes every ended pane off the list at once; **Remove** on a row takes one.
 
-A pane taken off the list, by hand or by age, is gone for `rex_send` and `rex_read` too. Its id is never handed out again: the next pane gets the next number.
+A pane taken off the list, by hand or by age, is gone for `rex_send` and `rex_read` too, and its `oppi-rex-*` folder is removed. Its id is never handed out again: the next pane gets the next number.
+
+When the last pane the plugin follows in one of its own `oppi-` Rex sessions closes, the plugin inspects that session (`rex session inspect`) and removes it (`rex kill`) only if its label still starts with `oppi-` and it has no windows or blocks left at all (any tab you opened in that session keeps it alive). The chat's next `rex_start` opens a new session automatically.
 
 ## Row subtitles
 
-A row's subtitle is the program and the directory it runs in, such as **agy · ~/workspace/oppi**, not the command the agent wrote. `command.ts` reads the words `rex_start` was given, without running them, and looks through the wrappers agents put around a program: `bash -lc '…'`, `sh -c`, `zsh -lic` and other shells' `-c` scripts, `cd <dir> &&` and `;` before the program, `env`, `exec` and `NAME=value` in front of it. The program is the harness's name when [Row icons](#row-icons) finds one, else the program's own; the title leaves it out when it already names it. The directory is the last `cd` before the program, else the directory the pane started in, with your home as `~` and a long one cut to its last parts (`~/…/Features/Rex/UI`). A script that starts with the shell's own syntax (`while …`) shows the shell.
+A row's subtitle is the program and the last folder name of the directory it runs in, such as **agy · oppi**, not the full path or the command the agent wrote. `command.ts` reads the words `rex_start` was given, without running them, and looks through the wrappers agents put around a program: `bash -lc '…'`, `sh -c`, `zsh -lic` and other shells' `-c` scripts, `cd <dir> &&` and `;` before the program, `env`, `exec` and `NAME=value` in front of it. The program is the harness's name when [Row icons](#row-icons) finds one, else the program's own; the subtitle leaves it out when the title already names it. The folder name comes from the last `cd` before the program, else the directory the pane started in. A script that starts with the shell's own syntax (`while …`) shows the shell.
 
-The row's detail, under its disclosure, has the whole command, quoted as a shell would need it, and the whole directory. The same unwrapped program names a pane that `rex_start` gives no name.
+The row's folded detail holds the **Result** preview (or a 3-line **Brief** preview until a result arrives), **Model**, the **Details** link, and a copyable **Resume** code block once ended. The launched command (quoted as a shell would need it, without adapter rewrites) and the full directory live on the **Details** page. The same unwrapped program names a pane that `rex_start` gives no name.
 
 ## Limits
 
@@ -59,19 +115,6 @@ The row then leads with, in order:
 
 The images ship with the plugin and reach the app through `defineImage` ([Images](../../../docs/extensions/views.md#images)). Every image comes from a file its owner publishes; `NOTICE.txt` lists each file's source, what was changed and whose mark it is.
 
-## Waiting for a turn
-
-`rex_send` with `wait: true` drives one turn of the program in a pane, as a subagent call would: it types the text, waits until the program stops working, and returns the status it ended on and the output that appeared since the send (the scrollback's lines from the first one that changed, at most its last 16,000 characters). It waits on the same Rex events as the drawer, never on a timer that asks Rex. It ends on the first of:
-
-| What happens after the send                                                                                                               | It returns                     |
-| ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------ |
-| the program reports `done`, `blocked` (needs you) or `error`; or `idle` once it reported `working`                                        | that status                    |
-| a program that reports no status (a shell) has had its own process in the foreground, with nothing about the pane changing, for 2 seconds | that it went quiet             |
-| the program exits, or its pane closes                                                                                                     | the exit code, when Rex has it |
-| `timeout` seconds pass (default 600, at most 3600)                                                                                        | the status it is still in      |
-
-Only a change after the send ends a turn: the `done` left from the program's last turn does not, so a program that reports `working` a moment after the text arrives is waited for. Text sent while the program already works ends at that work's end, and the reply says so: the program may take up the text after. Rex sends no event for output, so the quiet rule watches processes, not output: a shell command that prints for longer without starting a process may still run when the call returns. A program that reports status but never starts working on the text (a command it answers without working) returns at the timeout. Cancelling the call stops the wait; the program keeps running.
-
 ## Turn it on
 
 It needs Rex on the server's Mac: `rex` on `PATH`, or Rex.app in `/Applications`. Without it the tools say Rex is not installed. Rex runs a command through your login shell's environment, so a program that only your interactive shell configuration (such as `~/.zshrc`) puts on `PATH` needs its full path.
@@ -88,7 +131,7 @@ Start a durable session and ask it to "start `claude` in a Rex pane and ask it t
 
 ## What it does not do
 
-It does not install or set up Rex, and the agent cannot close panes: a pane ends when its program exits, when you close it in Rex, or when you close it from the drawer. A pane is found by its block id, so one whose tab you move to another Rex session still opens from the drawer, and its status follows it there. Rex has no read of the visible screen alone, so `rex_read` reads the scrollback and returns its end.
+It does not install or set up Rex, and the agent has no tool to close panes: a pane ends when its program exits, when you close it in Rex or from the drawer, or when the plugin auto-closes a finished resumable pane after delivering its `done` report while nobody is attached. A pane is found by its block id, so one whose tab you move to another Rex session still opens from the drawer, and its status follows it there. Rex has no read of the visible screen alone, so `rex_read` reads the scrollback and returns its end.
 
 ## Test it
 
@@ -96,8 +139,8 @@ It does not install or set up Rex, and the agent cannot close panes: a pane ends
 cd server/plugins/rex-panes && bun test
 ```
 
-The tests run the plugin against a fake `rex` that replays events recorded from Rex (`testdata/events.ndjson`), and drive `rex_send`'s wait through it.
+The tests run the plugin against a fake `rex` that replays samples recorded from Rex (`testdata/events.ndjson`, `testdata/agy-events.ndjson`, `testdata/agy-question-error.ndjson`, `testdata/program-status-probe.json`, `testdata/session-inspect-busy.json`, `testdata/session-inspect-empty.json`) and cover status parsing, the shared turn-end rule, adapters, sidecar filtering, transcript parsing, report delivery/auto-close, and the drawer and Turns pages.
 
 ## Copy it
 
-It doubles as a template for a plugin with tools, a document, and a live chat view. To start your own from it, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, the view `id`, the document's `kind`, and the monitor's two `Symbol.for` keys in `server.ts`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Chat views](../../../docs/extensions/views.md#chat-views).
+It doubles as a template for a plugin with tools, persisted state, background reports, and a live chat view. To start your own from it, copy the folder to `~/.pi/agent/plugins/<your-name>/` and rename the package, the extension, its tools, its background task name, the view `id`, the document `kind`, and the monitor's two `Symbol.for` keys in `server.ts`. A built-in keeps its names even while it is off, so a copy that keeps them fails to load. See [Chat views](../../../docs/extensions/views.md#chat-views).
