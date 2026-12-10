@@ -5,7 +5,7 @@ import Foundation
 enum ToolCallDocumentBuilder {
     /// Where the whole output of a finished row that holds only a preview stands.
     enum PreviewFetch: Equatable, Sendable {
-        /// Nothing can fetch it, as in a stopped session.
+        /// Nothing can fetch the whole output right now.
         case unavailable
         case loading
         /// The fetch ended without the whole output; another try may get it.
@@ -100,15 +100,14 @@ enum ToolCallDocumentBuilder {
         return blocks.joined(separator: "\n\n")
     }
 
-    /// Availability caption for a notebook cell, kept out of the body so the
-    /// cell can caption it instead of rendering it as prose. A terminal shows it
-    /// under the output, and the reader over it. Without a fetch state the
-    /// whole output may be unavailable, as in a stopped session.
+    /// Availability caption for a preview-only output, kept out of the body so
+    /// the cell, bash row, and reader can caption it instead of rendering it as
+    /// prose. Without a fetch state the whole output is unavailable.
     static func previewNote(output: String, previewOnly: Bool, totalBytes: Int?, fetch: PreviewFetch? = nil) -> String? {
         guard previewOnly && !output.isEmpty else { return nil }
         let note = "Output preview only" + (totalBytes.map { " (\(output.utf8.count) of \($0) bytes)" } ?? "")
         switch fetch {
-        case nil, .unavailable: return note + ". Full output may be unavailable for a stopped session."
+        case nil, .unavailable: return note + " · Full output unavailable"
         case .loading: return note + " · Loading full output…"
         case .failed: return note + " · Couldn't load full output · Tap to retry"
         }

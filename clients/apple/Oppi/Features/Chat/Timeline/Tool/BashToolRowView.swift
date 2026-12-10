@@ -11,6 +11,7 @@ struct BashRenderInput {
     let sessionId: String?
     let resourcePressure: StreamingRenderPolicy.ResourcePressure
     let terminalResolved: Bool
+    let previewNote: String?
 
     init(
         command: String?,
@@ -20,7 +21,8 @@ struct BashRenderInput {
         isStreaming: Bool,
         sessionId: String? = nil,
         resourcePressure: StreamingRenderPolicy.ResourcePressure = .nominal,
-        terminalResolved: Bool = false
+        terminalResolved: Bool = false,
+        previewNote: String? = nil
     ) {
         self.command = command
         self.output = output
@@ -30,6 +32,7 @@ struct BashRenderInput {
         self.sessionId = sessionId
         self.resourcePressure = resourcePressure
         self.terminalResolved = terminalResolved
+        self.previewNote = previewNote
     }
 }
 
@@ -58,6 +61,8 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
     // MARK: - Surfaces
 
     let commandContainer = UIView()
+    let previewNoteContainer = UIView()
+    let previewNoteLabel = UILabel()
     let outputContainer = UIView()
     let commandLabel = UITextView()
     let outputScrollView = HorizontalPanPassthroughScrollView()
@@ -172,6 +177,8 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
         // entire attributed string, wiping shell/ANSI colors. Command and
         // output signatures already include the active theme, so `apply`
         // re-highlights when the palette actually changes.
+
+        previewNoteLabel.textColor = palette.ui.comment
 
         outputContainer.backgroundColor = palette.ui.bgDark
         outputContainer.layer.borderColor = palette.ui.comment.withAlphaComponent(0.2).cgColor
@@ -338,6 +345,10 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
             outputRenderSignature = nil
         }
 
+        let noteText = showOutput ? (input.previewNote?.isEmpty == false ? input.previewNote : nil) : nil
+        previewNoteLabel.text = noteText
+        previewNoteContainer.isHidden = noteText == nil
+
         return BashRenderResult(showCommand: showCommand, showOutput: showOutput)
     }
 
@@ -361,6 +372,8 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
         outputLabel.attributedText = nil
         outputLabel.text = nil
         outputLabel.textColor = outputColor
+        previewNoteLabel.text = nil
+        previewNoteContainer.isHidden = true
         outputLabel.textContainer.lineBreakMode = .byCharWrapping
         outputScrollView.alwaysBounceHorizontal = false
         outputScrollView.showsHorizontalScrollIndicator = false
@@ -940,6 +953,21 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
         configureTerminalTextView(commandLabel)
         commandLabel.textColor = UIColor.themeFg
 
+        // MARK: Preview note caption — wrapped above output
+
+        previewNoteContainer.translatesAutoresizingMaskIntoConstraints = false
+        previewNoteContainer.isHidden = true
+        previewNoteContainer.isAccessibilityElement = false
+
+        previewNoteLabel.translatesAutoresizingMaskIntoConstraints = false
+        previewNoteLabel.font = AppFont.monoSmall
+        previewNoteLabel.textColor = UIColor.themeComment
+        previewNoteLabel.numberOfLines = 0
+        previewNoteLabel.lineBreakMode = .byWordWrapping
+        previewNoteLabel.accessibilityIdentifier = "bash.previewOutputNote"
+        previewNoteLabel.setContentHuggingPriority(.required, for: .vertical)
+        previewNoteLabel.setContentCompressionResistancePriority(.required, for: .vertical)
+
         // MARK: Output container — dark terminal pane
 
         outputContainer.translatesAutoresizingMaskIntoConstraints = false
@@ -966,9 +994,11 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
         // MARK: Hierarchy
 
         commandContainer.addSubview(commandLabel)
+        previewNoteContainer.addSubview(previewNoteLabel)
         outputContainer.addSubview(outputScrollView)
         outputScrollView.addSubview(outputLabel)
         internalStack.addArrangedSubview(commandContainer)
+        internalStack.addArrangedSubview(previewNoteContainer)
         internalStack.addArrangedSubview(outputContainer)
         addSubview(internalStack)
 
@@ -1000,6 +1030,15 @@ final class BashToolRowView: UIView, UIScrollViewDelegate {
                 equalTo: commandContainer.topAnchor, constant: 5),
             commandLabel.bottomAnchor.constraint(
                 equalTo: commandContainer.bottomAnchor, constant: -5),
+
+            previewNoteLabel.leadingAnchor.constraint(
+                equalTo: previewNoteContainer.leadingAnchor, constant: 6),
+            previewNoteLabel.trailingAnchor.constraint(
+                equalTo: previewNoteContainer.trailingAnchor, constant: -6),
+            previewNoteLabel.topAnchor.constraint(
+                equalTo: previewNoteContainer.topAnchor, constant: 2),
+            previewNoteLabel.bottomAnchor.constraint(
+                equalTo: previewNoteContainer.bottomAnchor),
 
             outputScrollView.leadingAnchor.constraint(
                 equalTo: outputContainer.leadingAnchor),

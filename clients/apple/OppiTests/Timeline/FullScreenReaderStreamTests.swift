@@ -513,6 +513,94 @@ struct FullScreenReaderStreamTests {
         #expect(notice.isHidden)
     }
 
+    @Test("a notebook reader over a failed preview shows a floating note whose tap retries")
+    func failedPreviewNotebookReaderFloatingNoteTapRetries() async throws {
+        actor FetchController {
+            var attempts = 0
+            var shouldFail = true
+            func fetch() throws -> ExpandedToolOutputFetch.Result {
+                attempts += 1
+                if shouldFail { throw NSError(domain: "FullScreenReaderStreamTests", code: 503) }
+                return ExpandedToolOutputFetch.Result(text: "match\nLAST MATCH\n")
+            }
+            func allowSuccess() { shouldFail = false }
+            func attemptCount() -> Int { attempts }
+        }
+
+        let fixture = ReaderTimelineFixture(sessionId: "session-reader-notebook-preview-retry")
+        defer { fixture.window.isHidden = true }
+
+        let toolID = "tool-grep-reader-retry"
+        let previewOutput = "match\n"
+        let fetchController = FetchController()
+        fixture.controller._fetchToolOutputForTesting = { _, _ in try await fetchController.fetch() }
+        fixture.toolArgsStore.set(["pattern": .string("match")], for: toolID)
+        fixture.toolOutputStore.replace(previewOutput, for: toolID, previewOnly: true, totalBytes: 20_480)
+        let item = ChatItem.toolCall(
+            id: toolID,
+            tool: "grep",
+            argsSummary: "pattern: match",
+            outputPreview: previewOutput,
+            outputByteCount: 20_480,
+            isError: false,
+            isDone: true
+        )
+        fixture.reducer.expandedItemIDs.insert(toolID)
+        fixture.apply(items: [item], liveRowIDs: [], isBusy: false)
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_000) {
+            let attempts = await fetchController.attemptCount()
+            let failed = await MainActor.run {
+                let config = fixture.controller.toolRowConfiguration(itemID: toolID, item: item)
+                    as? ToolTimelineRowConfiguration
+                return config?.retryToolOutputFetch != nil && config?.awaitsCompleteOutput == false
+            }
+            return attempts == 1 && failed
+        })
+
+        let cell = try configuredTimelineCell(in: fixture.collectionView, item: 0)
+        let row = try #require(
+            ChatTimelineController.firstSubview(ofType: ToolTimelineRowContentView.self, in: cell.contentView)
+        )
+        row.showFullScreenContent()
+        let payload = try #require(fixture.opened)
+        guard case .document(let content, _) = payload.kind,
+              case .liveSource(let trace, _) = content,
+              case .notebook = trace.snapshot.readerContent else {
+            Issue.record("expected a live notebook reader over the failed preview, got \(payload.kind)")
+            return
+        }
+        let floating = try #require(content.floatingPreviewNote(showingSource: false))
+        #expect(floating.note.hasSuffix("Couldn't load full output · Tap to retry"))
+        #expect(floating.retry != nil)
+
+        let reader = fixture.presentReader(content: content)
+        let noteView = try #require(
+            ChatTimelineController.firstSubview(ofType: LargeFileNoteView.self, in: reader.view)
+        )
+        #expect(noteView.accessibilityIdentifier == "reader.previewOutputNote")
+        #expect(noteView.accessibilityLabel == floating.note)
+        #expect(
+            noteView.gestureRecognizers?.contains { ($0 as? UITapGestureRecognizer)?.numberOfTapsRequired == 1 } == true
+        )
+
+        // Tapping the floating note retries the fetch and settles the reader onto the whole output.
+        await fetchController.allowSuccess()
+        _ = noteView.perform(NSSelectorFromString("handleTap"))
+
+        #expect(await waitForTimelineCondition(timeoutMs: 1_500) {
+            let attempts = await fetchController.attemptCount()
+            let done = await MainActor.run {
+                trace.snapshot.isDone && trace.snapshot.previewNote == nil
+                    && trace.snapshot.retryPreviewFetch == nil
+            }
+            return attempts == 2 && done
+        })
+        await drainMainQueue()
+        fixture.window.layoutIfNeeded()
+        #expect(ChatTimelineController.firstSubview(ofType: LargeFileNoteView.self, in: reader.view) == nil)
+    }
+
     private func completedTool(output: String) -> ChatItem {
         .toolCall(
             id: "tool-1",

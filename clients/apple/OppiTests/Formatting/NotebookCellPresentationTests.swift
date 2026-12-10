@@ -150,7 +150,7 @@ struct NotebookCellPresentationTests {
             Issue.record("Code-role input paints a notebook cell")
             return
         }
-        #expect(plan.availabilityNote == "Output preview only (\(raw.utf8.count) of 10000 bytes). Full output may be unavailable for a stopped session.")
+        #expect(plan.availabilityNote == "Output preview only (\(raw.utf8.count) of 10000 bytes) · Full output unavailable")
         #expect(plan.output == .stdout("tags: 14"))
 
         let headerOnly = expanded(

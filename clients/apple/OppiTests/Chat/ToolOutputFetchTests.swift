@@ -652,13 +652,30 @@ struct ToolOutputFetchTests {
         })
         let failedConfig = try #require(configuration())
         #expect(!ToolTimelineRowFullScreenSupport.terminalTraceUpdate(configuration: failedConfig).isDone)
-        // The note shows under the bash row's output; copy text keeps the output alone.
+        // The note renders as a wrapped caption above the bash output, not appended to it.
         guard case .bash(_, let shown?, _) = failedConfig.expandedContent else {
             Issue.record("expected a bash row")
             return
         }
-        #expect(shown.contains("Output preview only (13 of 20480 bytes) · Couldn't load full output · Tap to retry"))
+        #expect(shown == preview)
+        #expect(failedConfig.previewOutputNote == "Output preview only (13 of 20480 bytes) · Couldn't load full output · Tap to retry")
         #expect(failedConfig.copyOutputText == preview)
+
+        settleTimelineLayout(windowed.collectionView)
+        let cell = try configuredTimelineCell(in: windowed.collectionView, item: 0)
+        let row = try #require(
+            ChatTimelineController.firstSubview(ofType: ToolTimelineRowContentView.self, in: cell.contentView)
+        )
+        #expect(!row.bashToolRowView.previewNoteContainer.isHidden)
+        #expect(row.bashToolRowView.previewNoteLabel.text == failedConfig.previewOutputNote)
+        #expect(row.bashToolRowView.previewNoteLabel.numberOfLines == 0)
+        #expect(row.bashToolRowView.previewNoteContainer.frame.maxY <= row.bashToolRowView.outputContainer.frame.minY)
+        let noteTap = try #require(
+            row.bashToolRowView.previewNoteContainer.gestureRecognizers?
+                .compactMap { $0 as? UITapGestureRecognizer }
+                .first
+        )
+        #expect(row.gestureRecognizerShouldBegin(noteTap))
 
         await attempts.allowSuccess()
         failedConfig.retryToolOutputFetch?()
@@ -673,6 +690,8 @@ struct ToolOutputFetchTests {
             }
             return count == 2 && completed
         })
+        settleTimelineLayout(windowed.collectionView)
+        #expect(row.bashToolRowView.previewNoteContainer.isHidden)
     }
 
     @Test func failedPreviewFetchShowsRetryNoteOnNotebookRowAndRetryFetchesAgain() async throws {
@@ -818,7 +837,7 @@ struct ToolOutputFetchTests {
         let configuration = try #require(
             harness.coordinator.toolRowConfiguration(itemID: toolID, item: item) as? ToolTimelineRowConfiguration
         )
-        #expect(configuration.previewOutputNote?.hasSuffix("Full output may be unavailable for a stopped session.") == true)
+        #expect(configuration.previewOutputNote == "Output preview only (13 of 20480 bytes) · Full output unavailable")
         #expect(configuration.retryToolOutputFetch == nil)
         #expect(!configuration.awaitsCompleteOutput)
     }

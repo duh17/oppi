@@ -17,7 +17,7 @@ enum ToolContentDescriptorBuilder {
         var outputPresentation: ToolOutputPresentation?
         var outputAvailability: ToolOutputAvailability?
         /// Set for a finished row that holds only a preview: its note says how
-        /// the whole output stands, and a terminal shows it too.
+        /// the whole output stands.
         var previewFetch: ToolCallDocumentBuilder.PreviewFetch?
         var terminalResolved: Bool
 
@@ -139,12 +139,7 @@ enum ToolContentDescriptorBuilder {
             // cumulative copy and must not hide a preview the phone already has.
             let expanded = context.details?.objectValue?["expandedText"]?.stringValue
             let expandedText = expanded?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false ? expanded : nil
-            var terminalText = !output.isEmpty ? output : (expandedText ?? output)
-            if let fetch = context.previewFetch,
-               let note = ToolCallDocumentBuilder.previewNote(output: output, previewOnly: true, totalBytes: totalBytes, fetch: fetch) {
-                // Faint, after the output; copy keeps the output alone.
-                terminalText += (terminalText.hasSuffix("\n") ? "\n" : "\n\n") + "\u{1B}[2m" + note + "\u{1B}[0m"
-            }
+            let terminalText = !output.isEmpty ? output : (expandedText ?? output)
             let leaf = ToolContentDescriptor.terminal(.init(output: terminalText.isEmpty ? nil : terminalText, language: nil))
             return ToolContentPresentation(
                 inspection: .init(input: input, calls: context.nestedCalls, output: [leaf], raw: output,

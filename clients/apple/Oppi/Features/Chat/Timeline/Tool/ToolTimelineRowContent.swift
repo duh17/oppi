@@ -281,6 +281,11 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
 
     private lazy var commandSingleTapBlocker = makeTapBlocker(requiringFailureOf: commandDoubleTapGesture)
     private lazy var outputSingleTapBlocker = makeTapBlocker(requiringFailureOf: outputDoubleTapGesture)
+    private lazy var bashPreviewNoteRetryTap: UITapGestureRecognizer = {
+        let recognizer = UITapGestureRecognizer(target: self, action: #selector(handlePreviewRetryTap))
+        recognizer.delegate = self
+        return recognizer
+    }()
     /// A tap on the expanded body retries a failed whole-output fetch; otherwise the
     /// tap passes to the timeline as before (`gestureRecognizerShouldBegin`).
     private lazy var expandedRetryTap: UITapGestureRecognizer = {
@@ -1080,8 +1085,10 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
 
         // Gesture recognizers for the bash containers owned by BashToolRowView.
         let commandContainer = bashToolRowView.commandContainer
+        let previewNoteContainer = bashToolRowView.previewNoteContainer
         let outputContainer = bashToolRowView.outputContainer
         commandContainer.isUserInteractionEnabled = true
+        previewNoteContainer.isUserInteractionEnabled = true
         outputContainer.isUserInteractionEnabled = true
         expandedContainer.isUserInteractionEnabled = true
 
@@ -1099,6 +1106,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         expandedContainer.addGestureRecognizer(expandedPinchGesture)
 
         commandContainer.addGestureRecognizer(commandSingleTapBlocker)
+        previewNoteContainer.addGestureRecognizer(bashPreviewNoteRetryTap)
         outputContainer.addGestureRecognizer(outputSingleTapBlocker)
         outputSingleTapBlocker.addTarget(self, action: #selector(handlePreviewRetryTap))
         expandedContainer.addGestureRecognizer(expandedRetryTap)
@@ -1192,6 +1200,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         let wasExpandedVisible = !expandedContainer.isHidden
         let wasCommandVisible = !bashToolRowView.commandContainer.isHidden
         let wasOutputVisible = !bashToolRowView.outputContainer.isHidden
+        let previousBashPreviewNote = bashToolRowView.previewNoteLabel.text
 
         expandedNeedsFollowTail = false
         setExpandedContainerGestureInterceptionEnabled(true)
@@ -1221,7 +1230,8 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
                     isError: configuration.isError,
                     isStreaming: !configuration.isDone,
                     sessionId: perfSessionId,
-                    resourcePressure: configuration.resourcePressure
+                    resourcePressure: configuration.resourcePressure,
+                    previewNote: configuration.previewOutputNote
                 )
                 let result = bashToolRowView.apply(
                     input: input,
@@ -1261,6 +1271,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
             wasExpandedVisible: wasExpandedVisible,
             wasCommandVisible: wasCommandVisible,
             wasOutputVisible: wasOutputVisible,
+            bashPreviewNoteChanged: previousBashPreviewNote != bashToolRowView.previewNoteLabel.text,
             outputColor: outputColor
         )
 
@@ -1532,6 +1543,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         wasExpandedVisible: Bool,
         wasCommandVisible: Bool,
         wasOutputVisible: Bool,
+        bashPreviewNoteChanged: Bool,
         outputColor: UIColor
     ) {
         if !showExpanded {
@@ -1556,6 +1568,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
         let containerVisibilityChanged = wasExpandedVisible != showExpanded
             || wasCommandVisible != showCommand
             || wasOutputVisible != showOutput
+            || bashPreviewNoteChanged
         if containerVisibilityChanged {
             ToolTimelineRowPresentationHelpers.invalidateEnclosingCollectionViewLayout(startingAt: self)
         }
@@ -2470,7 +2483,7 @@ final class ToolTimelineRowContentView: UIView, UIContentView, UIScrollViewDeleg
     }
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard gestureRecognizer === expandedRetryTap else {
+        guard gestureRecognizer === expandedRetryTap || gestureRecognizer === bashPreviewNoteRetryTap else {
             return super.gestureRecognizerShouldBegin(gestureRecognizer)
         }
         return currentConfiguration.retryToolOutputFetch != nil

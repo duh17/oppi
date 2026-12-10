@@ -965,8 +965,9 @@ struct ToolPresentationConfigTests {
             Issue.record("Expected generic preview cell"); return
         }
         let note = cell.availabilityNote ?? ""
-        #expect(note.hasPrefix(hasDeclaredTotal
-            ? "Output preview only (4 of 200000 bytes)" : "Output preview only."))
+        #expect(note == (hasDeclaredTotal
+            ? "Output preview only (4 of 200000 bytes) · Full output unavailable"
+            : "Output preview only · Full output unavailable"))
         #expect(!note.contains("of 0 bytes"))
     }
 

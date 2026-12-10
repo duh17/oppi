@@ -23,13 +23,16 @@ extension FullScreenCodeContent {
     }
 
     /// The preview note a live-source reader floats over its body: none when the
-    /// body, a notebook cell or Markdown document, already carries it (a terminal
-    /// shows it in its notice line).
+    /// body, a notebook cell or Markdown document, already carries it without a
+    /// retry action (a terminal shows it in its notice line). When a retry is
+    /// available, float it so the user can tap to retry from those readers too.
     @MainActor func floatingPreviewNote(showingSource: Bool) -> OutputPreview? {
         guard case .liveSource(let trace, _) = self else { return nil }
+        guard let preview = outputPreview else { return nil }
+        if preview.retry != nil { return preview }
         switch showingSource ? nil : trace.snapshot.readerContent {
         case .notebook?, .markdown?: return nil
-        default: return outputPreview
+        default: return preview
         }
     }
 
