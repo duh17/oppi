@@ -109,6 +109,32 @@ private final class FakeCohereCapture: CohereAudioCapturing {
     }
 }
 
+/// A model load that holds until the test releases it. Like `CohereEngine.init`, it does
+/// not stop when its task is cancelled.
+private final class HeldCohereLoad: Sendable {
+    private let state = Mutex<(started: Bool, released: Bool, finished: Bool)>((false, false, false))
+
+    var started: Bool { state.withLock { $0.started } }
+    var finished: Bool { state.withLock { $0.finished } }
+
+    func release() {
+        state.withLock { $0.released = true }
+    }
+
+    func load(_ engine: FakeCohereEngine) async -> FakeCohereEngine {
+        state.withLock { $0.started = true }
+        while !state.withLock({ $0.released }) {
+            await withCheckedContinuation { continuation in
+                DispatchQueue.global().asyncAfter(deadline: .now() + .milliseconds(5)) {
+                    continuation.resume()
+                }
+            }
+        }
+        state.withLock { $0.finished = true }
+        return engine
+    }
+}
+
 private final class FakeCohereDownloader: CohereModelDownloading, @unchecked Sendable {
     struct Request: Sendable {
         let url: URL
@@ -2128,6 +2154,187 @@ struct CohereSessionTests {
         #expect(session.liveMetrics?.finalPass == .memory)
     }
 
+    @Test("A model load cut short by memory pressure finishes the take through Apple with all its audio when the reload misses the gate")
+    func memoryWarningDuringLoadFinishesThroughApple() async throws {
+        let dir = try makeTempDir(prefix: "cohere-load-unload")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("should not run")) { _, _ in
+            CohereWindowResult(text: "should not run", tokens: [1])
+        }
+        let held = HeldCohereLoad()
+        let threshold = CohereModelCatalog.requiredAvailableMemoryBytes(for: .nano)
+        let available = Mutex(threshold)
+        let appleSamples = Mutex<[Float]?>(nil)
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in await held.load(engine) },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { available.withLock { $0 } },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { samples, _, _ in
+                appleSamples.withLock { $0 = samples }
+                return "apple final pass"
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+
+        let (session, events) = try await startTake(provider)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { held.started })
+        try await push(activeCapture, chunks: 2)
+        // Memory pressure unloads the model while it loads, and the reload at stop misses the gate.
+        provider.handleMemoryWarning()
+        available.withLock { $0 = threshold - 1 }
+        held.release()
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { held.finished })
+        try await push(activeCapture, chunks: 1)
+        await session.stop()
+        let collected = try await events.value
+
+        #expect(!provider.isEngineLoaded)
+        #expect(await engine.recordedWindowCalls.isEmpty)
+        #expect(appleSamples.withLock { $0?.count } == 2_560 * 3)
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "apple final pass")
+        } else {
+            Issue.record("Expected Apple's final pass at stop")
+        }
+        #expect(session.liveMetrics?.finalPass == .memory)
+    }
+
+    @Test("A take that joined a prewarm load does not keep the engine when memory pressure unloads it mid-load")
+    func joinedPrewarmLoadIsDroppedOnUnload() async throws {
+        let dir = try makeTempDir(prefix: "cohere-join-unload")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let dropped = FakeCohereEngine(result: .success("dropped engine")) { _, _ in
+            CohereWindowResult(text: "dropped engine", tokens: [1])
+        }
+        let reloaded = FakeCohereEngine(result: .success("Reloaded batch text.")) { _, _ in
+            CohereWindowResult(text: "live words", tokens: [1, 2])
+        }
+        let held = HeldCohereLoad()
+        let loads = Mutex(0)
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in
+                    let index = loads.withLock { count in
+                        count += 1
+                        return count
+                    }
+                    return index == 1 ? await held.load(dropped) : reloaded
+                },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in
+                Issue.record("Apple's pass should not run when the reload fits")
+                return ""
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let prewarm = Task { try await provider.prewarm(context: context) }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { held.started })
+
+        let prep = try await provider.prepareSession(context: context)
+        #expect(prep.modelPath == .joinPrewarm)
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
+        let events = Task<[VoiceSessionEvent], Error> {
+            var collected: [VoiceSessionEvent] = []
+            for try await event in session.events { collected.append(event) }
+            return collected
+        }
+        try await push(activeCapture, chunks: 2)
+
+        provider.handleMemoryWarning()
+        held.release()
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { held.finished })
+        await #expect(throws: CancellationError.self) { try await prewarm.value }
+        #expect(!provider.isEngineLoaded)
+        try await push(activeCapture, chunks: 1)
+        #expect(await dropped.recordedWindowCalls.isEmpty)
+
+        await session.stop()
+        let collected = try await events.value
+        #expect(await dropped.recordedWindowCalls.isEmpty)
+        #expect(await dropped.recordedCalls.isEmpty)
+        #expect(await reloaded.recordedCalls.first?.samples.count == 2_560 * 3)
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "Reloaded batch text.")
+        } else {
+            Issue.record("Expected the reloaded batch pass text at stop")
+        }
+        #expect(session.liveMetrics?.finalPass == .stop)
+    }
+
+    @Test("Cancelling a take while the model loads returns at once, and no live pipeline starts after it")
+    func cancelDuringColdLoadReturnsAtOnce() async throws {
+        let dir = try makeTempDir(prefix: "cohere-cancel-load")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("should not run")) { _, _ in
+            CohereWindowResult(text: "should not run", tokens: [1])
+        }
+        let held = HeldCohereLoad()
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in await held.load(engine) },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in
+                Issue.record("A cancelled take has no final pass")
+                return ""
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+
+        let (session, events) = try await startTake(provider)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { held.started })
+        try await push(activeCapture, chunks: 2)
+
+        await session.cancel()
+        #expect(!held.finished)
+        #expect(try await events.value.isEmpty)
+
+        held.release()
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { provider.isEngineLoaded })
+        try await push(activeCapture, chunks: 2)
+        #expect(await engine.recordedWindowCalls.isEmpty)
+    }
+
     /// Starts a provider take and collects its events until the session finishes.
     private func startTake(
         _ provider: CohereVoiceProvider
@@ -2556,7 +2763,7 @@ struct CohereSessionTests {
             events.withLock { $0.append(payload) }
         }) {
             do {
-                _ = try await provider.prepareSession(context: context)
+                try await provider.prewarm(context: context)
                 Issue.record("Expected CohereEngineError.insufficientMemory")
             } catch let error as CohereEngineError {
                 if case .insufficientMemory(let avail, let req) = error {
@@ -2959,6 +3166,98 @@ struct CohereSessionTests {
             #expect(!tagValue.lowercased().contains("ship"))
             #expect(!tagValue.lowercased().contains("tomorrow"))
         }
+    }
+
+    @Test("A cold Cohere take is ready before the model loads, and the audio spoken during the load reaches live text and the batch")
+    func coldTakeIsReadyBeforeModelLoads() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+
+        let dir = try makeTempDir(prefix: "cohere-ready-at-mic")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("Ship it tonight.")) { _, _ in
+            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+        let held = HeldCohereLoad()
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in await held.load(engine) },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in
+                Issue.record("Apple's pass should not run when the model loads")
+                return ""
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring
+        )
+
+        let telemetryEvents = Mutex<[TelemetryEventPayload]>([])
+        try await Telemetry.$_observerForTesting.withValue(
+            { payload in
+                telemetryEvents.withLock { $0.append(payload) }
+            },
+            operation: {
+                try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
+                // Recording, which is when the composer plays the ready haptic, while the model still loads.
+                #expect(manager.isRecording)
+                #expect(await waitForMainActorCondition(timeout: .seconds(3)) { held.started })
+                #expect(!provider.isEngineLoaded)
+
+                let capture = try #require(activeCapture)
+                for _ in 0 ..< 4 {
+                    capture.pushSamples(Self.loudChunk)
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+                #expect(manager.currentTranscript.isEmpty)
+                #expect(await engine.recordedWindowCalls.isEmpty)
+
+                held.release()
+                #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+                    manager.currentTranscript == "ship it tonight"
+                })
+                // The first live step decoded everything spoken during the load.
+                #expect(await engine.recordedWindowCalls.first?.sampleCount == 2_560 * 4)
+
+                let final = await manager.stopRecording()
+                #expect(final == "Ship it tonight.")
+            }
+        )
+
+        #expect(await engine.recordedCalls.first?.samples.count == 2_560 * 4)
+        let events = telemetryEvents.withLock { $0 }
+        let setup = try #require(events.last { $0.name == "app.dictation_setup" })
+        #expect(setup.tags?["model_path"] == "cold")
+        let end = try #require(events.last { $0.name == "app.dictation_end" })
+        #expect(end.fields["steps_coalesced"] == 0)
+        // Four 160 ms chunks were spoken before live text could start.
+        #expect(end.fields["live_catchup_ms"] == 640)
+        #expect(end.tags?["live_final_pass"] == "stop")
     }
 
     @Test("VoiceInputManager preserves Cohere live text even when both live engine and Apple fallback throw")

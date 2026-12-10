@@ -2951,6 +2951,7 @@ struct AppDictationEnd: TelemetryEvent {
     let thermalStateMax: Int?
     let thermalFallback: Bool?
     let memoryPeakMb: Double?
+    let liveCatchupMs: Double?
     let liveCommittedWords: Int?
     let liveMissingRunMax: Int?
     let batchRetried: Bool?
@@ -2985,6 +2986,7 @@ struct AppDictationEnd: TelemetryEvent {
         thermalStateMax: Int? = nil,
         thermalFallback: Bool? = nil,
         memoryPeakMb: Double? = nil,
+        liveCatchupMs: Double? = nil,
         liveCommittedWords: Int? = nil,
         liveMissingRunMax: Int? = nil,
         batchRetried: Bool? = nil,
@@ -3018,6 +3020,7 @@ struct AppDictationEnd: TelemetryEvent {
         self.thermalStateMax = thermalStateMax
         self.thermalFallback = thermalFallback
         self.memoryPeakMb = memoryPeakMb
+        self.liveCatchupMs = liveCatchupMs
         self.liveCommittedWords = liveCommittedWords
         self.liveMissingRunMax = liveMissingRunMax
         self.batchRetried = batchRetried
@@ -3054,6 +3057,7 @@ struct AppDictationEnd: TelemetryEvent {
         if let thermalStateMax { values["thermal_state_max"] = Double(thermalStateMax) }
         if let thermalFallback { values["thermal_fallback"] = thermalFallback ? 1 : 0 }
         if let memoryPeakMb { values["memory_peak_mb"] = memoryPeakMb }
+        if let liveCatchupMs { values["live_catchup_ms"] = liveCatchupMs }
         if let liveCommittedWords { values["live_committed_words"] = Double(liveCommittedWords) }
         if let liveMissingRunMax { values["live_missing_run_max"] = Double(liveMissingRunMax) }
         if let batchRetried { values["batch_retried"] = batchRetried ? 1 : 0 }

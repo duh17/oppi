@@ -120,6 +120,8 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let thermalFallback: Bool?
     /// Highest process phys_footprint sampled during the take, in MB.
     let memoryPeakMb: Double?
+    /// Audio recorded before live text started, caught up in one step, in ms.
+    let liveCatchupMs: Double?
     let finalPass: TelemetryTag.LiveFinalPass?
     /// The committed live words shown at stop and the longest run of them the final text lacks.
     let liveRetention: DictationLiveRetention?

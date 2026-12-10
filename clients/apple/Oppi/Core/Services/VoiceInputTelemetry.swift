@@ -188,6 +188,7 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             thermalStateMax: liveMetrics?.thermalStateMax,
             thermalFallback: liveMetrics?.thermalFallback,
             memoryPeakMb: liveMetrics?.memoryPeakMb,
+            liveCatchupMs: liveMetrics?.liveCatchupMs,
             liveCommittedWords: liveMetrics?.liveRetention?.committedWords,
             liveMissingRunMax: liveMetrics?.liveRetention?.missingRunMax,
             batchRetried: liveMetrics?.batchRetried,

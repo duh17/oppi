@@ -235,6 +235,9 @@ public actor CohereLiveSession {
     private var audioStart = 0
     /// Samples received since the last step ran.
     private var pendingSamples = 0
+    /// The part of `pendingSamples` that came in as a backlog: a catch-up, not steps that
+    /// overran the cadence, so it does not count as coalesced.
+    private var backlogPendingSamples = 0
     /// Audio position where the committed text ends, from the timing heads.
     private var boundary = 0
     /// Middle of the last committed word in seconds: a unit a later window starts before it is context.
@@ -323,6 +326,15 @@ public actor CohereLiveSession {
         inbox.withLock { $0.append(samples) }
     }
 
+    /// Takes in audio recorded before this session existed (the mic ran while the model
+    /// loaded), ahead of anything enqueued since. The next step decodes it in one go.
+    /// Call before the first step.
+    public func ingestBacklog(_ samples: [Float]) {
+        guard !samples.isEmpty else { return }
+        ingestChunk(samples)
+        backlogPendingSamples += samples.count
+    }
+
     /// Drains the thread-safe inbox and reports whether a step's worth of audio (160 ms) has accumulated.
     public func hasEnoughPendingForStep() -> Bool {
         drainInbox()
@@ -335,6 +347,7 @@ public actor CohereLiveSession {
     public func skipBacklog() {
         drainInbox()
         pendingSamples = 0
+        backlogPendingSamples = 0
         let end = audioEnd
         if end - windowStart > windowSamples {
             windowStart = end - windowSamples
@@ -353,9 +366,10 @@ public actor CohereLiveSession {
         guard pendingSamples >= stepSamples, pendingSamples >= 1_600 else {
             return nil
         }
-        let coalesced = max(0, (pendingSamples / stepSamples) - 1)
+        let coalesced = max(0, ((pendingSamples - backlogPendingSamples) / stepSamples) - 1)
         stepsCoalesced += coalesced
         pendingSamples = 0
+        backlogPendingSamples = 0
         guard hasSpeech else {
             stepIndex += 1
             let silentResult = CohereLiveStepResult(
@@ -398,6 +412,7 @@ public actor CohereLiveSession {
         drainInbox()
         let undecoded = pendingSamples > 0
         pendingSamples = 0
+        backlogPendingSamples = 0
         if undecoded, hasSpeech {
             lastStepResult = try await decodeStep(coalescedSteps: 0)
         }

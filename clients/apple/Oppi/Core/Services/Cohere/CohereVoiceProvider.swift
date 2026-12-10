@@ -33,6 +33,15 @@ final class CohereTakeSampleBuffer: Sendable {
         storage.withLock { $0.onAppend = handler }
     }
 
+    /// Installs `handler` for later appends and returns the samples kept so far, under one
+    /// lock: each sample lands in the returned backlog or in a handler call, never both.
+    func setOnAppendTakingBacklog(_ handler: @escaping @Sendable ([Float]) -> Void) -> [Float] {
+        storage.withLock { state in
+            state.onAppend = handler
+            return state.samples
+        }
+    }
+
     /// Appends samples from a Float32 buffer pointer. Returns false if the safety cap was exceeded.
     @discardableResult
     func append(_ buffer: UnsafeBufferPointer<Float>) -> Bool {
@@ -85,9 +94,9 @@ typealias CohereAppleOfflineFallback = @Sendable (
 
 /// On-device Cohere dictation provider with model residency management.
 ///
-/// Loads weights at `prewarm` (or on demand at `prepareSession`), enforces the
-/// 1.5x peak memory headroom gate, and unloads weights on memory warning,
-/// app background, model deletion, or 2 minutes of idle time.
+/// Loads weights at `prewarm`, or on demand while a take records (the take's mic does
+/// not wait for the load), enforces the 1.5x peak memory headroom gate, and unloads
+/// weights on memory warning, app background, model deletion, or 2 minutes of idle time.
 @MainActor
 final class CohereVoiceProvider: VoiceTranscriptionProvider {
     nonisolated let id: VoiceProviderID = .cohere
@@ -170,40 +179,38 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     }
 
     func prewarm(context: VoiceProviderContext) async throws {
-        _ = try await prepareSession(context: context)
+        let modelDir = try readyModelDirectory(for: context)
+        _ = try await ensureEngineLoaded(from: modelDir)
+        scheduleIdleUnloadIfInactive()
     }
 
+    /// Returns without loading: the take starts its mic at once, and its live pipeline loads
+    /// (or joins the load of) the model while the take buffer keeps the audio.
     func prepareSession(context: VoiceProviderContext) async throws -> VoiceProviderPreparation {
+        let modelDir = try readyModelDirectory(for: context)
+        let path: TelemetryTag.ModelPath = if loadedEngine != nil, loadedModelDirectory == modelDir {
+            .warmCache
+        } else if loadTask != nil {
+            .joinPrewarm
+        } else {
+            .cold
+        }
+        return VoiceProviderPreparation(
+            audioFormat: Self.targetAudioFormat,
+            transcriptionLocale: context.locale,
+            modelPath: path,
+            provider: Self.providerTelemetry(spec: modelStore.spec)
+        )
+    }
+
+    private func readyModelDirectory(for context: VoiceProviderContext) throws -> URL {
         guard let modelDir = modelStore.readyModelDirectory else {
             throw CohereEngineError.modelNotReady
         }
         guard CohereModelCatalog.supports(locale: context.locale) else {
             throw VoiceInputError.localeNotSupported(context.locale.identifier(.bcp47))
         }
-
-        let audioFormat = Self.targetAudioFormat
-        let telemetry = Self.providerTelemetry(spec: modelStore.spec)
-
-        if loadedEngine != nil, loadedModelDirectory == modelDir {
-            scheduleIdleUnloadIfInactive()
-            return VoiceProviderPreparation(
-                audioFormat: audioFormat,
-                transcriptionLocale: context.locale,
-                modelPath: .warmCache,
-                provider: telemetry
-            )
-        }
-
-        let path: TelemetryTag.ModelPath = loadTask != nil ? .joinPrewarm : .cold
-        _ = try await ensureEngineLoaded(from: modelDir)
-        scheduleIdleUnloadIfInactive()
-
-        return VoiceProviderPreparation(
-            audioFormat: audioFormat,
-            transcriptionLocale: context.locale,
-            modelPath: path,
-            provider: telemetry
-        )
+        return modelDir
     }
 
     func makeSession(
@@ -293,10 +300,21 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             return loadedEngine
         }
 
-        if let existing = loadTask {
-            return try await existing.value
+        let task = try loadTask ?? startLoad(from: modelDirectory)
+        let generation = loadGeneration
+        let loaded = try await task.value
+        // An unload (memory warning, background, model deletion) or a cancelled preparation
+        // while this waited: the provider let go of that engine, so the caller must not keep it.
+        guard loadGeneration == generation else {
+            throw CancellationError()
         }
+        return loaded
+    }
 
+    /// Starts a load under the memory gate. The load task itself adopts the engine, so no
+    /// caller can keep one the provider dropped: the loader does not stop when cancelled, and
+    /// an unload that came meanwhile discards its result.
+    private func startLoad(from modelDirectory: URL) throws -> Task<any CohereTranscribing, Error> {
         let required = CohereModelCatalog.requiredAvailableMemoryBytes(for: modelStore.spec)
         let available = availableMemoryBytes()
         guard available >= required else {
@@ -320,59 +338,50 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         let loadStart = ContinuousClock.now
         let modelID = modelStore.spec.id
 
-        let task = Task<any CohereTranscribing, Error> {
-            try await loadClosure(modelDirectory)
+        let task = Task<any CohereTranscribing, Error> { @MainActor [weak self] in
+            do {
+                let loaded = try await loadClosure(modelDirectory)
+                guard let self, self.loadGeneration == generation else {
+                    throw CancellationError()
+                }
+                self.loadedEngine = loaded
+                self.loadedModelDirectory = modelDirectory
+                self.loadTask = nil
+                // A take cancelled during the load ended without an idle timer to arm.
+                self.scheduleIdleUnloadIfInactive()
+                let durationMs = Double(max(0, loadStart.elapsedMs()))
+                Task {
+                    let resident = await loaded.residentBytes
+                    Telemetry.record(
+                        AppCohereModel(
+                            durationMs: durationMs,
+                            modelBytes: resident > 0 ? resident : nil,
+                            sttModel: modelID,
+                            phase: .load,
+                            status: .ok
+                        )
+                    )
+                }
+                return loaded
+            } catch {
+                if let self, self.loadGeneration == generation {
+                    self.loadTask = nil
+                }
+                let cancelled = error is CancellationError
+                Telemetry.record(
+                    AppCohereModel(
+                        durationMs: Double(max(0, loadStart.elapsedMs())),
+                        sttModel: modelID,
+                        phase: .load,
+                        status: cancelled ? .cancelled : .error,
+                        errorKind: cancelled ? nil : TelemetryErrorKind.classify(error)
+                    )
+                )
+                throw error
+            }
         }
         loadTask = task
-
-        do {
-            let loaded = try await task.value
-            try Task.checkCancellation()
-            guard loadGeneration == generation else {
-                throw CancellationError()
-            }
-            loadedEngine = loaded
-            loadedModelDirectory = modelDirectory
-            loadTask = nil
-            let resident = await loaded.residentBytes
-            Telemetry.record(
-                AppCohereModel(
-                    durationMs: Double(max(0, loadStart.elapsedMs())),
-                    modelBytes: resident > 0 ? resident : nil,
-                    sttModel: modelID,
-                    phase: .load,
-                    status: .ok
-                )
-            )
-            return loaded
-        } catch is CancellationError {
-            if loadGeneration == generation {
-                loadTask = nil
-            }
-            Telemetry.record(
-                AppCohereModel(
-                    durationMs: Double(max(0, loadStart.elapsedMs())),
-                    sttModel: modelID,
-                    phase: .load,
-                    status: .cancelled
-                )
-            )
-            throw CancellationError()
-        } catch {
-            if loadGeneration == generation {
-                loadTask = nil
-            }
-            Telemetry.record(
-                AppCohereModel(
-                    durationMs: Double(max(0, loadStart.elapsedMs())),
-                    sttModel: modelID,
-                    phase: .load,
-                    status: .error,
-                    errorKind: TelemetryErrorKind.classify(error)
-                )
-            )
-            throw error
-        }
+        return task
     }
 
     private func sessionDidEnd() {
@@ -487,6 +496,9 @@ final class CohereTakeHealth: Sendable {
 /// runs the full-take batch pass on `stop()` using the exact same transcript mode
 /// (`"clean"`) so the composer's final-pass diff animates any word revisions.
 ///
+/// The mic starts without waiting for the model: the take buffer keeps every sample while
+/// the engine loads, and live text catches up from that backlog once it is ready.
+///
 /// Live text runs only with the model's word timer. Every step reads the thermal state:
 /// at `.serious` or `.critical`, live decoding stops for the rest of the take (the text
 /// shown stays) and the batch pass makes the text at stop. When the provider unloads the
@@ -525,6 +537,11 @@ final class CohereSession: VoiceTranscriptionSession {
     private var liveSession: CohereLiveSession?
     private var liveLoopTask: Task<Void, Never>?
     private var liveWakeupContinuation: AsyncStream<Void>.Continuation?
+    /// Loads the engine and starts live text while capture runs.
+    private var livePipelineStartTask: Task<Void, Never>?
+    private var recordingStartedAt: ContinuousClock.Instant?
+    /// Audio recorded before live text started (the model was loading), in ms.
+    private var liveCatchupMs: Double?
     /// Why live text ended before stop, if it did.
     private enum LiveEnd {
         /// Heat reached `.serious` or `.critical`; the batch pass makes the text.
@@ -592,11 +609,15 @@ final class CohereSession: VoiceTranscriptionSession {
 
     func start() async throws -> VoiceSessionStartTimings {
         takeHealth.start(thermal: thermalState())
-        await startLivePipeline()
+        livePipelineStartTask = Task { [weak self] in
+            await self?.startLivePipeline()
+        }
         do {
             let captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
+            let recordingStarted = ContinuousClock.now
+            recordingStartedAt = recordingStarted
             if let liveSession {
-                await liveSession.markRecordingStarted(at: .now)
+                await liveSession.markRecordingStarted(at: recordingStarted)
             }
             return VoiceSessionStartTimings(
                 analyzerStartMs: 0,
@@ -607,7 +628,9 @@ final class CohereSession: VoiceTranscriptionSession {
                 firstAudioWaitMs: captureTimings.firstAudioWaitMs
             )
         } catch {
-            await stopLiveLoop()
+            // A take cancelled while starting returns at once; a real capture failure still waits so
+            // its live pipeline can't start after it and never be stopped.
+            await stopLiveLoop(waitingForPipelineStart: !stopped)
             throw error
         }
     }
@@ -660,6 +683,7 @@ final class CohereSession: VoiceTranscriptionSession {
                 thermalStateMax: takeHealth.thermalMax,
                 thermalFallback: liveEnd == .thermal || currentThermal == .critical,
                 memoryPeakMb: takeHealth.memoryPeakMB.map(Double.init),
+                liveCatchupMs: liveCatchupMs,
                 finalPass: finalPass,
                 liveRetention: liveRetention,
                 batchRetried: batchRetried
@@ -762,7 +786,9 @@ final class CohereSession: VoiceTranscriptionSession {
         guard !stopped else { return }
         stopped = true
         stopCapture(flush: false)
-        await stopLiveLoop()
+        // A cancel returns at once even while the model loads: the pipeline checks `stopped`
+        // once the engine is ready and starts nothing.
+        await stopLiveLoop(waitingForPipelineStart: false)
         sampleBuffer.removeAll()
         eventContinuation.finish()
         finishAndNotifyEnded()
@@ -775,6 +801,11 @@ final class CohereSession: VoiceTranscriptionSession {
         let engine: any CohereTranscribing
         do {
             engine = try await engineProvider()
+        } catch is CancellationError {
+            // The provider unloaded the model while it loaded (memory warning, background):
+            // as after a mid-take unload, stop reloads it under the memory gate.
+            if liveEnd == nil { liveEnd = .paused }
+            return
         } catch {
             cohereVoiceLogger.error(
                 "Cohere live setup failed; recording PCM for Apple offline fallback: \(error.localizedDescription, privacy: .public)"
@@ -782,6 +813,7 @@ final class CohereSession: VoiceTranscriptionSession {
             liveEnd = Self.missedMemoryGate(error) ? .memory : .engineError
             return
         }
+        guard !stopped else { return }
         // Without the word timer, live commits could not be placed and would repeat or drop
         // words at the window cap: the take runs batch-only.
         guard let wordTimer = engine.liveWordTimer else {
@@ -803,8 +835,19 @@ final class CohereSession: VoiceTranscriptionSession {
         liveSession = live
         liveWakeupContinuation = wakeupContinuation
 
-        sampleBuffer.setOnAppend { chunk in
+        // The audio recorded while the engine loaded reaches live text first, then each new chunk.
+        let backlog = sampleBuffer.setOnAppendTakingBacklog { chunk in
             live.enqueueAudio(chunk)
+            wakeupContinuation.yield(())
+        }
+        liveCatchupMs = Double(backlog.count) * 1_000 / Double(CohereAudioFrontEnd.sampleRate)
+        await live.ingestBacklog(backlog)
+        if let recordingStartedAt {
+            await live.markRecordingStarted(at: recordingStartedAt)
+        }
+        // Stop, cancel or an unload (`releaseEngine`) may have come during those awaits.
+        guard liveSession === live, !stopped else { return }
+        if !backlog.isEmpty {
             wakeupContinuation.yield(())
         }
 
@@ -877,7 +920,13 @@ final class CohereSession: VoiceTranscriptionSession {
         return false
     }
 
-    private func stopLiveLoop() async {
+    private func stopLiveLoop(waitingForPipelineStart: Bool = true) async {
+        // Stop waits for a load in flight, so the live pipeline cannot start after this and
+        // the batch pass finds the engine ready.
+        if waitingForPipelineStart {
+            await livePipelineStartTask?.value
+            livePipelineStartTask = nil
+        }
         sampleBuffer.setOnAppend(nil)
         liveWakeupContinuation?.finish()
         liveWakeupContinuation = nil

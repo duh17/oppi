@@ -1394,6 +1394,9 @@ const EVENTS = {
       thermal_state_max: OPT_COUNT,
       thermal_fallback: OPT_BOOL,
       memory_peak_mb: OPT_MB,
+      // Audio recorded before live text started (the mic ran while the model loaded), caught up
+      // in one live step; past the 2 s live window only its last 2 s shows live.
+      live_catchup_ms: OPT_MS,
       // On-device live take at stop, numbers only: live_committed_words is the committed live
       // words shown at stop (CJK and kana count per character); live_missing_run_max is the
       // longest run of them the final text lacks (word LCS), absent when the take is too long
