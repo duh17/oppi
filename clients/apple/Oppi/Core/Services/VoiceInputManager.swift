@@ -634,10 +634,10 @@ final class VoiceInputManager {
     var recognizedTranscript: RecognizedTranscript {
         let raw = finalizedTranscript + volatileTranscript
         let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Server updates replace the whole take; only their committed split is settled.
+        // Server and Cohere live updates replace the whole take; only their committed split is settled.
         let settled = if replaceTranscriptState.isTracking {
             replaceTranscriptState.committedVisiblePrefixLength(in: text)
-        } else if activeEngine == .serverDictation {
+        } else if activeEngine == .serverDictation || activeEngine == .cohere {
             0
         } else {
             finalizedTranscript.count - raw.prefix { $0.isWhitespace }.count
@@ -1444,7 +1444,8 @@ final class VoiceInputManager {
             sessionMs: sessionMs,
             audioDurationMs: audioDurationMs,
             previewTranscript: previewTranscript,
-            finalTranscript: currentTranscript
+            finalTranscript: currentTranscript,
+            liveMetrics: sessionMonitor.lastLiveMetrics
         )
 
         let result = currentTranscript
@@ -2483,7 +2484,8 @@ final class VoiceInputManager {
         sessionMs: Int,
         audioDurationMs: Int,
         previewTranscript: String,
-        finalTranscript: String
+        finalTranscript: String,
+        liveMetrics: VoiceSessionLiveMetrics? = nil
     ) {
         guard let take = activeTake else { return }
         Telemetry.record(
@@ -2493,7 +2495,8 @@ final class VoiceInputManager {
                 audioDurationMs: audioDurationMs,
                 resultUpdates: resultUpdateCount,
                 previewFinalDeltaRatio: Self.previewFinalDelta(preview: previewTranscript, final: finalTranscript),
-                inputLevelPeakRatio: Double(inputLevelPeak)
+                inputLevelPeakRatio: Double(inputLevelPeak),
+                liveMetrics: liveMetrics
             ),
             sessionId: activeSessionId
         )

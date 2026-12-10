@@ -1,0 +1,207 @@
+// Cohere Transcribe 2 — re-decode-and-commit text agreement.
+//
+// Ported from Yuwp's `CohereTextAgreement.swift` (pure Swift).
+//
+// The encoder has no cache, so a live step re-encodes a bounded window and
+// re-decodes its transcript from the prompt. Text is committed only when two
+// consecutive decodes of the same audio agree on it, with the newest unit held
+// back. `apply` is pure bookkeeping: callers pass a hypothesis, it returns the
+// text that became committed.
+//
+// A step's hypothesis is anchored on the words already committed: the
+// uncommitted region starts after the last run of committed words the decode
+// still contains. Without that anchor a decode that drops the first committed
+// words would look entirely new and commit them again.
+
+import Foundation
+
+public struct CohereTextAgreement: Sendable {
+    /// Newest units that agreement never commits right away.
+    public let holdback: Int
+    /// Chinese and Japanese transcripts have no word separators: their units are characters.
+    public let characterMode: Bool
+
+    private var committed: [String] = []
+    /// This step's uncommitted units after committing what agreement allowed:
+    /// the text still shown as active.
+    private var uncommitted: [String] = []
+    /// Units of the last hypothesis before the ones it committed: the committed
+    /// text it anchored on, or the context a forced commit skipped.
+    public private(set) var lastOverlap = 0
+    /// Whether the last preview decode still contained committed text. One that
+    /// did is the continuation of real speech; one that did not is entirely new
+    /// audio, and on a silent window that is a guess about room tone.
+    public private(set) var lastPreviewAnchored = true
+
+    public init(holdback: Int = 1, characterMode: Bool) {
+        self.holdback = holdback
+        self.characterMode = characterMode
+    }
+
+    public var committedText: String { committed.joined(separator: characterMode ? "" : " ") }
+
+    /// The uncommitted tail that follows the committed text.
+    public var activeTail: String { uncommitted.joined(separator: characterMode ? "" : " ") }
+
+    public var committedUnitCount: Int { committed.count }
+
+    /// Drop the uncommitted tail: a step that decoded no speech has nothing new
+    /// to show, and the last preview is stale. Committed text is untouched.
+    public mutating func discardActiveTail() { uncommitted = [] }
+
+    /// Commit what this decode and the previous one agree on.
+    /// - Parameters:
+    ///   - hypothesis: this step's decoded transcript.
+    ///   - forced: the window reached its cap; commit the whole hypothesis
+    ///     (minus the held-back units) instead of waiting for agreement.
+    ///   - commits: false keeps the decode as a preview. The window does not
+    ///     hold enough speech yet, so nothing is committed.
+    ///   - spokenBefore: for a forced commit with no anchor, the leading units
+    ///     the caller's word timing places in audio already committed: they are
+    ///     the window's context, not new text.
+    ///   - releasingHeld: a forced commit keeps no unit back; the caller's next
+    ///     window no longer holds them whole.
+    /// - Returns: the units added to the transcript, decoded as text.
+    @discardableResult
+    public mutating func apply(
+        _ hypothesis: String,
+        forced: Bool = false,
+        commits: Bool = true,
+        spokenBefore: Int = 0,
+        releasingHeld: Bool = false
+    ) -> String {
+        let units = Self.units(hypothesis, characterMode: characterMode)
+        let overlap = Self.anchor(committed: committed, hypothesis: units)
+        let skipped = min(spokenBefore, units.count)
+        lastOverlap = overlap ?? (forced ? skipped : 0)
+        let anchored = overlap.map { Array(units.dropFirst($0)) }
+        let tail = anchored ?? (forced ? Array(units.dropFirst(skipped)) : [])
+        guard commits else {
+            // An unanchored decode is entirely new audio: show all of it.
+            lastPreviewAnchored = (overlap ?? 0) > 0
+            uncommitted = anchored ?? units
+            return ""
+        }
+        let candidate: [String]
+        if forced {
+            candidate = Array(tail.dropLast(releasingHeld ? 0 : min(holdback, tail.count)))
+            // The held-back units stay active: the next decode confirms them, and
+            // a stop right after a cap step must not lose them.
+            uncommitted = Array(tail.dropFirst(candidate.count))
+        } else {
+            let agreed = max(
+                0,
+                Self.commonPrefix(Self.normalized(uncommitted), Self.normalized(tail)) - holdback
+            )
+            candidate = Array(tail.prefix(agreed))
+            uncommitted = Array(tail.dropFirst(candidate.count))
+        }
+        committed.append(contentsOf: candidate)
+        return candidate.joined(separator: characterMode ? "" : " ")
+    }
+
+    // MARK: - Units
+
+    /// Word units, or characters for Chinese and Japanese. A character unit
+    /// carries its trailing punctuation, so a mark is never a unit of its own:
+    /// its normalized form would be empty and it would match any other mark.
+    static func units(_ text: String, characterMode: Bool) -> [String] {
+        guard characterMode else {
+            return text.split(whereSeparator: \.isWhitespace).map(String.init)
+        }
+        var units: [String] = []
+        var leading = ""
+        for character in text where !character.isWhitespace {
+            if startsUnit(character) {
+                units.append(leading + String(character))
+                leading = ""
+            } else if units.isEmpty {
+                leading.append(character)
+            } else {
+                units[units.count - 1].append(character)
+            }
+        }
+        // A transcript of nothing but marks still needs one unit to display.
+        if !leading.isEmpty { units.append(leading) }
+        return units
+    }
+
+    private static func startsUnit(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        return CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    /// The script an explicit language names, or nil when the request leaves it
+    /// open (no hint, or a language the checkpoint's prompt does not know).
+    public static func charactersForLanguage(_ language: String?) -> Bool? {
+        guard let language, let code = CohereTokenizer.promptLanguage(language) else { return nil }
+        return CohereTokenizer.noSpaceLanguages.contains(code)
+    }
+
+    /// Whether a transcript is written without word separators. An explicit
+    /// language decides; only an unhinted session falls back to what the sample
+    /// looks like, and that decision waits for a commit-eligible window (the
+    /// caller's job), because a short window's decode is a guess.
+    public static func usesCharacters(language: String?, sample: String) -> Bool {
+        charactersForLanguage(language) ?? CohereTokenizer.isMostlyChineseOrJapanese(sample)
+    }
+
+    /// Comparison form of a unit: casefolded, without punctuation.
+    static func normalized(_ units: [String]) -> [String] {
+        units.map { unit in
+            String(
+                unit.lowercased().unicodeScalars
+                    .filter { CharacterSet.alphanumerics.contains($0) }
+                    .map(Character.init)
+            )
+        }
+    }
+
+    static func commonPrefix(_ a: [String], _ b: [String]) -> Int {
+        let lhs = normalized(a)
+        let rhs = normalized(b)
+        var count = 0
+        while count < lhs.count, count < rhs.count, lhs[count] == rhs[count] { count += 1 }
+        return count
+    }
+
+    /// Where the uncommitted region starts: after the run of committed units
+    /// (at most six) that this hypothesis also contains. The last such run wins,
+    /// so a decode that repeats an earlier committed phrase does not re-commit
+    /// it. A run is at least two units unless only one is committed: a single
+    /// common word ("the", "の") recurs, and anchoring on its last occurrence
+    /// would drop every new word before it. Nil when the hypothesis does not
+    /// reach back to anything committed. Units with no comparable content are
+    /// skipped, and the match maps back to the unit index the caller drops from.
+    static func anchor(committed: [String], hypothesis: [String]) -> Int? {
+        let lhs = normalized(committed).filter { !$0.isEmpty }
+        let rhs = indexed(normalized(hypothesis))
+        guard !hypothesis.isEmpty, !rhs.values.isEmpty else { return nil }
+        if lhs.isEmpty { return 0 }
+        let shortest = min(2, lhs.count)
+        var count = min(6, lhs.count, rhs.values.count)
+        while count >= shortest {
+            let needle = Array(lhs.suffix(count))
+            var start = rhs.values.count - count
+            while start >= 0 {
+                if Array(rhs.values[start ..< (start + count)]) == needle {
+                    return rhs.indices[start + count - 1] + 1
+                }
+                start -= 1
+            }
+            count -= 1
+        }
+        return nil
+    }
+
+    /// The comparable units and the unit index each came from.
+    private static func indexed(_ units: [String]) -> (values: [String], indices: [Int]) {
+        var values: [String] = []
+        var indices: [Int] = []
+        for (index, unit) in units.enumerated() where !unit.isEmpty {
+            values.append(unit)
+            indices.append(index)
+        }
+        return (values, indices)
+    }
+}

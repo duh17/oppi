@@ -689,6 +689,12 @@ const TAGS = {
     description:
       "A live stream publish's audio: AAC the relay carried, or audio it does not carry (another codec or AAC object type), which it dropped while the video went on. Absent for a publish without audio.",
   },
+  live_final_pass: {
+    kind: "enum",
+    values: ["stop", "thermal", "thermal_critical", "engine_error", "memory", "batch_error"],
+    description:
+      "Which final pass produced an on-device live dictation take's text, and why: stop (the Cohere batch pass after live text, or after live paused when the app unloaded the model or went inactive), thermal (live partials stopped at serious or critical heat, then the Cohere batch pass), thermal_critical (still critical at stop: Apple's offline pass), engine_error (the Cohere engine failed or could not load: Apple's offline pass), memory (the model could not load under the 1.5x memory gate, at take start or at stop: Apple's offline pass), batch_error (the Cohere batch pass failed: Apple's offline pass).",
+  },
   interruption: {
     kind: "enum",
     values: ["audio_session", "route_lost", "backend_drop"],
@@ -1364,8 +1370,20 @@ const EVENTS = {
       result_updates: "count",
       preview_final_delta_ratio: "ratio",
       input_level_peak_ratio: "ratio",
+      step_p50_ms: OPT_MS,
+      step_p99_ms: OPT_MS,
+      steps_coalesced: OPT_COUNT,
+      first_committed_ms: OPT_MS,
+      thermal_state: OPT_COUNT,
+      // On-device live take health: thermal_state_max is the highest state (0 nominal … 3
+      // critical) sampled per step; thermal_fallback is 1 when heat stopped live partials or
+      // sent the final pass to Apple; memory_peak_mb is the highest phys_footprint per step.
+      decode_count: OPT_COUNT,
+      thermal_state_max: OPT_COUNT,
+      thermal_fallback: OPT_BOOL,
+      memory_peak_mb: OPT_MB,
     },
-    tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS },
+    tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS, live_final_pass: {} },
     slo: [
       { field: "finalize_ms", tm99: 500, label: "Dictation finalize" },
       { field: "preview_final_delta_ratio", tm99: 0.15, label: "Preview/final delta" },

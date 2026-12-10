@@ -164,6 +164,8 @@ targets:
         DEVELOPMENT_TEAM: AZAQMY4SPZ
         INFOPLIST_KEY_NSSupportsLiveActivities: true
         ENABLE_USER_SCRIPT_SANDBOXING: false
+        # Accelerate's current BLAS interface (Cohere timing heads' cblas_sgemm).
+        OTHER_SWIFT_FLAGS: "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK"
         INFOPLIST_PREPROCESS: YES
         INFOPLIST_PREFIX_HEADER: "$(DERIVED_FILE_DIR)/OPPIGitCommit.h"
         # After the generated prefix header. A missing or undefined stamp
@@ -768,12 +770,17 @@ targets:
         excludes:
           - "Fixtures/markdown-corpus"
           - "Fixtures/markdown-spec"
+          - "Fixtures/cohere-tokenizer"
       # The Markdown golden corpus keeps its directory: `MarkdownCorpusTests` lists it.
       - path: OppiTests/Fixtures/markdown-corpus
         type: folder
         buildPhase: resources
       # CommonMark and GFM spec examples for `MarkdownSpecConformanceTests` (CC BY-SA 4.0; see its README).
       - path: OppiTests/Fixtures/markdown-spec
+        type: folder
+        buildPhase: resources
+      # Pinned Cohere Nano tokenizer regression fixture (main + alignment tokenizers + HF ids).
+      - path: OppiTests/Fixtures/cohere-tokenizer
         type: folder
         buildPhase: resources
       # Cross-language contract fixtures: tests read them from the bundle, never by source path.
@@ -868,6 +875,7 @@ targets:
       base:
         PRODUCT_NAME: CohereBench
         ENABLE_USER_SCRIPT_SANDBOXING: false
+        OTHER_SWIFT_FLAGS: "$(inherited) -Xcc -DACCELERATE_NEW_LAPACK"
         CODE_SIGN_IDENTITY: "-"
         CODE_SIGNING_ALLOWED: "YES"
         MACOSX_DEPLOYMENT_TARGET: "26.0"

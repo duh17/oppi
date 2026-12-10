@@ -4,9 +4,8 @@ import Foundation
 ///
 /// `CohereEngine` conforms in production; tests inject fakes through
 /// `CohereEngineFactory`.
-protocol CohereTranscribing: Actor {
+protocol CohereTranscribing: CohereLiveEngine {
     var residentBytes: Int { get }
-    func transcribe(samples: [Float], language: String?, mode: String) async throws -> String
 }
 
 extension CohereEngine: CohereTranscribing {}

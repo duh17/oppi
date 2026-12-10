@@ -700,3 +700,625 @@ struct CohereConverterHeaderTests {
         #expect(store.state.isReady)
     }
 }
+
+@Suite("Cohere tokenizer encode")
+struct CohereTokenizerEncodeTests {
+    private static func makeEncodeFixture(
+        alignmentNormalizer: Bool = false,
+        byteFallback: Bool = true,
+        fuseUnk: Bool = true
+    ) throws -> CohereTokenizer {
+        var vocab: [String: Int] = [
+            "<unk>": 0,
+            "<|endoftext|>": 3,
+            "▁": 10,
+            "a": 11,
+            "b": 12,
+            "c": 13,
+            "h": 14,
+            "i": 15,
+            "1": 16,
+            "2": 17,
+            "3": 18,
+            ".": 19,
+            "é": 20,
+            "e": 21,
+            "▁a": 30,
+            "ab": 31,
+            "▁ab": 32,
+            "▁hi": 33,
+            "12": 34,
+            "▁12": 35,
+            "▁12.3": 36,
+            "aa": 37,
+            "▁aa": 38,
+        ]
+        if byteFallback {
+            for byte in 0 ..< 256 {
+                vocab[String(format: "<0x%02X>", byte)] = 100 + byte
+            }
+        }
+        let merges: [[String]] = [
+            ["▁", "a"],     // rank 0 -> "▁a"
+            ["a", "b"],     // rank 1 -> "ab"
+            ["▁a", "b"],    // rank 2 -> "▁ab"
+            ["▁", "h"],     // rank 3 (only if ▁h exists; skip -> use direct pairs in vocab)
+            ["h", "i"],     // rank 4
+            ["a", "a"],     // rank 5 -> "aa"
+            ["▁", "aa"],    // rank 6 -> "▁aa"
+            ["1", "2"],     // rank 7 -> "12"
+            ["▁", "12"],    // rank 8 -> "▁12"
+        ]
+        vocab["▁h"] = 39
+        vocab["hi"] = 40
+        vocab["▁hi"] = 33
+        let validMerges = merges + [["▁h", "i"]]
+
+        let normalizers: [[String: Any]]
+        if alignmentNormalizer {
+            normalizers = [
+                ["type": "Replace", "pattern": ["Regex": "[\\s\\x{1C}-\\x{1F}]+"], "content": " "],
+                ["type": "Replace", "pattern": ["Regex": "(?<=[\\p{Nd}\\p{No}])\\x{066B}(?=[\\p{Nd}\\p{No}])"], "content": "."],
+                ["type": "Replace", "pattern": ["Regex": "[[\\p{C}\\p{P}\\p{S}]&&[^.]]|\\.(?![\\p{Nd}\\p{No}])|(?<![\\p{Nd}\\p{No}])\\."], "content": ""],
+                ["type": "Strip", "strip_left": true, "strip_right": true],
+                ["type": "Prepend", "prepend": "▁"],
+                ["type": "Replace", "pattern": ["String": " "], "content": "▁"],
+            ]
+        } else {
+            normalizers = [
+                ["type": "Prepend", "prepend": "▁"],
+                ["type": "Replace", "pattern": ["String": " "], "content": "▁"],
+            ]
+        }
+
+        let root: [String: Any] = [
+            "added_tokens": [
+                ["id": 0, "content": "<unk>", "special": true, "lstrip": false, "rstrip": false, "normalized": false],
+                ["id": 3, "content": "<|endoftext|>", "special": true, "lstrip": false, "rstrip": false, "normalized": false],
+            ],
+            "normalizer": [
+                "type": "Sequence",
+                "normalizers": normalizers,
+            ],
+            "model": [
+                "type": "BPE",
+                "unk_token": "<unk>",
+                "byte_fallback": byteFallback,
+                "fuse_unk": fuseUnk,
+                "ignore_merges": false,
+                "vocab": vocab,
+                "merges": validMerges,
+            ],
+        ]
+        let data = try JSONSerialization.data(withJSONObject: root)
+        return try CohereTokenizer(tokenizerJSON: data, processorConfigJSON: nil)
+    }
+
+    @Test func encodesEmptyAndBasicBPEMergesWithRankAndLeftmostOrder() throws {
+        let tok = try Self.makeEncodeFixture()
+        #expect(tok.encode(text: "").isEmpty)
+        // "ab" -> "▁ab": ("▁", "a") rank 0 beats ("a", "b") rank 1, then ("▁a", "b") rank 2 -> "▁ab" (32)
+        #expect(tok.encode(text: "ab") == [32])
+        // "hi ab" -> "▁hi▁ab" -> ["▁hi", "▁ab"] = [33, 32]
+        #expect(tok.encode(text: "hi ab") == [33, 32])
+        // "aaa" -> "▁aaa": ("▁", "a") rank 0 -> ["▁a", "a", "a"], then ("a", "a") rank 5 -> ["▁a", "aa"] = [30, 37]
+        #expect(tok.encode(text: "aaa") == [30, 37])
+    }
+
+    @Test func encodesByteFallbackAndFuseUnkAndSpecialTokenSplitting() throws {
+        let tok = try Self.makeEncodeFixture(byteFallback: true)
+        // "😀" is UTF-8 [0xF0, 0x9F, 0x98, 0x80] -> ["▁", <0xF0>, <0x9F>, <0x98>, <0x80>]
+        #expect(tok.encode(text: "😀") == [10, 100 + 0xF0, 100 + 0x9F, 100 + 0x98, 100 + 0x80])
+
+        // Added special tokens split before normalizer runs
+        #expect(tok.encode(text: "<|endoftext|>hi") == [3, 33])
+
+        // Without byte fallback, consecutive unknown scalars fuse into a single <unk>
+        let noByte = try Self.makeEncodeFixture(byteFallback: false, fuseUnk: true)
+        #expect(noByte.encode(text: "xyz") == [10, 0])
+    }
+
+    @Test func encodesAlignmentNormalizerStripsPunctuationAndKeepsDecimalDot() throws {
+        let tok = try Self.makeEncodeFixture(alignmentNormalizer: true)
+        // Pure punctuation strips to empty -> []
+        #expect(tok.encode(text: "...!?,—").isEmpty)
+        // Punctuation around words stripped; decimal dot between digits kept; Arabic decimal U+066B -> '.'
+        #expect(tok.encode(text: "  hi,  ab! ") == [33, 32])
+        #expect(tok.encode(text: "12.3.") == [35, 19, 18])
+        #expect(tok.encode(text: "12\u{066B}3") == [35, 19, 18])
+    }
+
+    @Test func distinguishesCanonicalEquivalentUTF8Keys() throws {
+        let tok = try Self.makeEncodeFixture(byteFallback: true)
+        // Precomposed "é" (U+00E9) is in vocab (20), while decomposed "e\u{0301}" splits into "e" (21) + UTF-8 bytes of U+0301 [0xCC, 0x81]
+        #expect(tok.encode(text: "é") == [10, 20])
+        #expect(tok.encode(text: "e\u{0301}") == [10, 21, 100 + 0xCC, 100 + 0x81])
+    }
+
+    private static var realNanoSnapshotURL: URL {
+        let home = ProcessInfo.processInfo.environment["SIMULATOR_HOST_HOME"]
+            ?? NSHomeDirectory()
+        return URL(fileURLWithPath: home, isDirectory: true)
+            .appending(path: ".cache/oppi-cohere/nano-snapshot", directoryHint: .isDirectory)
+    }
+
+    @Test func syntheticPrecompiledTrieAndRealNormalizerSequence() throws {
+        let fixtureDir = try #require(
+            TestFixtures.bundle.resourceURL?.appending(path: "cohere-tokenizer")
+        )
+        let normData = try Data(contentsOf: fixtureDir.appending(path: "synthetic-normalizers.json"))
+        let normRoot = try #require(
+            (try JSONSerialization.jsonObject(with: normData)) as? [String: Any]
+        )
+        let mainNorm = try #require(normRoot["main_normalizer"] as? [String: Any])
+        let alignNorm = try #require(normRoot["alignment_normalizer"] as? [String: Any])
+        let alignTokConfigData = try Data(
+            contentsOf: fixtureDir.appending(path: "alignment_tokenizer_config.json")
+        )
+
+        var vocab: [String: Int] = [
+            "<unk>": 0,
+            "▁": 10,
+            "A": 11,
+            "1": 12,
+            "2": 13,
+            "3": 14,
+            ".": 15,
+            "f": 16,
+            "i": 17,
+            "l": 18,
+            "e": 19,
+            "é": 20,
+            "u": 21,
+            "n": 22,
+            "k": 23,
+            "①": 24,
+            "②": 25,
+            "▁file": 30,
+            "▁12": 31,
+            "▁unk": 32,
+        ]
+        for byte in 0 ..< 256 {
+            vocab[String(format: "<0x%02X>", byte)] = 100 + byte
+        }
+        let merges: [[String]] = [
+            ["▁", "f"], ["▁f", "i"], ["▁fi", "l"], ["▁fil", "e"],
+            ["▁", "1"], ["▁1", "2"],
+            ["▁", "u"], ["▁u", "n"], ["▁un", "k"],
+        ]
+        vocab["▁f"] = 40
+        vocab["▁fi"] = 41
+        vocab["▁fil"] = 42
+        vocab["▁1"] = 43
+        vocab["▁u"] = 44
+        vocab["▁un"] = 45
+
+        func makeTok(normalizer: [String: Any], tokenizerConfigJSON: Data?) throws -> CohereTokenizer {
+            let root: [String: Any] = [
+                "added_tokens": [
+                    ["id": 0, "content": "<unk>", "special": true, "lstrip": false, "rstrip": false, "normalized": false],
+                ],
+                "normalizer": normalizer,
+                "model": [
+                    "type": "BPE",
+                    "unk_token": "<unk>",
+                    "byte_fallback": true,
+                    "fuse_unk": true,
+                    "ignore_merges": false,
+                    "vocab": vocab,
+                    "merges": merges,
+                ],
+            ]
+            return try CohereTokenizer(
+                tokenizerJSON: JSONSerialization.data(withJSONObject: root),
+                processorConfigJSON: nil,
+                tokenizerConfigJSON: tokenizerConfigJSON
+            )
+        }
+
+        let mainTok = try makeTok(normalizer: mainNorm, tokenizerConfigJSON: nil)
+        let alignTok = try makeTok(normalizer: alignNorm, tokenizerConfigJSON: alignTokConfigData)
+
+        // Darts Precompiled trie fast path (< 6 UTF-8 bytes): full-width, ligature, ideographic space, NFD é
+        #expect(mainTok.encode(text: "Ａ") == [10, 11])
+        #expect(mainTok.encode(text: "ﬁle") == [30])
+        #expect(mainTok.encode(text: "e\u{0301}") == [10, 20])
+        #expect(mainTok.encode(text: "Ａ\u{3000}ﬁle") == [10, 11, 30])
+        #expect(mainTok.encode(text: "１２．3") == [31, 15, 14])
+
+        // Darts Precompiled per-scalar fallback (>= 6 UTF-8 bytes grapheme: full-width A + two combining marks = 7 bytes)
+        // "Ａ" maps to "A" (11); U+0301 -> [0xCC, 0x81]; U+0323 -> [0xCC, 0xA3]
+        #expect(
+            mainTok.encode(text: "Ａ\u{0301}\u{0323}")
+                == [10, 11, 100 + 0xCC, 100 + 0x81, 100 + 0xCC, 100 + 0xA3]
+        )
+
+        // Real alignment normalizer regex sequence + Precompiled + Strip
+        #expect(alignTok.encode(text: "").isEmpty)
+        #expect(alignTok.encode(text: "...!?,—").isEmpty)
+        #expect(alignTok.encode(text: "  \u{001C}ﬁle, １２\u{066B}3. ") == [30, 31, 15, 14])
+        #expect(alignTok.encode(text: "①\u{066B}②") == [10, 24, 15, 25])
+
+        // split_special_tokens: true skips added-token splitting on alignment tokenizer ("<unk>" -> "▁unk"),
+        // whereas main tokenizer keeps added-token splitting ("<unk>" -> [0]).
+        #expect(mainTok.encode(text: "<unk>") == [0])
+        #expect(alignTok.encode(text: "<unk>") == [32])
+
+        // NFKC + casefold parity (U+0130, final sigma, sharp S, ligatures, full-width, half-width Katakana)
+        #expect(CohereWordTimer.foldForAlignment("\u{0130}") == "i\u{0307}")
+        #expect(CohereWordTimer.foldForAlignment("ΣΟΦΟΣ") == "σοφοσ")
+        #expect(CohereWordTimer.foldForAlignment("σοφός") == "σοφόσ")
+        #expect(CohereWordTimer.foldForAlignment("ς") == "σ")
+        #expect(CohereWordTimer.foldForAlignment("Straße") == "strasse")
+        #expect(CohereWordTimer.foldForAlignment("ﬁle") == "file")
+        #expect(CohereWordTimer.foldForAlignment("１２３．４") == "123.4")
+        #expect(CohereWordTimer.foldForAlignment("ｶﾀｶﾅ ﾊﾟﾋﾟﾌﾟﾍﾟﾎﾟ") == "カタカナ パピプペポ")
+    }
+
+    @Test(
+        "Real Nano main + alignment tokenizers match 84 HF tokenizers cases",
+        .enabled(
+            if: FileManager.default.fileExists(
+                atPath: CohereTokenizerEncodeTests.realNanoSnapshotURL.appending(path: "tokenizer.json").path
+            ),
+            "Requires local Cohere Nano snapshot at ~/.cache/oppi-cohere/nano-snapshot"
+        )
+    )
+    func realNanoTokenizersMatchHuggingFaceFixture() throws {
+        struct CaseRow: Decodable {
+            let text: String
+            let main_ids: [Int]
+            let align_ids: [Int]
+            let align_folded_ids: [Int]
+        }
+
+        let fixtureDir = try #require(
+            TestFixtures.bundle.resourceURL?.appending(path: "cohere-tokenizer")
+        )
+        let snapshotDir = Self.realNanoSnapshotURL
+        let mainTok = try CohereTokenizer(directory: snapshotDir)
+        let alignTok = try CohereTokenizer(
+            directory: snapshotDir.appending(path: CohereWordTimer.alignmentTokenizerDirectory)
+        )
+        let casesData = try Data(contentsOf: fixtureDir.appending(path: "cases.json"))
+        let cases = try JSONDecoder().decode([CaseRow].self, from: casesData)
+        #expect(cases.count >= 50)
+
+        for row in cases {
+            #expect(
+                mainTok.encode(text: row.text) == row.main_ids,
+                "main tokenizer mismatch for \(String(reflecting: row.text))"
+            )
+            #expect(
+                alignTok.encode(text: row.text) == row.align_ids,
+                "alignment tokenizer mismatch for \(String(reflecting: row.text))"
+            )
+            let folded = CohereWordTimer.foldForAlignment(row.text)
+            #expect(
+                alignTok.encode(text: folded) == row.align_folded_ids,
+                "alignment folded mismatch for \(String(reflecting: row.text))"
+            )
+        }
+    }
+}
+
+@Suite("Cohere word timing & alignment")
+struct CohereWordTimingTests {
+    @Test func ctcForcedAlignHandlesRepeatsAndTieBreaking() {
+        // Classes: 0=A, 1=B, 2=blank. Targets: [0, 0, 1] -> requires blank between the two 0s (min frames = 4).
+        let hi: Float = -0.1
+        let lo: Float = -5.0
+        // 5 frames: A, blank, A, B, blank
+        let logProbs: [Float] = [
+            hi, lo, lo,
+            lo, lo, hi,
+            hi, lo, lo,
+            lo, hi, lo,
+            lo, lo, hi,
+        ]
+        let path = CohereCTC.forcedAlign(logProbs: logProbs, classes: 3, targets: [0, 0, 1], blank: 2)
+        #expect(path == [0, 2, 0, 1, 2])
+        let spans = CohereCTC.mergeTokens(path ?? [], blank: 2)
+        #expect(spans == [0 ..< 1, 2 ..< 3, 3 ..< 4])
+
+        // Too few frames (3 < 3 labels + 1 repeat) -> nil
+        let tooShort = Array(logProbs.prefix(9))
+        #expect(CohereCTC.forcedAlign(logProbs: tooShort, classes: 3, targets: [0, 0, 1], blank: 2) == nil)
+    }
+
+    @Test func wordBoundariesPlaceRespectsWindowMinDurationAndInfeasibility() {
+        // 40 frames (0..39); two words anchored at (4, 12) and (20, 30).
+        // Plant strong peaks at start=6, end=14 and start=22, end=31.
+        var starts = [Double](repeating: -4.0, count: 40)
+        var ends = [Double](repeating: -4.0, count: 40)
+        starts[6] = -0.05
+        ends[14] = -0.05
+        starts[22] = -0.05
+        ends[31] = -0.05
+
+        let placed = CohereWordBoundaries.place(
+            startScores: starts,
+            endScores: ends,
+            anchors: [(4, 12), (20, 30)],
+            window: 8,
+            penalty: 0.05,
+            minDuration: 6
+        )
+        #expect(placed?.count == 2)
+        #expect(placed?[0].start == 6 && placed?[0].end == 14)
+        #expect(placed?[1].start == 22 && placed?[1].end == 31)
+
+        // Infeasible: 2 words requiring minDuration=10 each in only 12 positions -> nil
+        let infeasible = CohereWordBoundaries.place(
+            startScores: [Double](repeating: -1.0, count: 12),
+            endScores: [Double](repeating: -1.0, count: 12),
+            anchors: [(0, 6), (6, 11)],
+            window: 4,
+            penalty: 0.05,
+            minDuration: 10
+        )
+        #expect(infeasible == nil)
+    }
+
+    @Test func wordTimerTimingSupportsSplit2FallbackAndKeepingText() {
+        // 3 encoder frames (24 mel frames), 3 words with repeated label [0], [0], [0] -> needs 3+2=5 frames -> triggers split=2 (6 frames)!
+        let classes = [0, 1] // 0 = label, 1 = blank
+        let logProbs: [Float] = [
+            -0.2, -2.0, // frame 0 -> split frames 0, 1
+            -0.2, -2.0, // frame 1 -> split frames 2, 3
+            -0.2, -2.0, // frame 2 -> split frames 4, 5
+        ]
+        let validFrames = 24
+        let boundaryScores = [Float](repeating: -0.5, count: validFrames * 2)
+        let targets: CohereWordTargets = [
+            ("one", [0]),
+            (",", []),
+            ("two", [0]),
+            ("three", [0]),
+            ("!", []),
+        ]
+        let params = CohereWordTimer.Parameters(
+            subsamplingFactor: 8, windowFrames: 12, penalty: 0.05, minDurationFrames: 4, wordStartToken: "▁"
+        )
+        let res = CohereWordTimer.timing(
+            words: targets,
+            classes: classes,
+            logProbs: logProbs,
+            boundaryScores: boundaryScores,
+            validFrames: validFrames,
+            parameters: params
+        )
+        #expect(res.error == nil)
+        #expect(res.words.count == 3)
+        #expect(res.ctcWords.count == 3)
+        #expect(res.words[0].start < res.words[0].end)
+        #expect(res.words[0].end <= res.words[1].start)
+        #expect(res.words[1].end <= res.words[2].start)
+
+        // keepingText attaches "," onto "two" and "!" onto "three"
+        let kept = CohereWordTimer.keepingText(res.words, of: targets, chunkSeconds: 0.24) { range in
+            targets[range].map(\.word).joined(separator: " ")
+        }
+        #expect(kept.map(\.text) == ["one", ", two", "three !"])
+
+        // When minDuration makes placement infeasible, falls back to CTC words with descriptive error.
+        let strictParams = CohereWordTimer.Parameters(
+            subsamplingFactor: 8, windowFrames: 12, penalty: 0.05, minDurationFrames: 15, wordStartToken: "▁"
+        )
+        let fallback = CohereWordTimer.timing(
+            words: targets,
+            classes: classes,
+            logProbs: logProbs,
+            boundaryScores: boundaryScores,
+            validFrames: validFrames,
+            parameters: strictParams
+        )
+        #expect(fallback.error != nil)
+        #expect(fallback.words == fallback.ctcWords)
+
+        // logSigmoid numerical stability across extreme magnitudes
+        #expect(abs(CohereWordTimer.logSigmoid(0) - Float(-log(2.0))) < 1e-6)
+        #expect(abs(CohereWordTimer.logSigmoid(50)) < 1e-6)
+        #expect(abs(CohereWordTimer.logSigmoid(-50) - (-50)) < 1e-5)
+    }
+
+    @Test func cpuAlignmentHeadsMatchScalarReference() throws {
+        // Tiny deterministic head: encHidden=4, melBins=3, hidden=2, kernel=3, subframes=2, vocab=5, 1 block dilation=2.
+        let cfg = CohereConfig.AlignmentHead(
+            wordTimestampLayer: 0,
+            vocabSize: 5,
+            wordBoundaryLayer: 0,
+            hiddenSize: 2,
+            kernelSize: 3,
+            wordBoundaryDilations: [2]
+        )
+        let tsW: [Float] = (0 ..< 20).map { Float($0 - 10) * 0.1 }
+        let tsB: [Float] = [0.1, -0.2, 0.3, -0.4, 0.5]
+        let encW: [Float] = [0.2, -0.1, 0.3, 0.4, -0.5, 0.2, 0.1, -0.3]
+        let encB: [Float] = [0.05, -0.05]
+        let sub: [Float] = [0.1, 0.2, -0.1, 0.3]
+        // PyTorch [out=2, in=3, K=3]
+        let melRaw: [Float] = (0 ..< 18).map { Float($0 - 8) * 0.05 }
+        let melTap = CohereAlignmentHeads.transposeConv1dToTapMajor(melRaw, outChannels: 2, inChannels: 3, kernelSize: 3)
+        let melB: [Float] = [0.02, -0.03]
+
+        let normW: [Float] = [1.1, 0.9]
+        let normB: [Float] = [0.01, -0.02]
+        let convRaw: [Float] = (0 ..< 12).map { Float($0 - 5) * 0.08 }
+        let convTap = CohereAlignmentHeads.transposeConv1dToTapMajor(convRaw, outChannels: 2, inChannels: 2, kernelSize: 3)
+        let convB: [Float] = [0.04, -0.01]
+        let pwW: [Float] = [0.3, -0.2, 0.1, 0.4]
+        let pwB: [Float] = [-0.02, 0.03]
+
+        let outW: [Float] = [0.5, -0.4, -0.3, 0.6]
+        let outB: [Float] = [0.1, -0.1]
+
+        let heads = try CohereAlignmentHeads(
+            config: cfg,
+            encoderHiddenSize: 4,
+            melBins: 3,
+            subframes: 2,
+            timestampWeight: tsW,
+            timestampBias: tsB,
+            encProjWeight: encW,
+            encProjBias: encB,
+            subframeEmbeddings: sub,
+            melProjWeight: melTap,
+            melProjBias: melB,
+            blocks: [
+                CohereAlignmentHeads.BlockWeights(
+                    normWeight: normW,
+                    normBias: normB,
+                    convWeight: convTap,
+                    convBias: convB,
+                    dilation: 2,
+                    padding: 2,
+                    pointwiseWeight: pwW,
+                    pointwiseBias: pwB
+                ),
+            ],
+            classifierWeight: outW,
+            classifierBias: outB
+        )
+
+        let encFrames = 3
+        let melFrames = 6
+        let validFrames = 5
+        let hidden: [Float] = (0 ..< 12).map { Float($0 - 5) * 0.25 }
+        let features: [Float] = (0 ..< 18).map { Float($0 - 9) * 0.15 }
+
+        // Verify timestamp logits against scalar dot product
+        let tsGot = heads.timestampLogits(hidden, frames: encFrames)
+        #expect(tsGot.count == encFrames * 5)
+        for t in 0 ..< encFrames {
+            for v in 0 ..< 5 {
+                var acc = tsB[v]
+                for c in 0 ..< 4 { acc += hidden[t * 4 + c] * tsW[v * 4 + c] }
+                #expect(abs(tsGot[t * 5 + v] - acc) < 1e-5)
+            }
+        }
+
+        // Verify boundary logits against scalar reference (including zero mask past validFrames)
+        let bndGot = heads.boundaryLogits(hidden, encoderFrames: encFrames, features: features, melFrames: melFrames, validFrames: validFrames)
+        #expect(bndGot.count == melFrames * 2)
+        // Frame 5 (>= validFrames=5) must be exactly zero
+        #expect(bndGot[10] == 0 && bndGot[11] == 0)
+
+        // Independent scalar reference for boundary head
+        var x = [[Float]](repeating: [Float](repeating: 0, count: 2), count: melFrames)
+        for f in 0 ..< melFrames {
+            let e = f / 2
+            let s = f % 2
+            for o in 0 ..< 2 {
+                var ep = encB[o]
+                for c in 0 ..< 4 { ep += hidden[e * 4 + c] * encW[o * 4 + c] }
+                var mp = melB[o]
+                for k in 0 ..< 3 {
+                    let ti = f + k - 1
+                    if ti >= 0, ti < melFrames {
+                        for c in 0 ..< 3 { mp += features[ti * 3 + c] * melRaw[(o * 3 + c) * 3 + k] }
+                    }
+                }
+                x[f][o] = ep + sub[s * 2 + o] + mp
+            }
+        }
+        var sum: Float = 0
+        for f in 0 ..< validFrames { for o in 0 ..< 2 { sum += x[f][o] } }
+        let mean = sum / Float(validFrames * 2)
+        var varSum: Float = 0
+        for f in 0 ..< validFrames { for o in 0 ..< 2 { let d = x[f][o] - mean; varSum += d * d } }
+        let invStd = 1.0 / sqrtf(varSum / Float(validFrames * 2) + 1e-5)
+        var norm = [[Float]](repeating: [0, 0], count: melFrames)
+        for f in 0 ..< validFrames {
+            for o in 0 ..< 2 { norm[f][o] = (x[f][o] - mean) * invStd * normW[o] + normB[o] }
+        }
+        var cOut = [[Float]](repeating: [0, 0], count: melFrames)
+        for f in 0 ..< melFrames {
+            for o in 0 ..< 2 {
+                var acc = convB[o]
+                for k in 0 ..< 3 {
+                    let ti = f + k * 2 - 2
+                    if ti >= 0, ti < melFrames {
+                        for c in 0 ..< 2 { acc += norm[ti][c] * convRaw[(o * 2 + c) * 3 + k] }
+                    }
+                }
+                cOut[f][o] = acc * 0.5 * (1.0 + erff(acc / Float(2).squareRoot()))
+            }
+        }
+        for f in 0 ..< melFrames {
+            for o in 0 ..< 2 {
+                var pw = pwB[o]
+                for c in 0 ..< 2 { pw += cOut[f][c] * pwW[o * 2 + c] }
+                x[f][o] += pw
+            }
+        }
+        for f in 0 ..< validFrames {
+            for o in 0 ..< 2 {
+                var ref = outB[o]
+                for c in 0 ..< 2 { ref += x[f][c] * outW[o * 2 + c] }
+                #expect(abs(bndGot[f * 2 + o] - ref) < 1e-5)
+            }
+        }
+
+        // Multi-block (> 32 frames) timestampLogProbs matches unblocked selectLogSoftmax(timestampLogits)
+        let multiFrames = 40
+        let multiHidden: [Float] = (0 ..< (multiFrames * 4)).map { Float(($0 % 17) - 8) * 0.2 }
+        let classes = [0, 2, 4]
+        let blocked = heads.timestampLogProbs(multiHidden, frames: multiFrames, classes: classes)
+        let refLogProbs = CohereAlignmentHeads.selectLogSoftmax(
+            logits: heads.timestampLogits(multiHidden, frames: multiFrames),
+            frames: multiFrames,
+            vocabSize: cfg.vocabSize,
+            classes: classes
+        )
+        #expect(blocked.count == refLogProbs.count)
+        for i in blocked.indices {
+            #expect(abs(blocked[i] - refLogProbs[i]) < 1e-5)
+        }
+    }
+
+    @Test func wordTimerRejectsAlignmentVocabLargerThanHeads() throws {
+        let cfg = CohereConfig.AlignmentHead(
+            wordTimestampLayer: 0,
+            vocabSize: 4,
+            wordBoundaryLayer: 0,
+            hiddenSize: 2,
+            kernelSize: 3,
+            wordBoundaryDilations: [1]
+        )
+        let heads = try CohereAlignmentHeads(
+            config: cfg,
+            encoderHiddenSize: 2,
+            melBins: 2,
+            subframes: 2,
+            timestampWeight: [Float](repeating: 0, count: 4 * 2),
+            timestampBias: [Float](repeating: 0, count: 4),
+            encProjWeight: [Float](repeating: 0, count: 2 * 2),
+            encProjBias: [Float](repeating: 0, count: 2),
+            subframeEmbeddings: [Float](repeating: 0, count: 2 * 2),
+            melProjWeight: [Float](repeating: 0, count: 3 * 2 * 2),
+            melProjBias: [Float](repeating: 0, count: 2),
+            blocks: [],
+            classifierWeight: [Float](repeating: 0, count: 2 * 2),
+            classifierBias: [Float](repeating: 0, count: 2)
+        )
+        // Vocab has max id 5 (vocabSize = 6 > heads.config.vocabSize = 4) even though blank "▁" is at id 3.
+        let tokRoot: [String: Any] = [
+            "model": [
+                "type": "BPE",
+                "vocab": ["a": 0, "b": 1, "c": 2, "▁": 3, "d": 4, "e": 5],
+                "merges": [] as [[String]],
+            ],
+        ]
+        let tokData = try JSONSerialization.data(withJSONObject: tokRoot)
+        let tok = try CohereTokenizer(tokenizerJSON: tokData, processorConfigJSON: nil)
+        #expect(throws: CohereError.self) {
+            _ = try CohereWordTimer(
+                heads: heads,
+                tokenizer: tok,
+                alignmentTokenizer: tok,
+                parameters: CohereWordTimer.Parameters()
+            )
+        }
+    }
+}

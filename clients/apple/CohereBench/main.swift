@@ -4,6 +4,12 @@
 // Usage:
 //   CohereBench convert <snapshot> <out>
 //   CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>]
+//   CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]
+//   CohereBench --word-times <manifest.jsonl> --model <model> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]
+//   CohereBench encode-tokens <model-or-snapshot> <input.jsonl>
+//   CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>
+//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]
+//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]
 //   CohereBench dump-mel <audio> <out.bin>
 
 import AVFoundation
@@ -28,6 +34,59 @@ struct EvalOutputRow: Encodable {
     let decoder_s: Double
     let tokens: Int
     let audio_s: Double
+}
+
+struct LiveTimedWordRow: Encodable {
+    let text: String
+    let start: Double
+    let end: Double
+}
+
+struct LiveStepOutputRow: Encodable {
+    let type: String
+    let id: String
+    let step: Int
+    let chunk_samples: Int
+    let audio_end_sample: Int
+    let window_start_sample: Int
+    let window_end_sample: Int
+    let boundary_sample: Int
+    let decoded: Bool
+    let hypothesis: String?
+    let committed_text: String
+    let active_text: String
+    let is_stop_step: Bool
+    let step_ms: Double
+    let tokens: Int
+    let coalesced_steps: Int
+    let window_words: [LiveTimedWordRow]?
+}
+
+struct LiveSummaryOutputRow: Encodable {
+    let type: String
+    let id: String
+    let language: String?
+    let mode: String
+    let audio_samples: Int
+    let duration_s: Double
+    let steps_count: Int
+    let decode_count: Int
+    let steps_coalesced: Int
+    let first_committed_step: Int?
+    let first_committed_audio_sample: Int?
+    let first_committed_audio_sec: Double?
+    let live_committed_text: String
+    let live_active_text: String
+    let live_text: String
+    /// Live text after stop decodes the audio no step has seen, without the batch pass
+    /// (Yuwp's `finalize_text`).
+    let finalize_text: String
+    /// Committed words on the session clock (Yuwp's `committed_words`).
+    let committed_words: [LiveTimedWordRow]
+    let final_batch_text: String
+    let step_p50_ms: Double?
+    let step_p99_ms: Double?
+    let batch_proc_s: Double
 }
 
 func currentMemoryFootprint() -> (current: UInt64, peak: UInt64) {
@@ -283,6 +342,238 @@ func runEval(
     )
 }
 
+struct TimedWordRow: Encodable {
+    let text: String
+    let start: Double
+    let end: Double
+
+    init(_ word: CohereTimedWord) {
+        self.text = word.text
+        self.start = word.start
+        self.end = word.end
+    }
+}
+
+struct WordTimesOutputRow: Encodable {
+    let id: String
+    let hyp: String
+    let words: [TimedWordRow]
+    let timing_words: [TimedWordRow]
+    let ctc_words: [TimedWordRow]
+    let error: String?
+    let timing_ms: Double
+    let proc_s: Double
+    let audio_s: Double
+}
+
+struct TokenEncodeInputRow: Decodable {
+    let text: String
+    let folded: String?
+}
+
+struct TokenEncodeOutputRow: Encodable {
+    let text: String
+    let main_ids: [Int]
+    let align_ids: [Int]
+}
+
+func runWordTimes(
+    modelPath: String,
+    manifestPath: String,
+    outPath: String?,
+    defaultMode: String,
+    metallibPath: String?
+) async throws {
+    let loadStart = CFAbsoluteTimeGetCurrent()
+    let engine = try await CohereEngine(
+        modelDirectory: URL(fileURLWithPath: modelPath),
+        metallibURL: metallibPath.map { URL(fileURLWithPath: $0) }
+    )
+    guard let timer = engine.wordTimer else {
+        throw CohereError.missingWeight("timing-heads or alignment_tokenizer missing in \(modelPath)")
+    }
+    let loadSec = CFAbsoluteTimeGetCurrent() - loadStart
+    let resident = await engine.residentBytes
+    fputs(
+        String(
+            format: "[CohereBench] word-times loaded in %.3fs, residentBytes=%.1f MiB (heads=%.1f MiB)\n",
+            loadSec,
+            Double(resident) / (1024 * 1024),
+            Double(timer.residentBytes) / (1024 * 1024)
+        ),
+        stderr
+    )
+
+    // Warmup GPU & CPU BLAS paths.
+    let warmupNoise = [Float](repeating: 0, count: CohereAudioFrontEnd.sampleRate)
+    _ = try await engine.decodeWindow(samples: warmupNoise, language: "en", mode: defaultMode, captureActivations: true)
+
+    let manifestText = try String(contentsOfFile: manifestPath, encoding: .utf8)
+    let lines = manifestText.split(whereSeparator: \.isNewline)
+        .map(String.init)
+        .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+    var outLines: [String] = []
+    outLines.reserveCapacity(lines.count)
+
+    for (index, line) in lines.enumerated() {
+        let row = try decoder.decode(ManifestRow.self, from: Data(line.utf8))
+        let samples = try autoreleasepool {
+            try loadAudio16kMono(url: URL(fileURLWithPath: row.audio))
+        }
+        let audioSec = Double(samples.count) / Double(CohereAudioFrontEnd.sampleRate)
+        let mode = row.mode ?? defaultMode
+
+        let startAll = CFAbsoluteTimeGetCurrent()
+        let ranges = CohereAudioFrontEnd.chunkRanges(samples)
+        var texts: [String] = []
+        var keptWords: [CohereTimedWord] = []
+        var timingWords: [CohereTimedWord] = []
+        var ctcWords: [CohereTimedWord] = []
+        var firstError: String?
+        var timingSec = 0.0
+        var offsetSeconds = 0.0
+
+        for range in ranges {
+            let chunk = Array(samples[range])
+            let decoded = try await engine.decodeWindow(
+                samples: chunk,
+                language: row.language,
+                mode: mode,
+                captureActivations: true
+            )
+            texts.append(decoded.text)
+            if let window = decoded.activations {
+                let t0 = CFAbsoluteTimeGetCurrent()
+                let timed = timer.time(decoded.text, language: row.language, window: window)
+                timingSec += CFAbsoluteTimeGetCurrent() - t0
+                let shiftedTiming = timed.timing.offset(by: offsetSeconds)
+                timingWords.append(contentsOf: shiftedTiming.words)
+                ctcWords.append(contentsOf: shiftedTiming.ctcWords)
+                if firstError == nil, let err = shiftedTiming.error { firstError = err }
+                keptWords.append(contentsOf: timed.words.map { $0.offset(by: offsetSeconds) })
+                offsetSeconds += Double(window.validFrames) * CohereWordTimer.hopSeconds
+            }
+        }
+
+        let procSec = CFAbsoluteTimeGetCurrent() - startAll
+        let hyp = CohereTokenizer.joinChunks(texts, language: row.language)
+        let outRow = WordTimesOutputRow(
+            id: row.id,
+            hyp: hyp,
+            words: keptWords.map(TimedWordRow.init),
+            timing_words: timingWords.map(TimedWordRow.init),
+            ctc_words: ctcWords.map(TimedWordRow.init),
+            error: firstError,
+            timing_ms: timingSec * 1000.0,
+            proc_s: procSec,
+            audio_s: audioSec
+        )
+        let jsonLine = String(decoding: try encoder.encode(outRow), as: UTF8.self)
+        if outPath != nil {
+            outLines.append(jsonLine)
+        } else {
+            print(jsonLine)
+        }
+
+        fputs(
+            String(
+                format: "[CohereBench] word-times %d/%d %@ (lang=%@ audio=%.2fs words=%d timing=%.1fms proc=%.3fs)\n",
+                index + 1, lines.count, row.id, row.language ?? "auto",
+                audioSec, keptWords.count, timingSec * 1000.0, procSec
+            ),
+            stderr
+        )
+    }
+
+    if let outPath {
+        let outURL = URL(fileURLWithPath: outPath)
+        try FileManager.default.createDirectory(at: outURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try (outLines.joined(separator: "\n") + "\n").write(to: outURL, atomically: true, encoding: .utf8)
+    }
+}
+
+func runEncodeTokens(modelPath: String, inputPath: String) throws {
+    let dir = URL(fileURLWithPath: modelPath)
+    let mainTok = try CohereTokenizer(directory: dir)
+    let alignTok = try CohereTokenizer(directory: dir.appendingPathComponent(CohereWordTimer.alignmentTokenizerDirectory))
+    let raw = try String(contentsOfFile: inputPath, encoding: .utf8)
+    let lines = raw.split(whereSeparator: \.isNewline).map(String.init)
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+    for line in lines where !line.isEmpty {
+        let text: String
+        let folded: String
+        if let row = try? decoder.decode(TokenEncodeInputRow.self, from: Data(line.utf8)) {
+            text = row.text
+            folded = row.folded ?? CohereWordTimer.foldForAlignment(row.text)
+        } else {
+            text = line
+            folded = CohereWordTimer.foldForAlignment(line)
+        }
+        let out = TokenEncodeOutputRow(
+            text: text,
+            main_ids: mainTok.encode(text: text),
+            align_ids: alignTok.encode(text: folded)
+        )
+        print(String(decoding: try encoder.encode(out), as: UTF8.self))
+    }
+}
+
+func loadFloat32Bin(_ path: String) throws -> [Float] {
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    guard data.count % 4 == 0 else {
+        throw NSError(domain: "CohereBench", code: 10, userInfo: [NSLocalizedDescriptionKey: "Invalid fp32 byte length in \(path)"])
+    }
+    var values = [Float](repeating: 0, count: data.count / 4)
+    _ = values.withUnsafeMutableBytes { dst in data.copyBytes(to: dst) }
+    return values
+}
+
+func runEvalHeads(
+    modelPath: String,
+    timingHiddenPath: String,
+    boundaryHiddenPath: String,
+    featuresPath: String,
+    encoderFrames: Int,
+    melFrames: Int,
+    validFrames: Int,
+    outTimestampPath: String,
+    outBoundaryPath: String
+) throws {
+    let dir = URL(fileURLWithPath: modelPath)
+    let config = try CohereConfig.load(from: dir)
+    let heads = try CohereAlignmentHeads(directory: dir, config: config)
+    let timingHidden = try loadFloat32Bin(timingHiddenPath)
+    let boundaryHidden = try loadFloat32Bin(boundaryHiddenPath)
+    let features = try loadFloat32Bin(featuresPath)
+
+    let tsFrames = min(encoderFrames, (validFrames + config.encoder.subsamplingFactor - 1) / config.encoder.subsamplingFactor)
+    let t0 = CFAbsoluteTimeGetCurrent()
+    let tsLogits = heads.timestampLogits(timingHidden, frames: tsFrames)
+    let t1 = CFAbsoluteTimeGetCurrent()
+    let bndLogits = heads.boundaryLogits(
+        boundaryHidden,
+        encoderFrames: encoderFrames,
+        features: features,
+        melFrames: melFrames,
+        validFrames: validFrames
+    )
+    let t2 = CFAbsoluteTimeGetCurrent()
+
+    try tsLogits.withUnsafeBytes { Data($0) }.write(to: URL(fileURLWithPath: outTimestampPath))
+    try bndLogits.withUnsafeBytes { Data($0) }.write(to: URL(fileURLWithPath: outBoundaryPath))
+    fputs(
+        String(
+            format: "[CohereBench] eval-heads tsFrames=%d melFrames=%d validFrames=%d ts=%.2fms bnd=%.2fms\n",
+            tsFrames, melFrames, validFrames, (t1 - t0) * 1000, (t2 - t1) * 1000
+        ),
+        stderr
+    )
+}
+
 func runDumpMel(audioPath: String, outPath: String) throws {
     let samples = try loadAudio16kMono(url: URL(fileURLWithPath: audioPath))
     let fe = CohereAudioFrontEnd()
@@ -297,11 +588,234 @@ func runDumpMel(audioPath: String, outPath: String) throws {
     fputs("[CohereBench] dump-mel frames=\(frames) validFrames=\(validFrames) -> \(outPath)\n", stderr)
 }
 
+func runLive(
+    modelPath: String,
+    manifestPath: String,
+    outDirPath: String?,
+    defaultMode: String,
+    metallibPath: String?,
+    limit: Int?
+) async throws {
+    let support = CohereDeviceSupport.current()
+    fputs(
+        "[CohereBench] live metal4=\(support.metal4) physicalMemory=\(support.physicalMemory / (1024 * 1024)) MiB mode=\(defaultMode)\n",
+        stderr
+    )
+
+    let modelURL = URL(fileURLWithPath: modelPath)
+    let loadStart = CFAbsoluteTimeGetCurrent()
+    let engine = try await CohereEngine(
+        modelDirectory: modelURL,
+        metallibURL: metallibPath.map { URL(fileURLWithPath: $0) }
+    )
+    let loadSec = CFAbsoluteTimeGetCurrent() - loadStart
+    let resident = await engine.residentBytes
+    let afterLoadMem = currentMemoryFootprint()
+    fputs(
+        String(
+            format: "[CohereBench] loaded in %.3fs, residentBytes=%.1f MiB, phys_footprint=%.1f MiB, peak=%.1f MiB\n",
+            loadSec,
+            Double(resident) / (1024 * 1024),
+            Double(afterLoadMem.current) / (1024 * 1024),
+            Double(afterLoadMem.peak) / (1024 * 1024)
+        ),
+        stderr
+    )
+
+    guard engine.wordTimer != nil else {
+        fputs("[CohereBench] \(modelPath) has no word timer (timing heads + alignment tokenizer): convert it again\n", stderr)
+        exit(1)
+    }
+
+    // Warmup one short window so Metal caches are warm before timing step latencies.
+    let warmupNoise = [Float](repeating: 0, count: CohereAudioFrontEnd.sampleRate)
+    _ = try await engine.decodeWindow(
+        samples: warmupNoise,
+        language: "en",
+        mode: defaultMode,
+        maxNewTokens: 4,
+        stopOnRepetition: true,
+        captureActivations: true
+    )
+
+    let manifestText = try String(contentsOfFile: manifestPath, encoding: .utf8)
+    var lines = manifestText.split(whereSeparator: \.isNewline)
+        .map(String.init)
+        .filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    if let limit, limit > 0, lines.count > limit {
+        lines = Array(lines.prefix(limit))
+    }
+
+    let decoder = JSONDecoder()
+    let encoder = JSONEncoder()
+    encoder.outputFormatting = [.sortedKeys]
+
+    let outDirURL = outDirPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    if let outDirURL {
+        try FileManager.default.createDirectory(at: outDirURL, withIntermediateDirectories: true)
+    }
+
+    let config = CohereLiveConfig()
+    let stepSamples = Int((config.stepSec * Double(CohereAudioFrontEnd.sampleRate)).rounded())
+    var allDecodeLatenciesMs: [Double] = []
+    var summaryLines: [String] = []
+    var totalAudioSec = 0.0
+
+    for (clipIndex, line) in lines.enumerated() {
+        let row = try decoder.decode(ManifestRow.self, from: Data(line.utf8))
+        let samples = try autoreleasepool {
+            try loadAudio16kMono(url: URL(fileURLWithPath: row.audio))
+        }
+        let durationSec = Double(samples.count) / Double(CohereAudioFrontEnd.sampleRate)
+        totalAudioSec += durationSec
+        let mode = row.mode ?? defaultMode
+
+        let session = engine.makeLiveSession(
+            config: config,
+            language: row.language,
+            mode: mode
+        )
+
+        var clipStepLines: [String] = []
+        var firstCommittedStep: Int?
+        var firstCommittedSample: Int?
+        var lastSessionStepIndex = 0
+        var stepCounter = 0
+        var offset = 0
+
+        while offset < samples.count {
+            let chunkEnd = min(offset + stepSamples, samples.count)
+            let chunk = Array(samples[offset ..< chunkEnd])
+            let chunkLen = chunkEnd - offset
+            let stepResult = try await session.processChunk(chunk)
+            let didRunStep = stepResult.stepIndex != lastSessionStepIndex
+            if didRunStep {
+                lastSessionStepIndex = stepResult.stepIndex
+            }
+            let stepMs = didRunStep ? stepResult.stepWallSeconds * 1_000.0 : 0.0
+            let stepDecoded = didRunStep && stepResult.didDecode
+            let currentStep = stepCounter
+            stepCounter += 1
+
+            if firstCommittedStep == nil, !stepResult.committedText.isEmpty {
+                firstCommittedStep = currentStep
+                firstCommittedSample = stepResult.audioEndSample
+            }
+
+            let stepRow = LiveStepOutputRow(
+                type: "step",
+                id: row.id,
+                step: currentStep,
+                chunk_samples: chunkLen,
+                audio_end_sample: chunkEnd,
+                window_start_sample: stepResult.windowStartSample,
+                window_end_sample: stepResult.windowEndSample,
+                boundary_sample: stepResult.boundarySample,
+                decoded: stepDecoded,
+                hypothesis: stepDecoded ? stepResult.hypothesis : nil,
+                committed_text: stepResult.committedText,
+                active_text: stepResult.activeText,
+                is_stop_step: false,
+                step_ms: stepMs,
+                tokens: stepDecoded ? stepResult.decodedTokenCount : 0,
+                coalesced_steps: didRunStep ? stepResult.coalescedSteps : 0,
+                window_words: stepResult.timedWords.isEmpty
+                    ? nil
+                    : stepResult.timedWords.map { LiveTimedWordRow(text: $0.text, start: $0.start, end: $0.end) }
+            )
+            let stepJSON = String(decoding: try encoder.encode(stepRow), as: UTF8.self)
+            clipStepLines.append(stepJSON)
+            if outDirURL == nil {
+                print(stepJSON)
+            }
+            offset = chunkEnd
+        }
+
+        // Pre-stop text first, then Yuwp's live finalize (no batch pass), then the batch pass.
+        let preStopCommitted = await session.committedSegmentText()
+        let preStopActive = await session.activeSegmentText()
+        let preStopText = await session.finalText()
+        let stopResult = try await session.finishOnStop()
+        let batchStart = CFAbsoluteTimeGetCurrent()
+        let batchText = try await engine.transcribe(samples: samples, language: row.language, mode: mode)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let batchProcSec = CFAbsoluteTimeGetCurrent() - batchStart
+        allDecodeLatenciesMs.append(contentsOf: stopResult.metrics.decodeStepLatenciesMs)
+
+        let summaryRow = LiveSummaryOutputRow(
+            type: "summary",
+            id: row.id,
+            language: row.language,
+            mode: mode,
+            audio_samples: samples.count,
+            duration_s: durationSec,
+            steps_count: stepCounter,
+            decode_count: stopResult.metrics.decodeCount,
+            steps_coalesced: stopResult.metrics.stepsCoalesced,
+            first_committed_step: firstCommittedStep,
+            first_committed_audio_sample: firstCommittedSample,
+            first_committed_audio_sec: stopResult.metrics.firstCommittedAudioSeconds,
+            live_committed_text: preStopCommitted,
+            live_active_text: preStopActive,
+            live_text: preStopText,
+            finalize_text: stopResult.text,
+            committed_words: await session.committedWords.map {
+                LiveTimedWordRow(text: $0.text, start: $0.start, end: $0.end)
+            },
+            final_batch_text: batchText,
+            step_p50_ms: stopResult.metrics.stepP50Ms,
+            step_p99_ms: stopResult.metrics.stepP99Ms,
+            batch_proc_s: batchProcSec
+        )
+        let summaryJSON = String(decoding: try encoder.encode(summaryRow), as: UTF8.self)
+        summaryLines.append(summaryJSON)
+        print(summaryJSON)
+
+        if let outDirURL {
+            let clipOutURL = outDirURL.appendingPathComponent("\(row.id).jsonl")
+            try (clipStepLines.joined(separator: "\n") + "\n")
+                .write(to: clipOutURL, atomically: true, encoding: .utf8)
+        }
+
+        let firstSecText = stopResult.metrics.firstCommittedAudioSeconds.map { String(format: "%.2fs", $0) } ?? "none"
+        let p50Text = stopResult.metrics.stepP50Ms.map { String(format: "%.1fms", $0) } ?? "n/a"
+        let p99Text = stopResult.metrics.stepP99Ms.map { String(format: "%.1fms", $0) } ?? "n/a"
+        fputs(
+            String(
+                format: "[CohereBench] live %d/%d %@ (audio=%.2fs decodes=%d first_commit=%@ p50=%@ p99=%@ batch=%.3fs)\n",
+                clipIndex + 1, lines.count, row.id, durationSec,
+                stopResult.metrics.decodeCount, firstSecText, p50Text, p99Text, batchProcSec
+            ),
+            stderr
+        )
+    }
+
+    if let outDirURL {
+        let summaryURL = outDirURL.appendingPathComponent("summary.jsonl")
+        try (summaryLines.joined(separator: "\n") + "\n")
+            .write(to: summaryURL, atomically: true, encoding: .utf8)
+    }
+
+    let overallP50 = CohereLiveMetrics.percentile(allDecodeLatenciesMs, 0.50) ?? 0
+    let overallP99 = CohereLiveMetrics.percentile(allDecodeLatenciesMs, 0.99) ?? 0
+    let endMem = currentMemoryFootprint()
+    fputs(
+        String(
+            format: "[CohereBench] LIVE SUMMARY clips=%d audio=%.2fs decode_steps=%d step_p50=%.1fms step_p99=%.1fms resident=%.1f MiB phys_footprint=%.1f MiB peak_footprint=%.1f MiB\n",
+            lines.count, totalAudioSec, allDecodeLatenciesMs.count, overallP50, overallP99,
+            Double(resident) / (1024 * 1024),
+            Double(endMem.current) / (1024 * 1024),
+            Double(endMem.peak) / (1024 * 1024)
+        ),
+        stderr
+    )
+}
+
 // MARK: - CLI entry point
 
 let args = Array(CommandLine.arguments.dropFirst())
 if args.isEmpty {
-    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean]\n  CohereBench dump-mel <audio> <out.bin>\n", stderr)
+    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n", stderr)
     exit(2)
 }
 
@@ -339,6 +853,141 @@ do {
             outPath: args[3],
             defaultMode: mode,
             metallibPath: metallibPath
+        )
+    case "word-times", "--word-times":
+        var modelPath: String?
+        var manifestPath: String?
+        var outPath: String?
+        var mode = "verbatim"
+        var metallibPath: String?
+        var argIndex = 1
+        if args[0] == "--word-times" {
+            guard args.count >= 2 else {
+                fputs("Usage: CohereBench --word-times <manifest.jsonl> --model <model> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n", stderr)
+                exit(2)
+            }
+            manifestPath = args[1]
+            argIndex = 2
+        } else {
+            guard args.count >= 3 else {
+                fputs("Usage: CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n", stderr)
+                exit(2)
+            }
+            modelPath = args[1]
+            manifestPath = args[2]
+            argIndex = 3
+        }
+        while argIndex + 1 < args.count {
+            switch args[argIndex] {
+            case "--model":
+                modelPath = args[argIndex + 1]
+            case "--out":
+                outPath = args[argIndex + 1]
+            case "--mode":
+                mode = args[argIndex + 1]
+            case "--metallib":
+                metallibPath = args[argIndex + 1]
+            default:
+                fputs("Unknown option: \(args[argIndex])\n", stderr)
+                exit(2)
+            }
+            argIndex += 2
+        }
+        guard let resolvedModel = modelPath, let resolvedManifest = manifestPath else {
+            fputs("Missing --model or manifest path\n", stderr)
+            exit(2)
+        }
+        try await runWordTimes(
+            modelPath: resolvedModel,
+            manifestPath: resolvedManifest,
+            outPath: outPath,
+            defaultMode: mode,
+            metallibPath: metallibPath
+        )
+    case "encode-tokens":
+        guard args.count == 3 else {
+            fputs("Usage: CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n", stderr)
+            exit(2)
+        }
+        try runEncodeTokens(modelPath: args[1], inputPath: args[2])
+    case "eval-heads":
+        guard args.count == 10,
+              let encFrames = Int(args[5]),
+              let melFrames = Int(args[6]),
+              let validFrames = Int(args[7])
+        else {
+            fputs("Usage: CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n", stderr)
+            exit(2)
+        }
+        try runEvalHeads(
+            modelPath: args[1],
+            timingHiddenPath: args[2],
+            boundaryHiddenPath: args[3],
+            featuresPath: args[4],
+            encoderFrames: encFrames,
+            melFrames: melFrames,
+            validFrames: validFrames,
+            outTimestampPath: args[8],
+            outBoundaryPath: args[9]
+        )
+    case "live", "--live":
+        var modelPath = NSString(string: "~/.cache/oppi-cohere/nano8-packed-v2").expandingTildeInPath
+        let manifestPath: String
+        var argIndex: Int
+        if args[0] == "--live" {
+            guard args.count >= 2 else {
+                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]\n", stderr)
+                exit(2)
+            }
+            manifestPath = args[1]
+            argIndex = 2
+        } else {
+            guard args.count >= 3 else {
+                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]\n", stderr)
+                exit(2)
+            }
+            modelPath = args[1]
+            manifestPath = args[2]
+            argIndex = 3
+        }
+        var mode = "verbatim"
+        var outDirPath: String?
+        var metallibPath: String?
+        var limit: Int?
+        while argIndex < args.count {
+            switch args[argIndex] {
+            case "--model":
+                guard argIndex + 1 < args.count else { exit(2) }
+                modelPath = args[argIndex + 1]
+                argIndex += 2
+            case "--mode":
+                guard argIndex + 1 < args.count else { exit(2) }
+                mode = args[argIndex + 1]
+                argIndex += 2
+            case "--out-dir":
+                guard argIndex + 1 < args.count else { exit(2) }
+                outDirPath = args[argIndex + 1]
+                argIndex += 2
+            case "--metallib":
+                guard argIndex + 1 < args.count else { exit(2) }
+                metallibPath = args[argIndex + 1]
+                argIndex += 2
+            case "--limit":
+                guard argIndex + 1 < args.count, let n = Int(args[argIndex + 1]) else { exit(2) }
+                limit = n
+                argIndex += 2
+            default:
+                fputs("Unknown option: \(args[argIndex])\n", stderr)
+                exit(2)
+            }
+        }
+        try await runLive(
+            modelPath: modelPath,
+            manifestPath: manifestPath,
+            outDirPath: outDirPath,
+            defaultMode: mode,
+            metallibPath: metallibPath,
+            limit: limit
         )
     case "dump-mel":
         guard args.count == 3 else {

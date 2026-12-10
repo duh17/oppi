@@ -445,7 +445,7 @@ enum CohereAffineQuantizer {
 // MARK: - Packed model manifest
 
 struct CoherePackedManifest: Codable, Sendable {
-    static let currentVersion = 1
+    static let currentVersion = 2
 
     struct TensorEntry: Codable, Sendable {
         let name: String
@@ -459,6 +459,7 @@ struct CoherePackedManifest: Codable, Sendable {
     let format: CohereModelFormat
     let totalWeightBytes: UInt64
     let tensors: [TensorEntry]
+    let timingTensors: [TensorEntry]?
 }
 
 // MARK: - Loaded GPU tensor view & multi-buffer weight store

@@ -81,8 +81,11 @@ enum CohereModelCatalog {
     private static let traditionalChineseRegions: Set<String> = ["TW", "HK", "MO"]
 
     /// The higher of two device measurements, iOS 27.3, 2026-12-10: peak phys_footprint 1.087 GB on
-    /// iPhone 16 Pro (iPhone17,1) and 1.165 GB on iPad mini A17 Pro (iPad19,1).
-    static let nanoMeasuredPeakBytes = 1_170_000_000
+    /// iPhone 16 Pro (iPhone17,1) and 1.165 GB on iPad mini A17 Pro (iPad19,1), measured before live
+    /// text; plus the word timer live text loads with the model: 51.3 MiB of fp32 timing heads and
+    /// 1.3 MiB of encoder capture scratch (resident 941.9 MiB vs 889.3 MiB, CohereBench on Mac).
+    /// 1.165 GB + 55.2 MB, rounded up; not yet re-measured on a device.
+    static let nanoMeasuredPeakBytes = 1_230_000_000
 
     /// Cohere Transcribe 2 Nano (v1 default and only offered model).
     static let nano: CohereModelSpec = {
@@ -99,7 +102,7 @@ enum CohereModelCatalog {
             measuredPeakBytes: nanoMeasuredPeakBytes,
             minimumPhysicalMemoryBytes: 5_500_000_000,
             requiredFreeSpaceBytes: 1_900_000_000,
-            expectedConvertedBytes: 854_517_443,
+            expectedConvertedBytes: 909_953_174,
             files: [
                 CohereModelFile(
                     name: "config.json",
@@ -129,6 +132,18 @@ enum CohereModelCatalog {
                     name: "tokenizer.json",
                     expectedBytes: 1_816_684,
                     checksum: .gitBlobSHA1("16371a71ddd4380f565fff11ee3faed9a746fc43"),
+                    isWeightsFile: false
+                ),
+                CohereModelFile(
+                    name: "alignment_tokenizer/tokenizer.json",
+                    expectedBytes: 1_639_617,
+                    checksum: .gitBlobSHA1("6945f556ff731cf5188098aaefa083aac70f6ad3"),
+                    isWeightsFile: false
+                ),
+                CohereModelFile(
+                    name: "alignment_tokenizer/tokenizer_config.json",
+                    expectedBytes: 269,
+                    checksum: .gitBlobSHA1("01ee1ee7e4ef6e812a7b5cc8e14b72a440db3a8e"),
                     isWeightsFile: false
                 ),
                 CohereModelFile(

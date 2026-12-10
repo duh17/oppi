@@ -13,28 +13,43 @@ private let cohereVoiceLogger = Logger(
 )
 
 /// Thread-safe 16 kHz mono Float32 take buffer shared between the real-time audio
-/// tap (nonisolated) and `CohereSession.stop()` on MainActor.
+/// tap (nonisolated), the live decode loop, and `CohereSession.stop()` on MainActor.
 final class CohereTakeSampleBuffer: Sendable {
     /// Safety cap: 30 minutes at 16 kHz mono Float32 (~115 MB).
     static let maxSampleCount = 16_000 * 60 * 30
 
-    private let samples = Mutex<[Float]>([])
+    private struct Storage {
+        var samples: [Float] = []
+        var onAppend: (@Sendable ([Float]) -> Void)?
+    }
+
+    private let storage = Mutex<Storage>(Storage())
 
     var count: Int {
-        samples.withLock { $0.count }
+        storage.withLock { $0.samples.count }
+    }
+
+    func setOnAppend(_ handler: (@Sendable ([Float]) -> Void)?) {
+        storage.withLock { $0.onAppend = handler }
     }
 
     /// Appends samples from a Float32 buffer pointer. Returns false if the safety cap was exceeded.
     @discardableResult
     func append(_ buffer: UnsafeBufferPointer<Float>) -> Bool {
         guard !buffer.isEmpty else { return true }
-        return samples.withLock { storage in
-            let remaining = Self.maxSampleCount - storage.count
-            guard remaining > 0 else { return false }
+        let (acceptedAll, appendedSlice, callback) = storage.withLock { state -> (Bool, [Float]?, (@Sendable ([Float]) -> Void)?) in
+            let remaining = Self.maxSampleCount - state.samples.count
+            guard remaining > 0 else { return (false, nil, nil) }
             let countToCopy = min(remaining, buffer.count)
-            storage.append(contentsOf: buffer.prefix(countToCopy))
-            return countToCopy == buffer.count
+            let prefix = buffer.prefix(countToCopy)
+            state.samples.append(contentsOf: prefix)
+            let copy = state.onAppend != nil ? Array(prefix) : nil
+            return (countToCopy == buffer.count, copy, state.onAppend)
         }
+        if let callback, let appendedSlice, !appendedSlice.isEmpty {
+            callback(appendedSlice)
+        }
+        return acceptedAll
     }
 
     @discardableResult
@@ -43,11 +58,14 @@ final class CohereTakeSampleBuffer: Sendable {
     }
 
     func snapshot() -> [Float] {
-        samples.withLock { $0 }
+        storage.withLock { $0.samples }
     }
 
     func removeAll() {
-        samples.withLock { $0.removeAll(keepingCapacity: false) }
+        storage.withLock { state in
+            state.samples.removeAll(keepingCapacity: false)
+            state.onAppend = nil
+        }
     }
 }
 
@@ -81,6 +99,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
 
     private let modelStore: CohereModelStore
     private let factory: CohereEngineFactory
+    private let liveConfig: CohereLiveConfig
     private let availableMemoryBytes: @Sendable () -> Int
     private let thermalState: @Sendable () -> ProcessInfo.ThermalState
     private let isAppActive: @MainActor () -> Bool
@@ -95,10 +114,13 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private var loadGeneration = 0
     private var idleUnloadTask: Task<Void, Never>?
     private var activeSessionCount = 0
+    /// Takes that may hold the engine through their live session; told to let go on unload.
+    private let liveTakes = NSHashTable<CohereSession>.weakObjects()
 
     init(
         modelStore: CohereModelStore = .shared,
         factory: CohereEngineFactory = .live,
+        liveConfig: CohereLiveConfig = CohereLiveConfig(),
         availableMemoryBytes: @escaping @Sendable () -> Int = { Int(clamping: os_proc_available_memory()) },
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState },
         isAppActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
@@ -117,6 +139,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     ) {
         self.modelStore = modelStore
         self.factory = factory
+        self.liveConfig = liveConfig
         self.availableMemoryBytes = availableMemoryBytes
         self.thermalState = thermalState
         self.isAppActive = isAppActive
@@ -194,10 +217,11 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         let locale = preparation.transcriptionLocale ?? context.locale
         let language = CohereModelCatalog.cohereLanguageCode(for: locale)
 
-        return CohereSession(
+        let session = CohereSession(
             locale: locale,
             languageCode: language,
             contextualStrings: context.contextualStrings,
+            liveConfig: liveConfig,
             engineProvider: { [weak self] in
                 guard let self else { throw CohereEngineError.modelNotReady }
                 return try await self.resolveEngineForTranscription()
@@ -211,6 +235,8 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
                 self?.sessionDidEnd()
             }
         )
+        liveTakes.add(session)
+        return session
     }
 
     // MARK: - Residency Management
@@ -230,6 +256,9 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
 
+        for take in liveTakes.allObjects {
+            take.releaseEngine()
+        }
         guard let engine = loadedEngine else { return }
         loadedEngine = nil
         loadedModelDirectory = nil
@@ -388,22 +417,96 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
 
 // MARK: - CohereSession
 
-/// Batch-at-stop recording session for Cohere on-device dictation (v1).
+/// The highest thermal state and process memory footprint one take reached: sampled at
+/// start, per live step and at stop, plus the process's lifetime footprint peak at start
+/// and stop, which catches a peak between samples (the batch pass, a step's GPU work).
+final class CohereTakeHealth: Sendable {
+    private struct Peaks {
+        var thermal = 0
+        var sampledMB: Int?
+        var lifetimePeakAtStartMB: Int?
+        var lifetimePeakAtStopMB: Int?
+    }
+
+    private let peaks = Mutex(Peaks())
+    private let readFootprint: @Sendable () -> AppDiagnosticsService.Footprint?
+
+    init(readFootprint: @escaping @Sendable () -> AppDiagnosticsService.Footprint? = AppDiagnosticsService.footprint) {
+        self.readFootprint = readFootprint
+    }
+
+    /// Starts the take: a sample plus the lifetime peak so far.
+    func start(thermal: ProcessInfo.ThermalState) {
+        let footprint = record(thermal: thermal)
+        peaks.withLock { $0.lifetimePeakAtStartMB = footprint?.lifetimePeakMB }
+    }
+
+    /// Records `thermal` and the current phys_footprint (one `task_info` call).
+    func sample(thermal: ProcessInfo.ThermalState) {
+        record(thermal: thermal)
+    }
+
+    /// Ends the take: a sample plus the lifetime peak now.
+    func finish(thermal: ProcessInfo.ThermalState) {
+        let footprint = record(thermal: thermal)
+        peaks.withLock { $0.lifetimePeakAtStopMB = footprint?.lifetimePeakMB }
+    }
+
+    var thermalMax: Int { peaks.withLock(\.thermal) }
+
+    /// The process's lifetime peak at stop when it rose during the take (the take set it),
+    /// otherwise the highest sampled footprint.
+    var memoryPeakMB: Int? {
+        peaks.withLock { peaks in
+            if let start = peaks.lifetimePeakAtStartMB, let stop = peaks.lifetimePeakAtStopMB, stop > start {
+                return max(stop, peaks.sampledMB ?? 0)
+            }
+            return peaks.sampledMB
+        }
+    }
+
+    @discardableResult
+    private func record(thermal: ProcessInfo.ThermalState) -> AppDiagnosticsService.Footprint? {
+        let thermalValue = DeviceResourceSampler.thermalStateValue(thermal)
+        let footprint = readFootprint()
+        peaks.withLock { peaks in
+            peaks.thermal = max(peaks.thermal, thermalValue)
+            if let current = footprint?.currentMB {
+                peaks.sampledMB = max(peaks.sampledMB ?? 0, current)
+            }
+        }
+        return footprint
+    }
+}
+
+/// Live + batch-at-stop recording session for Cohere on-device dictation.
 ///
 /// Captures microphone audio converted to 16 kHz mono Float32 into a take buffer,
-/// streams live spectrum levels (no partial text), and transcribes on `stop()`
-/// with `mode: "clean"`. Any failure, thermal throttling (`.serious`+), or engine
-/// unavailability falls back to Apple's offline `SpeechAnalyzer` over the kept PCM
-/// so the take is never lost. If the app is backgrounded at stop, waits for
-/// `didBecomeActive` before running GPU work.
+/// feeds chunks to `CohereLiveSession` on the engine's serial executor (160 ms
+/// steps) publishing committed + active splits via `.replaceFinalTranscript`, and
+/// runs the full-take batch pass on `stop()` using the exact same transcript mode
+/// (`"clean"`) so the composer's final-pass diff animates any word revisions.
+///
+/// Live text runs only with the model's word timer. Every step reads the thermal state:
+/// at `.serious` or `.critical`, live decoding stops for the rest of the take (the text
+/// shown stays) and the batch pass makes the text at stop. When the provider unloads the
+/// model mid-take, live ends and stop reloads it under the memory gate. A take that is
+/// still `.critical` at stop, or whose engine failed or missed the memory gate, keeps its
+/// live text and sends the kept PCM to Apple's offline `SpeechAnalyzer`, so a take is
+/// never lost.
 @MainActor
 final class CohereSession: VoiceTranscriptionSession {
+    /// Shared transcript mode for both live steps and the stop-time final pass.
+    static let transcriptMode = "clean"
+
     let events: AsyncThrowingStream<VoiceSessionEvent, Error>
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    private(set) var liveMetrics: VoiceSessionLiveMetrics?
 
     private let locale: Locale
     private let languageCode: String?
     private let contextualStrings: [String]
+    private let liveConfig: CohereLiveConfig
     private let engineProvider: @MainActor () async throws -> any CohereTranscribing
     private let thermalState: @Sendable () -> ProcessInfo.ThermalState
     private let isAppActive: @MainActor () -> Bool
@@ -418,6 +521,28 @@ final class CohereSession: VoiceTranscriptionSession {
 
     private var audioCapture: (any CohereAudioCapturing)?
     private var audioLevelTask: Task<Void, Never>?
+    private var liveSession: CohereLiveSession?
+    private var liveLoopTask: Task<Void, Never>?
+    private var liveWakeupContinuation: AsyncStream<Void>.Continuation?
+    /// Why live text ended before stop, if it did.
+    private enum LiveEnd {
+        /// Heat reached `.serious` or `.critical`; the batch pass makes the text.
+        case thermal
+        /// The engine failed or could not load; Apple makes the text.
+        case engineError
+        /// The engine missed the memory gate; Apple makes the text.
+        case memory
+        /// The provider unloaded the model, or a step failed after the app went inactive;
+        /// the batch pass makes the text.
+        case paused
+    }
+
+    private var liveEnd: LiveEnd?
+    private let takeHealth = CohereTakeHealth()
+    private var hasEmittedLiveTranscript = false
+    private var lastEmittedLiveText = ""
+    private var lastEmittedCommittedText = ""
+    private var lastEmittedActiveText = ""
     private var hasCapturedAudio = false
     private var stopped = false
     private var endedNotified = false
@@ -432,6 +557,7 @@ final class CohereSession: VoiceTranscriptionSession {
         locale: Locale,
         languageCode: String?,
         contextualStrings: [String],
+        liveConfig: CohereLiveConfig = CohereLiveConfig(),
         engineProvider: @escaping @MainActor () async throws -> any CohereTranscribing,
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState,
         isAppActive: @escaping @MainActor () -> Bool,
@@ -443,6 +569,7 @@ final class CohereSession: VoiceTranscriptionSession {
         self.locale = locale
         self.languageCode = languageCode
         self.contextualStrings = contextualStrings
+        self.liveConfig = liveConfig
         self.engineProvider = engineProvider
         self.thermalState = thermalState
         self.isAppActive = isAppActive
@@ -461,15 +588,25 @@ final class CohereSession: VoiceTranscriptionSession {
     }
 
     func start() async throws -> VoiceSessionStartTimings {
-        let captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
-        return VoiceSessionStartTimings(
-            analyzerStartMs: 0,
-            audioStartMs: captureTimings.audioStartMs,
-            routeSettleMs: captureTimings.routeSettleMs,
-            retryMs: captureTimings.retryMs,
-            engineStartMs: captureTimings.engineStartMs,
-            firstAudioWaitMs: captureTimings.firstAudioWaitMs
-        )
+        takeHealth.start(thermal: thermalState())
+        await startLivePipeline()
+        do {
+            let captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
+            if let liveSession {
+                await liveSession.markRecordingStarted(at: .now)
+            }
+            return VoiceSessionStartTimings(
+                analyzerStartMs: 0,
+                audioStartMs: captureTimings.audioStartMs,
+                routeSettleMs: captureTimings.routeSettleMs,
+                retryMs: captureTimings.retryMs,
+                engineStartMs: captureTimings.engineStartMs,
+                firstAudioWaitMs: captureTimings.firstAudioWaitMs
+            )
+        } catch {
+            await stopLiveLoop()
+            throw error
+        }
     }
 
     func rebuildAudioCapture() async throws {
@@ -486,22 +623,60 @@ final class CohereSession: VoiceTranscriptionSession {
         defer { finishAndNotifyEnded() }
 
         stopCapture(flush: true)
+        await stopLiveLoop()
+
+        let currentThermal = thermalState()
+        takeHealth.sample(thermal: currentThermal)
+        let liveSnapshot: CohereLiveMetrics? = if let liveSession {
+            await liveSession.metricsSnapshot()
+        } else {
+            nil
+        }
+        // Release the live session (and its hold on the engine) before the batch pass.
+        liveSession = nil
 
         let samples = sampleBuffer.snapshot()
         sampleBuffer.removeAll()
+
+        var finalPass: TelemetryTag.LiveFinalPass?
+        defer {
+            takeHealth.finish(thermal: thermalState())
+            liveMetrics = VoiceSessionLiveMetrics(
+                stepP50Ms: liveSnapshot?.stepP50Ms,
+                stepP99Ms: liveSnapshot?.stepP99Ms,
+                stepsCoalesced: liveSnapshot?.stepsCoalesced,
+                firstCommittedMs: liveSnapshot?.firstCommittedWallMs,
+                thermalState: DeviceResourceSampler.thermalStateValue(currentThermal),
+                decodeCount: liveSnapshot?.decodeCount,
+                thermalStateMax: takeHealth.thermalMax,
+                thermalFallback: liveEnd == .thermal || currentThermal == .critical,
+                memoryPeakMb: takeHealth.memoryPeakMB.map(Double.init),
+                finalPass: finalPass
+            )
+        }
 
         guard !samples.isEmpty else {
             eventContinuation.finish()
             return
         }
 
-        // Thermal serious/critical at stop -> Apple offline fallback (no GPU burst).
-        let currentThermal = thermalState()
-        if currentThermal == .serious || currentThermal == .critical {
-            cohereVoiceLogger.warning("Cohere thermal gate triggered at stop; falling back to Apple offline")
+        // An engine that failed, never loaded or missed the memory gate, or heat still critical
+        // at stop: the kept PCM goes to Apple's offline pass and the live text stays if it
+        // returns nothing.
+        let applePass: TelemetryTag.LiveFinalPass? = switch liveEnd {
+        case .engineError: .engineError
+        case .memory: .memory
+        default: currentThermal == .critical ? .thermalCritical : nil
+        }
+        if let applePass {
+            finalPass = applePass
+            cohereVoiceLogger.warning(
+                "Cohere final pass goes to Apple offline over kept PCM (\(applePass.rawValue, privacy: .public))"
+            )
             await transcribeWithAppleFallback(samples: samples)
             return
         }
+        finalPass = liveEnd == .thermal ? .thermal : .stop
 
         // GPU work is not allowed in background; wait until the app becomes active.
         if !isAppActive() {
@@ -518,17 +693,34 @@ final class CohereSession: VoiceTranscriptionSession {
             let transcript = try await engine.transcribe(
                 samples: samples,
                 language: languageCode,
-                mode: "clean"
+                mode: Self.transcriptMode
             )
             let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                eventContinuation.yield(.replaceFinalTranscript(trimmed, snap: true))
+                eventContinuation.yield(
+                    .replaceFinalTranscript(
+                        trimmed,
+                        snap: true,
+                        committedText: trimmed,
+                        activeText: ""
+                    )
+                )
+            } else if !lastEmittedLiveText.isEmpty {
+                eventContinuation.yield(
+                    .replaceFinalTranscript(
+                        lastEmittedLiveText,
+                        snap: true,
+                        committedText: lastEmittedLiveText,
+                        activeText: ""
+                    )
+                )
             }
             eventContinuation.finish()
         } catch {
             cohereVoiceLogger.error(
                 "Cohere transcription failed; falling back to Apple offline: \(error.localizedDescription, privacy: .public)"
             )
+            finalPass = Self.missedMemoryGate(error) ? .memory : .batchError
             await transcribeWithAppleFallback(samples: samples)
         }
     }
@@ -537,9 +729,157 @@ final class CohereSession: VoiceTranscriptionSession {
         guard !stopped else { return }
         stopped = true
         stopCapture(flush: false)
+        await stopLiveLoop()
         sampleBuffer.removeAll()
         eventContinuation.finish()
         finishAndNotifyEnded()
+    }
+
+    // MARK: - Live Pipeline
+
+    private func startLivePipeline() async {
+        guard liveSession == nil, !stopped else { return }
+        let engine: any CohereTranscribing
+        do {
+            engine = try await engineProvider()
+        } catch {
+            cohereVoiceLogger.error(
+                "Cohere live setup failed; recording PCM for Apple offline fallback: \(error.localizedDescription, privacy: .public)"
+            )
+            liveEnd = Self.missedMemoryGate(error) ? .memory : .engineError
+            return
+        }
+        // Without the word timer, live commits could not be placed and would repeat or drop
+        // words at the window cap: the take runs batch-only.
+        guard let wordTimer = engine.liveWordTimer else {
+            cohereVoiceLogger.info("Cohere model has no word timer; this take runs the batch pass only")
+            return
+        }
+
+        let live = CohereLiveSession(
+            engine: engine,
+            config: liveConfig,
+            language: languageCode,
+            mode: Self.transcriptMode,
+            wordTimer: wordTimer
+        )
+        let (wakeupStream, wakeupContinuation) = AsyncStream.makeStream(
+            of: Void.self,
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        liveSession = live
+        liveWakeupContinuation = wakeupContinuation
+
+        sampleBuffer.setOnAppend { chunk in
+            live.enqueueAudio(chunk)
+            wakeupContinuation.yield(())
+        }
+
+        let thermalProvider = thermalState
+        let activeCheck = isAppActive
+        let health = takeHealth
+        liveLoopTask = Task.detached(priority: .userInitiated) { [weak self] in
+            for await _ in wakeupStream {
+                guard !Task.isCancelled else { break }
+                guard await live.hasEnoughPendingForStep() else { continue }
+                let thermal = thermalProvider()
+                health.sample(thermal: thermal)
+                if thermal == .serious || thermal == .critical {
+                    cohereVoiceLogger.warning("Cohere thermal state rose mid-take; stopping live decode until the final pass")
+                    await MainActor.run { self?.endLiveDecoding(.thermal) }
+                    break
+                }
+                let appActive = await MainActor.run { activeCheck() }
+                if !appActive {
+                    // No GPU work in the background: take in the audio without stepping, and
+                    // without counting it as coalesced steps.
+                    await live.skipBacklog()
+                    continue
+                }
+                do {
+                    guard let step = try await live.stepIfReady() else { continue }
+                    guard !Task.isCancelled else { break }
+                    await MainActor.run {
+                        self?.publishLiveStep(step)
+                    }
+                } catch is CancellationError {
+                    break
+                } catch {
+                    // A step the system stopped because the app went inactive ends live text only;
+                    // any other failure means the engine failed.
+                    let stillActive = await MainActor.run { activeCheck() }
+                    cohereVoiceLogger.error(
+                        "Cohere live step failed (app active: \(stillActive, privacy: .public)); keeping live text: \(error.localizedDescription, privacy: .public)"
+                    )
+                    await MainActor.run { self?.endLiveDecoding(stillActive ? .engineError : .paused) }
+                    break
+                }
+            }
+        }
+    }
+
+    /// Stops feeding and decoding live for the rest of the take; the text shown stays and the
+    /// take buffer keeps recording for the final pass.
+    private func endLiveDecoding(_ reason: LiveEnd) {
+        sampleBuffer.setOnAppend(nil)
+        if liveEnd == nil {
+            liveEnd = reason
+        }
+    }
+
+    /// The provider is unloading the model (memory warning, background, idle): live text ends
+    /// and this take lets go of the engine, so the unload frees it. The take keeps recording,
+    /// and stop reloads the model under the memory gate or finishes through Apple.
+    func releaseEngine() {
+        guard liveSession != nil else { return }
+        endLiveDecoding(.paused)
+        liveWakeupContinuation?.finish()
+        liveWakeupContinuation = nil
+        liveLoopTask?.cancel()
+        liveSession = nil
+    }
+
+    private static func missedMemoryGate(_ error: Error) -> Bool {
+        if case .insufficientMemory = error as? CohereEngineError { return true }
+        return false
+    }
+
+    private func stopLiveLoop() async {
+        sampleBuffer.setOnAppend(nil)
+        liveWakeupContinuation?.finish()
+        liveWakeupContinuation = nil
+        let task = liveLoopTask
+        liveLoopTask = nil
+        task?.cancel()
+        await task?.value
+    }
+
+    private func publishLiveStep(_ step: CohereLiveStepResult) {
+        guard !stopped else { return }
+        let text = step.fullText
+        let committed = step.committedText
+        let active = step.activeText
+        if !hasEmittedLiveTranscript && text.isEmpty {
+            return
+        }
+        if hasEmittedLiveTranscript,
+           text == lastEmittedLiveText,
+           committed == lastEmittedCommittedText,
+           active == lastEmittedActiveText {
+            return
+        }
+        hasEmittedLiveTranscript = true
+        lastEmittedLiveText = text
+        lastEmittedCommittedText = committed
+        lastEmittedActiveText = active
+        eventContinuation.yield(
+            .replaceFinalTranscript(
+                text,
+                snap: false,
+                committedText: committed,
+                activeText: active
+            )
+        )
     }
 
     private func transcribeWithAppleFallback(samples: [Float]) async {
@@ -547,7 +887,23 @@ final class CohereSession: VoiceTranscriptionSession {
             let fallbackText = try await appleOfflineFallback(samples, locale, contextualStrings)
             let trimmed = fallbackText.trimmingCharacters(in: .whitespacesAndNewlines)
             if !trimmed.isEmpty {
-                eventContinuation.yield(.replaceFinalTranscript(trimmed, snap: true))
+                eventContinuation.yield(
+                    .replaceFinalTranscript(
+                        trimmed,
+                        snap: true,
+                        committedText: trimmed,
+                        activeText: ""
+                    )
+                )
+            } else if !lastEmittedLiveText.isEmpty {
+                eventContinuation.yield(
+                    .replaceFinalTranscript(
+                        lastEmittedLiveText,
+                        snap: true,
+                        committedText: lastEmittedLiveText,
+                        activeText: ""
+                    )
+                )
             }
             eventContinuation.finish()
         } catch {

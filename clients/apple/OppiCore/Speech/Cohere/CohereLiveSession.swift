@@ -1,0 +1,789 @@
+// Cohere Transcribe 2 — live session by re-decoding a bounded window.
+//
+// Ported from Yuwp's `CohereStreamingSession.swift` onto Oppi's Metal 4 engine
+// actor and the `CohereLiveWordTiming` seam.
+//
+// The encoder has no cache, so one live step is one full pass over the last
+// `windowSec` seconds: log-mel, FastConformer, cross-attention state, prompt
+// and greedy decode of the window's transcript. What keeps the cost bounded is
+// trimming the window at the committed boundary (plus `contextSec` of already
+// committed audio) and force-committing when it reaches the cap. When a word
+// timer is attached, the boundary is where the timing heads place the end of
+// the committed text in the window; without a timer, the window drains at the
+// cap. A pause commits nothing, and once the window holds no speech the step
+// decodes nothing at all.
+
+import Dispatch
+import Foundation
+import Synchronization
+
+/// Output of one bounded-window encode + greedy decode pass on `CohereEngine`.
+public struct CohereWindowResult: Sendable {
+    public var text: String
+    public var tokens: [Int]
+    public var activations: CohereWindowActivations?
+    public var timings: CohereStageTimings
+
+    public init(
+        text: String,
+        tokens: [Int] = [],
+        activations: CohereWindowActivations? = nil,
+        timings: CohereStageTimings = CohereStageTimings()
+    ) {
+        self.text = text
+        self.tokens = tokens
+        self.activations = activations
+        self.timings = timings
+    }
+}
+
+/// Engine surface consumed by `CohereLiveSession` (`CohereEngine` in production,
+/// fakes in unit tests).
+public protocol CohereLiveEngine: Actor {
+    /// Dedicated serial queue backing the engine's custom executor, when any.
+    /// `CohereLiveSession` shares this queue so live steps and batch passes
+    /// serialize directly on the engine's executor and never block the main thread.
+    nonisolated var liveExecutorQueue: DispatchSerialQueue? { get }
+
+    /// The word timer loaded with the model (its timing heads and alignment tokenizer),
+    /// or nil when the model has none: live commits are then placed by draining at the cap.
+    nonisolated var liveWordTimer: (any CohereLiveWordTiming)? { get }
+
+    func transcribe(samples: [Float], language: String?, mode: String) async throws -> String
+
+    func decodeWindow(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        maxNewTokens: Int?,
+        stopOnRepetition: Bool,
+        captureActivations: Bool
+    ) async throws -> CohereWindowResult
+}
+
+public extension CohereLiveEngine {
+    nonisolated var liveExecutorQueue: DispatchSerialQueue? { nil }
+    nonisolated var liveWordTimer: (any CohereLiveWordTiming)? { nil }
+}
+
+/// Configuration for `CohereLiveSession`.
+public struct CohereLiveConfig: Sendable, Equatable {
+    /// Default RMS speech-gate threshold (tuned to match Yuwp's `CohereStreamingSession.speechRMS`).
+    public static let defaultSpeechRMSThreshold: Float = 0.010
+
+    /// Audio cap for one live decode, in seconds.
+    public var windowSec: Double
+    /// Already committed audio kept in front of the committed boundary for context, in seconds.
+    public var contextSec: Double
+    /// Audio that accumulates before a live step decodes, in seconds.
+    public var stepSec: Double
+    /// Newest agreement units never committed immediately (words, or characters for zh/ja).
+    public var holdback: Int
+    /// Minimum RMS amplitude for 160 ms of audio to count as speech.
+    public var speechRMSThreshold: Float
+    /// Minimum speech duration that must sit in the window before agreement may commit.
+    public var minimumCommitSpeechSec: Double
+
+    public init(
+        windowSec: Double = 2.0,
+        contextSec: Double = 0.8,
+        stepSec: Double = 0.16,
+        holdback: Int = 1,
+        speechRMSThreshold: Float = Self.defaultSpeechRMSThreshold,
+        minimumCommitSpeechSec: Double = 0.5
+    ) {
+        self.windowSec = windowSec
+        self.contextSec = contextSec
+        self.stepSec = stepSec
+        self.holdback = holdback
+        self.speechRMSThreshold = speechRMSThreshold
+        self.minimumCommitSpeechSec = minimumCommitSpeechSec
+    }
+}
+
+/// Snapshot emitted after a live step runs (or is skipped on silence).
+public struct CohereLiveStepResult: Sendable {
+    public var stepIndex: Int
+    public var audioEndSample: Int
+    public var windowStartSample: Int
+    public var windowEndSample: Int
+    public var boundarySample: Int
+    public var didDecode: Bool
+    public var hypothesis: String
+    public var committedText: String
+    public var activeText: String
+    public var fullText: String
+    public var timedWords: [CohereTimedWord]
+    public var timings: CohereStageTimings
+    public var stepWallSeconds: Double
+    public var coalescedSteps: Int
+    public var decodedTokenCount: Int
+
+    public init(
+        stepIndex: Int,
+        audioEndSample: Int,
+        windowStartSample: Int,
+        windowEndSample: Int,
+        boundarySample: Int,
+        didDecode: Bool,
+        hypothesis: String,
+        committedText: String,
+        activeText: String,
+        fullText: String,
+        timedWords: [CohereTimedWord] = [],
+        timings: CohereStageTimings = CohereStageTimings(),
+        stepWallSeconds: Double = 0,
+        coalescedSteps: Int = 0,
+        decodedTokenCount: Int = 0
+    ) {
+        self.stepIndex = stepIndex
+        self.audioEndSample = audioEndSample
+        self.windowStartSample = windowStartSample
+        self.windowEndSample = windowEndSample
+        self.boundarySample = boundarySample
+        self.didDecode = didDecode
+        self.hypothesis = hypothesis
+        self.committedText = committedText
+        self.activeText = activeText
+        self.fullText = fullText
+        self.timedWords = timedWords
+        self.timings = timings
+        self.stepWallSeconds = stepWallSeconds
+        self.coalescedSteps = coalescedSteps
+        self.decodedTokenCount = decodedTokenCount
+    }
+}
+
+/// Aggregated live-session performance and behavior metrics (no transcript text).
+public struct CohereLiveMetrics: Sendable, Equatable {
+    public var decodeStepLatenciesMs: [Double]
+    public var stepP50Ms: Double?
+    public var stepP99Ms: Double?
+    public var decodeCount: Int
+    public var stepsCoalesced: Int
+    /// Audio position (seconds from take start) at the first step with committed text.
+    public var firstCommittedAudioSeconds: Double?
+    /// Wall-clock milliseconds from session start until committed text first appeared.
+    public var firstCommittedWallMs: Double?
+
+    public init(
+        decodeStepLatenciesMs: [Double] = [],
+        stepP50Ms: Double? = nil,
+        stepP99Ms: Double? = nil,
+        decodeCount: Int = 0,
+        stepsCoalesced: Int = 0,
+        firstCommittedAudioSeconds: Double? = nil,
+        firstCommittedWallMs: Double? = nil
+    ) {
+        self.decodeStepLatenciesMs = decodeStepLatenciesMs
+        self.stepP50Ms = stepP50Ms
+        self.stepP99Ms = stepP99Ms
+        self.decodeCount = decodeCount
+        self.stepsCoalesced = stepsCoalesced
+        self.firstCommittedAudioSeconds = firstCommittedAudioSeconds
+        self.firstCommittedWallMs = firstCommittedWallMs
+    }
+
+    public static func percentile(_ values: [Double], _ p: Double) -> Double? {
+        guard !values.isEmpty else { return nil }
+        let sorted = values.sorted()
+        let clamped = max(0, min(1, p))
+        let index = min(sorted.count - 1, max(0, Int((Double(sorted.count) * clamped).rounded(.up)) - 1))
+        return sorted[index]
+    }
+}
+
+/// Result of `CohereLiveSession.finishOnStop`: the live text once the audio no step saw is decoded.
+public struct CohereLiveStopResult: Sendable {
+    public var text: String
+    public var metrics: CohereLiveMetrics
+
+    public init(text: String, metrics: CohereLiveMetrics) {
+        self.text = text
+        self.metrics = metrics
+    }
+}
+
+/// Live Cohere Transcribe 2 dictation session running on the engine's serial executor.
+public actor CohereLiveSession {
+    private struct SpeechEntry {
+        let start: Int
+        let end: Int
+        let samples: Int
+    }
+
+    private let engine: any CohereLiveEngine
+    private let executorQueue: DispatchSerialQueue
+    private let wordTimer: (any CohereLiveWordTiming)?
+    private let config: CohereLiveConfig
+    private let language: String?
+    private let mode: String
+
+    private let stepSamples: Int
+    private let windowSamples: Int
+    private let contextSamples: Int
+    private let minimumCommitSpeechSamples: Int
+    /// Generated-token cap for one live decode.
+    public let maxNewTokens: Int
+
+    /// Thread-safe audio inbox written from the non-actor capture tap and drained on the engine executor.
+    private let inbox = Mutex<[[Float]]>([])
+
+    /// Audio from session sample `audioStart` on: the current window and what arrived since.
+    /// Audio before the window is dropped, so a long take holds about one window, not the take.
+    private var audio: [Float] = []
+    private var audioStart = 0
+    /// Samples received since the last step ran.
+    private var pendingSamples = 0
+    /// Audio position where the committed text ends, from the timing heads.
+    private var boundary = 0
+    /// Middle of the last committed word in seconds: a unit a later window starts before it is context.
+    private var committedMiddle = 0.0
+    /// Committed words with their session-clock times, when a word timer is attached.
+    public private(set) var committedWords: [CohereTimedWord] = []
+    /// Comparable characters of committed text, and how many lie before the end of the last timed word.
+    private var committedPosition = 0
+    private var timedPosition = 0
+    private var windowStart = 0
+    private var agreement: CohereTextAgreement
+    private var unitsDecided = false
+    private var hasSpeech = false
+    private var speechLog: [SpeechEntry] = []
+    private var lastStepResult: CohereLiveStepResult
+    /// Whether the last decode had enough speech to commit.
+    private var lastStepCommitted = false
+    private var finalizedText: String?
+    private var stepIndex = 0
+    /// Number of full GPU decode steps executed (excludes skipped silent steps).
+    public private(set) var decodeCount = 0
+    /// Number of cadence steps absorbed via coalescing when a step overran.
+    public private(set) var stepsCoalesced = 0
+    private var decodeStepLatenciesMs: [Double] = []
+    private var firstCommittedAudioSeconds: Double?
+    private var firstCommittedWallMs: Double?
+    private var sessionStartTime = ContinuousClock.now
+
+    nonisolated public var unownedExecutor: UnownedSerialExecutor {
+        executorQueue.asUnownedSerialExecutor()
+    }
+
+    public init(
+        engine: any CohereLiveEngine,
+        config: CohereLiveConfig = CohereLiveConfig(),
+        language: String?,
+        mode: String = "clean",
+        wordTimer: (any CohereLiveWordTiming)? = nil
+    ) {
+        self.engine = engine
+        self.executorQueue = engine.liveExecutorQueue
+            ?? DispatchSerialQueue(label: "dev.chenda.Oppi.cohere-live", qos: .userInitiated)
+        self.wordTimer = wordTimer
+        self.config = config
+        self.language = language
+        self.mode = mode
+
+        let sampleRate = Double(CohereAudioFrontEnd.sampleRate)
+        self.stepSamples = max(1, Int((config.stepSec * sampleRate).rounded()))
+        self.windowSamples = max(1, Int((config.windowSec * sampleRate).rounded()))
+        self.contextSamples = max(0, Int((config.contextSec * sampleRate).rounded()))
+        self.minimumCommitSpeechSamples = max(0, Int((config.minimumCommitSpeechSec * sampleRate).rounded()))
+        self.maxNewTokens = max(32, Int(config.windowSec * 32))
+
+        if let characters = CohereTextAgreement.charactersForLanguage(language) {
+            self.agreement = CohereTextAgreement(holdback: config.holdback, characterMode: characters)
+            self.unitsDecided = true
+        } else {
+            self.agreement = CohereTextAgreement(holdback: config.holdback, characterMode: false)
+        }
+        self.lastStepResult = CohereLiveStepResult(
+            stepIndex: 0,
+            audioEndSample: 0,
+            windowStartSample: 0,
+            windowEndSample: 0,
+            boundarySample: 0,
+            didDecode: false,
+            hypothesis: "",
+            committedText: "",
+            activeText: "",
+            fullText: ""
+        )
+    }
+
+    /// Marks the recording start clock used for `firstCommittedWallMs` (ignored if already committed).
+    public func markRecordingStarted(at instant: ContinuousClock.Instant = .now) {
+        if firstCommittedWallMs == nil {
+            sessionStartTime = instant
+        }
+    }
+
+    /// Enqueues 16 kHz mono Float32 samples from any thread (including the real-time audio tap)
+    /// without hopping onto the actor or blocking the caller.
+    nonisolated public func enqueueAudio(_ samples: [Float]) {
+        guard !samples.isEmpty else { return }
+        inbox.withLock { $0.append(samples) }
+    }
+
+    /// Drains the thread-safe inbox and reports whether a step's worth of audio (160 ms) has accumulated.
+    public func hasEnoughPendingForStep() -> Bool {
+        drainInbox()
+        return pendingSamples >= stepSamples && pendingSamples >= 1_600
+    }
+
+    /// Takes in the queued audio without stepping and without counting it as coalesced
+    /// steps: audio that arrived while live decoding was paused (the app inactive). The
+    /// window keeps its last `windowSec`, so the next step decodes the newest audio.
+    public func skipBacklog() {
+        drainInbox()
+        pendingSamples = 0
+        let end = audioEnd
+        if end - windowStart > windowSamples {
+            windowStart = end - windowSamples
+        }
+        speechLog.removeAll { $0.end <= windowStart }
+        dropAudioBeforeWindow()
+    }
+
+    /// Drains all currently queued audio and runs at most one decode step if a step's worth
+    /// of audio (160 ms) has accumulated.
+    ///
+    /// When a previous step overran the cadence and multiple steps' worth of audio piled up,
+    /// all pending audio is decoded in a single coalesced step.
+    public func stepIfReady() async throws -> CohereLiveStepResult? {
+        drainInbox()
+        guard pendingSamples >= stepSamples, pendingSamples >= 1_600 else {
+            return nil
+        }
+        let coalesced = max(0, (pendingSamples / stepSamples) - 1)
+        stepsCoalesced += coalesced
+        pendingSamples = 0
+        guard hasSpeech else {
+            stepIndex += 1
+            let silentResult = CohereLiveStepResult(
+                stepIndex: stepIndex,
+                audioEndSample: audioEnd,
+                windowStartSample: windowStart,
+                windowEndSample: audioEnd,
+                boundarySample: boundary,
+                didDecode: false,
+                hypothesis: "",
+                committedText: agreement.committedText,
+                activeText: agreement.activeTail,
+                fullText: finalText(),
+                stepWallSeconds: 0,
+                coalescedSteps: coalesced,
+                decodedTokenCount: 0
+            )
+            lastStepResult = silentResult
+            return silentResult
+        }
+        let result = try await decodeStep(coalescedSteps: coalesced)
+        lastStepResult = result
+        return result
+    }
+
+    /// Appends one chunk of 16 kHz mono Float32 PCM and runs a step if the cadence threshold
+    /// is met (mirrors Yuwp's `CohereStreamingSession.processChunk`).
+    public func processChunk(_ audioChunk: [Float]) async throws -> CohereLiveStepResult {
+        ingestChunk(audioChunk)
+        if let updated = try await stepIfReady() {
+            return updated
+        }
+        return lastStepResult
+    }
+
+    /// Ends the live text on stop the way Yuwp's live session does without a batch pass:
+    /// decodes the audio no step has seen yet (so the tail is not dropped) and settles
+    /// committed + active text as the session's text.
+    public func finishOnStop() async throws -> CohereLiveStopResult {
+        drainInbox()
+        let undecoded = pendingSamples > 0
+        pendingSamples = 0
+        if undecoded, hasSpeech {
+            lastStepResult = try await decodeStep(coalescedSteps: 0)
+        }
+        let text = finalText()
+        finalizedText = text
+        return CohereLiveStopResult(text: text, metrics: metricsSnapshot())
+    }
+
+    public func committedSegmentText() -> String {
+        finalizedText ?? agreement.committedText
+    }
+
+    public func activeSegmentText() -> String {
+        finalizedText == nil ? agreement.activeTail : ""
+    }
+
+    public func finalText() -> String {
+        if let finalizedText { return finalizedText }
+        let committed = agreement.committedText
+        let active = agreement.activeTail
+        if active.isEmpty { return committed }
+        if committed.isEmpty { return active }
+        return committed + (agreement.characterMode ? "" : " ") + active
+    }
+
+    public func metricsSnapshot() -> CohereLiveMetrics {
+        CohereLiveMetrics(
+            decodeStepLatenciesMs: decodeStepLatenciesMs,
+            stepP50Ms: CohereLiveMetrics.percentile(decodeStepLatenciesMs, 0.50),
+            stepP99Ms: CohereLiveMetrics.percentile(decodeStepLatenciesMs, 0.99),
+            decodeCount: decodeCount,
+            stepsCoalesced: stepsCoalesced,
+            firstCommittedAudioSeconds: firstCommittedAudioSeconds,
+            firstCommittedWallMs: firstCommittedWallMs
+        )
+    }
+
+    // MARK: - Audio & Speech Gate
+
+    /// Session sample just past the newest audio.
+    private var audioEnd: Int { audioStart + audio.count }
+
+    /// Samples this session holds in memory: the window and what arrived since.
+    var heldAudioSampleCount: Int { audio.count }
+
+    /// Drops held audio before the window once it adds up to a window's worth, so the
+    /// copy cost stays amortized and memory stays near two windows.
+    private func dropAudioBeforeWindow() {
+        let unused = windowStart - audioStart
+        guard unused >= windowSamples else { return }
+        audio.removeFirst(unused)
+        audioStart = windowStart
+    }
+
+    private func drainInbox() {
+        let queued = inbox.withLock { storage -> [[Float]] in
+            guard !storage.isEmpty else { return [] }
+            let taken = storage
+            storage.removeAll(keepingCapacity: true)
+            return taken
+        }
+        for chunk in queued {
+            ingestChunk(chunk)
+        }
+    }
+
+    private func ingestChunk(_ audioChunk: [Float]) {
+        guard !audioChunk.isEmpty else { return }
+        let start = audioEnd
+        audio.append(contentsOf: audioChunk)
+        pendingSamples += audioChunk.count
+
+        // Evaluate RMS in slices no larger than `stepSamples` so a large coalesced
+        // chunk mixing speech and silence still detects the speech sub-slice.
+        if audioChunk.count <= stepSamples {
+            if Self.rms(audioChunk) >= config.speechRMSThreshold {
+                addSpeech(from: start, to: audioEnd, samples: audioChunk.count)
+            }
+        } else {
+            var offset = 0
+            while offset < audioChunk.count {
+                let sliceEnd = min(offset + stepSamples, audioChunk.count)
+                let slice = audioChunk[offset ..< sliceEnd]
+                if Self.rms(slice) >= config.speechRMSThreshold {
+                    addSpeech(from: start + offset, to: start + sliceEnd, samples: slice.count)
+                }
+                offset = sliceEnd
+            }
+        }
+    }
+
+    private func addSpeech(from start: Int, to end: Int, samples: Int) {
+        guard end > start, samples > 0 else { return }
+        speechLog.append(SpeechEntry(start: start, end: end, samples: min(samples, end - start)))
+        hasSpeech = true
+    }
+
+    /// Speech samples inside `range`, prorating chunks that straddle the edges.
+    private func speech(in range: Range<Int>) -> Int {
+        var total = 0
+        for entry in speechLog {
+            let overlap = min(entry.end, range.upperBound) - max(entry.start, range.lowerBound)
+            guard overlap > 0 else { continue }
+            total += Int(Double(entry.samples) * Double(overlap) / Double(entry.end - entry.start))
+        }
+        return total
+    }
+
+    static func rms<S: Collection>(_ audio: S) -> Float where S.Element == Float {
+        guard !audio.isEmpty else { return 0 }
+        var sum: Float = 0
+        for sample in audio { sum += sample * sample }
+        return (sum / Float(audio.count)).squareRoot()
+    }
+
+    // MARK: - Windowed Decode Step
+
+    private func decodeStep(coalescedSteps: Int) async throws -> CohereLiveStepResult {
+        try Task.checkCancellation()
+        let stepStart = CFAbsoluteTimeGetCurrent()
+        stepIndex += 1
+        let currentIndex = stepIndex
+        let end = audioEnd
+
+        if end - windowStart > windowSamples {
+            windowStart = end - windowSamples
+        }
+
+        guard speech(in: windowStart ..< end) > 0 else {
+            if !lastStepCommitted, !agreement.lastPreviewAnchored {
+                agreement.discardActiveTail()
+            }
+            if end - windowStart >= windowSamples {
+                windowStart = max(windowStart, end - max(contextSamples, stepSamples))
+            }
+            speechLog.removeAll { $0.end <= windowStart }
+            dropAudioBeforeWindow()
+            let elapsed = CFAbsoluteTimeGetCurrent() - stepStart
+            return CohereLiveStepResult(
+                stepIndex: currentIndex,
+                audioEndSample: end,
+                windowStartSample: windowStart,
+                windowEndSample: end,
+                boundarySample: boundary,
+                didDecode: false,
+                hypothesis: "",
+                committedText: agreement.committedText,
+                activeText: agreement.activeTail,
+                fullText: finalText(),
+                stepWallSeconds: elapsed,
+                coalescedSteps: coalescedSteps,
+                decodedTokenCount: 0
+            )
+        }
+
+        decodeCount += 1
+        let atCap = end - windowStart >= windowSamples
+        let decodedStart = windowStart
+        let windowAudio = Array(audio[(windowStart - audioStart) ..< (end - audioStart)])
+
+        let decoded = try await engine.decodeWindow(
+            samples: windowAudio,
+            language: language,
+            mode: mode,
+            maxNewTokens: maxNewTokens,
+            stopOnRepetition: true,
+            captureActivations: wordTimer != nil
+        )
+        try Task.checkCancellation()
+
+        let hypothesis = decoded.text
+
+        let enoughSpeech = speech(in: windowStart ..< end) >= minimumCommitSpeechSamples
+        if !unitsDecided, enoughSpeech, !hypothesis.isEmpty {
+            agreement = CohereTextAgreement(
+                holdback: config.holdback,
+                characterMode: CohereTextAgreement.usesCharacters(language: language, sample: hypothesis)
+            )
+            unitsDecided = true
+        }
+
+        let units = CohereTextAgreement.units(hypothesis, characterMode: agreement.characterMode)
+        let unitStarts = Self.positions(units.map(Self.comparableCount))
+
+        var timed: TimedSplit?
+        var timingRan = false
+        var stepTimedWords: [CohereTimedWord] = []
+        let sampleRate = Double(CohereAudioFrontEnd.sampleRate)
+        let windowOffsetSec = Double(decodedStart) / sampleRate
+
+        func timeHypothesis() -> TimedSplit? {
+            guard !timingRan else { return timed }
+            timingRan = true
+            guard let window = decoded.activations, let timer = wordTimer else { return nil }
+            let (targets, ends) = timer.targets(
+                hypothesis,
+                language: CohereTokenizer.promptLanguage(language),
+                endingAt: Self.comparableCount
+            )
+            let rawTiming = timer.time(targets, window: window)
+            let shiftedWords = rawTiming.words.map {
+                CohereTimedWord(text: $0.text, start: $0.start + windowOffsetSec, end: $0.end + windowOffsetSec)
+            }
+            stepTimedWords = shiftedWords
+            timed = TimedSplit(targets: targets, ends: ends, words: shiftedWords, total: unitStarts[units.count])
+            return timed
+        }
+
+        var spokenBefore = 0
+        var releasingHeld = false
+        if atCap, enoughSpeech, !units.isEmpty, let split = timeHypothesis() {
+            let times = Self.unitTimes(unitStarts: unitStarts, split: split)
+            spokenBefore = Self.spokenBefore(times, committedMiddle: committedMiddle)
+            let rebaseStart = Double(end - max(contextSamples, stepSamples)) / sampleRate
+            let held = times.suffix(min(config.holdback, units.count)).first { $0 != nil }
+            releasingHeld = held.flatMap { $0.map { $0.start < rebaseStart } } ?? false
+        }
+
+        let before = agreement.committedUnitCount
+        agreement.apply(
+            hypothesis,
+            forced: atCap,
+            commits: enoughSpeech,
+            spokenBefore: spokenBefore,
+            releasingHeld: releasingHeld
+        )
+        lastStepCommitted = enoughSpeech
+        let added = agreement.committedUnitCount - before
+
+        if added > 0 {
+            if firstCommittedAudioSeconds == nil, !agreement.committedText.isEmpty {
+                firstCommittedAudioSeconds = Double(end) / sampleRate
+                let elapsed = ContinuousClock.now - sessionStartTime
+                firstCommittedWallMs = Double(elapsed.components.seconds) * 1_000.0
+                    + Double(elapsed.components.attoseconds) / 1e15
+            }
+            let committed = agreement.lastOverlap ..< (agreement.lastOverlap + added)
+            let newStart = unitStarts[committed.lowerBound]
+            let shift = committedPosition - newStart
+            if let split = timeHypothesis() {
+                let placed = Self.placeCommit(
+                    unitStarts: unitStarts,
+                    committed: committed,
+                    split: split,
+                    timedFrom: timedPosition - shift
+                )
+                if let last = placed.last {
+                    let sample = Int((last.end * sampleRate).rounded())
+                    boundary = max(boundary, min(end, sample))
+                    committedMiddle = (last.start + last.end) / 2
+                }
+                committedWords += placed.words
+                timedPosition = placed.timedThrough + shift
+            }
+            committedPosition += unitStarts[committed.upperBound] - newStart
+        }
+
+        let nextWindowStart = max(0, min(boundary - contextSamples, end - contextSamples))
+        if nextWindowStart > windowStart {
+            windowStart = nextWindowStart
+        }
+        if end - windowStart >= windowSamples {
+            windowStart = max(windowStart, end - max(contextSamples, stepSamples))
+        }
+        speechLog.removeAll { $0.end <= windowStart }
+        dropAudioBeforeWindow()
+
+        let wallSeconds = CFAbsoluteTimeGetCurrent() - stepStart
+        decodeStepLatenciesMs.append(wallSeconds * 1_000.0)
+
+        return CohereLiveStepResult(
+            stepIndex: currentIndex,
+            audioEndSample: end,
+            windowStartSample: decodedStart,
+            windowEndSample: end,
+            boundarySample: boundary,
+            didDecode: true,
+            hypothesis: hypothesis,
+            committedText: agreement.committedText,
+            activeText: agreement.activeTail,
+            fullText: finalText(),
+            timedWords: stepTimedWords,
+            timings: decoded.timings,
+            stepWallSeconds: wallSeconds,
+            coalescedSteps: coalescedSteps,
+            decodedTokenCount: decoded.tokens.count
+        )
+    }
+
+    // MARK: - Committed Words in the Window (ported verbatim from Yuwp)
+
+    struct TimedSplit {
+        let words: [CohereTimedWord]
+        let spans: [Range<Int>]
+
+        init?(targets: CohereWordTargets, ends: [Int], words: [CohereTimedWord], total: Int) {
+            guard (ends.last ?? 0) == total, ends.count == targets.count else { return nil }
+            let spans = targets.indices.filter { !targets[$0].labels.isEmpty }
+                .map { ($0 == 0 ? 0 : ends[$0 - 1]) ..< ends[$0] }
+            guard spans.count == words.count else { return nil }
+            self.words = words
+            self.spans = spans
+        }
+
+        func time(at position: Int, in span: Range<Int>, of word: CohereTimedWord) -> Double {
+            guard !span.isEmpty else { return word.start }
+            return word.start + (word.end - word.start) * Double(position - span.lowerBound) / Double(span.count)
+        }
+    }
+
+    struct PlacedCommit {
+        let last: (start: Double, end: Double)?
+        let words: [CohereTimedWord]
+        let timedThrough: Int
+    }
+
+    static func placeCommit(
+        unitStarts: [Int],
+        committed: Range<Int>,
+        split: TimedSplit,
+        timedFrom: Int
+    ) -> PlacedCommit {
+        let committedEnd = unitStarts[committed.upperBound]
+        var last: (start: Double, end: Double)?
+        var words: [CohereTimedWord] = []
+        var timedThrough = timedFrom
+        for (span, word) in zip(split.spans, split.words) {
+            guard span.upperBound <= committedEnd else {
+                if span.lowerBound < committedEnd {
+                    last = (
+                        split.time(at: committedEnd - 1, in: span, of: word),
+                        split.time(at: committedEnd, in: span, of: word)
+                    )
+                }
+                break
+            }
+            last = (word.start, word.end)
+            if span.lowerBound >= timedFrom {
+                words.append(word)
+                timedThrough = span.upperBound
+            }
+        }
+        return PlacedCommit(last: last, words: words, timedThrough: timedThrough)
+    }
+
+    static func spokenBefore(
+        _ times: [(start: Double, end: Double)?],
+        committedMiddle: Double
+    ) -> Int {
+        times.prefix { $0.map { $0.start < committedMiddle } ?? false }.count
+    }
+
+    static func unitTimes(
+        unitStarts: [Int],
+        split: TimedSplit
+    ) -> [(start: Double, end: Double)?] {
+        var times: [(start: Double, end: Double)?] = []
+        times.reserveCapacity(max(0, unitStarts.count - 1))
+        var word = 0
+        for unit in 0 ..< max(0, unitStarts.count - 1) {
+            let start = unitStarts[unit]
+            let end = unitStarts[unit + 1]
+            while word < split.spans.count, split.spans[word].upperBound <= start { word += 1 }
+            guard end > start, word < split.spans.count, split.spans[word].lowerBound <= start else {
+                times.append(nil)
+                continue
+            }
+            var last = word
+            while last + 1 < split.spans.count, split.spans[last + 1].lowerBound < end { last += 1 }
+            times.append((
+                split.time(at: start, in: split.spans[word], of: split.words[word]),
+                split.time(at: min(end, split.spans[last].upperBound), in: split.spans[last], of: split.words[last])
+            ))
+        }
+        return times
+    }
+
+    static func comparableCount(_ text: String) -> Int {
+        text.precomposedStringWithCompatibilityMapping.lowercased().unicodeScalars
+            .reduce(0) { CharacterSet.alphanumerics.contains($1) ? $0 + 1 : $0 }
+    }
+
+    static func positions(_ counts: [Int]) -> [Int] {
+        var starts = [0]
+        starts.reserveCapacity(counts.count + 1)
+        for count in counts { starts.append(starts[starts.count - 1] + count) }
+        return starts
+    }
+}

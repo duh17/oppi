@@ -105,10 +105,29 @@ enum VoiceSessionEvent: Sendable {
     case transcriptIncomplete
 }
 
+/// Optional live-streaming metrics reported by a session at stop (no transcript text).
+struct VoiceSessionLiveMetrics: Sendable, Equatable {
+    let stepP50Ms: Double?
+    let stepP99Ms: Double?
+    let stepsCoalesced: Int?
+    let firstCommittedMs: Double?
+    /// Thermal state at stop (0 nominal … 3 critical).
+    let thermalState: Int?
+    let decodeCount: Int?
+    /// Highest thermal state sampled during the take (0 nominal … 3 critical).
+    let thermalStateMax: Int?
+    /// Heat stopped live partials or sent the final pass to Apple.
+    let thermalFallback: Bool?
+    /// Highest process phys_footprint sampled during the take, in MB.
+    let memoryPeakMb: Double?
+    let finalPass: TelemetryTag.LiveFinalPass?
+}
+
 @MainActor
 protocol VoiceTranscriptionSession: AnyObject {
     var events: AsyncThrowingStream<VoiceSessionEvent, Error> { get }
     var audioLevels: AsyncStream<VoiceSpectrumFrame> { get }
+    var liveMetrics: VoiceSessionLiveMetrics? { get }
 
     func start() async throws -> VoiceSessionStartTimings
     /// Rebuild the microphone graph onto the current route without finishing
@@ -116,6 +135,10 @@ protocol VoiceTranscriptionSession: AnyObject {
     func rebuildAudioCapture() async throws
     func stop() async
     func cancel() async
+}
+
+extension VoiceTranscriptionSession {
+    var liveMetrics: VoiceSessionLiveMetrics? { nil }
 }
 
 @MainActor

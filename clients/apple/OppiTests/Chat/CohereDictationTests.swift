@@ -7,19 +7,66 @@ import UIKit
 
 // MARK: - Test Doubles
 
-private actor FakeCohereEngine: CohereTranscribing {
-    let residentBytes: Int
-    var recordedCalls: [(samples: [Float], language: String?, mode: String)] = []
-    var result: Result<String, Error>
+/// A word timer that never times anything: fake windows carry no activations, so the live
+/// session only needs a timer to exist (live text runs only with one).
+private struct NoopWordTimer: CohereLiveWordTiming {
+    func targets(_ text: String, language: String?, endingAt count: (String) -> Int) -> (targets: CohereWordTargets, ends: [Int]) {
+        ([], [])
+    }
 
-    init(residentBytes: Int = 540 * 1024 * 1024, result: Result<String, Error> = .success("hello from cohere")) {
+    func time(_ targets: CohereWordTargets, window: CohereWindowActivations) -> CohereWordTimingResult {
+        CohereWordTimingResult(words: [], ctcWords: [], error: nil)
+    }
+}
+
+private actor FakeCohereEngine: CohereTranscribing {
+    struct WindowCall {
+        let sampleCount: Int
+        let language: String?
+        let mode: String
+        let captureActivations: Bool
+    }
+
+    let residentBytes: Int
+    nonisolated let liveWordTimer: (any CohereLiveWordTiming)?
+    var recordedCalls: [(samples: [Float], language: String?, mode: String)] = []
+    var recordedWindowCalls: [WindowCall] = []
+    var result: Result<String, Error>
+    var windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)?
+
+    init(
+        residentBytes: Int = 540 * 1024 * 1024,
+        result: Result<String, Error> = .success("hello from cohere"),
+        liveWordTimer: (any CohereLiveWordTiming)? = NoopWordTimer(),
+        windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)? = nil
+    ) {
         self.residentBytes = residentBytes
+        self.liveWordTimer = liveWordTimer
         self.result = result
+        self.windowHandler = windowHandler
     }
 
     func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
         recordedCalls.append((samples, language, mode))
         return try result.get()
+    }
+
+    func decodeWindow(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        maxNewTokens: Int?,
+        stopOnRepetition: Bool,
+        captureActivations: Bool
+    ) async throws -> CohereWindowResult {
+        let index = recordedWindowCalls.count
+        recordedWindowCalls.append(
+            WindowCall(sampleCount: samples.count, language: language, mode: mode, captureActivations: captureActivations)
+        )
+        if let windowHandler {
+            return try windowHandler(index, samples)
+        }
+        return CohereWindowResult(text: try result.get(), tokens: [1])
     }
 }
 
@@ -37,8 +84,15 @@ private final class FakeCohereCapture: CohereAudioCapturing {
         let (stream, continuation) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
         self.audioLevels = stream
         self.levelContinuation = continuation
-        sampleBuffer.append(samplesToDeliver)
+        if !samplesToDeliver.isEmpty {
+            sampleBuffer.append(samplesToDeliver)
+        }
         continuation.yield(VoiceSpectrumFrame(level: 0.4, bands: .zero))
+    }
+
+    func pushSamples(_ samples: [Float]) {
+        sampleBuffer.append(samples)
+        levelContinuation.yield(VoiceSpectrumFrame(level: 0.5, bands: .zero))
     }
 
     func stop(flush: Bool) {
@@ -594,7 +648,7 @@ struct CohereSettingsVoiceTests {
     func nanoRowAllStates() async throws {
         let expectedOnDisk = CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes)
         let cases: [(CohereModelStore.State, String, String?)] = [
-            (.notDownloaded, "914 MB download · 855 MB on this", "Download"),
+            (.notDownloaded, "916 MB download · 910 MB on this", "Download"),
             (.downloading(progress: 0.34, downloadedBytes: 312_000_000, totalBytes: 912_147_414), "Downloading", "Cancel download"),
             (.converting(progress: 0.64), "64%", "Cancel preparation"),
             (.ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes), expectedOnDisk, "Model actions"),
@@ -1152,10 +1206,6 @@ struct CohereModelStoreTests {
 
     @Test("Insufficient disk space blocks download before starting network request, and re-checks before converting")
     func insufficientDiskSpaceRefusesDownload() async throws {
-        // Catalog constants match measured device nano8 size and >= 1.9 GB coexist requirement.
-        #expect(CohereModelCatalog.nano.expectedConvertedBytes == 854_517_443)
-        #expect(CohereModelCatalog.nano.requiredFreeSpaceBytes == 1_900_000_000)
-
         let dir = try makeTempDir(prefix: "cohere-space")
         defer { try? FileManager.default.removeItem(at: dir) }
 
@@ -1499,8 +1549,8 @@ struct CohereModelStoreTests {
 
     @Test("formattedSize formats megabyte model sizes as whole megabytes")
     func formattedSizeUsesWholeMegabytes() {
-        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.totalDownloadBytes) == "914 MB")
-        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes) == "855 MB")
+        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.totalDownloadBytes) == "916 MB")
+        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes) == "910 MB")
         #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.requiredFreeSpaceBytes) == "1.9 GB")
     }
 
@@ -1636,11 +1686,63 @@ struct CohereModelStoreTests {
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) { store.state.isUnsupported })
         #expect(store.deviceSupport == .unsupported)
     }
+
+    @Test("Stale v1 converted folder on disk is wiped on restore and lands in .notDownloaded")
+    func staleV1InstallIsWipedOnRestore() throws {
+        let dir = try makeTempDir(prefix: "cohere-v1-stale")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let v1Manifest = #"{"version":1,"format":"nano8","totalWeightBytes":8,"tensors":[]}"#
+        try Data(v1Manifest.utf8).write(to: dir.appendingPathComponent("cohere-packed.json"))
+        try Data(repeating: 0x11, count: 64).write(to: dir.appendingPathComponent("weights.bin"))
+        try Data("{}".utf8).write(to: dir.appendingPathComponent("config.json"))
+        try Data("{}".utf8).write(to: dir.appendingPathComponent("tokenizer.json"))
+        try Data("{}".utf8).write(to: dir.appendingPathComponent("processor_config.json"))
+        try Data("ready\n".utf8).write(to: dir.appendingPathComponent(".cohere-ready"))
+
+        let factory = CohereEngineFactory(
+            support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+            load: { _ in FakeCohereEngine() },
+            convert: { _, _, _ in }
+        )
+        let store = CohereModelStore(
+            factory: factory,
+            storageDirectory: dir,
+            isPlatformEnabled: true
+        )
+
+        #expect(store.state == .notDownloaded)
+        #expect(!FileManager.default.fileExists(atPath: dir.path))
+    }
+
+    @Test("Current v2 converted folder on disk restores to .ready")
+    func currentV2InstallRestoresToReady() throws {
+        let dir = try makeTempDir(prefix: "cohere-v2-ready")
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let v2Manifest = #"{"version":\#(CohereConverter.currentFormatVersion),"format":"nano8","totalWeightBytes":8,"tensors":[]}"#
+        try Data(v2Manifest.utf8).write(to: dir.appendingPathComponent("cohere-packed.json"))
+        try Data(repeating: 0x22, count: 64).write(to: dir.appendingPathComponent("weights.bin"))
+        try Data("ready\n".utf8).write(to: dir.appendingPathComponent(".cohere-ready"))
+
+        let factory = CohereEngineFactory(
+            support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+            load: { _ in FakeCohereEngine() },
+            convert: { _, _, _ in }
+        )
+        let store = CohereModelStore(
+            factory: factory,
+            storageDirectory: dir,
+            isPlatformEnabled: true
+        )
+
+        #expect(store.state.isReady)
+    }
 }
 
 // MARK: - 4. CohereVoiceProvider & CohereSession
 
-@Suite("CohereVoiceProvider and CohereSession")
+@Suite("CohereVoiceProvider and CohereSession", .serialized)
 @MainActor
 struct CohereSessionTests {
     private func makeReadyStore(dir: URL) throws -> CohereModelStore {
@@ -1769,53 +1871,447 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected fallback replaceFinalTranscript")
         }
+        #expect(session.liveMetrics?.finalPass == .batchError)
     }
 
-    @Test("Thermal serious at stop skips Cohere GPU and falls back to Apple offline")
-    func thermalSeriousAtStopUsesAppleFallback() async throws {
-        let dir = try makeTempDir(prefix: "cohere-sess-therm")
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let store = try makeReadyStore(dir: dir)
-        let fakeEngine = FakeCohereEngine(result: .success("should not run"))
-        let currentThermal = Mutex<ProcessInfo.ThermalState>(.nominal)
+    /// A provider whose live engine says `"heat check"` every step, recording each window call.
+    private func makeThermalProvider(
+        store: CohereModelStore,
+        engine: FakeCohereEngine,
+        thermal: @escaping @Sendable () -> ProcessInfo.ThermalState,
+        apple: @escaping @Sendable ([Float]) -> Void,
+        capture: @escaping (FakeCohereCapture) -> Void
+    ) -> CohereVoiceProvider {
+        makeLiveProvider(store: store, load: { engine }, thermal: thermal, apple: apple, capture: capture)
+    }
 
-        let provider = CohereVoiceProvider(
+    /// A Cohere provider for live-take tests: `load` makes the engine, Apple's pass records its PCM.
+    private func makeLiveProvider(
+        store: CohereModelStore,
+        load: @escaping @Sendable () -> FakeCohereEngine,
+        thermal: @escaping @Sendable () -> ProcessInfo.ThermalState = { .nominal },
+        isAppActive: @escaping @MainActor () -> Bool = { true },
+        apple: @escaping @Sendable ([Float]) -> Void,
+        capture: @escaping (FakeCohereCapture) -> Void
+    ) -> CohereVoiceProvider {
+        CohereVoiceProvider(
             modelStore: store,
             factory: CohereEngineFactory(
                 support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
-                load: { _ in fakeEngine },
+                load: { _ in load() },
                 convert: { _, _, _ in }
             ),
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
-            thermalState: { currentThermal.withLock { $0 } },
-            isAppActive: { true },
+            thermalState: thermal,
+            isAppActive: isAppActive,
             waitUntilAppActive: {},
-            appleOfflineFallback: { _, _, _ in "apple thermal fallback" },
+            appleOfflineFallback: { samples, _, _ in
+                apple(samples)
+                return "apple final pass"
+            },
             captureFactory: { buffer, _ in
-                FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [0.1, 0.2])
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                capture(cap)
+                return cap
             }
         )
+    }
+
+    private static let loudChunk: [Float] = (0 ..< 2_560).map { i in
+        Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
+    }
+
+    @Test("Heat mid-take stops live decoding, keeps the shown text, and the Cohere batch pass makes the text at stop")
+    func seriousHeatMidTakeStopsLiveAndUsesBatchPass() async throws {
+        let dir = try makeTempDir(prefix: "cohere-heat-live")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("Heat check, done.")) { _, _ in
+            CohereWindowResult(text: "heat check", tokens: [1, 2])
+        }
+        let thermal = Mutex<ProcessInfo.ThermalState>(.nominal)
+        let appleSamples = Mutex<[Float]?>(nil)
+        var activeCapture: FakeCohereCapture?
+        let provider = makeThermalProvider(
+            store: store,
+            engine: engine,
+            thermal: { thermal.withLock { $0 } },
+            apple: { samples in appleSamples.withLock { $0 = samples } }
+        ) { activeCapture = $0 }
 
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let prep = try await provider.prepareSession(context: context)
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
+        let events = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events { events.withLock { $0.append(event) } }
+        }
 
-        currentThermal.withLock { $0 = .serious }
+        let capture = try #require(activeCapture)
+        for _ in 0 ..< 4 {
+            capture.pushSamples(Self.loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            events.withLock { events in
+                events.contains { event in
+                    if case .replaceFinalTranscript(_, let snap, let committed, _) = event {
+                        return !snap && committed == "heat"
+                    }
+                    return false
+                }
+            }
+        })
+        let decodesBeforeHeat = await engine.recordedWindowCalls.count
+
+        // The device heats to .serious; the next step sees it and live decoding stops for good,
+        // even after it cools to .fair while the person keeps talking.
+        thermal.withLock { $0 = .serious }
+        capture.pushSamples(Self.loudChunk)
+        try await Task.sleep(for: .milliseconds(60))
+        thermal.withLock { $0 = .fair }
+        for _ in 0 ..< 3 {
+            capture.pushSamples(Self.loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await engine.recordedWindowCalls.count == decodesBeforeHeat)
+        let liveEvents = events.withLock { $0 }
+        if case .replaceFinalTranscript(let text, false, _, _) = liveEvents.last {
+            #expect(text == "heat check")
+        } else {
+            Issue.record("Expected the live text to stay shown after the heat stop")
+        }
+
+        await session.stop()
+        try await collectTask.value
+
+        #expect(appleSamples.withLock { $0 } == nil)
+        let batch = await engine.recordedCalls
+        #expect(batch.count == 1)
+        #expect(batch.first?.samples.count == 2_560 * 8)
+        if case .replaceFinalTranscript(let text, true, _, _) = events.withLock({ $0.last }) {
+            #expect(text == "Heat check, done.")
+        } else {
+            Issue.record("Expected the batch pass text at stop")
+        }
+        let metrics = try #require(session.liveMetrics)
+        #expect(metrics.finalPass == TelemetryTag.LiveFinalPass.thermal)
+        #expect(metrics.thermalFallback == true)
+        #expect(metrics.thermalStateMax == 2)
+        #expect(metrics.thermalState == 1)
+    }
+
+    @Test("A take still critical at stop sends its kept PCM to Apple instead of the Cohere batch pass")
+    func criticalHeatAtStopUsesAppleFinalPass() async throws {
+        let dir = try makeTempDir(prefix: "cohere-heat-crit")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("should not run")) { _, _ in
+            CohereWindowResult(text: "heat check", tokens: [1, 2])
+        }
+        let thermal = Mutex<ProcessInfo.ThermalState>(.nominal)
+        let appleSamples = Mutex<[Float]?>(nil)
+        var activeCapture: FakeCohereCapture?
+        let provider = makeThermalProvider(
+            store: store,
+            engine: engine,
+            thermal: { thermal.withLock { $0 } },
+            apple: { samples in appleSamples.withLock { $0 = samples } }
+        ) { activeCapture = $0 }
+
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let prep = try await provider.prepareSession(context: context)
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
         let collectTask = Task<[VoiceSessionEvent], Error> {
             var collected: [VoiceSessionEvent] = []
             for try await event in session.events { collected.append(event) }
             return collected
         }
+        let capture = try #require(activeCapture)
+        for _ in 0 ..< 3 {
+            capture.pushSamples(Self.loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+
+        thermal.withLock { $0 = .critical }
         await session.stop()
         let events = try await collectTask.value
 
-        #expect(await fakeEngine.recordedCalls.isEmpty)
-        if case .replaceFinalTranscript(let text, _, _, _) = events.first {
-            #expect(text == "apple thermal fallback")
+        #expect(await engine.recordedCalls.isEmpty)
+        #expect(appleSamples.withLock { $0?.count } == 2_560 * 3)
+        if case .replaceFinalTranscript(let text, true, _, _) = events.last {
+            #expect(text == "apple final pass")
         } else {
-            Issue.record("Expected thermal fallback transcript")
+            Issue.record("Expected Apple's final pass at stop")
         }
+        let metrics = try #require(session.liveMetrics)
+        #expect(metrics.finalPass == TelemetryTag.LiveFinalPass.thermalCritical)
+        #expect(metrics.thermalFallback == true)
+        #expect(metrics.thermalStateMax == 3)
+    }
+
+    @Test("A live take whose engine cannot load under the memory gate still records and finishes through Apple")
+    func liveTakeUnderMemoryGateFinishesThroughApple() async throws {
+        let dir = try makeTempDir(prefix: "cohere-live-mem")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("should not run")) { _, _ in
+            CohereWindowResult(text: "should not run", tokens: [1])
+        }
+        let threshold = CohereModelCatalog.requiredAvailableMemoryBytes(for: .nano)
+        let available = Mutex(threshold)
+        let appleSamples = Mutex<[Float]?>(nil)
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in engine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { available.withLock { $0 } },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { samples, _, _ in
+                appleSamples.withLock { $0 = samples }
+                return "apple final pass"
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let prep = try await provider.prepareSession(context: context)
+        // Memory pressure unloads the model, and the reload at take start misses the 1.5x gate.
+        provider.handleMemoryWarning()
+        available.withLock { $0 = threshold - 1 }
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
+        let collectTask = Task<[VoiceSessionEvent], Error> {
+            var collected: [VoiceSessionEvent] = []
+            for try await event in session.events { collected.append(event) }
+            return collected
+        }
+        let capture = try #require(activeCapture)
+        for _ in 0 ..< 3 {
+            capture.pushSamples(Self.loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        await session.stop()
+        let events = try await collectTask.value
+
+        #expect(!provider.isEngineLoaded)
+        #expect(await engine.recordedWindowCalls.isEmpty)
+        #expect(appleSamples.withLock { $0?.count } == 2_560 * 3)
+        if case .replaceFinalTranscript(let text, true, _, _) = events.last {
+            #expect(text == "apple final pass")
+        } else {
+            Issue.record("Expected Apple's final pass at stop")
+        }
+        #expect(session.liveMetrics?.finalPass == .memory)
+    }
+
+    /// Starts a provider take and collects its events until the session finishes.
+    private func startTake(
+        _ provider: CohereVoiceProvider
+    ) async throws -> (session: any VoiceTranscriptionSession, events: Task<[VoiceSessionEvent], Error>) {
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let prep = try await provider.prepareSession(context: context)
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
+        let events = Task<[VoiceSessionEvent], Error> {
+            var collected: [VoiceSessionEvent] = []
+            for try await event in session.events { collected.append(event) }
+            return collected
+        }
+        return (session, events)
+    }
+
+    private func push(_ capture: FakeCohereCapture?, chunks: Int) async throws {
+        let capture = try #require(capture)
+        for _ in 0 ..< chunks {
+            capture.pushSamples(Self.loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+    }
+
+    @Test("A memory warning mid-take frees the engine the take was using, and stop loads the model once")
+    func memoryWarningMidTakeReleasesEngine() async throws {
+        let dir = try makeTempDir(prefix: "cohere-live-unload")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        final class Loads: @unchecked Sendable {
+            let lock = NSLock()
+            var count = 0
+            weak var first: FakeCohereEngine?
+        }
+        let loads = Loads()
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: {
+                let engine = FakeCohereEngine(result: .success("Reloaded batch text.")) { _, _ in
+                    CohereWindowResult(text: "live words", tokens: [1, 2])
+                }
+                loads.lock.withLock {
+                    loads.count += 1
+                    if loads.count == 1 { loads.first = engine }
+                }
+                return engine
+            },
+            apple: { _ in Issue.record("Apple's pass should not run when the reload fits") }
+        ) { activeCapture = $0 }
+
+        let (session, events) = try await startTake(provider)
+        try await push(activeCapture, chunks: 4)
+        #expect(loads.lock.withLock { loads.first } != nil)
+
+        provider.handleMemoryWarning()
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            loads.lock.withLock { loads.first == nil }
+        })
+        try await push(activeCapture, chunks: 2)
+        await session.stop()
+        let collected = try await events.value
+
+        #expect(loads.lock.withLock { loads.count } == 2)
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "Reloaded batch text.")
+        } else {
+            Issue.record("Expected the reloaded batch pass text at stop")
+        }
+        #expect(session.liveMetrics?.finalPass == .stop)
+    }
+
+    @Test("A model without a word timer runs the take batch-only: no live text, the batch pass at stop")
+    func modelWithoutWordTimerRunsBatchOnly() async throws {
+        let dir = try makeTempDir(prefix: "cohere-no-timer")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("Batch only."), liveWordTimer: nil) { _, _ in
+            CohereWindowResult(text: "would repeat words", tokens: [1])
+        }
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(store: store, load: { engine }, apple: { _ in }) { activeCapture = $0 }
+
+        let (session, events) = try await startTake(provider)
+        try await push(activeCapture, chunks: 5)
+        await session.stop()
+        let collected = try await events.value
+
+        #expect(await engine.recordedWindowCalls.isEmpty)
+        #expect(await engine.recordedCalls.count == 1)
+        #expect(collected.count == 1)
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "Batch only.")
+        } else {
+            Issue.record("Expected only the batch pass text")
+        }
+    }
+
+    @Test("Audio that arrives while the app is inactive is skipped, not counted as coalesced steps")
+    func inactiveBacklogIsNotCoalesced() async throws {
+        let dir = try makeTempDir(prefix: "cohere-inactive")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let windows = Mutex(0)
+        let engine = FakeCohereEngine(result: .success("Done.")) { _, _ in
+            windows.withLock { $0 += 1 }
+            return CohereWindowResult(text: "words", tokens: [1])
+        }
+        var active = true
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            isAppActive: { active },
+            apple: { _ in }
+        ) { activeCapture = $0 }
+
+        let (session, events) = try await startTake(provider)
+        active = false
+        try await push(activeCapture, chunks: 10)
+        #expect(await engine.recordedWindowCalls.isEmpty)
+        active = true
+        try await push(activeCapture, chunks: 2)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            windows.withLock { $0 } >= 1
+        })
+        await session.stop()
+        _ = try await events.value
+
+        let metrics = try #require(session.liveMetrics)
+        #expect(metrics.stepsCoalesced == 0)
+        #expect((metrics.decodeCount ?? 0) >= 1)
+        #expect(await engine.recordedWindowCalls.allSatisfy { $0.sampleCount <= 32_000 })
+    }
+
+    @Test("A live step that fails after the app went inactive ends live text; the Cohere batch pass still runs")
+    func stepFailureWhileInactiveKeepsBatchPass() async throws {
+        let dir = try makeTempDir(prefix: "cohere-inactive-err")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let active = Mutex(true)
+        let engine = FakeCohereEngine(result: .success("Batch after the pause.")) { index, _ in
+            if index == 3 {
+                active.withLock { $0 = false }
+                throw CohereError.metalCommandFailed("GPU work stopped in the background")
+            }
+            return CohereWindowResult(text: "words so far", tokens: [1])
+        }
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            isAppActive: { active.withLock { $0 } },
+            apple: { _ in Issue.record("Apple's pass should not run for a pause") }
+        ) { activeCapture = $0 }
+
+        let (session, events) = try await startTake(provider)
+        try await push(activeCapture, chunks: 5)
+        active.withLock { $0 = true }
+        await session.stop()
+        let collected = try await events.value
+
+        #expect(await engine.recordedCalls.count == 1)
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "Batch after the pause.")
+        } else {
+            Issue.record("Expected the batch pass text at stop")
+        }
+        #expect(session.liveMetrics?.finalPass == .stop)
+    }
+
+    @Test("A take's memory peak is the process's lifetime peak at stop when the take raised it")
+    func takeHealthReportsLifetimePeakWhenItRose() {
+        let readings = Mutex<[AppDiagnosticsService.Footprint]>([
+            .init(currentMB: 900, lifetimePeakMB: 1_000),
+            .init(currentMB: 1_100, lifetimePeakMB: 1_100),
+            .init(currentMB: 950, lifetimePeakMB: 1_400),
+        ])
+        let rose = CohereTakeHealth { readings.withLock { $0.removeFirst() } }
+        rose.start(thermal: .nominal)
+        rose.sample(thermal: .fair)
+        rose.finish(thermal: .nominal)
+        #expect(rose.memoryPeakMB == 1_400)
+        #expect(rose.thermalMax == 1)
+
+        let flat = Mutex<[AppDiagnosticsService.Footprint]>([
+            .init(currentMB: 900, lifetimePeakMB: 2_000),
+            .init(currentMB: 1_100, lifetimePeakMB: 2_000),
+            .init(currentMB: 950, lifetimePeakMB: 2_000),
+        ])
+        let earlierPeak = CohereTakeHealth { flat.withLock { $0.removeFirst() } }
+        earlierPeak.start(thermal: .nominal)
+        earlierPeak.sample(thermal: .nominal)
+        earlierPeak.finish(thermal: .nominal)
+        #expect(earlierPeak.memoryPeakMB == 1_100)
     }
 
     @Test("Background at stop waits for didBecomeActive before running GPU transcribe")
@@ -1948,5 +2444,456 @@ struct CohereSessionTests {
             $0.name == "app.cohere_model" && $0.tags?["phase"] == "load" && $0.tags?["status"] == "error"
         }
         #expect(loadFailure?.tags?["error_kind"] == "insufficient_memory")
+    }
+
+    @Test("Live streaming emits committed/active splits in clean mode, hands off to final batch pass, and records telemetry")
+    func liveStreamingAndStopHandOff() async throws {
+        let dir = try makeTempDir(prefix: "cohere-live-handoff")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+
+        let fakeEngine = FakeCohereEngine(
+            result: .success("Ship it tonight, please."),
+            liveWordTimer: try CohereLiveTimingFixture.timer()
+        ) { _, _ in
+            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in fakeEngine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in
+                Issue.record("Apple fallback should not run on healthy live + batch take")
+                return ""
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let prep = try await provider.prepareSession(context: context)
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
+
+        let recordedEvents = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events {
+                recordedEvents.withLock { $0.append(event) }
+            }
+        }
+
+        // Feed 4 x 160 ms of voiced audio (>= 0.5 s speech) so live agreement commits "ship it" and holds "tonight".
+        let loudChunk = (0 ..< 2_560).map { i in
+            Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
+        }
+        let capture = try #require(activeCapture)
+        for _ in 0 ..< 4 {
+            capture.pushSamples(loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            recordedEvents.withLock { events in
+                events.contains { event in
+                    if case .replaceFinalTranscript(let text, let snap, let committed, let active) = event {
+                        return !snap && text == "ship it tonight" && committed == "ship it" && active == "tonight"
+                    }
+                    return false
+                }
+            }
+        })
+
+        // Both live and batch use the exact same transcript mode ("clean"), and live steps
+        // capture timing activations for the model's word timer.
+        let windowCalls = await fakeEngine.recordedWindowCalls
+        #expect(!windowCalls.isEmpty)
+        #expect(windowCalls.allSatisfy { $0.mode == "clean" && $0.language == "en" && $0.captureActivations })
+
+        // Stop triggers the full-take batch pass replacing live text with snap = true.
+        await session.stop()
+        try await collectTask.value
+
+        let allEvents = recordedEvents.withLock { $0 }
+        if case .replaceFinalTranscript(let text, let snap, let committed, let active) = allEvents.last {
+            #expect(text == "Ship it tonight, please.")
+            #expect(snap)
+            #expect(committed == "Ship it tonight, please.")
+            #expect(active?.isEmpty == true)
+        } else {
+            Issue.record("Expected final snap replaceFinalTranscript event")
+        }
+
+        let batchCalls = await fakeEngine.recordedCalls
+        #expect(batchCalls.count == 1)
+        #expect(batchCalls.first?.mode == "clean")
+        #expect(batchCalls.first?.samples.count == 2_560 * 4)
+
+        let metrics = try #require(session.liveMetrics)
+        #expect(metrics.stepP50Ms != nil)
+        #expect(metrics.stepP99Ms != nil)
+        #expect(metrics.stepsCoalesced != nil)
+        #expect(metrics.firstCommittedMs != nil)
+        #expect(metrics.thermalState == 0)
+    }
+
+    @Test("Mid-take Cohere live error keeps live text on screen and routes kept PCM to Apple offline fallback at stop")
+    func midTakeLiveErrorKeepsLiveTextAndFallsBackToApple() async throws {
+        let dir = try makeTempDir(prefix: "cohere-live-err")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+
+        let fakeEngine = FakeCohereEngine(result: .success("should not run batch after live error")) { stepIdx, _ in
+            if stepIdx >= 4 {
+                throw CohereError.metalCommandFailed("mid-take GPU error")
+            }
+            return CohereWindowResult(text: "keep this live text", tokens: [1, 2, 3, 4])
+        }
+
+        let fallbackSamples = Mutex<[Float]>([])
+        let thermal = Mutex(ProcessInfo.ThermalState.nominal)
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in fakeEngine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { thermal.withLock { $0 } },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { samples, _, _ in
+                fallbackSamples.withLock { $0 = samples }
+                return "keep this live text plus ending"
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let prep = try await provider.prepareSession(context: context)
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
+
+        let recordedEvents = Mutex<[VoiceSessionEvent]>([])
+        let streamError = Mutex<Error?>(nil)
+        let collectTask = Task<Void, Never> {
+            do {
+                for try await event in session.events {
+                    recordedEvents.withLock { $0.append(event) }
+                }
+            } catch {
+                streamError.withLock { $0 = error }
+            }
+        }
+
+        let loudChunk = (0 ..< 2_560).map { i in
+            Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
+        }
+        let capture = try #require(activeCapture)
+
+        // First 4 steps commit live text.
+        for _ in 0 ..< 4 {
+            capture.pushSamples(loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            recordedEvents.withLock { events in
+                events.contains { event in
+                    if case .replaceFinalTranscript(let text, let snap, let committed, _) = event {
+                        return !snap && text == "keep this live text" && committed == "keep this live"
+                    }
+                    return false
+                }
+            }
+        })
+
+        // 5th chunk triggers mid-take engine error; stream must NOT throw and live text must stay.
+        capture.pushSamples(loudChunk)
+        try await Task.sleep(for: .milliseconds(60))
+        #expect(streamError.withLock { $0 } == nil, "Mid-take live error must not terminate the take")
+        // User keeps speaking after the error; audio continues into the kept PCM buffer.
+        capture.pushSamples(loudChunk)
+
+        // The device is also critically hot at stop: still the engine-error pass, and heat is reported.
+        thermal.withLock { $0 = .critical }
+        await session.stop()
+        await collectTask.value
+
+        #expect(streamError.withLock { $0 } == nil)
+        #expect(await fakeEngine.recordedCalls.isEmpty, "Should skip Cohere batch pass after mid-take live error")
+        #expect(fallbackSamples.withLock { $0.count } == 2_560 * 6, "Apple fallback must receive all kept PCM samples")
+        #expect(session.liveMetrics?.finalPass == .engineError)
+        #expect(session.liveMetrics?.thermalFallback == true)
+        if case .replaceFinalTranscript(let text, let snap, _, _) = recordedEvents.withLock({ $0.last }) {
+            #expect(text == "keep this live text plus ending")
+            #expect(snap)
+        } else {
+            Issue.record("Expected Apple offline fallback transcript at stop")
+        }
+    }
+
+    @Test("When both mid-take live engine and Apple fallback return empty, kept live text is settled and preserved")
+    func fallbackEmptyPreservesKeptLiveText() async throws {
+        let dir = try makeTempDir(prefix: "cohere-live-keep")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+
+        let fakeEngine = FakeCohereEngine(result: .failure(CohereError.metalCommandFailed("stop fail"))) { stepIdx, _ in
+            if stepIdx >= 4 {
+                throw CohereError.metalCommandFailed("live fail")
+            }
+            return CohereWindowResult(text: "preserved live words", tokens: [1, 2, 3])
+        }
+
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in fakeEngine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in "" },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let prep = try await provider.prepareSession(context: context)
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
+
+        let recordedEvents = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events {
+                recordedEvents.withLock { $0.append(event) }
+            }
+        }
+
+        let loudChunk = (0 ..< 2_560).map { i in
+            Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
+        }
+        let capture = try #require(activeCapture)
+        for _ in 0 ..< 5 {
+            capture.pushSamples(loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            recordedEvents.withLock { events in
+                events.contains {
+                    if case .replaceFinalTranscript(let text, _, _, _) = $0 {
+                        return text == "preserved live words"
+                    }
+                    return false
+                }
+            }
+        })
+
+        await session.stop()
+        try await collectTask.value
+
+        if case .replaceFinalTranscript(let text, let snap, _, _) = recordedEvents.withLock({ $0.last }) {
+            #expect(text == "preserved live words")
+            #expect(snap)
+        } else {
+            Issue.record("Expected kept live text to settle when Apple fallback returned empty")
+        }
+    }
+
+    @Test("VoiceInputManager hands Cohere live text to slice 1 final-pass diff and emits live telemetry without transcript text")
+    func voiceInputManagerFinalPassDiffAndTelemetry() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+
+        let dir = try makeTempDir(prefix: "cohere-vim-diff")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+
+        let fakeEngine = FakeCohereEngine(result: .success("Ship it tomorrow.")) { _, _ in
+            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in fakeEngine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in "" },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring,
+            showsFinalPassChanges: { true }
+        )
+
+        let telemetryEvents = Mutex<[TelemetryEventPayload]>([])
+        try await Telemetry.$_observerForTesting.withValue(
+            { payload in
+                telemetryEvents.withLock { $0.append(payload) }
+            },
+            operation: {
+                try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
+                let capture = try #require(activeCapture)
+                let loudChunk = (0 ..< 2_560).map { i in
+                    Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
+                }
+                for _ in 0 ..< 4 {
+                    capture.pushSamples(loudChunk)
+                    try await Task.sleep(for: .milliseconds(30))
+                }
+
+                #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+                    manager.currentTranscript == "ship it tonight"
+                        && manager.recognizedTranscript.settledCount == "ship it ".count
+                })
+                #expect(manager.currentTranscriptVolatileSuffixLength == "tonight".count)
+
+                let final = await manager.stopRecording()
+                #expect(final == "Ship it tomorrow.")
+            }
+        )
+
+        // Slice 1 final-pass diff received live -> final.
+        let finalPass = try #require(manager.finalPass)
+        #expect(finalPass.diff.liveText == "ship it tonight")
+        #expect(finalPass.diff.finalText == "Ship it tomorrow.")
+        #expect(finalPass.diff.changedWordCount == 1)
+
+        // Dictation end telemetry carries Cohere live metrics and zero transcript text.
+        let endEvent = try #require(
+            telemetryEvents.withLock { $0 }.last { $0.name == "app.dictation_end" }
+        )
+        #expect(endEvent.tags?["voice_engine"] == "cohere")
+        #expect(endEvent.fields["step_p50_ms"] != nil)
+        #expect(endEvent.fields["step_p99_ms"] != nil)
+        #expect(endEvent.fields["steps_coalesced"] == 0)
+        #expect(endEvent.fields["first_committed_ms"] != nil)
+        #expect(endEvent.fields["thermal_state"] == 0)
+        #expect(endEvent.fields["thermal_state_max"] == 0)
+        #expect(endEvent.fields["thermal_fallback"] == 0)
+        #expect((endEvent.fields["decode_count"] ?? 0) >= 4)
+        #expect((endEvent.fields["memory_peak_mb"] ?? 0) > 0)
+        #expect(endEvent.tags?["live_final_pass"] == "stop")
+        for (_, tagValue) in endEvent.tags ?? [:] {
+            #expect(!tagValue.lowercased().contains("ship"))
+            #expect(!tagValue.lowercased().contains("tomorrow"))
+        }
+    }
+
+    @Test("VoiceInputManager preserves Cohere live text even when both live engine and Apple fallback throw")
+    func voiceInputManagerKeepsLiveTextWhenFallbackAlsoThrows() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+
+        let dir = try makeTempDir(prefix: "cohere-vim-keep")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+
+        let fakeEngine = FakeCohereEngine(result: .failure(CohereError.metalCommandFailed("stop fail"))) { stepIdx, _ in
+            if stepIdx >= 4 {
+                throw CohereError.metalCommandFailed("mid-take fail")
+            }
+            return CohereWindowResult(text: "never lose a take", tokens: [1, 2, 3, 4])
+        }
+
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in fakeEngine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in
+                throw VoiceInputError.localeNotSupported("en-US")
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                activeCapture = cap
+                return cap
+            }
+        )
+
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring
+        )
+
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
+        let capture = try #require(activeCapture)
+        let loudChunk = (0 ..< 2_560).map { i in
+            Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
+        }
+        for _ in 0 ..< 5 {
+            capture.pushSamples(loudChunk)
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            manager.currentTranscript == "never lose a take"
+        })
+
+        let kept = await manager.stopRecording()
+        #expect(kept == "never lose a take")
     }
 }

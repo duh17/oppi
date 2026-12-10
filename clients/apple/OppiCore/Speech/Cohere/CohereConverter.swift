@@ -2,8 +2,8 @@
 //
 // Reads a Hugging Face snapshot directory (model.safetensors + JSON config/tokenizer
 // files) tensor by tensor, writes to `<output>.partial`, and atomically renames to
-// `<output>`. Drops `aux_ctc.*`, `preprocessor.featurizer.*`, and
-// `*.num_batches_tracked`.
+// `<output>`. Packs fp32 `aux_ctc.*` timing heads into `timing-heads.bin` when
+// present, and drops `preprocessor.featurizer.*` and `*.num_batches_tracked`.
 
 import Foundation
 
@@ -14,9 +14,23 @@ public enum CohereConverter {
 
     private static let alignment: UInt64 = 256
 
+    /// Current converted-model manifest version; bump whenever packed format or companion files change.
+    public static let currentFormatVersion = CoherePackedManifest.currentVersion
+
+    /// Reads the `version` field from `<directory>/cohere-packed.json`, or `nil` if absent/unreadable.
+    public static func manifestVersion(at directory: URL) -> Int? {
+        let url = directory.appendingPathComponent("cohere-packed.json")
+        guard let data = FileManager.default.contents(atPath: url.path),
+              let manifest = try? JSONDecoder().decode(CoherePackedManifest.self, from: data)
+        else {
+            return nil
+        }
+        return manifest.version
+    }
+
     /// Converts a downloaded HF snapshot dir (`model.safetensors` bf16 + JSON files +
     /// `tokenizer.json`) into a packed model dir. Streams tensor by tensor, writes
-    /// `<out>.partial` then renames; drops `aux_ctc.*`.
+    /// `<out>.partial` then renames; packs fp32 `aux_ctc.*` into `timing-heads.bin`.
     public static func convert(
         snapshot: URL,
         to output: URL,
@@ -41,7 +55,7 @@ public enum CohereConverter {
         try fm.createDirectory(at: partialDir, withIntermediateDirectories: true)
 
         do {
-            // Copy runtime JSON metadata files.
+            // Copy runtime JSON metadata files and optional alignment tokenizer directory.
             for filename in ["config.json", "tokenizer.json", "processor_config.json", "generation_config.json"] {
                 try Task.checkCancellation()
                 let src = snapshot.appendingPathComponent(filename)
@@ -49,6 +63,17 @@ public enum CohereConverter {
                     try fm.copyItem(at: src, to: partialDir.appendingPathComponent(filename))
                 } else if filename == "config.json" || filename == "tokenizer.json" {
                     throw CohereError.missingFile(src.path)
+                }
+            }
+            let alignSrc = snapshot.appendingPathComponent(CohereWordTimer.alignmentTokenizerDirectory)
+            if fm.fileExists(atPath: alignSrc.path) {
+                let alignDst = partialDir.appendingPathComponent(CohereWordTimer.alignmentTokenizerDirectory)
+                try fm.createDirectory(at: alignDst, withIntermediateDirectories: true)
+                for filename in ["tokenizer.json", "tokenizer_config.json"] {
+                    let srcFile = alignSrc.appendingPathComponent(filename)
+                    if fm.fileExists(atPath: srcFile.path) {
+                        try fm.copyItem(at: srcFile, to: alignDst.appendingPathComponent(filename))
+                    }
                 }
             }
 
@@ -238,6 +263,17 @@ public enum CohereConverter {
                 bumpProgress()
             }
 
+            let timingEntries: [CoherePackedManifest.TensorEntry]?
+            if let alignmentHead = config.alignmentHead {
+                timingEntries = try writeTimingHeads(
+                    config: alignmentHead,
+                    reader: reader,
+                    partialDir: partialDir
+                )
+            } else {
+                timingEntries = nil
+            }
+
             try reader.validateUnused()
             try handle.synchronize()
             try handle.close()
@@ -246,7 +282,8 @@ public enum CohereConverter {
                 version: CoherePackedManifest.currentVersion,
                 format: format,
                 totalWeightBytes: cursor,
-                tensors: entries
+                tensors: entries,
+                timingTensors: timingEntries
             )
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
@@ -445,5 +482,116 @@ public enum CohereConverter {
         } else {
             try writeBF16(dst + ".conv.pw2.b", [config.hiddenSize], [UInt16](repeating: 0, count: config.hiddenSize))
         }
+    }
+
+    // MARK: - Word timing heads (fp32 CPU sidecar)
+
+    private static func writeTimingHeads(
+        config: CohereConfig.AlignmentHead,
+        reader: SafetensorsReader,
+        partialDir: URL
+    ) throws -> [CoherePackedManifest.TensorEntry]? {
+        let headPrefix = "aux_ctc.heads.\(config.wordTimestampLayer).net.1"
+        guard reader.tensors[headPrefix + ".weight"] != nil else {
+            return nil
+        }
+
+        let fm = FileManager.default
+        let timingURL = partialDir.appendingPathComponent(CohereAlignmentHeads.weightsFileName)
+        guard fm.createFile(atPath: timingURL.path, contents: nil) else {
+            throw CohereError.invalidManifest("could not create \(timingURL.path)")
+        }
+        let handle = try FileHandle(forWritingTo: timingURL)
+        defer { try? handle.close() }
+
+        var entries: [CoherePackedManifest.TensorEntry] = []
+        var cursor: UInt64 = 0
+
+        func writeF32(_ name: String, shape: [Int], values: [Float]) throws {
+            let rem = cursor % alignment
+            if rem != 0 {
+                let pad = Int(alignment - rem)
+                try handle.write(contentsOf: Data(count: pad))
+                cursor += UInt64(pad)
+            }
+            let data = values.withUnsafeBytes { Data($0) }
+            let start = cursor
+            try handle.write(contentsOf: data)
+            cursor += UInt64(data.count)
+            entries.append(CoherePackedManifest.TensorEntry(
+                name: name, dtype: "f32", shape: shape, offset: start, length: data.count
+            ))
+        }
+
+        // Timestamp head: 1x1 conv (V, encH, 1) -> linear (V, encH)
+        let (tsW, tsWShape) = try reader.readFloat32(headPrefix + ".weight")
+        guard tsWShape.count == 3, tsWShape[2] == 1 else {
+            throw CohereError.invalidSafetensors("unexpected timestamp head weight shape \(tsWShape)")
+        }
+        try writeF32("timing.timestamp.w", shape: [tsWShape[0], tsWShape[1]], values: tsW)
+        let (tsB, tsBShape) = try reader.readFloat32(headPrefix + ".bias")
+        try writeF32("timing.timestamp.b", shape: tsBShape, values: tsB)
+
+        // Boundary head
+        let bp = "aux_ctc.boundary_head"
+        let (encW, encWShape) = try reader.readFloat32(bp + ".enc_proj.weight")
+        try writeF32("timing.boundary.enc_proj.w", shape: encWShape, values: encW)
+        let (encB, encBShape) = try reader.readFloat32(bp + ".enc_proj.bias")
+        try writeF32("timing.boundary.enc_proj.b", shape: encBShape, values: encB)
+
+        let (sub, subShape) = try reader.readFloat32(bp + ".sub")
+        try writeF32("timing.boundary.sub", shape: subShape, values: sub)
+
+        let (melW, melWShape) = try reader.readFloat32(bp + ".mel_proj.weight")
+        guard melWShape.count == 3 else {
+            throw CohereError.invalidSafetensors("unexpected mel_proj weight shape \(melWShape)")
+        }
+        let melTapW = CohereAlignmentHeads.transposeConv1dToTapMajor(
+            melW, outChannels: melWShape[0], inChannels: melWShape[1], kernelSize: melWShape[2]
+        )
+        try writeF32("timing.boundary.mel_proj.w", shape: [melWShape[2], melWShape[0], melWShape[1]], values: melTapW)
+        let (melB, melBShape) = try reader.readFloat32(bp + ".mel_proj.bias")
+        try writeF32("timing.boundary.mel_proj.b", shape: melBShape, values: melB)
+
+        for i in 0 ..< config.wordBoundaryDilations.count {
+            let src = "\(bp).blocks.\(i)"
+            let dst = "timing.boundary.b\(i)"
+
+            let (nw, nwShape) = try reader.readFloat32(src + ".norm.weight")
+            try writeF32(dst + ".norm.w", shape: nwShape, values: nw)
+            let (nb, nbShape) = try reader.readFloat32(src + ".norm.bias")
+            try writeF32(dst + ".norm.b", shape: nbShape, values: nb)
+
+            let (cw, cwShape) = try reader.readFloat32(src + ".conv.weight")
+            guard cwShape.count == 3 else {
+                throw CohereError.invalidSafetensors("unexpected boundary block conv weight shape \(cwShape)")
+            }
+            let convTapW = CohereAlignmentHeads.transposeConv1dToTapMajor(
+                cw, outChannels: cwShape[0], inChannels: cwShape[1], kernelSize: cwShape[2]
+            )
+            try writeF32(dst + ".conv.w", shape: [cwShape[2], cwShape[0], cwShape[1]], values: convTapW)
+            let (cb, cbShape) = try reader.readFloat32(src + ".conv.bias")
+            try writeF32(dst + ".conv.b", shape: cbShape, values: cb)
+
+            let (pw, pwShape) = try reader.readFloat32(src + ".pw.weight")
+            guard pwShape.count == 3, pwShape[2] == 1 else {
+                throw CohereError.invalidSafetensors("unexpected boundary block pw weight shape \(pwShape)")
+            }
+            try writeF32(dst + ".pw.w", shape: [pwShape[0], pwShape[1]], values: pw)
+            let (pb, pbShape) = try reader.readFloat32(src + ".pw.bias")
+            try writeF32(dst + ".pw.b", shape: pbShape, values: pb)
+        }
+
+        let (outW, outWShape) = try reader.readFloat32(bp + ".out.weight")
+        guard outWShape.count == 3, outWShape[2] == 1 else {
+            throw CohereError.invalidSafetensors("unexpected boundary out weight shape \(outWShape)")
+        }
+        try writeF32("timing.boundary.out.w", shape: [outWShape[0], outWShape[1]], values: outW)
+        let (outB, outBShape) = try reader.readFloat32(bp + ".out.bias")
+        try writeF32("timing.boundary.out.b", shape: outBShape, values: outB)
+
+        try handle.synchronize()
+        try handle.close()
+        return entries
     }
 }

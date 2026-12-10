@@ -169,7 +169,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
         audioDurationMs: Int,
         resultUpdates: Int,
         previewFinalDeltaRatio: Double,
-        inputLevelPeakRatio: Double
+        inputLevelPeakRatio: Double,
+        liveMetrics: VoiceSessionLiveMetrics? = nil
     ) -> AppDictationEnd {
         AppDictationEnd(
             finalizeMs: Double(max(0, finalizeMs)),
@@ -178,6 +179,15 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             resultUpdates: max(0, resultUpdates),
             previewFinalDeltaRatio: previewFinalDeltaRatio,
             inputLevelPeakRatio: inputLevelPeakRatio,
+            stepP50Ms: liveMetrics?.stepP50Ms,
+            stepP99Ms: liveMetrics?.stepP99Ms,
+            stepsCoalesced: liveMetrics?.stepsCoalesced,
+            firstCommittedMs: liveMetrics?.firstCommittedMs,
+            thermalState: liveMetrics?.thermalState,
+            decodeCount: liveMetrics?.decodeCount,
+            thermalStateMax: liveMetrics?.thermalStateMax,
+            thermalFallback: liveMetrics?.thermalFallback,
+            memoryPeakMb: liveMetrics?.memoryPeakMb,
             voiceEngine: voiceEngine,
             locale: locale,
             trigger: trigger,
@@ -190,7 +200,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioMode: route.mode,
             audioInputs: route.inputs,
             audioOutputs: route.outputs,
-            audioRoute: route.builtInFallback ? .builtInFallback : nil
+            audioRoute: route.builtInFallback ? .builtInFallback : nil,
+            liveFinalPass: liveMetrics?.finalPass
         )
     }
 

@@ -817,6 +817,7 @@ final class CohereModelStore {
                 let src = staging.appendingPathComponent(name)
                 let dst = finalDir.appendingPathComponent(name)
                 if fm.fileExists(atPath: src.path), !fm.fileExists(atPath: dst.path) {
+                    try fm.createDirectory(at: dst.deletingLastPathComponent(), withIntermediateDirectories: true)
                     try fm.copyItem(at: src, to: dst)
                 }
             }
@@ -889,8 +890,16 @@ final class CohereModelStore {
 
         let fm = FileManager.default
         if fm.fileExists(atPath: readyMarkerURL.path) {
-            let bytes = Self.directorySize(at: storageDirectory)
-            state = .ready(bytes: bytes)
+            // Wipe stale converted artifacts when an existing dev install was built with an
+            // older packed manifest version so Download starts cleanly with nothing left on disk.
+            if let version = CohereConverter.manifestVersion(at: storageDirectory),
+               version != CohereConverter.currentFormatVersion {
+                try? fm.removeItem(at: storageDirectory)
+                state = .notDownloaded
+            } else {
+                let bytes = Self.directorySize(at: storageDirectory)
+                state = .ready(bytes: bytes)
+            }
         } else if allStagedFilesExist() {
             state = .downloaded
         } else if let meta = loadResumeMetadata() {

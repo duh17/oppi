@@ -5,6 +5,7 @@ final class VoiceInputSessionMonitor {
     private var activeSession: (any VoiceTranscriptionSession)?
     private var resultsTask: Task<Void, Never>?
     private var audioLevelTask: Task<Void, Never>?
+    private(set) var lastLiveMetrics: VoiceSessionLiveMetrics?
     // Session.cancel() may return immediately on its second call even while the
     // first is draining hardware. Every retiring caller must await that drain.
     private var cancellations: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -18,6 +19,7 @@ final class VoiceInputSessionMonitor {
         onError: @escaping @MainActor (Error) -> Void
     ) {
         activeSession = session
+        lastLiveMetrics = nil
 
         audioLevelTask?.cancel()
         audioLevelTask = Task {
@@ -66,6 +68,7 @@ final class VoiceInputSessionMonitor {
 
         await retiringSession.stop()
         await retiringResultsTask?.value
+        lastLiveMetrics = retiringSession.liveMetrics
         retiringAudioLevelTask?.cancel()
         clearIfCurrent(session: retiringSession)
     }
@@ -96,6 +99,7 @@ final class VoiceInputSessionMonitor {
     func teardown() {
         let session = activeSession
         activeSession = nil
+        lastLiveMetrics = nil
         resultsTask?.cancel()
         resultsTask = nil
         audioLevelTask?.cancel()

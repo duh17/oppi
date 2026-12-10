@@ -7,8 +7,11 @@
 import Dispatch
 import Foundation
 import Metal
+import OSLog
 
-public actor CohereEngine {
+private let cohereEngineLogger = Logger(subsystem: "dev.chenda.Oppi", category: "CohereEngine")
+
+public actor CohereEngine: CohereLiveEngine {
     private struct LoadedComponents: @unchecked Sendable {
         let config: CohereConfig
         let tokenizer: CohereTokenizer
@@ -16,6 +19,7 @@ public actor CohereEngine {
         let commandQueue: MTLCommandQueue
         let encoderRunner: CohereEncoderRunner
         let decoderRunner: CohereDecoderRunner
+        let wordTimer: CohereWordTimer?
     }
 
     /// Dedicated serial queue so synchronous GPU waits never occupy Swift's cooperative thread pool.
@@ -25,9 +29,25 @@ public actor CohereEngine {
         executorQueue.asUnownedSerialExecutor()
     }
 
-    public var residentBytes: Int {
-        weightStore.residentBytes + encoderRunner.residentScratchBytes + decoderRunner.residentScratchBytes
+    nonisolated public var liveExecutorQueue: DispatchSerialQueue? {
+        executorQueue
     }
+
+    nonisolated public var liveWordTimer: (any CohereLiveWordTiming)? {
+        wordTimer
+    }
+
+    public var residentBytes: Int {
+        weightStore.residentBytes
+            + encoderRunner.residentScratchBytes
+            + decoderRunner.residentScratchBytes
+            + (wordTimer?.residentBytes ?? 0)
+    }
+
+    /// Word timer backed by the checkpoint's CPU alignment heads and alignment tokenizer,
+    /// or `nil` if the converted directory does not ship timing head weights / alignment tokenizer.
+    nonisolated public let wordTimer: CohereWordTimer?
+
     private let config: CohereConfig
     private let tokenizer: CohereTokenizer
     private let frontEnd = CohereAudioFrontEnd()
@@ -67,6 +87,7 @@ public actor CohereEngine {
         self.commandQueue = loaded.commandQueue
         self.encoderRunner = loaded.encoderRunner
         self.decoderRunner = loaded.decoderRunner
+        self.wordTimer = loaded.wordTimer
     }
 
     private static func loadComponents(modelDirectory: URL, metallibURL: URL?) throws -> LoadedComponents {
@@ -105,13 +126,32 @@ public actor CohereEngine {
         let encoder = try CohereEncoderRunner(config: config, store: store, device: device, library: library)
         let decoder = try CohereDecoderRunner(config: config.decoder, store: store, device: device, library: library)
 
+        let timer: CohereWordTimer?
+        let alignTokURL = modelDirectory
+            .appendingPathComponent(CohereWordTimer.alignmentTokenizerDirectory)
+            .appendingPathComponent("tokenizer.json")
+        if config.alignmentHead != nil,
+           let timingTensors = manifest.timingTensors,
+           !timingTensors.isEmpty,
+           FileManager.default.fileExists(atPath: alignTokURL.path) {
+            do {
+                timer = try CohereWordTimer(directory: modelDirectory, config: config, tokenizer: tokenizer)
+            } catch {
+                cohereEngineLogger.error("Failed to load Cohere word timer; continuing without word timing: \(error.localizedDescription, privacy: .public)")
+                timer = nil
+            }
+        } else {
+            timer = nil
+        }
+
         return LoadedComponents(
             config: config,
             tokenizer: tokenizer,
             weightStore: store,
             commandQueue: queue,
             encoderRunner: encoder,
-            decoderRunner: decoder
+            decoderRunner: decoder,
+            wordTimer: timer
         )
     }
 
@@ -124,7 +164,7 @@ public actor CohereEngine {
         try Task.checkCancellation()
         let totalStart = CFAbsoluteTimeGetCurrent()
         let normalizedLang = try tokenizer.normalizedLanguage(language)
-        let prompt = try tokenizer.promptTokenIDs(language: normalizedLang, mode: mode)
+        _ = try tokenizer.promptTokenIDs(language: normalizedLang, mode: mode)
 
         guard samples.count >= CohereAudioFrontEnd.hopLength else {
             lastTimings = CohereStageTimings(totalSeconds: CFAbsoluteTimeGetCurrent() - totalStart)
@@ -143,37 +183,19 @@ public actor CohereEngine {
 
         for range in ranges {
             try Task.checkCancellation()
-            try autoreleasepool {
-                let chunk = Array(samples[range])
-                let feStart = CFAbsoluteTimeGetCurrent()
-                let (features, _, validFrames) = frontEnd.features(chunk)
-                frontEndSec += CFAbsoluteTimeGetCurrent() - feStart
-                guard validFrames > 0 else { return }
-
-                let encoded = try encoderRunner.encodeAndBuildCrossKV(
-                    features: features,
-                    validFrames: validFrames,
-                    commandQueue: commandQueue
-                )
-                encoderSec += encoded.encoderSeconds
-                crossKVSec += encoded.crossKVSeconds
-
-                guard encoded.encodedFrames > 0 else { return }
-
-                try Task.checkCancellation()
-                let decoded = try decoderRunner.decode(
-                    prompt: prompt,
-                    crossKeys: encoded.keys,
-                    crossValues: encoded.values,
-                    encodedFrames: encoded.encodedFrames,
-                    commandQueue: commandQueue
-                )
-                decoderSec += decoded.decoderSeconds
-                totalTokens += decoded.tokens.count
-
-                let text = tokenizer.decode(tokens: decoded.tokens, skipSpecialTokens: true)
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                texts.append(text)
+            let chunk = Array(samples[range])
+            let decoded = try await decodeWindow(
+                samples: chunk,
+                language: normalizedLang,
+                mode: mode
+            )
+            frontEndSec += decoded.timings.frontEndSeconds
+            encoderSec += decoded.timings.encoderSeconds
+            crossKVSec += decoded.timings.crossKVSeconds
+            decoderSec += decoded.timings.decoderSeconds
+            totalTokens += decoded.tokens.count
+            if !decoded.text.isEmpty {
+                texts.append(decoded.text)
             }
         }
 
@@ -189,6 +211,110 @@ public actor CohereEngine {
         )
 
         return CohereTokenizer.joinChunks(texts, language: normalizedLang)
+    }
+
+    /// Runs a single bounded-window encode + greedy decode pass for live dictation.
+    ///
+    /// - Parameters:
+    ///   - samples: 16 kHz mono Float32 PCM samples for one window (at most 35 s; live windows are ≤ 2 s).
+    ///   - language: One of `ar de el en es fr it ja ko nl pl pt vi zh` (or BCP-47 variant), or `nil` (auto).
+    ///   - mode: `"clean"` or `"verbatim"` prompt slot.
+    ///   - maxNewTokens: Upper bound on generated tokens per window.
+    ///   - stopOnRepetition: Stop early on 4-gram repetition loops.
+    ///   - captureActivations: When `true` and `config.alignmentHead != nil`, reads back encoder
+    ///     blocks `word_timestamp_layer` and `word_boundary_layer` as fp32 alongside the log-mel features.
+    public func decodeWindow(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        maxNewTokens: Int? = nil,
+        stopOnRepetition: Bool = true,
+        captureActivations: Bool = false
+    ) async throws -> CohereWindowResult {
+        try Task.checkCancellation()
+        let totalStart = CFAbsoluteTimeGetCurrent()
+        let normalizedLang = try tokenizer.normalizedLanguage(language)
+        let prompt = try tokenizer.promptTokenIDs(language: normalizedLang, mode: mode)
+
+        guard samples.count >= CohereAudioFrontEnd.hopLength else {
+            let timings = CohereStageTimings(totalSeconds: CFAbsoluteTimeGetCurrent() - totalStart)
+            return CohereWindowResult(text: "", tokens: [], activations: nil, timings: timings)
+        }
+
+        return try autoreleasepool {
+            let feStart = CFAbsoluteTimeGetCurrent()
+            let (features, _, validFrames) = frontEnd.features(samples)
+            let frontEndSec = CFAbsoluteTimeGetCurrent() - feStart
+            guard validFrames > 0 else {
+                let timings = CohereStageTimings(
+                    frontEndSeconds: frontEndSec,
+                    totalSeconds: CFAbsoluteTimeGetCurrent() - totalStart
+                )
+                return CohereWindowResult(text: "", tokens: [], activations: nil, timings: timings)
+            }
+
+            let encoded = try encoderRunner.encodeAndBuildCrossKV(
+                features: features,
+                validFrames: validFrames,
+                commandQueue: commandQueue,
+                captureTiming: captureActivations
+            )
+            guard encoded.encodedFrames > 0 else {
+                let timings = CohereStageTimings(
+                    frontEndSeconds: frontEndSec,
+                    encoderSeconds: encoded.encoderSeconds,
+                    crossKVSeconds: encoded.crossKVSeconds,
+                    totalSeconds: CFAbsoluteTimeGetCurrent() - totalStart
+                )
+                return CohereWindowResult(text: "", tokens: [], activations: nil, timings: timings)
+            }
+
+            try Task.checkCancellation()
+            let decoded = try decoderRunner.decode(
+                prompt: prompt,
+                crossKeys: encoded.keys,
+                crossValues: encoded.values,
+                encodedFrames: encoded.encodedFrames,
+                commandQueue: commandQueue,
+                maxNewTokens: maxNewTokens,
+                stopOnRepetition: stopOnRepetition
+            )
+
+            let text = tokenizer.decode(tokens: decoded.tokens, skipSpecialTokens: true)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+
+            let timings = CohereStageTimings(
+                frontEndSeconds: frontEndSec,
+                encoderSeconds: encoded.encoderSeconds,
+                crossKVSeconds: encoded.crossKVSeconds,
+                decoderSeconds: decoded.decoderSeconds,
+                totalSeconds: CFAbsoluteTimeGetCurrent() - totalStart,
+                generatedTokens: decoded.tokens.count,
+                chunks: 1
+            )
+            return CohereWindowResult(
+                text: text,
+                tokens: decoded.tokens,
+                activations: encoded.timingActivations,
+                timings: timings
+            )
+        }
+    }
+
+    /// Creates a `CohereLiveSession` serialized directly on this engine's dedicated executor,
+    /// timing its commits with the model's word timer.
+    nonisolated public func makeLiveSession(
+        config: CohereLiveConfig = CohereLiveConfig(),
+        language: String?,
+        mode: String = "clean"
+    ) -> CohereLiveSession {
+        CohereLiveSession(
+            engine: self,
+            config: config,
+            language: language,
+            mode: mode,
+            wordTimer: wordTimer
+        )
     }
 
     // MARK: - Metallib discovery

@@ -52,11 +52,14 @@ final class CohereEncoderRunner: @unchecked Sendable {
         let encodedFrames: Int
         let encoderSeconds: Double
         let crossKVSeconds: Double
+        let timingActivations: CohereWindowActivations?
     }
 
     private struct Scratch {
         let hiddenA: CohereBufferSlice
         let hiddenB: CohereBufferSlice
+        let timingCapture: CohereBufferSlice?
+        let boundaryCapture: CohereBufferSlice?
         let workspace: MTLBuffer
 
         // Stage 1 (subsampler) slices inside `workspace`.
@@ -129,6 +132,7 @@ final class CohereEncoderRunner: @unchecked Sendable {
     ) / CohereAudioFrontEnd.hopLength
 
     let config: CohereConfig.Encoder
+    let alignmentConfig: CohereConfig.AlignmentHead?
     let residentScratchBytes: Int
     private let decoderConfig: CohereConfig.Decoder
     private let subsampler: SubsamplerWeights
@@ -201,6 +205,7 @@ final class CohereEncoderRunner: @unchecked Sendable {
             throw CohereError.unsupportedEncoderShape
         }
         self.config = config.encoder
+        self.alignmentConfig = config.alignmentHead
         self.decoderConfig = config.decoder
 
         // Load weight slices.
@@ -398,6 +403,8 @@ final class CohereEncoderRunner: @unchecked Sendable {
         let hiddenBytes = maxEncoded * h * 2
         let hiddenABuf = try makeBuf(hiddenBytes)
         let hiddenBBuf = try makeBuf(hiddenBytes)
+        let timingCaptureBuf: MTLBuffer? = config.alignmentHead != nil ? try makeBuf(hiddenBytes) : nil
+        let boundaryCaptureBuf: MTLBuffer? = config.alignmentHead != nil ? try makeBuf(hiddenBytes) : nil
 
         // Stage 1 (subsampler) layout inside `workspace`.
         var s1Cursor = 0
@@ -458,10 +465,14 @@ final class CohereEncoderRunner: @unchecked Sendable {
             CohereBufferSlice(buffer: buf, offset: span.offset, length: span.length, shape: [])
         }
 
-        let totalScratchBytes = hiddenABuf.length + hiddenBBuf.length + workspace.length
+        let totalScratchBytes = hiddenABuf.length + hiddenBBuf.length
+            + (timingCaptureBuf?.length ?? 0) + (boundaryCaptureBuf?.length ?? 0)
+            + workspace.length
         self.scratch = Scratch(
             hiddenA: CohereBufferSlice(buffer: hiddenABuf, offset: 0, length: hiddenABuf.length, shape: []),
             hiddenB: CohereBufferSlice(buffer: hiddenBBuf, offset: 0, length: hiddenBBuf.length, shape: []),
+            timingCapture: timingCaptureBuf.map { CohereBufferSlice(buffer: $0, offset: 0, length: $0.length, shape: []) },
+            boundaryCapture: boundaryCaptureBuf.map { CohereBufferSlice(buffer: $0, offset: 0, length: $0.length, shape: []) },
             workspace: workspace,
             featF32: sliceOf(workspace, featF32Span),
             featBF16: sliceOf(workspace, featBF16Span),
@@ -491,7 +502,8 @@ final class CohereEncoderRunner: @unchecked Sendable {
     func encodeAndBuildCrossKV(
         features: [Float],
         validFrames: Int,
-        commandQueue: MTLCommandQueue
+        commandQueue: MTLCommandQueue,
+        captureTiming: Bool = false
     ) throws -> EncodedCrossKV {
         try Task.checkCancellation()
         guard validFrames <= Self.maxInputFrames else {
@@ -630,16 +642,24 @@ final class CohereEncoderRunner: @unchecked Sendable {
             let vBuf = scratch.vBuf
 
             guard let cmd = commandQueue.makeCommandBuffer(),
-                  let enc = cmd.makeComputeCommandEncoder()
+                  var enc = cmd.makeComputeCommandEncoder()
             else {
                 throw CohereError.metalCommandFailed("failed to create encoder command buffer")
             }
+
+            let shouldCapture = captureTiming
+                && alignmentConfig != nil
+                && scratch.timingCapture != nil
+                && scratch.boundaryCapture != nil
+            let timingLayer = alignmentConfig?.wordTimestampLayer ?? -1
+            let boundaryLayer = alignmentConfig?.wordBoundaryLayer ?? -1
+            let captureBytes = encodedFrames * hidden * 2
 
             var xBuf = hiddenA
             var outBuf = hiddenB
             var mVal = Int32(encodedFrames)
 
-            for block in blocks {
+            for (blockIndex, block) in blocks.enumerated() {
                 // --- Feed-forward 1 ---
                 encodeRMSNorm(enc, x: xBuf, w: block.normFF1, y: normBuf, m: encodedFrames)
                 try encodeGEMM(enc, x: normBuf, w: block.ff1GateUpW, bias: nil, res: nil, y: wideBuf, m: encodedFrames, k: hidden, n: 2 * inter)
@@ -706,6 +726,32 @@ final class CohereEncoderRunner: @unchecked Sendable {
                 encodeBiasSwiGLU(enc, p: wideBuf, bias: block.ff2GateUpB ?? block.ff2GateUpW, y: midBuf, m: encodedFrames)
                 try encodeGEMM(enc, x: midBuf, w: block.ff2DownW, bias: block.ff2DownB, res: xBuf, y: outBuf, m: encodedFrames, k: inter, n: hidden)
                 swap(&xBuf, &outBuf)
+
+                if shouldCapture && (blockIndex == timingLayer || blockIndex == boundaryLayer) {
+                    enc.endEncoding()
+                    guard let blit = cmd.makeBlitCommandEncoder() else {
+                        throw CohereError.metalCommandFailed("failed to create timing capture blit encoder")
+                    }
+                    if blockIndex == timingLayer, let dst = scratch.timingCapture {
+                        blit.copy(
+                            from: xBuf.buffer, sourceOffset: xBuf.offset,
+                            to: dst.buffer, destinationOffset: dst.offset,
+                            size: captureBytes
+                        )
+                    }
+                    if blockIndex == boundaryLayer, let dst = scratch.boundaryCapture {
+                        blit.copy(
+                            from: xBuf.buffer, sourceOffset: xBuf.offset,
+                            to: dst.buffer, destinationOffset: dst.offset,
+                            size: captureBytes
+                        )
+                    }
+                    blit.endEncoding()
+                    guard let nextEnc = cmd.makeComputeCommandEncoder() else {
+                        throw CohereError.metalCommandFailed("failed to resume encoder compute encoder")
+                    }
+                    enc = nextEnc
+                }
             }
 
             // Final encoder RMSNorm -> outBuf
@@ -719,6 +765,25 @@ final class CohereEncoderRunner: @unchecked Sendable {
             }
 
             try Task.checkCancellation()
+
+            let timingActivations: CohereWindowActivations?
+            if shouldCapture, let tCap = scratch.timingCapture, let bCap = scratch.boundaryCapture {
+                let elemCount = encodedFrames * hidden
+                let timingF32 = Self.readBF16SliceAsFloat32(tCap, count: elemCount)
+                let boundaryF32 = Self.readBF16SliceAsFloat32(bCap, count: elemCount)
+                timingActivations = CohereWindowActivations(
+                    timingHidden: timingF32,
+                    boundaryHidden: boundaryF32,
+                    encoderFrames: encodedFrames,
+                    hiddenSize: hidden,
+                    features: features,
+                    melFrames: features.count / melBins,
+                    melBins: melBins,
+                    validFrames: validFrames
+                )
+            } else {
+                timingActivations = nil
+            }
 
             let encoderSeconds = CFAbsoluteTimeGetCurrent() - encStart
             let crossStart = CFAbsoluteTimeGetCurrent()
@@ -775,9 +840,23 @@ final class CohereEncoderRunner: @unchecked Sendable {
                 values: crossValues,
                 encodedFrames: encodedFrames,
                 encoderSeconds: encoderSeconds,
-                crossKVSeconds: crossKVSeconds
+                crossKVSeconds: crossKVSeconds,
+                timingActivations: timingActivations
             )
         }
+    }
+
+    private static func readBF16SliceAsFloat32(_ slice: CohereBufferSlice, count: Int) -> [Float] {
+        guard count > 0 else { return [] }
+        let ptr = slice.buffer.contents().advanced(by: slice.offset).assumingMemoryBound(to: UInt16.self)
+        var out = [Float](repeating: 0, count: count)
+        out.withUnsafeMutableBufferPointer { dst in
+            guard let base = dst.baseAddress else { return }
+            for i in 0 ..< count {
+                base[i] = CohereBFloat16.toFloat(ptr[i])
+            }
+        }
+        return out
     }
 
     // MARK: - Dispatch helpers

@@ -1,0 +1,746 @@
+import Foundation
+import Synchronization
+import Testing
+@testable import Oppi
+
+// MARK: - Test Doubles
+
+private actor FakeLiveEngine: CohereLiveEngine {
+    struct WindowCall: Sendable {
+        let sampleCount: Int
+        let language: String?
+        let mode: String
+        let maxNewTokens: Int?
+        let captureActivations: Bool
+        let firstSample: Float?
+    }
+
+    var windowHandler: @Sendable (Int, [Float]) async throws -> CohereWindowResult
+    var batchResult: Result<String, Error>
+    private(set) var windowCalls: [WindowCall] = []
+    private(set) var batchCalls: [(sampleCount: Int, language: String?, mode: String)] = []
+
+    init(
+        batchResult: Result<String, Error> = .success("final batch text"),
+        windowHandler: @escaping @Sendable (Int, [Float]) async throws -> CohereWindowResult
+    ) {
+        self.batchResult = batchResult
+        self.windowHandler = windowHandler
+    }
+
+    func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
+        batchCalls.append((samples.count, language, mode))
+        return try batchResult.get()
+    }
+
+    func decodeWindow(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        maxNewTokens: Int?,
+        stopOnRepetition: Bool,
+        captureActivations: Bool
+    ) async throws -> CohereWindowResult {
+        let index = windowCalls.count
+        windowCalls.append(
+            WindowCall(
+                sampleCount: samples.count,
+                language: language,
+                mode: mode,
+                maxNewTokens: maxNewTokens,
+                captureActivations: captureActivations,
+                firstSample: samples.first
+            )
+        )
+        return try await windowHandler(index, samples)
+    }
+}
+
+private struct FakeWordTimer: CohereLiveWordTiming {
+    let timeHandler: @Sendable (CohereWordTargets, CohereWindowActivations) -> CohereWordTimingResult
+
+    func targets(
+        _ text: String,
+        language: String?,
+        endingAt count: (String) -> Int
+    ) -> (targets: CohereWordTargets, ends: [Int]) {
+        let words = text.split(whereSeparator: \.isWhitespace).map(String.init)
+        var targets: CohereWordTargets = []
+        var ends: [Int] = []
+        var running = 0
+        for (idx, word) in words.enumerated() {
+            let c = count(word)
+            running += c
+            targets.append((word: word, labels: c > 0 ? [idx + 1] : []))
+            ends.append(running)
+        }
+        return (targets, ends)
+    }
+
+    func time(_ targets: CohereWordTargets, window: CohereWindowActivations) -> CohereWordTimingResult {
+        timeHandler(targets, window)
+    }
+}
+
+private func makeToneSamples(count: Int, amplitude: Float) -> [Float] {
+    guard count > 0 else { return [] }
+    return (0 ..< count).map { i in
+        amplitude * sin(2 * Float.pi * 440 * Float(i) / Float(CohereAudioFrontEnd.sampleRate))
+    }
+}
+
+// MARK: - 1. CohereTextAgreement (ported Yuwp behavior)
+
+@Suite("Cohere text agreement")
+struct CohereTextAgreementTests {
+    @Test func commitsAnAgreedPrefixAndHoldsTheNewestWord() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("And").isEmpty)
+        #expect(agreement.apply("And so").isEmpty)
+        #expect(agreement.apply("And so my") == "And")
+        #expect(agreement.apply("And so my fellow") == "so")
+        #expect(agreement.committedText == "And so")
+        #expect(agreement.activeTail == "my fellow")
+    }
+
+    @Test func anchorsOnTheLastRunOfCommittedText() {
+        #expect(
+            CohereTextAgreement.anchor(
+                committed: ["one", "two"],
+                hypothesis: ["one", "two", "three", "one", "two", "four"]
+            ) == 5
+        )
+        var agreement = CohereTextAgreement(holdback: 0, characterMode: false)
+        #expect(agreement.apply("one two", forced: true) == "one two")
+        #expect(agreement.apply("one two three one two four").isEmpty)
+        #expect(agreement.activeTail == "four")
+    }
+
+    @Test func aRecurringSingleWordIsNoAnchor() {
+        #expect(
+            CohereTextAgreement.anchor(
+                committed: ["I", "saw", "the"],
+                hypothesis: ["cat", "sat", "on", "the", "mat"]
+            ) == nil
+        )
+        var agreement = CohereTextAgreement(holdback: 0, characterMode: false)
+        #expect(agreement.apply("I saw the", forced: true) == "I saw the")
+        #expect(agreement.apply("cat sat on the mat").isEmpty)
+        #expect(agreement.activeTail.isEmpty)
+        #expect(agreement.apply("saw the cat sat on the mat").isEmpty)
+        #expect(agreement.activeTail == "cat sat on the mat")
+        #expect(CohereTextAgreement.anchor(committed: ["the"], hypothesis: ["the", "cat"]) == 1)
+    }
+
+    @Test func anchorsOnCommittedTextInsteadOfCommittingItTwice() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("And so, my fellow", forced: true) == "And so, my")
+        #expect(agreement.committedText == "And so, my")
+        #expect(agreement.apply("so, my fellow Americans, ask").isEmpty)
+        #expect(agreement.apply("so, my fellow Americans, ask") == "fellow Americans,")
+        #expect(agreement.committedText == "And so, my fellow Americans,")
+    }
+
+    @Test func agreementsSurvivePunctuationAndCaseRewrites() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("Ask not.", forced: true) == "Ask")
+        #expect(agreement.apply("ask not!").isEmpty)
+        #expect(agreement.apply("ask not! really").isEmpty)
+        #expect(agreement.apply("ask not! really") == "not!")
+        #expect(agreement.committedText == "Ask not!")
+    }
+
+    @Test func chineseAgreesOnCharactersAndHoldsOneCharacter() {
+        #expect(CohereTextAgreement.usesCharacters(language: "Chinese", sample: "甚至"))
+        #expect(CohereTextAgreement.usesCharacters(language: "zh", sample: ""))
+        #expect(!CohereTextAgreement.usesCharacters(language: "English", sample: "even so"))
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: true)
+        #expect(agreement.apply("甚至").isEmpty)
+        #expect(agreement.apply("甚至出") == "甚")
+        #expect(agreement.apply("甚至出现") == "至")
+        #expect(agreement.committedText == "甚至")
+        #expect(agreement.activeTail == "出现")
+    }
+
+    @Test func unhintedJapaneseAgreesOnKanaCharactersAndHoldsOneCharacter() {
+        #expect(CohereTextAgreement.usesCharacters(language: nil, sample: "おはようございます"))
+        #expect(CohereTextAgreement.usesCharacters(language: nil, sample: "今日は良い天気です。"))
+        #expect(
+            CohereTextAgreement.units("今日は良い天気です。", characterMode: true)
+                == ["今", "日", "は", "良", "い", "天", "気", "で", "す。"]
+        )
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: true)
+        #expect(agreement.apply("おはよう").isEmpty)
+        #expect(agreement.apply("おはようございます") == "おはよ")
+        #expect(agreement.committedText == "おはよ")
+    }
+
+    @Test func chinesePunctuationSurvivesSlidingWindows() {
+        #expect(CohereTextAgreement.units("你好，世界。", characterMode: true) == ["你", "好，", "世", "界。"])
+        #expect(CohereTextAgreement.normalized(["好，", "界。"]) == ["好", "界"])
+
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: true)
+        #expect(agreement.apply("你好，世界。", forced: true) == "你好，世")
+        #expect(agreement.activeTail == "界。")
+        #expect(agreement.apply("好，世界。但是，我不想去").isEmpty)
+        #expect(agreement.apply("好，世界。但是，我不想去") == "界。但是，我不想")
+        #expect(agreement.committedText == "你好，世界。但是，我不想")
+        #expect(agreement.activeTail == "去")
+
+        var comma = CohereTextAgreement(holdback: 0, characterMode: true)
+        #expect(comma.apply("你好，", forced: true) == "你好，")
+        #expect(comma.apply("你好世界").isEmpty)
+        #expect(comma.apply("你好世界") == "世界")
+        #expect(comma.committedText == "你好，世界")
+    }
+
+    @Test func anExplicitLanguageDecidesTheScript() {
+        #expect(CohereTextAgreement.charactersForLanguage(nil) == nil)
+        #expect(CohereTextAgreement.charactersForLanguage("ja-JP") == true)
+        #expect(CohereTextAgreement.charactersForLanguage("Chinese") == true)
+        #expect(CohereTextAgreement.charactersForLanguage("EN") == false)
+        #expect(CohereTextAgreement.usesCharacters(language: nil, sample: "今日は 良い天気です"))
+        #expect(!CohereTextAgreement.usesCharacters(language: nil, sample: "ChatGPT 的 API"))
+        #expect(!CohereTextAgreement.usesCharacters(language: "en-US", sample: "おはよう"))
+        #expect(CohereTextAgreement.usesCharacters(language: "zh-CN", sample: "hello"))
+    }
+
+    @Test func aDiscardedPreviewLeavesNoTail() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("Yeah.", commits: false).isEmpty)
+        #expect(agreement.activeTail == "Yeah.")
+        #expect(!agreement.lastPreviewAnchored)
+        agreement.discardActiveTail()
+        #expect(agreement.activeTail.isEmpty)
+        #expect(agreement.committedText.isEmpty)
+
+        var anchored = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(anchored.apply("one two three", forced: true) == "one two")
+        #expect(anchored.apply("one two three four", commits: false).isEmpty)
+        #expect(anchored.lastPreviewAnchored)
+        #expect(anchored.activeTail == "three four")
+    }
+
+    @Test func forcedCommitDrainsTheWindowAndKeepsTheHeldWord() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("one two three", forced: true) == "one two")
+        #expect(agreement.committedText == "one two")
+        #expect(agreement.activeTail == "three")
+        #expect(agreement.apply("one two three four").isEmpty)
+        #expect(agreement.apply("one two three four") == "three")
+        #expect(agreement.committedText == "one two three")
+        #expect(agreement.activeTail == "four")
+    }
+
+    @Test func anUnanchoredForcedCommitSkipsTheContextTimingPlaces() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("his solo music didn't do", forced: true) == "his solo music didn't")
+        #expect(agreement.apply("sic didn't do overly well", forced: true, spokenBefore: 2) == "do overly")
+        #expect(agreement.lastOverlap == 2)
+        #expect(agreement.committedText == "his solo music didn't do overly")
+    }
+
+    @Test func anUntimedLeadingUnitIsNotSkippedAsSpoken() {
+        let committedMiddle = 1.0
+        #expect(
+            CohereLiveSession.spokenBefore(
+                [nil, (start: 0.5, end: 0.7), (start: 1.2, end: 1.4)],
+                committedMiddle: committedMiddle
+            ) == 0
+        )
+        #expect(
+            CohereLiveSession.spokenBefore(
+                [(start: 0.5, end: 0.7), nil, (start: 0.8, end: 0.9)],
+                committedMiddle: committedMiddle
+            ) == 1
+        )
+        #expect(
+            CohereLiveSession.spokenBefore(
+                [(start: 0.5, end: 0.7), (start: 0.8, end: 0.9), (start: 1.2, end: 1.4)],
+                committedMiddle: committedMiddle
+            ) == 2
+        )
+    }
+
+    @Test func aReleasedForcedCommitKeepsNothingBack() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(
+            agreement.apply("And so, my fellow Americans,", forced: true, releasingHeld: true)
+                == "And so, my fellow Americans,"
+        )
+        #expect(agreement.activeTail.isEmpty)
+    }
+
+    private static func starts(_ units: [String]) -> [Int] {
+        CohereLiveSession.positions(units.map(CohereLiveSession.comparableCount))
+    }
+
+    private static func makeSplit(
+        _ targets: CohereWordTargets,
+        _ words: [CohereTimedWord],
+        total: Int
+    ) -> CohereLiveSession.TimedSplit? {
+        let ends = starts(targets.map(\.word)).dropFirst()
+        return CohereLiveSession.TimedSplit(targets: targets, ends: Array(ends), words: words, total: total)
+    }
+
+    @Test func theBoundaryIsTheEndOfTheLastCommittedWord() throws {
+        let units = ["And", "so,", "my", "fellow", "Americans,", "—", "ask"]
+        let targets: CohereWordTargets = units.map { ($0, $0 == "—" ? [] : [1]) }
+        let timed = [
+            CohereTimedWord(text: "And", start: 0.10, end: 0.20),
+            CohereTimedWord(text: "so,", start: 0.20, end: 0.35),
+            CohereTimedWord(text: "my", start: 0.40, end: 0.50),
+            CohereTimedWord(text: "fellow", start: 0.50, end: 0.70),
+            CohereTimedWord(text: "Americans,", start: 0.70, end: 0.95),
+            CohereTimedWord(text: "ask", start: 1.00, end: 1.10),
+        ]
+        let unitStarts = Self.starts(units)
+        let split = try #require(Self.makeSplit(targets, timed, total: unitStarts.last ?? 0))
+        let placed = CohereLiveSession.placeCommit(
+            unitStarts: unitStarts,
+            committed: 2 ..< 6,
+            split: split,
+            timedFrom: 5
+        )
+        #expect(placed.last?.start == 0.70 && placed.last?.end == 0.95)
+        #expect(placed.words.map(\.text) == ["my", "fellow", "Americans,"])
+        #expect(placed.timedThrough == 22)
+    }
+
+    @Test func aSplitTokenPlacesTheBoundaryInsideItAndIsReportedWhole() throws {
+        let unitStarts = Self.starts(["わ", "け", "で", "す。"])
+        let split = try #require(
+            Self.makeSplit(
+                [("わけ", [1, 2]), ("です", [3, 4]), ("。", [])],
+                [
+                    CohereTimedWord(text: "わけ", start: 1.0, end: 1.5),
+                    CohereTimedWord(text: "です", start: 2.0, end: 2.5),
+                ],
+                total: unitStarts.last ?? 0
+            )
+        )
+        let first = CohereLiveSession.placeCommit(
+            unitStarts: unitStarts,
+            committed: 0 ..< 3,
+            split: split,
+            timedFrom: 0
+        )
+        #expect(first.last?.start == 2.0 && first.last?.end == 2.25)
+        #expect(first.words.map(\.text) == ["わけ"])
+        #expect(first.timedThrough == 2)
+
+        let restStarts = Self.starts(["で", "す。"])
+        let rest = CohereLiveSession.placeCommit(
+            unitStarts: restStarts,
+            committed: 1 ..< 2,
+            split: try #require(
+                Self.makeSplit(
+                    [("です", [3, 4]), ("。", [])],
+                    [CohereTimedWord(text: "です", start: 2.0, end: 2.5)],
+                    total: restStarts.last ?? 0
+                )
+            ),
+            timedFrom: 0
+        )
+        #expect(rest.last?.start == 2.0 && rest.last?.end == 2.5)
+        #expect(rest.words.map(\.text) == ["です"])
+    }
+
+    @Test func unitsTakeTheirShareOfTheirWordsTimeAndMismatchedSplitsPlaceNothing() throws {
+        let unitStarts = Self.starts(["わ", "け", "で", "す。", "「"])
+        let split = try #require(
+            Self.makeSplit(
+                [("わけ", [1, 2]), ("です", [3, 4]), ("。「", [])],
+                [
+                    CohereTimedWord(text: "わけ", start: 1.0, end: 1.5),
+                    CohereTimedWord(text: "です", start: 2.0, end: 2.5),
+                ],
+                total: unitStarts.last ?? 0
+            )
+        )
+        let times = CohereLiveSession.unitTimes(unitStarts: unitStarts, split: split)
+        #expect(times.map { $0?.start } == [1.0, 1.25, 2.0, 2.25, nil])
+        #expect(times.map { $0?.end } == [1.25, 1.5, 2.25, 2.5, nil])
+
+        #expect(Self.makeSplit([("one", [1])], [CohereTimedWord(text: "one", start: 0, end: 0.2)], total: 6) == nil)
+        #expect(Self.makeSplit([("one", [1]), ("two", [2])], [], total: 6) == nil)
+    }
+}
+
+// MARK: - 2. CohereLiveSession Behavior Tests
+
+@Suite("Cohere live session")
+struct CohereLiveSessionTests {
+    @Test("RMS speech gate respects default 0.010 and injectable threshold, and holds commits until 0.5 s speech")
+    func speechGateAndMinimumSpeechDuration() async throws {
+        #expect(abs(CohereLiveConfig.defaultSpeechRMSThreshold - 0.010) < 1e-6)
+
+        let engine = FakeLiveEngine { _, _ in
+            CohereWindowResult(text: "hello world", tokens: [1, 2])
+        }
+        let config = CohereLiveConfig(speechRMSThreshold: 0.05)
+        let session = CohereLiveSession(engine: engine, config: config, language: "en", mode: "clean")
+        let stepSamples = 2_560 // 160 ms
+
+        // Below injectable threshold (RMS ~ 0.014 < 0.05): never decodes.
+        let quiet = makeToneSamples(count: stepSamples, amplitude: 0.02)
+        let quietStep = try await session.processChunk(quiet)
+        #expect(!quietStep.didDecode)
+        #expect(await session.decodeCount == 0)
+
+        // Above threshold (RMS ~ 0.14 >= 0.05): first 2 chunks = 0.32 s (< 0.5 s) -> preview only, no commit.
+        let loud = makeToneSamples(count: stepSamples, amplitude: 0.20)
+        let s1 = try await session.processChunk(loud)
+        #expect(s1.didDecode)
+        #expect(s1.committedText.isEmpty)
+        #expect(s1.activeText == "hello world")
+
+        let s2 = try await session.processChunk(loud)
+        #expect(s2.didDecode)
+        #expect(s2.committedText.isEmpty)
+        #expect(s2.activeText == "hello world")
+
+        // 3rd loud chunk = 0.48 s (7,680 < 8,000 samples): still preview.
+        let s3 = try await session.processChunk(loud)
+        #expect(s3.committedText.isEmpty)
+
+        // 4th loud chunk = 0.64 s (>= 0.5 s = 8,000 samples): agrees with previous preview and commits "hello", holds "world".
+        let s4 = try await session.processChunk(loud)
+        #expect(s4.committedText == "hello")
+        #expect(s4.activeText == "world")
+        #expect(s4.fullText == "hello world")
+
+        let metrics = await session.metricsSnapshot()
+        #expect(metrics.decodeCount == 4)
+        #expect(metrics.firstCommittedAudioSeconds != nil)
+    }
+
+    @Test("Step coalescing decodes all pending audio in one step when a step overruns cadence")
+    func stepCoalescingAbsorbsBacklog() async throws {
+        let engine = FakeLiveEngine { _, _ in
+            CohereWindowResult(text: "one two three", tokens: [1, 2, 3])
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let stepSamples = 2_560
+
+        // Enqueue 3 full steps of speech before running `stepIfReady()`.
+        let loud = makeToneSamples(count: stepSamples, amplitude: 0.20)
+        session.enqueueAudio(loud)
+        session.enqueueAudio(loud)
+        session.enqueueAudio(loud)
+
+        let result = try #require(try await session.stepIfReady())
+        #expect(result.didDecode)
+        #expect(result.audioEndSample == stepSamples * 3)
+        #expect(result.coalescedSteps == 2)
+        #expect(await session.decodeCount == 1)
+        #expect(await session.stepsCoalesced == 2)
+        #expect(await engine.windowCalls.count == 1)
+        #expect(await engine.windowCalls.first?.sampleCount == stepSamples * 3)
+    }
+
+    @Test("Re-base with fake word timer trims window to committed boundary + 0.8 s context")
+    func rebaseWithFakeWordTimer() async throws {
+        let capturedWindows = Mutex<Int>(0)
+        let engine = FakeLiveEngine { stepIdx, samples in
+            let activations = CohereWindowActivations(
+                timingHidden: [Float](repeating: 0.1, count: 16),
+                boundaryHidden: [Float](repeating: 0.2, count: 16),
+                encoderFrames: 4,
+                hiddenSize: 4,
+                features: [Float](repeating: 0, count: 32),
+                melFrames: 4,
+                melBins: 8,
+                validFrames: 4
+            )
+            // After commit, next window reflects trimmed audio.
+            let text = stepIdx < 4 ? "alpha beta gamma delta" : "beta gamma delta epsilon"
+            _ = samples
+            return CohereWindowResult(text: text, tokens: [1, 2, 3, 4], activations: activations)
+        }
+
+        let timer = FakeWordTimer { targets, _ in
+            capturedWindows.withLock { $0 += 1 }
+            // Place words late enough in the 2 s window so boundary - 0.8 s > 0:
+            // alpha 0.4-0.7, beta 0.7-1.0, gamma 1.0-1.3, delta 1.3-1.5
+            let slots: [(Double, Double)] = [(0.4, 0.7), (0.7, 1.0), (1.0, 1.3), (1.3, 1.5)]
+            let words = targets.enumerated().compactMap { idx, item -> CohereTimedWord? in
+                guard !item.labels.isEmpty, idx < slots.count else { return nil }
+                return CohereTimedWord(text: item.word, start: slots[idx].0, end: slots[idx].1)
+            }
+            return CohereWordTimingResult(words: words, ctcWords: words, error: nil)
+        }
+
+        let session = CohereLiveSession(
+            engine: engine,
+            language: "en",
+            mode: "clean",
+            wordTimer: timer
+        )
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+
+        // Steps 0..2 accumulate 0.48 s (< 0.5 s, preview only).
+        for _ in 0 ..< 3 {
+            _ = try await session.processChunk(loud)
+        }
+        // Step 3 reaches 0.64 s (>= 0.5 s): commits "alpha beta gamma", holds "delta".
+        // Fake timer places "gamma" ending at 1.3 s -> clamped to audio end (0.64 s).
+        // Let's feed up to 1.60 s (10 steps) so boundary 1.3 s - 0.8 s = 0.5 s (8,000 samples) advances windowStart!
+        let step3 = try await session.processChunk(loud)
+        #expect(step3.committedText == "alpha beta gamma")
+        #expect(step3.activeText == "delta")
+
+        // Feed 6 more chunks (reaching 1.60 s = 25,600 samples) and commit "delta" (end = 1.5 s -> boundary = 24,000,
+        // nextWindowStart = 24,000 - 12,800 = 11,200).
+        var lastStep = step3
+        for _ in 0 ..< 6 {
+            lastStep = try await session.processChunk(loud)
+        }
+        #expect(capturedWindows.withLock { $0 } > 0)
+        #expect(await engine.windowCalls.allSatisfy { $0.captureActivations })
+        #expect(lastStep.boundarySample > 0)
+        #expect(lastStep.windowStartSample > 0, "Expected windowStart to advance from timer boundary + 0.8 s context")
+        #expect(await !session.committedWords.isEmpty)
+    }
+
+    @Test("Without word timer, window drains at 2 s cap and never exceeds windowSamples")
+    func noTimerDrainsAtWindowCap() async throws {
+        let engine = FakeLiveEngine { callIdx, _ in
+            CohereWindowResult(text: "word\(callIdx) tail", tokens: [1, 2])
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean", wordTimer: nil)
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+
+        // Feed 3.2 s (20 steps of 160 ms), exceeding the 2.0 s cap (32,000 samples).
+        for _ in 0 ..< 20 {
+            _ = try await session.processChunk(loud)
+        }
+
+        let calls = await engine.windowCalls
+        #expect(calls.allSatisfy { !$0.captureActivations })
+        #expect(calls.allSatisfy { $0.sampleCount <= 32_000 })
+        #expect(await !session.committedSegmentText().isEmpty)
+    }
+
+    @Test("finishOnStop decodes the audio no step has seen and settles the live text")
+    func finishOnStopDecodesTheTail() async throws {
+        let engine = FakeLiveEngine { index, _ in
+            CohereWindowResult(text: index < 4 ? "hello world" : "hello world again", tokens: [1, 2])
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+
+        for _ in 0 ..< 4 {
+            _ = try await session.processChunk(loud)
+        }
+        #expect(await session.committedSegmentText() == "hello")
+        #expect(await session.activeSegmentText() == "world")
+
+        // 100 ms more audio is less than a step: only stop decodes it.
+        session.enqueueAudio(makeToneSamples(count: 1_600, amplitude: 0.20))
+        let stop = try await session.finishOnStop()
+        #expect(await engine.windowCalls.count == 5)
+        #expect(await engine.windowCalls.last?.sampleCount == 2_560 * 4 + 1_600)
+        #expect(stop.text == "hello world again")
+        #expect(await session.committedSegmentText() == "hello world again")
+        #expect(await session.activeSegmentText().isEmpty)
+        #expect(await engine.batchCalls.isEmpty)
+    }
+
+    @Test("A long take holds about two windows of audio, and each window decodes the right samples")
+    func longTakeHoldsOnlyTheWindow() async throws {
+        // Every sample carries its own position, so a window's first sample says where it starts.
+        let engine = FakeLiveEngine { _, samples in
+            CohereWindowResult(text: "\(samples.count)", tokens: [1])
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let chunk = 2_560
+        var maxHeld = 0
+        for step in 0 ..< 250 { // 40 s
+            let base = step * chunk
+            let samples = (0 ..< chunk).map { 0.2 + Float(base + $0) * 1e-6 }
+            let result = try await session.processChunk(samples)
+            maxHeld = max(maxHeld, await session.heldAudioSampleCount)
+            let expectedFirst = 0.2 + Float(result.windowStartSample) * 1e-6
+            let window = try #require(await engine.windowCalls.last)
+            #expect(window.sampleCount == result.audioEndSample - result.windowStartSample)
+            #expect(abs((window.firstSample ?? -1) - expectedFirst) < 5e-7)
+        }
+        #expect(maxHeld <= 2 * 32_000 + chunk)
+    }
+
+    @Test("The RMS speech gate commits the same words whether the tap delivers 160 ms or 300 ms chunks")
+    func speechGateMatchesAcrossTapChunkSizes() async throws {
+        let quiet = [Float](repeating: 0.003, count: 16_000)
+        let audio = quiet + CohereLiveTimingFixture.speak(wordCount: 8) + quiet
+
+        func run(chunk: Int) async throws -> (text: String, firstDecodeEnd: Int?) {
+            let timer = try CohereLiveTimingFixture.timer()
+            let engine = FakeLiveEngine { _, samples in CohereLiveTimingFixture.recognize(samples) }
+            let session = CohereLiveSession(engine: engine, language: "en", mode: "verbatim", wordTimer: timer)
+            var firstDecodeEnd: Int?
+            var offset = 0
+            while offset < audio.count {
+                let end = min(offset + chunk, audio.count)
+                let step = try await session.processChunk(Array(audio[offset ..< end]))
+                if firstDecodeEnd == nil, step.didDecode { firstDecodeEnd = step.audioEndSample }
+                offset = end
+            }
+            return (try await session.finishOnStop().text, firstDecodeEnd)
+        }
+
+        let yuwpSized = try await run(chunk: 2_560)
+        let tapSized = try await run(chunk: 4_800)
+        #expect(yuwpSized.text == "a b c d e f g h")
+        #expect(tapSized.text == yuwpSized.text)
+        // Neither decodes the leading second of room tone; both start within one tap chunk of speech.
+        for first in [yuwpSized.firstDecodeEnd, tapSized.firstDecodeEnd] {
+            let end = try #require(first)
+            #expect(end > 16_000 && end <= 16_000 + 4_800 + 2_560)
+        }
+    }
+
+    @Test("The real word timer re-bases the window past the cap without repeating or dropping words")
+    func realWordTimerCommitsEachWordOnce() async throws {
+        let timer = try CohereLiveTimingFixture.timer()
+        let engine = FakeLiveEngine { _, samples in
+            CohereLiveTimingFixture.recognize(samples)
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "verbatim", wordTimer: timer)
+        let audio = CohereLiveTimingFixture.speak(wordCount: 8)
+
+        var offset = 0
+        while offset < audio.count {
+            let end = min(offset + 2_560, audio.count)
+            _ = try await session.processChunk(Array(audio[offset ..< end]))
+            offset = end
+        }
+        let stop = try await session.finishOnStop()
+
+        // 5.76 s of speech is longer than the 2 s window, so the window is re-based on timed
+        // boundaries mid-take. The 0.8 s context then holds one committed word, too few for
+        // agreement to anchor on: timing must skip it as spoken (without a timer the take
+        // reads "a b c d d e f"). Every word survives exactly once.
+        let calls = await engine.windowCalls
+        #expect(calls.allSatisfy { $0.sampleCount <= 32_000 && $0.captureActivations })
+        #expect(stop.text == "a b c d e f g h")
+        let words = await session.committedWords
+        #expect(words.map(\.text) == Array("abcdefg").map(String.init))
+        #expect(zip(words, words.dropFirst()).allSatisfy { $0.end <= $1.start })
+    }
+}
+
+/// A real `CohereWordTimer` on tiny heads and tokenizers, and a recognizer that "hears" it.
+///
+/// Speech is word `k` (letter `a` + k) held for 8 encoder frames (640 ms) at level
+/// `0.1 + 0.05 k`, then one 80 ms frame at 0.02 (still speech to the RMS gate, but a
+/// blank to the timer). `recognize` decodes any window of that audio the way the
+/// encoder + decoder would: one word per run of a level, cut words included, with
+/// timing activations whose timestamp head picks the frame's word (or blank).
+enum CohereLiveTimingFixture {
+    static let letters = Array("abcdefgh").map(String.init)
+    static let framesPerWord = 9
+    static let samplesPerFrame = CohereAudioFrontEnd.hopLength * 8
+
+    static func speak(wordCount: Int) -> [Float] {
+        var audio: [Float] = []
+        for word in 0 ..< wordCount {
+            audio += [Float](repeating: 0.1 + 0.05 * Float(word), count: samplesPerFrame * (framesPerWord - 1))
+            audio += [Float](repeating: 0.02, count: samplesPerFrame)
+        }
+        return audio
+    }
+
+    static func recognize(_ samples: [Float]) -> CohereWindowResult {
+        let blank = letters.count
+        let classes = blank + 1
+        let validFrames = samples.count / CohereAudioFrontEnd.hopLength
+        let encoderFrames = (validFrames + 7) / 8
+        var hidden = [Float](repeating: 0, count: encoderFrames * classes)
+        var words: [String] = []
+        var previous = blank
+        for frame in 0 ..< encoderFrames {
+            let level = samples[min(frame * samplesPerFrame + samplesPerFrame / 2, samples.count - 1)]
+            let word = level < 0.05 ? blank : Int(((level - 0.1) / 0.05).rounded())
+            hidden[frame * classes + word] = 1
+            if word != blank, word != previous { words.append(letters[word]) }
+            previous = word
+        }
+        let activations = CohereWindowActivations(
+            timingHidden: hidden,
+            boundaryHidden: hidden,
+            encoderFrames: encoderFrames,
+            hiddenSize: classes,
+            features: [Float](repeating: 0, count: validFrames + 1),
+            melFrames: validFrames + 1,
+            melBins: 1,
+            validFrames: validFrames
+        )
+        return CohereWindowResult(text: words.joined(separator: " "), tokens: words.indices.map { $0 }, activations: activations)
+    }
+
+    static func timer() throws -> CohereWordTimer {
+        let classes = letters.count + 1
+        let boundaryHidden = 2
+        let config = CohereConfig.AlignmentHead(
+            wordTimestampLayer: 0,
+            vocabSize: classes,
+            wordBoundaryLayer: 0,
+            hiddenSize: boundaryHidden,
+            kernelSize: 3,
+            wordBoundaryDilations: []
+        )
+        var timestampWeight = [Float](repeating: 0, count: classes * classes)
+        for c in 0 ..< classes { timestampWeight[c * classes + c] = 10 }
+        // A flat boundary head: word edges come from the timestamp head's CTC anchors.
+        let heads = try CohereAlignmentHeads(
+            config: config,
+            encoderHiddenSize: classes,
+            melBins: 1,
+            subframes: 8,
+            timestampWeight: timestampWeight,
+            timestampBias: [Float](repeating: 0, count: classes),
+            encProjWeight: [Float](repeating: 0, count: boundaryHidden * classes),
+            encProjBias: [Float](repeating: 0, count: boundaryHidden),
+            subframeEmbeddings: [Float](repeating: 0, count: 8 * boundaryHidden),
+            melProjWeight: [Float](repeating: 0, count: 3 * boundaryHidden),
+            melProjBias: [Float](repeating: 0, count: boundaryHidden),
+            blocks: [],
+            classifierWeight: [Float](repeating: 0, count: 2 * boundaryHidden),
+            classifierBias: [0, 0]
+        )
+        var mainVocab: [String: Int] = ["<unk>": 0, "▁": 1]
+        var merges: [[String]] = []
+        var alignmentVocab: [String: Int] = ["▁": letters.count]
+        for (index, letter) in letters.enumerated() {
+            mainVocab[letter] = 10 + index
+            mainVocab["▁" + letter] = 30 + index
+            merges.append(["▁", letter])
+            alignmentVocab[letter] = index
+        }
+        return try CohereWordTimer(
+            heads: heads,
+            tokenizer: tokenizer(vocab: mainVocab, merges: merges),
+            alignmentTokenizer: tokenizer(vocab: alignmentVocab, merges: []),
+            parameters: CohereWordTimer.Parameters()
+        )
+    }
+
+    private static func tokenizer(vocab: [String: Int], merges: [[String]]) throws -> CohereTokenizer {
+        let root: [String: Any] = [
+            "normalizer": [
+                "type": "Sequence",
+                "normalizers": [
+                    ["type": "Prepend", "prepend": "▁"],
+                    ["type": "Replace", "pattern": ["String": " "], "content": "▁"],
+                ],
+            ],
+            "model": ["type": "BPE", "vocab": vocab, "merges": merges],
+        ]
+        return try CohereTokenizer(
+            tokenizerJSON: JSONSerialization.data(withJSONObject: root),
+            processorConfigJSON: nil
+        )
+    }
+}

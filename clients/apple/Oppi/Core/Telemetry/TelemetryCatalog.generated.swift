@@ -684,6 +684,16 @@ enum TelemetryTag {
         case unsupported
     }
 
+    /// Which final pass produced an on-device live dictation take's text, and why: stop (the Cohere batch pass after live text, or after live paused when the app unloaded the model or went inactive), thermal (live partials stopped at serious or critical heat, then the Cohere batch pass), thermal_critical (still critical at stop: Apple's offline pass), engine_error (the Cohere engine failed or could not load: Apple's offline pass), memory (the model could not load under the 1.5x memory gate, at take start or at stop: Apple's offline pass), batch_error (the Cohere batch pass failed: Apple's offline pass).
+    enum LiveFinalPass: String, Sendable, CaseIterable {
+        case stop
+        case thermal
+        case thermalCritical = "thermal_critical"
+        case engineError = "engine_error"
+        case memory
+        case batchError = "batch_error"
+    }
+
     /// What ended a dictation take without the person's Stop or Cancel: another audio session (a call, Siri, another app), a microphone route that went away, or the speech backend or its connection failing.
     enum Interruption: String, Sendable, CaseIterable {
         case audioSession = "audio_session"
@@ -2923,6 +2933,15 @@ struct AppDictationEnd: TelemetryEvent {
     let resultUpdates: Int
     let previewFinalDeltaRatio: Double
     let inputLevelPeakRatio: Double
+    let stepP50Ms: Double?
+    let stepP99Ms: Double?
+    let stepsCoalesced: Int?
+    let firstCommittedMs: Double?
+    let thermalState: Int?
+    let decodeCount: Int?
+    let thermalStateMax: Int?
+    let thermalFallback: Bool?
+    let memoryPeakMb: Double?
     let voiceEngine: TelemetryTag.VoiceEngine
     let locale: String?
     let trigger: String?
@@ -2936,6 +2955,7 @@ struct AppDictationEnd: TelemetryEvent {
     let audioInputs: String?
     let audioOutputs: String?
     let audioRoute: TelemetryTag.AudioRoute?
+    let liveFinalPass: TelemetryTag.LiveFinalPass?
 
     init(
         finalizeMs: Double,
@@ -2944,6 +2964,15 @@ struct AppDictationEnd: TelemetryEvent {
         resultUpdates: Int,
         previewFinalDeltaRatio: Double,
         inputLevelPeakRatio: Double,
+        stepP50Ms: Double? = nil,
+        stepP99Ms: Double? = nil,
+        stepsCoalesced: Int? = nil,
+        firstCommittedMs: Double? = nil,
+        thermalState: Int? = nil,
+        decodeCount: Int? = nil,
+        thermalStateMax: Int? = nil,
+        thermalFallback: Bool? = nil,
+        memoryPeakMb: Double? = nil,
         voiceEngine: TelemetryTag.VoiceEngine,
         locale: String? = nil,
         trigger: String? = nil,
@@ -2956,7 +2985,8 @@ struct AppDictationEnd: TelemetryEvent {
         audioMode: String? = nil,
         audioInputs: String? = nil,
         audioOutputs: String? = nil,
-        audioRoute: TelemetryTag.AudioRoute? = nil
+        audioRoute: TelemetryTag.AudioRoute? = nil,
+        liveFinalPass: TelemetryTag.LiveFinalPass? = nil
     ) {
         self.finalizeMs = finalizeMs
         self.sessionMs = sessionMs
@@ -2964,6 +2994,15 @@ struct AppDictationEnd: TelemetryEvent {
         self.resultUpdates = resultUpdates
         self.previewFinalDeltaRatio = previewFinalDeltaRatio
         self.inputLevelPeakRatio = inputLevelPeakRatio
+        self.stepP50Ms = stepP50Ms
+        self.stepP99Ms = stepP99Ms
+        self.stepsCoalesced = stepsCoalesced
+        self.firstCommittedMs = firstCommittedMs
+        self.thermalState = thermalState
+        self.decodeCount = decodeCount
+        self.thermalStateMax = thermalStateMax
+        self.thermalFallback = thermalFallback
+        self.memoryPeakMb = memoryPeakMb
         self.voiceEngine = voiceEngine
         self.locale = locale
         self.trigger = trigger
@@ -2977,6 +3016,7 @@ struct AppDictationEnd: TelemetryEvent {
         self.audioInputs = audioInputs
         self.audioOutputs = audioOutputs
         self.audioRoute = audioRoute
+        self.liveFinalPass = liveFinalPass
     }
 
     var fieldValues: [String: Double] {
@@ -2987,6 +3027,15 @@ struct AppDictationEnd: TelemetryEvent {
         values["result_updates"] = Double(resultUpdates)
         values["preview_final_delta_ratio"] = previewFinalDeltaRatio
         values["input_level_peak_ratio"] = inputLevelPeakRatio
+        if let stepP50Ms { values["step_p50_ms"] = stepP50Ms }
+        if let stepP99Ms { values["step_p99_ms"] = stepP99Ms }
+        if let stepsCoalesced { values["steps_coalesced"] = Double(stepsCoalesced) }
+        if let firstCommittedMs { values["first_committed_ms"] = firstCommittedMs }
+        if let thermalState { values["thermal_state"] = Double(thermalState) }
+        if let decodeCount { values["decode_count"] = Double(decodeCount) }
+        if let thermalStateMax { values["thermal_state_max"] = Double(thermalStateMax) }
+        if let thermalFallback { values["thermal_fallback"] = thermalFallback ? 1 : 0 }
+        if let memoryPeakMb { values["memory_peak_mb"] = memoryPeakMb }
         return values
     }
 
@@ -3009,6 +3058,7 @@ struct AppDictationEnd: TelemetryEvent {
         if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
         if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
         if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        if let liveFinalPass { values["live_final_pass"] = liveFinalPass.rawValue }
         return values
     }
 }
