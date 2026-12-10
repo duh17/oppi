@@ -234,3 +234,15 @@ final class TypewriterAnimator {
         UIAccessibility.isReduceMotionEnabled
     }
 }
+
+extension VoiceInputManager.TranscriptionEngine {
+    /// Whether a live full replacement is revealed by the typewriter. Cohere's live
+    /// steps land every 160 ms a word or two at a time, so they show at once; a typed
+    /// reveal would trail the next step. Server dictation's bursts keep the reveal.
+    var typesOutLiveReplacements: Bool {
+        switch self {
+        case .cohere: false
+        case .serverDictation, .classicDictation, .modernSpeech: true
+        }
+    }
+}

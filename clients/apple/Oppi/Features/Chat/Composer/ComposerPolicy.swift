@@ -115,12 +115,16 @@ enum ComposerPolicy {
         }
     }
 
+    /// The empty draft's placeholder. While this composer's dictation is starting or
+    /// listening it says so, without an ellipsis that reads as words being typed.
     static func composerPlaceholder(
         askRequest: AskRequest?,
         pendingReviewCommentCount: Int,
         isBusy: Bool,
-        busyStreamingBehavior: StreamingBehavior
+        busyStreamingBehavior: StreamingBehavior,
+        isListening: Bool = false
     ) -> String {
+        if isListening { return "Listening" }
         if pendingReviewCommentCount > 0 {
             return "Send \(pendingReviewCommentCount) review \(pendingReviewCommentCount == 1 ? "comment" : "comments")…"
         }

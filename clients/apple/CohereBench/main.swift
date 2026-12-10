@@ -8,8 +8,8 @@
 //   CohereBench --word-times <manifest.jsonl> --model <model> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]
 //   CohereBench encode-tokens <model-or-snapshot> <input.jsonl>
 //   CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>
-//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]
-//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]
+//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]
+//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]
 //   CohereBench dump-mel <audio> <out.bin>
 
 import AVFoundation
@@ -594,11 +594,12 @@ func runLive(
     outDirPath: String?,
     defaultMode: String,
     metallibPath: String?,
-    limit: Int?
+    limit: Int?,
+    speechRMSThreshold: Float
 ) async throws {
     let support = CohereDeviceSupport.current()
     fputs(
-        "[CohereBench] live metal4=\(support.metal4) physicalMemory=\(support.physicalMemory / (1024 * 1024)) MiB mode=\(defaultMode)\n",
+        "[CohereBench] live metal4=\(support.metal4) physicalMemory=\(support.physicalMemory / (1024 * 1024)) MiB mode=\(defaultMode) speech_rms=\(speechRMSThreshold)\n",
         stderr
     )
 
@@ -655,7 +656,7 @@ func runLive(
         try FileManager.default.createDirectory(at: outDirURL, withIntermediateDirectories: true)
     }
 
-    let config = CohereLiveConfig()
+    let config = CohereLiveConfig(speechRMSThreshold: speechRMSThreshold)
     let stepSamples = Int((config.stepSec * Double(CohereAudioFrontEnd.sampleRate)).rounded())
     var allDecodeLatenciesMs: [Double] = []
     var summaryLines: [String] = []
@@ -815,7 +816,7 @@ func runLive(
 
 let args = Array(CommandLine.arguments.dropFirst())
 if args.isEmpty {
-    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n", stderr)
+    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n", stderr)
     exit(2)
 }
 
@@ -936,14 +937,14 @@ do {
         var argIndex: Int
         if args[0] == "--live" {
             guard args.count >= 2 else {
-                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]\n", stderr)
+                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n", stderr)
                 exit(2)
             }
             manifestPath = args[1]
             argIndex = 2
         } else {
             guard args.count >= 3 else {
-                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>]\n", stderr)
+                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n", stderr)
                 exit(2)
             }
             modelPath = args[1]
@@ -954,6 +955,7 @@ do {
         var outDirPath: String?
         var metallibPath: String?
         var limit: Int?
+        var speechRMS = CohereLiveConfig.defaultSpeechRMSThreshold
         while argIndex < args.count {
             switch args[argIndex] {
             case "--model":
@@ -963,6 +965,10 @@ do {
             case "--mode":
                 guard argIndex + 1 < args.count else { exit(2) }
                 mode = args[argIndex + 1]
+                argIndex += 2
+            case "--speech-rms":
+                guard argIndex + 1 < args.count, let threshold = Float(args[argIndex + 1]) else { exit(2) }
+                speechRMS = threshold
                 argIndex += 2
             case "--out-dir":
                 guard argIndex + 1 < args.count else { exit(2) }
@@ -987,7 +993,8 @@ do {
             outDirPath: outDirPath,
             defaultMode: mode,
             metallibPath: metallibPath,
-            limit: limit
+            limit: limit,
+            speechRMSThreshold: speechRMS
         )
     case "dump-mel":
         guard args.count == 3 else {

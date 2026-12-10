@@ -2945,6 +2945,58 @@ struct VoiceInputManagerTests {
                 "currentTranscript must be empty after stop")
     }
 
+    /// Cohere's 160 ms live steps show at once; server dictation's bursts keep the typed reveal.
+    @Test(arguments: [VoiceInputManager.TranscriptionEngine.cohere, .serverDictation])
+    func liveReplacementRevealFollowsTheEngine(engine: VoiceInputManager.TranscriptionEngine) async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+
+        let session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: engine == .cohere ? .cohere : .oppiServer, engine: engine)
+        provider.makeSessionHandler = { _, _ in session }
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        if engine == .cohere {
+            manager.setEngineMode(.cohere)
+        } else {
+            manager.setEngineMode(.remote)
+            manager.setServerCredentials(ServerCredentials(
+                host: "localhost", port: 7749, token: "test-token", name: "test", scheme: .http
+            ))
+            manager.setServerConnection(serverDictationConnection())
+        }
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
+        #expect(manager.activeEngine == engine)
+
+        let text = "ship the build tonight once the checks pass"
+        session.yieldEvent(.replaceFinalTranscript(
+            text,
+            committedText: "ship the build",
+            activeText: "tonight once the checks pass"
+        ))
+        if engine == .cohere {
+            #expect(await waitForMainActorCondition { manager.finalizedTranscript == text })
+            #expect(manager.currentTranscript == text)
+            #expect(!manager.typewriterAnimator.isAnimating)
+        } else if !UIAccessibility.isReduceMotionEnabled {
+            #expect(await waitForMainActorCondition {
+                manager.finalizedTranscript == text && manager.typewriterAnimator.isAnimating
+            }, "server dictation should still type out a burst")
+        }
+
+        await manager.cancelRecording()
+    }
+
     // MARK: - Send-while-recording: transcript clearing prevents stale observation
 
     /// Regression test for the send-while-dictating bug.

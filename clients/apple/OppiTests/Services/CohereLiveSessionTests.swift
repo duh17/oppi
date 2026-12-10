@@ -262,6 +262,21 @@ struct CohereTextAgreementTests {
         )
     }
 
+    @Test func aKeptTailNeverRepeatsTheCommittedEnd() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("with real enthusiasm.", forced: true, releasingHeld: true) == "with real enthusiasm.")
+        // A re-based window holds only the last committed word: the decode cannot anchor
+        // on one word, so agreement takes it as new, but it is not shown a second time.
+        #expect(agreement.apply("enthusiasm.", commits: false).isEmpty)
+        #expect(agreement.activeTail == "enthusiasm.")
+        #expect(agreement.shownTail.isEmpty)
+        agreement.discardActiveTail()
+        #expect(agreement.shownTail.isEmpty)
+        #expect(agreement.apply("enthusiasm. And then", commits: false).isEmpty)
+        #expect(agreement.shownTail == "And then")
+        #expect(agreement.committedText == "with real enthusiasm.")
+    }
+
     @Test func aReleasedForcedCommitKeepsNothingBack() {
         var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
         #expect(
@@ -372,10 +387,8 @@ struct CohereTextAgreementTests {
 
 @Suite("Cohere live session")
 struct CohereLiveSessionTests {
-    @Test("RMS speech gate respects default 0.010 and injectable threshold, and holds commits until 0.5 s speech")
+    @Test("RMS speech gate respects an injected threshold, and holds commits until 0.5 s speech")
     func speechGateAndMinimumSpeechDuration() async throws {
-        #expect(abs(CohereLiveConfig.defaultSpeechRMSThreshold - 0.010) < 1e-6)
-
         let engine = FakeLiveEngine { _, _ in
             CohereWindowResult(text: "hello world", tokens: [1, 2])
         }
@@ -570,9 +583,43 @@ struct CohereLiveSessionTests {
         #expect(maxHeld <= 2 * 32_000 + chunk)
     }
 
+    @Test("A 40 s silent take keeps the window bounded and drops old silence before speech arrives")
+    func silentTakeBoundsHeldAudio() async throws {
+        let engine = FakeLiveEngine { _, samples in
+            CohereWindowResult(text: "hello \(samples.count)", tokens: [1, 2])
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let chunk = 2_560
+        let windowSamples = 32_000
+        var maxHeld = 0
+
+        for step in 0 ..< 250 { // 40 s below the RMS speech gate
+            let level = Float(step) * 1e-5
+            let samples = [Float](repeating: level, count: chunk)
+            let result = try await session.processChunk(samples)
+            #expect(!result.didDecode)
+            #expect(result.windowEndSample - result.windowStartSample <= windowSamples)
+            maxHeld = max(maxHeld, await session.heldAudioSampleCount)
+        }
+
+        #expect(await session.decodeCount == 0)
+        #expect(await engine.windowCalls.isEmpty)
+        #expect(maxHeld < 2 * windowSamples)
+
+        // When speech finally arrives after 40 s of silence, the first decode sees
+        // one window ending at the new speech and aligned with the dropped prefix.
+        let speechResult = try await session.processChunk(makeToneSamples(count: chunk, amplitude: 0.20))
+        #expect(speechResult.didDecode)
+        #expect(speechResult.windowEndSample - speechResult.windowStartSample == windowSamples)
+        let window = try #require(await engine.windowCalls.last)
+        #expect(window.sampleCount == windowSamples)
+        let expectedStep = speechResult.windowStartSample / chunk
+        #expect(abs((window.firstSample ?? -1) - Float(expectedStep) * 1e-5) < 1e-6)
+    }
+
     @Test("The RMS speech gate commits the same words whether the tap delivers 160 ms or 300 ms chunks")
     func speechGateMatchesAcrossTapChunkSizes() async throws {
-        let quiet = [Float](repeating: 0.003, count: 16_000)
+        let quiet = [Float](repeating: 0.0005, count: 16_000)
         let audio = quiet + CohereLiveTimingFixture.speak(wordCount: 8) + quiet
 
         func run(chunk: Int) async throws -> (text: String, firstDecodeEnd: Int?) {
@@ -599,6 +646,167 @@ struct CohereLiveSessionTests {
             let end = try #require(first)
             #expect(end > 16_000 && end <= 16_000 + 4_800 + 2_560)
         }
+    }
+
+    // MARK: Shown text
+
+    /// Runs `chunks` through a session whose decoder hears each 160 ms chunk's level:
+    /// `transcript` turns the levels in a window into its text, the way the encoder and
+    /// decoder would. Returns every step's result.
+    private static func runScript(
+        _ chunks: [Float],
+        transcript: @escaping @Sendable ([Float]) -> String
+    ) async throws -> [CohereLiveStepResult] {
+        let engine = FakeLiveEngine { _, samples in
+            let levels = stride(from: 0, to: samples.count, by: 2_560).map { samples[$0] }
+            return CohereWindowResult(text: transcript(levels), tokens: [1])
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        var steps: [CohereLiveStepResult] = []
+        for level in chunks {
+            steps.append(try await session.processChunk([Float](repeating: level, count: 2_560)))
+        }
+        return steps
+    }
+
+    /// The words a level spells, grown with how many chunks of it the window holds.
+    private static func phrase(_ levels: [Float], level: Float, _ growth: [String]) -> String? {
+        let count = levels.filter { $0 == level }.count
+        return count == 0 ? nil : growth[min(count, growth.count) - 1]
+    }
+
+    @Test("After a pause, a commit-eligible decode that cannot anchor keeps the shown words")
+    func postPauseUnanchoredDecodeKeepsShownWords() async throws {
+        // N3 Trace 1: "and bond tie.", a pause past the cap, then "So I returned." The
+        // fourth chunk of new speech makes the window commit-eligible, but its decode
+        // holds no committed words to anchor on.
+        let chunks: [Float] = Array(repeating: 0.2, count: 6) + Array(repeating: 0, count: 9)
+            + Array(repeating: 0.3, count: 6)
+        let steps = try await Self.runScript(chunks) { levels in
+            [
+                Self.phrase(levels, level: 0.2, ["and bond tie."]),
+                Self.phrase(levels, level: 0.3, ["So.", "So I...", "So I.", "So I returned."]),
+            ].compactMap { $0 }.joined(separator: " ")
+        }
+        #expect(steps[12].committedText == "and bond")
+        #expect(steps[17].activeText == "So I.")
+        for index in 18 ... 19 {
+            #expect(steps[index].committedText == "and bond")
+            #expect(steps[index].activeText == "So I.", "step \(index) blanked the shown words")
+            #expect(steps[index].fullText == "and bond So I.")
+        }
+        // The window cap commits them; the held word stays shown.
+        #expect(steps[20].committedText == "and bond So I")
+        #expect(steps[20].activeText == "returned.")
+    }
+
+    @Test("A decode that keeps only one committed word keeps the shown tail until a decode anchors")
+    func singleWordOverlapKeepsShownWords() async throws {
+        // N3 Trace 2: the window slides past "A great", so the decode reads "Saint Francis.":
+        // one committed word, too few to anchor on.
+        let growth = [
+            "A great Saint, Saint Francis.", "A great Saint, Saint Francis.", "A great Saint, Saint Francis.",
+            "A great Saint, Saint Francis.", "Saint Francis.", "Saint Francis Xavier.",
+            "great Saint, Saint Francis Xavier.", "great Saint, Saint Francis Xavier.",
+        ]
+        let steps = try await Self.runScript(Array(repeating: 0.2, count: 8)) { levels in
+            Self.phrase(levels, level: 0.2, growth) ?? ""
+        }
+        #expect(steps[3].committedText == "A great Saint, Saint")
+        #expect(steps[3].activeText == "Francis.")
+        for index in 4 ... 5 {
+            #expect(steps[index].activeText == "Francis.", "step \(index) blanked the shown word")
+            #expect(steps[index].fullText == "A great Saint, Saint Francis.")
+        }
+        #expect(steps[6].activeText == "Francis Xavier.")
+        #expect(steps[7].committedText == "A great Saint, Saint Francis")
+        #expect(steps[7].fullText == "A great Saint, Saint Francis Xavier.")
+    }
+
+    @Test("A silent window after previewed words keeps them shown; stop settles what agreement holds")
+    func silentWindowKeepsPreviewedWords() async throws {
+        // N3 Trace 3: quiet speech never fills 0.5 s, so it is only previewed; once the window
+        // re-bases into silence, the words stay on screen instead of being wiped.
+        let engine = FakeLiveEngine { _, samples in
+            CohereWindowResult(text: samples.contains(0.2) ? "You will find me." : "", tokens: [1])
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let chunks: [Float] = Array(repeating: 0.2, count: 3) + Array(repeating: 0, count: 20)
+        var shownFrom: Int?
+        for (index, level) in chunks.enumerated() {
+            let step = try await session.processChunk([Float](repeating: level, count: 2_560))
+            #expect(step.committedText.isEmpty)
+            if shownFrom == nil, !step.activeText.isEmpty { shownFrom = index }
+            if shownFrom != nil {
+                #expect(step.fullText == "You will find me.", "step \(index) wiped the previewed words")
+            }
+            if index > 12 {
+                #expect(step.settledText.isEmpty, "a stop at step \(index) would settle a dropped preview")
+            }
+        }
+        #expect(shownFrom == 0)
+        #expect(await engine.windowCalls.count == 13, "the window should have re-based into silence")
+        #expect(try await session.finishOnStop().text.isEmpty)
+    }
+
+    @Test("100 ms and 128 ms tap buffers still step every 160 ms on average", arguments: [1_600, 2_048])
+    func tapBuffersKeepTheStepCadence(chunk: Int) async throws {
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let loud = makeToneSamples(count: chunk, amplitude: 0.2)
+        let buffers = 100
+        for _ in 0 ..< buffers {
+            _ = try await session.processChunk(loud)
+        }
+        #expect(await session.decodeCount == buffers * chunk / 2_560)
+        #expect(await session.stepsCoalesced == 0)
+    }
+
+    @Test("Stop decodes only audio no step has seen, not the remainder a step left pending")
+    func stopSkipsAudioTheLastStepDecoded() async throws {
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let loud = makeToneSamples(count: 1_600, amplitude: 0.2)
+        _ = try await session.processChunk(loud)
+        let step = try await session.processChunk(loud) // 3,200 samples: steps, 640 pending
+        #expect(step.didDecode && step.audioEndSample == 3_200)
+        _ = try await session.finishOnStop()
+        #expect(await engine.windowCalls.count == 1)
+
+        let tail = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        _ = try await tail.processChunk(loud)
+        _ = try await tail.processChunk(loud)
+        tail.enqueueAudio(loud) // arrives after the step: stop decodes it
+        _ = try await tail.finishOnStop()
+        #expect(await engine.windowCalls.count == 3)
+        #expect(await engine.windowCalls.last?.sampleCount == 4_800)
+    }
+
+    @Test("Quiet Bluetooth HFP speech passes the default speech gate; -66 dBFS room tone never does")
+    func defaultGateHearsQuietHeadsetSpeech() async throws {
+        let hfp = BandLimitedSpeech.hfp(seconds: 3.2)
+        #expect(CohereLiveSession.rms(hfp) < 0.010, "the fixture must be as quiet as an AirPods HFP mic")
+
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "testing my headset", tokens: [1, 2, 3]) }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        var offset = 0
+        while offset < hfp.count {
+            let step = try await session.processChunk(Array(hfp[offset ..< min(offset + 2_560, hfp.count)]))
+            #expect(step.didDecode, "chunk at \(offset) missed the speech gate")
+            offset += 2_560
+        }
+        #expect(await session.committedSegmentText() == "testing my")
+
+        let roomEngine = FakeLiveEngine { _, _ in CohereWindowResult(text: "Thank you.", tokens: [1]) }
+        let room = CohereLiveSession(engine: roomEngine, language: "en", mode: "clean")
+        let tone = BandLimitedSpeech.roomTone(seconds: 8, rms: 0.0005)
+        offset = 0
+        while offset < tone.count {
+            let step = try await room.processChunk(Array(tone[offset ..< offset + 2_560]))
+            #expect(!step.didDecode && step.fullText.isEmpty)
+            offset += 2_560
+        }
+        #expect(await roomEngine.windowCalls.isEmpty)
     }
 
     @Test("The real word timer re-bases the window past the cap without repeating or dropping words")
@@ -628,6 +836,67 @@ struct CohereLiveSessionTests {
         let words = await session.committedWords
         #expect(words.map(\.text) == Array("abcdefg").map(String.init))
         #expect(zip(words, words.dropFirst()).allSatisfy { $0.end <= $1.start })
+    }
+}
+
+/// Deterministic stand-ins for a headset microphone over Bluetooth HFP, and the room tone
+/// between sentences.
+private enum BandLimitedSpeech {
+    static let sampleRate = Float(CohereAudioFrontEnd.sampleRate)
+
+    /// A voiced vowel (140 Hz and its harmonics, four syllables a second) at a studio
+    /// level (RMS 0.05), band-limited to the 300–3400 Hz HFP band and 10 dB quieter.
+    static func hfp(seconds: Float) -> [Float] {
+        let count = Int(seconds * sampleRate)
+        var voice = (0 ..< count).map { index -> Float in
+            let t = Float(index) / sampleRate
+            let harmonics = (1 ... 28).reduce(Float(0)) { sum, k in
+                sum + sin(2 * Float.pi * 140 * Float(k) * t) / Float(k)
+            }
+            return harmonics * (0.4 + 0.6 * abs(sin(Float.pi * 4 * t)))
+        }
+        let scale = 0.05 / CohereLiveSession.rms(voice)
+        voice = voice.map { $0 * scale }
+        let band = biquad(biquad(voice, highPassAt: 300), lowPassAt: 3_400)
+        let gain = pow(10, Float(-10) / 20)
+        return band.map { $0 * gain }
+    }
+
+    /// White noise at a fixed RMS from a fixed seed.
+    static func roomTone(seconds: Float, rms: Float) -> [Float] {
+        var state: UInt64 = 0x9E37_79B9_7F4A_7C15
+        let noise = (0 ..< Int(seconds * sampleRate)).map { _ -> Float in
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Float(Int64(bitPattern: state >> 11) - (1 << 52)) / Float(1 << 52)
+        }
+        let scale = rms / CohereLiveSession.rms(noise)
+        return noise.map { $0 * scale }
+    }
+
+    private static func biquad(_ input: [Float], highPassAt frequency: Float) -> [Float] {
+        let (cosw, alpha) = coefficients(frequency)
+        return filter(input, b: [(1 + cosw) / 2, -(1 + cosw), (1 + cosw) / 2], a: [1 + alpha, -2 * cosw, 1 - alpha])
+    }
+
+    private static func biquad(_ input: [Float], lowPassAt frequency: Float) -> [Float] {
+        let (cosw, alpha) = coefficients(frequency)
+        return filter(input, b: [(1 - cosw) / 2, 1 - cosw, (1 - cosw) / 2], a: [1 + alpha, -2 * cosw, 1 - alpha])
+    }
+
+    /// A 2-pole Butterworth section: alpha = sin(w) / 2Q with Q = 1/√2.
+    private static func coefficients(_ frequency: Float) -> (cosw: Float, alpha: Float) {
+        let w = 2 * Float.pi * frequency / sampleRate
+        return (cos(w), sin(w) / Float(2).squareRoot())
+    }
+
+    private static func filter(_ x: [Float], b: [Float], a: [Float]) -> [Float] {
+        var y = [Float](repeating: 0, count: x.count)
+        for n in x.indices {
+            let x1 = n >= 1 ? x[n - 1] : 0, x2 = n >= 2 ? x[n - 2] : 0
+            let y1 = n >= 1 ? y[n - 1] : 0, y2 = n >= 2 ? y[n - 2] : 0
+            y[n] = (b[0] * x[n] + b[1] * x1 + b[2] * x2 - a[1] * y1 - a[2] * y2) / a[0]
+        }
+        return y
     }
 }
 

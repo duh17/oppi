@@ -878,6 +878,48 @@ struct ComposerBarTests {
         #expect(placeholder == "Select options…")
     }
 
+    @Test("An empty composer reads Listening while its dictation starts or listens, never in the draft, Send off")
+    func emptyComposerReadsListeningWhileDictating() async throws {
+        #expect(
+            ComposerPolicy.composerPlaceholder(
+                askRequest: nil,
+                pendingReviewCommentCount: 0,
+                isBusy: true,
+                busyStreamingBehavior: .steer,
+                isListening: true
+            ) == "Listening"
+        )
+
+        AppPreferences.Voice.setEngineMode(.onDevice)
+        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        let (manager, _) = try await makeRecordingVoiceInputManager(source: .inlineComposer)
+        let controller = ComposerBarController()
+        let host = ComposerBarTestHost()
+        host.content.voiceInputManager = manager
+        host.content.placeholderOverride = "Comment…"
+        controller.host = host
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        for state: VoiceInputManager.State in [.preparingModel, .recording] {
+            manager._testState = state
+            controller.apply()
+            #expect(controller.placeholderLabel.text == "Listening")
+            #expect(!controller.placeholderLabel.isHidden)
+            #expect(controller.textView.text.isEmpty)
+            #expect(!controller.primaryButton.isEnabled)
+        }
+
+        await manager.cancelRecording()
+        controller.apply()
+        #expect(controller.placeholderLabel.text == "Comment…")
+    }
+
     @Test("Review comment placeholder includes staged count")
     func reviewCommentPlaceholderIncludesStagedCount() {
         let singular = ComposerPolicy.composerPlaceholder(

@@ -21,12 +21,17 @@ extension ComposerBarController {
         let callStatus = content.askRequest == nil && content.placeholderOverride == nil
             ? content.liveVoiceCall?.status
             : nil
-        placeholderLabel.text = callStatus ?? content.placeholderOverride ?? ComposerPolicy.composerPlaceholder(
-            askRequest: content.askRequest,
-            pendingReviewCommentCount: content.pendingReviewCommentCount,
-            isBusy: content.isBusy,
-            busyStreamingBehavior: content.busyStreamingBehavior
-        )
+        let isListening = content.voiceInputManager.map {
+            ($0.isRecording || $0.isPreparing) && ComposerShared.ownsVoiceInput($0, owner: .inlineComposer)
+        } ?? false
+        placeholderLabel.text = callStatus ?? (isListening ? nil : content.placeholderOverride)
+            ?? ComposerPolicy.composerPlaceholder(
+                askRequest: content.askRequest,
+                pendingReviewCommentCount: content.pendingReviewCommentCount,
+                isBusy: content.isBusy,
+                busyStreamingBehavior: content.busyStreamingBehavior,
+                isListening: isListening
+            )
         // A long status (an approval, the agent's progress) stays on the draft's line.
         placeholderLabel.numberOfLines = callStatus == nil ? 0 : 1
         placeholderLabel.lineBreakMode = .byTruncatingTail

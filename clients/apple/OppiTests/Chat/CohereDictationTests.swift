@@ -2039,6 +2039,112 @@ struct CohereSessionTests {
         #expect(metrics.thermalState == 1)
     }
 
+    @Test("Live text drops clean mode's unfinished-clause ellipsis, committed or not; the batch pass keeps its own")
+    func liveTextDropsUnfinishedEllipsis() async throws {
+        #expect(CohereSession.withoutUnfinishedEllipses("...").isEmpty)
+        #expect(CohereSession.withoutUnfinishedEllipses("And so… my fellow...") == "And so my fellow")
+        #expect(CohereSession.withoutUnfinishedEllipses("我想……") == "我想")
+
+        let dir = try makeTempDir(prefix: "cohere-live-ellipsis")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        // jfk's opening as clean mode decodes it, one 160 ms chunk at a time: the pause after
+        // "so" lets agreement commit "And so..." before "my" arrives.
+        let engine = FakeCohereEngine(result: .success("And so... my fellow Americans.")) { _, samples in
+            let opening = ["...", "And...", "And so...", "And so... my"]
+            return CohereWindowResult(text: opening[min(samples.count / 2_560, opening.count) - 1], tokens: [1])
+        }
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            apple: { _ in Issue.record("Apple's pass should not run") },
+            capture: { activeCapture = $0 }
+        )
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        _ = try await session.start()
+        let events = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events { events.withLock { $0.append(event) } }
+        }
+
+        try await push(activeCapture, chunks: 7)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            events.withLock { events in
+                events.contains { event in
+                    if case .replaceFinalTranscript(let text, false, let committed, let active) = event {
+                        return text == "And so my" && committed == "And so" && active == "my"
+                    }
+                    return false
+                }
+            }
+        })
+        await session.stop()
+        try await collectTask.value
+
+        let collected = events.withLock { $0 }
+        for case let .replaceFinalTranscript(text, false, committed, active) in collected {
+            for shown in [text, committed ?? "", active ?? ""] {
+                #expect(!shown.contains("...") && !shown.contains("…"), "live text showed \(shown)")
+            }
+            #expect(!text.isEmpty)
+        }
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "And so... my fellow Americans.")
+        } else {
+            Issue.record("Expected the batch pass text at stop")
+        }
+    }
+
+    @Test("A preview kept only on screen is not settled as the take's text when the final pass hears nothing")
+    func emptyFinalPassDoesNotSettleAKeptPreview() async throws {
+        let dir = try makeTempDir(prefix: "cohere-kept-preview")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        // A noise burst: short windows guess "Thank you.", and once the window holds enough
+        // audio to commit, the decoder hears nothing. The guess stays on screen, but agreement
+        // holds nothing to settle.
+        let engine = FakeCohereEngine(result: .success("")) { _, samples in
+            CohereWindowResult(text: samples.count >= 4 * 2_560 ? "" : "Thank you.", tokens: [1])
+        }
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            apple: { _ in Issue.record("Apple's pass should not run") },
+            capture: { activeCapture = $0 }
+        )
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        _ = try await session.start()
+        let events = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events { events.withLock { $0.append(event) } }
+        }
+
+        try await push(activeCapture, chunks: 6)
+        // The live loop runs one step at a time: a decode of five chunks means the
+        // four-chunk step that heard nothing has finished.
+        #expect(await waitForTestCondition(timeout: .seconds(3)) {
+            await engine.recordedWindowCalls.contains { $0.sampleCount >= 5 * 2_560 }
+        })
+        let shown = events.withLock { $0 }.last
+        if case .replaceFinalTranscript(let text, false, _, let active) = shown {
+            #expect(text == "Thank you." && active == "Thank you.")
+        } else {
+            Issue.record("Expected the preview to stay shown")
+        }
+
+        await session.stop()
+        try await collectTask.value
+        if case .replaceFinalTranscript(let text, true, let committed, _) = events.withLock({ $0 }).last {
+            #expect(text.isEmpty && committed?.isEmpty == true)
+        } else {
+            Issue.record("Expected stop to settle the take")
+        }
+    }
+
     @Test("A take still critical at stop sends its kept PCM to Apple instead of the Cohere batch pass")
     func criticalHeatAtStopUsesAppleFinalPass() async throws {
         let dir = try makeTempDir(prefix: "cohere-heat-crit")
@@ -2405,6 +2511,92 @@ struct CohereSessionTests {
             Issue.record("Expected the reloaded batch pass text at stop")
         }
         #expect(session.liveMetrics?.finalPass == .stop)
+    }
+
+    @Test("A memory warning mid-take still reports step p50/p99 and decode_count in app.dictation_end")
+    func memoryWarningMidTakeKeepsLiveTelemetry() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+
+        let dir = try makeTempDir(prefix: "cohere-live-unload-telemetry")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+
+        final class Loads: @unchecked Sendable {
+            let lock = NSLock()
+            var count = 0
+            weak var first: FakeCohereEngine?
+        }
+        let loads = Loads()
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: {
+                let engine = FakeCohereEngine(result: .success("Reloaded batch text.")) { _, _ in
+                    CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+                }
+                loads.lock.withLock {
+                    loads.count += 1
+                    if loads.count == 1 { loads.first = engine }
+                }
+                return engine
+            },
+            apple: { _ in Issue.record("Apple's pass should not run when the reload fits") },
+            capture: { activeCapture = $0 }
+        )
+
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring,
+            showsFinalPassChanges: { true }
+        )
+
+        let telemetryEvents = Mutex<[TelemetryEventPayload]>([])
+        try await Telemetry.$_observerForTesting.withValue(
+            { payload in
+                telemetryEvents.withLock { $0.append(payload) }
+            },
+            operation: {
+                try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
+                try await push(activeCapture, chunks: 4)
+                #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+                    manager.currentTranscript == "ship it tonight"
+                        && manager.recognizedTranscript.settledCount == "ship it ".count
+                })
+                #expect(loads.lock.withLock { loads.first } != nil)
+
+                provider.handleMemoryWarning()
+                #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+                    loads.lock.withLock { loads.first == nil }
+                })
+
+                try await push(activeCapture, chunks: 2)
+                let final = await manager.stopRecording()
+                #expect(final == "Reloaded batch text.")
+            }
+        )
+
+        #expect(loads.lock.withLock { loads.count } == 2)
+        let endEvent = try #require(
+            telemetryEvents.withLock { $0 }.last { $0.name == "app.dictation_end" }
+        )
+        #expect(endEvent.tags?["voice_engine"] == "cohere")
+        #expect(endEvent.fields["step_p50_ms"] != nil)
+        #expect(endEvent.fields["step_p99_ms"] != nil)
+        #expect((endEvent.fields["decode_count"] ?? 0) >= 4)
+        #expect(endEvent.fields["steps_coalesced"] != nil)
+        #expect(endEvent.fields["first_committed_ms"] != nil)
+        #expect(endEvent.tags?["live_final_pass"] == "stop")
     }
 
     @Test("A model without a word timer runs the take batch-only: no live text, the batch pass at stop")

@@ -542,6 +542,9 @@ final class CohereSession: VoiceTranscriptionSession {
     private var recordingStartedAt: ContinuousClock.Instant?
     /// Audio recorded before live text started (the model was loading), in ms.
     private var liveCatchupMs: Double?
+    /// Snapshot captured when `liveLoopTask` exits, so `stop()` keeps live telemetry
+    /// even if `releaseEngine()` dropped `liveSession` mid-take.
+    private var lastLiveMetrics: CohereLiveMetrics?
     /// Why live text ended before stop, if it did.
     private enum LiveEnd {
         /// Heat reached `.serious` or `.critical`; the batch pass makes the text.
@@ -561,6 +564,10 @@ final class CohereSession: VoiceTranscriptionSession {
     private var lastEmittedLiveText = ""
     private var lastEmittedCommittedText = ""
     private var lastEmittedActiveText = ""
+    /// The text the live session would settle at stop. It leaves out a tail kept only on
+    /// screen (a preview a silent window dropped), so a final pass that hears nothing does
+    /// not make that preview the take's text.
+    private var lastSettledLiveText = ""
     private var hasCapturedAudio = false
     /// The text the take ended with, once stop delivered it.
     private var finalText: String?
@@ -656,7 +663,7 @@ final class CohereSession: VoiceTranscriptionSession {
         let liveSnapshot: CohereLiveMetrics? = if let liveSession {
             await liveSession.metricsSnapshot()
         } else {
-            nil
+            lastLiveMetrics
         }
         // Release the live session (and its hold on the engine) before the batch pass.
         liveSession = nil
@@ -763,12 +770,12 @@ final class CohereSession: VoiceTranscriptionSession {
         finishWithFinalText(transcript)
     }
 
-    /// Yields the final pass's text, or the live text when the pass heard nothing, and ends
-    /// the take's events.
+    /// Yields the final pass's text, or what live text settled when the pass heard nothing,
+    /// and ends the take's events. Settling drops a tail shown only on screen, even to empty.
     private func finishWithFinalText(_ text: String) {
         let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        let delivered = trimmed.isEmpty ? lastEmittedLiveText : trimmed
-        if !delivered.isEmpty {
+        let delivered = trimmed.isEmpty ? lastSettledLiveText : trimmed
+        if !delivered.isEmpty || hasEmittedLiveTranscript {
             eventContinuation.yield(
                 .replaceFinalTranscript(
                     delivered,
@@ -891,6 +898,10 @@ final class CohereSession: VoiceTranscriptionSession {
                     break
                 }
             }
+            let snapshot = await live.metricsSnapshot()
+            await MainActor.run {
+                self?.lastLiveMetrics = snapshot
+            }
         }
     }
 
@@ -938,9 +949,11 @@ final class CohereSession: VoiceTranscriptionSession {
 
     private func publishLiveStep(_ step: CohereLiveStepResult) {
         guard !stopped else { return }
-        let text = step.fullText
-        let committed = step.committedText
-        let active = step.activeText
+        lastSettledLiveText = Self.withoutUnfinishedEllipses(step.settledText)
+        let committed = Self.withoutUnfinishedEllipses(step.committedText)
+        let active = Self.withoutUnfinishedEllipses(step.activeText)
+        let separator = step.fullText.count > step.committedText.count + step.activeText.count ? " " : ""
+        let text = committed.isEmpty || active.isEmpty ? committed + active : committed + separator + active
         if !hasEmittedLiveTranscript && text.isEmpty {
             return
         }
@@ -962,6 +975,21 @@ final class CohereSession: VoiceTranscriptionSession {
                 activeText: active
             )
         )
+    }
+
+    /// Clean mode ends a clause it has not heard finish with "..." or "…", and a pause can
+    /// commit it that way. Live text is a draft, so a word-final ellipsis is dropped and a
+    /// bare one shows as nothing; the batch pass at stop keeps every ellipsis it writes.
+    static func withoutUnfinishedEllipses(_ text: String) -> String {
+        text.split(separator: " ", omittingEmptySubsequences: true)
+            .compactMap { token -> Substring? in
+                var word = token
+                while word.hasSuffix("...") || word.hasSuffix("…") {
+                    word = word.dropLast(word.hasSuffix("…") ? 1 : 3)
+                }
+                return word.isEmpty ? nil : word
+            }
+            .joined(separator: " ")
     }
 
     private func transcribeWithAppleFallback(samples: [Float]) async {

@@ -2093,7 +2093,7 @@ final class VoiceInputManager {
                     // Segment commit: keep the full replacement visible, but
                     // settle the volatile styling immediately.
                     typewriterAnimator.commitCurrentAnimation()
-                } else {
+                } else if activeEngine?.typesOutLiveReplacements ?? true {
                     typewriterAnimator.update(fullText: text)
                 }
             }

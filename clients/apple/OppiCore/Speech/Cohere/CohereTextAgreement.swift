@@ -12,6 +12,11 @@
 // uncommitted region starts after the last run of committed words the decode
 // still contains. Without that anchor a decode that drops the first committed
 // words would look entirely new and commit them again.
+//
+// What the person sees after the committed text is `shownTail`, kept apart from
+// the uncommitted units agreement works on: a step that commits nothing and
+// leaves no new tail (an unanchored decode, a silent window) keeps the tail
+// already shown rather than blanking it. Agreement never reads it.
 
 import Foundation
 
@@ -23,8 +28,10 @@ public struct CohereTextAgreement: Sendable {
 
     private var committed: [String] = []
     /// This step's uncommitted units after committing what agreement allowed:
-    /// the text still shown as active.
+    /// what the next step must agree with.
     private var uncommitted: [String] = []
+    /// The tentative units shown after the committed text.
+    private var shown: [String] = []
     /// Units of the last hypothesis before the ones it committed: the committed
     /// text it anchored on, or the context a forced commit skipped.
     public private(set) var lastOverlap = 0
@@ -40,13 +47,19 @@ public struct CohereTextAgreement: Sendable {
 
     public var committedText: String { committed.joined(separator: characterMode ? "" : " ") }
 
-    /// The uncommitted tail that follows the committed text.
+    /// The uncommitted tail that follows the committed text: what stop settles.
     public var activeTail: String { uncommitted.joined(separator: characterMode ? "" : " ") }
+
+    /// The tentative tail shown after the committed text. It follows `activeTail`,
+    /// except that a step which commits nothing and brings no new units keeps the
+    /// last tail shown until a later step replaces or commits it.
+    public var shownTail: String { shown.joined(separator: characterMode ? "" : " ") }
 
     public var committedUnitCount: Int { committed.count }
 
     /// Drop the uncommitted tail: a step that decoded no speech has nothing new
-    /// to show, and the last preview is stale. Committed text is untouched.
+    /// to agree with, and the last preview is stale. Committed text and the
+    /// shown tail are untouched.
     public mutating func discardActiveTail() { uncommitted = [] }
 
     /// Commit what this decode and the previous one agree on.
@@ -80,6 +93,7 @@ public struct CohereTextAgreement: Sendable {
             // An unanchored decode is entirely new audio: show all of it.
             lastPreviewAnchored = (overlap ?? 0) > 0
             uncommitted = anchored ?? units
+            show(committedNow: false, anchored: overlap != nil)
             return ""
         }
         let candidate: [String]
@@ -97,7 +111,35 @@ public struct CohereTextAgreement: Sendable {
             uncommitted = Array(tail.dropFirst(candidate.count))
         }
         committed.append(contentsOf: candidate)
+        show(committedNow: !candidate.isEmpty, anchored: overlap != nil)
         return candidate.joined(separator: characterMode ? "" : " ")
+    }
+
+    /// Shows this step's tail. A step that commits shows exactly what follows the
+    /// commit. Otherwise new units replace the shown tail, and a step with none
+    /// keeps it: it is still the last thing said. An unanchored decode that starts
+    /// with the last committed units (a window holding only one committed word)
+    /// does not show them twice.
+    private mutating func show(committedNow: Bool, anchored: Bool) {
+        if committedNow {
+            shown = uncommitted
+            return
+        }
+        let repeated = anchored ? 0 : Self.repeatedLead(uncommitted, committed: committed)
+        if uncommitted.count > repeated {
+            shown = Array(uncommitted.dropFirst(repeated))
+        }
+    }
+
+    /// How many leading units of `tail` repeat the last units of `committed`.
+    private static func repeatedLead(_ tail: [String], committed: [String]) -> Int {
+        let lhs = normalized(committed)
+        let rhs = normalized(tail)
+        for count in stride(from: min(lhs.count, rhs.count), to: 0, by: -1)
+            where lhs.suffix(count).elementsEqual(rhs.prefix(count)) {
+            return count
+        }
+        return 0
     }
 
     // MARK: - Units

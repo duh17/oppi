@@ -68,8 +68,10 @@ public extension CohereLiveEngine {
 
 /// Configuration for `CohereLiveSession`.
 public struct CohereLiveConfig: Sendable, Equatable {
-    /// Default RMS speech-gate threshold (tuned to match Yuwp's `CohereStreamingSession.speechRMS`).
-    public static let defaultSpeechRMSThreshold: Float = 0.010
+    /// Default RMS speech-gate threshold. Yuwp's 0.010 fallback starves quiet Bluetooth HFP
+    /// input: on speech band-limited to 300–3400 Hz at -10 dB, 35% of 160 ms speech chunks
+    /// pass 0.010 and 69% pass 0.003, while room tone at -66 dBFS passes neither (0%).
+    public static let defaultSpeechRMSThreshold: Float = 0.003
 
     /// Audio cap for one live decode, in seconds.
     public var windowSec: Double
@@ -111,8 +113,13 @@ public struct CohereLiveStepResult: Sendable {
     public var didDecode: Bool
     public var hypothesis: String
     public var committedText: String
+    /// The tentative tail shown after the committed text.
     public var activeText: String
+    /// Committed text and the shown tail.
     public var fullText: String
+    /// The text a stop now would settle: committed text and the tail agreement holds,
+    /// without a tail kept only on screen.
+    public var settledText: String
     public var timedWords: [CohereTimedWord]
     public var timings: CohereStageTimings
     public var stepWallSeconds: Double
@@ -130,6 +137,7 @@ public struct CohereLiveStepResult: Sendable {
         committedText: String,
         activeText: String,
         fullText: String,
+        settledText: String,
         timedWords: [CohereTimedWord] = [],
         timings: CohereStageTimings = CohereStageTimings(),
         stepWallSeconds: Double = 0,
@@ -146,6 +154,7 @@ public struct CohereLiveStepResult: Sendable {
         self.committedText = committedText
         self.activeText = activeText
         self.fullText = fullText
+        self.settledText = settledText
         self.timedWords = timedWords
         self.timings = timings
         self.stepWallSeconds = stepWallSeconds
@@ -238,6 +247,8 @@ public actor CohereLiveSession {
     /// The part of `pendingSamples` that came in as a backlog: a catch-up, not steps that
     /// overran the cadence, so it does not count as coalesced.
     private var backlogPendingSamples = 0
+    /// Session sample up to which a step (or a skipped backlog) has taken in the audio.
+    private var steppedEnd = 0
     /// Audio position where the committed text ends, from the timing heads.
     private var boundary = 0
     /// Middle of the last committed word in seconds: a unit a later window starts before it is context.
@@ -308,7 +319,8 @@ public actor CohereLiveSession {
             hypothesis: "",
             committedText: "",
             activeText: "",
-            fullText: ""
+            fullText: "",
+            settledText: ""
         )
     }
 
@@ -349,6 +361,7 @@ public actor CohereLiveSession {
         pendingSamples = 0
         backlogPendingSamples = 0
         let end = audioEnd
+        steppedEnd = end
         if end - windowStart > windowSamples {
             windowStart = end - windowSamples
         }
@@ -368,10 +381,16 @@ public actor CohereLiveSession {
         }
         let coalesced = max(0, ((pendingSamples - backlogPendingSamples) / stepSamples) - 1)
         stepsCoalesced += coalesced
-        pendingSamples = 0
+        // Keep the part of a step this one did not use, so 100 ms or 128 ms tap buffers
+        // still step every 160 ms on average.
+        pendingSamples %= stepSamples
         backlogPendingSamples = 0
+        steppedEnd = audioEnd
         guard hasSpeech else {
             stepIndex += 1
+            windowStart = max(windowStart, audioEnd - windowSamples)
+            speechLog.removeAll { $0.end <= windowStart }
+            dropAudioBeforeWindow()
             let silentResult = CohereLiveStepResult(
                 stepIndex: stepIndex,
                 audioEndSample: audioEnd,
@@ -381,8 +400,9 @@ public actor CohereLiveSession {
                 didDecode: false,
                 hypothesis: "",
                 committedText: agreement.committedText,
-                activeText: agreement.activeTail,
+                activeText: agreement.shownTail,
                 fullText: finalText(),
+                settledText: settledText(),
                 stepWallSeconds: 0,
                 coalescedSteps: coalesced,
                 decodedTokenCount: 0
@@ -410,13 +430,15 @@ public actor CohereLiveSession {
     /// committed + active text as the session's text.
     public func finishOnStop() async throws -> CohereLiveStopResult {
         drainInbox()
-        let undecoded = pendingSamples > 0
+        // A step decodes up to the newest audio, so the samples it left pending were seen.
+        let unseen = audioEnd > steppedEnd
         pendingSamples = 0
         backlogPendingSamples = 0
-        if undecoded, hasSpeech {
+        steppedEnd = audioEnd
+        if unseen, hasSpeech {
             lastStepResult = try await decodeStep(coalescedSteps: 0)
         }
-        let text = finalText()
+        let text = settledText()
         finalizedText = text
         return CohereLiveStopResult(text: text, metrics: metricsSnapshot())
     }
@@ -425,14 +447,22 @@ public actor CohereLiveSession {
         finalizedText ?? agreement.committedText
     }
 
+    /// The tentative tail shown after the committed text, until stop.
     public func activeSegmentText() -> String {
-        finalizedText == nil ? agreement.activeTail : ""
+        finalizedText == nil ? agreement.shownTail : ""
     }
 
+    /// The text shown: committed plus the shown tail, or the settled text after stop.
     public func finalText() -> String {
-        if let finalizedText { return finalizedText }
-        let committed = agreement.committedText
-        let active = agreement.activeTail
+        finalizedText ?? joined(agreement.committedText, agreement.shownTail)
+    }
+
+    /// What stop settles: what agreement holds; a tail kept only on screen does not carry over.
+    private func settledText() -> String {
+        joined(agreement.committedText, agreement.activeTail)
+    }
+
+    private func joined(_ committed: String, _ active: String) -> String {
         if active.isEmpty { return committed }
         if committed.isEmpty { return active }
         return committed + (agreement.characterMode ? "" : " ") + active
@@ -560,8 +590,9 @@ public actor CohereLiveSession {
                 didDecode: false,
                 hypothesis: "",
                 committedText: agreement.committedText,
-                activeText: agreement.activeTail,
+                activeText: agreement.shownTail,
                 fullText: finalText(),
+                settledText: settledText(),
                 stepWallSeconds: elapsed,
                 coalescedSteps: coalescedSteps,
                 decodedTokenCount: 0
@@ -692,8 +723,9 @@ public actor CohereLiveSession {
             didDecode: true,
             hypothesis: hypothesis,
             committedText: agreement.committedText,
-            activeText: agreement.activeTail,
+            activeText: agreement.shownTail,
             fullText: finalText(),
+            settledText: settledText(),
             timedWords: stepTimedWords,
             timings: decoded.timings,
             stepWallSeconds: wallSeconds,
