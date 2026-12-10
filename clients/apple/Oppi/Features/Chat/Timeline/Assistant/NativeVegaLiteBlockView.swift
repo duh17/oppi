@@ -325,7 +325,11 @@ final class NativeVegaLiteBlockView: UIView {
     private func finishLoad() {
         loadTask = nil
         if let code, let source {
-            sourceRefresh.schedule(at: VegaLiteChartLoader.sourceRefreshDeadline(code: code, source: source), for: self)
+            sourceRefresh.schedule(
+                at: VegaLiteChartLoader.sourceRefreshDeadline(code: code, source: source),
+                for: self,
+                clock: source.resourceAccess.liveSourceClock
+            )
         }
         guard revalidatesAfterLoad else { return }
         revalidatesAfterLoad = false

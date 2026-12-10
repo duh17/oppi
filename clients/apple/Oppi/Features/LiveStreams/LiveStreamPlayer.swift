@@ -129,6 +129,9 @@ final class LiveStreamPlayer {
     @ObservationIgnored private let open: () -> LiveStreamClient?
     /// Whether the stream's server offers Live Streams now (its switch): off, nothing connects.
     @ObservationIgnored private let isOffered: () -> Bool
+    @ObservationIgnored private let reconnectDelay: (Int) -> Duration
+    @ObservationIgnored private let now: () -> ContinuousClock.Instant
+    @ObservationIgnored private let sleep: (Duration) async throws -> Void
     /// The sound a view starts with, and goes back to when Picture in Picture closes.
     @ObservationIgnored private let startsMuted: Bool
     @ObservationIgnored private let decoder = LiveStreamDecoder()
@@ -198,13 +201,19 @@ final class LiveStreamPlayer {
         surface: String,
         startsMuted: Bool = false,
         open: @escaping () -> LiveStreamClient?,
-        isOffered: @escaping () -> Bool = { true }
+        isOffered: @escaping () -> Bool = { true },
+        reconnectDelay: ((Int) -> Duration)? = nil,
+        now: @escaping () -> ContinuousClock.Instant = { .now },
+        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) {
         self.name = name
         self.surface = surface
         self.startsMuted = startsMuted
         self.open = open
         self.isOffered = isOffered
+        self.reconnectDelay = reconnectDelay ?? Self.reconnectDelay(attempt:)
+        self.now = now
+        self.sleep = sleep
         sound = startsMuted ? .off : .on
         claimsOverOtherPlayback = !startsMuted
     }
@@ -278,7 +287,7 @@ final class LiveStreamPlayer {
             clearPicture()
             if phase == .frozen { phase = .notLive }
         }
-        if active, !isFinal, visit == nil { visit = Visit() }
+        if active, !isFinal, visit == nil { visit = Visit(at: now()) }
     }
 
     /// Takes the playback audio session for Picture in Picture before it starts. AVKit offers
@@ -327,7 +336,7 @@ final class LiveStreamPlayer {
             active = streams
             if streams {
                 if !isFinal {
-                    visit = Visit()
+                    visit = Visit(at: now())
                     start()
                 }
             } else {
@@ -446,7 +455,7 @@ final class LiveStreamPlayer {
             return
         }
         // A view that opened on a final end measures from its Retry.
-        if visit == nil { visit = Visit() }
+        if visit == nil { visit = Visit(at: now()) }
         visit?.retries += 1
         start()
     }
@@ -455,7 +464,7 @@ final class LiveStreamPlayer {
         guard let visit else { return }
         self.visit = nil
         Telemetry.record(AppLiveStreamVisit(
-            durationMs: Double(visit.start.elapsedMs()),
+            durationMs: Double(visit.start.elapsedMs(until: now())),
             firstFrameMs: visit.firstFrameMs.map(Double.init),
             reconnects: visit.reconnects,
             decodeFailures: visit.decodeFailures,
@@ -607,7 +616,7 @@ final class LiveStreamPlayer {
             visit?.waitingSince = nil
         } else if live {
             if phase != .live { phase = .waiting }
-            if visit?.waitingSince == nil { visit?.waitingSince = .now }
+            if visit?.waitingSince == nil { visit?.waitingSince = now() }
         } else if holdsPicture {
             // No flush: the next publish starts at a keyframe (the decoder was reset), as a
             // new socket's does, and its first frame replaces this one.
@@ -645,7 +654,7 @@ final class LiveStreamPlayer {
                 serverTimeMs: header.serverTimeMs
             )
         }
-        let now = ContinuousClock.now
+        let now = self.now()
         if let playingSince {
             // The stream decodes here, so the backoff and the failure count start over. A hello
             // is not enough: a stream this device cannot decode connects, and fails, every time.
@@ -692,9 +701,10 @@ final class LiveStreamPlayer {
         attempt += 1
         visit?.reconnects += 1
         phase = .reconnecting
-        let delay = Self.reconnectDelay(attempt: attempt)
+        let delay = reconnectDelay(attempt)
+        let sleep = self.sleep
         reconnect = Task { [weak self] in
-            try? await Task.sleep(for: delay)
+            try? await sleep(delay)
             guard let self, !Task.isCancelled, current == self.generation, self.active else { return }
             self.start()
         }

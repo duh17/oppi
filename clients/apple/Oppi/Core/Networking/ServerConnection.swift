@@ -445,7 +445,7 @@ final class ServerConnection {
     let extensionDialogs = ExtensionDialogQueue()
     var extensionToast: String?
     /// Per-session extension `notify` chip. App-originated `extensionToast` stays a sheet.
-    let extensionNotifyChipStore = ExtensionNotifyChipStore()
+    let extensionNotifyChipStore: ExtensionNotifyChipStore
     /// The Schedules calendar's last answer, so the screen opens on it while it asks again.
     let scheduleCalendarCache = ScheduleCalendarCache()
     /// Observed per session, not as one value: see `SessionExtensionSurface`.
@@ -472,9 +472,11 @@ final class ServerConnection {
 
     init(
         seenStorage: SessionSeenLedgerStorage? = nil,
-        loadDeviceKey: (() throws -> any DeviceKey)? = nil
+        loadDeviceKey: (() throws -> any DeviceKey)? = nil,
+        noticeTimerEnvironment: NoticeTimerEnvironment = NoticeTimerEnvironment()
     ) {
         self.loadDeviceKey = loadDeviceKey ?? { try DeviceKeyProvider.shared.loadOrCreate() }
+        extensionNotifyChipStore = ExtensionNotifyChipStore(environment: noticeTimerEnvironment)
         sessionStore = SessionStore(seenStorage: seenStorage)
         // Opening a session clears its notifications; the app icon badge counts down with the seen ledger.
         sessionStore.onMarkSeen = { serverId, sessionIds in

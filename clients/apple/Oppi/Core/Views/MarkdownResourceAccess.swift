@@ -1,5 +1,16 @@
 import Foundation
 
+/// The clock live `datasource:` reads keep time by: when an answer was read, and the
+/// wait until a block asks again. Tests inject one they advance by hand.
+struct LiveSourceClock: Sendable {
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
+    var sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void = { due in
+        try await Task.sleep(until: due, clock: .continuous)
+    }
+
+    static let live = Self()
+}
+
 /// Source identity plus deferred resource providers for one Markdown document.
 ///
 /// The owner that knows a document's source (a timeline row, the file browser, a
@@ -177,6 +188,8 @@ struct MarkdownResourceAccess {
     let makeTimedTextSidecar: TimedTextSidecarProvider?
     /// Shared playback owner for Markdown audio strips.
     let audioPlayer: AudioPlayerService?
+    /// Clock and refresh cadence for `datasource:` reads.
+    let liveSourceClock: LiveSourceClock
 
     init(
         identity: Identity = Identity(),
@@ -189,7 +202,8 @@ struct MarkdownResourceAccess {
         makeMarkdownAudioSource: MarkdownAudioMediaSourceProvider? = nil,
         makeMarkdownUSDZFile: MarkdownUSDZFileProvider? = nil,
         makeTimedTextSidecar: TimedTextSidecarProvider? = nil,
-        audioPlayer: AudioPlayerService? = nil
+        audioPlayer: AudioPlayerService? = nil,
+        liveSourceClock: LiveSourceClock = .live
     ) {
         self.identity = identity
         self.fetchWorkspaceFile = fetchWorkspaceFile
@@ -202,6 +216,7 @@ struct MarkdownResourceAccess {
         self.makeMarkdownUSDZFile = makeMarkdownUSDZFile
         self.makeTimedTextSidecar = makeTimedTextSidecar
         self.audioPlayer = audioPlayer
+        self.liveSourceClock = liveSourceClock
     }
 
     /// No source and no providers: exports and plain files.
@@ -221,7 +236,8 @@ struct MarkdownResourceAccess {
             makeMarkdownAudioSource: makeMarkdownAudioSource,
             makeMarkdownUSDZFile: makeMarkdownUSDZFile,
             makeTimedTextSidecar: makeTimedTextSidecar,
-            audioPlayer: audioPlayer
+            audioPlayer: audioPlayer,
+            liveSourceClock: liveSourceClock
         )
     }
 }

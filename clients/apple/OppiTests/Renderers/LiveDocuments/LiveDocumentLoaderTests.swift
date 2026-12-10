@@ -3,6 +3,67 @@ import Testing
 import UIKit
 @testable import Oppi
 
+/// Controllable clock for `LiveSourceClock` tests: advancing virtual time expires
+/// cached answers and wakes `LiveSourceRefresh` waiters without sleeping wall clock.
+private final class ManualLiveSourceClock: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: ContinuousClock.Instant = .now
+    private var waiters: [(id: UUID, due: ContinuousClock.Instant, continuation: CheckedContinuation<Void, any Error>)] = []
+
+    var now: ContinuousClock.Instant { lock.withLock { current } }
+    var waiterCount: Int { lock.withLock { waiters.count } }
+
+    var liveSourceClock: LiveSourceClock {
+        LiveSourceClock(
+            now: { [self] in self.now },
+            sleepUntil: { [self] due in try await self.sleepUntil(due) }
+        )
+    }
+
+    func advance(by duration: Duration) {
+        let ready: [CheckedContinuation<Void, any Error>] = lock.withLock {
+            current += duration
+            var resumed: [CheckedContinuation<Void, any Error>] = []
+            waiters.removeAll { waiter in
+                guard waiter.due <= current else { return false }
+                resumed.append(waiter.continuation)
+                return true
+            }
+            return resumed
+        }
+        for continuation in ready {
+            continuation.resume()
+        }
+    }
+
+    private func sleepUntil(_ due: ContinuousClock.Instant) async throws {
+        try Task.checkCancellation()
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                enum Action { case resume, cancel, parked }
+                let action: Action = lock.withLock {
+                    if Task.isCancelled { return .cancel }
+                    if current >= due { return .resume }
+                    waiters.append((id, due, continuation))
+                    return .parked
+                }
+                switch action {
+                case .resume: continuation.resume()
+                case .cancel: continuation.resume(throwing: CancellationError())
+                case .parked: break
+                }
+            }
+        } onCancel: {
+            let cancelled: CheckedContinuation<Void, any Error>? = lock.withLock {
+                guard let index = waiters.firstIndex(where: { $0.id == id }) else { return nil }
+                return waiters.remove(at: index).continuation
+            }
+            cancelled?.resume(throwing: CancellationError())
+        }
+    }
+}
+
 /// A server's sources as a document's reads reach them: the paths and defaults asked, the
 /// answer for each (rows, with a version and a freshness), and how many were asked.
 private final class TestSources: @unchecked Sendable {
@@ -44,10 +105,15 @@ private final class TestSources: @unchecked Sendable {
 
     /// A document's access on a server of its own (the loader's caches are process-wide),
     /// reading its live data as `reads`.
-    func access(_ reads: LiveDocumentReads, server: String = UUID().uuidString) -> MarkdownResourceAccess {
+    func access(
+        _ reads: LiveDocumentReads,
+        server: String = UUID().uuidString,
+        clock: LiveSourceClock = .live
+    ) -> MarkdownResourceAccess {
         MarkdownResourceAccess(
             identity: .init(serverID: server),
-            fetchSource: { [self] path, defaults, held in try self.read(path, defaults, held) }
+            fetchSource: { [self] path, defaults, held in try self.read(path, defaults, held) },
+            liveSourceClock: clock
         ).reading(reads)
     }
 }
@@ -136,38 +202,43 @@ struct LiveDocumentLoaderTests {
     }
 
     @Test func aLiveBlockAsksAgainOnlyOnceItsAnswerHasAged() async throws {
+        let clock = ManualLiveSourceClock()
         let sources = TestSources()
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n")
         sources.maxAge = 0.2
         let code = spec("datasource:metrics/series.csv")
-        let source = VegaLiteChartLoader.Source(resourceAccess: sources.access(Self.live), sourceDirectory: nil)
+        let source = VegaLiteChartLoader.Source(
+            resourceAccess: sources.access(Self.live, clock: clock.liveSourceClock), sourceDirectory: nil
+        )
         #expect(rows(await VegaLiteChartLoader.load(code: code, source: source)) == 1)
         let deadline = try #require(VegaLiteChartLoader.sourceRefreshDeadline(code: code, source: source))
-        #expect(deadline > .now && deadline < .now + .seconds(1))
+        #expect(deadline > clock.now && deadline < clock.now + .seconds(1))
 
         // Still fresh: another block's ask, or this one's early, reads nothing.
         #expect(await VegaLiteChartLoader.revalidated(code: code, source: source) == nil)
         #expect(sources.reads.count == 1)
 
         // Aged, and unchanged: one conditional read, nothing to draw.
-        try await Task.sleep(for: .milliseconds(300))
+        clock.advance(by: .milliseconds(300))
         #expect(await VegaLiteChartLoader.revalidated(code: code, source: source) == nil)
         #expect(sources.reads.map(\.held) == [false, true])
 
         // Aged, and changed: the new rows. (Past the moment one answer stands for every block
         // of a document, `VegaLiteChartLoader.answerLifetime`.)
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n2026-11-28T00:05:00Z,30\n")
-        try await Task.sleep(for: VegaLiteChartLoader.answerLifetime + .milliseconds(200))
+        clock.advance(by: VegaLiteChartLoader.answerLifetime + .milliseconds(200))
         #expect(rows(await VegaLiteChartLoader.revalidated(code: code, source: source)) == 2)
         #expect(sources.reads.count == 3)
     }
 
     @Test func aChatReplysBlockKeepsWhatItFirstReadUnlessItIsMarkedLive() async throws {
+        let clock = ManualLiveSourceClock()
         let sources = TestSources()
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n")
         sources.maxAge = 0.1
         let snapshot = VegaLiteChartLoader.Source(
-            resourceAccess: sources.access(.loaded(defaults: [:], refreshes: false)), sourceDirectory: nil
+            resourceAccess: sources.access(.loaded(defaults: [:], refreshes: false), clock: clock.liveSourceClock),
+            sourceDirectory: nil
         )
         let code = spec("datasource:metrics/series.csv?range=6h")
         let marked = spec("datasource:metrics/series.csv?range=6h", usermeta: #"{"live": true}"#)
@@ -179,7 +250,7 @@ struct LiveDocumentLoaderTests {
         #expect(VegaLiteChartLoader.sourceRefreshDeadline(code: marked, source: snapshot) != nil)
 
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n2026-11-28T00:05:00Z,30\n")
-        try await Task.sleep(for: .milliseconds(200))
+        clock.advance(by: .milliseconds(200))
         // Shown again, or asked afresh: the snapshot stands.
         #expect(await VegaLiteChartLoader.revalidated(code: code, source: snapshot, fresh: true) == nil)
         #expect(sources.reads.count == 1)
@@ -187,10 +258,11 @@ struct LiveDocumentLoaderTests {
     }
 
     @Test func anEmbedInALiveDivAsksAgainInAChatReply() async throws {
+        let clock = ManualLiveSourceClock()
         let sources = TestSources()
         sources.answer("metrics/now", "key,value\nCPU,12%\n")
         sources.maxAge = 0.1
-        let snapshot = sources.access(.loaded(defaults: [:], refreshes: false))
+        let snapshot = sources.access(.loaded(defaults: [:], refreshes: false), clock: clock.liveSourceClock)
         let plain = embed("datasource:metrics/now.csv")
         var live = plain
         live.isLive = true
@@ -199,7 +271,7 @@ struct LiveDocumentLoaderTests {
         #expect(VegaLiteChartLoader.sourceRefreshDeadline(live, access: snapshot) != nil)
 
         sources.answer("metrics/now", "key,value\nCPU,12%\nGPU,3%\n")
-        try await Task.sleep(for: VegaLiteChartLoader.answerLifetime + .milliseconds(200))
+        clock.advance(by: VegaLiteChartLoader.answerLifetime + .milliseconds(200))
         // The plain embed keeps the rows first read; the live one asks once they have aged.
         #expect(try await VegaLiteChartLoader.loadTable(plain, access: snapshot, fresh: true).get().count == 1)
         #expect(sources.reads.count == 1)
@@ -212,11 +284,14 @@ struct LiveDocumentLoaderTests {
     }
 
     @Test func aHeadlineIsReadWithTheChartsDataAndFollowsItsRow() async throws {
+        let clock = ManualLiveSourceClock()
         let sources = TestSources()
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n")
         sources.answer("metrics/now", "key,value,detail\nCPU,12%,32 cores\nDisk,1.4 TB of 1.8 TB,378 GB free\n")
         sources.maxAge = 0.1
-        let source = VegaLiteChartLoader.Source(resourceAccess: sources.access(Self.live), sourceDirectory: nil)
+        let source = VegaLiteChartLoader.Source(
+            resourceAccess: sources.access(Self.live, clock: clock.liveSourceClock), sourceDirectory: nil
+        )
         let headline = { (key: String) in #"{"headline": {"url": "datasource:metrics/now.csv", "key": "\#(key)"}}"# }
         let cpu = spec("datasource:metrics/series.csv", usermeta: headline("CPU"))
         #expect(title(await VegaLiteChartLoader.load(code: cpu, source: source)) == ["12%", "CPU · 32 cores"])
@@ -227,7 +302,7 @@ struct LiveDocumentLoaderTests {
 
         // The row's new value is the chart's new title, with its history unchanged.
         sources.answer("metrics/now", "key,value,detail\nCPU,48%,32 cores\n")
-        try await Task.sleep(for: VegaLiteChartLoader.answerLifetime + .milliseconds(200))
+        clock.advance(by: VegaLiteChartLoader.answerLifetime + .milliseconds(200))
         #expect(VegaLiteChartLoader.sourceRefreshDeadline(code: cpu, source: source) != nil)
         #expect(title(await VegaLiteChartLoader.revalidated(code: cpu, source: source)) == ["48%", "CPU · 32 cores"])
 
@@ -372,7 +447,7 @@ struct LiveDocumentLoaderTests {
         // The bar leads with the button, each source block shows its own, and nothing is read.
         let load = try #require(views(in: cell, "document.loadLiveData").first as? UIButton)
         #expect(views(in: cell, "liveData.gate").count == 2)
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sources.reads.isEmpty })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { sources.reads.isEmpty })
         // The front matter is the bar, not text of the page.
         let range = try #require(views(in: cell, "document.control.range").first as? UIButton)
         #expect(range.accessibilityLabel == "Range")
@@ -403,30 +478,38 @@ struct LiveDocumentLoaderTests {
     }
 
     @Test func theServersOwnPageReadsAsItOpensAndAsksAgainAsItsAnswersAge() async throws {
+        let clock = ManualLiveSourceClock()
         let sources = TestSources()
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n2026-11-28T00:05:00Z,14\n")
         sources.answer("metrics/now", "key,value\nCPU,14%\n")
-        // Sooner than the app ever asks again, so the floor is what the test waits out.
+        // Sooner than the app ever asks again, so the floor is what the test advances past.
         sources.maxAge = 1
         let cell = PluginScreenMarkdownCell(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         let window = mount(cell)
         defer { hideTestWindow(window) }
         cell.configure(
             try row(Self.page, loadsLiveData: true), identifier: "screen.test.doc",
-            access: sources.access(.notLoaded), themeID: .dark
+            access: sources.access(.notLoaded, clock: clock.liveSourceClock), themeID: .dark
         )
         cell.layoutIfNeeded()
         #expect(views(in: cell, "document.loadLiveData").isEmpty)
         #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
             cell.layoutIfNeeded()
-            return !views(in: cell, "vegaLite.chart.open.cpu").isEmpty
+            return !views(in: cell, "vegaLite.chart.open.cpu").isEmpty && clock.waiterCount == 2
         }, "the chart draws without a tap")
         let opened = sources.reads.count
         #expect(opened == 2)
 
         sources.answer("metrics/now", "key,value\nCPU,71%\n")
-        #expect(await waitForMainActorCondition(timeout: .seconds(8)) {
+        // Before the refresh floor passes, nothing refreshes yet.
+        clock.advance(by: LiveDocumentGrammar.refreshFloor - .milliseconds(100))
+        await Task.yield()
+        #expect(sources.reads.count == opened)
+
+        clock.advance(by: .milliseconds(100))
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             views(in: cell, "document.stats").first?.subviews.first?.accessibilityValue == "71%"
+                && sources.reads.count >= opened + 2
         }, "the stats ask again once their answer has aged, and draw the new value")
         // Both blocks asked again, each holding the version it drew.
         let later = sources.reads.dropFirst(opened)
@@ -445,10 +528,11 @@ struct LiveDocumentLoaderTests {
     /// again on every refresh.
     @Test(.timeLimit(.minutes(1)))
     func aLivePagesChartCountsOneDrawAcrossItsRefreshes() async throws {
+        let clock = ManualLiveSourceClock()
         let sources = TestSources()
         sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n2026-11-28T00:05:00Z,14\n")
         sources.answer("metrics/now", "key,value\nCPU,14%\n")
-        // Sooner than the app ever asks again, so the floor is what the test waits out.
+        // Sooner than the app ever asks again, so the floor is what the test advances past.
         sources.maxAge = 1
         let cell = PluginScreenMarkdownCell(frame: CGRect(x: 0, y: 0, width: 390, height: 600))
         let window = mount(cell)
@@ -456,17 +540,21 @@ struct LiveDocumentLoaderTests {
         let page = try row(Self.page, loadsLiveData: true)
         let capture = TelemetryCapture()
         try await capture.run {
-            cell.configure(page, identifier: "screen.test.doc", access: sources.access(.notLoaded), themeID: .dark)
+            cell.configure(
+                page, identifier: "screen.test.doc",
+                access: sources.access(.notLoaded, clock: clock.liveSourceClock), themeID: .dark
+            )
             #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
                 cell.layoutIfNeeded()
-                return chartRaster(in: cell) != nil
+                return chartRaster(in: cell) != nil && clock.waiterCount == 2
             }, "the chart draws")
             for value in [40, 70] {
                 let before = try #require(chartRaster(in: cell))
                 sources.answer("metrics/series", "t,host_cpu\n2026-11-28T00:00:00Z,12\n2026-11-28T00:05:00Z,\(value)\n")
+                clock.advance(by: LiveDocumentGrammar.refreshFloor)
                 #expect(await waitForMainActorCondition(timeout: .seconds(10)) {
                     cell.layoutIfNeeded()
-                    return chartRaster(in: cell).map { $0 !== before } ?? false
+                    return (chartRaster(in: cell).map { $0 !== before } ?? false) && clock.waiterCount == 2
                 }, "the aged answer redraws the chart")
             }
         }

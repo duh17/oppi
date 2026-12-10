@@ -81,11 +81,18 @@ final class IconChoiceUIView: UIView {
     private var playGeneration = 0
     /// The pending end of a `playBurst()`; nil when nothing bursts.
     private var burst: Task<Void, Never>?
+    private let sleepForBurst: @MainActor (Duration) async throws -> Void
 
-    init(frameSize: CGFloat, animates: Bool = false, shape: IconShape = .tile) {
+    init(
+        frameSize: CGFloat,
+        animates: Bool = false,
+        shape: IconShape = .tile,
+        sleepForBurst: @escaping @MainActor (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) {
         self.frameSize = frameSize
         self.animates = animates
         self.shape = shape
+        self.sleepForBurst = sleepForBurst
         super.init(frame: .zero)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
@@ -253,8 +260,9 @@ final class IconChoiceUIView: UIView {
         } else {
             return
         }
+        let sleepForBurst = self.sleepForBurst
         burst = Task { [weak self] in
-            try? await Task.sleep(for: Self.burstDuration)
+            try? await sleepForBurst(Self.burstDuration)
             guard !Task.isCancelled else { return }
             self?.endBurst()
         }

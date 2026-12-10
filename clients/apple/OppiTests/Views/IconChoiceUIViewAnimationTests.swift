@@ -33,14 +33,19 @@ struct IconChoiceUIViewAnimationTests {
         window.layoutIfNeeded()
         #expect(still.bounds.width == 64 && playing.bounds.width == 64)
 
-        let stillSeen = try await centreSwatches(of: still, for: .milliseconds(900))
-        let playingSeen = try await centreSwatches(of: playing, for: .milliseconds(900))
+        var stillSeen: Set<Swatch> = []
+        let playingSeen = try await waitForSwatches(
+            of: playing,
+            containing: [.red, .green, .blue],
+            timeout: .seconds(3)
+        ) {
+            stillSeen.insert(centreSwatch(of: still))
+        }
         #expect(stillSeen == [.red], "the default view draws the first frame and nothing else")
         #expect(playingSeen.isSuperset(of: [.red, .green, .blue]), "the animating view plays every frame: \(playingSeen)")
 
         playing.removeFromSuperview()
-        try await Task.sleep(for: .milliseconds(150))
-        let afterRemoval = try await centreSwatches(of: playing, for: .milliseconds(600))
+        let afterRemoval = try await centreSwatches(of: playing, for: .milliseconds(250), poll: .milliseconds(25))
         #expect(afterRemoval.count == 1, "a view out of its window stops playing: \(afterRemoval)")
     }
 
@@ -60,24 +65,91 @@ struct IconChoiceUIViewAnimationTests {
         playing.apply(.importedImage(gif))
         window.layoutIfNeeded()
 
-        let seen = try await centreSwatches(of: playing, for: .milliseconds(900))
+        let seen = try await centreSwatches(of: playing, for: .milliseconds(350), poll: .milliseconds(25))
         #expect(seen == [.red], "WebP is the only animated icon, so a GIF holds still: \(seen)")
     }
 }
 
 private enum Swatch: Hashable { case red, green, blue, other }
 
-/// The colours `view` shows, sampled every 50 ms for `duration`. Drawing a live
+/// The colours `view` shows, sampled every `poll` for `duration`. Drawing a live
 /// window's layers must happen on the main actor, or Auto Layout asserts.
 @MainActor
-private func centreSwatches(of view: UIView, for duration: Duration) async throws -> Set<Swatch> {
+private func centreSwatches(
+    of view: UIView,
+    for duration: Duration,
+    poll: Duration = .milliseconds(50)
+) async throws -> Set<Swatch> {
     var seen: Set<Swatch> = []
     let end = ContinuousClock.now + duration
     while ContinuousClock.now < end {
         seen.insert(centreSwatch(of: view))
-        try await Task.sleep(for: .milliseconds(50))
+        try await Task.sleep(for: poll)
     }
     return seen
+}
+
+/// Samples `view` until every swatch in `expected` has appeared or `timeout` elapses.
+@MainActor
+private func waitForSwatches(
+    of view: UIView,
+    containing expected: Set<Swatch>,
+    timeout: Duration,
+    poll: Duration = .milliseconds(25),
+    onSample: () -> Void = {}
+) async throws -> Set<Swatch> {
+    var seen: Set<Swatch> = []
+    let end = ContinuousClock.now + timeout
+    while ContinuousClock.now < end {
+        seen.insert(centreSwatch(of: view))
+        onSample()
+        if seen.isSuperset(of: expected) { break }
+        try await Task.sleep(for: poll)
+    }
+    return seen
+}
+
+@MainActor
+private final class ControlledBurstSleep {
+    private(set) var durations: [Duration] = []
+    private var pending: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+
+    func sleep(_ duration: Duration) async throws {
+        durations.append(duration)
+        try Task.checkCancellation()
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                pending.append((id, continuation))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let index = self.pending.firstIndex(where: { $0.id == id }) else { return }
+                let entry = self.pending.remove(at: index)
+                entry.continuation.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    func finishAll() {
+        let ready = pending
+        pending.removeAll()
+        for entry in ready {
+            entry.continuation.resume()
+        }
+    }
+
+    func cancelAll() {
+        let ready = pending
+        pending.removeAll()
+        for entry in ready {
+            entry.continuation.resume(throwing: CancellationError())
+        }
+    }
 }
 
 @MainActor
@@ -162,38 +234,44 @@ struct IconBurstTests {
 
     @Test func anAnimatedImageBurstsThenRestsOnItsFirstFrame() async throws {
         let webp = IconWebPFixtures.threeColour
+        let burstSleep = ControlledBurstSleep()
+        defer { burstSleep.cancelAll() }
         let window = makeWindow()
         defer { hideTestWindow(window) }
-        let view = IconChoiceUIView(frameSize: 64)
+        let view = IconChoiceUIView(frameSize: 64, sleepForBurst: burstSleep.sleep)
         add(view, to: window)
         view.apply(.importedImage(webp))
 
-        let before = try await centreSwatches(of: view, for: .milliseconds(200))
+        let before = try await centreSwatches(of: view, for: .milliseconds(150), poll: .milliseconds(25))
         #expect(before == [.red], "an icon that is asked to burst draws its first frame first")
 
         view.playBurst()
-        let during = try await centreSwatches(of: view, for: .milliseconds(1_200))
+        #expect(await waitForMainActorCondition { burstSleep.durations == [IconChoiceUIView.burstDuration] })
+        let during = try await waitForSwatches(of: view, containing: [.red, .green, .blue], timeout: .seconds(3))
         #expect(during.isSuperset(of: [.red, .green, .blue]), "the burst plays the frames: \(during)")
 
-        try await Task.sleep(for: IconChoiceUIView.burstDuration)
-        let after = try await centreSwatches(of: view, for: .milliseconds(600))
+        burstSleep.finishAll()
+        #expect(await waitForMainActorCondition { liveLayers(of: view) == 1 }, "the icon is back on its still drawing")
+        let after = try await centreSwatches(of: view, for: .milliseconds(250), poll: .milliseconds(25))
         #expect(after == [.red], "the burst ends on the first frame: \(after)")
-        #expect(liveLayers(of: view) == 1, "the icon is back on its still drawing")
     }
 
     @Test func aSymbolEffectRunsOnceThenRestsOnItsDrawing() async throws {
+        let burstSleep = ControlledBurstSleep()
+        defer { burstSleep.cancelAll() }
         let window = makeWindow()
         defer { hideTestWindow(window) }
-        let view = IconChoiceUIView(frameSize: 64)
+        let view = IconChoiceUIView(frameSize: 64, sleepForBurst: burstSleep.sleep)
         add(view, to: window)
         view.apply(.choice(.symbol("star.fill", effect: .bounce), purpose: .agent, sandbox: false))
         #expect(liveLayers(of: view) == 1, "a symbol effect does not play on its own")
 
         view.playBurst()
         #expect(liveLayers(of: view) == 2, "the burst runs the effect over the tile")
+        #expect(await waitForMainActorCondition { burstSleep.durations == [IconChoiceUIView.burstDuration] })
 
-        try await Task.sleep(for: IconChoiceUIView.burstDuration + .milliseconds(300))
-        #expect(liveLayers(of: view) == 1, "the icon rests on its still drawing again")
+        burstSleep.finishAll()
+        #expect(await waitForMainActorCondition { liveLayers(of: view) == 1 }, "the icon rests on its still drawing again")
     }
 
     @Test func aBurstOffScreenPlaysNothing() {
@@ -312,7 +390,7 @@ struct IconCircleShapeTests {
         playing.apply(.importedImage(webp))
         window.layoutIfNeeded()
 
-        let seen = try await centreSwatches(of: playing, for: .milliseconds(900))
+        let seen = try await waitForSwatches(of: playing, containing: [.red, .green, .blue], timeout: .seconds(3))
         #expect(seen.isSuperset(of: [.red, .green, .blue]), "the circle plays every frame: \(seen)")
     }
 }

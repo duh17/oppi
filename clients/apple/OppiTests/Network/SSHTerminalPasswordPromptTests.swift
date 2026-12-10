@@ -144,7 +144,7 @@ struct SSHTerminalPasswordPromptTests {
         try await Self.draw(grid)
         #expect(grid.isSecureTextEntry)
         channel.close(reason: "done")
-        try await Self.draw(grid)
+        grid.drawFrame()
         #expect(!grid.isSecureTextEntry)
         #expect(reported == [true, false, true, false])
     }
@@ -202,7 +202,8 @@ struct SSHTerminalPasswordPromptTests {
         // inactive, the display link stops, and the prompt arrives unseen.
         NotificationCenter.default.post(name: UIApplication.willResignActiveNotification, object: nil)
         channel.engine.receive(Data("$ sudo ls\r\nPassword: ".utf8))
-        try await Self.draw(grid)
+        grid.drawFrame()
+        #expect(grid.paintedChangeCount != channel.engine.changeCount, "nothing painted while inactive")
         #expect(grid.isSecureTextEntry, "the live line decides without a paint")
         #expect(reported == [true])
 
@@ -350,14 +351,21 @@ struct SSHTerminalPasswordPromptTests {
         #expect(!grid.passwordPromptIsLive(matching: first), "the prompt that was confirmed is gone")
     }
 
-    /// A frame with the terminal's newest output. `drawFrame` only snapshots
-    /// when it can paint, and the renderer keeps three frames in flight, so a
-    /// back-to-back burst is retried across display refreshes.
+    /// Advances `grid` until the terminal's newest change count has been
+    /// snapshotted and painted (`paintedChangeCount >= target` and caught up),
+    /// retrying across display refreshes when the Metal ring is temporarily full
+    /// instead of relying on a fixed sleep count.
     private static func draw(_ grid: SSHTerminalGridView) async throws {
-        for _ in 0..<3 {
+        let target = grid.channel.engine.changeCount
+        let painted = await waitForMainActorCondition(timeout: .seconds(5), poll: .milliseconds(10)) {
             grid.drawFrame()
-            try await Task.sleep(for: .milliseconds(40))
+            return grid.paintedChangeCount >= target
+                && grid.paintedChangeCount == grid.channel.engine.changeCount
         }
+        try #require(
+            painted,
+            "grid painted change \(grid.paintedChangeCount), expected >= \(target) (current \(grid.channel.engine.changeCount))"
+        )
     }
 
     /// A picture the renderer draws for layout — here a resize, as a keyboard

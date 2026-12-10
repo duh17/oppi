@@ -152,7 +152,11 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
                 guard !Task.isCancelled, let self, self.shows(embed, access: access) else { return }
                 self.loadTask = nil
                 if case .success(let text) = result, text != self.currentCode { draw(text) }
-                self.sourceRefresh.schedule(at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access), for: self)
+                self.sourceRefresh.schedule(
+                    at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access),
+                    for: self,
+                    clock: access.liveSourceClock
+                )
             }
         }
         loadTask = Task { [weak self] in
@@ -164,7 +168,9 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
                 if !Task.isCancelled {
                     self.loadTask = nil
                     self.sourceRefresh.schedule(
-                        at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access), for: self
+                        at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access),
+                        for: self,
+                        clock: access.liveSourceClock
                     )
                 }
             }

@@ -237,7 +237,9 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
                 if !Task.isCancelled {
                     self.loadTask = nil
                     self.sourceRefresh.schedule(
-                        at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access), for: self
+                        at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access),
+                        for: self,
+                        clock: access.liveSourceClock
                     )
                     if self.revalidatesAfterLoad {
                         self.revalidatesAfterLoad = false

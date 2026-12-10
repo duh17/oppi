@@ -299,9 +299,10 @@ extension ConnectionCoordinator {
 @MainActor
 func makeTestConnection(
     sessionId: String = "s1",
-    fingerprint: String? = nil
+    fingerprint: String? = nil,
+    noticeTimerEnvironment: NoticeTimerEnvironment = NoticeTimerEnvironment()
 ) async -> (conn: ServerConnection, pipe: TestEventPipeline) {
-    let connection = ServerConnection()
+    let connection = ServerConnection(noticeTimerEnvironment: noticeTimerEnvironment)
     await configureTestConnection(connection, credentials: makeTestCredentials(fingerprint: fingerprint))
     connection._setActiveSessionIdForTesting(sessionId)
     let pipeline = TestEventPipeline(sessionId: sessionId, connection: connection)

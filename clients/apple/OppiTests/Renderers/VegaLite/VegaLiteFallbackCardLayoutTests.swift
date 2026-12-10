@@ -40,33 +40,74 @@ struct VegaLiteFallbackCardLayoutTests {
         var testDescription: String { rawValue }
 
         @MainActor
-        var resourceAccess: MarkdownResourceAccess {
+        func resourceAccess(gate: AsyncReadGate) -> MarkdownResourceAccess {
             switch self {
             case .unreachable:
                 return .empty
             case .missing:
-                return MarkdownResourceAccess(fetchHostFile: { _, _ in
-                    try await Task.sleep(for: .milliseconds(150))
-                    throw CocoaError(.fileNoSuchFile)
-                })
+                return MarkdownResourceAccess(
+                    identity: .init(serverID: UUID().uuidString),
+                    fetchHostFile: { _, _ in
+                        await gate.wait()
+                        throw APIError.server(status: 404, message: "Not found")
+                    }
+                )
             case .present:
-                return MarkdownResourceAccess(fetchHostFile: served { _ in
-                    try await Task.sleep(for: .milliseconds(150))
-                    return Data("week,sport,load\n2026-06-01,Run,225\n2026-06-01,Ride,457\n2026-06-08,Run,180\n".utf8)
-                })
+                return MarkdownResourceAccess(
+                    identity: .init(serverID: UUID().uuidString),
+                    fetchHostFile: served { _ in
+                        await gate.wait()
+                        return Data("week,sport,load\n2026-06-01,Run,225\n2026-06-01,Ride,457\n2026-06-08,Run,180\n".utf8)
+                    }
+                )
+            }
+        }
+    }
+
+    /// Holds deferred file reads until initial render-ahead measures the charts
+    /// in their "Loading chart…" state, then releases them without wall-clock sleeps.
+    @MainActor
+    final class AsyncReadGate {
+        private var isOpen = false
+        private var waiters: [CheckedContinuation<Void, Never>] = []
+
+        func wait() async {
+            if isOpen {
+                // Keep one async turn so synchronous measurement still observes loading state first.
+                await Task.yield()
+                return
+            }
+            await withCheckedContinuation { continuation in
+                if isOpen {
+                    continuation.resume()
+                } else {
+                    waiters.append(continuation)
+                }
+            }
+        }
+
+        func open() {
+            guard !isOpen else { return }
+            isOpen = true
+            let ready = waiters
+            waiters.removeAll()
+            for waiter in ready {
+                waiter.resume()
             }
         }
     }
 
     @Test("every chart or card in a long note is as tall as its content", .timeLimit(.minutes(1)), arguments: DataRead.allCases)
     func blocksKeepTheirHeight(_ read: DataRead) async throws {
+        let gate = AsyncReadGate()
+        defer { gate.open() }
         let body = NativeFullScreenMarkdownBody(
             content: Self.note,
             sourceFormat: .orgMode,
             palette: ThemeID.dark.palette,
             reviewCommentSelectionRouter: nil,
             reviewCommentSourceContext: nil,
-            resourceAccess: read.resourceAccess,
+            resourceAccess: read.resourceAccess(gate: gate),
             sourceFilePath: "/Users/someone/notes/training.org",
             centersReadingColumn: true
         )
@@ -82,6 +123,7 @@ struct VegaLiteFallbackCardLayoutTests {
             return body.debugRenderedSegmentCountForTesting > 0 && !body.debugHasDeferredReaderWorkForTesting
         }
         try #require(built, "the reader built and measured the note")
+        gate.open()
         let charts = body.debugRenderedSegmentIDsForTesting.indices.filter {
             body.debugRenderedSegmentIDsForTesting[$0].kind == .vegaLite
         }
@@ -97,9 +139,18 @@ struct VegaLiteFallbackCardLayoutTests {
                 return settled && !body.debugHasDeferredReaderWorkForTesting
             }
             try #require(shown, "chart \(item) settled")
-            // Let a pending remeasure land before reading the settled geometry.
-            _ = await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { true }
-            body.layoutIfNeeded()
+            // Let any main-queue remeasure scheduled during layout land before reading settled geometry.
+            for _ in 0..<2 {
+                await Task.yield()
+                await withCheckedContinuation { continuation in
+                    DispatchQueue.main.async { continuation.resume() }
+                }
+                body.layoutIfNeeded()
+            }
+            try #require(await waitForMainActorCondition(timeout: .seconds(5)) {
+                body.layoutIfNeeded()
+                return !body.debugHasDeferredReaderWorkForTesting
+            }, "chart \(item) finished deferred reader work")
 
             let reserved = try #require(body.debugReservedHeightForTesting(item))
             let needed = try #require(body.debugFittingHeightForTesting(item))

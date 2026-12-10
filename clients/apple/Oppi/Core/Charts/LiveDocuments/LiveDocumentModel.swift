@@ -172,6 +172,7 @@ final class LiveSourceRefresh {
     private var deadline: ContinuousClock.Instant?
     /// When the block last had an answer: when it scheduled this wait.
     private var answered: ContinuousClock.Instant = .now
+    private var clock: LiveSourceClock = .live
     private var task: Task<Void, Never>?
     private var activeObserver: NSObjectProtocol?
 
@@ -192,10 +193,11 @@ final class LiveSourceRefresh {
     }
 
     /// Waits for `deadline` (nil: the block has nothing to ask again) on behalf of `view`.
-    func schedule(at deadline: ContinuousClock.Instant?, for view: UIView) {
+    func schedule(at deadline: ContinuousClock.Instant?, for view: UIView, clock: LiveSourceClock = .live) {
         self.view = view
         self.deadline = deadline
-        answered = .now
+        self.clock = clock
+        answered = clock.now()
         resume()
     }
 
@@ -211,8 +213,9 @@ final class LiveSourceRefresh {
         task = nil
         guard let deadline, isOnScreen else { return }
         let due = max(deadline + Self.margin, answered + LiveDocumentGrammar.refreshFloor)
+        let sleepUntil = clock.sleepUntil
         task = Task { [weak self] in
-            try? await Task.sleep(until: due, clock: .continuous)
+            try? await sleepUntil(due)
             guard !Task.isCancelled, let self, self.isOnScreen else { return }
             self.task = nil
             self.deadline = nil

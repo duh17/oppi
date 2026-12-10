@@ -928,14 +928,15 @@ enum VegaLiteChartLoader {
         case .success(let value): location = value
         case .failure(let failure): return .failure(failure)
         }
+        let clock = source.resourceAccess.liveSourceClock
         let file = fileKey(location, source: source, noteFolder: noteFolder)
         func cachedFile(_ version: FileVersion) -> DataFile? { cachedTable(version, request) }
-        switch sourceStanding(location, file: file, identity: source.resourceAccess.identity, fresh: fresh) {
+        switch sourceStanding(location, file: file, identity: source.resourceAccess.identity, fresh: fresh, now: clock.now()) {
         case .notLoaded: return .failure(notLoaded)
         case .stands(let version): if let cached = cachedFile(version) { return .success(cached) }
         case .ask, nil: break
         }
-        if !fresh, let answer = answers[file], ContinuousClock.now - answer.at < answerLifetime, let cached = cachedFile(answer.version) {
+        if !fresh, let answer = answers[file], clock.now() - answer.at < answerLifetime, let cached = cachedFile(answer.version) {
             // A newer version than the one held, or this version just confirmed.
             if explicit == nil || explicit != answer.version || answer.confirmedHeld { return .success(cached) }
         }
@@ -958,7 +959,7 @@ enum VegaLiteChartLoader {
         switch result {
         case .success(let read):
             if answers.count >= 256 { answers.removeAll(keepingCapacity: true) }
-            answers[file] = read.version.map { Answer(version: $0, at: .now, confirmedHeld: $0 == held) }
+            answers[file] = read.version.map { Answer(version: $0, at: clock.now(), confirmedHeld: $0 == held) }
         case .failure(let failure) where failure.isGone:
             answers[file] = nil
         case .failure:
@@ -1056,13 +1057,17 @@ enum VegaLiteChartLoader {
     }
 
     private static func sourceStanding(
-        _ location: Location, file: String, identity: MarkdownResourceAccess.Identity, fresh: Bool
+        _ location: Location,
+        file: String,
+        identity: MarkdownResourceAccess.Identity,
+        fresh: Bool,
+        now: ContinuousClock.Instant
     ) -> SourceStanding? {
         guard case .source = location else { return nil }
         guard identity.liveData.defaults != nil else { return .notLoaded }
         guard let answer = answers[file] else { return .ask }
         if !identity.liveData.refreshes { return .stands(answer.version) }
-        if !fresh, let expiry = sourceExpiry[file], expiry > .now { return .stands(answer.version) }
+        if !fresh, let expiry = sourceExpiry[file], expiry > now { return .stands(answer.version) }
         return .ask
     }
 
@@ -1101,7 +1106,8 @@ enum VegaLiteChartLoader {
         do {
             let answer = try await fetch(path, identity.liveData.sourceDefaults, held)
             if sourceExpiry.count >= 256 { sourceExpiry.removeAll(keepingCapacity: true) }
-            sourceExpiry[file] = answer.maxAge.map { .now + .seconds($0) }
+            let now = source.resourceAccess.liveSourceClock.now()
+            sourceExpiry[file] = answer.maxAge.map { now + .seconds($0) }
             return .success(answer.read)
         } catch is CancellationError {
             return .failure(FetchFailure(failure: .unavailable("cancelled", isFinal: true)))
@@ -1208,8 +1214,9 @@ enum VegaLiteChartLoader {
         case .success(let value): reference = value
         case .failure(let failure): return .failure(failure.failure)
         }
+        let clock = source.resourceAccess.liveSourceClock
         let file = fileKey(reference, source: source, noteFolder: embed.noteFolderPath)
-        switch sourceStanding(reference, file: file, identity: source.resourceAccess.identity, fresh: fresh) {
+        switch sourceStanding(reference, file: file, identity: source.resourceAccess.identity, fresh: fresh, now: clock.now()) {
         case .notLoaded: return .failure(notLoaded.failure)
         case .stands(let version):
             if let entry = maps.store.object(forKey: version.cacheKey as NSString) { return .success(entry.text) }
@@ -1229,7 +1236,7 @@ enum VegaLiteChartLoader {
         switch result {
         case .success(let read):
             if answers.count >= 256 { answers.removeAll(keepingCapacity: true) }
-            answers[file] = read.version.map { Answer(version: $0, at: .now, confirmedHeld: $0 == held) }
+            answers[file] = read.version.map { Answer(version: $0, at: clock.now(), confirmedHeld: $0 == held) }
             return .success(read.text)
         case .failure(let failure):
             if failure.isGone { answers[file] = nil }

@@ -199,6 +199,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var defaultsObserver: NSObjectProtocol?
     private var reduceMotionObserver: NSObjectProtocol?
     private var keyboardObserver: NSObjectProtocol?
+    private let keyboardNotificationCenter: NotificationCenter
     /// Comments on this terminal's output (`SSHTerminalViewController+Comments.swift`):
     /// the stash of this terminal screen, loaded under `commentScope`.
     let comments: ChatReviewCommentsController
@@ -227,8 +228,10 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         barStore: SSHTerminalBarStore = SSHTerminalBarStore(),
         dictation: SSHTerminalDictation = SSHTerminalDictation(),
         comments: ChatReviewCommentsController = ChatReviewCommentsController(),
-        rexSeenStore: RexPaneSeenStore = .shared
+        rexSeenStore: RexPaneSeenStore = .shared,
+        keyboardNotificationCenter: NotificationCenter = .default
     ) {
+        self.keyboardNotificationCenter = keyboardNotificationCenter
         self.comments = comments
         self.rexSeen = RexPaneSeenViewer(store: rexSeenStore)
         self.rexPaneOpener = rexPaneOpener
@@ -284,7 +287,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 self?.reduceMotionChanged()
             }
         }
-        keyboardObserver = NotificationCenter.default.addObserver(
+        keyboardObserver = keyboardNotificationCenter.addObserver(
             forName: UIResponder.keyboardWillChangeFrameNotification,
             object: nil,
             queue: .main
@@ -411,22 +414,18 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         guard leaving else { return }
         dictation.release()
         session?.showsTerminal = false
-        if let defaultsObserver {
-            NotificationCenter.default.removeObserver(defaultsObserver)
-            self.defaultsObserver = nil
+        removeNotificationObservers()
+    }
+
+    private func removeNotificationObservers() {
+        for observer in [defaultsObserver, reduceMotionObserver, barLayoutObserver].compactMap(\.self) {
+            NotificationCenter.default.removeObserver(observer)
         }
-        if let reduceMotionObserver {
-            NotificationCenter.default.removeObserver(reduceMotionObserver)
-            self.reduceMotionObserver = nil
-        }
-        if let keyboardObserver {
-            NotificationCenter.default.removeObserver(keyboardObserver)
-            self.keyboardObserver = nil
-        }
-        if let barLayoutObserver {
-            NotificationCenter.default.removeObserver(barLayoutObserver)
-            self.barLayoutObserver = nil
-        }
+        if let keyboardObserver { keyboardNotificationCenter.removeObserver(keyboardObserver) }
+        defaultsObserver = nil
+        reduceMotionObserver = nil
+        keyboardObserver = nil
+        barLayoutObserver = nil
     }
 
     override func updateProperties() {

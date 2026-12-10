@@ -3099,7 +3099,15 @@ struct SSHTerminalTests {
         let channel = try SSHTerminalChannel()
         let fixture = TerminalConnectionFixture()
         channel.opened(fixture)
-        let terminal = SSHTerminalViewController(channel: channel, reconnect: {}, editHost: {})
+        // Private notification center isolates synthetic keyboard transitions from
+        // process-wide UIKit keyboard broadcasts in both directions.
+        let keyboardCenter = NotificationCenter()
+        let terminal = SSHTerminalViewController(
+            channel: channel,
+            reconnect: {},
+            editHost: {},
+            keyboardNotificationCenter: keyboardCenter
+        )
         let root = UIViewController()
         // The router's stack gives every incoming screen its bar back.
         let nav = RouterNavigationController(rootViewController: root)
@@ -3119,29 +3127,6 @@ struct SSHTerminalTests {
         #expect(nav.isNavigationBarHidden, "the terminal never shows the navigation bar")
         let grid = try #require(terminal.gridView)
         let gridBefore = grid.bounds.size
-        // Every keyboard notification the process sees that this test did not post. The
-        // terminal's observer takes any of them from the same screen, so one that lands
-        // in a transition (a keyboard another test left behind) would show up as a size
-        // the test did not ask for; the failure messages below name it.
-        let foreign = ForeignKeyboardNotifications()
-        // The observer runs off the main actor, so it compares screens by identity.
-        let terminalScreen = ObjectIdentifier(scene.screen)
-        let foreignObserver = NotificationCenter.default.addObserver(
-            forName: UIResponder.keyboardWillChangeFrameNotification, object: nil, queue: .main
-        ) { notification in
-            guard notification.userInfo?[SSHTerminalTestKeyboard.postedByTestKey] == nil else { return }
-            let end = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect
-            let duration = notification.userInfo?[UIResponder.keyboardAnimationDurationUserInfoKey] as? NSNumber
-            // The terminal drops a notification from another screen, so only a same-screen
-            // one can have moved the grid.
-            let sameScreen = (notification.object as AnyObject?).map(ObjectIdentifier.init) == terminalScreen
-            MainActor.assumeIsolated {
-                foreign.notes.append(
-                    "end \(end.map { String(describing: $0) } ?? "none") duration \(duration?.doubleValue ?? -1) sameScreen=\(sameScreen)"
-                )
-            }
-        }
-        defer { NotificationCenter.default.removeObserver(foreignObserver) }
 
         func find(_ id: String, in view: UIView) -> UIView? {
             if view.accessibilityIdentifier == id { return view }
@@ -3172,13 +3157,12 @@ struct SSHTerminalTests {
                 CGRect(x: 0, y: top, width: window.bounds.width, height: 336),
                 to: scene.screen.coordinateSpace
             )
-            NotificationCenter.default.post(
+            keyboardCenter.post(
                 name: UIResponder.keyboardWillChangeFrameNotification,
                 object: scene.screen,
                 userInfo: [
                     UIResponder.keyboardFrameEndUserInfoKey: frame,
                     UIResponder.keyboardAnimationDurationUserInfoKey: 0.0,
-                    SSHTerminalTestKeyboard.postedByTestKey: true,
                     UIResponder.keyboardAnimationCurveUserInfoKey: 7,
                 ]
             )
@@ -3206,7 +3190,7 @@ struct SSHTerminalTests {
         }
         #expect(
             grid.bounds.height == gridBefore.height + SSHTerminalBottomBar.reserve,
-            "the bar's rows go to the grid while the keyboard is up, in the same resize; grid \(grid.bounds.size), \(foreign.summary)"
+            "the bar's rows go to the grid while the keyboard is up, in the same resize; grid \(grid.bounds.size)"
         )
         keyboard(top: window.bounds.maxY)
         #expect(try !hiddenFromVoiceOver("sshTerminal.back"), "Back is back with the keyboard down")
@@ -3222,7 +3206,7 @@ struct SSHTerminalTests {
             nav.view.layoutIfNeeded()
             return grid.bounds.size == gridBefore
                 && channel.engine.geometry == grid.geometry(for: grid.bounds.size)
-        }, "grid \(grid.bounds.size), terminal \(channel.engine.geometry); \(foreign.summary)")
+        }, "grid \(grid.bounds.size), terminal \(channel.engine.geometry)")
         /// The glass pill around a button: stack, effect content, effect view,
         /// glass, then the pill the bar holds.
         func pill(_ button: UIView) throws -> UIView {
@@ -3302,8 +3286,14 @@ struct SSHTerminalTests {
         let fixture = TerminalConnectionFixture()
         let channel = try SSHTerminalChannel()
         channel.opened(fixture)
+        let keyboardCenter = NotificationCenter()
         let mounted = try MountedTerminalTestController(
-            SSHTerminalViewController(channel: channel, reconnect: {}, editHost: {})
+            SSHTerminalViewController(
+                channel: channel,
+                reconnect: {},
+                editHost: {},
+                keyboardNotificationCenter: keyboardCenter
+            )
         )
         defer { mounted.dismiss(); channel.close(reason: "done") }
         let grid = try #require(mounted.controller.gridView)
@@ -3315,7 +3305,7 @@ struct SSHTerminalTests {
                 CGRect(x: 0, y: top, width: mounted.window.bounds.width, height: 336),
                 to: scene.screen.coordinateSpace
             )
-            NotificationCenter.default.post(
+            keyboardCenter.post(
                 name: UIResponder.keyboardWillChangeFrameNotification,
                 object: scene.screen,
                 userInfo: [
@@ -3908,21 +3898,6 @@ private final class MountedTerminalTestController {
         }
         return nil
     }
-}
-
-/// Keyboard notifications a test saw that it did not post itself.
-@MainActor
-private final class ForeignKeyboardNotifications {
-    var notes: [String] = []
-    var summary: String {
-        notes.isEmpty ? "no keyboard notification but the test's own" : "foreign keyboard notifications: \(notes)"
-    }
-}
-
-private enum SSHTerminalTestKeyboard {
-    /// Marks a keyboard notification a test posted by hand, so one the system or another
-    /// test raised can be told apart from it.
-    static let postedByTestKey = "dev.chenda.Oppi.test.keyboardPostedByTest"
 }
 
 private actor TerminalConnectionFixture: SSHTerminalConnection {

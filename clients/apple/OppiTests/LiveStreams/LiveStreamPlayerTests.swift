@@ -13,19 +13,33 @@ import Testing
 @Suite("LiveStreamPlayer", .serialized)
 @MainActor
 struct LiveStreamPlayerTests {
-    private func makePlayer(_ sockets: ScriptedStreamSockets, startsMuted: Bool = false) -> LiveStreamPlayer {
-        LiveStreamPlayer(name: "sim", surface: startsMuted ? "inline" : "viewer", startsMuted: startsMuted, open: {
-            LiveStreamClient(
-                url: URL(string: "wss://127.0.0.1:7749/media/v1/streams/sim")!,
-                token: { "test-token" },
-                renewer: nil,
-                tlsCertFingerprint: nil,
-                tlsServerName: nil,
-                tunnelRoute: .direct,
-                pingInterval: .seconds(60),
-                webSocketFactory: sockets.makeTransport
-            )
-        })
+    private func makePlayer(
+        _ sockets: ScriptedStreamSockets,
+        startsMuted: Bool = false,
+        reconnectDelay: @escaping (Int) -> Duration = { _ in .milliseconds(10) },
+        now: @escaping () -> ContinuousClock.Instant = { .now },
+        sleep: @escaping (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+    ) -> LiveStreamPlayer {
+        LiveStreamPlayer(
+            name: "sim",
+            surface: startsMuted ? "inline" : "viewer",
+            startsMuted: startsMuted,
+            open: {
+                LiveStreamClient(
+                    url: URL(string: "wss://127.0.0.1:7749/media/v1/streams/sim")!,
+                    token: { "test-token" },
+                    renewer: nil,
+                    tlsCertFingerprint: nil,
+                    tlsServerName: nil,
+                    tunnelRoute: .direct,
+                    pingInterval: .seconds(60),
+                    webSocketFactory: sockets.makeTransport
+                )
+            },
+            reconnectDelay: reconnectDelay,
+            now: now,
+            sleep: sleep
+        )
     }
 
     /// A stream that was never live here says Not live in place of the picture. A publish that
@@ -34,7 +48,9 @@ struct LiveStreamPlayerTests {
     @Test(.timeLimit(.minutes(1)))
     func aPublishThatEndsAfterItsPicturesShowedFreezesTheLastUntilTheNext() async throws {
         let sockets = ScriptedStreamSockets()
-        let player = makePlayer(sockets)
+        let sleeper = ControlledReconnectSleep()
+        defer { sleeper.cancelAll() }
+        let player = makePlayer(sockets, sleep: sleeper.sleep)
         // The player holds its picture weakly, as a view's: the test owns it.
         let picture = LiveStreamPictureView()
         defer { withExtendedLifetime(picture) {} }
@@ -60,7 +76,10 @@ struct LiveStreamPlayerTests {
 
         // The socket drops while nothing publishes: the next one still finds the picture up.
         socket.close()
-        #expect(await waitForMainActorCondition { player.phase == .reconnecting })
+        #expect(await waitForMainActorCondition {
+            player.phase == .reconnecting && sleeper.durations.count == 1
+        })
+        sleeper.releaseAll()
         let second = try await sockets.socket(1)
         second.hello(live: false)
         #expect(await waitForMainActorCondition { player.phase == .frozen })
@@ -123,7 +142,7 @@ struct LiveStreamPlayerTests {
 
         socket.state(live: false, paused: true)
         #expect(await waitForMainActorCondition { player.phase == .paused })
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) { sockets.count == 1 && socket.closeCode == nil })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { sockets.count == 1 && socket.closeCode == nil })
 
         socket.state(live: false, paused: false)
         #expect(await waitForMainActorCondition { player.phase == .notLive })
@@ -136,15 +155,22 @@ struct LiveStreamPlayerTests {
     @Test(.timeLimit(.minutes(1)))
     func aDroppedSocketReconnectsAndARefusedOneDoesNot() async throws {
         let sockets = ScriptedStreamSockets()
-        let player = makePlayer(sockets)
+        let sleeper = ControlledReconnectSleep()
+        defer { sleeper.cancelAll() }
+        let player = makePlayer(sockets, sleep: sleeper.sleep)
         player.setActive(true)
         let first = try await sockets.socket(0)
         first.close()
-        #expect(await waitForMainActorCondition { player.phase == .reconnecting })
+        #expect(await waitForMainActorCondition {
+            player.phase == .reconnecting && sleeper.durations.count == 1
+        })
+        sleeper.releaseAll()
         let second = try await sockets.socket(1)
         second.close(status: 404)
         #expect(await waitForMainActorCondition { player.phase == .unavailable })
-        #expect(await waitForMainActorConditionToStayTrue(for: .seconds(1)) { sockets.count == 2 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) {
+            sockets.count == 2 && sleeper.durations.count == 1
+        })
 
         player.retry()
         _ = try await sockets.socket(2)
@@ -165,7 +191,7 @@ struct LiveStreamPlayerTests {
         // Leaving and coming back does not open it again either.
         player.setActive(false)
         player.setActive(true)
-        #expect(await waitForMainActorConditionToStayTrue(for: .seconds(1)) { sockets.count == 1 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { sockets.count == 1 })
         #expect(player.phase == .ended(.off))
 
         player.retry()
@@ -176,7 +202,13 @@ struct LiveStreamPlayerTests {
     @Test(.timeLimit(.minutes(1)))
     func aStreamThatNeverDecodesBacksOffThenStopsUntilRetry() async throws {
         let sockets = ScriptedStreamSockets()
-        let player = makePlayer(sockets)
+        let sleeper = ControlledReconnectSleep()
+        defer { sleeper.cancelAll() }
+        let player = makePlayer(
+            sockets,
+            reconnectDelay: LiveStreamPlayer.reconnectDelay(attempt:),
+            sleep: sleeper.sleep
+        )
         let picture = LiveStreamPictureView()
         player.attach(picture)
         let renderer = try #require(Self.renderer(of: picture))
@@ -192,17 +224,23 @@ struct LiveStreamPlayerTests {
             NotificationCenter.default.post(name: AVSampleBufferVideoRenderer.didFailToDecodeNotification, object: renderer)
             if index < 2 {
                 // Another socket after a pause, not at once.
-                #expect(await waitForMainActorCondition { player.phase == .reconnecting })
-                #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sockets.count == index + 1 })
+                #expect(await waitForMainActorCondition {
+                    player.phase == .reconnecting && sleeper.durations.count == index + 1
+                })
+                #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(40)) { sockets.count == index + 1 })
+                sleeper.releaseAll()
             }
         }
         // Three failures with no playback between them: it stops and says so, with Retry, and
         // nothing that spins.
         #expect(await waitForMainActorCondition { LiveStreamStatus.kind(player.phase) == "undecodable" })
+        #expect(sleeper.durations == [.milliseconds(500), .seconds(1)])
         let status = LiveStreamStatus(player.phase, name: "sim")
         #expect(status.retries)
         #expect(status.pill == nil)
-        #expect(await waitForMainActorConditionToStayTrue(for: .seconds(1)) { sockets.count == 3 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) {
+            sockets.count == 3 && sleeper.durations.count == 2
+        })
 
         player.retry()
         _ = try await sockets.socket(3)
@@ -212,7 +250,16 @@ struct LiveStreamPlayerTests {
     @Test(.timeLimit(.minutes(1)))
     func aSecondOfPlaybackBetweenDecodeFailuresStartsTheirCountOver() async throws {
         let sockets = ScriptedStreamSockets()
-        let player = makePlayer(sockets)
+        let sleeper = ControlledReconnectSleep()
+        defer { sleeper.cancelAll() }
+        let origin = ContinuousClock.now
+        var offset: Duration = .zero
+        let player = makePlayer(
+            sockets,
+            reconnectDelay: LiveStreamPlayer.reconnectDelay(attempt:),
+            now: { origin + offset },
+            sleep: sleeper.sleep
+        )
         let picture = LiveStreamPictureView()
         player.attach(picture)
         let renderer = try #require(Self.renderer(of: picture))
@@ -225,27 +272,34 @@ struct LiveStreamPlayerTests {
             #expect(await waitForMainActorCondition { player.phase == .live })
             return socket
         }
-        func failDecoding() async {
+        func failDecoding(expectedSleeps: Int) async {
             NotificationCenter.default.post(name: AVSampleBufferVideoRenderer.didFailToDecodeNotification, object: renderer)
-            #expect(await waitForMainActorCondition { player.phase == .reconnecting })
+            #expect(await waitForMainActorCondition {
+                player.phase == .reconnecting && sleeper.durations.count == expectedSleeps
+            })
+            sleeper.releaseAll()
         }
         player.setActive(true)
         _ = try await open(0)
-        await failDecoding()
+        await failDecoding(expectedSleeps: 1)
         // This socket plays for a second before the network drops it.
         let playing = try await open(1)
-        try await Task.sleep(for: .milliseconds(1100))
+        offset += .milliseconds(1_100)
         playing.yield(frames[2])
         playing.close()
-        #expect(await waitForMainActorCondition { player.phase == .reconnecting })
+        #expect(await waitForMainActorCondition {
+            player.phase == .reconnecting && sleeper.durations.count == 2
+        })
+        sleeper.releaseAll()
         // So it takes three more failures in a row, not two, to give up.
         for index in 2 ..< 4 {
             _ = try await open(index)
-            await failDecoding()
+            await failDecoding(expectedSleeps: index + 1)
         }
         _ = try await open(4)
         NotificationCenter.default.post(name: AVSampleBufferVideoRenderer.didFailToDecodeNotification, object: renderer)
         #expect(await waitForMainActorCondition { player.phase == .undecodable })
+        #expect(sleeper.durations == [.milliseconds(500), .milliseconds(500), .seconds(1), .seconds(2)])
         player.setActive(false)
     }
 
@@ -305,7 +359,7 @@ struct LiveStreamPlayerTests {
 
         player.setPictureInPicture(true)
         player.setActive(false)
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(500)) {
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) {
             sockets.count == 1 && socket.closeCode == nil && player.phase == .live
         })
 
@@ -434,7 +488,7 @@ struct LiveStreamPlayerTests {
             skipped.withLock { $0 = true }
         }
         #expect(skipped.withLock { $0 })
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sockets.count == 1 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { sockets.count == 1 })
 
         playback.pictureInPictureController(controller, setPlaying: true)
         let second = try await sockets.socket(1)
@@ -444,7 +498,7 @@ struct LiveStreamPlayerTests {
         #expect(second.closeCode == .goingAway)
         playback.pictureInPictureController(controller, setPlaying: false)
         playback.pictureInPictureController(controller, setPlaying: true)
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { sockets.count == 2 })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { sockets.count == 2 })
         #expect(player.phase == .idle)
     }
 
@@ -566,7 +620,7 @@ struct LiveStreamPlayerTests {
         let events = client.connect()
         defer { withExtendedLifetime(events) {} }
         let socket = try await sockets.socket(0)
-        socket.sendDelays = [.milliseconds(150)]
+        socket.sendDelays = [.milliseconds(30)]
         client.subscribe(LiveStreamSubscription(video: true, audio: true))
         client.subscribe(LiveStreamSubscription(video: true, audio: false))
         #expect(await waitForMainActorCondition { socket.sent.count == 2 })
@@ -626,7 +680,7 @@ struct LiveStreamPlayerTests {
         // A group the relay sent before it heard: dropped, not decoded in the background.
         for frame in try ScriptedStreamSockets.h264Frames() { socket.yield(frame) }
         for frame in try ScriptedStreamSockets.aacFrames().dropFirst() { socket.yield(frame) }
-        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { player.phase == .waiting })
+        #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(50)) { player.phase == .waiting })
 
         player.setActive(true)
         #expect(await subscription(socket, video: true, audio: true))
@@ -715,5 +769,48 @@ struct LiveStreamPlayerTests {
             (layer as? AVSampleBufferDisplayLayer) ?? layer.sublayers?.lazy.compactMap(displayLayer(in:)).first
         }
         return displayLayer(in: picture.layer)?.sampleBufferRenderer
+    }
+}
+
+@MainActor
+private final class ControlledReconnectSleep {
+    private(set) var durations: [Duration] = []
+    private var pending: [(id: UUID, continuation: CheckedContinuation<Void, any Error>)] = []
+
+    func sleep(_ duration: Duration) async throws {
+        durations.append(duration)
+        try Task.checkCancellation()
+        let id = UUID()
+        try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                pending.append((id, continuation))
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                guard let self, let index = self.pending.firstIndex(where: { $0.id == id }) else { return }
+                let entry = self.pending.remove(at: index)
+                entry.continuation.resume(throwing: CancellationError())
+            }
+        }
+    }
+
+    func releaseAll() {
+        let ready = pending
+        pending.removeAll()
+        for entry in ready {
+            entry.continuation.resume()
+        }
+    }
+
+    func cancelAll() {
+        let ready = pending
+        pending.removeAll()
+        for entry in ready {
+            entry.continuation.resume(throwing: CancellationError())
+        }
     }
 }
