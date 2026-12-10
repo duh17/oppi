@@ -1524,46 +1524,179 @@ struct DictationCaptureStartupTests {
 
     // MARK: Preferred Bluetooth route settling
 
-    @Test func pendingHeadsetRouteSettlesBeforeTheOnlyEngineStart() async throws {
-        var log: [String] = []
-        var polls = 0
-        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: { log.append("start") },
-            hasAudio: { true }, isRunning: { true },
-            stop: { Issue.record("A settled route must not need a rebuild") },
-            isCancelled: { false },
-            waitForPreferredRoute: true,
-            hfpRoute: { route },
-            sleep: { _ in
-                polls += 1
-                log.append("wait")
-                if polls == 5 { route = .active }
-            }
-        )
-        #expect(log == ["wait", "wait", "wait", "wait", "wait", "start"])
+    @Test func firstStartNeverWaitsForAPendingHeadset() async throws {
+        // iOS switches AirPods to HFP only once capture runs: holding the engine
+        // back for the route only added its full bound to every take.
+        for route in [DictationAudioEngineHelper.PreferredHFPRoute.pending, .notPreferred, .active] {
+            var log: [String] = []
+            try await DictationAudioEngineHelper.startWithFirstAudio(
+                start: { log.append("start") },
+                hasAudio: { true }, isRunning: { true },
+                stop: { Issue.record("Healthy capture must not stop") },
+                isCancelled: { false },
+                waitForPreferredRoute: true,
+                hfpRoute: { route },
+                sleep: { _ in log.append("wait") }
+            )
+            #expect(log == ["start"], "\(route)")
+        }
     }
 
-    @Test func nonHeadsetRouteChangeEndsTheWaitWithoutSpendingTheBound() async throws {
-        // Device logs: the OS settles on the built-in mic within ~230 ms and HFP
-        // never arrives. The helper sees the route stop being pending.
+    @Test func headsetArrivingUnderTheFirstStartKeepsTheRetryForTheHeadset() async throws {
+        // Device timeline: the engine starts on the built-in mic, HFP lands and
+        // stops it, the first HFP engine stays silent until iOS renegotiates the
+        // route, and only then does HFP deliver audio.
         var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        var waits = 0
+        var running = false
         var starts = 0
+        var polls = 0
+        var log: [String] = []
         try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: { starts += 1 },
-            hasAudio: { starts > 0 }, isRunning: { true },
-            stop: { Issue.record("Healthy capture must not stop") },
+            start: { starts += 1; polls = 0; running = true; log.append("start\(starts)") },
+            hasAudio: { starts == 3 }, isRunning: { running },
+            stop: { running = false; log.append("stop") },
             isCancelled: { false },
             waitForPreferredRoute: true,
             hfpRoute: { route },
-            sleep: { _ in
-                waits += 1
-                if waits == 3 { route = DictationAudioEngineHelper.settlingRoute(.pending, routeChangedSinceWaitBegan: true) }
+            sleep: { interval in
+                if interval == .milliseconds(250) {
+                    log.append("backoff")
+                    route = .active
+                    return
+                }
+                polls += 1
+                if starts == 1, polls == 3 { route = .active; running = false }
+                if starts == 2, polls == 3 { route = .notPreferred }
             }
         )
-        #expect(waits == 3)
-        #expect(starts == 1)
+        #expect(log == ["start1", "stop", "backoff", "start2", "stop", "backoff", "start3"])
+    }
+
+    @Test func headsetThatArrivesButStaysSilentStillFallsBackAfterOneRetry() async {
+        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
+        var running = false
+        var starts = 0
+        var polls = 0
+        await #expect(throws: VoiceInputError.self) {
+            try await DictationAudioEngineHelper.startWithFirstAudio(
+                start: { starts += 1; polls = 0; running = true },
+                hasAudio: { false }, isRunning: { running },
+                stop: { running = false },
+                isCancelled: { false },
+                waitForPreferredRoute: true,
+                hfpRoute: { route },
+                sleep: { interval in
+                    guard interval != .milliseconds(250) else { return }
+                    polls += 1
+                    if starts == 1, polls == 3 { route = .active; running = false }
+                }
+            )
+        }
+        #expect(starts == 3)
+    }
+
+    @Test func midTakeRebuildSpendsItsRetryWhenTheHeadsetArrives() async {
+        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
+        var running = false
+        var starts = 0
+        var polls = 0
+        await #expect(throws: VoiceInputError.self) {
+            try await DictationAudioEngineHelper.startWithFirstAudio(
+                start: { starts += 1; polls = 0; running = true },
+                hasAudio: { false }, isRunning: { running },
+                stop: { running = false },
+                isCancelled: { false },
+                hfpRoute: { route },
+                sleep: { interval in
+                    guard interval != .milliseconds(250) else { return }
+                    polls += 1
+                    if starts == 1, polls == 3 { route = .active; running = false }
+                }
+            )
+        }
+        #expect(starts == 2)
+    }
+
+    @Test func countedNonHeadsetRouteChangeEarnsNoFreeRestart() async {
+        // Attempt 1 fails to start; meanwhile a non-headset route change is
+        // counted, so the headset that lands under attempt 2 is not awaited.
+        var raw = DictationAudioEngineHelper.PreferredHFPRoute.pending
+        var routeChanged = false
+        var running = false
+        var starts = 0
+        var polls = 0
+        await #expect(throws: VoiceInputError.self) {
+            try await DictationAudioEngineHelper.startWithFirstAudio(
+                start: {
+                    starts += 1
+                    polls = 0
+                    if starts == 1 {
+                        routeChanged = true
+                        throw VoiceInputError.audioCaptureUnavailable
+                    }
+                    running = true
+                },
+                hasAudio: { false }, isRunning: { running },
+                stop: { running = false },
+                isCancelled: { false },
+                waitForPreferredRoute: true,
+                hfpRoute: {
+                    DictationAudioEngineHelper.settlingRoute(raw, routeChangedSinceWaitBegan: routeChanged)
+                },
+                sleep: { interval in
+                    guard interval != .milliseconds(250) else { return }
+                    polls += 1
+                    if starts == 2, polls == 3 { raw = .active; running = false }
+                }
+            )
+        }
+        #expect(starts == 2)
+    }
+
+    @Test func headsetArrivingUnderTheRetryRestartsOnIt() async throws {
+        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
+        var running = false
+        var starts = 0
+        var polls = 0
+        try await DictationAudioEngineHelper.startWithFirstAudio(
+            start: {
+                starts += 1
+                polls = 0
+                if starts == 1 { throw VoiceInputError.audioCaptureUnavailable }
+                running = true
+            },
+            hasAudio: { starts == 3 }, isRunning: { running },
+            stop: { running = false },
+            isCancelled: { false },
+            waitForPreferredRoute: true,
+            hfpRoute: { route },
+            sleep: { interval in
+                guard interval != .milliseconds(250) else { return }
+                polls += 1
+                if starts == 2, polls == 3 { route = .active; running = false }
+            }
+        )
+        #expect(starts == 3)
+    }
+
+    @Test func headsetThatNeverArrivesFallsBackWithoutASecondBackoff() async {
+        var starts = 0
+        var backoffs = 0
+        await #expect(throws: VoiceInputError.self) {
+            try await DictationAudioEngineHelper.startWithFirstAudio(
+                start: { starts += 1; throw VoiceInputError.audioCaptureUnavailable },
+                hasAudio: { false }, isRunning: { false },
+                stop: {},
+                isCancelled: { false },
+                waitForPreferredRoute: true,
+                hfpRoute: { .pending },
+                sleep: { interval in
+                    if interval == .milliseconds(250) { backoffs += 1 }
+                }
+            )
+        }
+        #expect(starts == 2)
+        #expect(backoffs == 1)
     }
 
     @Test func routeChangeEndsOnlyAPendingWait() {
@@ -1576,41 +1709,41 @@ struct DictationCaptureStartupTests {
 
     // MARK: Startup timing attribution (0.4)
 
-    @Test func startWithFirstAudioSplitsRouteSettleFromEngineStart() async throws {
+    @Test func startWithFirstAudioCountsTheHeadsetSwitchAsRouteSettle() async throws {
         var clock = ContinuousClock.now
         var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        var settlePolls = 0
-        var audioPolls = 0
-        var started = false
+        var running = false
+        var starts = 0
+        var polls = 0
 
         let timings = try await DictationAudioEngineHelper.startWithFirstAudio(
             start: {
-                clock = clock.advanced(by: .milliseconds(15))
-                started = true
+                starts += 1
+                polls = 0
+                running = true
+                clock = clock.advanced(by: starts == 1 ? .milliseconds(15) : .milliseconds(20))
             },
-            hasAudio: { audioPolls >= 10 },
-            isRunning: { true },
-            stop: { Issue.record("Healthy capture must not stop") },
+            hasAudio: { starts == 2 && polls >= 10 },
+            isRunning: { running },
+            stop: { running = false },
             isCancelled: { false },
             waitForPreferredRoute: true,
             hfpRoute: { route },
             sleep: { duration in
                 clock = clock.advanced(by: duration)
-                if !started {
-                    settlePolls += 1
-                    if settlePolls == 4 { route = .active }
-                } else {
-                    audioPolls += 1
-                }
+                guard duration == DictationAudioEngineHelper.firstAudioPollInterval else { return }
+                polls += 1
+                if starts == 1, polls == 4 { route = .active; running = false }
             },
             now: { clock }
         )
 
-        #expect(timings.routeSettleMs == 40)
+        // Built-in start 15 + 40 until HFP lands + 250 backoff; then HFP.
+        #expect(timings.routeSettleMs == 305)
         #expect(timings.retryMs == 0)
-        #expect(timings.engineStartMs == 15)
+        #expect(timings.engineStartMs == 20)
         #expect(timings.firstAudioWaitMs == 100)
-        #expect(timings.audioStartMs == 155)
+        #expect(timings.audioStartMs == 425)
     }
 
     @Test func startWithFirstAudioSplitsRetryOutOfEngineStartAndKeepsAttempt0Timing() async throws {
@@ -1725,72 +1858,6 @@ struct DictationCaptureStartupTests {
         #expect(session._routeChangeCountForTesting == 1)
     }
     #endif
-
-    @Test func headsetRouteThatNeverArrivesWaitsOnlyTheBoundThenStartsAsBefore() async throws {
-        var waits = 0
-        var starts = 0
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: { starts += 1 },
-            hasAudio: { starts > 0 }, isRunning: { true },
-            stop: { Issue.record("Healthy capture must not stop") },
-            isCancelled: { false },
-            waitForPreferredRoute: true,
-            hfpRoute: { .pending },
-            sleep: { interval in
-                #expect(starts == 0, "No engine may start while the route is still pending")
-                #expect(interval == DictationAudioEngineHelper.firstAudioPollInterval)
-                waits += 1
-            }
-        )
-        #expect(waits == DictationAudioEngineHelper.routeSettlePollAttempts)
-        #expect(starts == 1)
-    }
-
-    @Test func rebuildDoesNotWaitForTheHeadsetRoute() async throws {
-        // Mid-take rebuilds call without waitForPreferredRoute; a pending route
-        // must not stall them.
-        var log: [String] = []
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: { log.append("start") },
-            hasAudio: { true }, isRunning: { true },
-            stop: { Issue.record("Healthy capture must not stop") },
-            isCancelled: { false },
-            hfpRoute: { .pending },
-            sleep: { _ in log.append("wait") }
-        )
-        #expect(log == ["start"])
-    }
-
-    @Test func nonHeadsetRoutesStartWithoutAnyRouteWait() async throws {
-        for route in [DictationAudioEngineHelper.PreferredHFPRoute.notPreferred, .active] {
-            var log: [String] = []
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { log.append("start") },
-                hasAudio: { true }, isRunning: { true },
-                stop: { Issue.record("Healthy capture must not stop") },
-                isCancelled: { false },
-                waitForPreferredRoute: true,
-                hfpRoute: { route },
-                sleep: { _ in log.append("wait") }
-            )
-            #expect(log == ["start"], "\(route)")
-        }
-    }
-
-    @Test func cancellationDuringRouteWaitNeverStartsTheEngine() async {
-        var cancelled = false
-        await #expect(throws: CancellationError.self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { Issue.record("Cancelled capture must not start") },
-                hasAudio: { false }, isRunning: { false },
-                stop: { Issue.record("No engine was started") },
-                isCancelled: { cancelled },
-                waitForPreferredRoute: true,
-                hfpRoute: { .pending },
-                sleep: { _ in cancelled = true }
-            )
-        }
-    }
 
     @Test func leavingTheHeadsetEndsTheAttemptInsteadOfPollingOutTheWindow() async throws {
         var log: [String] = []

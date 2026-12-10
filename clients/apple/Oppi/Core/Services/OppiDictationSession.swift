@@ -115,7 +115,8 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         // Start audio engine with conversion to 16kHz mono.
         // audio_start splits into route_settle, retry, engine_start, and
         // first_audio_wait so they sum to audio_start.
-        // Only this first start may wait for a headset route; rebuilds never do.
+        // Only this first start may restart once on a headset that arrives under
+        // it without spending its retry; rebuilds never do.
         let captureTimings: DictationAudioEngineHelper.CaptureStartTimings
         do {
             captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
@@ -222,10 +223,10 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         waitForPreferredRoute: Bool = false
     ) async throws -> DictationAudioEngineHelper.CaptureStartTimings {
         #if os(iOS)
-        // The wait for a pending headset ends at the first route change after it
-        // began — excluding `.categoryChange` (reason 3) — whatever the destination:
-        // device logs show takes where the OS settles on the built-in mic within
-        // ~230 ms and HFP never arrives.
+        // A route change counted since capture began — excluding `.categoryChange`
+        // (reason 3) — means a still-pending headset is not coming (device logs:
+        // the OS settles on the built-in mic within ~230 ms and HFP never arrives),
+        // so the next attempt earns no free restart on it.
         if waitForPreferredRoute { startCountingRouteChanges() }
         defer { stopCountingRouteChanges() }
         let routeChangesAtStart = routeChangeCount
@@ -681,11 +682,6 @@ enum DictationAudioEngineHelper {
     /// 50ms buckets sat on the 350ms warm dictation setup SLO.
     static let firstAudioPollInterval: Duration = .milliseconds(10)
     static let firstAudioPollAttempts = 100
-    /// Upper bound on waiting for a requested Bluetooth route to become current
-    /// before the first engine start: 150 polls of `firstAudioPollInterval`. Each
-    /// poll is a real sleep plus scheduling, so the wall-clock bound is about
-    /// 1.6-1.8 s. Device logs show the switch landing 0.63-1.46 s after activation.
-    static let routeSettlePollAttempts = 150
 
     /// Whether the headset is the current input, or activation asked for it and the
     /// OS route has not followed yet (`setPreferredInput` returns before the switch).
@@ -708,14 +704,16 @@ enum DictationAudioEngineHelper {
 
     /// A route change that lands while the headset is still pending and does not
     /// bring it in (device logs: a built-in route change within ~230 ms, HFP never
-    /// arrives) ends the wait: nothing more is coming, so start now.
+    /// arrives) means the headset is not coming.
+    /// See `startWithFirstAudio(waitForPreferredRoute:)`.
     static func settlingRoute(_ route: PreferredHFPRoute, routeChangedSinceWaitBegan: Bool) -> PreferredHFPRoute {
         route == .pending && routeChangedSinceWaitBegan ? .notPreferred : route
     }
 
     #if os(iOS)
     /// Ignore `.categoryChange` (reason 3): iOS posts it ~12 ms after `setCategory`
-    /// while a requested Bluetooth HFP route is still connecting.
+    /// while a requested Bluetooth HFP route is still connecting, so it would
+    /// mark that headset as not coming.
     static func shouldCountRouteSettleChange(reason: AVAudioSession.RouteChangeReason?) -> Bool {
         reason != .categoryChange
     }
@@ -741,6 +739,13 @@ enum DictationAudioEngineHelper {
         let audioStartMs: Int
     }
 
+    /// `waitForPreferredRoute` marks the take's first start, which may have to let a
+    /// pending headset arrive. It does not hold the engine back: iOS switches AirPods
+    /// to HFP only once capture runs. Device logs: a 1.9-2.2 s pre-start wait never
+    /// saw HFP arrive (0 of 9 takes); HFP then landed 0.9-1.1 s after the engine
+    /// started, as it did 0.5-1.7 s after an immediate start (29 takes). The attempt
+    /// that switch ends is restarted on the headset without spending the single
+    /// retry; its time counts as `routeSettleMs`. Mid-take rebuilds pass false.
     @MainActor
     @discardableResult
     static func startWithFirstAudio(
@@ -755,28 +760,9 @@ enum DictationAudioEngineHelper {
         now: () -> ContinuousClock.Instant = { .now }
     ) async throws -> CaptureStartTimings {
         let totalStart = now()
-        // A headset route switches after activation returns. An engine started
-        // before the switch captures the built-in mic, gets no audio, and is
-        // stopped by the route change. Wait (bounded) so the first start is the
-        // only start. A route that never arrives falls through to the old path.
-        // Only the first start waits: a mid-take rebuild must not stall on a
-        // headset that left.
-        if waitForPreferredRoute, hfpRoute() == .pending {
-            var polls = 0
-            while polls < routeSettlePollAttempts {
-                try Task.checkCancellation()
-                guard !isCancelled() else { throw CancellationError() }
-                try await sleep(firstAudioPollInterval)
-                polls += 1
-                if hfpRoute() != .pending { break }
-            }
-            var metadata = preferredInputMetadata()
-            metadata["settled"] = String(hfpRoute() != .pending)
-            metadata["polls"] = String(polls)
-            ClientLog.info("VoiceInput", "Waited for preferred Bluetooth route", metadata: metadata)
-        }
-        let routeSettled = now()
-        let routeSettleMs = max(0, totalStart.elapsedMs(until: routeSettled))
+        var routeSettled = totalStart
+        var routeSettleMs = 0
+        var mayAwaitHeadset = waitForPreferredRoute
 
         // Preserve attempt 0's engine start duration when attempt 0 succeeded in
         // starting the engine but failed waiting for first audio, so attempt 1
@@ -785,14 +771,17 @@ enum DictationAudioEngineHelper {
 
         // A hardware format change can stop AVAudioEngine during start(),
         // without start() throwing. Require a running engine AND real tap audio.
-        // Rebuild once on the same route, outside any configuration-change
-        // notification callback (Apple warns against teardown in that callback).
-        for attempt in 0..<2 {
+        // Rebuild once, outside any configuration-change notification callback
+        // (Apple warns against teardown in that callback).
+        var attempt = 0
+        while attempt < 2 {
             try Task.checkCancellation()
             guard !isCancelled() else { throw CancellationError() }
             // Only an attempt that began on the headset can lose it; one that
             // began elsewhere keeps the engine-state and timeout checks alone.
-            let startedOnHeadset = hfpRoute() == .active
+            let attemptRoute = hfpRoute()
+            let startedOnHeadset = attemptRoute == .active
+            let awaitsHeadset = mayAwaitHeadset && attemptRoute == .pending
             let attemptStart = now()
             do {
                 try start()
@@ -855,13 +844,26 @@ enum DictationAudioEngineHelper {
                 let wasRunning = isRunning()
                 stop()
                 if error is CancellationError || isCancelled() { throw CancellationError() }
-                guard attempt == 0 else { throw error }
+                // The retry is spent unless the pending headset has already arrived.
+                guard attempt == 0 || (awaitsHeadset && hfpRoute() == .active) else { throw error }
                 ClientLog.warning("VoiceInput", "Rebuilding capture after missing first audio or engine start failure", metadata: [
                     "engine_running": String(wasRunning),
                     "error_domain": (error as NSError).domain,
                     "error_code": String((error as NSError).code),
                 ])
                 try await sleep(.milliseconds(250))
+                // The pending headset arrived and ended this attempt: that is the
+                // route switch, not a capture failure, so the retry stays unspent.
+                if awaitsHeadset, hfpRoute() == .active {
+                    mayAwaitHeadset = false
+                    routeSettled = now()
+                    routeSettleMs = max(0, totalStart.elapsedMs(until: routeSettled))
+                    firstAttemptEngineStartMs = nil
+                    ClientLog.info("VoiceInput", "Headset route arrived; restarting capture on it", metadata: preferredInputMetadata())
+                    continue
+                }
+                guard attempt == 0 else { throw error }
+                attempt += 1
             }
         }
         throw VoiceInputError.audioCaptureUnavailable
