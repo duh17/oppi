@@ -90,10 +90,12 @@ enum WireGuardBridge {
         _ = tailscale_wg_stop(tunnel.handle)
     }
 
-    /// Whether the tunnel's loopback proxy still accepts a TCP connection. A
-    /// loopback connect answers at once: accepted, or refused once iOS has
-    /// reclaimed the listener.
-    static func isListening(_ tunnel: WireGuardTunnel) -> Bool {
+    /// Whether the tunnel's loopback proxy still accepts a TCP connection
+    /// within `timeout`. A loopback connect normally answers at once (accepted,
+    /// or refused once iOS has reclaimed the listener); a non-blocking connect
+    /// plus `poll` keeps a stuck listener with a full backlog from blocking
+    /// route setup for the system TCP timeout.
+    static func isListening(_ tunnel: WireGuardTunnel, timeout: Duration = .milliseconds(250)) -> Bool {
         var hints = addrinfo()
         hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV
         hints.ai_socktype = SOCK_STREAM
@@ -104,7 +106,26 @@ enum WireGuardBridge {
         let fd = Darwin.socket(info.ai_family, info.ai_socktype, info.ai_protocol)
         guard fd >= 0 else { return false }
         defer { close(fd) }
-        return Darwin.connect(fd, info.ai_addr, info.ai_addrlen) == 0
+        let flags = fcntl(fd, F_GETFL)
+        guard flags >= 0, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else { return false }
+        if Darwin.connect(fd, info.ai_addr, info.ai_addrlen) == 0 { return true }
+        guard errno == EINPROGRESS else { return false }
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        while true {
+            let remaining = ContinuousClock.now.duration(to: deadline)
+            guard remaining > .zero else { return false }
+            let milliseconds = max(
+                1,
+                Int(remaining.components.seconds * 1_000 + remaining.components.attoseconds / 1_000_000_000_000_000)
+            )
+            let ready = Darwin.poll(&descriptor, 1, Int32(min(milliseconds, Int(Int32.max))))
+            if ready > 0 { break }
+            if ready == 0 || errno != EINTR { return false }
+        }
+        var failure: Int32 = 0
+        var size = socklen_t(MemoryLayout<Int32>.size)
+        return getsockopt(fd, SOL_SOCKET, SO_ERROR, &failure, &size) == 0 && failure == 0
     }
 
     private static func string(_ buffer: [CChar]) -> String {

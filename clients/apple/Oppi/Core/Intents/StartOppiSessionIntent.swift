@@ -90,7 +90,7 @@ struct StartOppiSessionIntent: AppIntent {
         // Before the confirmation: a send this device has not allowed is refused, not asked.
         let sharingRefusal: String?
         do {
-            sharingRefusal = try await ServerTransportAPIClient.withClient(for: paired) { api in
+            sharingRefusal = try await ServerTransportAPIClient.withClient(for: paired, pairedServers: pairedServers) { api in
                 await IntentAISharingGate.refusal(api: api, serverId: target.serverId, modelId: nil)
             }
         } catch {
@@ -115,7 +115,7 @@ struct StartOppiSessionIntent: AppIntent {
                     )
                 },
                 create: { confirmedPrompt in
-                    try await ServerTransportAPIClient.withClient(for: paired) { api in
+                    try await ServerTransportAPIClient.withClient(for: paired, pairedServers: pairedServers) { api in
                         await createSession(
                             api: api,
                             workspaceId: target.workspaceId,
@@ -199,7 +199,7 @@ struct StartOppiSessionIntent: AppIntent {
             }
             let workspaces: [Workspace]
             do {
-                workspaces = try await ServerTransportAPIClient.withClient(for: paired) { api in
+                workspaces = try await ServerTransportAPIClient.withClient(for: paired, pairedServers: pairedServers) { api in
                     try await api.listWorkspaces()
                 }
             } catch {

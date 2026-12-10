@@ -16,14 +16,17 @@ enum ServerAuthorization {
 
 /// Builds the HTTPS client used by short-lived app intents and extensions.
 ///
-/// A server bound to WireGuard takes its route from its own record, not from
-/// `TunnelRoute`'s host table: a background launch (Siri, Shortcuts) reads
-/// servers before `ServerStore` loads, so the table may be empty. It takes no
-/// LAN candidate, and its route is blocked unless the app's tunnel for that
-/// profile runs: an intent fails rather than reach the server directly.
+/// A background launch (Siri, Shortcuts) reads servers before `ServerStore`
+/// loads, so `TunnelRoute`'s host table may be empty. Callers pass the
+/// `pairedServers` list they already loaded and `withClient` applies the app's
+/// host rule: if `server` or any paired record on the same host
+/// (`TunnelRoute.bindingKey`) is bound to WireGuard, it skips LAN and uses that
+/// profile's route (blocked unless the app's tunnel runs), so an intent fails
+/// rather than reach the server directly.
 enum ServerTransportAPIClient {
     static func withClient<Result: Sendable>(
         for server: PairedServer,
+        pairedServers: [PairedServer],
         lanEndpointProvider: @Sendable (ServerCredentials) async -> LANDiscoveredEndpoint? = { credentials in
             await discoverLANCandidate(for: credentials)
         },
@@ -36,7 +39,11 @@ enum ServerTransportAPIClient {
         operation: @Sendable (APIClient) async throws -> Result
     ) async throws -> Result {
         let credentials = server.credentials
-        let boundRoute = server.wireGuardProfileId.map { TunnelRoute.Snapshot.wireGuard(profileId: $0) }
+        let hostKey = TunnelRoute.bindingKey(forHost: server.host)
+        let boundProfileId = pairedServers.first {
+            $0.wireGuardProfileId != nil && TunnelRoute.bindingKey(forHost: $0.host) == hostKey
+        }?.wireGuardProfileId ?? server.wireGuardProfileId
+        let boundRoute = boundProfileId.map { TunnelRoute.Snapshot.wireGuard(profileId: $0) }
         let discovered = boundRoute == nil ? await lanEndpointProvider(credentials) : nil
         let verified: LANDiscoveredEndpoint? = if let discovered,
                           let selection = LANEndpointSelection.select(credentials: credentials, discoveredEndpoint: discovered),

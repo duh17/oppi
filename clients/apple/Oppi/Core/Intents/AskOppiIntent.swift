@@ -49,7 +49,7 @@ struct AskOppiIntent: AppIntent {
         }
 
         do {
-            let message = try await ServerTransportAPIClient.withClient(for: server) { api in
+            let message = try await ServerTransportAPIClient.withClient(for: server, pairedServers: servers) { api in
                 await performRequest(api: api, serverId: server.id)
             }
             return .result(dialog: IntentDialog(stringLiteral: message))

@@ -82,6 +82,7 @@ struct WireGuardRoutingTests {
         do {
             _ = try await ServerTransportAPIClient.withClient(
                 for: server,
+                pairedServers: [server],
                 lanEndpointProvider: { _ in
                     await lanReads.note()
                     return nil
@@ -98,6 +99,38 @@ struct WireGuardRoutingTests {
         #expect(route.provider == .wireGuard(profileId: profileId))
         #expect(route.isBlocked)
         #expect(await lanReads.count == 0, "a bound server takes no LAN candidate")
+    }
+
+    /// On a cold background launch, an unbound server that shares a host with
+    /// a bound record still takes that profile's WireGuard route and skips LAN.
+    @Test func anIntentClientForAnUnboundServerOnABoundHostIsBlockedWithoutTheAppsBindings() async throws {
+        let host = uniqueHost()
+        let profileId = "not-running-\(UUID().uuidString)"
+        let unbound = makeServer(host: host, profileId: nil)
+        let bound = makeServer(host: host, profileId: profileId)
+        #expect(TunnelRoute.wireGuardProfileId(forHost: host) == nil, "no ServerStore loaded the binding")
+        let lanReads = LANReadCounter()
+
+        var built: TunnelRoute.Snapshot?
+        do {
+            _ = try await ServerTransportAPIClient.withClient(
+                for: unbound,
+                pairedServers: [unbound, bound],
+                lanEndpointProvider: { _ in
+                    await lanReads.note()
+                    return nil
+                },
+                httpAvailabilityProbe: { client in throw CapturedRoute(route: client.tunnelRoute) },
+                operation: { _ in }
+            )
+        } catch let captured as CapturedRoute {
+            built = captured.route
+        }
+
+        let route = try #require(built)
+        #expect(route.provider == .wireGuard(profileId: profileId))
+        #expect(route.isBlocked)
+        #expect(await lanReads.count == 0, "a server on a bound host takes no LAN candidate")
     }
 
     /// A blocked client never hands a file upload to the out-of-process
@@ -441,6 +474,94 @@ struct WireGuardRoutingTests {
         #expect(TunnelRoute.proxy(for: .wireGuard(profileId: profile.id)) == bridge.proxies[1])
     }
 
+    /// If suspension (`stopAll`) removes the tunnel while `prepare` is paused
+    /// on its liveness check, `prepare` throws `.stopped` instead of starting a
+    /// new tunnel in the background.
+    @Test func aTunnelStoppedDuringItsLivenessCheckFailsInsteadOfRestarting() async throws {
+        let livenessGate = WireGuardStartGate()
+        let bridge = FakeWireGuardBridge(livenessGate: livenessGate)
+        let profile = try makeProfile(allowedIPs: "10.0.0.0/8")
+        let controller = WireGuardTunnelController(
+            profiles: WireGuardProfileStore(storage: .memory([profile])),
+            bridge: bridge.bridge
+        )
+        defer {
+            controller.stopAll()
+            TunnelRoute.publish(nil, for: .wireGuard(profileId: profile.id))
+        }
+        try await controller.prepare(profileId: profile.id)
+        let firstPort = try #require(bridge.proxies.first?.port)
+
+        let check = Task { try await controller.prepare(profileId: profile.id) }
+        await livenessGate.waitUntilHeld()
+        controller.stopAll()
+        await livenessGate.release()
+
+        await #expect(throws: WireGuardRouteError.stopped) { try await check.value }
+        await controller.settle()
+        #expect(bridge.proxies.count == 1, "stopAll during liveness check must not start another tunnel")
+        #expect(bridge.events == ["begin", "started:\(firstPort)", "stop:\(firstPort)"])
+        #expect(controller.activeProfileIds.isEmpty)
+        #expect(TunnelRoute.proxy(for: .wireGuard(profileId: profile.id)) == nil)
+    }
+
+    /// Even when the liveness probe returns false, if `retain` already removed
+    /// the tunnel (server unbound) while the probe ran, `prepare` throws
+    /// `.stopped` instead of starting a tunnel nobody uses.
+    @Test func aDeadTunnelRemovedByRetainDuringItsLivenessCheckFailsInsteadOfRestarting() async throws {
+        let livenessGate = WireGuardStartGate()
+        let bridge = FakeWireGuardBridge(livenessGate: livenessGate)
+        let profile = try makeProfile(allowedIPs: "10.0.0.0/8")
+        let controller = WireGuardTunnelController(
+            profiles: WireGuardProfileStore(storage: .memory([profile])),
+            bridge: bridge.bridge
+        )
+        defer {
+            controller.stopAll()
+            TunnelRoute.publish(nil, for: .wireGuard(profileId: profile.id))
+        }
+        try await controller.prepare(profileId: profile.id)
+        let firstPort = try #require(bridge.proxies.first?.port)
+        bridge.markDead(firstPort)
+
+        let check = Task { try await controller.prepare(profileId: profile.id) }
+        await livenessGate.waitUntilHeld()
+        controller.retain(profileIds: [])
+        await livenessGate.release()
+
+        await #expect(throws: WireGuardRouteError.stopped) { try await check.value }
+        await controller.settle()
+        #expect(bridge.proxies.count == 1, "retain during a failing liveness check must not start another tunnel")
+        #expect(bridge.events == ["begin", "started:\(firstPort)", "stop:\(firstPort)"])
+        #expect(controller.activeProfileIds.isEmpty)
+        #expect(TunnelRoute.proxy(for: .wireGuard(profileId: profile.id)) == nil)
+    }
+
+    #if !targetEnvironment(macCatalyst)
+    /// `WireGuardBridge.isListening` reports a live loopback listener and
+    /// rejects a closed port. Its poll timeout has no deterministic loopback
+    /// trigger (a full backlog still admits a probe while fillers are
+    /// half-open), so it is not tested here.
+    @Test func bridgeLivenessCheckDetectsLiveAndClosedListeners() async throws {
+        let listener = try LoopbackListener()
+        defer { listener.stop() }
+        let livePort = try await listener.start()
+        let live = WireGuardTunnel(
+            handle: 1,
+            proxy: TunnelSOCKSProxy(host: "127.0.0.1", port: livePort, username: "tsnet", credential: "fixture")
+        )
+        #expect(WireGuardBridge.isListening(live))
+
+        // Bind and immediately close an ephemeral loopback socket for a guaranteed refused port.
+        let closedPort = try unusedLoopbackPort()
+        let closed = WireGuardTunnel(
+            handle: 2,
+            proxy: TunnelSOCKSProxy(host: "127.0.0.1", port: closedPort, username: "tsnet", credential: "fixture")
+        )
+        #expect(!WireGuardBridge.isListening(closed))
+    }
+    #endif
+
     @Test func aStartThatOutlivesItsDeadlineFailsThePreparation() async throws {
         let gate = WireGuardStartGate()
         let bridge = FakeWireGuardBridge(gate: gate)
@@ -652,6 +773,7 @@ private actor WireGuardStartGate {
 private final class FakeWireGuardBridge: @unchecked Sendable {
     private let lock = NSLock()
     private let gate: WireGuardStartGate?
+    private let livenessGate: WireGuardStartGate?
     private var recorded: [String] = []
     private var started: [TunnelSOCKSProxy] = []
     private var nextPort: UInt16 = 41_000
@@ -659,8 +781,9 @@ private final class FakeWireGuardBridge: @unchecked Sendable {
     private var peak = 0
     private var dead: Set<UInt16> = []
 
-    init(gate: WireGuardStartGate? = nil) {
+    init(gate: WireGuardStartGate? = nil, livenessGate: WireGuardStartGate? = nil) {
         self.gate = gate
+        self.livenessGate = livenessGate
     }
 
     var events: [String] { lock.withLock { recorded } }
@@ -676,7 +799,10 @@ private final class FakeWireGuardBridge: @unchecked Sendable {
         WireGuardTunnelController.Bridge(
             start: { [self] _ in try await start() },
             stop: { [self] tunnel in stop(tunnel) },
-            isListening: { [self] tunnel in lock.withLock { !dead.contains(tunnel.proxy.port) } }
+            isListening: { [self] tunnel in
+                await livenessGate?.hold()
+                return lock.withLock { !dead.contains(tunnel.proxy.port) }
+            }
         )
     }
 
@@ -709,6 +835,50 @@ private struct CapturedRoute: Error {
 private actor LANReadCounter {
     private(set) var count = 0
     func note() { count += 1 }
+}
+
+private func loopbackAddress(port: UInt16) -> sockaddr_in {
+    var address = sockaddr_in()
+    address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+    address.sin_family = sa_family_t(AF_INET)
+    address.sin_addr.s_addr = inet_addr("127.0.0.1")
+    address.sin_port = port.bigEndian
+    return address
+}
+
+private func bindLoopbackSocket() throws -> (fd: Int32, port: UInt16) {
+    let fd = Darwin.socket(AF_INET, SOCK_STREAM, 0)
+    try #require(fd >= 0)
+    var address = loopbackAddress(port: 0)
+    let bound = withUnsafePointer(to: &address) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            Darwin.bind(fd, $0, socklen_t(MemoryLayout<sockaddr_in>.size))
+        }
+    }
+    guard bound == 0 else {
+        close(fd)
+        try #require(bound == 0)
+        fatalError("unreachable")
+    }
+    var assigned = sockaddr_in()
+    var length = socklen_t(MemoryLayout<sockaddr_in>.size)
+    let queried = withUnsafeMutablePointer(to: &assigned) {
+        $0.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+            getsockname(fd, $0, &length)
+        }
+    }
+    guard queried == 0 else {
+        close(fd)
+        try #require(queried == 0)
+        fatalError("unreachable")
+    }
+    return (fd, UInt16(bigEndian: assigned.sin_port))
+}
+
+private func unusedLoopbackPort() throws -> UInt16 {
+    let (fd, port) = try bindLoopbackSocket()
+    close(fd)
+    return port
 }
 
 /// Pairing's API, which notes each call made while the tunnel published no proxy.

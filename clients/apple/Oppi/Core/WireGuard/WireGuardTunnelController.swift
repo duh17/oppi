@@ -111,15 +111,22 @@ final class WireGuardTunnelController {
     /// background wake) may have lost its loopback listener to iOS: one whose
     /// proxy no longer accepts connections is restarted, once per call.
     func prepare(profileId: String) async throws {
-        if case .running(let tunnel)? = tunnels[profileId]?.state, !(await bridge.isListening(tunnel)),
-           case .running(let current)? = tunnels[profileId]?.state, current == tunnel {
-            ClientLog.warning("WireGuard", "Tunnel proxy stopped listening; restarting", metadata: ["provider": "wireguard"])
-            stop(profileId, notify: false)
-        }
-        switch tunnels[profileId]?.state {
-        case .running?: return
-        case .starting?: break
-        case nil: try start(profileId)
+        if case .running(let tunnel)? = tunnels[profileId]?.state {
+            let listening = await bridge.isListening(tunnel)
+            switch tunnels[profileId]?.state {
+            case .running(let current)? where current == tunnel && !listening:
+                ClientLog.warning("WireGuard", "Tunnel proxy stopped listening; restarting", metadata: ["provider": "wireguard"])
+                stop(profileId, notify: false)
+                try start(profileId)
+            case .running?:
+                return
+            case .starting?:
+                break
+            case nil:
+                throw WireGuardRouteError.stopped
+            }
+        } else if tunnels[profileId] == nil {
+            try start(profileId)
         }
         try await waitForStart(profileId)
     }

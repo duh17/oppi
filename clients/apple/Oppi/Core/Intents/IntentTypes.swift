@@ -333,7 +333,7 @@ enum IntentPairedServerCatalog {
                 group.addTask {
                     do {
                         let value = try await answer(within: timeout) {
-                            try await ServerTransportAPIClient.withClient(for: server, operation: fetch)
+                            try await ServerTransportAPIClient.withClient(for: server, pairedServers: servers, operation: fetch)
                         }
                         return Entry(server: server, value: value)
                     } catch {
