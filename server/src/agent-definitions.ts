@@ -141,7 +141,7 @@ const AGENT_V1_SESSION_DEFAULT_KEYS = new Set(["tools", "excludeTools", "noTools
 const INSTRUCTION_KEYS = new Set(["mode", "text"]);
 const CAPABILITY_KEYS = new Set(["tools", "ask", "notify", "subagent", "plugins", "mcp"]);
 const CONTEXT_KEYS = new Set(["skills", "contextFiles", "sessionHistory"]);
-const SESSION_DEFAULT_KEYS = new Set(["model", "thinkingLevel"]);
+const SESSION_DEFAULT_KEYS = new Set(["model", "thinkingLevel", "fallbackModels"]);
 const LAUNCH_CONSTRAINT_KEYS = new Set([
   "allowedWorkspaceIds",
   "requiredRuntime",
@@ -974,11 +974,23 @@ function validateSessionDefaults(value: unknown): AgentDefinition["sessionDefaul
   if (thinkingLevel !== undefined && !isThinkingLevel(thinkingLevel)) {
     throw new Error("sessionDefaults.thinkingLevel is invalid");
   }
+  // An empty list is no list: absent means none.
+  const fallbackModels =
+    value.fallbackModels === undefined
+      ? []
+      : [
+          ...new Set(
+            validateStringArray(value.fallbackModels, "sessionDefaults.fallbackModels").map(
+              (model) => model.trim(),
+            ),
+          ),
+        ];
   return {
     ...(value.model !== undefined
       ? { model: requireString(value.model, "sessionDefaults.model") }
       : {}),
     ...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+    ...(fallbackModels.length ? { fallbackModels } : {}),
   };
 }
 

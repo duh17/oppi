@@ -270,6 +270,7 @@ extension ChatViewController {
             onOpenCurrentFile: { [weak self] in self?.openCurrentToolFile(path: $0, placement: $1) },
             onOpenSession: { [weak self] in self?.openChildSession($0) },
             onOpenChatReader: { [weak self] in self?.openTimelineReader($0) },
+            onCardAction: { [weak self] in self?.runCardAction(itemID: $0, action: $1, from: $2) },
             onBackSwipe: { [weak self] in self?.navigateBackFromChat() },
             onShowEarlier: {},
             scrollController: scrollController,

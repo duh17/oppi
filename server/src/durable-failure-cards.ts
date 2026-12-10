@@ -18,10 +18,12 @@ import {
 import {
   DURABLE_CONTINUE_REQUEST_ID_PREFIX,
   DURABLE_FAILURE_REQUEST_ID_PREFIX,
+  DURABLE_SWITCH_REQUEST_ID_PREFIX,
 } from "./durable-request-ids.js";
+import { DURABLE_FAILURE_ENTRY_KIND, type TranscriptCardAction } from "./transcript-card.js";
 
 /** Display-only transcript row. Not a model message, and not `oppi-` (that prefix is hidden). */
-export const DURABLE_FAILURE_ENTRY_KIND = "oppi.failure";
+export { DURABLE_FAILURE_ENTRY_KIND };
 
 /**
  * Tasks with id <= `taskId` have been examined. `open` lists the non-terminal
@@ -101,9 +103,27 @@ export function recordRunFailureCard(
 const PAGE = 100;
 
 /** One card per failed run, keyed by the task that ended it, so a retry writes nothing. */
-function failureRunRequestId(id: TaskId): string {
+export function failureRunRequestId(id: TaskId): string {
   return `${DURABLE_FAILURE_REQUEST_ID_PREFIX}run:${id}`;
 }
+
+/**
+ * The automatic model switch after failed run `id` (`durable-model-switch.ts`): its "Switched to"
+ * card stands for the run, which then gets no failure card.
+ */
+export function switchRequestId(id: TaskId): string {
+  return `${DURABLE_SWITCH_REQUEST_ID_PREFIX}run:${id}`;
+}
+
+/** The failure card's action that opens the model picker (`run_card_action`). */
+export const SWITCH_MODEL_ACTION: TranscriptCardAction = {
+  id: "switch-model",
+  title: "Switch model…",
+  kind: "pickModel",
+};
+
+/** Failed runs a model switch can help: the model failed, or none is available. */
+const SWITCHABLE_RUN_REASONS: ReadonlySet<string> = new Set(["model_error", "no_model"]);
 
 function failureTaskRequestId(id: TaskId): string {
   return `${DURABLE_FAILURE_REQUEST_ID_PREFIX}task:${id}`;
@@ -141,7 +161,35 @@ function assistantText(entry: EntryRecord): string {
     .join("\n");
 }
 
-type FailureCard = { title: string; body: string; status?: string; at: number };
+type FailureCard = {
+  title: string;
+  body: string;
+  status?: string;
+  at: number;
+  /** A failed run's task: the run a Switch model continues. */
+  run?: TaskId;
+};
+
+/** First line of the failure cause for the fold row ("Run failed · 429 …"), falling back to `reason`. */
+function failureStatus(reason: string, body: string): string {
+  const line = body
+    .trim()
+    .split(/\r\n|[\r\n]/, 1)[0]
+    ?.trim();
+  if (!line) return reason;
+  return line.length <= 80 ? line : `${line.slice(0, 79)}…`;
+}
+
+/** A failed run's card: Switch model where a model switch can help. */
+function runCard(taskId: TaskId, reason: string, body: string): FailureCard & { status: string } {
+  return {
+    title: "Run failed",
+    body,
+    status: failureStatus(reason, body),
+    at: Date.now(),
+    ...(SWITCHABLE_RUN_REASONS.has(reason) ? { run: taskId } : {}),
+  };
+}
 
 /** What a failed run's card says; undefined for a quiet end (Stop, nothing to answer). */
 export function runFailureText(failure: RunFailure): string | undefined {
@@ -164,7 +212,9 @@ async function appendFailureCard(
         accent: "error",
         at: card.at,
         ...(card.status ? { status: card.status } : {}),
+        ...(card.run !== undefined ? { actions: [SWITCH_MODEL_ACTION] } : {}),
       },
+      ...(card.run !== undefined ? { run: Number(card.run) } : {}),
     },
   });
   await tx.createSubmission({
@@ -195,8 +245,10 @@ export function recordRunFailure(conversation: Conversation, failure: RunFailure
   const body = runFailureText(failure);
   if (body === undefined) return Promise.resolve();
   const requestId = failureRunRequestId(failure.taskId);
-  const card = { title: "Run failed", body, status: failure.reason, at: Date.now() };
+  const card = runCard(failure.taskId, failure.reason, body);
   return conversation.commit(async (tx) => {
+    // An automatic model switch took the run over: its card says what happened.
+    if (await tx.submissionByRequest(conversation.id, switchRequestId(failure.taskId))) return;
     if (await assistantFailureAlreadyVisible(tx, conversation.id, body)) return;
     await writeFailureCard(tx, conversation.id, requestId, card);
   }, context);
@@ -223,7 +275,16 @@ export function recordTaskFailure(
   );
 }
 
-type TaskCard = { requestId: string; title: string; body: string; status?: string };
+type TaskCard = {
+  requestId: string;
+  title: string;
+  body: string;
+  status?: string;
+  /** A failed run's: its task, which an automatic switch may have taken over. */
+  run?: TaskId;
+  /** Whether a model switch can help this failed run (`SWITCHABLE_RUN_REASONS`). */
+  switchable?: boolean;
+};
 
 /**
  * The card a terminal task's record calls for. A generation that ended its run without an
@@ -242,11 +303,14 @@ function taskFailureCard(task: TaskRecord<JsonValue, JsonValue, JsonValue>): Tas
       detail && typeof detail === "object" && !Array.isArray(detail) ? detail.reason : undefined;
     if (typeof reason !== "string" || reason === "interrupted") return undefined;
     if (QUIET_RUN_FAILURES.has(reason as RunFailure["reason"])) return undefined;
+    const body = outcome.error.message.trim() || reason;
     return {
       requestId: failureRunRequestId(task.id),
       title: "Run failed",
-      body: outcome.error.message.trim() || reason,
-      status: reason,
+      body,
+      status: failureStatus(reason, body),
+      run: task.id,
+      switchable: SWITCHABLE_RUN_REASONS.has(reason),
     };
   }
   const body =
@@ -371,6 +435,11 @@ async function reconcileTaskCards(conversation: Conversation, storage: Storage):
     const missing: TaskCard[] = [];
     for (const card of cards) {
       if (await tx.submissionByRequest(conversation.id, card.requestId)) continue;
+      if (
+        card.run !== undefined &&
+        (await tx.submissionByRequest(conversation.id, switchRequestId(card.run)))
+      )
+        continue;
       if (card.status && (await assistantFailureAlreadyVisible(tx, conversation.id, card.body)))
         continue;
       missing.push(card);
@@ -381,6 +450,7 @@ async function reconcileTaskCards(conversation: Conversation, storage: Storage):
         body: card.body,
         at: Date.now(),
         ...(card.status ? { status: card.status } : {}),
+        ...(card.run !== undefined && card.switchable ? { run: card.run } : {}),
       });
     }
     const doc = await tx.doc(FailureCardsDoc, conversation.id);

@@ -65,6 +65,9 @@ struct ChatTimelineConfiguration {
     /// Opens a session by id: a child tail row's subagent.
     let onOpenSession: (String) -> Void
     let onOpenChatReader: ((ChatReaderPayload) -> Void)?
+    /// Runs a card's action (`TraceEventPresentation.runnableActions`) on item id,
+    /// from the button that was tapped. Nil: cards draw no actions.
+    let onCardAction: ((String, TraceEventPresentation.Action, UIView) -> Void)?
     let onBackSwipe: () -> Void
     var onQuietWorkLineToggle: (String) -> Void
     var onShowEarlier: () -> Void
@@ -128,6 +131,7 @@ struct ChatTimelineConfiguration {
         onOpenCurrentFile: @escaping (String, PaneOpenPlacement) -> Void = { _, _ in },
         onOpenSession: @escaping (String) -> Void = { _ in },
         onOpenChatReader: ((ChatReaderPayload) -> Void)? = nil,
+        onCardAction: ((String, TraceEventPresentation.Action, UIView) -> Void)? = nil,
         onBackSwipe: @escaping () -> Void,
         onQuietWorkLineToggle: @escaping (String) -> Void = { _ in },
         onShowEarlier: @escaping () -> Void,
@@ -181,6 +185,7 @@ struct ChatTimelineConfiguration {
         self.onOpenCurrentFile = onOpenCurrentFile
         self.onOpenSession = onOpenSession
         self.onOpenChatReader = onOpenChatReader
+        self.onCardAction = onCardAction
         self.onBackSwipe = onBackSwipe
         self.onQuietWorkLineToggle = onQuietWorkLineToggle
         self.onShowEarlier = onShowEarlier
@@ -431,6 +436,10 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
 
     var onOpenSession: ((String) -> Void)? {
         context.onOpenSession
+    }
+
+    var onCardAction: ((String, TraceEventPresentation.Action, UIView) -> Void)? {
+        context.onCardAction
     }
 
     var onOpenChatReader: ((ChatReaderPayload) -> Void)? {

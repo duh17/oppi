@@ -21,6 +21,7 @@ import {
 import type { JsonValue } from "@earendil-works/chord/json";
 import type { OppiToolLiveStream } from "./durable-extension-api.js";
 import { DurableUIClientDoc, entryDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
+import { DURABLE_FAILURE_ENTRY_KIND } from "./transcript-card.js";
 import { agentMessageOrigin } from "../plugins/subagents/agent-message.js";
 import { userInputData } from "./prompt-context.js";
 import { normalizeAudioPresentationDetails } from "./audio-presentation.js";
@@ -476,7 +477,9 @@ export function projectEntry(
   }
   if (!entry.model?.length) {
     const data = asRecord(entry.data);
-    const card = sanitizeTranscriptCard(data?.card);
+    const card = sanitizeTranscriptCard(data?.card, {
+      allowActions: entry.kind === DURABLE_FAILURE_ENTRY_KIND,
+    });
     if (card) view.card = card;
   }
   if (presentation.cacheMiss) {

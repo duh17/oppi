@@ -1434,7 +1434,9 @@ describe("server durable managed runtime: lifecycle, sandbox, and recovery", () 
         const entries = (await conversation.entries({}, 50, undefined, context)).items;
         const cards = entries.filter((entry) => entry.kind === DURABLE_FAILURE_ENTRY_KIND);
         expect(cards).toHaveLength(1);
-        expect(JSON.stringify(cards[0]!.data)).toContain("interrupted");
+        expect(JSON.stringify(cards[0]!.data)).toContain(
+          "The host stopped while the model was answering",
+        );
       },
       { timeout: 10_000 },
     );

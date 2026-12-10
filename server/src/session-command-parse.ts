@@ -107,6 +107,12 @@ function validateKnownCommand(type: string, command: Record<string, unknown>): v
       readRequiredString(command.provider, "provider");
       readRequiredString(command.modelId, "modelId");
       return;
+    case "run_card_action":
+      if (!Number.isSafeInteger(command.entry) || (command.entry as number) < 1)
+        throw new Error("Invalid payload: expected entry");
+      readRequiredString(command.action, "action");
+      if (command.model !== undefined) readRequiredString(command.model, "model");
+      return;
     case "set_thinking_level":
       readThinkingLevel(command.level);
       return;

@@ -23,7 +23,7 @@ Part of [Oppi server architecture](../architecture-server.md). Convention for du
 
 ## Transcript cards
 
-Entries with no `model` and `data.card` (`TranscriptCard`, `sanitizeTranscriptCard` in `transcript-card.ts`) render as display-only cards (title, `at`, optional subtitle/status/body ≤4096 B, ≤8 fields ≤500 chars, accent; unknown keys dropped). History projects as `system` (`presentation.kind="custom"`); live append emits `entry:<id>`. Never sent to the model.
+Entries without `model` carrying `data.card` (`TranscriptCard`, `sanitizeTranscriptCard`) render display-only (title, `at`, subtitle/status/body ≤4096 B, ≤8 fields ≤500 chars, accent, `output`; unknown keys dropped; `actions` ≤4 `pickModel` on `oppi.failure` only). History projects as `system` (`presentation.kind="custom"`); live append emits `entry:<id>`. Never sent to the model.
 
 ## Build and loading
 

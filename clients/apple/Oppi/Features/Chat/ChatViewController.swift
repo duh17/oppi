@@ -47,9 +47,12 @@ final class ChatScreenModel {
     var showModelPicker = false
     /// The control that opened the picker, which its popover points at.
     @ObservationIgnored private(set) weak var modelPickerSource: UIView?
+    /// A card's `pickModel` action the open picker answers, instead of a plain switch.
+    @ObservationIgnored var modelPickerCardAction: (entry: Int, action: String)?
 
-    func openModelPicker(from source: UIView) {
+    func openModelPicker(from source: UIView, cardAction: (entry: Int, action: String)? = nil) {
         modelPickerSource = source
+        modelPickerCardAction = cardAction
         showModelPicker = true
     }
     var showComposer = false

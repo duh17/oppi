@@ -49,6 +49,7 @@ import {
 import { USER_INPUT_ENTRY_KIND, userInputData } from "./prompt-context.js";
 import type { BackendCompactionEnd } from "./agent-backend.js";
 import { continuesAfter } from "./durable-failure-cards.js";
+import { willFallbackSwitch, type ModelFallback } from "./durable-model-switch.js";
 import { compactionSummary, isRecoveredPartial } from "./durable-history.js";
 import { readDurableInputCards } from "./durable-input-cards.js";
 import { clientToolResult } from "./durable-tool-result-content.js";
@@ -86,11 +87,14 @@ export type ClassicFrame = {
   /** No run follows the one this value ended: it tells `agent_settled`. */
   settled: boolean;
   /**
-   * A run Oppi continues (`continuesAfter`): one a host stop cut off (`interrupted`), or one
-   * that failed (`model_error`, `no_model`) with inputs queued behind it. Its `agent_settled`
-   * is held until the continue starts a run (`settle` when none does).
+   * A run Oppi continues (`continuesAfter` or `willFallbackSwitch`): one a host stop cut off
+   * (`interrupted`), one that failed (`model_error`, `no_model`) with inputs queued behind it, or
+   * a quota `model_error` whose Agent has an untried fallback model. Its `agent_settled` is held
+   * until the continue starts a run (`settle` when none does).
    */
   continuation?: RunFailure;
+  /** `runFailure` is being handed to an automatic fallback model switch: suppress live error and tracker error. */
+  fallbackSwitch?: boolean;
   taskFailures: DurableTaskFailure[];
 };
 
@@ -293,6 +297,7 @@ export class DurableClassicEvents {
     private readonly conversation: Conversation,
     private readonly watch: ConversationWatch,
     private readonly retryPolicy: () => Partial<ConversationRetryPolicy>,
+    private readonly modelFallback?: () => ModelFallback | undefined,
   ) {
     this.current = watch.value;
     this.tip = Math.max(0, ...watch.value.entries.map((entry) => entry.id));
@@ -302,9 +307,16 @@ export class DurableClassicEvents {
     harness: Harness,
     conversation: Conversation,
     retryPolicy: () => Partial<ConversationRetryPolicy>,
+    modelFallback?: () => ModelFallback | undefined,
   ): Promise<DurableClassicEvents> {
     const watch = await conversation.watch(context);
-    const events = new DurableClassicEvents(harness, conversation, watch, retryPolicy);
+    const events = new DurableClassicEvents(
+      harness,
+      conversation,
+      watch,
+      retryPolicy,
+      modelFallback,
+    );
     try {
       await events.refreshInputCards();
     } catch (error) {
@@ -504,6 +516,21 @@ export class DurableClassicEvents {
     frame.runStarted = runStarted || runs.some((run) => run.folded);
     frame.placed = await this.placedInputs(prev, next);
     frame.runFailure = [...runs].reverse().find((run) => run.failure)?.failure;
+    const fallbackSwitch =
+      frame.runFailure !== undefined &&
+      (await willFallbackSwitch(
+        this.harness,
+        this.conversation.id,
+        frame.runFailure,
+        this.modelFallback?.(),
+      ));
+    if (fallbackSwitch) {
+      frame.fallbackSwitch = true;
+      for (const entry of appended) {
+        const message = entry.model?.[0];
+        if (message?.role === "assistant" && message.stopReason === "error") hidden.add(entry.id);
+      }
+    }
 
     // 1.5.0 folds the commits made while this listener runs into one value, so one value can
     // end a tool round and stream the next answer, or hold a whole run. Progress of what was
@@ -631,8 +658,9 @@ export class DurableClassicEvents {
       const assistant = newestAssistantOfActiveRun(next.entries);
       // Durable's run end names no messages. The ending run's assistant goes last, as in Pi's
       // list: SessionEventProcessor records turn_error from it, and Live Voice says a failed or
-      // stopped run failed.
-      out.push(pi({ type: "agent_end", messages: assistant ? [assistant] : [], willRetry: false }));
+      // stopped run failed. A run a fallback model takes over retries, so Live Voice stays quiet.
+      const willRetry = fallbackSwitch && index === runs.length - 1;
+      out.push(pi({ type: "agent_end", messages: assistant ? [assistant] : [], willRetry }));
       this.shown = undefined;
       this.toolArgs.clear();
       this.nestedResults.clear();
@@ -645,7 +673,10 @@ export class DurableClassicEvents {
         continue;
       }
       const failure = run.failure;
-      if (failure && (await continuesAfter(this.harness, failure, inboxOf(next)))) {
+      if (
+        failure &&
+        (fallbackSwitch || (await continuesAfter(this.harness, failure, inboxOf(next))))
+      ) {
         this.settleHeld = true;
         frame.continuation = failure;
       } else {

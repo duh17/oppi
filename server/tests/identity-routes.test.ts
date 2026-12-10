@@ -590,6 +590,7 @@ describe("identity module", () => {
           skillFileEditing: { version: number; maxBytes: number };
           piFileEditing: { version: number; maxBytes: number };
           sessionDismiss: { version: number };
+          agentCapabilities: { version: number };
         };
       };
       expect(body.uploadProtocol).toEqual(expected);
@@ -617,6 +618,8 @@ describe("identity module", () => {
         version: 1,
         maxBytes: 1_048_576,
       });
+      // v3: Agents carry `sessionDefaults.fallbackModels`, which Edit Agent shows from this version.
+      expect(body.capabilities.agentCapabilities).toEqual({ version: 3 });
     },
   );
 

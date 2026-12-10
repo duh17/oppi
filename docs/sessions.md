@@ -158,6 +158,12 @@ Choosing an engine:
 
 Both engines support branching via **Outline → Tree** (Classic can also summarize the previous branch) and forking into a new session.
 
+### When a model fails
+
+A durable run that fails on its model (an error, a quota, a 429, or a model that is not available) leaves a **Run failed** row with **Switch model…**. Pick a model: the session switches to it, a **Switched to** row says from what and why, and the failed message is answered. If you sent something since, the switch alone applies and your newer message runs on the new model. The switch stays with the session; switch back with the model picker.
+
+An Agent's **Fallback Models** ([Agents](agents.md#create-and-edit-an-agent)) do this without you: when a run fails on a quota, rate limit or 429 after its retries, the session switches to the next model on the list and retries, leaving a **Switched to** row each time. Each model is tried once per failed request; when the list runs out, the **Run failed** row offers **Switch model…**. Oppi never picks a model you did not list.
+
 ### Durable-only servers
 
 A server set up with `oppi config set profile durable-only` (and a restart) runs only durable sessions, for a deploy such as a cloud container with no terminal Pi. Durable Sessions is always on there, and the app leaves out what the server cannot run:

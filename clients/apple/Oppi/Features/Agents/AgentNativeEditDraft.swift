@@ -44,6 +44,9 @@ final class AgentNativeEditDraft {
     var instructionText: String
     var model: String
     var thinkingLevel: ThinkingLevel?
+    /// Models a session switches to, in order, after a quota failure. Shown and sent
+    /// only where the server keeps them (`ServerConnection.editsAgentFallbackModels`).
+    var fallbackModels: [String]
     /// The Agent's chat style, saved on its definition; nil follows
     /// Settings → Chat → Style.
     var chatStyle: AgentChatStyle?
@@ -113,6 +116,7 @@ final class AgentNativeEditDraft {
         instructionText = definition.instructions?.text ?? ""
         model = defaults?.model ?? ""
         thinkingLevel = defaults?.thinkingLevel
+        fallbackModels = defaults?.fallbackModels ?? []
         chatStyle = definition.chatStyle
         toolsAll = capabilities?.tools == nil
         selectedTools = Set(capabilities?.tools ?? [])
@@ -561,6 +565,7 @@ final class AgentNativeEditDraft {
                 context: resolvedContext,
                 model: model.managementNilIfBlank,
                 thinkingLevel: thinkingLevel,
+                fallbackModels: connection.editsAgentFallbackModels ? fallbackModels : nil,
                 chatStyle: chatStyle,
                 previouslyHadChatStyle: agent.definition.chatStyle != nil,
                 launchConstraints: resolvedLaunchConstraints,

@@ -6,8 +6,8 @@ import UIKit
 /// ("Background job bash-82 \u{00B7} failed \u{203A}"). Nothing is bordered, filled, or
 /// monospaced; a tap opens the row Full draws.
 ///
-/// It reads only a title, a status, and an accent, so no row here knows a tool,
-/// extension, or job by name.
+/// It reads only a title, a status, an accent, and the card's actions, so no row
+/// here knows a tool, extension, or job by name.
 struct QuietCardTimelineRowConfiguration: UIContentConfiguration {
     let itemID: String
     let title: String
@@ -15,6 +15,10 @@ struct QuietCardTimelineRowConfiguration: UIContentConfiguration {
     let accent: String?
     /// Opens the event's details; nil when it has none, so the line is no button.
     var onOpen: (() -> Void)?
+    /// The card's runnable actions, drawn after the line ("Switch model…").
+    var actions: [TraceEventPresentation.Action] = []
+    /// Runs an action; the view is the button, for a popover to point at.
+    var onAction: ((TraceEventPresentation.Action, UIView) -> Void)?
 
     func makeContentView() -> any UIView & UIContentView {
         QuietCardTimelineRowContentView(configuration: self)
@@ -32,6 +36,8 @@ final class QuietCardTimelineRowContentView: UIView, UIContentView {
     private let statusLabel = UILabel()
     private let chevronView = UIImageView()
     private let button = ChatFoldLineButton(type: .custom)
+    private let actionsView = TimelineCardActionsView()
+    private var actionsGap: NSLayoutConstraint?
     private var currentConfiguration: QuietCardTimelineRowConfiguration
 
     init(configuration: QuietCardTimelineRowConfiguration) {
@@ -93,14 +99,23 @@ final class QuietCardTimelineRowContentView: UIView, UIContentView {
         }
         addSubview(stack)
         addSubview(button)
+        actionsView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(actionsView)
 
         // The line starts at the row's text edge, level with the replies, inside a
         // 44 pt touch row; a larger text size makes the row taller around it.
         let minimumHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: ChatFoldLine.minimumHeight)
         minimumHeight.priority = .required - 1
+        // The actions follow the line; the line gives way before they do.
+        let actionsGap = actionsView.leadingAnchor.constraint(equalTo: stack.trailingAnchor)
+        self.actionsGap = actionsGap
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
-            stack.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            actionsGap,
+            actionsView.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            actionsView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            actionsView.topAnchor.constraint(greaterThanOrEqualTo: topAnchor),
+            actionsView.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor),
             stack.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Self.verticalInset),
             stack.bottomAnchor.constraint(lessThanOrEqualTo: bottomAnchor, constant: -Self.verticalInset),
             stack.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -154,5 +169,59 @@ final class QuietCardTimelineRowContentView: UIView, UIContentView {
         button.accessibilityLabel = [configuration.title, shownStatus].compactMap(\.self).joined(separator: ", ")
         button.accessibilityTraits = canOpen ? .button : .staticText
         button.accessibilityHint = canOpen ? String(localized: "Shows details") : nil
+
+        actionsView.apply(
+            actions: configuration.actions,
+            itemID: configuration.itemID,
+            font: font,
+            tint: palette.ui.blue,
+            onAction: configuration.onAction
+        )
+        actionsGap?.constant = configuration.actions.isEmpty ? 0 : ChatFoldLine.markTextGap * 2
+    }
+}
+
+/// A card's actions as plain text buttons in the accent colour, one per action, by
+/// title. Shared by the chat style's line and Full's card; it knows no action by name.
+final class TimelineCardActionsView: UIStackView {
+    private var onAction: ((TraceEventPresentation.Action, UIView) -> Void)?
+
+    init() {
+        super.init(frame: .zero)
+        axis = .horizontal
+        alignment = .center
+        spacing = 12
+        setContentHuggingPriority(.required, for: .horizontal)
+        setContentCompressionResistancePriority(.required, for: .horizontal)
+    }
+
+    @available(*, unavailable)
+    required init(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    func apply(
+        actions: [TraceEventPresentation.Action],
+        itemID: String,
+        font: UIFont,
+        tint: UIColor,
+        onAction: ((TraceEventPresentation.Action, UIView) -> Void)?
+    ) {
+        self.onAction = onAction
+        let shown = onAction == nil ? [] : actions
+        isHidden = shown.isEmpty
+        for view in arrangedSubviews { view.removeFromSuperview() }
+        for action in shown {
+            var configuration = UIButton.Configuration.plain()
+            configuration.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 0, bottom: 10, trailing: 0)
+            configuration.attributedTitle = AttributedString(action.title, attributes: AttributeContainer([.font: font]))
+            configuration.baseForegroundColor = tint
+            let button = UIButton(configuration: configuration)
+            button.accessibilityIdentifier = "chat.timeline.row.\(itemID).action.\(action.id)"
+            button.setContentCompressionResistancePriority(.required, for: .horizontal)
+            button.addAction(UIAction { [weak self, weak button] _ in
+                guard let self, let button else { return }
+                self.onAction?(action, button)
+            }, for: .primaryActionTriggered)
+            addArrangedSubview(button)
+        }
     }
 }

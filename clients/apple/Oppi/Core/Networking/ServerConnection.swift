@@ -180,114 +180,14 @@ final class ServerConnection {
     }
 
     /// Last capabilities snapshot from `/server/info`; nil until loaded and after a transport reset.
-    /// The `*Available` flags below read it.
+    /// The `*Available` flags in `ServerConnection+Capabilities.swift` read it.
     private(set) var serverCapabilities: ServerInfo.Capabilities?
     /// Each voice feature's backend from the same snapshot; the AI sharing consent names
     /// where dictation and Live Voice audio goes from it.
     private(set) var voiceBackends: [ServerInfo.VoiceBackend]?
     /// Set when the dictation stream endpoint answered 404/405/426/501. Overrides the snapshot's
     /// dictation flag until the next capabilities load or transport reset.
-    private var dictationStreamUnsupportedByEndpoint = false
-    /// Server dictation can take a recording: the server's dictation backend answers
-    /// (`capabilities.dictationStream`). The one source for dictation routing;
-    /// `stream_connected.serverDictationAvailable` only says dictation is configured.
-    var dictationStreamAvailable: Bool {
-        !dictationStreamUnsupportedByEndpoint && serverCapabilities?.dictationStream?.version ?? 0 >= 1
-    }
-    var appEventStreamAvailable: Bool { serverCapabilities?.appEventStream?.version ?? 0 >= 1 }
-    /// The app-event stream numbers its events and replays what a reconnect missed (v2).
-    var appEventResumeAvailable: Bool { serverCapabilities?.appEventStream?.version ?? 0 >= 2 }
-    /// Durable Sessions is on (`capabilities.sessionEngines`, or an older server's
-    /// `durableSessions`): Quick Session offers the engine pill and names the engine it shows.
-    var durableSessionsAvailable: Bool { serverCapabilities?.offersDurableSessions == true }
-    /// The server runs classic sessions, Incognito included (`capabilities.sessionEngines.engines`).
-    /// On until capabilities load, and on every server that lists no engines.
-    var classicSessionsAvailable: Bool { serverCapabilities?.offersClassicSessions ?? true }
-    /// Whether `session` can be resumed here: durable always, classic while the server runs it.
-    func resumes(_ session: Session) -> Bool {
-        serverCapabilities?.resumes(session) ?? true
-    }
-    /// The server clears a stopped session's error on Dismiss (`capabilities.sessionDismiss`).
-    var sessionDismissAvailable: Bool { serverCapabilities?.sessionDismiss?.version ?? 0 >= 1 }
-    /// The server reads messages aloud (`capabilities.speech`, `POST /speech`).
-    var speechAvailable: Bool { serverCapabilities?.speech?.version ?? 0 >= 1 }
-    /// A Live Voice call can start (`capabilities.liveVoice`): the server's backend is ready.
-    var liveVoiceAvailable: Bool { serverCapabilities?.liveVoice?.version ?? 0 >= 1 }
-    /// Why staged comments cannot go with a message to this server, or nil when they can
-    /// (`capabilities.promptContext`). An older server would drop them and still acknowledge.
-    var promptContextRefusal: String? {
-        guard let capabilities = serverCapabilities else {
-            return String(localized: "This server's details are still loading. Send again in a moment; your comments stay staged.")
-        }
-        guard capabilities.promptContext?.version ?? 0 >= 1 else {
-            return String(localized: "This server can't receive comments. Update the server, then send again; your comments stay staged.")
-        }
-        return nil
-    }
-    /// Why staged comments cannot go with the next message, or nil when they can: this server
-    /// takes none, or they break a limit. The send stops and the comments stay staged.
-    func promptContextSendRefusal(_ items: [PromptContextItem]) -> String? {
-        guard !items.isEmpty else { return nil }
-        return promptContextRefusal ?? PromptContextItem.sendLimitRefusal(items)
-    }
-    /// The server keeps pins as pane routes (`capabilities.pins` v3); without it no Pin item or
-    /// Pinned screen shows. An older server's pins have another shape, which this app does not read.
-    var pinsAvailable: Bool { serverCapabilities?.pins?.version ?? 0 >= 3 }
-    /// Whether the viewer shows `url`: its scheme is one the server lists in
-    /// `capabilities.internalUrlViews`, so a link to it opens the session's viewer.
-    func showsInternalURL(_ url: URL) -> Bool {
-        guard let scheme = url.scheme?.lowercased(),
-              let capability = serverCapabilities?.internalUrlViews, capability.version >= 1 else { return false }
-        return capability.schemes.contains(scheme)
-    }
-    /// Whether this server stores an Agent's capabilities as Pi tools (v2, `capabilities.tools`).
-    /// An older server keeps the coding tier, so the app shows its Agents read-only instead of
-    /// sending a body it would refuse. Until `/server/info` arrives nothing is known, and the
-    /// editor stays as it was.
-    var editsAgentCapabilities: Bool {
-        serverCapabilities == nil || (serverCapabilities?.agentCapabilities?.version ?? 0) >= 2
-    }
-    /// Whether this server offers `feature` (its switch in `/server/info`). Every feature reads on
-    /// until capabilities load, so a pane restored at launch waits for them rather than closing.
-    func offers(_ feature: ServerFeature) -> Bool {
-        serverCapabilities?.offers(feature) ?? true
-    }
-    /// The server's host can boot a sandbox VM (`capabilities.host.sandbox`): on until capabilities
-    /// load, as a feature is, and on every server that does not say.
-    var sandboxAvailable: Bool { serverCapabilities?.offersSandbox ?? true }
-    /// The server's host has a login shell a device's folder terminal can reach
-    /// (`capabilities.host.shell`): on until capabilities load, and on every server that does not say.
-    var hostShellAvailable: Bool { serverCapabilities?.offersHostShell ?? true }
-    /// The plugin entry that serves `feature`'s page in `scope` (`server` or `workspace`), when
-    /// the server has one: how a native screen links to a feature that is a plugin page.
-    func pluginEntry(for feature: ServerFeature, scope: String) -> PluginScreenSidebarEntry? {
-        serverCapabilities?.pluginSidebar?.first { $0.feature == feature.rawValue && $0.scopes.contains(scope) }
-    }
-    /// The server view that is the screen of the app place `place` (`pinned`), when the server
-    /// lists one; nil from a server that lists none, and until its capabilities load.
-    func placeView(for place: String) -> PluginScreenSidebarEntry? {
-        serverCapabilities?.pluginPlaces?.first { $0.place == place }
-    }
-    /// The plugin entries Settings lists in `scope` (`server`: Server Settings; `workspace`:
-    /// Workspace Settings), in the server's order.
-    func settingsEntries(scope: String) -> [PluginScreenSidebarEntry] {
-        serverCapabilities?.pluginSidebar?.filter { $0.placement == "settings" && $0.scopes.contains(scope) } ?? []
-    }
-    /// The plugin entries App Settings lists on its `topic` page (`voice`) for this server.
-    func settingsEntries(topic: String) -> [PluginScreenSidebarEntry] {
-        serverCapabilities?.pluginSidebar?.filter {
-            $0.placement == "settings" && $0.settings?.topic == topic && $0.scopes.contains("server")
-        } ?? []
-    }
-    /// Relay the server pushes through (`capabilities.pushNotifications`); nil when it does not.
-    var pushRelay: URL? { serverCapabilities?.pushRelay }
-
-    /// The server pushes and the user turned push on for it, so it skips this device's push
-    /// only while this device holds a live stream.
-    var pushNotificationsAvailable: Bool {
-        guard pushRelay != nil, let currentServerId else { return false }
-        return PushRegistration.isEnabled(serverId: currentServerId)
-    }
+    private(set) var dictationStreamUnsupportedByEndpoint = false
 
     // Stores
     let sessionStore: SessionStore

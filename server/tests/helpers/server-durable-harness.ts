@@ -6,6 +6,7 @@ import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
 import {
   fauxProvider,
   fauxToolCall,
+  type FauxModelDefinition,
   type FauxResponseStep,
 } from "@earendil-works/pi-ai/providers/faux";
 import { obj } from "@earendil-works/pi-schema";
@@ -83,6 +84,8 @@ export async function fixture(
     /** The workspace's folder, when not the fixture's data folder. */
     hostMount?: string;
     metrics?: ServerTelemetry;
+    /** The faux provider's models, when more than `faux-1`. */
+    fauxModels?: FauxModelDefinition[];
   },
 ) {
   const dir = makeTempDir("oppi-server-durable-test-");
@@ -92,9 +95,10 @@ export async function fixture(
     modelsStorePath: join(dir, "models-cache.json"),
     refreshOnCreate: false,
   });
-  const faux = fauxProvider(
-    options?.slow ? { tokensPerSecond: 10, tokenSize: { min: 1, max: 1 } } : {},
-  );
+  const faux = fauxProvider({
+    ...(options?.slow ? { tokensPerSecond: 10, tokenSize: { min: 1, max: 1 } } : {}),
+    ...(options?.fauxModels ? { models: options.fauxModels } : {}),
+  });
   faux.setResponses(responses);
   models.registerNativeProvider(faux.provider);
   await models.setRuntimeApiKey("faux", "test-only-faux-credential");

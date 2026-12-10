@@ -72,6 +72,12 @@ export interface AgentLaunchConstraints {
 export interface AgentSessionDefaults {
   readonly model?: string;
   readonly thinkingLevel?: ThinkingLevel;
+  /**
+   * Models (`provider/id`) a durable session switches to, in order, when a run fails on a quota,
+   * rate limit or 429 after its retries: each at most once per failed request, then the failure
+   * card offers Switch model. Absent or empty: none; Oppi never picks a model itself.
+   */
+  readonly fallbackModels?: readonly string[];
 }
 
 /**

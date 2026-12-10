@@ -29,6 +29,7 @@ export type RuntimeClientCommand = Extract<
       | "get_commands"
       | "share_session"
       | "set_model"
+      | "run_card_action"
       | "set_thinking_level"
       | "reload"
       | "set_session_name"
@@ -132,7 +133,12 @@ export interface ForwardedCommandResultApplication {
   shouldBroadcastState: boolean;
 }
 
-const STATE_BROADCAST_COMMANDS = new Set(["set_model", "set_thinking_level", "set_session_name"]);
+const STATE_BROADCAST_COMMANDS = new Set([
+  "set_model",
+  "run_card_action",
+  "set_thinking_level",
+  "set_session_name",
+]);
 
 export function applyForwardedCommandResultToSession(options: {
   session: Session;
@@ -167,7 +173,8 @@ export function applyForwardedCommandResultToSession(options: {
     if (nextLevel) setSessionField("thinkingLevel", nextLevel);
   }
 
-  if (commandType === "set_model") {
+  // A card's Switch model switches the model as `set_model` does.
+  if (commandType === "set_model" || commandType === "run_card_action") {
     const provider = asNonEmptyString(response.provider);
     const modelId = asNonEmptyString(response.id) ?? asNonEmptyString(response.modelId);
     if (provider && modelId) {

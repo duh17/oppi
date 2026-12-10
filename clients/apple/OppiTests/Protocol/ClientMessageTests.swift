@@ -138,6 +138,21 @@ struct ClientMessageTests {
         #expect(sessionJSON["persist"] == nil)
     }
 
+    @Test func encodesRunCardAction() throws {
+        let msg = ClientMessage.runCardAction(
+            entry: 23,
+            action: "switch-model",
+            model: "anthropic/claude-haiku-5-5",
+            requestId: "card-1"
+        )
+        let json = try decode(msg)
+        #expect(json["type"] as? String == "run_card_action")
+        #expect(json["entry"] as? Int == 23)
+        #expect(json["action"] as? String == "switch-model")
+        #expect(json["model"] as? String == "anthropic/claude-haiku-5-5")
+        #expect(json["requestId"] as? String == "card-1")
+    }
+
     @Test func encodesSetThinkingLevel() throws {
         let msg = ClientMessage.setThinkingLevel(level: .high)
         let json = try decode(msg)

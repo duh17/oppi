@@ -339,6 +339,61 @@ describe("agent routes", () => {
     }
   });
 
+  it("keeps an Agent's fallback models through an edit that does not name them", async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), "oppi-agent-routes-"));
+    try {
+      const store = new AgentDefinitionStore(dataDir);
+      const dispatch = createAgentRoutes(
+        { storage: { getAgentDefinitionStore: () => store } } as unknown as RouteContext,
+        createRouteHelpers(),
+      );
+      const send = async (method: string, path: string, body?: unknown) => {
+        const res = makeResponse();
+        await dispatch({
+          method,
+          path,
+          url: new URL(`http://localhost${path}`),
+          req: (body === undefined ? {} : makeRequest(body)) as never,
+          res: res as never,
+        });
+        return { status: res.statusCode, body: JSON.parse(res.body) };
+      };
+      const created = await send("POST", "/agents", {
+        name: "Lead",
+        sessionDefaults: {
+          model: "google/gemini-3-pro",
+          fallbackModels: ["anthropic/claude-haiku-4-5", " openai/gpt-5.5 "],
+        },
+      });
+      expect(created.status).toBe(201);
+      const id = created.body.agent.id as string;
+      expect(store.getAgent(id)?.definition.sessionDefaults).toEqual({
+        model: "google/gemini-3-pro",
+        fallbackModels: ["anthropic/claude-haiku-4-5", "openai/gpt-5.5"],
+      });
+
+      // An app that does not know the list edits the model: the list stays.
+      await send("PATCH", `/agents/${id}`, { sessionDefaults: { model: "google/gemini-3-flash" } });
+      expect(store.getAgent(id)?.definition.sessionDefaults).toEqual({
+        model: "google/gemini-3-flash",
+        fallbackModels: ["anthropic/claude-haiku-4-5", "openai/gpt-5.5"],
+      });
+
+      const bad = await send("PATCH", `/agents/${id}`, {
+        sessionDefaults: { fallbackModels: "anthropic/claude-haiku-4-5" },
+      });
+      expect(bad.status).toBe(400);
+
+      // An empty list is none.
+      await send("PATCH", `/agents/${id}`, { sessionDefaults: { fallbackModels: [] } });
+      expect(store.getAgent(id)?.definition.sessionDefaults).toEqual({
+        model: "google/gemini-3-flash",
+      });
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  });
+
   it("creates, lists, gets, updates, and archives durable Agent definitions", async () => {
     const dataDir = mkdtempSync(join(tmpdir(), "oppi-agent-routes-"));
     try {

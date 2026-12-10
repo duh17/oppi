@@ -11,6 +11,23 @@ extension ChatViewController {
     }
 
     func handleModelSelection(_ model: ModelInfo) {
+        // A card's Switch model runs on the server, which switches and retries: picking
+        // the current model retries too.
+        if let cardAction = self.model.modelPickerCardAction {
+            self.model.modelPickerCardAction = nil
+            AppPreferences.RecentModels.record(ModelSwitchPolicy.fullModelID(for: model))
+            actionHandler.runCardAction(
+                entry: cardAction.entry,
+                action: cardAction.action,
+                model: ModelSwitchPolicy.fullModelID(for: model),
+                connection: connection,
+                reducer: reducer,
+                sessionStore: sessionStore,
+                sessionManager: sessionManager,
+                sessionId: sessionId
+            )
+            return
+        }
         switch ModelSwitchPolicy.decision(
             currentModel: session?.model,
             selectedModel: model,
@@ -32,6 +49,13 @@ extension ChatViewController {
             sessionStore: sessionStore,
             sessionId: sessionId
         )
+    }
+
+    /// A card's action, by kind: `pickModel` opens the model picker at the button, and
+    /// the choice goes to the server's `run_card_action` for that card's entry.
+    func runCardAction(itemID: String, action: TraceEventPresentation.Action, from source: UIView) {
+        guard let entry = Int(itemID), action.kind == TraceEventPresentation.Action.pickModel else { return }
+        model.openModelPicker(from: source, cardAction: (entry, action.id))
     }
 
     func setThinking(_ level: ThinkingLevel) {

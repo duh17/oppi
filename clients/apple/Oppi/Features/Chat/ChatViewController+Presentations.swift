@@ -98,7 +98,10 @@ extension ChatViewController {
             presentation: .popoverOrSheet(selected: .large).inNavigation(),
             source: model.modelPickerSource,
             root: root,
-            clear: { [weak self] in self?.model.showModelPicker = false },
+            clear: { [weak self] in
+                self?.model.showModelPicker = false
+                self?.model.modelPickerCardAction = nil
+            },
             screen: modelPickerScreen
         )
         let stash = model.reviewCommentStashPresentation

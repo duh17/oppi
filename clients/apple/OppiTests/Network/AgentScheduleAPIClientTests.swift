@@ -198,6 +198,38 @@ struct AgentScheduleAPIClientTests {
         #expect(updated.definition.sessionDefaults?.thinkingLevel == .max)
     }
 
+    /// The fallback list goes only from an editor that shows it: left out, the server's
+    /// key-by-key merge keeps the stored list; an empty list clears it.
+    @Test func nativeAgentUpdateSendsFallbackModelsOnlyWhenGiven() async throws {
+        let client = makeClient()
+        defer { cleanup() }
+
+        var sent: [[String: Any]] = []
+        TestURLProtocol.handler = { request in
+            let json = try #require(
+                JSONSerialization.jsonObject(with: requestBodyData(request)) as? [String: Any]
+            )
+            sent.append(try #require(json["sessionDefaults"] as? [String: Any]))
+            return mockResponse(json: """
+            {"agent":{"id":"agent-1","name":"Lead","status":"active","version":2,"definition":{"name":"Lead","sessionDefaults":{"fallbackModels":["anthropic/claude-haiku-5-5"]}},"createdAt":1000,"updatedAt":2000}}
+            """)
+        }
+
+        let updated = try await client.updateAgentNative(
+            agentId: "agent-1", name: "Lead", description: nil, instructions: nil,
+            capabilities: nil, context: nil, model: nil, thinkingLevel: nil,
+            fallbackModels: ["anthropic/claude-haiku-5-5"]
+        )
+        #expect(updated.definition.sessionDefaults?.fallbackModels == ["anthropic/claude-haiku-5-5"])
+        _ = try await client.updateAgentNative(
+            agentId: "agent-1", name: "Lead", description: nil, instructions: nil,
+            capabilities: nil, context: nil, model: nil, thinkingLevel: nil
+        )
+        #expect(sent.count == 2)
+        #expect(sent.first?["fallbackModels"] as? [String] == ["anthropic/claude-haiku-5-5"])
+        #expect(sent.last?.keys.contains("fallbackModels") == false)
+    }
+
     /// A read-only Agent states the plugins and MCP servers it may use; going back to every one
     /// of them is an explicit null, which the server's key-by-key PATCH drops.
     @Test func nativeAgentUpdateNamesReadOnlyCapabilitiesAndClearsThemBackToAll() async throws {

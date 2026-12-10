@@ -43,7 +43,7 @@ Sandbox conversations persist `oppi.execution-runtime` and attach `GondolinExecu
 - After listening, startup restores queued stores in parallel: each reopens, fences non-active conversations with its scheduler paused, attaches its sessions, resumes. Starts and input restore their store first; routes show its sessions `starting`. Unopenable stores are unqueued with a warning; stale-locked ones retry once the lock expires.
 - Crashes and graceful restarts continue the original submission without a continuation prompt; unsafe tools cut off by a crash report interruption and never rerun.
 - Past its Stop deadline (`DurableBackend.captureEmergencyDisposalForStop`), `RunningToolCalls` (`durable-running-calls.ts`) abandons calls ignoring `AbortSignal` and kills their `NodeExecutionEnv` commands so Stop never hangs on `Conversation.abort`.
-- Run failures (`pi.live.runFailure`, excluding Stop / `nothing_to_answer`) and faulted tasks (scanned via `Storage.scanTasks` with `oppi.failure-cards` high-water mark) commit once as display-only failure cards under `oppi-failure:`.
+- Run failures (`pi.live.runFailure`, excluding Stop/`nothing_to_answer`) and faulted tasks (`Storage.scanTasks`, `oppi.failure-cards` watermark): quota `model_error` tries each fallback once per request (`oppi.model-fallback`, `oppi-switch:`, held settle), else commits once under `oppi-failure:` (`pickModel`).
 - `restartLimit: Infinity` keeps parked tasks across restarts (asks, confirms, `spawn`/`SubmissionSettled`, child followers/`oppi.child-changed`). `SessionHost.pendingWakers` excludes blocked tasks.
 - Storage errors trigger serialized store reopen retries (`SessionStartCoordinator.reattachDurable`; fatal → `store_failed`). Compromised directory locks never recover—the host seals permanently (`ELOCKED` → `durable_store_locked`) and never empties lock dirs.
 
@@ -77,7 +77,7 @@ Sandbox conversations persist `oppi.execution-runtime` and attach `GondolinExecu
 
 - `DurableNotSupportedError` (`server_durable_not_supported`) rejects `abortBash`, `appendAssistantMessage`, classic queued-turn replacement, branch summaries, Incognito, and classic-only extensions.
 - Idle tree navigation (`durable-branches.ts`) forks per branch in `oppi.branches` and re-attaches via `switchDurableConversation`. Forks run through `SessionHost.forkConversation` (never Pi JSONL fork); shares export via temp JSONL (`durable-export.ts`).
-- After an abort, queued inputs wait for the next message; after a failed run, `DurableAgentController.continueAfterFailedRun` submits `continue` in its own commit after the failure card.
+- After an abort, queued inputs wait for the next message; after a failed run, `DurableAgentController.continueAfterFailedRun` commits `continue` after the failure card.
 
 ## Saved Agents and schedules
 

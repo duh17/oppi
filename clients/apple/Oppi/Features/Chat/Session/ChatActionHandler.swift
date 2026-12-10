@@ -627,6 +627,37 @@ final class ChatActionHandler {
         }
     }
 
+    /// Runs a card's action with the picked model (`run_card_action`); the server
+    /// switches the session's model, says so in the chat, and retries the failed run.
+    /// A failed run often leaves its session stopped: it resumes first, as Resume does.
+    func runCardAction(
+        entry: Int,
+        action: String,
+        model: String,
+        connection: ServerConnection,
+        reducer: TimelineReducer,
+        sessionStore: SessionStore,
+        sessionManager: ChatSessionManager,
+        sessionId: String
+    ) {
+        Task { @MainActor in
+            do {
+                if sessionStore.session(id: sessionId)?.status == .stopped {
+                    guard let api = connection.apiClient,
+                          let routeScope = sessionStore.routeScope(for: sessionId) else {
+                        throw WebSocketError.notConnected
+                    }
+                    sessionStore.upsert(try await api.resumeSession(scope: routeScope, sessionId: sessionId))
+                    sessionManager.reconnect()
+                }
+                try await connection.runCardAction(entry: entry, action: action, model: model)
+                try? await connection.requestState()
+            } catch {
+                reducer.process(.error(sessionId: sessionId, message: "Failed to switch model: \(error.localizedDescription)"))
+            }
+        }
+    }
+
     func rename(
         _ name: String,
         connection: ServerConnection,

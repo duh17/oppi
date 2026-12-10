@@ -41,6 +41,17 @@ export type BackendRunState =
     };
 
 /** Managed-session capabilities. No live Pi AgentSession escapes this seam. */
+/** `run_card_action`'s answer: the model as `setModel` names it, and what the switch did. */
+export type CardActionResult = {
+  success: true;
+  provider: string;
+  id: string;
+  name: string;
+  thinkingLevel?: string;
+  switched: boolean;
+  continued: boolean;
+};
+
 export interface AgentBackend {
   readonly isDisposed: boolean;
   readonly isStreaming: boolean;
@@ -178,6 +189,15 @@ export interface AgentBackend {
     thinkingLevel?: string;
     error?: string;
   }>;
+  /**
+   * Run a card's action (`run_card_action`): a failure card's Switch model, whose result names the
+   * model as `setModel`'s does. Only durable sessions write cards with actions.
+   */
+  runCardAction?(
+    entryId: number,
+    actionId: string,
+    model: string | undefined,
+  ): Promise<CardActionResult>;
   setThinkingLevel(level: ThinkingLevel, options?: { persist?: boolean }): void | Promise<void>;
   setSessionName(name: string): void;
   getStateSnapshot(): PiStateSnapshot;

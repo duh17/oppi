@@ -92,6 +92,28 @@ extension ServerConnection {
         )
     }
 
+    /// Runs a card's action on the focused session (`run_card_action`): for a
+    /// `pickModel` action, `model` is the picked `provider/id`. A session that just
+    /// resumed may not have its stream yet, so the command then goes over HTTP.
+    func runCardAction(entry: Int, action: String, model: String) async throws {
+        guard let sessionId = focusedSessionId else { throw WebSocketError.notConnected }
+        let bootstrapTimeout = _sessionBootstrapWaitTimeoutForTesting ?? .seconds(3)
+        if await waitForFocusedSessionBootstrap(sessionId: sessionId, timeout: bootstrapTimeout) {
+            _ = try await sendCommandAwaitingResult(command: "run_card_action") { requestId in
+                .runCardAction(entry: entry, action: action, model: model, requestId: requestId)
+            }
+            return
+        }
+        guard let routeScope = sessionStore.routeScope(for: sessionId), let apiClient else {
+            throw WebSocketError.notConnected
+        }
+        try await apiClient.sendSessionCommand(
+            scope: routeScope,
+            sessionId: sessionId,
+            message: .runCardAction(entry: entry, action: action, model: model, requestId: UUID().uuidString)
+        )
+    }
+
     private func waitForFocusedSessionBootstrap(sessionId: String, timeout: Duration) async -> Bool {
         let startedAt = ContinuousClock.now
         while !sessionStreamCoordinator.hasSessionBootstrap(sessionId: sessionId) {

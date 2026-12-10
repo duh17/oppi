@@ -1,4 +1,16 @@
 // Pure transcript metadata: safe to import without loading the Durable runtime.
+
+/** Entry kind for Oppi's own failure cards; the only kind allowed to carry card `actions`. */
+export const DURABLE_FAILURE_ENTRY_KIND = "oppi.failure";
+
+/**
+ * A button on a card. The app draws it by `kind`, never by the card's or action's name: `pickModel`
+ * opens the model picker, and the choice goes to the server's `run_card_action` with `id`.
+ */
+export type TranscriptCardAction = { id: string; title: string; kind: "pickModel" };
+
+const CARD_ACTION_KINDS: ReadonlySet<string> = new Set(["pickModel"]);
+
 export type TranscriptCard = {
   title: string;
   subtitle?: string;
@@ -14,12 +26,15 @@ export type TranscriptCard = {
     command?: string;
     truncated?: boolean;
   };
+  /** At most four; kept only on `oppi.failure` entries, unknown kinds dropped. */
+  actions?: TranscriptCardAction[];
   at: number;
 };
 
 /** Display-only evidence; never add these fields to model messages. */
 export function sanitizeTranscriptCard(
   value: unknown,
+  options?: { allowActions?: boolean },
 ): (TranscriptCard & { kind: "custom" }) | undefined {
   if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
   const data = value as Record<string, unknown>;
@@ -62,6 +77,27 @@ export function sanitizeTranscriptCard(
     ["info", "success", "warning", "error"].includes(data.accent)
   )
     card.accent = data.accent as TranscriptCard["accent"];
+  if (options?.allowActions && Array.isArray(data.actions)) {
+    const actions = data.actions.flatMap((action: unknown): TranscriptCardAction[] => {
+      if (!action || typeof action !== "object" || Array.isArray(action)) return [];
+      const { id, title, kind } = action as Record<string, unknown>;
+      return typeof id === "string" &&
+        id.trim() &&
+        typeof title === "string" &&
+        title.trim() &&
+        typeof kind === "string" &&
+        CARD_ACTION_KINDS.has(kind)
+        ? [
+            {
+              id: fieldText(id),
+              title: fieldText(title),
+              kind: kind as TranscriptCardAction["kind"],
+            },
+          ]
+        : [];
+    });
+    if (actions.length) card.actions = actions.slice(0, 4);
+  }
   if (data.output && typeof data.output === "object" && !Array.isArray(data.output)) {
     const output = data.output as Record<string, unknown>;
     if (

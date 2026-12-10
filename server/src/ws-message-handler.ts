@@ -194,6 +194,7 @@ export class WsMessageHandler {
       case "get_commands":
       case "share_session":
       case "set_model":
+      case "run_card_action":
       case "set_thinking_level":
       case "reload":
       case "set_session_name":

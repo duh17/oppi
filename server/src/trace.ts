@@ -17,7 +17,11 @@
  */
 
 import { createHash } from "node:crypto";
-import { sanitizeTranscriptCard } from "./transcript-card.js";
+import {
+  DURABLE_FAILURE_ENTRY_KIND,
+  sanitizeTranscriptCard,
+  type TranscriptCardAction,
+} from "./transcript-card.js";
 import {
   agentMessageOrigin,
   agentMessageText,
@@ -195,7 +199,9 @@ export function projectCustomEntry(
   renderers?: LiveEntryRendererSet | null,
 ): TraceEvent | null {
   if (entry.type !== "custom") return null;
-  const card = sanitizeTranscriptCard(asRecord(entry.data)?.card);
+  const card = sanitizeTranscriptCard(asRecord(entry.data)?.card, {
+    allowActions: entry.customType === DURABLE_FAILURE_ENTRY_KIND,
+  });
   if (card) {
     const { at, output, ...display } = card;
     const presentation: TraceEventPresentation = {
@@ -465,6 +471,8 @@ export interface TraceEventPresentation {
   fields?: TraceEventPresentationField[];
   output?: TraceEventPresentationOutput;
   accent?: "info" | "success" | "warning" | "error";
+  /** Buttons the app draws by `kind` (`TranscriptCardAction`); run with `run_card_action`. */
+  actions?: TranscriptCardAction[];
 }
 
 // ─── Raw JSONL Entry (matches pi's session file format) ───

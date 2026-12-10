@@ -11,7 +11,7 @@ struct ConversationStreamTests {
         "snapshot", "update_append", "update_landing", "update_running_tool", "update_output_window",
         "update_queue", "update_partial", "update_hidden", "update_resume", "snapshot_after_compaction",
         "update_input_card", "update_script_running", "update_script_landing", "older",
-        "update_fresh_start", "update_view_message",
+        "update_fresh_start", "update_view_message", "update_card_actions",
     ]
     /// The live tail of conversation 5, a subagent of 3, on the same socket.
     private static let liveSequence = ["live_snapshot", "live_update"]
@@ -259,6 +259,33 @@ struct ConversationStreamTests {
         #expect(itemText == "Looks good: w12/a3")
         #expect(itemOrigin == viewEvent.origin)
         #expect(itemOrigin.isView)
+
+        // A card with actions: the failure card offers Switch model, a model picker by kind;
+        // the switch's own card offers none.
+        try apply("update_card_actions")
+        let cards = ConversationTraceProjector.traceEvents(from: replica.entries).suffix(2)
+        let failure = try #require(cards.first)
+        #expect(failure.id == "27" && failure.presentation?.title == "Run failed")
+        #expect(failure.presentation?.status == "429 RESOURCE_EXHAUSTED: quota exceeded")
+        #expect(failure.presentation?.runnableActions == [
+            .init(id: "switch-model", title: "Switch model\u{2026}", kind: TraceEventPresentation.Action.pickModel),
+        ])
+        let switched = try #require(cards.last)
+        #expect(switched.presentation?.title == "Switched to claude-haiku-4-5")
+        #expect(switched.presentation?.status == nil)
+        #expect(switched.presentation?.body?.hasPrefix("gemini-3-pro: 429") == true)
+        #expect(switched.presentation?.runnableActions == [])
+    }
+
+    /// An action of a kind this app does not know is not drawn: an older app ignores the
+    /// field, and a newer server's kinds stay off until the app learns them.
+    @Test func cardActionsOfUnknownKindsAreNotRunnable() throws {
+        let data = Data(#"{"kind":"custom","title":"Run failed","accent":"error","at":1,"actions":[{"id":"a","title":"Open","kind":"openSomething"},{"id":"switch-model","title":"Switch model…","kind":"pickModel"}]}"#.utf8)
+        let card = try JSONDecoder().decode(ConversationEntryCard.self, from: data)
+        let event = ConversationTraceProjector.traceEvents(from: [
+            ConversationEntryView(id: 7, kind: "oppi.failure", card: card),
+        ])
+        #expect(event.first?.presentation?.runnableActions.map(\.id) == ["switch-model"])
     }
 
     /// A user entry's stored image block projects to `media`, not to inline bytes, and an

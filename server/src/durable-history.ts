@@ -36,6 +36,7 @@ import {
 import { readSessionTraceOutlineFromEntries, type TraceOutlineResult } from "./trace-outline.js";
 import type { MobileRendererRegistry } from "./mobile-renderer.js";
 import { entryDisplay, sanitizeTranscriptCard } from "./durable-ui.js";
+import { DURABLE_FAILURE_ENTRY_KIND } from "./transcript-card.js";
 import {
   asCacheMissAssistantMessage,
   replayCacheMissHistory,
@@ -249,6 +250,7 @@ async function projectEntries(
       (!entry.model?.length
         ? sanitizeTranscriptCard(
             data && typeof data === "object" && !Array.isArray(data) ? data.card : undefined,
+            { allowActions: entry.kind === DURABLE_FAILURE_ENTRY_KIND },
           )
         : undefined);
     entries.push(

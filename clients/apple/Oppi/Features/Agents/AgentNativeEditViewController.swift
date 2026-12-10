@@ -9,11 +9,12 @@ import UIKit
 final class AgentNativeEditViewController: ListScreenController<
     AgentNativeEditViewController.Section, AgentNativeEditViewController.Item
 > {
-    enum Section: Hashable, Sendable { case identity, prompt, defaults, chat, tools, context, constraints, error }
+    enum Section: Hashable, Sendable { case identity, prompt, defaults, fallbacks, chat, tools, context, constraints, error }
     enum Item: Hashable, Sendable {
         case name, description
         case customPrompt, promptMode, prompt
         case model, useServerModel, thinking
+        case fallbackModel(String), addFallbackModel
         case chatStyle
         case tools, askMe, notifyMe, delegate, plugins, mcpServers, skills
         case contextFiles, sessionHistory
@@ -54,7 +55,13 @@ final class AgentNativeEditViewController: ListScreenController<
     private lazy var menuRow = UICollectionView.CellRegistration<SettingsMenuRowCell, Item> { [weak self] cell, _, item in
         self?.configureMenu(cell, item: item)
     }
-    private lazy var actionRow = UICollectionView.CellRegistration<SettingsActionRowCell, Item> { [weak self] cell, _, _ in
+    private lazy var actionRow = UICollectionView.CellRegistration<SettingsActionRowCell, Item> { [weak self] cell, _, item in
+        if item == .addFallbackModel {
+            cell.configure(title: "Add Fallback Model", identifier: "agent.nativeEdit.addFallbackModel") { [weak self] in
+                self?.presentFallbackModelPicker()
+            }
+            return
+        }
         cell.configure(title: "Use Server Default Model", identifier: "agent.nativeEdit.useServerModel") { [weak self] in
             self?.draft.model = ""
         }
@@ -169,6 +176,17 @@ final class AgentNativeEditViewController: ListScreenController<
                 header: "Pi Session Defaults",
                 items: [.model] + (draft.model.isEmpty ? [] : [.useServerModel]) + [.thinking]
             ),
+        ]
+        // Only where the server keeps the list: an older server would refuse it.
+        if draft.connection.editsAgentFallbackModels {
+            sections.append(.init(
+                .fallbacks,
+                header: "Fallback Models",
+                footer: "When a run fails on a quota, rate limit or 429, the session switches to the next model here and retries, trying each once. With none, the failure offers Switch model. Oppi never picks a model for you.",
+                items: draft.fallbackModels.map(Item.fallbackModel) + [.addFallbackModel]
+            ))
+        }
+        sections += [
             // The style is saved with the Agent, so every device shows the same.
             .init(
                 .chat,
@@ -234,6 +252,8 @@ final class AgentNativeEditViewController: ListScreenController<
         case .model: AnyHashable(draft.model)
         case .useServerModel: AnyHashable(0)
         case .thinking: AnyHashable(draft.thinkingLevel)
+        case .fallbackModel(let model): AnyHashable(model)
+        case .addFallbackModel: AnyHashable(0)
         case .chatStyle: AnyHashable([AnyHashable(draft.chatStyle), AnyHashable(AppPreferences.ChatDisplay.style)])
         case .tools: AnyHashable([draft.toolsAll, draft.selectedTools] as [AnyHashable])
         case .askMe: AnyHashable(draft.canAsk)
@@ -264,19 +284,26 @@ final class AgentNativeEditViewController: ListScreenController<
             collectionView.dequeueConfiguredReusableCell(using: textViewRow, for: indexPath, item: item)
         case .model, .tools, .plugins, .mcpServers, .skills, .workspaces:
             collectionView.dequeueConfiguredReusableCell(using: indexRow, for: indexPath, item: item)
-        case .useServerModel:
+        case .useServerModel, .addFallbackModel:
             collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
         case .promptMode, .thinking, .chatStyle, .runtime, .engine, .workspaceMode:
             collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
         case .error:
             collectionView.dequeueConfiguredReusableCell(using: stateRow, for: indexPath, item: item)
-        case .customPrompt, .askMe, .notifyMe, .delegate, .contextFiles, .sessionHistory:
+        case .customPrompt, .askMe, .notifyMe, .delegate, .contextFiles, .sessionHistory, .fallbackModel:
             super.dequeue(item, at: indexPath)
         }
     }
 
     override func configure(_ cell: UICollectionViewListCell, item: Item) {
         switch item {
+        case .fallbackModel(let model):
+            var content = UIListContentConfiguration.valueCell()
+            content.text = SessionFormatting.shortModelName(model) ?? model
+            content.secondaryText = model
+            content.image = EntityIcon.image(.model(model), size: 22)
+            cell.contentConfiguration = content
+            cell.accessibilityIdentifier = "agent.nativeEdit.fallbackModel.\(model)"
         case .customPrompt:
             toggleRow(
                 cell,
@@ -566,7 +593,30 @@ final class AgentNativeEditViewController: ListScreenController<
         }
     }
 
+    override func rowActions(for item: Item) -> [ListRowAction] {
+        guard case .fallbackModel(let model) = item else { return [] }
+        return [ListRowAction(title: "Remove", systemImage: "trash", style: .destructive) { [weak self] completion in
+            self?.draft.fallbackModels.removeAll { $0 == model }
+            completion(true)
+        }]
+    }
+
     // MARK: - Model picker
+
+    /// Adds the picked model to the end of the fallback list, once.
+    private func presentFallbackModelPicker() {
+        let draft = draft
+        let picker = ModelPickerViewController(
+            currentModel: nil,
+            chatState: draft.connection.chatState,
+            apiClient: apiClient,
+            onSelect: { selected in
+                let model = ModelSwitchPolicy.fullModelID(for: selected)
+                if !draft.fallbackModels.contains(model) { draft.fallbackModels.append(model) }
+            }
+        )
+        Router.present(picker, presentation: .sheet.inNavigation(), from: self)
+    }
 
     /// The picker gets this editor's server explicitly.
     private func presentModelPicker() {

@@ -2,7 +2,7 @@
   "_meta": {
     "description": "Experimental durable conversation stream frames — updated by npm run protocol:fixtures:update",
     "generated": "static",
-    "messageCount": 26
+    "messageCount": 27
   },
   "messages": {
     "server.snapshot": {
@@ -973,6 +973,42 @@
             "view": "acme.work"
           },
           "textOffset": 21
+        }
+      ]
+    },
+    "server.update_card_actions": {
+      "type": "update",
+      "conversationId": 3,
+      "entries": [
+        {
+          "id": 27,
+          "kind": "oppi.failure",
+          "card": {
+            "kind": "custom",
+            "title": "Run failed",
+            "status": "429 RESOURCE_EXHAUSTED: quota exceeded",
+            "body": "429 RESOURCE_EXHAUSTED: quota exceeded",
+            "accent": "error",
+            "actions": [
+              {
+                "id": "switch-model",
+                "title": "Switch model…",
+                "kind": "pickModel"
+              }
+            ],
+            "at": 1791650010000
+          }
+        },
+        {
+          "id": 28,
+          "kind": "oppi.model-switch",
+          "card": {
+            "kind": "custom",
+            "title": "Switched to claude-haiku-4-5",
+            "body": "gemini-3-pro: 429\n\nThis session stays on anthropic/claude-haiku-4-5 until you pick another model.",
+            "accent": "info",
+            "at": 1791650011000
+          }
         }
       ]
     },

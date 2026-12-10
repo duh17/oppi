@@ -18,33 +18,19 @@ import {
   type Conversation,
   type Harness,
   type ConversationId,
+  type EntryId,
   type AgentState,
   type LiveState,
   type InboxState,
   type UsageState,
   type EntryRecord,
-  ProviderDoc,
 } from "@earendil-works/pi-durable";
 import type { ImageContent } from "@earendil-works/pi-ai";
 import { fitImages } from "@earendil-works/pi-durable/images/fit";
 import { imageLimits } from "@earendil-works/pi-durable/tools";
 import { modelImages } from "./coding-tools.js";
-import {
-  getCurrentSystemMessage,
-  getCurrentSystemPrompt,
-} from "@earendil-works/pi-ai/utils/transcript";
-import { getSystemMessageText } from "@earendil-works/pi-ai";
-import { computeCacheWaste } from "./cache-miss.js";
-import {
-  addendumParts,
-  durablePromptSections,
-  promptSectionSnapshots,
-  promptSectionText,
-  providerPromptRows,
-  providerPromptSections,
-  type PromptPart,
-  type PromptSection,
-} from "./prompt-sections.js";
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai/utils/transcript";
+import { addendumParts, promptSectionText, type PromptPart } from "./prompt-sections.js";
 import {
   userInputData,
   userInputEntry,
@@ -52,17 +38,7 @@ import {
   withPromptContext,
 } from "./prompt-context.js";
 import { agentMessageEntry } from "../plugins/subagents/agent-message.js";
-import {
-  addUsageToModelBreakdown,
-  estimateTokensFromChars,
-  estimateToolDeclarationTokens,
-  sortedModelUsage,
-  TOOLS_SUMMARIES_USAGE_KEY,
-  TOOLS_SUMMARIES_USAGE_LABEL,
-  type ContextToolSnapshot,
-  type ContextToolSource,
-  type SessionModelUsageSnapshot,
-} from "./session-stats.js";
+import { buildDurableSessionStats, readDurablePromptRows } from "./durable-session-stats.js";
 import { durableUnsupportedFeature, type AgentDefinition } from "./agent-launch-service.js";
 import {
   effectiveAllowedTools,
@@ -76,7 +52,7 @@ import {
 } from "./durable-agent.js";
 import { piBaseSystemPrompt, piToolNames, type DurableBasePrompt } from "./pi-global-config.js";
 import { readOppiPromptText } from "./oppi-prompt-texts.js";
-import type { AgentBackend, BackendRunState } from "./agent-backend.js";
+import type { AgentBackend, BackendRunState, CardActionResult } from "./agent-backend.js";
 import { readRequestDisplay, type DurableAgentController } from "./durable-agent-controller.js";
 import { DurableRuntime, type SessionHost } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
@@ -98,7 +74,7 @@ import {
   readDurableSessionEntries,
 } from "./durable-history.js";
 import { seedModel } from "./durable-seed-model.js";
-import { modelProviderRequired, splitCanonicalModelId } from "./model-resolution.js";
+import { modelProviderRequired } from "./model-resolution.js";
 import type { PiMessage, PiStateSnapshot, SessionBackendEvent } from "./pi-events.js";
 import type { SdkBackendDisposeResult } from "./sdk-backend.js";
 import type { ServerTelemetry } from "./telemetry/server-telemetry.js";
@@ -132,11 +108,16 @@ import {
 import {
   DURABLE_FAILURE_ENTRY_KIND,
   reconcileFailureCards,
-  recordRunFailureCard,
   runFailureText,
   recordTaskFailure,
 } from "./durable-failure-cards.js";
 import { dropStaleComposerSuggestions, sanitizeTranscriptCard } from "./durable-ui.js";
+import {
+  agentModelFallback,
+  resumeUncontinuedSwitch,
+  runSwitchModelAction,
+  type ModelFallback,
+} from "./durable-model-switch.js";
 import {
   WORKING_WORDS_EXTENSION,
   WORKING_WORDS_TASK,
@@ -161,7 +142,7 @@ import {
 } from "./agent-capabilities.js";
 import { durableAgentWarnings, durableLoadablePlugins } from "./durable-agent-warnings.js";
 import { mcpServerFacts } from "./durable-mcp.js";
-import { BasePromptDoc, ProjectContextDoc } from "../plugins/project-context/contract.js";
+import { BasePromptDoc } from "../plugins/project-context/contract.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { noticeSettings, type NoticeSettings } from "./notices.js";
@@ -225,6 +206,13 @@ interface DurableBackendOptions {
   mcpEnabled?: () => boolean;
   /** What `navigateTree` needs from the session's owner; without it the session cannot. */
   navigation?: DurableNavigation;
+  /**
+   * The session's saved Agent's `sessionDefaults.fallbackModels` as they stand now; absent or
+   * empty: no automatic switch (`settleRunFailure`).
+   */
+  fallbackModels?: () => readonly string[] | undefined;
+  /** The session's row took a model Oppi switched to (`provider/id`); tell its clients. */
+  onModelSwitched?: (model: string) => void;
 }
 
 /** The session owner's half of a tree navigation (`navigateTree`). */
@@ -347,7 +335,7 @@ export function tellClassicFrame(
       : undefined;
   const failure = frame.runFailure;
   const failedWith =
-    failure && !isContinuedStop(frame) && failure.reason !== "reset"
+    failure && !isContinuedStop(frame) && !frame.fallbackSwitch && failure.reason !== "reset"
       ? runFailureText(failure)
       : undefined;
   // A frame that also starts the next run ends the old one first, so its result and failure
@@ -398,6 +386,8 @@ export class DurableBackend implements AgentBackend {
   private reselectExtensions!: () => Promise<void>;
   /** Live Voice selection commits, in the order calls attached and detached. */
   private liveVoiceSelection: Promise<void> = Promise.resolve();
+  /** The Agent's fallback models, which the conversation's controller uses while attached. */
+  private modelFallback: ModelFallback | undefined;
 
   private constructor(
     private readonly harness: Harness,
@@ -871,6 +861,7 @@ export class DurableBackend implements AgentBackend {
       harness,
       conversation,
       () => host.runtime.retrySettings ?? {},
+      () => host.modelFallbacks.get(conversation.id),
     );
     try {
       // A run in progress resumes after this attachment; its MCP tool calls must find
@@ -910,6 +901,15 @@ export class DurableBackend implements AgentBackend {
       backend.ui = await DurableUIProjection.create(harness, conversation, options.onEvent, () => {
         void backend.dropStaleSuggestions();
       });
+      if (options.fallbackModels)
+        backend.modelFallback = agentModelFallback(
+          backend.registry,
+          options.fallbackModels,
+          (id) => {
+            session.model = id;
+            options.onModelSwitched?.(id);
+          },
+        );
       backend.reselectExtensions = async () =>
         selectExtensions(
           conversation,
@@ -963,6 +963,7 @@ export class DurableBackend implements AgentBackend {
     for (const event of this.events.snapshot(this.host.isResumeHeld)) this.onEvent(event);
     if (this.events.isCompacting) this.onRunState({ compactionsEnded: [], compacting: true });
     this.host.toolRows.set(this.conversation.id, this.events);
+    if (this.modelFallback) this.host.modelFallbacks.set(this.conversation.id, this.modelFallback);
     this.events.start(async (frame) => {
       if (this.disposed) return;
       // A new run starts with nothing shown, also after an idle task's failure. A frame
@@ -1038,17 +1039,31 @@ export class DurableBackend implements AgentBackend {
       // A run that ended without an answer gets its card here, whoever submitted its inputs (a
       // background job's follow-up, a reporter); the request id makes the controller's own write
       // for its prompts a no-op. The live error is the card's text, written or not, once per run.
-      // A continued host stop gets no error and no card.
+      // A continued host stop gets no error and no card; a fallback switch skips them unless the
+      // switch falls back to writing a failure card after all.
       const failure = frame.runFailure;
+      let fallbackOutcome: "continued" | "failed" | undefined;
       if (failure && !isContinuedStop(frame)) {
-        this.showRunError(runFailureText(failure));
+        if (!frame.fallbackSwitch) this.showRunError(runFailureText(failure));
         try {
-          await recordRunFailureCard(this.harness, this.conversation, failure);
+          fallbackOutcome = await (await this.controller()).settleRunFailure(failure);
         } catch (error) {
+          if (frame.fallbackSwitch) fallbackOutcome = "failed";
           log.warn("durable_failure.run_card_failed", {
             taskId: failure.taskId,
             error: safeErrorMessage(error),
           });
+        }
+        if (frame.fallbackSwitch && fallbackOutcome === "failed" && !this.disposed) {
+          const error = runFailureText(failure);
+          if (error !== undefined) {
+            this.onRunState({
+              failure: error,
+              compactionsEnded: [],
+              compacting: this.events.isCompacting,
+            });
+            this.showRunError(error);
+          }
         }
       }
       // Composer suggestions answer the newest turn only: the next message, or any other entry,
@@ -1072,18 +1087,21 @@ export class DurableBackend implements AgentBackend {
           });
         }
       }
-      // A run that failed with inputs queued behind it: its card is written above, so start them
-      // now, behind it. The frame held the run's settle; send it if none starts.
+      // A run that failed with inputs queued behind it or an automatic fallback: its card or
+      // switch ran above, so start queued inputs if no switch continued it. The frame held the
+      // run's settle; send it if none starts.
       const failed = frame.continuation;
       if (failed !== undefined && !this.disposed) {
-        let next: "running" | "idle" = "idle";
-        try {
-          next = await (await this.controller()).continueAfterFailedRun(failed);
-        } catch (error) {
-          log.warn("durable_failure.continue_failed", {
-            taskId: failed.taskId,
-            error: safeErrorMessage(error),
-          });
+        let next: "running" | "idle" = fallbackOutcome === "continued" ? "running" : "idle";
+        if (next === "idle") {
+          try {
+            next = await (await this.controller()).continueAfterFailedRun(failed);
+          } catch (error) {
+            log.warn("durable_failure.continue_failed", {
+              taskId: failed.taskId,
+              error: safeErrorMessage(error),
+            });
+          }
         }
         if (next === "idle") {
           for (const pi of this.events.settle()) this.onEvent(pi);
@@ -1101,15 +1119,17 @@ export class DurableBackend implements AgentBackend {
     if (this.disposed) return;
     await reconcileFailureCards(this.harness, this.conversation, this.host.storage);
     // A host stop cut the run off mid-request with no retry left before this attachment saw
-    // it end: continue it, as a run this attachment sees end does, once startup opens
-    // scheduling. A continue the frame listener already sent shares its request id.
+    // it end, or a crash landed between an automatic model switch and its continue: continue it
+    // once startup opens scheduling. A continue the frame listener already sent shares its id.
     const live = this.live;
     const failure = live.runFailure;
-    if (live.run === undefined && failure?.reason === "interrupted")
+    if (live.run === undefined && failure)
       void this.host.whenResumed().then(async () => {
         if (this.disposed) return;
         try {
-          await (await this.controller()).continueAfterFailedRun(failure);
+          if (failure.reason === "interrupted")
+            await (await this.controller()).continueAfterFailedRun(failure);
+          else await resumeUncontinuedSwitch(this.harness, this.conversation, failure);
         } catch (error) {
           log.warn("durable_failure.continue_failed", {
             taskId: failure.taskId,
@@ -1461,6 +1481,9 @@ export class DurableBackend implements AgentBackend {
       // This attachment's tool rows leave `oppiHost().sessionLiveStreams`.
       if (this.host.toolRows.get(this.conversation.id) === this.events)
         this.host.toolRows.delete(this.conversation.id);
+      // A run that fails with no session attached gets its card; nothing switches its model.
+      if (this.host.modelFallbacks.get(this.conversation.id) === this.modelFallback)
+        this.host.modelFallbacks.delete(this.conversation.id);
       this.lifetime.abort(new Error("Session backend is disposed"));
       await this.ui.stop();
       await this.events.stop();
@@ -1564,140 +1587,37 @@ export class DurableBackend implements AgentBackend {
   }
   async getSessionStats(): Promise<Awaited<ReturnType<AgentBackend["getSessionStats"]>>> {
     const entries = await this.contextEntries();
-    const messages = await this.visibleMessages(entries);
-    const usage = this.events.view.docs["pi.usage"] as UsageState | undefined;
-    const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
-    let cost = 0;
-    const byModel = new Map<string, SessionModelUsageSnapshot>();
-    for (const [key, value] of Object.entries(usage?.models ?? {})) {
-      // `pi.usage` keys models as `provider/modelId`.
-      const split = splitCanonicalModelId(key);
-      addUsageToModelBreakdown(byModel, key, split?.modelId ?? key, split?.provider, value);
-    }
-    for (const value of Object.values(usage?.tools ?? {}))
-      addUsageToModelBreakdown(
-        byModel,
-        TOOLS_SUMMARIES_USAGE_KEY,
-        TOOLS_SUMMARIES_USAGE_LABEL,
-        undefined,
-        value,
-      );
-    for (const value of [
-      ...Object.values(usage?.models ?? {}),
-      ...Object.values(usage?.tools ?? {}),
-    ]) {
-      tokens.input += value.input;
-      tokens.output += value.output;
-      tokens.cacheRead += value.cacheRead;
-      tokens.cacheWrite += value.cacheWrite;
-      tokens.total += value.totalTokens;
-      cost += value.cost.total;
-    }
-    // The effective prompt is the replay of the active context's `pi.system` entries, unless a
-    // provider extension reports the prompt it sends: that is what the model got.
-    const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
-    const prompt = await this.promptRows(entries, agent);
-    const system = getCurrentSystemMessage(entries.flatMap((entry) => entry.model ?? []));
-    const systemPromptChars =
-      prompt.reportedChars ?? (system ? getSystemMessageText(system).length : 0);
-    const agentsFiles = this.resources.contextFiles.map((file) => ({
-      path: file.path,
-      chars: file.content.length,
-      tokens: estimateTokensFromChars(file.content.length),
-    }));
-    const agentsChars = agentsFiles.reduce((sum, file) => sum + file.chars, 0);
-    const skillsListingChars =
-      (await this.harness.snapshot(ProjectContextDoc, this.conversation.id, BACKGROUND_CONTEXT))
-        ?.skills?.length ?? 0;
-    // The Harness compacts at the context window minus this reserve.
-    const compaction = this.host.runtime.runPolicySettings.getCompactionSettings();
-    return {
-      cacheWaste: computeCacheWaste(await this.cacheMissHistory(), this.registry),
-      modelBreakdown: sortedModelUsage(byModel),
-      contextComposition: {
-        piSystemPromptChars: systemPromptChars,
-        piSystemPromptTokens: estimateTokensFromChars(systemPromptChars),
-        agentsChars,
-        agentsTokens: agentsFiles.reduce((sum, file) => sum + file.tokens, 0),
-        agentsFiles,
-        skillsListingChars,
-        skillsListingTokens: estimateTokensFromChars(skillsListingChars),
-        tools: this.contextTools(agent),
-        ...(compaction.enabled ? { compactionReserveTokens: compaction.reserveTokens } : {}),
-        promptSections: promptSectionSnapshots(prompt.rows),
-      },
-      loadedResources: {
-        skills: this.resources.skills.map((skill) => ({
-          name: skill.name,
-          description: skill.description,
-          path: skill.baseDir,
-        })),
-        extensions: agent.extensions.map((extension) => ({ name: extension.name, path: "" })),
-      },
+    return buildDurableSessionStats({
+      harness: this.harness,
+      conversation: this.conversation,
+      modelRuntime: this.modelRuntime,
+      resources: this.resources,
+      addendumParts: this.addendumParts,
       sessionId: this.session.id,
-      sessionFile: undefined,
-      userMessages: messages.filter((message) => message.role === "user").length,
-      assistantMessages: messages.filter((message) => message.role === "assistant").length,
-      toolCalls: messages.reduce(
-        (count, message) =>
-          count +
-          (Array.isArray(message.content)
-            ? message.content.filter((block: { type?: string }) => block.type === "toolCall").length
-            : 0),
-        0,
-      ),
-      toolResults: messages.filter((message) => message.role === "toolResult").length,
-      totalMessages: messages.length,
-      tokens,
-      cost,
-    };
+      entries,
+      messages: await this.visibleMessages(entries),
+      usage: this.events.view.docs["pi.usage"] as UsageState | undefined,
+      registry: this.registry,
+      cacheMissHistory: await this.cacheMissHistory(),
+      compaction: this.host.runtime.runPolicySettings.getCompactionSettings(),
+      ...(this.mcp ? { mcpServerOf: (name: string) => this.mcp?.serverOf(name) } : {}),
+    });
   }
   /** One of the Context panel's prompt rows with its text. */
   async promptSection(key: string): Promise<{ key: string; text: string }> {
     const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
-    return promptSectionText(await this.promptSections(await this.contextEntries(), agent), key);
-  }
-  /** The panel's prompt rows, with the size of the prompt a provider reported sending. */
-  private async promptRows(
-    entries: readonly EntryRecord[],
-    agent: Awaited<ReturnType<Conversation["agent"]>>,
-  ): Promise<{ rows: PromptSection[]; reportedChars?: number }> {
-    const system = getCurrentSystemMessage(entries.flatMap((entry) => entry.model ?? []));
-    const [launched, providerSession] = await Promise.all([
-      this.harness.snapshot(OppiAgentDoc, this.conversation.id, BACKGROUND_CONTEXT),
-      // The identity the provider's stream code sees as `sessionId` (`ensureProviderSessionId`).
-      this.harness.snapshot(ProviderDoc, this.conversation.id, BACKGROUND_CONTEXT),
-    ]);
-    const provider = providerPromptSections({
-      models: this.modelRuntime,
-      provider: agent.model?.provider,
-      sessionId: providerSession?.sessionId,
-    });
-    return {
-      rows: providerPromptRows(
-        durablePromptSections({
-          sections: system?.sections ?? {},
-          extensions: agent.extensions,
-          appends: this.resources.appends,
-          addendum: this.addendumParts(),
-          ...(launched?.agent ? { agentName: launched.agent.name } : {}),
-          ...(launched?.replacePrompt ? { replacePrompt: true } : {}),
-        }),
-        provider,
-      ),
-      ...(provider.replacesPrompt ? { reportedChars: provider.chars } : {}),
-    };
-  }
-
-  /**
-   * The sections the model has now: the replay of the active context's `pi.system` entries, or,
-   * for a provider an extension streams itself, the sections that extension reports it sends.
-   */
-  private async promptSections(
-    entries: readonly EntryRecord[],
-    agent: Awaited<ReturnType<Conversation["agent"]>>,
-  ): Promise<PromptSection[]> {
-    return (await this.promptRows(entries, agent)).rows;
+    const { rows } = await readDurablePromptRows(
+      {
+        harness: this.harness,
+        conversation: this.conversation,
+        modelRuntime: this.modelRuntime,
+        resources: this.resources,
+        addendumParts: this.addendumParts,
+      },
+      await this.contextEntries(),
+      agent,
+    );
+    return promptSectionText(rows, key);
   }
   /** Every entry of this conversation, oldest first, including entries before the active head. */
   private async historyEntries(): Promise<EntryRecord[]> {
@@ -1719,6 +1639,19 @@ export class DurableBackend implements AgentBackend {
     return selected
       ? { success: true, ...selected }
       : { success: false, error: `Model unavailable: ${modelId}` };
+  }
+  /** Run a card's action: a failure card's Switch model (`runSwitchModelAction`). */
+  async runCardAction(
+    entryId: number,
+    actionId: string,
+    model: string | undefined,
+  ): Promise<CardActionResult> {
+    this.assertOpen();
+    return runSwitchModelAction(
+      { harness: this.harness, conversation: this.conversation, registry: this.registry },
+      { entryId: entryId as EntryId, actionId, model },
+      async () => (await (await this.models()).current()).thinkingLevel,
+    );
   }
   async setThinkingLevel(level: ThinkingLevel): Promise<void> {
     await (await this.models()).selectThinking(level);
@@ -1893,27 +1826,6 @@ export class DurableBackend implements AgentBackend {
       ],
     };
   }
-  /** Offered tools, then the deferred ones `tool_search` can load, each under its extension. */
-  private contextTools(agent: Awaited<ReturnType<Conversation["agent"]>>): ContextToolSnapshot[] {
-    const source = (name: string): ContextToolSource => {
-      const server = this.mcp?.serverOf(name);
-      if (server !== undefined) return { kind: "mcp", name: server };
-      const extension = agent.extensions.find((candidate) =>
-        candidate.tools?.some((tool) => tool.name === name),
-      );
-      return { kind: "extension", name: extension?.name ?? "" };
-    };
-    return [
-      ...agent.tools.map((tool) => ({ tool, inContext: true })),
-      ...agent.deferred.map((tool) => ({ tool, inContext: false })),
-    ].map(({ tool, inContext }) => ({
-      name: tool.name,
-      tokens: estimateToolDeclarationTokens(tool),
-      inContext,
-      source: source(tool.name),
-    }));
-  }
-
   /** Pi's exporter over the whole conversation, with the active system prompt and offered tools. */
   async exportToHtml(outputPath: string): Promise<string> {
     this.assertOpen();

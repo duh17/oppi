@@ -157,10 +157,14 @@ struct AgentLaunchConstraints: Codable, Sendable, Equatable {
 struct AgentSessionDefaults: Codable, Sendable, Equatable {
     var model: String?
     var thinkingLevel: ThinkingLevel?
+    /// Models (`provider/id`) a session switches to, in order, when a run fails on a
+    /// quota or 429 (`agentCapabilities` v3). Nil: none.
+    var fallbackModels: [String]?
 
-    init(model: String? = nil, thinkingLevel: ThinkingLevel? = nil) {
+    init(model: String? = nil, thinkingLevel: ThinkingLevel? = nil, fallbackModels: [String]? = nil) {
         self.model = model
         self.thinkingLevel = thinkingLevel
+        self.fallbackModels = fallbackModels
     }
 
     var isEmpty: Bool {

@@ -94,6 +94,7 @@ import {
   isLeaseLost,
   type RemoteSqliteClient,
 } from "./state-store/remote-sqlite.js";
+import type { ModelFallback } from "./durable-model-switch.js";
 import type {
   ConversationStreamServerMessage,
   DurableExtensionSwitches,
@@ -207,6 +208,11 @@ export class SessionHost {
   private readonly transcripts = new Set<TranscriptStream>();
   /** Each attached conversation's tool rows (its `DurableBackend` events), for `sessionLiveStreams`. */
   readonly toolRows = new Map<ConversationId, DurableToolRows>();
+  /**
+   * Each attached conversation's fallback models (its session's saved Agent's), which its
+   * controller switches to after a quota failure. None while no session is attached.
+   */
+  readonly modelFallbacks = new Map<ConversationId, ModelFallback>();
 
   constructor(
     readonly runtime: DurableHarness,

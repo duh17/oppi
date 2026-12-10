@@ -7,6 +7,10 @@ struct CustomTimelineRowConfiguration: UIContentConfiguration {
     let bodyWidth: CGFloat
     var openFullScreen: ((ChatReaderPayload) -> Void)?
     var onToggleExpand: (() -> Void)?
+    /// Runs one of the card's actions (`TraceEventPresentation.runnableActions`).
+    var onAction: ((TraceEventPresentation.Action, UIView) -> Void)?
+    /// The row's item, which names each action button for UI tests.
+    var itemID = ""
     /// The chat style draws a closed event as one line (`QuietCardTimelineRowContent`),
     /// so the card is always open: its whole (bounded) body wraps, a collapse chevron
     /// shows, and its tap closes it, whether or not its body expands.
@@ -51,6 +55,7 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
     private let bashBodyView = BashToolRowView()
     private let terminalHitControl = UIButton(type: .custom)
     private let fieldsLabel = UILabel()
+    private let actionsView = TimelineCardActionsView()
 
     private var currentConfiguration: CustomTimelineRowConfiguration
     private var contextMenuHandler: TimelineRowContextMenuHandler?
@@ -169,6 +174,9 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         stackView.addArrangedSubview(bodyLabel)
         stackView.addArrangedSubview(bashBodyView)
         stackView.addArrangedSubview(fieldsLabel)
+        let actionsRow = UIStackView(arrangedSubviews: [actionsView, UIView()])
+        actionsRow.axis = .horizontal
+        stackView.addArrangedSubview(actionsRow)
         bashBodyView.addSubview(terminalHitControl)
 
         let handler = TimelineRowContextMenuHandler()
@@ -280,6 +288,15 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         fieldsLabel.isHidden = fields == nil
         fieldsLabel.textColor = palette.ui.fgDim
         fieldsLabel.attributedText = fields
+
+        actionsView.apply(
+            actions: configuration.presentation.runnableActions,
+            itemID: configuration.itemID,
+            font: .preferredFont(forTextStyle: .subheadline),
+            tint: palette.ui.blue,
+            onAction: configuration.onAction
+        )
+        actionsView.superview?.isHidden = actionsView.isHidden
     }
 
     @objc private func toggleExpand() {
@@ -292,7 +309,8 @@ final class CustomTimelineRowContentView: UIView, UIContentView, TimelineRowInte
         guard currentConfiguration.canToggle else { return false }
         var current = touch.view
         while let candidate = current {
-            if candidate === bashBodyView
+            if candidate is UIButton
+                || candidate === bashBodyView
                 || candidate === terminalHitControl
                 || candidate === bashBodyView.outputContainer {
                 return false

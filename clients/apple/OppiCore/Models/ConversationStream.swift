@@ -47,6 +47,8 @@ struct ConversationEntryCard: Codable, Equatable, Sendable {
     var fields: [TraceEventPresentationField]?
     var accent: String?
     var output: Output?
+    /// Buttons, drawn by kind (`TraceEventPresentation.runnableActions`).
+    var actions: [TraceEventPresentation.Action]?
     /// Epoch milliseconds.
     var at: Double
 }

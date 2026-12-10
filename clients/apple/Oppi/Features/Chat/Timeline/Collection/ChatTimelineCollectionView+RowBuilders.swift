@@ -424,6 +424,8 @@ extension ChatTimelineController {
             )
             // An open card in the chat style closes back to its line.
             card.foldsToLine = chromeStyle == .conversation
+            card.itemID = itemID
+            card.onAction = cardActionHandler(itemID: itemID)
             return card
         }
 
@@ -655,8 +657,16 @@ extension ChatTimelineController {
             // A card's status is one word, shown lower case in the line's text.
             status: presentation.status?.lowercased(),
             accent: presentation.accent,
-            onOpen: Self.cardHasDetails(presentation) ? open : nil
+            onOpen: Self.cardHasDetails(presentation) ? open : nil,
+            actions: presentation.runnableActions,
+            onAction: cardActionHandler(itemID: itemID)
         )
+    }
+
+    /// Runs a card's action through the chat, which knows what each kind opens.
+    private func cardActionHandler(itemID: String) -> ((TraceEventPresentation.Action, UIView) -> Void)? {
+        guard let onCardAction else { return nil }
+        return { action, source in onCardAction(itemID, action, source) }
     }
 
     /// Whether opening an event shows more than its line: its output, subtitle,

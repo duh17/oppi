@@ -122,6 +122,7 @@ extension APIClient {
         context: AgentContext?,
         model: String?,
         thinkingLevel: ThinkingLevel?,
+        fallbackModels: [String]? = nil,
         chatStyle: AgentChatStyle? = nil,
         previouslyHadChatStyle: Bool = false,
         launchConstraints: AgentLaunchConstraints? = nil,
@@ -138,7 +139,11 @@ extension APIClient {
                 instructions: instructions,
                 capabilities: capabilities,
                 context: context,
-                sessionDefaults: .init(model: model, thinkingLevel: thinkingLevel),
+                sessionDefaults: .init(
+                    model: model,
+                    thinkingLevel: thinkingLevel,
+                    fallbackModels: fallbackModels
+                ),
                 chatStyle: chatStyle,
                 includesChatStyle: chatStyle != nil || previouslyHadChatStyle,
                 launchConstraints: launchConstraints,
@@ -416,15 +421,20 @@ private struct NativeAgentUpdateBody: Encodable {
     struct SessionDefaults: Encodable {
         let model: String?
         let thinkingLevel: ThinkingLevel?
+        /// Sent only by an editor that shows the list (`agentCapabilities` v3); the
+        /// server merges defaults key by key, so leaving it out keeps the stored list,
+        /// and an empty list clears it.
+        var fallbackModels: [String]? = nil
 
         enum CodingKeys: String, CodingKey {
-            case model, thinkingLevel
+            case model, thinkingLevel, fallbackModels
         }
 
         func encode(to encoder: Encoder) throws {
             var container = encoder.container(keyedBy: CodingKeys.self)
             try container.encodeNullable(model, forKey: .model)
             try container.encodeNullable(thinkingLevel, forKey: .thinkingLevel)
+            try container.encodeIfPresent(fallbackModels, forKey: .fallbackModels)
         }
     }
 

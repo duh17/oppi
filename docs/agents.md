@@ -13,6 +13,7 @@ A session without an Agent is plain Pi: Pi's tools and prompt, with your Pi sett
 |---|---|
 | **Identity** | Name, description, and icon |
 | **Model**, **Thinking Level** | The model its sessions start with, or the server default |
+| **Fallback Models** | Models a durable session switches to, in order, when a run fails on a quota, rate limit or 429 ([Sessions](sessions.md#when-a-model-fails)). Empty by default |
 | **System Prompt** | The Agent's instructions. **Prompt Mode** is **Append** (added to Pi's prompt) or **Replace** (used in its place). |
 | **Tools** | What the Agent may do ([below](#tools)) |
 | **Context** | **Read AGENTS.md** (on) and **Read past sessions** (off) |

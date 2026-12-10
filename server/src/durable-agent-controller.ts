@@ -18,7 +18,8 @@ import {
   type UserInput,
 } from "@earendil-works/pi-durable";
 import { resolveDurableInputCards } from "./durable-input-cards.js";
-import { continuesAfter, recordRunFailureCard } from "./durable-failure-cards.js";
+import { continuesAfter } from "./durable-failure-cards.js";
+import { settleRunFailure } from "./durable-model-switch.js";
 import { DURABLE_CONTINUE_REQUEST_ID_PREFIX } from "./durable-request-ids.js";
 import type { SessionHost } from "./durable-harness.js";
 import { createLogger } from "./logger.js";
@@ -240,8 +241,7 @@ export class DurableAgentController {
         const failure = (
           await this.harness.snapshot(LiveDoc, this.conversation.id, BACKGROUND_CONTEXT)
         )?.runFailure;
-        if (failure?.inputs.includes(record.id))
-          await recordRunFailureCard(this.harness, this.conversation, failure);
+        if (failure?.inputs.includes(record.id)) await this.settleRunFailure(failure);
       } catch (error) {
         log.warn("durable_failure.run_card_failed", {
           submissionId: record.id,
@@ -357,6 +357,19 @@ export class DurableAgentController {
     return (await this.harness.snapshot(LiveDoc, id, BACKGROUND_CONTEXT))?.run !== undefined
       ? "running"
       : "idle";
+  }
+
+  /**
+   * After a run that ended without an answer, whoever saw it end: an automatic switch to the
+   * session's next fallback model, or the run's failure card (`settleRunFailure`).
+   */
+  settleRunFailure(failure: RunFailure): Promise<"continued" | "failed"> {
+    return settleRunFailure(
+      this.harness,
+      this.conversation,
+      failure,
+      this.host.modelFallbacks.get(this.conversation.id),
+    );
   }
 
   abort(): Promise<void> {

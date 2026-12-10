@@ -65,7 +65,10 @@ export interface SessionStartCoordinatorDeps {
   onSessionEnd: (key: string, reason: string) => void | Promise<void>;
   registerActiveSession: (key: string, active: SessionStartActiveSession) => void;
   getActiveSession: (key: string) => SessionStartActiveSession | undefined;
-  /** A durable session now runs on another branch: tell its clients and its search row. */
+  /**
+   * A durable session's row changed under it (another branch, or a fallback model Oppi switched
+   * to): tell its clients and its search row.
+   */
   onConversationSwitched: (key: string) => void;
   persistSessionNow: (key: string, session: Session) => void;
   resetIdleTimer: (key: string) => void;
@@ -358,6 +361,12 @@ export class SessionStartCoordinator {
           ),
         switchTo: (id) => this.switchDurableConversation(key, host, id),
       },
+      // The Agent as it is now, so an edit to the list reaches a long-lived session.
+      fallbackModels: () => this.currentAgentDefinition(session)?.sessionDefaults?.fallbackModels,
+      onModelSwitched: () => {
+        this.deps.persistSessionNow(key, session);
+        this.deps.onConversationSwitched(key);
+      },
     });
   }
 
@@ -446,6 +455,14 @@ export class SessionStartCoordinator {
     } finally {
       release();
     }
+  }
+
+  /** The session's saved Agent's current definition; undefined without one or once deleted. */
+  private currentAgentDefinition(session: Session): AgentDefinition | undefined {
+    const agentId = session.launch?.agentId;
+    return agentId
+      ? this.deps.storage.getAgentDefinitionStore().getAgent(agentId)?.definition
+      : undefined;
   }
 
   private resolveAgentDefinition(session: Session): AgentDefinition | undefined {

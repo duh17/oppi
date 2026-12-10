@@ -278,6 +278,15 @@ export type ClientMessage =
         persist?: boolean;
         requestId?: string;
       }
+    // Run a card's action (`ConversationEntryCard.actions`) on conversation entry `entry`. A
+    // `pickModel` action carries the picked `model` (`provider/id`).
+    | {
+        type: "run_card_action";
+        entry: number;
+        action: string;
+        model?: string;
+        requestId?: string;
+      }
     // ── Thinking ──
     | {
         type: "set_thinking_level";
@@ -1017,6 +1026,11 @@ export interface ConversationEntryCard {
     command?: string;
     truncated?: boolean;
   };
+  /**
+   * Buttons, drawn by `kind`: `pickModel` opens the model picker and sends the choice as
+   * `run_card_action` with this entry's id and the action's `id`. Older apps ignore them.
+   */
+  actions?: Array<{ id: string; title: string; kind: "pickModel" }>;
   /** Epoch milliseconds. */
   at: number;
 }

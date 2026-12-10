@@ -1,4 +1,4 @@
-import Foundation
+import UIKit
 
 @MainActor
 final class ChatTimelineControllerContext {
@@ -15,6 +15,7 @@ final class ChatTimelineControllerContext {
     var onOpenCurrentFile: ((String, PaneOpenPlacement) -> Void)?
     var onOpenSession: ((String) -> Void)?
     var onOpenChatReader: ((ChatReaderPayload) -> Void)?
+    var onCardAction: ((String, TraceEventPresentation.Action, UIView) -> Void)?
     var onShowEarlier: (() -> Void)?
     var onQuietWorkLineToggle: ((String) -> Void)?
     weak var scrollController: ChatScrollController?
@@ -62,6 +63,7 @@ final class ChatTimelineControllerContext {
         onOpenCurrentFile = configuration.onOpenCurrentFile
         onOpenSession = configuration.onOpenSession
         onOpenChatReader = configuration.onOpenChatReader
+        onCardAction = configuration.onCardAction
         onShowEarlier = configuration.onShowEarlier
         onQuietWorkLineToggle = configuration.onQuietWorkLineToggle
         scrollController = configuration.scrollController

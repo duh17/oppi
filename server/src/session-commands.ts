@@ -110,6 +110,7 @@ export class SessionCommandCoordinator {
     | "get_session_stats"
     | "get_prompt_section"
     | "set_model"
+    | "run_card_action"
     | "set_thinking_level"
     | "reload"
     | "set_session_name"
@@ -128,6 +129,11 @@ export class SessionCommandCoordinator {
         throw new Error(result.error);
       }
       return result;
+    },
+
+    run_card_action: (backend, cmd) => {
+      if (!backend.runCardAction) throw new Error("This session's cards have no actions");
+      return backend.runCardAction(cmd.entry, cmd.action.trim(), cmd.model?.trim());
     },
 
     set_thinking_level: async (backend, cmd) => {

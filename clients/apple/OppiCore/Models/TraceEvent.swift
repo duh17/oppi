@@ -317,8 +317,22 @@ struct TraceEventPresentation: Codable, Equatable, Sendable {
     let fields: [TraceEventPresentationField]?
     let accent: String?
     var output: Output? = nil
+    /// Buttons the server offers on the card. Drawn by `kind` only, never by a card's
+    /// or action's name; an older server sends none.
+    var actions: [Action]? = nil
 
     var terminalOutput: Output? { output?.kind == "terminal" ? output : nil }
+
+    /// The actions this app can run: `pickModel` opens the model picker and sends the
+    /// choice with `run_card_action`. A kind it does not know is left out.
+    var runnableActions: [Action] { actions?.filter { $0.kind == Action.pickModel } ?? [] }
+
+    struct Action: Codable, Equatable, Sendable {
+        static let pickModel = "pickModel"
+        let id: String
+        let title: String
+        let kind: String
+    }
 
     struct Output: Codable, Equatable, Sendable {
         let kind: String

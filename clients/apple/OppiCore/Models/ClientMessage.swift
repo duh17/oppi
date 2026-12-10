@@ -25,6 +25,9 @@ enum ClientMessage: Sendable {
 
     // ── Model ──
     case setModel(provider: String, modelId: String, requestId: String? = nil, persist: Bool? = nil)
+    /// Runs action `action` of the card on conversation entry `entry`; a `pickModel`
+    /// action carries the picked `model` (`provider/id`).
+    case runCardAction(entry: Int, action: String, model: String? = nil, requestId: String? = nil)
 
     // ── Thinking ──
     case setThinkingLevel(level: ThinkingLevel, requestId: String? = nil, persist: Bool? = nil)
@@ -262,6 +265,13 @@ extension ClientMessage: Encodable {
                 try c.encode(true, forKey: .persist)
             }
 
+        case .runCardAction(let entry, let action, let model, let reqId):
+            try c.encode("run_card_action", forKey: .type)
+            try c.encode(entry, forKey: .entry)
+            try c.encode(action, forKey: .action)
+            try c.encodeIfPresent(model, forKey: .model)
+            try c.encodeIfPresent(reqId, forKey: .requestId)
+
         // ── Thinking ──
         case .setThinkingLevel(let level, let reqId, let persist):
             try c.encode("set_thinking_level", forKey: .type)
@@ -376,6 +386,7 @@ extension ClientMessage: Encodable {
         case id, action, redactionPolicy, value, confirmed, cancelled
         case contextualStrings
         case provider, modelId, persist, level, name
+        case entry, model
         case customInstructions, filterMode
         case targetId, summarize, replaceInstructions, label
         case itemId
@@ -400,6 +411,7 @@ extension ClientMessage {
         case .removeQueuedMessage: return "remove_queued_message"
         case .takeQueue: return "take_queue"
         case .setModel: return "set_model"
+        case .runCardAction: return "run_card_action"
         case .setThinkingLevel: return "set_thinking_level"
         case .setSessionName: return "set_session_name"
         case .reload: return "reload"

@@ -544,7 +544,8 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // of Pi tool lists and extension IDs. An older app writes the old shape and an older
         // server cannot read the new one, so both sides gate on this. v2: an Agent's tools are a
         // Pi tool set (`capabilities.tools`), where v1 had a coding tier (`capabilities.core`).
-        agentCapabilities: { version: 2 },
+        // v3: `sessionDefaults.fallbackModels`, which Edit Agent shows only from this version.
+        agentCapabilities: { version: 3 },
         workspaceFileEditing: {
           version: 1,
           maxBytes: MAX_WORKSPACE_FILE_EDIT_BYTES,

@@ -242,6 +242,37 @@ const viewMessageEntry: ConversationEntryView = {
   textOffset: 21,
 };
 
+/**
+ * A card with actions: a failed run's card offers Switch model, which opens the model picker
+ * (`kind: "pickModel"`); the choice goes to `run_card_action` with this entry's id. Then the
+ * switch's own card.
+ */
+const failureCardEntry: ConversationEntryView = {
+  id: 27,
+  kind: "oppi.failure",
+  card: {
+    kind: "custom",
+    title: "Run failed",
+    status: "429 RESOURCE_EXHAUSTED: quota exceeded",
+    body: "429 RESOURCE_EXHAUSTED: quota exceeded",
+    accent: "error",
+    actions: [{ id: "switch-model", title: "Switch model…", kind: "pickModel" }],
+    at: 1_791_650_010_000,
+  },
+};
+
+const switchCardEntry: ConversationEntryView = {
+  id: 28,
+  kind: "oppi.model-switch",
+  card: {
+    kind: "custom",
+    title: "Switched to claude-haiku-4-5",
+    body: "gemini-3-pro: 429\n\nThis session stays on anthropic/claude-haiku-4-5 until you pick another model.",
+    accent: "info",
+    at: 1_791_650_011_000,
+  },
+};
+
 /** A code mode script: its calls show in `pi.live.nestedCalls` while it runs, then on its result. */
 const scriptCallEntry: ConversationEntryView = {
   id: 22,
@@ -557,6 +588,11 @@ const CONVERSATION_STREAM_SERVER_MESSAGES = {
     type: "update",
     conversationId: 3,
     entries: [viewMessageEntry],
+  },
+  update_card_actions: {
+    type: "update",
+    conversationId: 3,
+    entries: [failureCardEntry, switchCardEntry],
   },
   // A socket that attached with `previewBytes: 16` (`client.attach_preview`): the result's text
   // is its first 16 bytes, and `GET …/tool-output/call-0` answers the whole of it.
