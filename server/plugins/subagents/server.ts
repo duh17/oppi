@@ -11,6 +11,7 @@ import {
   oppiHost,
   section,
   SubmissionSettled,
+  wakingTasks,
   type AssistantMessage,
   type Context,
   type ConversationId,
@@ -244,12 +245,9 @@ async function awaitChange(
 type RunningJob = { id: string; command: string; endsOnItsOwn: boolean };
 
 /**
- * What `wakers`, a child's live pending wakers, are: its background jobs whose command still
- * runs (`running`), and whether any other waker is left (`others`): a reporter of the child (a
- * subagent of its own) or a finished job whose receipt is not delivered yet, each of which wakes
- * the child soon to answer again. A running job may never end (a dev server, a watcher), so
- * `wait` returns the child's answer once only running jobs are left, and a follower holds the
- * child's answers only while each running job ends on its own (`endsOnItsOwn`).
+ * A child's live wakers: still-running jobs (`running`), and `others`, a declared waking task or an
+ * undelivered job receipt. A running job may never end, so `wait` returns once only running jobs
+ * are left, and a follower holds answers only while each ends on its own (`endsOnItsOwn`).
  */
 async function wakerJobs(
   tx: Tx,
@@ -258,9 +256,11 @@ async function wakerJobs(
 ): Promise<{ running: RunningJob[]; others: boolean }> {
   let others = false;
   const jobTasks: TaskId[] = [];
-  for (const id of wakers)
-    if ((await tx.task(id))?.kind === SESSION_REPORTER_TASK) others = true;
+  for (const id of wakers) {
+    const task = await tx.task(id);
+    if (task && wakingTasks(conversationId, [task], null).length > 0) others = true;
     else jobTasks.push(id);
+  }
   // A child without jobs has no jobs document, and a read must not create it.
   if (jobTasks.length === 0) return { running: [], others };
   const jobs = (await tx.doc(DurableJobs, conversationId)).jobs;

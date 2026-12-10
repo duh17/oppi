@@ -422,6 +422,7 @@ const EXPORTS: Record<string, readonly string[]> = {
     "appPlace",
     "bindOppiHost",
     "chat",
+    "declareWakingTask",
     "defineDataSource",
     "defineExtension",
     "defineImage",

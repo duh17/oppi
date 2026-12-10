@@ -407,16 +407,33 @@ export function bindOppiHost(host: OppiDurableHost): void {
 
 // --- sessions (`oppi.sessions`) --------------------------------------------------------------
 
-/** Registered name of the subagent reporter task; Stop aborts tasks of this kind. */
+/** Registered name of the subagent reporter task, the first waking task kind. */
 export const SESSION_REPORTER_TASK = "oppi.session-reporter";
 
+/** Task kinds whose live tasks keep their conversation awake until they end. */
+const wakingTaskKinds = new Set<string>();
+
 /**
- * The tasks that wake conversation `id` when they end: its subagent reporters among `tasks`
- * (live task records, of any conversation) and its background jobs not yet delivered, from
- * `jobs`, its `DurableJobs` document. Tickers that never end (pills, working words) are not
- * among them. The one rule behind `SessionHost.pendingWakers` (`DurableSessionsHost`), which
- * reads `tasks` from the scheduler and also drops blocked tasks, and the subagent pill, which
- * reads them in a commit, where blocked is not known.
+ * Declares `kind` (a `defineTask` name) a waking task: a live task of this kind keeps the
+ * Session of the conversation it belongs to awake until it ends, as a subagent reporter does.
+ * Call it as the plugin loads; declaring a kind again changes nothing. The declaration is
+ * process-wide and lasts for the server's lifetime. A blocked task does not hold the Session
+ * (`pendingWakers` drops it), and Stop aborts a conversation's live waking tasks
+ * (`abortWakingTasks`).
+ */
+export function declareWakingTask(kind: string): void {
+  wakingTaskKinds.add(kind);
+}
+
+declareWakingTask(SESSION_REPORTER_TASK);
+
+/**
+ * The tasks that wake conversation `id` when they end: its waking tasks among `tasks` (live task
+ * records, of any conversation) and its background jobs not yet delivered, from `jobs`, its
+ * `DurableJobs` document. Tickers that never end (pills, working words) are not among them. The
+ * one rule behind `SessionHost.pendingWakers` (`DurableSessionsHost`), which reads `tasks` from
+ * the scheduler and also drops blocked tasks, and the subagent pill, which reads them in a
+ * commit, where blocked is not known.
  */
 export function wakingTasks(
   id: ConversationId,
@@ -429,7 +446,7 @@ export function wakingTasks(
 ): TaskId[] {
   const waking: TaskId[] = [];
   for (const task of tasks)
-    if (task.conversationId === id && task.kind === SESSION_REPORTER_TASK) waking.push(task.id);
+    if (task.conversationId === id && wakingTaskKinds.has(task.kind)) waking.push(task.id);
   for (const job of jobs?.jobs ?? [])
     if (job.decision === "background" && !job.delivered) waking.push(job.taskId);
   return waking;
@@ -535,10 +552,11 @@ export interface DurableSessionsHost {
   sender(): SessionSender | undefined;
   /**
    * Live tasks of a child conversation the caller owns that wake it when they end: its
-   * background jobs not yet delivered and its own subagent reporters. Tickers that never end
-   * (pills, working words) are not among them. The same set holds the child's idle timeout
-   * (`hasPendingWake`). By conversation, not Session: the wakers belong to the conversation,
-   * which outlives a deleted Session. Rejects for a conversation the caller does not own.
+   * background jobs not yet delivered and its own waking tasks (a subagent reporter, or a kind
+   * a plugin declared with `declareWakingTask`). Tickers that never end (pills, working words)
+   * are not among them. The same set holds the child's idle timeout (`hasPendingWake`). By
+   * conversation, not Session: the wakers belong to the conversation, which outlives a deleted
+   * Session. Rejects for a conversation the caller does not own.
    */
   pendingWakers(child: ConversationId): Promise<TaskId[]>;
   /**

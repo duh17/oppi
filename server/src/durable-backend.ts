@@ -1147,7 +1147,7 @@ export class DurableBackend implements AgentBackend {
   private async abortBranches(): Promise<void> {
     for (const id of this.branches()) {
       await this.host.abortConversation(id);
-      await this.host.abortSessionReporters(id);
+      await this.host.abortWakingTasks(id);
     }
   }
   private async unbindSandboxEnvs(): Promise<void> {

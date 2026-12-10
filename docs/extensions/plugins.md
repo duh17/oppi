@@ -165,6 +165,32 @@ export default definePlugin({ views: [view], serverDocs: [Bookmarks] });
 - `watch(listener)` calls back after each change, from any code; return it from a view's `watch` so every open page and the chat's pills redraw.
 - The file is `<dataDir>/plugins/<plugin>/<kind>.json`, written atomically, never through a symbolic link, at most 1 MiB. A file that does not read as the document (damaged, a link, a version this code does not know, a value `check` refuses) leaves it unavailable: `read` and `update` throw `ServerDocUnavailable` naming the file, which is never overwritten. `migrate(value, version)` may read an older version.
 
+## Keep the session awake
+
+Oppi stops an idle session after its idle timeout. A durable task that will wake its chat later can keep the session up while it runs: declare the task's kind as a waking task, and a live task of that kind counts as pending work until it ends. Subagent reporters work this way, and so do the subagents pill and `subagent wait`: a child chat with a live waking task is not finished.
+
+```ts
+import { declareWakingTask, defineExtension, definePlugin, defineTask } from "oppi/v1";
+
+const WaitForTurn = defineTask({
+  name: "acme.wait-for-turn",
+  version: 1,
+  // initial, phases, …
+});
+
+declareWakingTask(WaitForTurn.name);
+
+export default definePlugin({
+  extension: defineExtension({ name: "acme.panes", tasks: [WaitForTurn] }),
+});
+```
+
+- Call it once as the plugin loads, with the task's `defineTask` name. Declaring the same kind again changes nothing, and the declaration lasts until the server restarts.
+- Create the task in the chat it should wake, from that chat's commit, with `{ ownership: { kind: "conversation" }, background: true }`, as subagent reporters are. A task that is not `background` is aborted when the person stops the composer, and the chat never goes idle while it lives.
+- A task counts while it is live and its definition is available. A task Oppi cannot run (no definition, or a migration it cannot apply) does not hold the session.
+- Stop aborts the stopped session's live waking tasks, as it aborts subagent reporters. Background jobs are separate: Stop leaves them running until they finish or you cancel them.
+- The built-in subagents plugin reads the same declaration. `oppi.session-reporter` is the first declared kind, and a child chat with a live task of any declared kind shows as working and keeps `subagent wait` waiting.
+
 ## Ask the user
 
 `requestUI(api, request, context)` shows a native dialog from a tool with `replay: "safe"`. On the first run it returns `{ park }`, putting the call to sleep across restarts. Once the user answers (or `timeout` expires), the tool runs again from the start and `requestUI` returns `{ response }`.

@@ -324,6 +324,7 @@ export {
   UIAnswer,
   answerUI,
   bindOppiHost,
+  declareWakingTask,
   oppiHost,
   requestUI,
   wakingTasks,

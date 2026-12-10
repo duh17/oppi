@@ -1,7 +1,6 @@
 import { obj } from "oppi/v1/schema";
 import {
   LiveDoc,
-  SESSION_REPORTER_TASK,
   defineSignal,
   wakingTasks,
   type ConversationId,
@@ -12,7 +11,7 @@ import {
 
 // A child's pending wakers: `subagent` reads them from the host (`pendingWakers`) outside a
 // commit, so some may have ended by the time a commit decides on them; the pill reads its
-// reporters inside its commit and its job list just before (`wakingTasks` takes both). Either
+// waking tasks inside its commit and its job list just before (`wakingTasks` takes both). Either
 // way a waker counts only while `liveTasks` finds it live in the deciding commit.
 
 /** Whether a task has not ended: neither terminal nor completing. */
@@ -23,10 +22,11 @@ export function isLive(task: { state: { status: string } } | undefined): boolean
 }
 
 /**
- * Conversation `id`'s own subagent reporters that have not ended, as a commit reads them: those
- * that wake it, not a parent's reporters for it (`liveReporters` in `server.ts`).
+ * Conversation `id`'s own waking tasks that have not ended, as a commit reads them: those that
+ * wake it (a kind declared with `declareWakingTask`, the subagent reporter among them), not a
+ * parent's waking tasks for it (`liveReporters` in `server.ts`).
  */
-export async function wakingReporters(
+export async function wakingTaskRecords(
   tx: Tx,
   id: ConversationId,
 ): Promise<Array<{ id: TaskId; conversationId?: ConversationId; kind: string }>> {
@@ -34,16 +34,13 @@ export async function wakingReporters(
   for (const status of ["pending", "running", "waiting", "sleeping"] as const) {
     let cursor;
     do {
-      const page = await tx.scanTasks(
-        { conversationId: id, kind: SESSION_REPORTER_TASK, status },
-        50,
-        cursor,
-      );
+      const page = await tx.scanTasks({ conversationId: id, status }, 50, cursor);
       found.push(...page.items);
       cursor = page.next;
     } while (cursor);
   }
-  return found;
+  const waking = new Set(wakingTasks(id, found, null));
+  return found.filter((task) => waking.has(task.id));
 }
 
 /** Those of `ids` that are live tasks: the pending wakers that have not ended yet. */
@@ -90,6 +87,9 @@ export async function childState(
   const busy = outside.started && (await tx.doc(LiveDoc, id)).run !== undefined;
   const head = (await tx.scanEntries({ conversationId: id }, 1)).items[0]?.id ?? (0 as EntryId);
   if (busy) return { busy, head, seen: "busy" };
-  const wakers = await liveTasks(tx, wakingTasks(id, await wakingReporters(tx, id), outside.jobs));
+  const wakers = await liveTasks(
+    tx,
+    wakingTasks(id, await wakingTaskRecords(tx, id), outside.jobs),
+  );
   return { busy, head, seen: `idle:${head}:${wakers.sort((a, b) => a - b).join(",")}` };
 }

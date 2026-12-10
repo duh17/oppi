@@ -36,11 +36,7 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { DurableJobs } from "../plugins/background-jobs/contract.js";
 import { BasePromptDoc } from "../plugins/project-context/contract.js";
 import { GondolinExecutionEnv } from "./durable-gondolin-env.js";
-import {
-  SESSION_REPORTER_TASK,
-  wakingTasks,
-  type OppiLiveStreamPublisher,
-} from "./durable-extension-api.js";
+import { wakingTasks, type OppiLiveStreamPublisher } from "./durable-extension-api.js";
 import type { DurableToolRows } from "./durable-classic-events.js";
 import {
   bindDurableHost,
@@ -338,15 +334,16 @@ export class SessionHost {
 
   /**
    * Whether conversation `id` still waits on work that reports back into it: a background
-   * child's reporter, or a background job not yet delivered. Stopping the session aborts the
-   * reporters, so the idle timeout waits for these.
+   * child's waking task (a subagent reporter, or a kind a plugin declared), or a background job
+   * not yet delivered. Stopping the session aborts the waking tasks, so the idle timeout waits
+   * for these.
    */
   async hasPendingWake(id: ConversationId): Promise<boolean> {
     return (await this.pendingWakers(id)).length > 0;
   }
 
   /**
-   * The tasks behind `hasPendingWake`: conversation `id`'s live reporters and its background
+   * The tasks behind `hasPendingWake`: conversation `id`'s live waking tasks and its background
    * jobs not yet delivered. Each one ends; tickers (pills, working words) are not among them.
    * A parent's reporter waits on these of its child to report the child's later answers.
    * A blocked task (no registered definition can run it) does not end by itself, so it is not
@@ -368,16 +365,19 @@ export class SessionHost {
   }
 
   /**
-   * Stop (not composer abort) of a session: its background children's reporters would
-   * submit a follow-up and start a new turn on the stopped conversation. Aborts only
-   * those reporters; the children, and background jobs, keep running.
+   * Stop (not composer abort) of a session: its live waking tasks would submit a follow-up and
+   * start a new turn on the stopped conversation. Aborts the conversation's tasks of every kind
+   * declared with `declareWakingTask`; the children, and background jobs, keep running.
    */
-  async abortSessionReporters(id: ConversationId): Promise<void> {
+  async abortWakingTasks(id: ConversationId): Promise<void> {
     const { harness } = await this.open();
     const live = await harness.inspect(BACKGROUND_CONTEXT);
-    for (const { record } of live.tasks)
-      if (record.conversationId === id && record.kind === SESSION_REPORTER_TASK)
-        await harness.abortTask(record.id, BACKGROUND_CONTEXT);
+    for (const task of wakingTasks(
+      id,
+      live.tasks.map(({ record }) => record),
+      null,
+    ))
+      await harness.abortTask(task, BACKGROUND_CONTEXT);
   }
 
   async resume(): Promise<void> {

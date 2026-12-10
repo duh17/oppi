@@ -8,10 +8,13 @@ import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai/provid
 import { SqliteStorage } from "@earendil-works/pi-durable/storage/sqlite";
 import {
   LiveDoc,
+  defineExtension,
+  defineTask,
   type ConversationId,
   type Harness,
   type ToolExecutionApi,
 } from "@earendil-works/pi-durable";
+import { DurableJobs } from "../plugins/background-jobs/contract.js";
 import { createDurableSessions } from "../plugins/subagents/server.js";
 import { SubagentDismissals, SubagentPill, Subagents } from "../plugins/subagents/contract.js";
 import {
@@ -21,8 +24,10 @@ import {
   type SubagentsState,
 } from "../plugins/subagents/view.js";
 import { rowDetail, widgetChrome } from "../plugins/subagents/subagents.js";
+import { childState, liveTasks, wakingTaskRecords } from "../plugins/subagents/wakers.js";
 import { ACTIVITY_INTERVAL_MS, WATCH_INVOCATION_MS } from "../plugins/subagents/widget.js";
 import { collected } from "./helpers/collected.js";
+import { declareWakingTask, wakingTasks } from "../src/durable-extension-api.js";
 import { durableStoreSqlitePath } from "../src/durable-store.js";
 import { SessionManager } from "../src/sessions.js";
 import { readDurableTrace } from "../src/durable-history.js";
@@ -1458,6 +1463,170 @@ describe("durable-native threads: pill, watch, and stop", () => {
       expect.not.objectContaining({ origin: expect.anything() }),
     ]);
     events.unsubscribe();
+  });
+});
+
+/** A task of `name` that runs until it is aborted, then settles. */
+function heldTask(name: string) {
+  return defineTask<null, { phase: "hold" }, null>({
+    name,
+    version: 1,
+    initial: () => ({ phase: "hold" }),
+    phases: {
+      hold: async (_task, runtime) => {
+        await new Promise<void>((resolve) => {
+          if (runtime.signal.aborted) resolve();
+          else runtime.signal.addEventListener("abort", () => resolve(), { once: true });
+        });
+      },
+    },
+    abort: (_task, runtime, context) =>
+      runtime.commit(() => ({ status: "terminal", outcome: { status: "aborted" } }), context),
+  });
+}
+
+describe("declared waking tasks", () => {
+  const WakingKind = "oppi.test-waking";
+  const BlockedKind = "oppi.test-waking-blocked";
+  const Waking = heldTask(WakingKind);
+  const Blocked = heldTask(BlockedKind);
+
+  it("counts a declared kind while live, and not when blocked or ended", async () => {
+    const f = await fixture([]);
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const host = await f.owner();
+    host.runtime.installExtension(defineExtension({ name: "oppi.test-waking", tasks: [Waking] }));
+    declareWakingTask(WakingKind);
+    declareWakingTask(BlockedKind);
+    const harness = await f.harness();
+    const id = conversationOf(f.storage, f.parent);
+    const conversation = (await harness.conversation(id, context))!;
+    const waking = await conversation.commit(
+      (tx) => tx.createTask(Waking, null, { ownership: { kind: "conversation" } }),
+      context,
+    );
+    const blocked = await conversation.commit(
+      (tx) => tx.createTask(Blocked, null, { ownership: { kind: "conversation" } }),
+      context,
+    );
+    await until(async () => {
+      const states = new Map(
+        (await harness.inspect(context)).tasks.map(({ record, state }) => [record.id, state.kind]),
+      );
+      return states.get(waking) === "running" && states.get(blocked) === "blocked";
+    }, "the waking task running and the other blocked");
+
+    const live = (await harness.inspect(context)).tasks.map(({ record }) => record);
+    expect(wakingTasks(id, live, null).sort((a, b) => a - b)).toEqual(
+      [waking, blocked].sort((a, b) => a - b),
+    );
+    expect((await host.pendingWakers(id)).sort((a, b) => a - b)).toEqual([waking]);
+
+    await harness.abortTask(waking, context);
+    await harness.waitForTask(waking, context);
+    await until(
+      async () => (await host.pendingWakers(id)).length === 0,
+      "the ended waking task to leave",
+    );
+    await harness.abortTask(blocked, context);
+  });
+
+  it("aborts a declared kind on Stop while a background job keeps running", async () => {
+    const f = await fixture([]);
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const host = await f.owner();
+    const Job = heldTask("oppi.test-waking-job");
+    host.runtime.installExtension(
+      defineExtension({ name: "oppi.test-waking-jobs", tasks: [Waking, Job] }),
+    );
+    declareWakingTask(WakingKind);
+    const harness = await f.harness();
+    const id = conversationOf(f.storage, f.parent);
+    const conversation = (await harness.conversation(id, context))!;
+    const background = { ownership: { kind: "conversation" }, background: true } as const;
+    const waking = await conversation.commit(
+      (tx) => tx.createTask(Waking, null, background),
+      context,
+    );
+    const job = await conversation.commit((tx) => tx.createTask(Job, null, background), context);
+    await conversation.commit(async (tx) => {
+      (await tx.doc(DurableJobs, id)).jobs.push({
+        id: "stop-job",
+        taskId: job,
+        starter: job,
+        command: "sleep 60",
+        cwd: f.dir,
+        status: "running",
+        startedAt: Date.now(),
+        deadline: Date.now(),
+        foregroundOnly: false,
+        cancelRequested: false,
+        delivered: false,
+        receiptId: "stop-job",
+        exitCode: null,
+        decision: "background",
+      });
+    }, context);
+    await until(async () => {
+      const live = new Set((await harness.inspect(context)).tasks.map(({ record }) => record.id));
+      return live.has(waking) && live.has(job);
+    }, "the waking task and the job task running");
+    expect((await host.pendingWakers(id)).sort((a, b) => a - b)).toEqual(
+      [waking, job].sort((a, b) => a - b),
+    );
+
+    await f.manager.stopSession(f.parent.id);
+
+    await until(
+      async () => (await harness.getTask(waking, context))?.state.status === "terminal",
+      "Stop to abort the waking task",
+    );
+    expect((await harness.getTask(job, context))?.state.status).not.toBe("terminal");
+    expect(
+      (await harness.snapshot(DurableJobs, id, context))?.jobs.map((entry) => entry.id),
+    ).toContain("stop-job");
+    await harness.abortTask(job, context);
+  });
+
+  it("is read by the subagents follower and pill", async () => {
+    const f = await fixture([]);
+    await f.manager.startSession(f.parent.id, f.workspace);
+    const host = await f.owner();
+    const Other = heldTask("oppi.test-waking-other");
+    host.runtime.installExtension(
+      defineExtension({ name: "oppi.test-waking-readers", tasks: [Waking, Other] }),
+    );
+    declareWakingTask(WakingKind);
+    const harness = await f.harness();
+    const id = conversationOf(f.storage, f.parent);
+    const conversation = (await harness.conversation(id, context))!;
+    const waking = await conversation.commit(
+      (tx) => tx.createTask(Waking, null, { ownership: { kind: "conversation" } }),
+      context,
+    );
+    const other = await conversation.commit(
+      (tx) => tx.createTask(Other, null, { ownership: { kind: "conversation" } }),
+      context,
+    );
+    await until(async () => {
+      const live = new Set((await harness.inspect(context)).tasks.map(({ record }) => record.id));
+      return live.has(waking) && live.has(other);
+    }, "both tasks running");
+
+    const read = await harness.commit(
+      async (tx) => ({
+        wakers: (await wakingTaskRecords(tx, id)).map((task) => task.id),
+        pill: await liveTasks(tx, wakingTasks(id, await wakingTaskRecords(tx, id), undefined)),
+        state: await childState(tx, id, { started: false, jobs: undefined }),
+      }),
+      context,
+    );
+    expect(read.wakers).toEqual([waking]);
+    expect(read.pill).toEqual([waking]);
+    expect(read.state.busy).toBe(false);
+    expect(read.state.seen).toMatch(new RegExp(`^idle:\\d+:${waking}$`));
+    await harness.abortTask(waking, context);
+    await harness.abortTask(other, context);
   });
 });
 

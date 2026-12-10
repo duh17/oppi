@@ -27,7 +27,7 @@ import {
   ChildChanged,
   childState,
   liveTasks,
-  wakingReporters,
+  wakingTaskRecords,
   type ChildOutside,
 } from "./wakers.js";
 import {
@@ -66,10 +66,11 @@ import {
 // every child's activity as it is now. A state change writes the activity of that moment too.
 //
 // An idle child is not done while background work of its own (its pending wakers: undelivered
-// jobs, its own reporters) will wake it to answer again: its row stays Working. The wakers are
-// read when the child is first seen, when a run ends, and when one of them ends; each live one
-// has a waiter that marks the pass when it ends. No timer polls them. They are read from the
-// child's documents and tasks by `wakingTasks`, the rule `pendingWakers` uses, and not through
+// jobs, its own waking tasks, reporters among them) will wake it to answer again: its row stays
+// Working. The wakers are read when the child is first seen, when a run ends, and when one of
+// them ends; each live one has a waiter that marks the pass when it ends. No timer polls them.
+// They are read from the child's documents and tasks by `wakingTasks`, the rule `pendingWakers`
+// uses, and not through
 // the subagent host: that needs the watcher's execution env, which a sandbox parent has only
 // while its VM is attached. A commit cannot see which tasks the scheduler blocked, so a blocked
 // waker (parked by the restart limit, or with no definition) keeps its row Working, where
@@ -722,8 +723,8 @@ export const SubagentWidget = defineTask<null, WatchCheckpoint, null>({
               const task = starter === undefined ? undefined : await tx.task(starter);
               entry.starting = task !== undefined && stillStarting(task);
               if (entry.jobs) {
-                const reporters = await wakingReporters(tx, child.conversationId);
-                const waking = wakingTasks(child.conversationId, reporters, entry.jobs.list);
+                const tasks = await wakingTaskRecords(tx, child.conversationId);
+                const waking = wakingTasks(child.conversationId, tasks, entry.jobs.list);
                 entry.wakers = new Set(await liveTasks(tx, waking));
                 entry.jobs = undefined;
               }
