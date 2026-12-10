@@ -14,5 +14,13 @@
     "addedAt": "2026-12-10",
     "expires": "2026-12-24",
     "backlog": "audio/authenticated-media-capture-flake"
+  },
+  {
+    "id": "OppiTests/FileBrowserReviewCommentSelectionTests/textMountsFullScreenCodeViewController(chromeMode:)",
+    "owner": "lead",
+    "reason": "Repeat flake (2 gates; 'Expectation failed: mounted' on 2026-12-10 at machine load ~36), passes on rerun; blocks Cohere slice 2 for build 63.",
+    "addedAt": "2026-12-10",
+    "expires": "2026-12-24",
+    "backlog": "file-browser/full-screen-code-mount-flake"
   }
 ]
