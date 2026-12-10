@@ -207,6 +207,8 @@ final class ServerConnection {
     func resumes(_ session: Session) -> Bool {
         serverCapabilities?.resumes(session) ?? true
     }
+    /// The server clears a stopped session's error on Dismiss (`capabilities.sessionDismiss`).
+    var sessionDismissAvailable: Bool { serverCapabilities?.sessionDismiss?.version ?? 0 >= 1 }
     /// The server reads messages aloud (`capabilities.speech`, `POST /speech`).
     var speechAvailable: Bool { serverCapabilities?.speech?.version ?? 0 >= 1 }
     /// A Live Voice call can start (`capabilities.liveVoice`): the server's backend is ready.

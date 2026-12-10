@@ -9,7 +9,7 @@ A session is one conversation with an agent inside a workspace (a folder on your
 **All Sessions** shows every session on the active server:
 
 - **Pinned:** Sessions you [pinned](#pins), in your chosen order (more than six fold behind **N More**; **Edit** reorders or unpins).
-- **Your Turn:** Sessions waiting on you for an answer, approval, sign-in, or unread result (blocked first).
+- **Your Turn:** Sessions waiting on you for an answer, approval, sign-in, or unread result (blocked first), and top-level sessions that stopped on an error, with the error's first line under the name until you dismiss it. A subagent that stopped on an error counts as an error on its thread's strip instead.
 - **Working:** Busy sessions, plus idle ones waiting on a background job or subagent.
 - **Stopped:** Grouped by day.
 
@@ -21,7 +21,7 @@ A session is one conversation with an agent inside a workspace (a folder on your
 | **Done** | Green until opened on this device, then **Idle** |
 | **Stopped** | Grey |
 
-Swipe or hold a row to pin, stop, resume, lock, or delete it. A workspace's list adds a worktree picker and host Pi sessions you can import. Customize row details, icon size, and thread strips in **Settings → Session Rows**.
+Swipe or hold a row to pin, stop, resume, lock, or delete it. **Dismiss** on a session that stopped on an error clears the error, and the session moves to Stopped; `oppi session dismiss <id>` does the same, and stopping a session dismisses its error too. A workspace's list adds a worktree picker and host Pi sessions you can import. Customize row details, icon size, and thread strips in **Settings → Session Rows**.
 
 ### Import a terminal Pi session
 

@@ -172,6 +172,7 @@ function createMockContext(workspace?: Workspace): MockRouteContext {
       return sessions.getActiveSession(sessionId);
     }),
     getPendingUIRequestMessages: vi.fn(() => []),
+    dismissError: vi.fn(() => undefined),
     isSessionConnected: vi.fn((sessionId: string) => {
       const session = storage.getSession(sessionId) as Session | undefined;
       if (session?.runtime === "pi-tui") {

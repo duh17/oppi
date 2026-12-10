@@ -180,6 +180,16 @@ export interface OppiDurableHost {
     context: Context,
   ): Promise<boolean>;
   /**
+   * The Sessions that the Session the conversation `api` is for launched, read like
+   * `sessionName`: each one's status as the session list shows it, and the app's Dismiss. A
+   * child's failure belongs to its Session: dismissed here, it is dismissed in the list too.
+   * Undefined for a conversation without a Session; rejects until the server binds it.
+   */
+  childSessions(
+    api: DocumentReader & { readonly conversationId: ConversationId },
+    context: Context,
+  ): Promise<OppiChildSessions | undefined>;
+  /**
    * Whether the store of the Session the conversation `api` is for finished its previous close
    * cleanly (every running process was killed before it closed), rather than crashing or failing a
    * guest kill. False outside an Oppi server, or when the previous close did not finish cleanly.
@@ -350,6 +360,32 @@ export interface OppiSessionActivity {
   readonly changedFiles: readonly string[];
   /** The subagent Sessions it started, oldest first. */
   readonly children: readonly { readonly id: string; readonly name?: string }[];
+}
+
+/** A Session's status as the session list shows it (`Session.programStatus`). */
+export interface OppiSessionStatus {
+  readonly state: "idle" | "working" | "done" | "blocked" | "error";
+  /** One line: the run's error, the question it waits on, or the session's name. */
+  readonly message?: string;
+  /** Epoch ms when this state began. A dismissed error reads `idle` since its Dismiss. */
+  readonly since: number;
+}
+
+/** `oppiHost().childSessions`: the Sessions one Session launched, as they are when it is called. */
+export interface OppiChildSessions {
+  /** Each child's status by its Session id. */
+  readonly statuses: ReadonlyMap<string, OppiSessionStatus>;
+  /**
+   * The app's Dismiss of one child: a child resting on an error reads idle from now on. True
+   * when it cleared an error; false for a child resting on none, or a Session this one did not
+   * launch.
+   */
+  dismiss(childSessionId: string): Promise<boolean>;
+  /**
+   * Calls `listener` each time a child's status changes from now on, whoever changed it (a run,
+   * the app's Dismiss, the command line), including children launched later. Returns its stop.
+   */
+  watch(listener: () => void): () => void;
 }
 
 /** `oppiHost().composerSuggestions`: one chat's composer suggestions. */

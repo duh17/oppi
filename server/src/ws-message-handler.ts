@@ -55,11 +55,12 @@ export interface WsMessageHandlerDeps {
   getModelCatalog: () => ModelInfo[];
   emitSessionSummary?: (session: Session) => void;
   /**
-   * Stop session (`stop_session`, the app's Stop) withdraws the messages held for the session
-   * while the server drains for a restart, as the HTTP stop does. Other stops (idle timeout,
-   * auto-stop) keep them: they start the session again after the restart.
+   * The owner's Stop (`SessionLifecycleService.stopSession`), which `stop_session` runs as the
+   * HTTP stop does: it withdraws the messages held for the session while the server drains for a
+   * restart, and dismisses the error the session rests on. Other stops (idle timeout, auto-stop)
+   * keep both.
    */
-  withdrawHeldInputs?: (sessionId: string) => void;
+  ownerStop: (session: Session) => Promise<void>;
   voiceCalls?: VoiceCallController;
   voiceMedia?: VoiceCallMediaCoordinator;
 }
@@ -784,8 +785,7 @@ export class WsMessageHandler {
     });
 
     try {
-      this.deps.withdrawHeldInputs?.(session.id);
-      await this.deps.sessions.stopSession(session.id);
+      await this.deps.ownerStop(session);
       if (requestId) {
         send(runtimeCommandSuccess("stop_session", requestId));
       }

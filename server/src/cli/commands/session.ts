@@ -412,6 +412,26 @@ export async function cmdSession(
       return;
     }
 
+    if (mode === "dismiss") {
+      const id = requireTarget(resolvedTargets, "session id is required");
+      const result = await call<{ dismissed?: boolean; session?: Partial<Session> }>(
+        `/sessions/${encodeURIComponent(id)}/dismiss`,
+        { method: "POST" },
+      );
+      const dismissed = result.dismissed === true;
+      output(
+        {
+          session_id: id,
+          dismissed,
+          ...(result.session?.programStatus
+            ? { program_status: result.session.programStatus }
+            : {}),
+        },
+        () => printSessionNotice(dismissed ? `dismissed ${id}` : `no error to dismiss on ${id}`),
+      );
+      return;
+    }
+
     if (mode === "search") {
       const query = flags.query?.trim() || positional.join(" ").trim();
       const hasTimeFilter = !!flags.since || !!flags.until;
@@ -566,7 +586,7 @@ export async function cmdSession(
     }
 
     throw new Error(
-      "Usage: oppi session list|get|create|import|send|abort|wait|read|events|trace|search|inspect|stop|resume|fork|delete|tool-output|trace-page|trace-outline",
+      "Usage: oppi session list|get|create|import|send|abort|wait|read|events|trace|search|inspect|stop|dismiss|resume|fork|delete|tool-output|trace-page|trace-outline",
     );
   } catch (err: unknown) {
     if (callerContext.signal?.aborted) throw err;
@@ -825,6 +845,7 @@ function sessionTargetsForMode(mode: string, positional: string[]): string[] {
       "trace",
       "inspect",
       "stop",
+      "dismiss",
       "delete",
       "resume",
       "fork",

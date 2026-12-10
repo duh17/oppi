@@ -33,8 +33,8 @@ export type Subagent = {
   /** Finished by a stop: its run was aborted, or its failure dismissed with Stop. */
   stopped?: boolean;
   /**
-   * A failure the owner dismissed from the pill: the child is untouched, the row no longer needs
-   * you, and it comes back only when a later run of the child fails again.
+   * A failure dismissed on the child's Session: the row no longer needs you, and it comes back only
+   * when a later run of the child fails again.
    */
   dismissed?: boolean;
   model?: string;
@@ -418,18 +418,35 @@ export function subagentGroups(subagents: Subagent[]): SubagentGroups {
 }
 
 /**
- * `rows` with the failures the owner dismissed no longer needing you: a dismissed child reads as
- * finished, under Recent or Earlier, and its Session is untouched. Its error stays on the row, as
- * it does for any failure, and its time stops: a finished row has no count to tick. A run that
- * ended after the dismissal failed again, so that row needs you again.
+ * What `applyDismissals` reads of a child's Session: its status as the session list shows it
+ * (`oppiHost().childSessions`), declared here because this file imports nothing of Oppi's.
+ */
+export interface ChildSessionStatus {
+  state: string;
+  since: number;
+}
+
+/**
+ * `rows` with the failures dismissed on the child's own Session no longer needing you: a Session
+ * that rests idle since its failed run ended was dismissed (Dismiss here or in the app, its Stop,
+ * or the one-time dismissal of old errors). A dismissed child reads as finished, under Recent or
+ * Earlier. Its error stays on the row, as it does for any failure, and its time stops: a finished
+ * row has no count to tick. A run that fails after the dismissal leaves its Session on that error,
+ * so that row needs you again. `saved` holds what an earlier version's Dismiss saved, by child, for
+ * a failure its Session never held: the same rule, by when that Dismiss was.
  */
 export function applyDismissals(
   rows: readonly Subagent[],
-  dismissed: Readonly<Record<string, number>>,
+  statuses: ReadonlyMap<string, ChildSessionStatus>,
+  saved: Readonly<Record<string, number>> = {},
 ): Subagent[] {
   return rows.map((row) => {
-    const at = dismissed[row.id];
-    if (at === undefined || row.state !== "error" || (row.finishedAt ?? 0) > at) return row;
+    if (row.state !== "error") return row;
+    const ended = row.finishedAt ?? 0;
+    const status = statuses.get(row.id);
+    const savedAt = saved[row.id];
+    const onSession = status?.state === "idle" && status.since >= ended;
+    if (!onSession && !(savedAt !== undefined && savedAt >= ended)) return row;
     const { since: _since, ...finished } = row;
     return { ...finished, state: "success" as const, dismissed: true };
   });

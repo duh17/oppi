@@ -9,20 +9,24 @@ enum SessionListActiveSectionKind: Equatable {
 /// What the list says about one row, resolved without this device's seen state: the section it lists in
 /// and the status it reads.
 struct SessionListClassification: Equatable, Sendable {
-    /// The section the row lists in. Nil exactly when the row is stopped, so it sits behind a thread's
-    /// stopped fold whatever its settled outcome reads.
+    /// The section the row lists in. Nil exactly when the row is stopped, unless it is a top-level session that
+    /// stopped on an error, so it sits behind a thread's stopped fold whatever its settled outcome reads.
     let section: SessionListActiveSectionKind?
     let status: SessionStatusKind
+    /// Whether the row stopped on an error it still holds (`Session.stoppedErrorReason`). A stopped error with
+    /// no reason, which servers before Dismiss sent for every old error, is not one: nothing could clear it.
+    let stoppedOnError: Bool
 
     /// Whether the row waits on the person: a blocked status on a row that lists live. A stopped row never
     /// does, however a lingering ask resolves it (`SessionStatusKind.resolve` leads with pending asks).
     var isBlocked: Bool { section != nil && status.isBlocked }
 
-    /// What a thread strip calls the row: a row with no section reads stopped, and a settled outcome reads
-    /// idle, since the strip has no Done. The strip's counts (`SessionThreadStripSummary.Bucket`) and its
-    /// headline both read this, so they agree on what a member is.
+    /// What a thread strip calls the row: a row with no section reads stopped, unless it is a subagent that
+    /// stopped on an error, which reads error until it is dismissed; a settled outcome reads idle, since the
+    /// strip has no Done. The strip's counts (`SessionThreadStripSummary.Bucket`) and its headline both read
+    /// this, so they agree on what a member is.
     var settledKind: SessionStatusKind {
-        guard section != nil else { return .stopped }
+        guard section != nil || stoppedOnError else { return .stopped }
         return status == .done ? .idle : status
     }
 }
@@ -107,8 +111,10 @@ struct SessionYourTurnOrder: Comparable, Sendable {
 }
 
 enum SessionListPresentation {
-    /// The list's classification of a row: Working = working. Your Turn = blocked, done, error, and idle.
-    /// A stopped session is in neither, whatever its settled outcome was. Whether a done or error outcome
+    /// The list's classification of a row: Working = working. Your Turn = blocked, done, error, and idle,
+    /// and a top-level session that stopped on an error (`Session.stoppedErrorReason`) until it is dismissed.
+    /// Any other stopped session is in neither, whatever its settled outcome was: a subagent's stopped error
+    /// counts as an error on its thread's strip, and does not lift its stopped thread into Your Turn. Whether a done or error outcome
     /// is seen does not move a row, so no seen state is needed; every summary that says what a set of rows
     /// holds reads this, so they all answer the same question.
     static func classify(
@@ -116,12 +122,19 @@ enum SessionListPresentation {
         attention: SessionListAttentionCounts = .none
     ) -> SessionListClassification {
         let status = SessionStatusKind.resolve(session: session, pendingAskCount: attention.askCount, seenAt: nil)
-        return SessionListClassification(section: section(for: session, status: status), status: status)
+        return SessionListClassification(
+            section: section(for: session, status: status),
+            status: status,
+            stoppedOnError: session.stoppedErrorReason != nil
+        )
     }
 
-    /// A stopped session is stopped however its program status reads: that is the fold's own test.
+    /// A stopped session is stopped however its program status reads, unless it is a top-level session that
+    /// stopped on an error: that is the fold's own test.
     private static func section(for session: Session, status: SessionStatusKind) -> SessionListActiveSectionKind? {
-        if session.status == .stopped { return nil }
+        if session.status == .stopped {
+            return session.stoppedErrorReason != nil && session.parentSessionId == nil ? .yourTurn : nil
+        }
         switch status {
         case .working: return .working
         case .stopped: return nil

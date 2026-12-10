@@ -136,11 +136,11 @@ describe("the subagents page", () => {
       ["Recent", true],
     ]);
     const [needsYou, working, recent] = page.sections;
-    // A failure is dismissed on its row, at its run's own end; a question is stopped.
+    // A failure is dismissed on its row; a question is stopped.
     // The row's swipe offers that action, with its values; there is no inline button.
     expect(needsYou!.rows.map((r) => [r.id, r.actions])).toEqual([
       ["ask", [{ id: STOP, values: { child: "ask" } }]],
-      ["fail", [{ id: "dismiss", values: { child: "fail", ended: "4000" } }]],
+      ["fail", [{ id: "dismiss", values: { child: "fail" } }]],
     ]);
     expect(needsYou!.rows.map((r) => r.action)).toEqual([undefined, undefined]);
     expect(needsYou!.rows[1]).toMatchObject({
@@ -474,14 +474,14 @@ describe("the subagents view of a chat", () => {
     await vi.waitFor(() =>
       expect(pills(app.replica("i1"))).toEqual(["Subagents \u00b7 1 working"]),
     );
-    // Both dismissed at their own runs' ends.
+    // Both dismissed on their own Sessions, which read idle; the view's old document stays empty.
+    for (const failed of [fail1!, fail2!])
+      expect(f.storage.getSession(failed.sessionId)?.programStatus?.state).toBe("idle");
     const { conversation } = parent.target();
-    const dismissed = (await conversation.snapshot(
-      SubagentDismissals,
-      conversation.conversationId,
-      context,
-    ))!.dismissed;
-    expect(Object.keys(dismissed).sort()).toEqual([fail1!.sessionId, fail2!.sessionId].sort());
+    expect(
+      (await conversation.snapshot(SubagentDismissals, conversation.conversationId, context))
+        ?.dismissed ?? {},
+    ).toEqual({});
 
     // Stop: the working child's Session stops, and with nothing live the pill goes.
     expect(await act(app, "w1", "c2", STOP, work!.sessionId)).toEqual({
@@ -494,14 +494,12 @@ describe("the subagents view of a chat", () => {
     });
     await vi.waitFor(() => expect(pills(app.replica("i1"))).toEqual([]), { timeout: 10_000 });
 
-    // After a restart the same documents say the same: the failures stay dismissed.
+    // After a restart the children's Sessions say the same: the failures stay dismissed.
     await f.restart();
     const after = await loadSubagents(parent.target().conversation, context);
     expect(after).toBeUndefined();
-    const again = (await parent
-      .target()
-      .conversation.snapshot(SubagentDismissals, conversation.conversationId, context))!.dismissed;
-    expect(again).toEqual(dismissed);
+    for (const failed of [fail1!, fail2!])
+      expect(f.storage.getSession(failed.sessionId)?.programStatus?.state).toBe("idle");
   }, 60_000);
 
   it("keeps two chats' children apart: Stop reaches only the chat's own child, though their conversation ids are the same", async () => {

@@ -26,13 +26,16 @@ export type BackendCompactionEnd = { reason: string; aborted: boolean; errorMess
  * A run's change as session and program status read it: `started` when one runs, `settled` once
  * no run follows (a run Oppi continues settles only if the continue starts none). Between them,
  * a progress report: the newest answer shown (the latest decides the run's outcome, so a retried
- * error is replaced by its retry), compactions that ended, and whether one still runs.
+ * error is replaced by its retry), compactions that ended, and whether one still runs. `failure`
+ * is why a run ended without an answer: its outcome is that error, unless an errored answer or
+ * compaction already said why.
  */
 export type BackendRunState =
   | "started"
   | "settled"
   | {
       answer?: { stopReason?: string; errorMessage?: string };
+      failure?: string;
       compactionsEnded: readonly BackendCompactionEnd[];
       compacting: boolean;
     };

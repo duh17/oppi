@@ -209,6 +209,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
         /// shell a device's folder terminal can reach. Nil from a server that does not say, which
         /// offers both as before.
         var host: HostCapability? = nil
+        /// `POST /sessions/{id}/dismiss`: clears the error a session stopped on, which the server keeps
+        /// until then. Missing means the app offers no Dismiss.
+        var sessionDismiss: CapabilityVersion? = nil
 
         /// The relay origin, when the server pushes and names an https relay (http only on
         /// loopback, for local testing).

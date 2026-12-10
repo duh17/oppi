@@ -982,23 +982,29 @@ describe("durable-native threads: pill, watch, and stop", () => {
     const child = byName("Failing");
     await until(() => f.storage.getSession(child.id)?.status === "stopped", "the child to stop");
 
+    // The stopped child keeps its error's line on its Session, which the app lists in Your Turn.
+    expect(f.storage.getSession(child.id)?.programStatus).toMatchObject({
+      state: "error",
+      message: "Bad request: the provider refused the tool schema",
+    });
+
     // The owner taps Dismiss: the view's own action, on the state the page was drawn from, with
     // the chat's real target — the path a tap takes.
     const target = chatTarget(f);
     const state: SubagentsState = (await loadSubagents(target.conversation, context))!;
-    const ended = (await failing())?.finishedAt;
-    expect(ended).toEqual(expect.any(Number));
     await subagentsView.actions![DISMISS]!.run(
-      { row: child.id, values: { child: child.id, ended: String(ended) } },
+      { row: child.id, values: { child: child.id } },
       { at: { page: "list", target }, state },
       context,
     );
 
-    // Saved at the failure's own end, not at the tap's clock, and the row keeps its error.
-    const stored = (await harness.snapshot(SubagentDismissals, parentConversation, context))
-      ?.dismissed;
-    expect(stored?.[child.id]).toBe(ended);
-    // The view's own read of both documents: the dismissal applied to the watcher's rows.
+    // Dismissed on the child's own Session, the one owner: it reads idle, in the list too, and
+    // the view's old document is not written.
+    expect(f.storage.getSession(child.id)?.programStatus?.state).toBe("idle");
+    expect(
+      (await harness.snapshot(SubagentDismissals, parentConversation, context))?.dismissed ?? {},
+    ).toEqual({});
+    // The view's read of the child's Session: the dismissal applied to the watcher's rows.
     const shown = async () => loadSubagents(target.conversation, context);
     const shownRow = async () => (await shown())?.rows.find((row) => row.id === child.id);
     expect(await shownRow()).toMatchObject({
@@ -1032,7 +1038,7 @@ describe("durable-native threads: pill, watch, and stop", () => {
     busyGate.open();
   }, 30_000);
 
-  it("keeps a failed child under Needs You with its error until the owner stops it", async () => {
+  it("keeps a failed child under Needs You with its error until it is dismissed, from anywhere", async () => {
     const f = await fixture(
       model(async ({ last, text }) => {
         if (text.includes("[session")) return fauxAssistantMessage("NOTED");
@@ -1062,10 +1068,131 @@ describe("durable-native threads: pill, watch, and stop", () => {
     await until(() => f.storage.getSession(child.id)?.status === "stopped", "the child to stop");
     expect((await rows())[0]?.state).toBe("error");
 
+    // A Dismiss from outside this chat (the list's swipe, `oppi session dismiss`) draws the
+    // chat's pill again: its watch follows the children's Sessions.
+    const target = chatTarget(f);
+    const changed = vi.fn();
+    const unwatch = subagentsView.watch!({ page: "list", target, summary: true }, changed, context);
+    // The watch reads which Session the chat is before it follows its children: until then, an
+    // unchanged status notice for the child, which the manager sends on any status change.
+    await vi.waitFor(() => {
+      f.manager.emit("program_status_change", f.storage.getSession(child.id));
+      expect(changed).toHaveBeenCalled();
+    });
+    changed.mockClear();
+    expect(f.manager.dismissError(child.id)?.changed).toBe(true);
+    expect(changed).toHaveBeenCalledOnce();
+    expect(await loadSubagents(target.conversation, context)).toBeUndefined();
+    // A Session that is not one of this chat's children does not draw it.
+    changed.mockClear();
+    f.manager.emit("program_status_change", f.storage.getSession(f.parent.id));
+    expect(changed).not.toHaveBeenCalled();
+    unwatch();
+    f.manager.emit("program_status_change", f.storage.getSession(child.id));
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it("keeps a failed child under Needs You until the owner stops it", async () => {
+    const f = await fixture(
+      model(async ({ last, text }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("STARTED");
+        if (text.includes("Delegate"))
+          return spawnCall({ task: "CHILD_TASK failing", name: "Failing" });
+        return fauxAssistantMessage("", {
+          stopReason: "error",
+          errorMessage: "Bad request: the provider refused the tool schema",
+        });
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    await f.manager.sendPrompt(f.parent.id, "Delegate in the background");
+    const harness = await f.harness();
+    const rows = async () => pillRowsOf(harness, conversationOf(f.storage, f.parent));
+    await until(async () => (await rows())[0]?.state === "error", "a failed row");
+    const child = f.storage.listSessions().find((session) => session.id !== f.parent.id)!;
+    await until(() => f.storage.getSession(child.id)?.status === "stopped", "the child to stop");
+
     // The owner's Stop does: nothing is live, so the pill goes away.
     await f.manager.recordOwnerStop(child.id);
     await until(async () => !pillShown(await rows()), "the failure dismissed");
   });
+
+  it("applies dismissals an earlier version saved in the view's document to the child's Session, once, and keeps one its Session cannot take", async () => {
+    const busyGate = gate();
+    const f = await fixture(
+      model(async ({ last, text, signal }) => {
+        if (text.includes("[session")) return fauxAssistantMessage("NOTED");
+        if (last.role === "toolResult") return fauxAssistantMessage("STARTED");
+        if (text.includes("Delegate many"))
+          return fauxAssistantMessage(
+            [
+              fauxToolCall("subagent", { action: "spawn", name: "Failing", task: "CHILD_TASK x" }),
+              fauxToolCall("subagent", { action: "spawn", name: "Old", task: "CHILD_TASK old" }),
+              fauxToolCall("subagent", { action: "spawn", name: "Busy", task: "CHILD_TASK busy" }),
+            ],
+            { stopReason: "toolUse" },
+          );
+        if (text.includes("CHILD_TASK busy")) {
+          await busyGate.wait(signal);
+          return fauxAssistantMessage("BUSY_DONE");
+        }
+        // Not a retryable error (a 429 would be retried first).
+        return fauxAssistantMessage("", {
+          stopReason: "error",
+          errorMessage: "Bad request: model not found",
+        });
+      }),
+    );
+    await f.manager.startSession(f.parent.id, f.workspace);
+    await f.manager.sendPrompt(f.parent.id, "Delegate many");
+    const harness = await f.harness();
+    const parentConversation = conversationOf(f.storage, f.parent);
+    const rows = async () => pillRowsOf(harness, parentConversation);
+    const child = (name: string) =>
+      f.storage.listSessions().find((session) => session.name === name)!;
+    const failedRow = async (name: string) => {
+      await until(
+        async () => (await rows()).find((row) => row.id === child(name)?.id)?.state === "error",
+        `${name}'s failed row`,
+      );
+      const row = (await rows()).find((item) => item.id === child(name).id)!;
+      await until(() => f.storage.getSession(row.id)?.status === "stopped", `${name} to stop`);
+      return row;
+    };
+    const failed = await failedRow("Failing");
+    const old = await failedRow("Old");
+    expect(f.storage.getSession(failed.id)?.programStatus?.state).toBe("error");
+    // A failure from before Sessions held such errors: its Session reads done.
+    const oldSession = f.storage.getSession(old.id)!;
+    f.storage.saveSession({
+      ...oldSession,
+      programStatus: { state: "done", since: oldSession.programStatus!.since },
+    });
+
+    // What an earlier version's Dismiss saved: each failure, at its run's end.
+    const conversation = await harness.conversation(parentConversation, context);
+    await conversation!.commit(async (tx) => {
+      const doc = await tx.doc(SubagentDismissals, parentConversation);
+      doc.dismissed[failed.id] = failed.finishedAt!;
+      doc.dismissed[old.id] = old.finishedAt!;
+    }, context);
+
+    const target = chatTarget(f);
+    const shown = await loadSubagents(target.conversation, context);
+    for (const id of [failed.id, old.id])
+      expect(shown?.rows.find((row) => row.id === id)).toMatchObject({
+        state: "success",
+        dismissed: true,
+      });
+    // Applied to the child's Session and removed; the one its Session could not take stays, and
+    // is still read as a dismissal.
+    expect(f.storage.getSession(failed.id)?.programStatus?.state).toBe("idle");
+    expect(
+      (await harness.snapshot(SubagentDismissals, parentConversation, context))?.dismissed,
+    ).toEqual({ [old.id]: old.finishedAt });
+    busyGate.open();
+  }, 30_000);
 
   it("keeps a child whose Session was deleted in a reattached pill, in list, and in wait", async () => {
     const f = await fixture(

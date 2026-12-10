@@ -271,9 +271,18 @@ final class SessionRowView: UIView {
         let session = presentation.session
         let colors = style.colors
 
+        // The line under the title: a search match, else why a session stopped on an error.
         if let snippet = presentation.searchSnippet {
             snippetLabel.setHiddenIfChanged(false)
             snippetLabel.attributedText = SessionRowText.snippet(snippet, color: colors.fgDim, highlight: colors.yellow)
+            snippetLabel.accessibilityIdentifier = nil
+        } else if let reason = session.stoppedErrorReason {
+            snippetLabel.setHiddenIfChanged(false)
+            snippetLabel.attributedText = NSAttributedString(string: reason, attributes: [
+                .font: UIFont.scaled(.caption1),
+                .foregroundColor: colors.fgDim,
+            ])
+            snippetLabel.accessibilityIdentifier = "session.errorReason.\(session.id)"
         } else {
             snippetLabel.setHiddenIfChanged(true)
         }

@@ -114,6 +114,28 @@ struct SessionThreadStripSummaryTests {
         #expect(settled.quietText == "1 idle · 4 stopped")
     }
 
+    /// A member that stopped on an error is an error on the strip, with a dot, not one of the stopped: it is
+    /// not folded away until someone dismisses it.
+    @Test func aMemberStoppedOnAnErrorCountsAsAnError() {
+        var failed = session("failed", .stopped)
+        failed.programStatus = ProgramStatus(state: .error, message: "429 quota", since: Date(timeIntervalSince1970: 2_000))
+        let result = summary(children: [failed, session("plain-stopped", .stopped)])
+
+        #expect(result.text == "1 error · 1 stopped")
+        #expect(result.dots == [.error])
+    }
+
+    /// A stopped error with no message is what servers before Dismiss sent for every old error: nothing can
+    /// dismiss it, so it is one of the stopped, never a red count that would not clear.
+    @Test func aMemberStoppedOnAnErrorWithNoMessageCountsAsStopped() {
+        var older = session("older", .stopped)
+        older.programStatus = ProgramStatus(state: .error, since: Date(timeIntervalSince1970: 2_000))
+        let result = summary(children: [older, session("plain-stopped", .stopped)])
+
+        #expect(result.text == "2 stopped")
+        #expect(result.dots.isEmpty)
+    }
+
     /// A thread whose members are all active has nothing the dots leave out: no words on the drawn line.
     @Test func aThreadOfOnlyActiveMembersDrawsNoCountWords() {
         #expect(summary([.working, .question, .error]).quietText.isEmpty)

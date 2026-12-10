@@ -533,86 +533,92 @@ describe("identity module", () => {
       expected: { version: 1, maxFileBytes: 123, maxTurnBytes: 456 },
     },
     { caps: "no caps (free disk space limits uploads)", uploadStore: {}, expected: { version: 1 } },
-  ])("advertises uploadProtocol with $caps in GET /server/info", async ({ uploadStore, expected }) => {
-    const ctx = {
-      storage: {
-        getConfig: vi.fn(() => ({
-          configVersion: 2,
-          uploadStore,
-          images: {
-            autoResize: true,
-          },
-        })),
-        listWorkspaces: vi.fn(() => []),
-        listSessions: vi.fn(() => []),
-      },
-      sessions: {
-        getActiveSessionIds: vi.fn(() => new Set()),
-        durableSessionsAvailable: () => false,
-      },
-      sessionRuntimes: {
-        getActiveSessionIds: vi.fn(() => new Set()),
-      },
-      skillRegistry: {
-        list: vi.fn(() => []),
-      },
-      getModelCatalog: vi.fn(() => []),
-      voiceBackendHealth: makeUnconfiguredVoiceBackendHealth(),
-      serverStartedAt: Date.now(),
-      serverVersion: "test",
-      piVersion: "test",
-    } as unknown as RouteContext;
+  ])(
+    "advertises uploadProtocol with $caps in GET /server/info",
+    async ({ uploadStore, expected }) => {
+      const ctx = {
+        storage: {
+          getConfig: vi.fn(() => ({
+            configVersion: 2,
+            uploadStore,
+            images: {
+              autoResize: true,
+            },
+          })),
+          listWorkspaces: vi.fn(() => []),
+          listSessions: vi.fn(() => []),
+        },
+        sessions: {
+          getActiveSessionIds: vi.fn(() => new Set()),
+          durableSessionsAvailable: () => false,
+        },
+        sessionRuntimes: {
+          getActiveSessionIds: vi.fn(() => new Set()),
+        },
+        skillRegistry: {
+          list: vi.fn(() => []),
+        },
+        getModelCatalog: vi.fn(() => []),
+        voiceBackendHealth: makeUnconfiguredVoiceBackendHealth(),
+        serverStartedAt: Date.now(),
+        serverVersion: "test",
+        piVersion: "test",
+      } as unknown as RouteContext;
 
-    const dispatch = createIdentityRoutes(ctx, createRouteHelpers());
-    const res = makeResponse();
+      const dispatch = createIdentityRoutes(ctx, createRouteHelpers());
+      const res = makeResponse();
 
-    const handled = await dispatch({
-      method: "GET",
-      path: "/server/info",
-      url: new URL("http://localhost/server/info"),
-      req: {} as never,
-      res: res as never,
-    });
+      const handled = await dispatch({
+        method: "GET",
+        path: "/server/info",
+        url: new URL("http://localhost/server/info"),
+        req: {} as never,
+        res: res as never,
+      });
 
-    expect(handled).toBe(true);
-    expect(res.statusCode).toBe(200);
-    const body = JSON.parse(res.body) as {
-      uploadProtocol: { version: number; maxFileBytes?: number; maxTurnBytes?: number };
-      images: { autoResize: boolean };
-      capabilities: {
-        extensionNativeUI: {
-          version: number;
-          capabilities: string[];
+      expect(handled).toBe(true);
+      expect(res.statusCode).toBe(200);
+      const body = JSON.parse(res.body) as {
+        uploadProtocol: { version: number; maxFileBytes?: number; maxTurnBytes?: number };
+        images: { autoResize: boolean };
+        capabilities: {
+          extensionNativeUI: {
+            version: number;
+            capabilities: string[];
+          };
+          workspaceFileEditing: { version: number; maxBytes: number };
+          skillFileEditing: { version: number; maxBytes: number };
+          piFileEditing: { version: number; maxBytes: number };
+          sessionDismiss: { version: number };
         };
-        workspaceFileEditing: { version: number; maxBytes: number };
-        skillFileEditing: { version: number; maxBytes: number };
-        piFileEditing: { version: number; maxBytes: number };
       };
-    };
-    expect(body.uploadProtocol).toEqual(expected);
-    expect(body.images).toEqual({ autoResize: true });
-    expect(body.capabilities.extensionNativeUI).toEqual({
-      version: 1,
-      capabilities: [
-        "extension-native-ui:v1:text-fallback",
-        "extension-native-ui:v1:prompt-native",
-        "extension-native-ui:v1:surface-native",
-        "extension-native-ui:v1:osc8-links",
-      ],
-    });
-    expect(body.capabilities.workspaceFileEditing).toEqual({
-      version: 1,
-      maxBytes: 1_048_576,
-    });
-    expect(body.capabilities.skillFileEditing).toEqual({
-      version: 1,
-      maxBytes: 1_048_576,
-    });
-    expect(body.capabilities.piFileEditing).toEqual({
-      version: 1,
-      maxBytes: 1_048_576,
-    });
-  });
+      expect(body.uploadProtocol).toEqual(expected);
+      // Apps offer Dismiss on a stopped error only where this is advertised.
+      expect(body.capabilities.sessionDismiss).toEqual({ version: 1 });
+      expect(body.images).toEqual({ autoResize: true });
+      expect(body.capabilities.extensionNativeUI).toEqual({
+        version: 1,
+        capabilities: [
+          "extension-native-ui:v1:text-fallback",
+          "extension-native-ui:v1:prompt-native",
+          "extension-native-ui:v1:surface-native",
+          "extension-native-ui:v1:osc8-links",
+        ],
+      });
+      expect(body.capabilities.workspaceFileEditing).toEqual({
+        version: 1,
+        maxBytes: 1_048_576,
+      });
+      expect(body.capabilities.skillFileEditing).toEqual({
+        version: 1,
+        maxBytes: 1_048_576,
+      });
+      expect(body.capabilities.piFileEditing).toEqual({
+        version: 1,
+        maxBytes: 1_048_576,
+      });
+    },
+  );
 
   it("tells only the owner (the local socket) which process answers and whether its listener is bound", async () => {
     const ctx = {

@@ -1421,6 +1421,7 @@ const HELP_TOPICS: HelpTopic[] = [
       { name: "search <query>", summary: "search session content" },
       { name: "inspect <id>", summary: "inspect selected turns from a session trace" },
       { name: "stop <id>", summary: "stop a session" },
+      { name: "dismiss <id>", summary: "clear the error a session stopped on" },
       { name: "resume <id>", summary: "resume a stopped session" },
       { name: "fork <id>", summary: "fork a session from a trace entry" },
       { name: "delete <id>", summary: "delete a session" },
@@ -1648,6 +1649,18 @@ const HELP_TOPICS: HelpTopic[] = [
     arguments: [{ name: "<id>", summary: "session id or unique prefix" }],
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     examples: [{ command: "oppi session stop 11111111-1111-4111-8111-111111111111 --json" }],
+  },
+  {
+    path: ["session", "dismiss"],
+    title: "Dismiss session error",
+    summary: "Clear the error a session's last run ended on, so it reads idle.",
+    usage: "oppi session dismiss <id> [--json]",
+    arguments: [{ name: "<id>", summary: "session id or unique prefix" }],
+    flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
+    notes: [
+      "A session keeps the first line of the error it stopped on, and lists under Your Turn, until it is dismissed. Stopping a session dismisses its error too. A session without an error is left as it is.",
+    ],
+    examples: [{ command: "oppi session dismiss 11111111-1111-4111-8111-111111111111 --json" }],
   },
   {
     path: ["session", "search"],

@@ -7,8 +7,8 @@ import Foundation
 ///
 /// Both read the list's own classification of a member, without this device's seen state
 /// (`SessionListPresentation.classify`). A member counts as stopped exactly when the thread's own listing
-/// folds it into stopped (`SessionThreadRollup.listing`), so the strip's stopped count is the fold's count;
-/// every other member is live and reads as needs you (any blocked kind), error, working, or idle. Opening
+/// folds it into stopped (`SessionThreadRollup.listing`) and it did not stop on an error, which counts as
+/// an error until it is dismissed; every other member is live and reads as needs you (any blocked kind), error, working, or idle. Opening
 /// or seeing a member therefore never changes the strip, and a settled outcome is idle here whether or not
 /// the person has seen it: the strip has no "done".
 ///
@@ -86,8 +86,8 @@ struct SessionThreadStripSummary: Equatable, Sendable {
     init(descendants: some Sequence<Session>, classify: (Session) -> SessionListClassification) {
         var countByBucket: [Bucket: Int] = [:]
         for member in descendants {
-            // `settledKind` is the strip's one rule for what a member reads: stopped with no section, idle
-            // for a settled outcome.
+            // `settledKind` is the strip's one rule for what a member reads: stopped with no section (an
+            // error it stopped on aside), idle for a settled outcome.
             countByBucket[Bucket(classify(member).settledKind), default: 0] += 1
         }
         counts = Bucket.allCases.compactMap { bucket in

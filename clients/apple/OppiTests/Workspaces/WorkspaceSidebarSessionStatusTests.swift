@@ -125,16 +125,20 @@ struct WorkspaceSidebarSessionStatusTests {
             _ id: String,
             _ status: SessionStatus,
             _ state: ProgramStatusState,
-            kind: ProgramStatusKind? = nil
+            kind: ProgramStatusKind? = nil,
+            message: String? = nil
         ) -> Session {
             makeTestSession(
                 id: id,
                 status: status,
-                programStatus: ProgramStatus(state: state, kind: kind, since: since),
+                programStatus: ProgramStatus(state: state, kind: kind, message: message, since: since),
                 messageCount: 1,
                 firstMessage: "go"
             )
         }
+        // A subagent that stopped on an error counts on its thread's strip, not in Your Turn or here.
+        var stoppedChild = session("stopped-child-error", .stopped, .error, message: "429 quota")
+        stoppedChild.parentSessionId = "parent"
         let status = WorkspaceSidebarSessionStatus(sessions: [
             session("approval", .ready, .blocked, kind: .permission),
             session("signin", .ready, .blocked, kind: .auth),
@@ -143,10 +147,13 @@ struct WorkspaceSidebarSessionStatusTests {
             session("stopped-done", .stopped, .done),
             session("stopped-error", .stopped, .error),
             session("stopped-idle", .stopped, .idle),
+            // Stopped on an error the server kept: in Your Turn until dismissed, so it counts.
+            session("stopped-on-error", .stopped, .error, message: "429 quota"),
+            stoppedChild,
         ])
 
         #expect(status.blockedCount == 2)
-        #expect(status.errorCount == 0)
+        #expect(status.errorCount == 1)
         #expect(status.workingCount == 0)
         #expect(status.doneCount == 2)
     }

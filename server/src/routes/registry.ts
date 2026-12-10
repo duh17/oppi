@@ -968,6 +968,13 @@ const rawApiRouteSpecs = [
   },
   {
     method: "POST",
+    path: "/sessions/{sessionId}/dismiss",
+    operationId: "dismissSession",
+    surface: "core",
+    auth: "owner",
+  },
+  {
+    method: "POST",
     path: "/icon-assets",
     operationId: "createIconAsset",
     surface: "core",

@@ -414,6 +414,18 @@ describe("oppi local API commands", () => {
           json({ ok: true, session: { id: "sess-1", status: "stopped" } });
           return;
         }
+        if (method === "POST" && url.pathname === "/sessions/sess-1/dismiss") {
+          json({
+            ok: true,
+            dismissed: true,
+            session: {
+              id: "sess-1",
+              status: "stopped",
+              programStatus: { state: "idle", since: 5 },
+            },
+          });
+          return;
+        }
         if (method === "POST" && url.pathname === "/workspaces/ws-1/sessions/sess-1/resume") {
           json({ session: { id: "sess-1", workspaceId: "ws-1", status: "ready" } });
           return;
@@ -716,6 +728,10 @@ describe("oppi local API commands", () => {
         {
           args: ["session", "stop", "sess-1", "--json"],
           expected: ["GET /sessions?idPrefix=sess-1", "POST /sessions/sess-1/stop"],
+        },
+        {
+          args: ["session", "dismiss", "sess-1", "--json"],
+          expected: ["GET /sessions?idPrefix=sess-1", "POST /sessions/sess-1/dismiss"],
         },
         {
           args: [

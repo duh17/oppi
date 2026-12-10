@@ -75,6 +75,7 @@ const MUTATING_AND_LIFECYCLE_HELP_PATHS = [
   ["session", "send"],
   ["session", "abort"],
   ["session", "stop"],
+  ["session", "dismiss"],
   ["session", "resume"],
   ["session", "fork"],
   ["session", "delete"],

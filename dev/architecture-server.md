@@ -50,6 +50,7 @@ A managed session runs on classic (`sdk-backend.ts`), Pi's own runtime and the d
 - `Storage.saveSession` re-derives every `stopped` and `error` row from the stored outcome (persisted as `program_status_json`), so a stop of a disconnected mirror never leaves `working`/`blocked`; `starting` rows are excluded so a stop mid-start keeps the last outcome.
 - Lifecycle `Session.status` stays for controls; list summaries, pushes, and `oppi session wait` read program status. The `message` is never a prompt. `editor` dialogs count as blocking replies (`isPendingUserReplyRequest`).
 - `session.pendingWake` (`SessionManager.awaitsNextTurn`) is derived per request on a live session snapshot and never stored.
+- A stopped session keeps an error with its first line (never without one) until a Dismiss (`SessionRuntimes.dismissError`, in the runtime that owns the session: `POST /sessions/{id}/dismiss`, `oppiHost().childSessions`) or the owner's Stop makes it `idle`. A durable run that ends without an answer for a reason the session did not choose (`DurableBackend`, `runFailure`) is such an error unless an errored answer said why first; a run cut short by the stop is `idle`. `stopped_error_dismissal_v1` dismissed the errors stopped sessions held before, once per data directory.
 
 ## Push
 

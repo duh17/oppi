@@ -271,6 +271,12 @@ extension APIClient {
         return try await getSessionRecord(sessionId: sessionId)
     }
 
+    /// Dismiss the error a session stopped on (`capabilities.sessionDismiss`): it reads idle.
+    func dismissSession(sessionId: String) async throws -> Session {
+        struct Response: Decodable { let session: Session }
+        return try await post("/sessions/\(sessionId)/dismiss", body: EmptyBody(), as: Response.self).session
+    }
+
     /// Delete a session permanently.
     func deleteSession(scope: SessionRouteScope, sessionId: String) async throws {
         _ = try await delete(focusedSessionPath(scope: scope, sessionId: sessionId))

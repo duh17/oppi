@@ -1,6 +1,7 @@
 import type { AgentRuntimeTransport } from "./agent-runtime-transport.js";
 import { stopInternalUrl, viewInternalUrl } from "./durable-internal-urls.js";
 import type { PiTuiMirrorRuntime } from "./pi-tui-mirror-runtime.js";
+import type { DismissedSession } from "./session-broadcast.js";
 import type { SessionManager } from "./sessions.js";
 import type { Storage } from "./storage.js";
 import type { LiveEntryRendererSet, TraceEvent } from "./trace.js";
@@ -199,6 +200,13 @@ export class SessionRuntimes implements AgentRuntimeTransport {
 
   stopSession: AgentRuntimeTransport["stopSession"] = (sessionId) =>
     this.runtimeFor(sessionId).stopSession(sessionId);
+
+  /** Dismiss (`SessionBroadcaster.dismissError`) in the runtime whose status the session reads. */
+  dismissError(sessionId: string): DismissedSession | undefined {
+    return this.isPiTui(this.storage.getSession(sessionId))
+      ? this.piTui.dismissError(sessionId)
+      : this.oppi.dismissError(sessionId);
+  }
 
   getActiveSession: AgentRuntimeTransport["getActiveSession"] = (sessionId) => {
     const session = this.storage.getSession(sessionId);

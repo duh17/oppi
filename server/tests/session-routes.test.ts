@@ -317,6 +317,7 @@ describe("sessions module", () => {
       sessionRuntimes: {
         isSessionConnected: vi.fn(() => false),
         stopSession,
+        dismissError: vi.fn(),
       },
       ensureSessionContextWindow: vi.fn((s: unknown) => s),
     } as unknown as RouteContext;
@@ -1437,11 +1438,7 @@ describe("sessions module", () => {
       ensureSessionContextWindow: vi.fn((s: unknown) => s),
     } as unknown as RouteContext;
     const dispatch = createSessionRoutes(ctx, createRouteHelpers());
-    const paths = [
-      "/workspaces/ws-1/sessions/s1/events",
-      "/sessions/s1/events",
-      "/sessions/s1",
-    ];
+    const paths = ["/workspaces/ws-1/sessions/s1/events", "/sessions/s1/events", "/sessions/s1"];
 
     for (const path of paths) {
       const res = makeResponse();
@@ -1617,10 +1614,7 @@ describe("sessions module", () => {
       sessionRuntimes: { getCatchUp },
     } as unknown as RouteContext;
     const dispatch = createSessionRoutes(ctx, createRouteHelpers());
-    const paths = [
-      "/workspaces/ws-1/sessions/missing/events",
-      "/sessions/missing/events",
-    ];
+    const paths = ["/workspaces/ws-1/sessions/missing/events", "/sessions/missing/events"];
     for (const path of paths) {
       const res = makeResponse();
       const handled = await dispatch({
@@ -1801,6 +1795,7 @@ describe("sessions module", () => {
         awaitsNextTurn: vi.fn(async () => false),
         isSessionConnected: vi.fn(() => true),
         stopSession: vi.fn(async () => undefined),
+        dismissError: vi.fn(),
       },
       sessions: {
         mobileRenderer: new MobileRendererRegistry(),

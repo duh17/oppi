@@ -180,6 +180,11 @@
       "owner": "SV1 server composition root",
       "reason": "The composition root stays; the WS registry and HTTP gate are out, and upload GC and Bonjour come out with SV1."
     },
+    "server/src/sessions.ts": {
+      "budget": 1503,
+      "owner": "SessionManager facade",
+      "reason": "The facade's public entry points (Dismiss among them) delegate to its coordinators, which hold the logic; a split of the facade is its own change."
+    },
     "server/src/session-protocol.ts": {
       "budget": 1600,
       "owner": "SP1 session protocol modules",

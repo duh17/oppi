@@ -126,6 +126,15 @@ final class SessionInboxViewController: UIViewController {
             let pending = PendingDelete(serverId: item.serverId, routeScope: routeScope, session: session)
             return { [weak self] in self?.confirmDelete(pending) }
         },
+        dismiss: { [weak self] session in
+            guard let self, let connection = item(for: session)?.connection,
+                  connection.sessionDismissAvailable else { return nil }
+            return { [weak self] in
+                Task { @MainActor in
+                    await SessionListLifecycle.dismiss(session, connection: connection) { self?.showError($0) }
+                }
+            }
+        },
         lockTarget: { [weak self] session in
             self?.root.windowServerId.map { ScopedLockTarget.session(session, serverId: $0) }
         },

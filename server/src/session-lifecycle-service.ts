@@ -248,6 +248,7 @@ export interface SessionLifecycleServiceDeps {
     | "refreshSessionState"
     | "stopSession"
     | "stopSessionIfActive"
+    | "dismissError"
   >;
   ensureSessionContextWindow: (session: Session) => Session;
   deleteSearchIndexSession?: (sessionId: string) => void;
@@ -848,6 +849,9 @@ export class SessionLifecycleService {
     // The owner's Stop, not an idle child's auto-stop: it also dismisses a failure the parent's
     // subagent pill keeps under Needs You.
     if (session.serverDurable) await this.deps.sessions.recordOwnerStop(session.id);
+    // A person who stops a session has seen how its last run ended: it rests idle, not on an
+    // error (an auto-stop keeps the error for the list to show).
+    this.deps.sessionRuntimes.dismissError(session.id);
 
     const updatedSession = this.deps.storage.getSession(session.id);
     return {

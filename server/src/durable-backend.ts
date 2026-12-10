@@ -926,7 +926,25 @@ export class DurableBackend implements AgentBackend {
               compacting: frame.compacting ?? this.events.isCompacting,
             }
           : undefined;
-      if (frame.newRun && progress) this.onRunState(progress);
+      // A run that ended without an answer for a reason the session did not choose (no model, a
+      // fault, a turn or restart limit) ends on that error, unless an errored answer or compaction
+      // said why first, so the Session holds it until a Dismiss. A host stop Oppi continues is no
+      // failure the user sees.
+      const failure = frame.runFailure;
+      const continued = failure?.reason === "interrupted" && frame.continuation !== undefined;
+      const failedWith =
+        failure && !continued && failure.reason !== "reset" ? runFailureText(failure) : undefined;
+      // A frame that also starts the next run ends the old one first, so its result and failure
+      // stay the old run's and the new run decides its own outcome.
+      if (frame.newRun) {
+        if (progress) this.onRunState(progress);
+        if (failedWith !== undefined)
+          this.onRunState({
+            failure: failedWith,
+            compactionsEnded: [],
+            compacting: this.events.isCompacting,
+          });
+      }
       if (frame.runStarted) this.onRunState("started");
       for (const pi of frame.events) {
         if (this.disposed) return;
@@ -939,7 +957,15 @@ export class DurableBackend implements AgentBackend {
           this.shownRunErrors.add(`Compaction failed: ${pi.errorMessage}`);
         this.onEvent(pi);
       }
-      if (!frame.newRun && progress) this.onRunState(progress);
+      if (!frame.newRun) {
+        if (progress) this.onRunState(progress);
+        if (failedWith !== undefined)
+          this.onRunState({
+            failure: failedWith,
+            compactionsEnded: [],
+            compacting: this.events.isCompacting,
+          });
+      }
       // After the ended run's events, so a stop confirms at its end first. A run Oppi continues
       // settles below, if at all.
       if (frame.settled) this.onRunState("settled");
@@ -996,9 +1022,7 @@ export class DurableBackend implements AgentBackend {
       // A run that ended without an answer gets its card here, whoever submitted its inputs (a
       // background job's follow-up, a reporter); the request id makes the controller's own write
       // for its prompts a no-op. The live error is the card's text, written or not, once per run.
-      // A host stop Oppi continues is no failure the user sees: no error, no card.
-      const failure = frame.runFailure;
-      const continued = failure?.reason === "interrupted" && frame.continuation !== undefined;
+      // A continued host stop gets no error and no card.
       if (failure && !continued) {
         this.showRunError(runFailureText(failure));
         try {

@@ -532,6 +532,10 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       },
       capabilities: {
         sessionStream: { version: 1 },
+        // A session that stops on an error keeps its first line, and `POST /sessions/{id}/dismiss`
+        // (`oppi session dismiss`) clears it: the session reads idle. A client offers Dismiss and
+        // lists stopped errors with the live ones only when this is here.
+        sessionDismiss: { version: 1 },
         // `GET /schedules/calendar`: past runs with their sessions' outcomes, and upcoming
         // occurrences expanded from each schedule's trigger.
         scheduleCalendar: { version: 1 },

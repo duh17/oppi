@@ -47,7 +47,7 @@ import {
   createSessionCoordinatorBundle,
   type SessionCoordinatorBundle,
 } from "./session-coordinators.js";
-import type { SessionCatchUpResponse } from "./session-broadcast.js";
+import type { DismissedSession, SessionCatchUpResponse } from "./session-broadcast.js";
 import { type SessionStartActiveSession } from "./session-start.js";
 import { type SessionStateActiveSession } from "./session-state.js";
 import { createLogger } from "./logger.js";
@@ -248,6 +248,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
         activeSession: (sessionId) => this.getActiveSession(sessionId),
         sessionNaming: () => this.sessionNaming,
         ownerStop: () => this.ownerStop,
+        sessions: this,
         notifyPort: () => this.notifyPort,
         liveVoiceSpeech: () => this.liveVoiceSpeech,
         liveStreams: () => this.liveStreams,
@@ -697,6 +698,11 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   /** The owner's Stop of a durable session (`recordOwnerStop`); auto-stop does not call it. */
   async recordOwnerStop(sessionId: string): Promise<void> {
     await this.durableAccess.withDurableConversation(sessionId, recordOwnerStop);
+  }
+
+  /** Dismiss: a session resting on an error reads idle (`SessionBroadcaster.dismissError`). */
+  dismissError(sessionId: string): DismissedSession | undefined {
+    return this.broadcaster.dismissError(this.sessionKey(sessionId));
   }
 
   /**

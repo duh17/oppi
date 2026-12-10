@@ -31,6 +31,14 @@ export interface DurableHarnessOwner {
   sessionNaming: () => DurableSessionNaming | null;
   /** The owner's Stop of a Session, as the app's Stop runs it; null until the server injects it. */
   ownerStop: () => ((sessionId: string) => Promise<void>) | null;
+  /**
+   * The SessionManager: its Dismiss of a Session (`dismissError`), and its program status changes
+   * (`program_status_change`), which `oppiHost().childSessions` watchers follow.
+   */
+  sessions: {
+    dismissError(sessionId: string): { changed: boolean } | undefined;
+    on(event: "program_status_change", listener: (session: Session) => void): unknown;
+  };
   notifyPort: () => SessionNotifyPort | null;
   liveVoiceSpeech: () => LiveVoiceSpeech | null;
   /** The server's live streams, what `oppiHost().liveStreams(env)` publishes into. */
@@ -82,6 +90,13 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
   // A running Session's record is newer than the stored one until it is saved.
   const sessionOf = (sessionId: string): Session | undefined =>
     owner.activeSession(sessionId) ?? storage.getSession(sessionId);
+  // `oppiHost().childSessions(...).watch` listeners, by the parent Session they follow: one
+  // manager listener for all of them.
+  const childWatchers = new Map<string, Set<() => void>>();
+  owner.sessions.on("program_status_change", (session) => {
+    const parent = session.launch?.parentSessionId;
+    for (const changed of (parent && childWatchers.get(parent)) || []) changed();
+  });
   runtime.bind({
     extensionSwitches: () => storage.getConfig().experimental?.durableExtensions ?? {},
     pluginImages: (images) => storage.holdPluginIconAssets(images.map((image) => image.bytes)),
@@ -123,6 +138,33 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
         if (!stop) throw new Error("The server cannot stop sessions yet");
         await stop(childSessionId);
         return true;
+      },
+      childStatuses: (parentSessionId) =>
+        new Map(
+          storage.listChildSessions(parentSessionId).flatMap((child) => {
+            const status = sessionOf(child.id)?.programStatus;
+            if (!status) return [];
+            const { state, message, since } = status;
+            return [
+              [child.id, message === undefined ? { state, since } : { state, message, since }],
+            ];
+          }),
+        ),
+      // Only a Session the parent launched, as for Stop.
+      dismissChild: (parentSessionId, childSessionId) =>
+        sessionOf(childSessionId)?.launch?.parentSessionId === parentSessionId &&
+        (owner.sessions.dismissError(childSessionId)?.changed ?? false),
+      watchChildren: (parentSessionId, changed) => {
+        const watchers = childWatchers.get(parentSessionId) ?? new Set();
+        // Its own function, so one listener added twice stops each time on its own.
+        const listener = (): void => changed();
+        watchers.add(listener);
+        childWatchers.set(parentSessionId, watchers);
+        return () => {
+          watchers.delete(listener);
+          if (watchers.size === 0 && childWatchers.get(parentSessionId) === watchers)
+            childWatchers.delete(parentSessionId);
+        };
       },
       parentOf: (sessionId) => sessionOf(sessionId)?.launch?.parentSessionId,
     },

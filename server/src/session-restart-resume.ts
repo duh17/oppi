@@ -31,7 +31,7 @@ import type { DurableHarness, SessionHost } from "./durable-harness.js";
 import { durableStoreLockStaleInMs } from "./durable-store-lock.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { createLogger } from "./logger.js";
-import { syncProgramStatus } from "./program-status.js";
+import { dismissProgramError, syncProgramStatus } from "./program-status.js";
 import {
   canResumeAfterServerRestart as canResumeAfterRestart,
   SessionWorktreeGoneError,
@@ -62,6 +62,7 @@ type RestartStorage = Pick<
 >;
 
 const PROGRAM_STATUS_BACKFILL_MIGRATION = "program_status_backfill_v1";
+export const STOPPED_ERROR_DISMISSAL_MIGRATION = "stopped_error_dismissal_v1";
 
 /**
  * How many queued sessions (or durable stores) startup brings back at once: enough that a wake
@@ -156,6 +157,18 @@ export function queueOrphanedSessionsForRestart(
     for (const session of storage.listSessions()) {
       if (session.programStatus) continue;
       syncProgramStatus({ session }, session.lastActivity);
+      storage.saveSession(session);
+    }
+    return true;
+  });
+  // Before a stopped session kept its error's line, the list folded every stopped error away.
+  // Once per data directory those old errors are dismissed, so none lists as new under Your Turn.
+  storage.runMigrationOnceSync(STOPPED_ERROR_DISMISSAL_MIGRATION, () => {
+    for (const session of storage.listSessions()) {
+      if (session.status !== "stopped") continue;
+      const host = { session };
+      if (!dismissProgramError(host)) continue;
+      syncProgramStatus(host, nowMs);
       storage.saveSession(session);
     }
     return true;

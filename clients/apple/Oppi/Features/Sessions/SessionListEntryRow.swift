@@ -16,6 +16,9 @@ struct SessionListRowActions {
     var resumes: (Session) -> Bool = { _ in true }
     /// Nil when this list cannot delete the session.
     let delete: (Session) -> (() -> Void)?
+    /// Dismisses the error the session stopped on; nil where the list's server offers no Dismiss
+    /// (`ServerConnection.sessionDismissAvailable`). Offered only on a row with that error.
+    var dismiss: (Session) -> (() -> Void)? = { _ in nil }
     /// The row's lock scope; nil when the list has no server.
     let lockTarget: (Session) -> ScopedLockTarget?
     /// The row's Pin or Unpin, read when the swipe or menu opens; nil where

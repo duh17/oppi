@@ -321,6 +321,9 @@ extension APIClientEndpoint {
         APIClientEndpoint("stopSession(workspace)") {
             _ = try? await $0.stopSession(scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session)
         },
+        APIClientEndpoint("dismissSession") {
+            _ = try? await $0.dismissSession(sessionId: Placeholder.session)
+        },
         APIClientEndpoint("deleteSession(workspace)") {
             try? await $0.deleteSession(scope: .workspace(Placeholder.workspace), sessionId: Placeholder.session)
         },

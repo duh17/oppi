@@ -161,6 +161,14 @@ final class WorkspaceDetailViewController: UIViewController {
         delete: { [weak self] session in
             { [weak self] in self?.confirmDelete(session) }
         },
+        dismiss: { [weak self] session in
+            guard let connection = self?.connection, connection.sessionDismissAvailable else { return nil }
+            return { [weak self] in
+                Task { @MainActor in
+                    await SessionListLifecycle.dismiss(session, connection: connection) { self?.showError($0) }
+                }
+            }
+        },
         lockTarget: { [serverId] session in .session(session, serverId: serverId) },
         pin: { [weak self] session in
             PinMenu.sessionRowToggle(session, connection: self?.connection, view: self?.viewIfLoaded)

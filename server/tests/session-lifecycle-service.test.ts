@@ -154,6 +154,7 @@ function makeService(
   startSession: ReturnType<typeof vi.fn>;
   stopSession: ReturnType<typeof vi.fn>;
   recordOwnerStop: ReturnType<typeof vi.fn>;
+  dismissError: ReturnType<typeof vi.fn>;
   stopSessionIfActive: ReturnType<typeof vi.fn>;
   isSessionConnected: ReturnType<typeof vi.fn>;
   getSessionSnapshot: ReturnType<typeof vi.fn>;
@@ -256,6 +257,7 @@ function makeService(
     if (options.stopError) throw options.stopError;
   });
   const recordOwnerStop = vi.fn(async () => {});
+  const dismissError = vi.fn(() => undefined);
   const stopSessionIfActive = vi.fn(async () => null);
   const isSessionConnected = vi.fn(() => options.mirrorConnected === true || options.live === true);
   const getSessionSnapshot = vi.fn(() => options.snapshot);
@@ -298,6 +300,7 @@ function makeService(
       refreshSessionState,
       stopSession,
       stopSessionIfActive,
+      dismissError,
     },
     ensureSessionContextWindow: (session) => ({
       ...session,
@@ -323,6 +326,7 @@ function makeService(
     startSession,
     stopSession,
     recordOwnerStop,
+    dismissError,
     stopSessionIfActive,
     isSessionConnected,
     getSessionSnapshot,
@@ -1964,13 +1968,15 @@ describe("SessionLifecycleService", () => {
 
   describe("stopSession", () => {
     it("aborts a not-connected durable conversation before persisting stopped", async () => {
-      const { service, stopSession, saveSession, recordOwnerStop } = makeService();
+      const { service, stopSession, saveSession, recordOwnerStop, dismissError } = makeService();
       await service.stopSession(
         makeSession({ serverDurable: { conversationId: 1 }, status: "stopped" }),
       );
       expect(stopSession).toHaveBeenCalledWith("sess-1");
-      // The owner's Stop, also of a stopped session: it dismisses a failed child's failure.
+      // The owner's Stop, also of a stopped session: it dismisses a failed child's failure, and
+      // the session's own error, so it rests idle.
       expect(recordOwnerStop).toHaveBeenCalledWith("sess-1");
+      expect(dismissError).toHaveBeenCalledWith("sess-1");
       expect(stopSession.mock.invocationCallOrder[0]).toBeLessThan(
         saveSession.mock.invocationCallOrder[0]!,
       );

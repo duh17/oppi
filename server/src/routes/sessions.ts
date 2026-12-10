@@ -98,7 +98,9 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     ensureSessionContextWindow: ctx.ensureSessionContextWindow,
     getModelCatalog: ctx.getModelCatalog,
     emitSessionSummary: (session) => ctx.appEvents?.emitSessionSummary(session),
-    withdrawHeldInputs: (sessionId) => ctx.storage.clearHeldInputs(sessionId),
+    ownerStop: async (session) => {
+      await ownerStop(session);
+    },
   });
   const {
     handleSearchSessions,
@@ -495,13 +497,18 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     }
   }
 
+  /** The owner's Stop: `POST /sessions/{id}/stop` and the `stop_session` command. */
+  async function ownerStop(session: Session): Promise<Session | undefined> {
+    const result = await lifecycle.stopSession(session);
+    if (result.storedStopOnly && result.session) {
+      ctx.appEvents?.emitStopConfirmed(result.session, "user");
+    }
+    return result.session;
+  }
+
   async function stopKnownSession(session: Session, res: ServerResponse): Promise<void> {
     try {
-      const result = await lifecycle.stopSession(session);
-      if (result.storedStopOnly && result.session) {
-        ctx.appEvents?.emitStopConfirmed(result.session, "user");
-      }
-      helpers.json(res, { ok: true, session: result.session });
+      helpers.json(res, { ok: true, session: await ownerStop(session) });
     } catch (error: unknown) {
       helpers.error(res, 500, safeErrorMessage(error));
     }
@@ -546,6 +553,20 @@ export function createSessionRoutes(ctx: RouteContext, helpers: RouteHelpers): R
     if (sessionStopMatch && method === "POST") {
       const session = requireSession(sessionStopMatch[1], res);
       if (session) await stopKnownSession(session, res);
+      return true;
+    }
+
+    // Dismiss: a session resting on an error reads idle (`capabilities.sessionDismiss`).
+    const sessionDismissMatch = path.match(/^\/sessions\/([^/]+)\/dismiss$/);
+    if (sessionDismissMatch && method === "POST") {
+      const session = requireSession(sessionDismissMatch[1], res);
+      if (!session) return true;
+      const result = ctx.sessionRuntimes.dismissError(session.id) ?? { session, changed: false };
+      helpers.json(res, {
+        ok: true,
+        dismissed: result.changed,
+        session: ctx.ensureSessionContextWindow(result.session),
+      });
       return true;
     }
 

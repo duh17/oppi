@@ -595,7 +595,7 @@ describe("SessionBroadcaster program status", () => {
 
     broadcaster.persistSessionNow("k1", session);
 
-    expect(saved[0]?.programStatus).toMatchObject({ state: "error" });
-    expect(saved[0]?.programStatus?.message).toBeUndefined();
+    // A stopped error keeps its first line until it is dismissed.
+    expect(saved[0]?.programStatus).toMatchObject({ state: "error", message: "boom" });
   });
 });

@@ -1039,6 +1039,24 @@ describe("server durable managed runtime: prompts, navigation, and program statu
       observed.unsubscribe();
     });
 
+    it("fails with a run's failure that has no errored answer, until a Dismiss", async () => {
+      const f = await fixture([
+        fauxAssistantMessage([fauxToolCall("bash", { command: "true" }, { id: "round" })], {
+          stopReason: "toolUse",
+        }),
+      ]);
+      await f.manager.startSession(f.session.id, f.workspace);
+      // One tool round at most: the run runs its tools, then ends `turn_limit`, with no answer.
+      await f.manager.durableAccess.withDurableConversation(f.session.id, async (harness, id) =>
+        (await harness.conversation(id, context))!.configure({ maxTurns: 1 }, context),
+      );
+      const told = programStatusesOf(f.manager, f.session.id);
+      await f.manager.sendPrompt(f.session.id, "Loop");
+      await vi.waitFor(() => expect(told).toEqual(["working Durable proof", "error 1 turn"]));
+      expect(f.manager.dismissError(f.session.id)?.changed).toBe(true);
+      expect(told.at(-1)).toBe("idle");
+    });
+
     it("is done after a stopped run", async () => {
       const f = await fixture([fauxAssistantMessage("A long answer cut off by a stop.")], {
         slow: true,

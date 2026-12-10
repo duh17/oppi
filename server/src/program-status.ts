@@ -72,6 +72,11 @@ export type ProgramStatusChangeListener = (session: Session, change: ProgramStat
 
 const MAX_MESSAGE_LENGTH = 512;
 const COMPACTING_MESSAGE = "Compacting context";
+/**
+ * The line a stopped session's error carries when its error had none. A stopped error always has a
+ * line: clients read one as "stopped on an error" (servers before `sessionDismiss` kept none).
+ */
+export const STOPPED_ERROR_FALLBACK = "Run failed";
 
 /** One display line: control characters (including newlines) become spaces, then trim and cap. */
 function oneLine(text: string | undefined): string | undefined {
@@ -188,6 +193,8 @@ export function trackProgramRunState(tracker: ProgramRunTracker, state: BackendR
   if (state === "settled") return settleRun(tracker, false);
   if (state.answer) answered(tracker, state.answer);
   for (const end of state.compactionsEnded) compactionEnded(tracker, end);
+  if (state.failure !== undefined && tracker.runResult.state !== "error")
+    tracker.runResult = errorOutcome(state.failure);
   tracker.compacting = state.compacting;
 }
 
@@ -254,8 +261,11 @@ function deriveBody(input: {
   const { session, tracker } = input;
 
   if (session.status === "stopped") {
-    // Last outcome retained; a run cut short by the stop has no outcome.
-    return { state: tracker.runActive ? "idle" : tracker.resting.state };
+    // A run cut short by the stop has no outcome. Otherwise the last outcome stays, and an error
+    // keeps its first line: the list shows why the session stopped until it is dismissed.
+    if (tracker.runActive) return { state: "idle" };
+    const { state, message } = tracker.resting;
+    return state === "error" ? { state, message: message ?? STOPPED_ERROR_FALLBACK } : { state };
   }
   if (session.status === "error") {
     return withMessage("error", lifecycleErrorMessage(session));
@@ -289,6 +299,20 @@ function deriveBody(input: {
   const resting = tracker.runActive ? tracker.runResult : tracker.resting;
   if (resting.state === "done") return withMessage("done", oneLine(session.name));
   return withMessage(resting.state, resting.message);
+}
+
+/**
+ * A person's Dismiss (and the owner's Stop): a session resting on an error reads idle from now
+ * on. False, changing nothing, while a run is active or the session rests on no error. The
+ * caller syncs and stores the session. A lifecycle `error` (a failed launch) is not a run's
+ * outcome and stays.
+ */
+export function dismissProgramError(host: ProgramStatusHost): boolean {
+  if (host.session.status === "error") return false;
+  const tracker = programRunFor(host);
+  if (tracker.runActive || tracker.resting.state !== "error") return false;
+  tracker.resting = { state: "idle" };
+  return true;
 }
 
 /** The host's run tracker, created from the persisted outcome on first use. */

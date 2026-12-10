@@ -678,7 +678,7 @@ describe("session command dispatch and output boundaries", () => {
       ok: false,
       error: {
         message: expect.stringContaining(
-          "Usage: oppi session list|get|create|import|send|abort|wait|read|events|trace|search|inspect|stop|resume|fork|delete|tool-output|trace-page|trace-outline",
+          "Usage: oppi session list|get|create|import|send|abort|wait|read|events|trace|search|inspect|stop|dismiss|resume|fork|delete|tool-output|trace-page|trace-outline",
         ),
       },
     });

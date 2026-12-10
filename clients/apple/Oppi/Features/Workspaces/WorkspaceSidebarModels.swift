@@ -293,7 +293,8 @@ struct WorkspaceSidebarSessionStatus: Equatable {
         var workingCount = 0
         var doneCount = 0
 
-        for session in sessions where session.status != .stopped {
+        for session in sessions
+            where session.status != .stopped || (session.stoppedErrorReason != nil && session.parentSessionId == nil) {
             let status = SessionStatusKind.resolve(
                 session: session,
                 pendingAskCount: pendingAskCountForSession(session.id),

@@ -275,7 +275,11 @@ describe("server drain admission", () => {
       {
         storage,
         sessions: { mobileRenderer: new MobileRendererRegistry() },
-        sessionRuntimes: { stopSession },
+        sessionRuntimes: {
+          stopSession,
+          isSessionConnected: () => true,
+          dismissError: () => undefined,
+        },
         ensureSessionContextWindow: (session: Session) => session,
       } as unknown as RouteContext,
       createRouteHelpers(),

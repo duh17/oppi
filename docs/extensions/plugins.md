@@ -236,6 +236,7 @@ const deploy = defineTool({
 | `oppiHost().execPids(api.env)` | PIDs of commands running in `api.env` (empty in a sandbox) |
 | `oppiHost().deviceHost()` | Hostname paired devices use to reach this server (`publicUrl`, Tailscale, or local name), or `undefined` |
 | `oppiHost().stopSubagent(api, sessionId, context)` | Stops a child session started by this session; returns `false` otherwise |
+| `oppiHost().childSessions(api, context)` | The sessions this session started: `statuses` (each one's `state`, one-line `message` and `since`, as the session list shows it) `dismiss(sessionId)`, the app's Dismiss of a child's error, and `watch(listener)`, called on each change of a child's status from anywhere; returns its stop |
 | `oppiHost().pins()` | The server's pins: `list()`, `add(target, { label? })`, `reorder(ids)`, `rename(id, label)`, `remove(id)`, `watch(listener)` ([below](#pin-something)) |
 
 For dialogs use `requestUI`; for status, widgets, and transcript cards use `DurableUI` / `DurableInputCards`; for next messages the person may send use `composerSuggestions`; for interactive composer UI write a [chat view](views.md#chat-views).

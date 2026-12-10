@@ -308,6 +308,24 @@ struct ProtocolSnapshotTests {
         #expect(reencoded.programStatus == expected)
     }
 
+    /// A session that stopped on an error keeps its reason on the wire, and lists in Your Turn as an error.
+    @Test func aStoppedErrorDecodesWithItsReasonAndListsInYourTurn() throws {
+        guard case .state(let session) = try decodeMessage("state_stopped_error") else {
+            Issue.record("Expected .state")
+            return
+        }
+        let reason = "429 Resource exhausted: quota exceeded for this model"
+        #expect(session.status == .stopped)
+        #expect(session.programStatus == ProgramStatus(
+            state: .error,
+            message: reason,
+            since: Date(timeIntervalSince1970: 1_739_750_455)
+        ))
+        #expect(session.stoppedErrorReason == reason)
+        #expect(SessionListPresentation.classify(session) == SessionListClassification(section: .yourTurn, status: .error, stoppedOnError: true))
+        #expect(SessionSummary(from: session).session.stoppedErrorReason == reason)
+    }
+
     @Test func unknownProgramStatusValuesKeepTheRowAndTheirRawValue() throws {
         guard case .state(let session) = try decodeMessage("state_program_status_future"),
               case .sessionSummary(let summary) = try decodeMessage(

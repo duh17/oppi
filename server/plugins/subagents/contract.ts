@@ -114,11 +114,15 @@ export const SubagentPill = defineDoc<{ rows: Subagent[]; threadSessionId?: stri
 });
 
 /**
- * The failures the owner dismissed from the pill, by the child's Session id and when (epoch ms).
- * A dismissal hides a failure without touching the child's Session; it lasts until a later run of
- * that child fails again, which is a run that ends after this time.
+ * The failures the owner dismissed from the pill before a child's Session owned its dismissal, by
+ * the child's Session id and when (epoch ms). The view dismisses each on its child's Session and
+ * removes it, once (`applyLegacyDismissals` in `view.ts`), then marks the document `applied`; one
+ * whose Session held no error stays and is read as before. Nothing else writes it any more.
  */
-export const SubagentDismissals = defineDoc<{ dismissed: Record<string, number> }>({
+export const SubagentDismissals = defineDoc<{
+  dismissed: Record<string, number>;
+  applied?: true;
+}>({
   kind: "oppi.subagents.dismissals",
   version: 1,
   scope: "conversation",

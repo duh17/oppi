@@ -4,6 +4,7 @@ import {
   oppiHost,
   ViewError,
   type Context,
+  type OppiChildSessions,
   type ScreenStatus,
   type ScreenSummary,
   type ViewConversation,
@@ -34,15 +35,15 @@ import {
 // folded. A row opens the child's Session; its detail holds the child's newest answer and its
 // session id and branch, selectable to copy.
 //
-// It is drawn from two documents of the parent's conversation whenever someone looks: the rows
-// the watcher (`widget.ts`) writes, and the failures dismissed here, so it needs no restore after
-// a restart. The watcher writes a change of a child's state at once, and a change of what a child
+// It is drawn whenever someone looks from the rows the watcher (`widget.ts`) writes in the
+// parent's conversation and from each child's Session, which owns its failure's dismissal (Dismiss
+// here, the app's Dismiss, or Stop), so it needs no restore after a restart. The watcher writes a change of a child's state at once, and a change of what a child
 // is doing (its tool, its latest line) only while this page is on screen (`watch`): the pill
 // counts states, so nothing streams to the phone for a page nobody has open. A Classic chat has
 // no chat views; the classic extension (`index.ts`) keeps its widget.
 
 export const VIEW_ID = "subagents";
-/** One child's failure, dismissed. Values: `child`, the child Session id, and `ended`. */
+/** One child's failure, dismissed on its Session. Values: `child`, the child Session id. */
 export const DISMISS = "dismiss";
 /** Every failure dismissed at once, offered while `CLEAR_FROM` children fail. */
 export const CLEAR_FAILED = "clear-failed";
@@ -134,19 +135,59 @@ function conversationOf(target: ViewTarget): ViewConversation | undefined {
   return target.scope === "session" ? target.conversation : undefined;
 }
 
-/** A chat's state, read from its documents. Nothing live: no view, so no pill. */
+/** A chat's state: the watcher's rows, with each child's Session read for its dismissal. */
 export async function loadSubagents(
   conversation: ViewConversation,
   context: Context,
 ): Promise<SubagentsState | undefined> {
   const id = conversation.conversationId;
-  const [pill, dismissals] = await Promise.all([
+  const [pill, legacy, read] = await Promise.all([
     conversation.snapshot(SubagentPill, id, context),
     conversation.snapshot(SubagentDismissals, id, context),
+    oppiHost().childSessions(conversation, context),
   ]);
-  const rows = applyDismissals(pill?.rows ?? [], dismissals?.dismissed ?? {});
+  const watched = pill?.rows ?? [];
+  let children = read;
+  let saved = legacy?.dismissed ?? {};
+  if (children && !legacy?.applied && Object.keys(saved).length > 0) {
+    const applied = await applyLegacyDismissals(conversation, watched, saved, children, context);
+    saved = applied.kept;
+    // Read again: those dismissals changed the children's statuses.
+    if (applied.dismissed) children = await oppiHost().childSessions(conversation, context);
+  }
+  const rows = applyDismissals(watched, children?.statuses ?? new Map(), saved);
   if (!rows.some(isLive)) return undefined;
   return { rows, ...(pill?.threadSessionId ? { threadSessionId: pill.threadSessionId } : {}) };
+}
+
+/**
+ * Dismissals this view saved in its own document before a child's Session owned them, applied
+ * once: each one whose failure still shows is dismissed on the child's Session and removed. One
+ * whose Session holds no error to dismiss (a failure from before Sessions held such errors) is
+ * `kept`, still read as a dismissal but never dismissed again, so it cannot hide a later failure;
+ * one that hides no failing row any more never can again, and goes.
+ */
+async function applyLegacyDismissals(
+  conversation: ViewConversation,
+  rows: readonly Subagent[],
+  saved: Readonly<Record<string, number>>,
+  children: OppiChildSessions,
+  context: Context,
+): Promise<{ kept: Record<string, number>; dismissed: boolean }> {
+  const kept: Record<string, number> = {};
+  let dismissed = false;
+  for (const row of rows) {
+    const at = saved[row.id];
+    if (at === undefined || row.state !== "error" || (row.finishedAt ?? 0) > at) continue;
+    if (await children.dismiss(row.id)) dismissed = true;
+    else kept[row.id] = at;
+  }
+  await conversation.commit(async (tx) => {
+    const doc = await tx.doc(SubagentDismissals, conversation.conversationId);
+    doc.dismissed = { ...kept };
+    doc.applied = true;
+  }, context);
+  return { kept, dismissed };
 }
 
 /**
@@ -241,7 +282,7 @@ function childRow(item: Subagent, answers: Answers): ViewItemRow {
   const detail = rowDetail(item);
   const action: ViewItemRow["action"] =
     item.state === "error"
-      ? { id: DISMISS, values: { child: item.id, ended: String(item.finishedAt ?? 0) } }
+      ? { id: DISMISS, values: { child: item.id } }
       : isLive(item)
         ? { id: STOP, values: { child: item.id } }
         : undefined;
@@ -307,20 +348,18 @@ export function subagentsPage(state: SubagentsState): ViewPage {
 }
 
 /**
- * Save failures as dismissed, in one commit: the child's own Session is untouched. `ended` is when
- * that failure's run ended, so a run that ends later still needs you; there is no wall clock here,
- * which a tap could not tell from a later failure.
+ * Dismiss failures on the children's own Sessions, as the app's Dismiss does: each reads idle,
+ * and its row leaves Needs You until a later run of it fails again.
  */
 async function dismiss(
   conversation: ViewConversation,
-  ended: ReadonlyMap<string, number>,
+  children: readonly string[],
   context: Context,
 ): Promise<void> {
-  if (ended.size === 0) return;
-  await conversation.commit(async (tx) => {
-    const state = await tx.doc(SubagentDismissals, conversation.conversationId);
-    for (const [child, at] of ended) state.dismissed[child] = at;
-  }, context);
+  if (children.length === 0) return;
+  const sessions = await oppiHost().childSessions(conversation, context);
+  if (!sessions) throw new ViewError("This chat has no session to dismiss for.");
+  for (const child of children) await sessions.dismiss(child);
 }
 
 export const subagentsView = defineView<SubagentsState>({
@@ -362,15 +401,9 @@ export const subagentsView = defineView<SubagentsState>({
         const conversation = conversationOf(at.target);
         if (!conversation) return;
         // Only a child that is failing under Needs You now: a tap that outlived its row does
-        // nothing, rather than hiding a failure the page no longer shows.
+        // nothing, rather than dismissing a failure the page no longer shows.
         const row = state.rows.find((item) => item.id === values.child && item.state === "error");
-        const ended = Number(values.ended);
-        if (row)
-          await dismiss(
-            conversation,
-            new Map([[row.id, row.finishedAt ?? (Number.isFinite(ended) ? ended : 0)]]),
-            context,
-          );
+        if (row) await dismiss(conversation, [row.id], context);
       },
     },
     [CLEAR_FAILED]: {
@@ -379,20 +412,33 @@ export const subagentsView = defineView<SubagentsState>({
       run: async (_input, { at, state }, context) => {
         const conversation = conversationOf(at.target);
         if (!conversation) return;
-        const failed = state.rows.filter((row) => row.state === "error");
-        await dismiss(
-          conversation,
-          new Map(failed.map((row) => [row.id, row.finishedAt ?? 0])),
-          context,
-        );
+        const failed = state.rows.filter((row) => row.state === "error").map((row) => row.id);
+        await dismiss(conversation, failed, context);
       },
     },
   },
-  // While the page is on screen, the watcher writes what each child is doing as it changes; the
-  // pill's watch (`summary`) asks for nothing. Every write draws the page and the pill again
-  // (`subagentsView.changed` in `widget.ts`).
-  watch: ({ target, summary }) =>
-    summary || target.scope !== "session"
-      ? () => undefined
-      : openPage(sessionChat(target.sessionId)),
+  // While the page is on screen, the watcher writes what each child is doing as it changes. Every
+  // write draws the page and the pill again (`subagentsView.changed` in `widget.ts`). Both also
+  // follow the children's Sessions, so a Dismiss from outside this chat (the session list, the
+  // command line) draws them too.
+  watch: ({ target, summary }, changed, context) => {
+    if (target.scope !== "session") return () => undefined;
+    const closePage = summary ? undefined : openPage(sessionChat(target.sessionId));
+    let open = true;
+    let unfollow: (() => void) | undefined;
+    void oppiHost()
+      .childSessions(target.conversation, context)
+      .then(
+        (children) => {
+          if (open) unfollow = children?.watch(changed);
+        },
+        // The watch ended (its context with it) before the read did: nothing left to follow.
+        () => undefined,
+      );
+    return () => {
+      open = false;
+      unfollow?.();
+      closePage?.();
+    };
+  },
 });

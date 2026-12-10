@@ -106,6 +106,19 @@ extension SessionStatusKind {
 
 // MARK: - Session
 
+extension Session {
+    /// Why a session that stopped on an error stopped: the error's first line, which the server keeps until
+    /// someone dismisses it (`POST /sessions/{id}/dismiss`) or stops the session. Such a session lists in Your
+    /// Turn as an error, never in a stopped fold. Nil otherwise, and on servers before `sessionDismiss`, which
+    /// kept no line on a stopped error: their stopped errors read Stopped once seen, as before.
+    var stoppedErrorReason: String? {
+        guard status == .stopped, let programStatus, programStatus.state == .error,
+              let message = programStatus.message?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !message.isEmpty else { return nil }
+        return message
+    }
+}
+
 extension SessionStatusKind {
     /// Status of a session. `seenAt` is when this device last saw it (nil = never).
     ///
@@ -135,6 +148,8 @@ extension SessionStatusKind {
     ) -> SessionStatusKind? {
         switch session.status {
         case .stopped:
+            // An error the session stopped on stays until it is dismissed, seen or not.
+            if session.stoppedErrorReason != nil { return .error }
             switch programStatus.state {
             case .working, .blocked: return .stopped
             case .idle, .done, .error, .unknown: break

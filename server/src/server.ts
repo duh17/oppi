@@ -665,7 +665,7 @@ export class Server {
       getModelCatalog: () => this.models.getAll(),
       emitSessionSummary: (targetSession) =>
         this.appEventStreamMux.emitSessionSummary(targetSession),
-      withdrawHeldInputs: (sessionId) => this.storage.clearHeldInputs(sessionId),
+      ownerStop: (session) => this.ownerStop(session),
       voiceCalls: this.voiceCallController,
       voiceMedia: this.voiceMediaCoordinator,
     });
@@ -1105,10 +1105,7 @@ export class Server {
     // over `POST /sessions/{id}/stop`.
     this.sessions.ownerStop = async (sessionId) => {
       const session = this.storage.getSession(sessionId);
-      if (!session) return;
-      const result = await this.sessionLifecycle().stopSession(session);
-      if (result.storedStopOnly && result.session)
-        this.appEventStreamMux.emitStopConfirmed(result.session, "user");
+      if (session) await this.ownerStop(session);
     };
 
     const serverStartedAt = Date.now();
@@ -1616,6 +1613,13 @@ export class Server {
       if (session) sessions.push(session);
     }
     return sessions;
+  }
+
+  /** The owner's Stop, as `POST /sessions/{id}/stop` runs it; a stored-only stop confirms here. */
+  private async ownerStop(session: Session): Promise<void> {
+    const result = await this.sessionLifecycle().stopSession(session);
+    if (result.storedStopOnly && result.session)
+      this.appEventStreamMux.emitStopConfirmed(result.session, "user");
   }
 
   private sessionLifecycle(): SessionLifecycleService {

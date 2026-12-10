@@ -9,8 +9,10 @@ import { SessionLifecycleService } from "../src/session-lifecycle-service.js";
 import { SessionManager } from "../src/sessions.js";
 import { makeSdkBackendStub } from "./sdk-backend.helpers.js";
 
+import { STOPPED_ERROR_FALLBACK } from "../src/program-status.js";
 import {
   RESTART_CONTINUE_PROMPT,
+  STOPPED_ERROR_DISMISSAL_MIGRATION,
   queueOrphanedSessionsForRestart,
   recordLiveSessionsForRestart,
   resumeSessionsAfterRestart,
@@ -194,15 +196,26 @@ describe("session restart resume", () => {
         });
       legacy("legacy", "stopped", 555);
       legacy("legacy-error", "error", 666);
+      // A data directory whose old stopped errors were dismissed already: what a restart keeps.
+      storage.runMigrationOnceSync(STOPPED_ERROR_DISMISSAL_MIGRATION, () => true);
 
       queueOrphanedSessionsForRestart(storage, 9_000);
 
       const status = (id: string) => storage.getSession(id)?.programStatus;
       expect(status("finished")).toEqual({ state: "done", since: 111 });
-      expect(status("failed-run")).toEqual({ state: "error", since: 222 });
+      // A stopped error keeps a line; these rows had none, so they say the run failed.
+      expect(status("failed-run")).toEqual({
+        state: "error",
+        message: STOPPED_ERROR_FALLBACK,
+        since: 222,
+      });
       expect(status("mid-run")).toEqual({ state: "idle", since: 9_000 });
       expect(status("mid-dialog")).toEqual({ state: "idle", since: 9_000 });
-      expect(status("mid-start")).toEqual({ state: "error", since: 888 });
+      expect(status("mid-start")).toEqual({
+        state: "error",
+        message: STOPPED_ERROR_FALLBACK,
+        since: 888,
+      });
       expect(status("legacy")).toEqual({ state: "idle", since: 555 });
       expect(status("legacy-error")).toEqual({ state: "error", since: 666 });
     });
@@ -237,6 +250,49 @@ describe("session restart resume", () => {
       expect(storage.getSession("legacy-2")?.programStatus).toBeUndefined();
     });
 
+    it("dismisses the errors stopped sessions kept, once per data directory, and nothing else", () => {
+      const { storage, workspace } = makeStorage();
+      const ws = { workspaceId: workspace.id };
+      saveSession(storage, "old-error", {
+        ...ws,
+        status: "stopped",
+        programStatus: { state: "error", since: 222 },
+      });
+      saveSession(storage, "old-done", {
+        ...ws,
+        status: "stopped",
+        programStatus: { state: "done", since: 111 },
+      });
+      // Not stopped: a live session's error and a failed launch are not old stops.
+      saveSession(storage, "ready-error", {
+        ...ws,
+        status: "ready",
+        programStatus: { state: "error", message: "boom", since: 333 },
+      });
+      saveSession(storage, "launch-failed", {
+        ...ws,
+        status: "error",
+        launch: { source: "agent", promptError: "No model" } as Session["launch"],
+      });
+
+      queueOrphanedSessionsForRestart(storage, 9_000);
+
+      const status = (id: string) => storage.getSession(id)?.programStatus;
+      expect(status("old-error")).toEqual({ state: "idle", since: 9_000 });
+      expect(status("old-done")).toEqual({ state: "done", since: 111 });
+      expect(status("ready-error")).toEqual({ state: "error", message: "boom", since: 333 });
+      expect(status("launch-failed")?.state).toBe("error");
+
+      // A session that stops on an error after the upgrade keeps it across later starts.
+      saveSession(storage, "new-error", {
+        ...ws,
+        status: "stopped",
+        programStatus: { state: "error", message: "429 quota", since: 10_000 },
+      });
+      queueOrphanedSessionsForRestart(storage, 20_000);
+      expect(status("new-error")).toEqual({ state: "error", message: "429 quota", since: 10_000 });
+    });
+
     it("is read back by a fresh process, on both list projections", () => {
       const { storage, workspace } = makeStorage();
       saveSession(storage, "s1", {
@@ -248,16 +304,14 @@ describe("session restart resume", () => {
       const dataDir = storage.getDataDir();
 
       const reopened = new Storage(dataDir);
-      expect(reopened.getSession("s1")?.programStatus).toEqual({ state: "error", since: 4_000 });
+      const expected = { state: "error", message: STOPPED_ERROR_FALLBACK, since: 4_000 };
+      expect(reopened.getSession("s1")?.programStatus).toEqual(expected);
       const stopped = reopened.listStoppedWorkspaceTimeRangeSessionSnapshots(
         workspace.id,
         0,
         10_000,
       );
-      expect(stopped.find((session) => session.id === "s1")?.programStatus).toEqual({
-        state: "error",
-        since: 4_000,
-      });
+      expect(stopped.find((session) => session.id === "s1")?.programStatus).toEqual(expected);
     });
   });
 
@@ -492,7 +546,7 @@ describe("session restart resume", () => {
     const lifecycle = new SessionLifecycleService({
       storage,
       sessions: { stopSession: async () => {} } as never,
-      sessionRuntimes: { isSessionConnected: () => false } as never,
+      sessionRuntimes: { isSessionConnected: () => false, dismissError: () => undefined } as never,
       ensureSessionContextWindow: (s) => s,
     });
 
@@ -539,7 +593,7 @@ describe("session restart resume", () => {
     const lifecycle = new SessionLifecycleService({
       storage,
       sessions: { stopSession: async () => {} } as never,
-      sessionRuntimes: { isSessionConnected: () => false } as never,
+      sessionRuntimes: { isSessionConnected: () => false, dismissError: () => undefined } as never,
       ensureSessionContextWindow: (s) => s,
     });
     const deps = makeDeps(storage);

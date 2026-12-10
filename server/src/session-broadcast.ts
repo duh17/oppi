@@ -3,10 +3,17 @@ import type { EventRing, SequencedMessage } from "./event-ring.js";
 import type { Session, ServerMessage } from "./types.js";
 import { createLogger } from "./logger.js";
 import {
+  dismissProgramError,
   syncProgramStatus,
   type ProgramStatusChangeListener,
   type ProgramStatusHost,
 } from "./program-status.js";
+
+/** A Dismiss's answer: the session as it is now, and whether an error was cleared. */
+export interface DismissedSession {
+  session: Session;
+  changed: boolean;
+}
 
 /** One client's frame handler. */
 export type SessionMessageSubscriber = (message: ServerMessage) => void;
@@ -37,6 +44,8 @@ export interface SessionBroadcasterDeps {
   getActiveSession: (key: string) => BroadcastSessionState | undefined;
   emitSessionEvent: (payload: SessionBroadcastEvent) => void;
   saveSession: (session: Session) => void;
+  /** A stored session, for a Dismiss of one that is not live. */
+  getStoredSession: (sessionId: string) => Session | undefined;
   /** Called when a sync here changes the session's program status. */
   onProgramStatusChange?: ProgramStatusChangeListener;
 }
@@ -166,6 +175,31 @@ export class SessionBroadcaster {
         this.markSessionDirty(key);
       }
     }
+  }
+
+  /**
+   * Dismiss: the session's resting error clears and it reads idle (`dismissProgramError`), live
+   * or stored. Clients hear it as any status change. Undefined for an unknown session; `changed`
+   * is false when it rested on no error.
+   */
+  dismissError(key: string): DismissedSession | undefined {
+    const active = this.deps.getActiveSession(key);
+    if (active) {
+      if (!dismissProgramError(active)) return { session: active.session, changed: false };
+      // `state` syncs program status and reaches focused clients and the app stream.
+      this.broadcast(key, { type: "state", session: active.session });
+      this.persistSessionNow(key, active.session);
+      return { session: active.session, changed: true };
+    }
+    const session = this.deps.getStoredSession(key);
+    if (!session) return undefined;
+    const host = { session };
+    if (!dismissProgramError(host)) return { session, changed: false };
+    const change = syncProgramStatus(host);
+    this.deps.saveSession(session);
+    this.deps.emitSessionEvent({ sessionId: key, event: { type: "state", session } });
+    if (change.changed) this.deps.onProgramStatusChange?.(session, change);
+    return { session, changed: true };
   }
 
   persistSessionNow(key: string, session: Session): void {

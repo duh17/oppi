@@ -124,6 +124,31 @@ struct SessionStatusPresentationTests {
         }
     }
 
+    /// A session that stopped on an error reads Error, seen or not, and lists in Your Turn until it is
+    /// dismissed. A stopped error without a reason is what servers before Dismiss sent for every old error:
+    /// it reads Stopped once seen and stays folded, as before.
+    @Test func aStoppedErrorWithItsReasonStaysAnErrorInYourTurn() {
+        let failed = session(.stopped, program: ProgramStatus(state: .error, message: "429 quota", since: outcomeSince))
+        #expect(failed.stoppedErrorReason == "429 quota")
+        #expect(SessionStatusKind.resolve(session: failed, seenAt: seenAfter) == .error)
+        #expect(SessionListPresentation.classify(failed) == SessionListClassification(section: .yourTurn, status: .error, stoppedOnError: true))
+
+        let older = session(.stopped, program: program(.error))
+        #expect(older.stoppedErrorReason == nil)
+        #expect(SessionStatusKind.resolve(session: older, seenAt: seenAfter) == .stopped)
+        #expect(SessionListPresentation.classify(older).section == nil)
+
+        // Dismissed: the server answers idle, and the row folds with the other stopped sessions.
+        let dismissed = session(.stopped, program: program(.idle))
+        #expect(SessionListPresentation.classify(dismissed).section == nil)
+
+        // A subagent that stopped on an error is an error on its thread's strip only: it stays folded, so it
+        // never lifts its stopped thread into Your Turn.
+        var child = failed
+        child.parentSessionId = "parent"
+        #expect(SessionListPresentation.classify(child) == SessionListClassification(section: nil, status: .error, stoppedOnError: true))
+    }
+
     @Test func aFailedLifecycleKeepsReadingAsErrorUnlessTheProgramIsBlocked() {
         #expect(SessionStatusKind.resolve(session: session(.error, program: program(.done)), seenAt: seenBefore) == .error)
         #expect(

@@ -763,6 +763,17 @@ enum SessionListLifecycle {
         }
     }
 
+    /// Dismisses the error the session stopped on and stores the server's answer, so the row leaves
+    /// Your Turn for its stopped fold.
+    static func dismiss(_ session: Session, connection: ServerConnection, onError: (String) -> Void) async {
+        guard let api = connection.apiClient else { return }
+        do {
+            connection.sessionStore.upsert(try await api.dismissSession(sessionId: session.id))
+        } catch {
+            onError("Dismiss failed: \(error.localizedDescription)")
+        }
+    }
+
     /// Deletes the session on the server. The list, this device's cached
     /// timeline, its lock, and its draft go only once the server no longer
     /// has it (deleted, or already gone: 404); a refused delete keeps all of
@@ -798,11 +809,12 @@ enum SessionListLifecycle {
 
 // MARK: - Swipes and menu
 
-/// Long-press menu (Open, Stop/Resume, Lock/Unlock, Pin/Unpin, Copy Session
-/// ID, Delete) and trailing swipes for every session row. Swipe left is
+/// Long-press menu (Open, Dismiss, Stop/Resume, Lock/Unlock, Pin/Unpin, Copy
+/// Session ID, Delete) and trailing swipes for every session row. Swipe left is
 /// lifecycle, then Pin: full swipe stops; a stopped row offers Resume and
 /// Delete with no full swipe, so a swipe never starts or deletes a session
-/// without a deliberate tap. Pin (or Unpin) pins the row's one session, a
+/// without a deliberate tap. A row that stopped on an error offers Dismiss
+/// first, where its server can dismiss. Pin (or Unpin) pins the row's one session, a
 /// thread member's too, never its thread. There
 /// is no leading swipe: a row's leading-edge drag belongs to the workspace
 /// drawer, and Lock/Unlock lives only in the long-press menu. The list's
@@ -820,6 +832,9 @@ enum SessionListRowMenus {
         var buttons: [UIContextualAction] = []
         // UIContextualAction has no public accessibilityIdentifier: UI tests
         // find these by their visible titles after the swipe.
+        if let dismiss = dismissAction(session, actions) {
+            buttons.append(swipeButton("Dismiss", symbol: "xmark", color: palette.ui.blue, action: dismiss))
+        }
         if isStopped {
             if canResume(session, actions) {
                 buttons.append(swipeButton("Resume", symbol: "play.fill", color: palette.ui.green) {
@@ -863,6 +878,9 @@ enum SessionListRowMenus {
                 actions.open(session)
             },
         ]
+        if let dismiss = dismissAction(session, actions) {
+            main.append(menuAction("Dismiss", symbol: "xmark.circle", id: "session.dismiss.\(session.id)", action: dismiss))
+        }
         if session.status == .stopped {
             if canResume(session, actions) {
                 main.append(menuAction("Resume", symbol: "play.circle", id: "session.resume.\(session.id)") {
@@ -900,6 +918,11 @@ enum SessionListRowMenus {
         }
         groups.append(UIMenu(options: .displayInline, children: last))
         return UIMenu(children: groups)
+    }
+
+    /// Dismiss only for a session that stopped on an error, on a server that can dismiss.
+    private static func dismissAction(_ session: Session, _ actions: SessionListRowActions) -> (() -> Void)? {
+        session.stoppedErrorReason == nil ? nil : actions.dismiss(session)
     }
 
     /// Incognito sessions cannot resume, nor can a session its server no longer runs.

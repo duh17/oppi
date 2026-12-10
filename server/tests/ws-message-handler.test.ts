@@ -31,6 +31,7 @@ interface HandlerHarness {
   };
   ensureSessionContextWindow: ReturnType<typeof vi.fn>;
   emitSessionSummary: ReturnType<typeof vi.fn>;
+  ownerStop: ReturnType<typeof vi.fn>;
 }
 
 function makeSession(id = "s1"): Session {
@@ -71,10 +72,12 @@ function makeHarness(): HandlerHarness {
 
   const ensureSessionContextWindow = vi.fn((value: Session) => value);
   const emitSessionSummary = vi.fn();
+  const ownerStop = vi.fn(async () => {});
 
   const deps = {
     sessions,
     ensureSessionContextWindow,
+    ownerStop,
     getModelCatalog: () => [
       { id: "openai/gpt-6.1-sol", name: "GPT-6.1 Sol", provider: "openai", contextWindow: 272_000 },
     ],
@@ -90,6 +93,7 @@ function makeHarness(): HandlerHarness {
     sessions,
     ensureSessionContextWindow,
     emitSessionSummary,
+    ownerStop,
   };
 }
 
@@ -704,9 +708,9 @@ describe("WsMessageHandler", () => {
     ]);
   });
 
-  it("emits stop_session command_result failure when stopSession throws", async () => {
+  it("emits stop_session command_result failure when the owner's Stop throws", async () => {
     const harness = makeHarness();
-    harness.sessions.stopSession.mockRejectedValueOnce(new Error("stop failed"));
+    harness.ownerStop.mockRejectedValueOnce(new Error("stop failed"));
 
     await dispatch(harness, {
       type: "stop_session",

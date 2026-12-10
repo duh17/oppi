@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  dismissProgramError,
   programRunFor,
+  STOPPED_ERROR_FALLBACK,
   syncProgramStatus,
   trackProgramRunEvent,
   trackProgramRunState,
@@ -283,18 +285,67 @@ describe("program status derivation", () => {
     });
   });
 
-  it("stopped retains the last outcome without kind or message", () => {
+  it("stopped retains the last outcome, an error with its first line", () => {
     const done = makeHost(makeSession({ status: "busy" }));
     feed(done, { type: "agent_start" }, assistantEnd("stop"), { type: "agent_settled" });
     done.session.status = "stopped";
     expect(status(done)).toEqual({ state: "done" });
 
     const failed = makeHost(makeSession({ status: "busy" }));
-    feed(failed, { type: "agent_start" }, assistantEnd("error", "boom"), {
+    feed(failed, { type: "agent_start" }, assistantEnd("error", "429 quota\nretry later"), {
       type: "agent_settled",
     });
     failed.session.status = "stopped";
-    expect(status(failed)).toEqual({ state: "error" });
+    expect(status(failed)).toEqual({ state: "error", message: "429 quota" });
+
+    // An error without text still says it failed: a stopped error always carries a line.
+    const bare = makeHost(makeSession({ status: "busy" }));
+    feed(bare, { type: "agent_start" }, assistantEnd("error"), { type: "agent_settled" });
+    bare.session.status = "stopped";
+    expect(status(bare)).toEqual({ state: "error", message: STOPPED_ERROR_FALLBACK });
+  });
+
+  it("dismissing a resting error makes the session idle, live or stopped, until a run fails again", () => {
+    const live = makeHost(makeSession({ status: "busy" }));
+    feed(live, { type: "agent_start" }, assistantEnd("error", "boom"), { type: "agent_settled" });
+    live.session.status = "ready";
+    expect(status(live)).toEqual({ state: "error", message: "boom" });
+    expect(dismissProgramError(live)).toBe(true);
+    syncProgramStatus(live, 6_000);
+    expect(live.session.programStatus).toEqual({ state: "idle", since: 6_000 });
+    // Nothing left to dismiss.
+    expect(dismissProgramError(live)).toBe(false);
+
+    live.session.status = "busy";
+    feed(live, { type: "agent_start" }, assistantEnd("error", "again"), { type: "agent_settled" });
+    live.session.status = "stopped";
+    expect(status(live)).toEqual({ state: "error", message: "again" });
+
+    // A stored stopped session, as a new server process finds it.
+    const stored = makeSession({
+      status: "stopped",
+      programStatus: { state: "error", message: "429 quota", since: 1_234 },
+    });
+    const host = { session: stored };
+    expect(dismissProgramError(host)).toBe(true);
+    expect(syncProgramStatus(host, 9_999).current).toEqual({ state: "idle", since: 9_999 });
+  });
+
+  it("dismiss leaves a running session, a settled outcome and a failed launch alone", () => {
+    const running = makeHost(makeSession({ status: "busy" }));
+    feed(running, { type: "agent_start" }, assistantEnd("error", "retrying"));
+    expect(dismissProgramError(running)).toBe(false);
+
+    const done = makeHost(
+      makeSession({ status: "stopped", programStatus: { state: "done", since: 1 } }),
+    );
+    expect(dismissProgramError(done)).toBe(false);
+
+    const launch = makeHost(
+      makeSession({ status: "error", programStatus: { state: "error", message: "bad", since: 1 } }),
+    );
+    expect(dismissProgramError(launch)).toBe(false);
+    expect(status(launch).state).toBe("error");
   });
 
   it("stopping mid-run leaves no outcome to retain", () => {
@@ -339,6 +390,7 @@ describe("program status derivation", () => {
     });
     expect(syncProgramStatus({ session: restored }, 9_999).current).toEqual({
       state: "error",
+      message: STOPPED_ERROR_FALLBACK,
       since: 1_234,
     });
 

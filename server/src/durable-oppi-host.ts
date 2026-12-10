@@ -13,10 +13,12 @@ import type { ExecutionEnv } from "@earendil-works/pi-durable/env";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import {
   bindOppiHost,
+  type OppiChildSessions,
   type OppiComposerSuggestions,
   type OppiDurableHost,
   type OppiLiveStreams,
   type OppiSessionActivity,
+  type OppiSessionStatus,
   type OppiToolLiveStream,
 } from "./durable-extension-api.js";
 import { fileToolsHost } from "./durable-file-tools-host.js";
@@ -51,6 +53,15 @@ export interface DurableSessionRecords {
    * `oppiHost().stopSubagent` runs. False, stopping nothing, for any other Session.
    */
   stopChild(parentSessionId: string, childSessionId: string): Promise<boolean>;
+  /** The program status of each Session `parentSessionId` launched, by id: what `oppiHost().childSessions` reads. */
+  childStatuses(parentSessionId: string): ReadonlyMap<string, OppiSessionStatus>;
+  /**
+   * Dismiss of `childSessionId` (`SessionManager.dismissError`), only when `parentSessionId`
+   * launched it. True when it cleared an error.
+   */
+  dismissChild(parentSessionId: string, childSessionId: string): boolean;
+  /** Calls `changed` when the program status of a Session `parentSessionId` launched changes. */
+  watchChildren(parentSessionId: string, changed: () => void): () => void;
   /** The Session that launched `sessionId`, or undefined for a top-level Session. */
   parentOf(sessionId: string): string | undefined;
 }
@@ -262,6 +273,19 @@ const durableHost: OppiDurableHost = {
     const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
       ?.sessionId;
     return sessionId ? bound.records.stopChild(sessionId, childSessionId) : false;
+  },
+  childSessions: async (api, context) => {
+    const bound = boundSessionActivity;
+    if (!bound) throw new Error("Child sessions need an Oppi server");
+    const sessionId = (await api.snapshot(DurableSessionDoc, api.conversationId, context))
+      ?.sessionId;
+    if (!sessionId) return undefined;
+    const { records } = bound;
+    return Object.freeze<OppiChildSessions>({
+      statuses: records.childStatuses(sessionId),
+      dismiss: async (childSessionId) => records.dismissChild(sessionId, childSessionId),
+      watch: (listener) => records.watchChildren(sessionId, listener),
+    });
   },
   storeClosedCleanly: async (api, context) =>
     (await sessionHostOf(api, context))?.closedCleanly ?? false,

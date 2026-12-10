@@ -1,11 +1,6 @@
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import type {
-  AppEventMessage,
-  ServerMessage,
-  Session,
-  SessionSummary,
-} from "../src/types.js";
+import type { AppEventMessage, ServerMessage, Session, SessionSummary } from "../src/types.js";
 
 const FIXTURE_MODULE_DIR = dirname(fileURLToPath(import.meta.url));
 
@@ -129,6 +124,21 @@ const TYPED_CANONICAL_SERVER_MESSAGES = {
   session_summary_durable: {
     type: "session_summary",
     summary: { ...TEST_SESSION_SUMMARY, engine: "durable" },
+  },
+  // A session that stopped on an error keeps its first line until it is dismissed.
+  // A top-level session: a subagent's stopped error lists only on its thread's strip.
+  state_stopped_error: {
+    type: "state",
+    session: {
+      ...TEST_SESSION,
+      launch: { ...TEST_SESSION_LAUNCH, parentSessionId: undefined },
+      status: "stopped",
+      programStatus: {
+        state: "error",
+        message: "429 Resource exhausted: quota exceeded for this model",
+        since: 1739750455000,
+      },
+    },
   },
   state_icon_default: {
     type: "state",
@@ -965,6 +975,7 @@ const SERVER_MESSAGE_ORDER = [
   "session_summary",
   "state_durable",
   "session_summary_durable",
+  "state_stopped_error",
   "state_icon_default",
   "state_icon_emoji",
   "state_icon_genmoji",

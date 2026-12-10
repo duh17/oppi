@@ -54,7 +54,11 @@ import { normalizeCommandError } from "./session-protocol.js";
 import { isPiTuiTaskRecordBridgeState } from "./pi-tui-session-classification.js";
 import { buildSessionSummary, sessionSummaryFingerprint } from "./session-summary.js";
 import { composeModelId } from "./session-state.js";
-import { SessionBroadcaster, type SessionCatchUpResponse } from "./session-broadcast.js";
+import {
+  SessionBroadcaster,
+  type DismissedSession,
+  type SessionCatchUpResponse,
+} from "./session-broadcast.js";
 import type { SessionMessageSubscriber } from "./session-broadcast.js";
 import { SessionEventProcessor } from "./session-events.js";
 import { syncProgramStatus } from "./program-status.js";
@@ -532,6 +536,7 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
       getActiveSession: (sessionId) => this.active.get(sessionId),
       emitSessionEvent: (payload) => this.emit("session_event", payload),
       saveSession: (session) => this.storage.saveSession(session),
+      getStoredSession: (sessionId) => this.storage.getSession(sessionId),
       onProgramStatusChange: (session, change) =>
         this.emit("program_status_change", session, change),
     });
@@ -831,6 +836,11 @@ export class PiTuiMirrorRuntime extends EventEmitter implements AgentRuntimeTran
 
   getCatchUp(sessionId: string, sinceSeq: number): SessionCatchUpResponse | null {
     return this.broadcaster.getCatchUp(sessionId, sinceSeq);
+  }
+
+  /** Dismiss on the mirror's own status, which a connected terminal's next save would keep. */
+  dismissError(sessionId: string): DismissedSession | undefined {
+    return this.broadcaster.dismissError(sessionId);
   }
 
   getPendingUIRequestMessages(sessionId: string): ServerMessage[] {
