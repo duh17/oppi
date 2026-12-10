@@ -165,6 +165,8 @@ enum DebugHarnessLaunch {
         // A Rex pane running Claude Code's full-screen view, which marks and copies a drag itself.
         case "ssh-terminal-rex-claude": return SSHTerminalPreviewController(status: .rexClaude)
         case "audio-script-reader": return AudioScriptReaderPreviewController(themeStore: root.themeStore)
+        // The README demo panels (docs/demo/README.md).
+        case "readme-demo": return ReadmeDemoPreviewController(root: root)
         default: return nil
         }
     }

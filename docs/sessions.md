@@ -2,7 +2,7 @@
 
 A session is one conversation with an agent inside a workspace (a folder on your server). To pair a server first, see [Get started](onboarding.md).
 
-![Session and search](demo/session-combined.png)
+![Session and search](demo/session-combined.webp)
 
 ## The session list
 
