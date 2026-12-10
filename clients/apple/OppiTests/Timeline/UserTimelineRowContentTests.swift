@@ -7,6 +7,148 @@ import UIKit
 @Suite("UserTimelineRowContent")
 struct UserTimelineRowContentTests {
     @MainActor
+    @Test("answered-question footer stays on one line across expand, collapse, and narrow cell reuse")
+    func askAnswerRecapFooterStaysSingleLineAcrossExpandCollapseAndReuse() throws {
+        let pair = AskAnswerPair(
+            question: "Settings: On-device and Server dictation models for build 63?",
+            answer: "Apple and Cohere Nano now; add Compact when it passes (recommended)"
+        )
+        let expandedText = """
+        **Q:** Settings: On-device and Server dictation models for build 63?
+        ◉ **Apple and Cohere Nano now; add Compact when it passes (recommended)** — Ship proven models first
+        ○ Ship Apple, Nano, and Compact together — Include Compact before full QA
+        """
+        func makeRecapConfig(
+            text: String = expandedText,
+            pairs: [AskAnswerPair] = [pair],
+            isExpanded: Bool
+        ) -> UserTimelineRowConfiguration {
+            UserTimelineRowConfiguration(
+                text: text,
+                images: [],
+                canFork: false,
+                onFork: nil,
+                itemID: "ask-answer-ask-1",
+                chromeStyle: .conversation,
+                askRecap: AskAnswerRecap(pairs: pairs, isExpanded: isExpanded)
+            )
+        }
+        func footerLabel(in root: UIView) throws -> UILabel {
+            let toggle = try #require(
+                firstSubview(
+                    withAccessibilityIdentifier: "chat.timeline.user.ask-answer-ask-1.ask-recap.toggle",
+                    in: root
+                )
+            )
+            return try #require(firstSubview(ofType: UILabel.self, in: toggle))
+        }
+        func singleLineHeight(for label: UILabel) -> CGFloat {
+            ceil(label.font.lineHeight)
+        }
+        let width: CGFloat = 393
+        func layOut(_ view: UIView) {
+            let fitted = view.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .defaultLow
+            )
+            view.frame = CGRect(x: 0, y: 0, width: width, height: fitted.height)
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: width, height: 852))
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+
+        // 1. Expand → collapse, then recycle the view through a 1-char user bubble ("y")
+        // and back to the collapsed ask recap (same footer text).
+        let view = UserTimelineRowContentView(configuration: makeRecapConfig(isExpanded: false))
+        host.view.addSubview(view)
+        // A pre-sizing layout pass at zero bounds (as during cell install/prefetch) must not
+        // latch the footer label to a tiny width.
+        view.layoutIfNeeded()
+        layOut(view)
+
+        let afterZero = try footerLabel(in: view)
+        let lineHeight = singleLineHeight(for: afterZero)
+        #expect(
+            afterZero.bounds.width >= 150,
+            "Footer label collapsed to \(afterZero.bounds.width)pt after initial zero-bounds layout"
+        )
+        #expect(
+            afterZero.bounds.height <= lineHeight * 2.2,
+            "Footer label wrapped vertically (\(afterZero.bounds.height)pt vs lineHeight \(lineHeight)pt)"
+        )
+
+        // Toggle expand → collapse on the real view.
+        view.configuration = makeRecapConfig(isExpanded: true)
+        layOut(view)
+        let expandedLabel = try footerLabel(in: view)
+        #expect(expandedLabel.bounds.width >= 80)
+        #expect(expandedLabel.bounds.height <= lineHeight * 2.2)
+
+        view.configuration = makeRecapConfig(isExpanded: false)
+        layOut(view)
+        let collapsedLabel = try footerLabel(in: view)
+        #expect(
+            collapsedLabel.bounds.width >= 150,
+            "Footer label collapsed to \(collapsedLabel.bounds.width)pt after expand → collapse"
+        )
+        #expect(
+            collapsedLabel.bounds.height <= lineHeight * 2.2,
+            "Footer label wrapped to \(collapsedLabel.bounds.height)pt after expand → collapse"
+        )
+
+        // Reuse the view for a narrow user message ("y"), then back for the collapsed ask recap.
+        view.configuration = UserTimelineRowConfiguration(
+            text: "y",
+            images: [],
+            canFork: false,
+            onFork: nil,
+            itemID: "user-short",
+            chromeStyle: .conversation
+        )
+        layOut(view)
+
+        view.configuration = makeRecapConfig(isExpanded: false)
+        layOut(view)
+        let reusedLabel = try footerLabel(in: view)
+        #expect(
+            reusedLabel.bounds.width >= 150,
+            "Footer label stayed narrow (\(reusedLabel.bounds.width)pt) after reuse through a short user bubble"
+        )
+        #expect(
+            reusedLabel.bounds.height <= lineHeight * 2.2,
+            "Footer label wrapped vertically (\(reusedLabel.bounds.height)pt) after reuse through a short user bubble"
+        )
+
+        // 2. Short expanded ask text must not shrink the bubble narrower than "Hide question".
+        let shortPair = AskAnswerPair(question: "OK?", answer: "Yes")
+        let shortExpanded = "**Q:** OK?\n◉ **Yes**"
+        view.configuration = makeRecapConfig(text: shortExpanded, pairs: [shortPair], isExpanded: false)
+        layOut(view)
+        view.configuration = makeRecapConfig(text: shortExpanded, pairs: [shortPair], isExpanded: true)
+        layOut(view)
+        let shortExpandedLabel = try footerLabel(in: view)
+        #expect(
+            shortExpandedLabel.bounds.width >= 90,
+            "Short expanded ask shrank footer label to \(shortExpandedLabel.bounds.width)pt"
+        )
+        #expect(
+            shortExpandedLabel.bounds.height <= lineHeight * 2.2,
+            "Short expanded ask wrapped footer label to \(shortExpandedLabel.bounds.height)pt"
+        )
+        view.configuration = makeRecapConfig(text: shortExpanded, pairs: [shortPair], isExpanded: false)
+        layOut(view)
+        let shortCollapsedLabel = try footerLabel(in: view)
+        #expect(shortCollapsedLabel.bounds.width >= 150)
+        #expect(shortCollapsedLabel.bounds.height <= lineHeight * 2.2)
+    }
+
+    @MainActor
     @Test("fullscreen image viewer pins image to content-layout edges")
     func fullscreenViewerPinsImageToContentEdges() throws {
         let viewController = FullScreenImageViewController(image: makeTestImage())

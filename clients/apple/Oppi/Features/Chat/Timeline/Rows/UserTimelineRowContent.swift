@@ -815,14 +815,17 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         let spansRow = isAgentCard
             && (currentConfiguration.agentMessage?.canExpand == true || hasBlocks)
         let capsWidth = isConversation && !isAgentCard
-        conversationBubbleWidthConstraint?.isActive = capsWidth
+        if !capsWidth {
+            conversationBubbleWidthConstraint?.isActive = false
+        }
         agentCardFullWidthConstraint?.isActive = isConversation && spansRow
         conversationImageStripWidthConstraint?.isActive = isConversation
         conversationNaturalTextWidth = capsWidth
             ? Self.naturalTextWidth(
                 textView: messageTextView,
                 hasExtraBlocks: !extraMarkdownTextViews.isEmpty || !tableBlockViews.isEmpty
-                    || !currentConfiguration.context.isEmpty,
+                    || !currentConfiguration.context.isEmpty
+                    || currentConfiguration.askRecap != nil,
                 content: content
             )
             : nil
@@ -854,7 +857,9 @@ final class UserTimelineRowContentView: UIView, UIContentView {
 
     private func updateConversationBubbleWidth(rowWidth: CGFloat) {
         let style = currentConfiguration.chromeStyle
-        guard let constraint = conversationBubbleWidthConstraint,
+        guard style == .conversation,
+              currentConfiguration.agentMessage == nil,
+              let constraint = conversationBubbleWidthConstraint,
               rowWidth.isFinite, rowWidth > 0,
               let maxWidth = style.userBubbleMaxWidth(rowWidth: rowWidth) else {
             return
@@ -868,6 +873,9 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         }
         if constraint.constant != width {
             constraint.constant = width
+        }
+        if !constraint.isActive {
+            constraint.isActive = true
         }
     }
 

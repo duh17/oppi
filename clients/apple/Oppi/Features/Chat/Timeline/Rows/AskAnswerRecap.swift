@@ -32,7 +32,6 @@ final class AskAnswerRecapView: UIView {
     private let pairStack = UIStackView()
     private let footer = UIButton(type: .custom)
     private let footerLabel = UILabel()
-    private let footerChevron = UIImageView()
     private var onToggle: (() -> Void)?
     /// What the pairs were last built from, so a reapplied configuration keeps its views.
     private var renderedPairs: [AskAnswerPair] = []
@@ -51,16 +50,9 @@ final class AskAnswerRecapView: UIView {
         footerLabel.font = .preferredFont(forTextStyle: .subheadline)
         footerLabel.adjustsFontForContentSizeCategory = true
         footerLabel.numberOfLines = 0
-        footerChevron.contentMode = .center
-        footerChevron.setContentHuggingPriority(.required, for: .horizontal)
-        footerChevron.setContentCompressionResistancePriority(.required, for: .horizontal)
-        let footerRow = UIStackView(arrangedSubviews: [footerLabel, footerChevron])
-        footerRow.axis = .horizontal
-        footerRow.alignment = .center
-        footerRow.spacing = 6
-        footerRow.isUserInteractionEnabled = false
-        footerRow.translatesAutoresizingMaskIntoConstraints = false
-        footer.addSubview(footerRow)
+        footerLabel.isUserInteractionEnabled = false
+        footerLabel.translatesAutoresizingMaskIntoConstraints = false
+        footer.addSubview(footerLabel)
         footer.addAction(UIAction { [weak self] _ in self?.onToggle?() }, for: .primaryActionTriggered)
         footer.isAccessibilityElement = true
         footer.accessibilityTraits = .button
@@ -73,10 +65,13 @@ final class AskAnswerRecapView: UIView {
             stack.leadingAnchor.constraint(equalTo: leadingAnchor),
             stack.trailingAnchor.constraint(equalTo: trailingAnchor),
             stack.bottomAnchor.constraint(equalTo: bottomAnchor),
-            footerRow.topAnchor.constraint(equalTo: footer.topAnchor),
-            footerRow.leadingAnchor.constraint(equalTo: footer.leadingAnchor),
-            footerRow.trailingAnchor.constraint(lessThanOrEqualTo: footer.trailingAnchor),
-            footerRow.bottomAnchor.constraint(equalTo: footer.bottomAnchor),
+            // Pin both horizontal edges to `footer` (equality, not `<=`) so Auto Layout
+            // always derives `footerLabel`'s wrapping width from the bubble instead of
+            // latching onto a transient narrow pass (`preferredMaxLayoutWidth`).
+            footerLabel.topAnchor.constraint(equalTo: footer.topAnchor),
+            footerLabel.leadingAnchor.constraint(equalTo: footer.leadingAnchor),
+            footerLabel.trailingAnchor.constraint(equalTo: footer.trailingAnchor),
+            footerLabel.bottomAnchor.constraint(equalTo: footer.bottomAnchor),
         ])
     }
 
@@ -99,14 +94,23 @@ final class AskAnswerRecapView: UIView {
             rebuildPairs(recap.pairs, textColor: textColor)
         }
         let dim = Self.dimColor(textColor)
-        footerLabel.text = recap.footerTitle
-        footerLabel.textColor = dim
-        footerChevron.image = UIImage.scaledSymbol(
-            recap.isExpanded ? "chevron.up" : "chevron.down",
-            style: .caption1,
-            weight: .semibold
+        let font = UIFont.preferredFont(forTextStyle: .subheadline)
+        let footerText = NSMutableAttributedString(
+            string: recap.footerTitle,
+            attributes: [.font: font, .foregroundColor: dim]
         )
-        footerChevron.tintColor = dim
+        let symbolConfig = UIImage.SymbolConfiguration(font: font, scale: .small)
+            .applying(UIImage.SymbolConfiguration(weight: .semibold))
+        if let chevron = UIImage(
+            systemName: recap.isExpanded ? "chevron.up" : "chevron.down",
+            withConfiguration: symbolConfig
+        )?.withTintColor(dim, renderingMode: .alwaysOriginal) {
+            footerText.append(
+                NSAttributedString(string: "\u{00A0}\u{202F}", attributes: [.font: font, .foregroundColor: dim])
+            )
+            footerText.append(NSAttributedString(attachment: NSTextAttachment(image: chevron)))
+        }
+        footerLabel.attributedText = footerText
         footer.accessibilityLabel = recap.isExpanded
             ? recap.footerTitle
             : (recap.pairs.count == 1 ? String(localized: "Show question") : String(localized: "Show questions"))
