@@ -493,7 +493,8 @@ final class CohereTakeHealth: Sendable {
 /// model mid-take, live ends and stop reloads it under the memory gate. A take that is
 /// still `.critical` at stop, or whose engine failed or missed the memory gate, keeps its
 /// live text and sends the kept PCM to Apple's offline `SpeechAnalyzer`, so a take is
-/// never lost.
+/// never lost. A batch pass that fails while the app is inactive runs again once the app is
+/// active, before Apple's pass.
 @MainActor
 final class CohereSession: VoiceTranscriptionSession {
     /// Shared transcript mode for both live steps and the stop-time final pass.
@@ -544,6 +545,8 @@ final class CohereSession: VoiceTranscriptionSession {
     private var lastEmittedCommittedText = ""
     private var lastEmittedActiveText = ""
     private var hasCapturedAudio = false
+    /// The text the take ended with, once stop delivered it.
+    private var finalText: String?
     private var stopped = false
     private var endedNotified = false
 
@@ -639,8 +642,14 @@ final class CohereSession: VoiceTranscriptionSession {
         sampleBuffer.removeAll()
 
         var finalPass: TelemetryTag.LiveFinalPass?
+        var batchRetried: Bool?
         defer {
             takeHealth.finish(thermal: thermalState())
+            let liveRetention: DictationLiveRetention? = if hasEmittedLiveTranscript, let finalText {
+                DictationFinalPassDiff.liveRetention(committed: lastEmittedCommittedText, final: finalText)
+            } else {
+                nil
+            }
             liveMetrics = VoiceSessionLiveMetrics(
                 stepP50Ms: liveSnapshot?.stepP50Ms,
                 stepP99Ms: liveSnapshot?.stepP99Ms,
@@ -651,7 +660,9 @@ final class CohereSession: VoiceTranscriptionSession {
                 thermalStateMax: takeHealth.thermalMax,
                 thermalFallback: liveEnd == .thermal || currentThermal == .critical,
                 memoryPeakMb: takeHealth.memoryPeakMB.map(Double.init),
-                finalPass: finalPass
+                finalPass: finalPass,
+                liveRetention: liveRetention,
+                batchRetried: batchRetried
             )
         }
 
@@ -688,41 +699,63 @@ final class CohereSession: VoiceTranscriptionSession {
             }
         }
 
+        batchRetried = false
         do {
-            let engine = try await engineProvider()
-            let transcript = try await engine.transcribe(
-                samples: samples,
-                language: languageCode,
-                mode: Self.transcriptMode
-            )
-            let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                eventContinuation.yield(
-                    .replaceFinalTranscript(
-                        trimmed,
-                        snap: true,
-                        committedText: trimmed,
-                        activeText: ""
-                    )
-                )
-            } else if !lastEmittedLiveText.isEmpty {
-                eventContinuation.yield(
-                    .replaceFinalTranscript(
-                        lastEmittedLiveText,
-                        snap: true,
-                        committedText: lastEmittedLiveText,
-                        activeText: ""
-                    )
-                )
-            }
-            eventContinuation.finish()
+            try await transcribeWithCohere(samples: samples)
         } catch {
+            var failure = error
+            // The system refuses GPU work while the app is inactive (an interruption or the
+            // app switcher can make it so mid-pass): retry Cohere once the app is active.
+            if !Self.missedMemoryGate(error), !isAppActive() {
+                cohereVoiceLogger.info("Cohere batch pass failed while inactive; retrying once the app is active")
+                await waitUntilAppActive()
+                if Task.isCancelled {
+                    eventContinuation.finish()
+                    return
+                }
+                batchRetried = true
+                do {
+                    try await transcribeWithCohere(samples: samples)
+                    return
+                } catch {
+                    failure = error
+                }
+            }
             cohereVoiceLogger.error(
-                "Cohere transcription failed; falling back to Apple offline: \(error.localizedDescription, privacy: .public)"
+                "Cohere transcription failed; falling back to Apple offline: \(failure.localizedDescription, privacy: .public)"
             )
-            finalPass = Self.missedMemoryGate(error) ? .memory : .batchError
+            finalPass = Self.missedMemoryGate(failure) ? .memory : .batchError
             await transcribeWithAppleFallback(samples: samples)
         }
+    }
+
+    private func transcribeWithCohere(samples: [Float]) async throws {
+        let engine = try await engineProvider()
+        let transcript = try await engine.transcribe(
+            samples: samples,
+            language: languageCode,
+            mode: Self.transcriptMode
+        )
+        finishWithFinalText(transcript)
+    }
+
+    /// Yields the final pass's text, or the live text when the pass heard nothing, and ends
+    /// the take's events.
+    private func finishWithFinalText(_ text: String) {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let delivered = trimmed.isEmpty ? lastEmittedLiveText : trimmed
+        if !delivered.isEmpty {
+            eventContinuation.yield(
+                .replaceFinalTranscript(
+                    delivered,
+                    snap: true,
+                    committedText: delivered,
+                    activeText: ""
+                )
+            )
+        }
+        finalText = delivered
+        eventContinuation.finish()
     }
 
     func cancel() async {
@@ -884,28 +917,7 @@ final class CohereSession: VoiceTranscriptionSession {
 
     private func transcribeWithAppleFallback(samples: [Float]) async {
         do {
-            let fallbackText = try await appleOfflineFallback(samples, locale, contextualStrings)
-            let trimmed = fallbackText.trimmingCharacters(in: .whitespacesAndNewlines)
-            if !trimmed.isEmpty {
-                eventContinuation.yield(
-                    .replaceFinalTranscript(
-                        trimmed,
-                        snap: true,
-                        committedText: trimmed,
-                        activeText: ""
-                    )
-                )
-            } else if !lastEmittedLiveText.isEmpty {
-                eventContinuation.yield(
-                    .replaceFinalTranscript(
-                        lastEmittedLiveText,
-                        snap: true,
-                        committedText: lastEmittedLiveText,
-                        activeText: ""
-                    )
-                )
-            }
-            eventContinuation.finish()
+            finishWithFinalText(try await appleOfflineFallback(samples, locale, contextualStrings))
         } catch {
             cohereVoiceLogger.error(
                 "Apple offline fallback also failed: \(error.localizedDescription, privacy: .public)"

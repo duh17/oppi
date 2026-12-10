@@ -1,3 +1,4 @@
+import AVFoundation
 import CryptoKit
 import Foundation
 import Synchronization
@@ -33,21 +34,27 @@ private actor FakeCohereEngine: CohereTranscribing {
     var recordedWindowCalls: [WindowCall] = []
     var result: Result<String, Error>
     var windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)?
+    /// Answers batch call N (0-based) instead of `result` when set.
+    var batchHandler: (@Sendable (Int) throws -> String)?
 
     init(
         residentBytes: Int = 540 * 1024 * 1024,
         result: Result<String, Error> = .success("hello from cohere"),
         liveWordTimer: (any CohereLiveWordTiming)? = NoopWordTimer(),
-        windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)? = nil
+        windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)? = nil,
+        batchHandler: (@Sendable (Int) throws -> String)? = nil
     ) {
         self.residentBytes = residentBytes
         self.liveWordTimer = liveWordTimer
         self.result = result
+        self.batchHandler = batchHandler
         self.windowHandler = windowHandler
     }
 
     func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
+        let index = recordedCalls.count
         recordedCalls.append((samples, language, mode))
+        if let batchHandler { return try batchHandler(index) }
         return try result.get()
     }
 
@@ -1871,7 +1878,10 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected fallback replaceFinalTranscript")
         }
+        // Failed while active: no retry, Apple's pass straight away.
+        #expect(await fakeEngine.recordedCalls.count == 1)
         #expect(session.liveMetrics?.finalPass == .batchError)
+        #expect(session.liveMetrics?.batchRetried == false)
     }
 
     /// A provider whose live engine says `"heat check"` every step, recording each window call.
@@ -1891,6 +1901,7 @@ struct CohereSessionTests {
         load: @escaping @Sendable () -> FakeCohereEngine,
         thermal: @escaping @Sendable () -> ProcessInfo.ThermalState = { .nominal },
         isAppActive: @escaping @MainActor () -> Bool = { true },
+        waitUntilAppActive: @escaping @MainActor () async -> Void = {},
         apple: @escaping @Sendable ([Float]) -> Void,
         capture: @escaping (FakeCohereCapture) -> Void
     ) -> CohereVoiceProvider {
@@ -1904,7 +1915,7 @@ struct CohereSessionTests {
             availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
             thermalState: thermal,
             isAppActive: isAppActive,
-            waitUntilAppActive: {},
+            waitUntilAppActive: waitUntilAppActive,
             appleOfflineFallback: { samples, _, _ in
                 apple(samples)
                 return "apple final pass"
@@ -2285,6 +2296,125 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected the batch pass text at stop")
         }
+        #expect(session.liveMetrics?.finalPass == .stop)
+    }
+
+    @Test("A batch pass refused while the app is inactive runs Cohere again once active, before Apple")
+    func batchFailureWhileInactiveRetriesCohereOnceActive() async throws {
+        let dir = try makeTempDir(prefix: "cohere-batch-retry")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let active = Mutex(true)
+        let waits = Mutex(0)
+        let engine = FakeCohereEngine(batchHandler: { index in
+            guard index > 0 else {
+                // An interruption made the app inactive mid-pass, and the GPU work was refused.
+                active.withLock { $0 = false }
+                throw CohereError.metalCommandFailed("GPU work refused in the background")
+            }
+            return "Batch after the app came back."
+        })
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            isAppActive: { active.withLock { $0 } },
+            waitUntilAppActive: {
+                waits.withLock { $0 += 1 }
+                active.withLock { $0 = true }
+            },
+            apple: { _ in Issue.record("Apple's pass should not run when the retry succeeds") }
+        ) { activeCapture = $0 }
+
+        let (session, events) = try await startTake(provider)
+        try await push(activeCapture, chunks: 2)
+        await session.stop()
+        let collected = try await events.value
+
+        #expect(waits.withLock { $0 } == 1)
+        #expect(await engine.recordedCalls.count == 2)
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "Batch after the app came back.")
+        } else {
+            Issue.record("Expected the retried batch pass text at stop")
+        }
+        #expect(session.liveMetrics?.finalPass == .stop)
+        #expect(session.liveMetrics?.batchRetried == true)
+    }
+
+    @Test("A retried batch pass that fails again goes to Apple, once")
+    func batchRetryFailureFallsBackToApple() async throws {
+        let dir = try makeTempDir(prefix: "cohere-batch-retry-fail")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let active = Mutex(true)
+        let engine = FakeCohereEngine(batchHandler: { _ in
+            active.withLock { $0 = false }
+            throw CohereError.metalCommandFailed("GPU work refused in the background")
+        })
+        let appleRuns = Mutex(0)
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            isAppActive: { active.withLock { $0 } },
+            waitUntilAppActive: { active.withLock { $0 = true } },
+            apple: { _ in appleRuns.withLock { $0 += 1 } }
+        ) { activeCapture = $0 }
+
+        let (session, events) = try await startTake(provider)
+        try await push(activeCapture, chunks: 2)
+        await session.stop()
+        let collected = try await events.value
+
+        #expect(await engine.recordedCalls.count == 2)
+        #expect(appleRuns.withLock { $0 } == 1)
+        if case .replaceFinalTranscript(let text, true, _, _) = collected.last {
+            #expect(text == "apple final pass")
+        } else {
+            Issue.record("Expected Apple's final pass after the failed retry")
+        }
+        #expect(session.liveMetrics?.finalPass == .batchError)
+        #expect(session.liveMetrics?.batchRetried == true)
+    }
+
+    @Test("A final pass that drops a run of committed live words reports the run's length, numbers only")
+    func finalPassDroppingCommittedRunReportsIt() async throws {
+        let dir = try makeTempDir(prefix: "cohere-missing-run")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("Alpha, echo.")) { _, _ in
+            CohereWindowResult(text: "alpha bravo charlie delta echo", tokens: [1, 2, 3, 4, 5])
+        }
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(store: store, load: { engine }, apple: { _ in }) { activeCapture = $0 }
+
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let prep = try await provider.prepareSession(context: context)
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
+        let events = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events { events.withLock { $0.append(event) } }
+        }
+        try await push(activeCapture, chunks: 4)
+        // Agreement holds back the newest word: four of the five are committed.
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+            events.withLock { events in
+                events.contains { event in
+                    if case .replaceFinalTranscript(_, false, let committed, _) = event {
+                        return committed == "alpha bravo charlie delta"
+                    }
+                    return false
+                }
+            }
+        })
+        await session.stop()
+        try await collectTask.value
+
+        let retention = try #require(session.liveMetrics?.liveRetention)
+        #expect(retention.committedWords == 4)
+        #expect(retention.missingRunMax == 3)
         #expect(session.liveMetrics?.finalPass == .stop)
     }
 
@@ -2821,6 +2951,10 @@ struct CohereSessionTests {
         #expect((endEvent.fields["decode_count"] ?? 0) >= 4)
         #expect((endEvent.fields["memory_peak_mb"] ?? 0) > 0)
         #expect(endEvent.tags?["live_final_pass"] == "stop")
+        // "ship it" was committed live, and the final pass kept both words.
+        #expect(endEvent.fields["live_committed_words"] == 2)
+        #expect(endEvent.fields["live_missing_run_max"] == 0)
+        #expect(endEvent.fields["batch_retried"] == 0)
         for (_, tagValue) in endEvent.tags ?? [:] {
             #expect(!tagValue.lowercased().contains("ship"))
             #expect(!tagValue.lowercased().contains("tomorrow"))
@@ -2895,5 +3029,75 @@ struct CohereSessionTests {
 
         let kept = await manager.stopRecording()
         #expect(kept == "never lose a take")
+    }
+
+    @Test("An audio session interruption on a Cohere take keeps the Cohere final, says why it stopped, and tags iOS's reason")
+    func interruptedCohereTakeFinishesThroughCohereWithNotice() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+
+        let dir = try makeTempDir(prefix: "cohere-interrupted")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let fakeEngine = FakeCohereEngine(result: .success("Ship it tomorrow.")) { _, _ in
+            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { fakeEngine },
+            apple: { _ in Issue.record("Apple's pass should not run while the app stays active") }
+        ) { activeCapture = $0 }
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        let systemEvents = NotificationCenter()
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            systemEvents: systemEvents,
+            noticeEnvironment: .neverExpiring,
+            showsFinalPassChanges: { true }
+        )
+        let owner = ComposerShared.VoiceInputOwner.inlineComposer
+
+        var kept: String?
+        let capture = TelemetryCapture()
+        try await capture.run {
+            try await manager.startRecording(
+                keyboardLanguage: "en-US", source: owner.rawValue, onInterrupted: { kept = $0 }
+            )
+            try await push(activeCapture, chunks: 4)
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+                manager.currentTranscript == "ship it tonight"
+            })
+            systemEvents.post(
+                name: AVAudioSession.interruptionNotification, object: nil,
+                userInfo: [
+                    AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+                    AVAudioSessionInterruptionReasonKey: AVAudioSession.InterruptionReason.routeDisconnected.rawValue,
+                ]
+            )
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
+        }
+
+        #expect(kept == "Ship it tomorrow.")
+        #expect(await fakeEngine.recordedCalls.count == 1)
+        let notice = try #require(ComposerShared.captureFailure(manager, owner: owner))
+        #expect(notice.message == "The headset or another app took the microphone. What you said so far was kept.")
+        // The final pass still replaced the live text, and Undo can bring it back.
+        #expect(manager.finalPass?.diff.liveText == "ship it tonight")
+
+        let interrupted = try #require(capture.events(named: AppDictationInterrupted.name).first)
+        #expect(interrupted.tags?["interruption"] == "audio_session")
+        #expect(interrupted.tags?["audio_interruption_reason"] == "route_disconnected")
+        let end = try #require(capture.events(named: AppDictationEnd.name).first)
+        #expect(end.tags?["live_final_pass"] == "stop")
     }
 }

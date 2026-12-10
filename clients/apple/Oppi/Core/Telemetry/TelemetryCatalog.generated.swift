@@ -701,6 +701,15 @@ enum TelemetryTag {
         case backendDrop = "backend_drop"
     }
 
+    /// The reason iOS gave for an audio session interruption (AVAudioSession.InterruptionReason): another audio session was activated (`other_session`, iOS's `default`), the app was suspended, the built-in microphone was muted (an iPad cover closed), the route disconnected, or a reason this build does not know (`unknown`). Absent when iOS gave none.
+    enum AudioInterruptionReason: String, Sendable, CaseIterable {
+        case otherSession = "other_session"
+        case appWasSuspended = "app_was_suspended"
+        case builtInMicMuted = "built_in_mic_muted"
+        case routeDisconnected = "route_disconnected"
+        case unknown
+    }
+
     /// How a live-stream publisher reached the relay: the loopback RTMP listener, or an extension (plugin) publishing in process.
     enum Ingest: String, Sendable, CaseIterable {
         case rtmp
@@ -2942,6 +2951,9 @@ struct AppDictationEnd: TelemetryEvent {
     let thermalStateMax: Int?
     let thermalFallback: Bool?
     let memoryPeakMb: Double?
+    let liveCommittedWords: Int?
+    let liveMissingRunMax: Int?
+    let batchRetried: Bool?
     let voiceEngine: TelemetryTag.VoiceEngine
     let locale: String?
     let trigger: String?
@@ -2973,6 +2985,9 @@ struct AppDictationEnd: TelemetryEvent {
         thermalStateMax: Int? = nil,
         thermalFallback: Bool? = nil,
         memoryPeakMb: Double? = nil,
+        liveCommittedWords: Int? = nil,
+        liveMissingRunMax: Int? = nil,
+        batchRetried: Bool? = nil,
         voiceEngine: TelemetryTag.VoiceEngine,
         locale: String? = nil,
         trigger: String? = nil,
@@ -3003,6 +3018,9 @@ struct AppDictationEnd: TelemetryEvent {
         self.thermalStateMax = thermalStateMax
         self.thermalFallback = thermalFallback
         self.memoryPeakMb = memoryPeakMb
+        self.liveCommittedWords = liveCommittedWords
+        self.liveMissingRunMax = liveMissingRunMax
+        self.batchRetried = batchRetried
         self.voiceEngine = voiceEngine
         self.locale = locale
         self.trigger = trigger
@@ -3036,6 +3054,9 @@ struct AppDictationEnd: TelemetryEvent {
         if let thermalStateMax { values["thermal_state_max"] = Double(thermalStateMax) }
         if let thermalFallback { values["thermal_fallback"] = thermalFallback ? 1 : 0 }
         if let memoryPeakMb { values["memory_peak_mb"] = memoryPeakMb }
+        if let liveCommittedWords { values["live_committed_words"] = Double(liveCommittedWords) }
+        if let liveMissingRunMax { values["live_missing_run_max"] = Double(liveMissingRunMax) }
+        if let batchRetried { values["batch_retried"] = batchRetried ? 1 : 0 }
         return values
     }
 
@@ -3217,7 +3238,7 @@ struct AppDictationCancel: TelemetryEvent {
     }
 }
 
-/// Did something other than the person's Stop or Cancel end a dictation take, and did the composer keep its words? audio_session: a call, Siri or another app took the audio session, and the take finished as Stop would (a take still starting is cancelled, with no session_ms); route_lost: the microphone went away and capture could not be rebuilt; backend_drop: the speech backend or its connection failed while recording. kept_text is 1 when the take had words to hand over. Route and backend failures also count as app.dictation_capture_error; this event says the take's words were kept.
+/// Did something other than the person's Stop or Cancel end a dictation take, and did the composer keep its words? audio_session: a call, Siri or another app took the audio session, and the take finished as Stop would (a take still starting is cancelled, with no session_ms); route_lost: the microphone went away and capture could not be rebuilt; backend_drop: the speech backend or its connection failed while recording. audio_interruption_reason is the reason iOS gave for an audio_session interruption. kept_text is 1 when the take had words to hand over. Route and backend failures also count as app.dictation_capture_error; this event says the take's words were kept.
 struct AppDictationInterrupted: TelemetryEvent {
     static let name = "app.dictation_interrupted"
     static let spansBackground = true
@@ -3238,6 +3259,7 @@ struct AppDictationInterrupted: TelemetryEvent {
     let audioOutputs: String?
     let audioRoute: TelemetryTag.AudioRoute?
     let interruption: TelemetryTag.Interruption
+    let audioInterruptionReason: TelemetryTag.AudioInterruptionReason?
 
     init(
         sessionMs: Double? = nil,
@@ -3255,7 +3277,8 @@ struct AppDictationInterrupted: TelemetryEvent {
         audioInputs: String? = nil,
         audioOutputs: String? = nil,
         audioRoute: TelemetryTag.AudioRoute? = nil,
-        interruption: TelemetryTag.Interruption
+        interruption: TelemetryTag.Interruption,
+        audioInterruptionReason: TelemetryTag.AudioInterruptionReason? = nil
     ) {
         self.sessionMs = sessionMs
         self.keptText = keptText
@@ -3273,6 +3296,7 @@ struct AppDictationInterrupted: TelemetryEvent {
         self.audioOutputs = audioOutputs
         self.audioRoute = audioRoute
         self.interruption = interruption
+        self.audioInterruptionReason = audioInterruptionReason
     }
 
     var fieldValues: [String: Double] {
@@ -3302,6 +3326,7 @@ struct AppDictationInterrupted: TelemetryEvent {
         if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
         if let audioRoute { values["audio_route"] = audioRoute.rawValue }
         values["interruption"] = interruption.rawValue
+        if let audioInterruptionReason { values["audio_interruption_reason"] = audioInterruptionReason.rawValue }
         return values
     }
 }

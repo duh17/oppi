@@ -1598,6 +1598,18 @@ struct VoiceInputManagerTests {
         #expect(screen.content.text == "Typed first hello there general")
         #expect(screen.content.textBeforeRecording == nil)
         #expect(await waitForMainActorCondition { editor.text == "Typed first hello there general" })
+        // The composer says the take stopped and why.
+        let expectedNotice = switch interruption {
+        case .audioSession: "The headset or another app took the microphone. What you said so far was kept."
+        case .backendDrop: "Dictation couldn’t continue. What you said so far was kept."
+        }
+        #expect(await waitForMainActorCondition {
+            screen.composer.updatePropertiesIfNeeded()
+            let views = captureFailureSubviews(screen.view)
+            let shown = views.contains { $0.accessibilityIdentifier == "composer.dictationFailure" && !$0.isHidden }
+            let message = views.first { $0.accessibilityIdentifier == "composer.dictationFailure.message" } as? UILabel
+            return shown && message?.text == expectedNotice
+        })
 
         // The interruption's end, even one that allows resuming, starts nothing.
         systemEvents.post(
@@ -1668,6 +1680,56 @@ struct VoiceInputManagerTests {
         #expect(event.tags?["interruption"] == interruption.rawValue)
         #expect(event.fields["kept_text"] == 1)
         #expect(event.fields["session_ms"] != nil)
+    }
+
+    /// iOS ending a take by interrupting the audio session shows the notice for every engine,
+    /// keeps the words heard, and tags the reason iOS gave.
+    @Test(arguments: [
+        (UInt?.none, String?.none, "The headset or another app took the microphone. What you said so far was kept."),
+        (AVAudioSession.InterruptionReason.default.rawValue, "other_session", "The headset or another app took the microphone. What you said so far was kept."),
+        (AVAudioSession.InterruptionReason.builtInMicMuted.rawValue, "built_in_mic_muted", "The microphone was muted. What you said so far was kept."),
+        (AVAudioSession.InterruptionReason.routeDisconnected.rawValue, "route_disconnected", "The headset or another app took the microphone. What you said so far was kept."),
+        (UInt(99), "unknown", "The headset or another app took the microphone. What you said so far was kept."),
+    ])
+    func audioSessionInterruptionShowsNoticeAndTagsReason(
+        rawReason: UInt?, expectedTag: String?, expectedMessage: String
+    ) async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        let systemEvents = NotificationCenter()
+        let session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            systemEvents: systemEvents,
+            noticeEnvironment: .neverExpiring
+        )
+        let owner = ComposerShared.VoiceInputOwner.inlineComposer
+        var kept: String?
+        let capture = TelemetryCapture()
+        try await capture.run {
+            try await manager.startRecording(
+                keyboardLanguage: "en-US", source: owner.rawValue, onInterrupted: { kept = $0 }
+            )
+            session.yieldEvent(.appendFinalTranscript("hello there"))
+            #expect(await waitForMainActorCondition { manager.currentTranscript.contains("hello there") })
+            var userInfo: [AnyHashable: Any] = [
+                AVAudioSessionInterruptionTypeKey: AVAudioSession.InterruptionType.began.rawValue,
+            ]
+            if let rawReason { userInfo[AVAudioSessionInterruptionReasonKey] = rawReason }
+            systemEvents.post(name: AVAudioSession.interruptionNotification, object: nil, userInfo: userInfo)
+            #expect(await waitForMainActorCondition { kept != nil })
+        }
+
+        #expect(kept == "hello there")
+        #expect(manager.state == .idle)
+        let notice = try #require(ComposerShared.captureFailure(manager, owner: owner))
+        #expect(notice.message == expectedMessage)
+        let event = try #require(capture.events(named: AppDictationInterrupted.name).first)
+        #expect(event.tags?["interruption"] == "audio_session")
+        #expect(event.tags?["audio_interruption_reason"] == expectedTag)
     }
 
     @Test(arguments: [

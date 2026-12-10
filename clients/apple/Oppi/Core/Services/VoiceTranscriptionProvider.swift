@@ -121,6 +121,10 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     /// Highest process phys_footprint sampled during the take, in MB.
     let memoryPeakMb: Double?
     let finalPass: TelemetryTag.LiveFinalPass?
+    /// The committed live words shown at stop and the longest run of them the final text lacks.
+    let liveRetention: DictationLiveRetention?
+    /// The batch pass failed with the app inactive and ran again once it was active.
+    let batchRetried: Bool?
 }
 
 @MainActor

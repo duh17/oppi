@@ -1518,24 +1518,37 @@ final class VoiceInputManager {
     /// person's Stop would end it, and its text goes to `onInterrupted`. A take still
     /// starting has heard nothing and is cancelled. Nothing restarts when the
     /// interruption ends; the mic waits for the person.
-    private func interruptTake() async {
+    /// The notice says the take stopped (unless the take already has one); the words heard
+    /// so far are finished and kept.
+    private func interruptTake(reason: TelemetryTag.AudioInterruptionReason?) async {
         switch state {
         case .recording:
             // A Stop already finishing the take delivers its text itself.
             guard !operationInFlight else { return }
-            ClientLog.info("VoiceInput", "Dictation interrupted; finishing the take")
+            ClientLog.info("VoiceInput", "Dictation interrupted; finishing the take", metadata: [
+                "reason": reason?.rawValue ?? "none",
+            ])
             let keep = interruptionHandler
             interruptionHandler = nil
             let take = activeTake
+            let identity = currentCaptureTakeIdentity()
+            let source = activeRecordingSource
             let sessionMs = dictationSessionStart?.elapsedMs()
             let heard = await stopRecording()
+            if let identity, let source, captureFailure?.take != identity {
+                captureFailure = VoiceCaptureFailure(
+                    take: identity,
+                    source: source,
+                    message: Self.interruptedTakeMessage(reason)
+                )
+            }
             keep?(heard)
-            recordInterruption(.audioSession, take: take, sessionMs: sessionMs, kept: keep != nil ? heard : "")
+            recordInterruption(.audioSession, audioReason: reason, take: take, sessionMs: sessionMs, kept: keep != nil ? heard : "")
         case .preparingModel:
             ClientLog.info("VoiceInput", "Dictation interrupted while starting")
             let take = activeTake
             await cancelRecording()
-            recordInterruption(.audioSession, take: take, sessionMs: nil, kept: "")
+            recordInterruption(.audioSession, audioReason: reason, take: take, sessionMs: nil, kept: "")
         case .idle, .processing, .error:
             break
         }
@@ -1545,6 +1558,7 @@ final class VoiceInputManager {
     /// went to the caller. `kept` is the text handed over, empty when none was.
     private func recordInterruption(
         _ interruption: TelemetryTag.Interruption,
+        audioReason: TelemetryTag.AudioInterruptionReason? = nil,
         take: VoiceTakeTelemetry?,
         sessionMs: Int?,
         kept: String
@@ -1552,7 +1566,7 @@ final class VoiceInputManager {
         guard let take else { return }
         let keptText = !kept.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         Telemetry.record(
-            take.interruptedEvent(interruption, sessionMs: sessionMs, keptText: keptText),
+            take.interruptedEvent(interruption, audioReason: audioReason, sessionMs: sessionMs, keptText: keptText),
             sessionId: activeSessionId
         )
     }
@@ -1758,7 +1772,10 @@ final class VoiceInputManager {
             let type = (notification.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
                 .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
             guard type == .began else { return }
-            Task { @MainActor in await self?.interruptTake() }
+            let reason = Self.audioInterruptionReason(
+                rawValue: notification.userInfo?[AVAudioSessionInterruptionReasonKey] as? UInt
+            )
+            Task { @MainActor in await self?.interruptTake(reason: reason) }
         })
         systemEventObservers.append(center.addObserver(
             forName: AVAudioSession.routeChangeNotification,

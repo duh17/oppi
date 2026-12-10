@@ -547,3 +547,99 @@ struct DictationFinalPassDiff: Equatable, Sendable {
         ch.unicodeScalars.allSatisfy { CharacterSet.whitespacesAndNewlines.contains($0) }
     }
 }
+
+/// How much of a take's committed live text its final text kept, as numbers only.
+struct DictationLiveRetention: Equatable, Sendable {
+    /// Committed live words shown at stop; CJK and kana count per character.
+    let committedWords: Int
+    /// The longest run of contiguous committed words the final text lacks, or nil when the
+    /// take is too long to align within the budget.
+    let missingRunMax: Int?
+}
+
+extension DictationFinalPassDiff {
+    /// Largest alignment matrix `liveRetention` builds (2 bytes a cell): about 2,000 × 2,000
+    /// differing words.
+    static let maxRetentionCells = 4_000_000
+
+    /// Aligns the committed live words with the final words (LCS over normalized words, as
+    /// the final-pass diff matches them, with CJK and kana per character so a different word
+    /// segmentation is not a loss) and measures the longest run of live words left unmatched.
+    static func liveRetention(committed: String, final: String) -> DictationLiveRetention {
+        let live = retentionUnits(committed)
+        let kept = retentionUnits(final)
+        var prefix = 0
+        while prefix < live.count, prefix < kept.count, live[prefix] == kept[prefix] {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < live.count - prefix, suffix < kept.count - prefix,
+              live[live.count - 1 - suffix] == kept[kept.count - 1 - suffix] {
+            suffix += 1
+        }
+        let m = live.count - prefix - suffix
+        let n = kept.count - prefix - suffix
+        guard m > 0, n > 0 else {
+            return DictationLiveRetention(committedWords: live.count, missingRunMax: m)
+        }
+        guard m * n <= maxRetentionCells else {
+            return DictationLiveRetention(committedWords: live.count, missingRunMax: nil)
+        }
+
+        // dp[i][j]: LCS length of live[prefix+i..<end] and kept[prefix+j..<end]. Values never
+        // exceed min(m, n), which the cell budget keeps under UInt16.max.
+        let cols = n + 1
+        var dp = [UInt16](repeating: 0, count: (m + 1) * cols)
+        for i in stride(from: m - 1, through: 0, by: -1) {
+            let word = live[prefix + i]
+            for j in stride(from: n - 1, through: 0, by: -1) {
+                dp[i * cols + j] = word == kept[prefix + j]
+                    ? dp[(i + 1) * cols + j + 1] + 1
+                    : max(dp[(i + 1) * cols + j], dp[i * cols + j + 1])
+            }
+        }
+
+        var i = 0
+        var j = 0
+        var run = 0
+        var longest = 0
+        while i < m {
+            if j < n, live[prefix + i] == kept[prefix + j] {
+                run = 0
+                i += 1
+                j += 1
+            } else if j < n, dp[i * cols + j + 1] > dp[(i + 1) * cols + j] {
+                j += 1
+            } else {
+                run += 1
+                longest = max(longest, run)
+                i += 1
+            }
+        }
+        return DictationLiveRetention(committedWords: live.count, missingRunMax: longest)
+    }
+
+    /// The diff's word keys without punctuation, with CJK and kana split per character.
+    private static func retentionUnits(_ text: String) -> [String] {
+        var units: [String] = []
+        for token in tokenize(text) where !token.isPunctuationOnly {
+            guard token.wordKey.unicodeScalars.contains(where: isPerCharacterScalar) else {
+                units.append(token.wordKey)
+                continue
+            }
+            for character in token.wordKey
+            where character.unicodeScalars.contains(where: { CharacterSet.alphanumerics.contains($0) }) {
+                units.append(String(character))
+            }
+        }
+        return units
+    }
+
+    private static func isPerCharacterScalar(_ scalar: Unicode.Scalar) -> Bool {
+        if scalar.properties.isIdeographic { return true }
+        switch scalar.value {
+        case 0x3040 ... 0x30FF, 0x31F0 ... 0x31FF, 0xFF66 ... 0xFF9F: return true
+        default: return false
+        }
+    }
+}

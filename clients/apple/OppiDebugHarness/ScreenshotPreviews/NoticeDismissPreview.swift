@@ -3,7 +3,7 @@ import UIKit
 
 /// The two transient notices that share `NoticeDismissTimer`, each over its
 /// real view: the composer's "Dictation stopped" notice (a real
-/// `VoiceInputManager` publishing a failed take) and the message queue error.
+/// `VoiceInputManager` publishing a take iOS interrupted) and the message queue error.
 /// The auto-dismiss timer never fires here, so a capture or a UI test holds the
 /// notice until it taps the real Dismiss button.
 extension NoticeTimerEnvironment {
@@ -46,7 +46,7 @@ final class NoticeDismissDictationPreviewController: UIViewController {
         composer.didMove(toParent: self)
         manager.debugPublishCaptureFailure(
             owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
-            message: "The microphone route changed and dictation couldn’t keep recording. What you said so far was kept."
+            message: VoiceInputManager.interruptedTakeMessage(nil)
         )
     }
 }

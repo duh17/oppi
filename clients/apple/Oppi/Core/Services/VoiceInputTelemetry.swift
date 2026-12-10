@@ -188,6 +188,9 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             thermalStateMax: liveMetrics?.thermalStateMax,
             thermalFallback: liveMetrics?.thermalFallback,
             memoryPeakMb: liveMetrics?.memoryPeakMb,
+            liveCommittedWords: liveMetrics?.liveRetention?.committedWords,
+            liveMissingRunMax: liveMetrics?.liveRetention?.missingRunMax,
+            batchRetried: liveMetrics?.batchRetried,
             voiceEngine: voiceEngine,
             locale: locale,
             trigger: trigger,
@@ -226,6 +229,7 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
 
     func interruptedEvent(
         _ interruption: TelemetryTag.Interruption,
+        audioReason: TelemetryTag.AudioInterruptionReason? = nil,
         sessionMs: Int?,
         keptText: Bool
     ) -> AppDictationInterrupted {
@@ -245,7 +249,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioInputs: route.inputs,
             audioOutputs: route.outputs,
             audioRoute: route.builtInFallback ? .builtInFallback : nil,
-            interruption: interruption
+            interruption: interruption,
+            audioInterruptionReason: audioReason
         )
     }
 

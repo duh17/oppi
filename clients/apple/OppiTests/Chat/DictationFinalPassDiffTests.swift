@@ -181,6 +181,33 @@ struct DictationFinalPassDiffTests {
         #expect(DictationFinalPassDiff.compute(live: "Hello world", final: "Hello world") == nil)
         #expect(DictationFinalPassDiff.compute(live: "Hello", final: "") == nil)
     }
+
+    @Test("Live retention counts committed words and the longest run the final text lacks", arguments: [
+        // Rewrites, case and punctuation are not runs of lost words.
+        ("ship it tonight", "Ship it tomorrow.", 3, 1),
+        ("Hello, world", "hello world.", 2, 0),
+        // A dropped span in the middle, and the longer of two gaps.
+        ("one two three four five six", "one two six", 6, 3),
+        ("a b c d e f g", "a c g", 7, 3),
+        // The final pass heard nothing, or there was nothing committed.
+        ("a b c", "", 3, 3),
+        ("", "anything at all", 0, 0),
+        // CJK and kana count per character, whatever the word segmentation.
+        ("我们今天去公园", "我们去公园。", 7, 2),
+        ("きょうはいい天気", "きょうは天気", 8, 2),
+    ])
+    func liveRetention(committed: String, final: String, words: Int, missingRun: Int) {
+        let retention = DictationFinalPassDiff.liveRetention(committed: committed, final: final)
+        #expect(retention == DictationLiveRetention(committedWords: words, missingRunMax: missingRun))
+    }
+
+    @Test("Live retention over the alignment budget reports the word count without a run")
+    func liveRetentionOverBudget() {
+        let live = (0 ... 2_000).map { "live\($0)" }.joined(separator: " ")
+        let final = (0 ... 2_000).map { "final\($0)" }.joined(separator: " ")
+        let retention = DictationFinalPassDiff.liveRetention(committed: live, final: final)
+        #expect(retention == DictationLiveRetention(committedWords: 2_001, missingRunMax: nil))
+    }
 }
 
 @Suite("VoiceInputManager final-pass lifecycle", .serialized)

@@ -701,6 +701,18 @@ const TAGS = {
     description:
       "What ended a dictation take without the person's Stop or Cancel: another audio session (a call, Siri, another app), a microphone route that went away, or the speech backend or its connection failing.",
   },
+  audio_interruption_reason: {
+    kind: "enum",
+    values: [
+      "other_session",
+      "app_was_suspended",
+      "built_in_mic_muted",
+      "route_disconnected",
+      "unknown",
+    ],
+    description:
+      "The reason iOS gave for an audio session interruption (AVAudioSession.InterruptionReason): another audio session was activated (`other_session`, iOS's `default`), the app was suspended, the built-in microphone was muted (an iPad cover closed), the route disconnected, or a reason this build does not know (`unknown`). Absent when iOS gave none.",
+  },
   ingest: {
     kind: "enum",
     values: ["rtmp", "plugin"],
@@ -1382,6 +1394,15 @@ const EVENTS = {
       thermal_state_max: OPT_COUNT,
       thermal_fallback: OPT_BOOL,
       memory_peak_mb: OPT_MB,
+      // On-device live take at stop, numbers only: live_committed_words is the committed live
+      // words shown at stop (CJK and kana count per character); live_missing_run_max is the
+      // longest run of them the final text lacks (word LCS), absent when the take is too long
+      // to align. A run of 3 or more flags a dropped span; shorter ones are rewrites.
+      // batch_retried is 1 when the Cohere batch pass failed with the app inactive and ran
+      // again once the app was active.
+      live_committed_words: OPT_COUNT,
+      live_missing_run_max: OPT_COUNT,
+      batch_retried: OPT_BOOL,
     },
     tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS, live_final_pass: {} },
     slo: [
@@ -1404,10 +1425,15 @@ const EVENTS = {
   },
   "app.dictation_interrupted": {
     description:
-      "Did something other than the person's Stop or Cancel end a dictation take, and did the composer keep its words? audio_session: a call, Siri or another app took the audio session, and the take finished as Stop would (a take still starting is cancelled, with no session_ms); route_lost: the microphone went away and capture could not be rebuilt; backend_drop: the speech backend or its connection failed while recording. kept_text is 1 when the take had words to hand over. Route and backend failures also count as app.dictation_capture_error; this event says the take's words were kept.",
+      "Did something other than the person's Stop or Cancel end a dictation take, and did the composer keep its words? audio_session: a call, Siri or another app took the audio session, and the take finished as Stop would (a take still starting is cancelled, with no session_ms); route_lost: the microphone went away and capture could not be rebuilt; backend_drop: the speech backend or its connection failed while recording. audio_interruption_reason is the reason iOS gave for an audio_session interruption. kept_text is 1 when the take had words to hand over. Route and backend failures also count as app.dictation_capture_error; this event says the take's words were kept.",
     group: "dictation_ux",
     fields: { session_ms: OPT_MS, kept_text: "bool" },
-    tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS, interruption: { required: true } },
+    tags: {
+      ...DICTATION_TAGS,
+      ...DICTATION_PROVIDER_TAGS,
+      interruption: { required: true },
+      audio_interruption_reason: {},
+    },
     // Background audio keeps a take recording with the phone locked, where calls interrupt it.
     spansBackground: true,
   },
