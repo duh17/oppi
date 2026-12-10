@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { MockWritableResponse } from "./harness/route-test-helpers.js";
 import { once } from "node:events";
 
 import { sendFileBytes } from "../src/current-file.js";
@@ -11,28 +11,6 @@ import { createHostFileRoutes } from "../src/routes/host-files.js";
 import { createRouteHelpers } from "../src/routes/http.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { Session, Workspace } from "../src/types.js";
-
-class MockWritableResponse extends PassThrough {
-  statusCode = 0;
-  headers: Record<string, string> = {};
-  body = Buffer.alloc(0);
-
-  constructor() {
-    super();
-    this.on("data", (chunk) => {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      this.body = Buffer.concat([this.body, buffer]);
-    });
-  }
-
-  writeHead(statusCode: number, headers: Record<string, string | number> = {}): this {
-    this.statusCode = statusCode;
-    this.headers = Object.fromEntries(
-      Object.entries(headers).map(([key, value]) => [key, String(value)]),
-    );
-    return this;
-  }
-}
 
 function makeWorkspace(root: string, id = "ws-1"): Workspace {
   return { id, name: `workspace ${id}`, hostMount: root } as Workspace;

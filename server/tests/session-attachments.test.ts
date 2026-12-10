@@ -4,7 +4,7 @@ import { closeSync, ftruncateSync, openSync, writeSync } from "node:fs";
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough } from "node:stream";
+import { MockWritableResponse } from "./harness/route-test-helpers.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createHash } from "node:crypto";
@@ -21,28 +21,6 @@ import {
   storeMessageImages,
   streamSessionAttachment,
 } from "../src/session-attachments.js";
-
-class MockWritableResponse extends PassThrough {
-  statusCode = 0;
-  headers: Record<string, string> = {};
-  body = Buffer.alloc(0);
-
-  constructor() {
-    super();
-    this.on("data", (chunk) => {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      this.body = Buffer.concat([this.body, buffer]);
-    });
-  }
-
-  writeHead(statusCode: number, headers: Record<string, string | number> = {}): this {
-    this.statusCode = statusCode;
-    this.headers = Object.fromEntries(
-      Object.entries(headers).map(([key, value]) => [key, String(value)]),
-    );
-    return this;
-  }
-}
 
 function makeIncoming(headers: Record<string, string> = {}): IncomingMessage {
   return { headers } as IncomingMessage;

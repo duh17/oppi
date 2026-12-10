@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { Readable } from "node:stream";
 
 import { RouteHandler, type RouteContext } from "../src/routes/index.js";
-import { makeRouteSessions } from "./harness/route-test-helpers.js";
+import { makeResponse, makeRouteSessions } from "./harness/route-test-helpers.js";
 import { createWorkspaceWorktree, listWorkspaceWorktrees } from "../src/worktrees.js";
 import type {
   Session,
@@ -16,30 +16,6 @@ import type {
   WorkspaceQuickActionSessionResponse,
   WorkspaceReviewDiffResponse,
 } from "../src/types.js";
-
-interface MockResponse {
-  statusCode: number;
-  headers: Record<string, string>;
-  body: string;
-  writeHead: (status: number, headers: Record<string, string>) => MockResponse;
-  end: (payload?: string) => void;
-}
-
-function makeResponse(): MockResponse {
-  return {
-    statusCode: 0,
-    headers: {},
-    body: "",
-    writeHead(status: number, headers: Record<string, string>): MockResponse {
-      this.statusCode = status;
-      this.headers = headers;
-      return this;
-    },
-    end(payload?: string): void {
-      this.body = payload ?? "";
-    },
-  };
-}
 
 function makeRequest(body?: unknown): Readable {
   const text = body === undefined ? "" : JSON.stringify(body);

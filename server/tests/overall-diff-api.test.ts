@@ -3,32 +3,8 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { RouteHandler, type RouteContext } from "../src/routes/index.js";
-import { makeRouteSessions } from "./harness/route-test-helpers.js";
+import { makeResponse, makeRouteSessions } from "./harness/route-test-helpers.js";
 import type { Session, Workspace } from "../src/types.js";
-
-interface MockResponse {
-  statusCode: number;
-  headers: Record<string, string>;
-  body: string;
-  writeHead: (status: number, headers: Record<string, string>) => MockResponse;
-  end: (payload?: Buffer | string) => void;
-}
-
-function makeResponse(): MockResponse {
-  return {
-    statusCode: 0,
-    headers: {},
-    body: "",
-    writeHead(status: number, headers: Record<string, string>): MockResponse {
-      this.statusCode = status;
-      this.headers = headers;
-      return this;
-    },
-    end(payload?: Buffer | string): void {
-      this.body = payload === undefined ? "" : payload.toString();
-    },
-  };
-}
 
 function makeUser(): User {
   return {

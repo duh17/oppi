@@ -12,6 +12,7 @@ import { enabledSources } from "../src/sources.js";
 import type { RouteContext } from "../src/routes/types.js";
 import type { DurableExtensionSwitches } from "../src/types.js";
 import { bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS } from "./harness/durable-boot.js";
+import { makeResponse } from "./harness/route-test-helpers.js";
 import { makeTempDir } from "./harness/temp-dir.js";
 
 beforeAll(bootDurablePlugins, DURABLE_BOOT_TIMEOUT_MS);
@@ -118,16 +119,7 @@ describe("example-datasource, on and off", () => {
       } as unknown as RouteContext;
       const route = createSourceRoutes(ctx, createRouteHelpers());
       const get = async (path: string) => {
-        let status = 0;
-        let body = "";
-        const res = {
-          writeHead: (code: number) => {
-            status = code;
-          },
-          end: (text?: string) => {
-            body = text ?? "";
-          },
-        };
+        const res = makeResponse();
         const url = new URL(`http://localhost${path}`);
         expect(
           await route({
@@ -138,7 +130,7 @@ describe("example-datasource, on and off", () => {
             res: res as never,
           }),
         ).toBe(true);
-        return { status, body };
+        return { status: res.statusCode, body: res.body };
       };
 
       const off = await get("/data-sources/example/waves.csv?range=1h");

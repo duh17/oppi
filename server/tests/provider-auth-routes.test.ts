@@ -3,31 +3,7 @@ import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 
 import { RouteHandler, type RouteContext } from "../src/routes/index.js";
-import { makeRouteSessions } from "./harness/route-test-helpers.js";
-
-interface MockResponse {
-  statusCode: number;
-  headers: Record<string, string>;
-  body: string;
-  writeHead: (status: number, headers: Record<string, string>) => MockResponse;
-  end: (payload?: string) => void;
-}
-
-function makeResponse(): MockResponse {
-  return {
-    statusCode: 0,
-    headers: {},
-    body: "",
-    writeHead(status: number, headers: Record<string, string>): MockResponse {
-      this.statusCode = status;
-      this.headers = headers;
-      return this;
-    },
-    end(payload?: string): void {
-      this.body = payload ?? "";
-    },
-  };
-}
+import { makeResponse, makeRouteSessions } from "./harness/route-test-helpers.js";
 
 function makeRequest(body?: unknown): Readable {
   const payload = body === undefined ? "" : JSON.stringify(body);

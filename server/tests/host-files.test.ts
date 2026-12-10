@@ -15,7 +15,7 @@ import {
 import { execFileSync } from "node:child_process";
 import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
-import { PassThrough } from "node:stream";
+import { MockWritableResponse } from "./harness/route-test-helpers.js";
 import { once } from "node:events";
 import { fileURLToPath } from "node:url";
 
@@ -34,28 +34,6 @@ import {
 import type { RouteContext } from "../src/routes/types.js";
 import type { Workspace } from "../src/types.js";
 import type { Logger } from "../src/logger.js";
-
-class MockWritableResponse extends PassThrough {
-  statusCode = 0;
-  headers: Record<string, string> = {};
-  body = Buffer.alloc(0);
-
-  constructor() {
-    super();
-    this.on("data", (chunk) => {
-      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-      this.body = Buffer.concat([this.body, buffer]);
-    });
-  }
-
-  writeHead(statusCode: number, headers: Record<string, string | number> = {}): this {
-    this.statusCode = statusCode;
-    this.headers = Object.fromEntries(
-      Object.entries(headers).map(([key, value]) => [key, String(value)]),
-    );
-    return this;
-  }
-}
 
 interface HostFileLogLine {
   level: "debug" | "info" | "warn" | "error";

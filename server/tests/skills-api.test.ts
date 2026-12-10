@@ -13,6 +13,7 @@ import { RouteHandler, type RouteContext } from "../src/routes/index.js";
 import { SkillRegistry } from "../src/skills.js";
 import type { Workspace } from "../src/types.js";
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { makeResponse } from "./harness/route-test-helpers.js";
 
 // ─── Helpers ───
 
@@ -31,33 +32,6 @@ container: true
 ---
 # Fetch Skill
 `;
-
-function makeResponse(): {
-  statusCode: number;
-  headers: Record<string, string>;
-  body: string;
-  writeHead(status: number, headers?: Record<string, string>): any;
-  end(payload?: string): void;
-  json(): unknown;
-} {
-  const res = {
-    statusCode: 0,
-    headers: {} as Record<string, string>,
-    body: "",
-    writeHead(status: number, headers?: Record<string, string>) {
-      res.statusCode = status;
-      if (headers) res.headers = headers;
-      return res;
-    },
-    end(payload?: string) {
-      res.body = payload ?? "";
-    },
-    json() {
-      return JSON.parse(res.body);
-    },
-  };
-  return res;
-}
 
 function makeRequest(body: unknown): IncomingMessage {
   const json = JSON.stringify(body);
@@ -152,7 +126,7 @@ async function callRoute(
 describe("GET /skills", () => {
   it("lists built-in skills", async () => {
     const res = await callRoute("GET", "/skills");
-    const data = res.json() as any;
+    const data = JSON.parse(res.body);
 
     expect(data.skills).toHaveLength(2);
     expect(data.skills.map((s: any) => s.name).sort()).toEqual(["fetch", "search"]);
@@ -163,7 +137,7 @@ describe("GET /skills", () => {
 describe("GET /skills/:name", () => {
   it("returns skill detail with content and files", async () => {
     const res = await callRoute("GET", "/skills/search");
-    const data = res.json() as any;
+    const data = JSON.parse(res.body);
 
     expect(data.skill.name).toBe("search");
     expect(data.content).toContain("Private web search");
@@ -180,7 +154,7 @@ describe("GET /skills/:name", () => {
 describe("GET /skills/:name/file", () => {
   it("reads a file from a skill", async () => {
     const res = await callRoute("GET", "/skills/search/file?path=SKILL.md");
-    const data = res.json() as any;
+    const data = JSON.parse(res.body);
     expect(data.content).toContain("Private web search");
   });
 

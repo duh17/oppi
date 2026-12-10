@@ -93,12 +93,11 @@ function json(
 ): void {
   // `JSON.stringify(undefined)` is undefined: send an empty body, as `res.end(undefined)` did.
   const body = Buffer.from(JSON.stringify(data) ?? "");
-  // Route tests hand in a bare response with no request behind it.
-  const req = res.req as IncomingMessage | undefined;
-  const head = req?.method === "HEAD";
+  const req = res.req;
+  const head = req.method === "HEAD";
   const coding =
     !head && body.length >= MIN_COMPRESSED_BYTES
-      ? negotiatedEncoding(req?.headers["accept-encoding"])
+      ? negotiatedEncoding(req.headers["accept-encoding"])
       : null;
   const payload = coding ? compress(coding, body) : body;
   res.writeHead(status, {

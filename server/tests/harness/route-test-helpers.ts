@@ -28,7 +28,18 @@ export function makeUnconfiguredVoiceBackendHealth(): VoiceBackendHealth {
   return new VoiceBackendHealth({ loadedConfig: () => ({}), voiceConfig: () => ({}) });
 }
 
+/**
+ * The response's own request (`res.req`): `json()` reads its method and `Accept-Encoding`, and
+ * Node's stream cleanup listens on it, so it is an emitter as on a real response.
+ */
+type ResponseRequest = EventEmitter & { method: string; headers: Record<string, string> };
+
+function responseRequest(): ResponseRequest {
+  return Object.assign(new EventEmitter(), { method: "GET", headers: {} });
+}
+
 export interface MockResponse {
+  req: ResponseRequest;
   statusCode: number;
   headers: Record<string, string>;
   body: string;
@@ -38,6 +49,7 @@ export interface MockResponse {
 
 export function makeResponse(): MockResponse {
   return {
+    req: responseRequest(),
     statusCode: 0,
     headers: {},
     body: "",
@@ -78,6 +90,7 @@ export function makeRawRequest(body: Buffer | string): IncomingMessage {
 }
 
 export class MockWritableResponse extends PassThrough {
+  req = responseRequest();
   statusCode = 0;
   headers: Record<string, string> = {};
   body = Buffer.alloc(0);

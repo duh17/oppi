@@ -25,6 +25,7 @@ import { connect, type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { PassThrough } from "node:stream";
+import { MockWritableResponse as RouteResponse } from "./harness/route-test-helpers.js";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -94,26 +95,7 @@ class HeldResponse extends PassThrough {
   }
 }
 
-class MockWritableResponse extends PassThrough {
-  statusCode = 0;
-  headers: Record<string, string> = {};
-  body = Buffer.alloc(0);
-
-  constructor() {
-    super();
-    this.on("data", (chunk: Buffer) => {
-      this.body = Buffer.concat([this.body, chunk]);
-    });
-  }
-
-  writeHead(statusCode: number, headers: Record<string, string | number> = {}): this {
-    this.statusCode = statusCode;
-    this.headers = Object.fromEntries(
-      Object.entries(headers).map(([key, value]) => [key, String(value)]),
-    );
-    return this;
-  }
-
+class MockWritableResponse extends RouteResponse {
   text(): string {
     return this.body.toString("utf8");
   }

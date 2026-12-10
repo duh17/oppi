@@ -1,7 +1,7 @@
 import { Readable } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { RouteHandler, type RouteContext } from "../src/routes/index.js";
-import { makeRouteSessions } from "./harness/route-test-helpers.js";
+import { makeResponse, makeRouteSessions } from "./harness/route-test-helpers.js";
 
 const targets = [
   ["POST", "/mcp/scopes/global/servers"],
@@ -22,17 +22,8 @@ function harness() {
     auth: { submit: vi.fn(), cancel: vi.fn() },
   };
   const routes = new RouteHandler({ mcp, sessions: makeRouteSessions() } as unknown as RouteContext);
-  const response = {
-    statusCode: 0,
-    payload: "",
-    writeHead(code: number) {
-      this.statusCode = code;
-    },
-    end(value: string) {
-      this.payload = value;
-    },
-  };
   async function send(method: string, path: string, value: unknown, raw = false) {
+    const response = makeResponse();
     await routes.dispatch(
       method,
       path,
