@@ -70,6 +70,20 @@ export function scanTestTypes(files: { path: string; text: string }[]): TestType
   return [...types.values()].filter((type) => type.tests > 0).sort((a, b) => a.name.localeCompare(b.name));
 }
 
+/**
+ * The types left to run once `quarantined` ids (`OppiTests/Type/test()`) are skipped: a type whose
+ * every test is quarantined goes, since its `-only-testing` selector would match no test and fail
+ * the shard.
+ */
+export function withoutQuarantined(types: TestType[], quarantined: string[]): TestType[] {
+  const skipped = new Map<string, number>();
+  for (const id of quarantined) {
+    const type = id.split("/")[1];
+    if (type) skipped.set(type, (skipped.get(type) ?? 0) + 1);
+  }
+  return types.filter((type) => type.tests > (skipped.get(type.name) ?? 0));
+}
+
 /** Greedy longest-first: each type goes to the currently lightest shard. */
 export function partition(types: TestType[], weights: Record<string, number>, shards: number): TestType[][] {
   const weight = (type: TestType) => weights[type.name] ?? type.tests * TEST_SECONDS;
@@ -513,7 +527,8 @@ async function main(argv: string[]): Promise<number> {
   const xctestrun = findXctestrun(join(runDir, "Build", "Products"), scheme);
 
   const weights: Record<string, number> = existsSync(weightsPath) ? JSON.parse(readFileSync(weightsPath, "utf8")) : {};
-  const parts = partition(loadTypes(), weights, shards);
+  const types = withoutQuarantined(loadTypes(), quarantine.active.map((entry) => entry.id));
+  const parts = partition(types, weights, shards);
   const outDir = join(runDir, "shards");
   mkdirSync(outDir, { recursive: true });
   console.log(`[unit-shards] ${shards} shards from ${relative(appleDir, xctestrun)}; outputs in ${outDir}`);

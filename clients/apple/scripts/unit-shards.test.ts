@@ -2,7 +2,7 @@ import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, shardFlags, shardTests, splitQuarantine, unmatchedSelectors, verdict, type TestType } from "./unit-shards";
+import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, shardFlags, shardTests, splitQuarantine, unmatchedSelectors, verdict, withoutQuarantined, type TestType } from "./unit-shards";
 import { SUBPROCESS_TEST_TIMEOUT_MS } from "./sim-pool-test-support";
 
 // Some tests spawn a Bun or shell child; see sim-pool-test-support.ts for the sizing.
@@ -186,5 +186,16 @@ describe("unit shards", () => {
     expect(parsed?.failures[1]).toEqual({ test: "OppiTests/late()", message: "x".repeat(400) });
     expect(parseTestResults(JSON.stringify({ result: "Passed", totalTestCount: 1 }))).toBeUndefined();
     expect(parseTestResults("Error: Info.plist does not exist")).toBeUndefined();
+  });
+});
+
+describe("withoutQuarantined", () => {
+  test("drops a type whose every test is quarantined, so no shard names a type that runs nothing", () => {
+    const types: TestType[] = [
+      { name: "Solo", display: "Solo", tests: 1 },
+      { name: "Pair", display: "Pair", tests: 2 },
+    ];
+    const left = withoutQuarantined(types, ["OppiTests/Solo/only()", "OppiTests/Pair/one()"]);
+    expect(left.map((type) => type.name)).toEqual(["Pair"]);
   });
 });
