@@ -1433,17 +1433,20 @@ export class DurableHarness {
    */
   async openStoreStorage(storeId: string, directory: string): Promise<Storage> {
     const local = join(directory, STORAGE_FILE);
+    const { SqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite");
     if (!this.stateStore) {
-      const { openNodeSqliteStorage } =
+      const { openNodeSqliteDatabase } =
         await import("@earendil-works/pi-durable/storage/sqlite/node");
-      return openNodeSqliteStorage(local);
+      const db = await openNodeSqliteDatabase(local);
+      // Apple's SQLite defaults it on; Homebrew's, which Bun loads on macOS, does not.
+      await db.exec("PRAGMA checkpoint_fullfsync = ON");
+      return SqliteStorage.open(db);
     }
     if (existsSync(local)) {
       throw new Error(
         `Durable store ${storeId} is in ${local}; OPPI_STATE_STORE_URL keeps stores in the state store and does not copy local ones`,
       );
     }
-    const { SqliteStorage } = await import("@earendil-works/pi-durable/storage/sqlite");
     const database = this.stateStore.database(durableStoreDatabase(storeId));
     await database.claim();
     return SqliteStorage.open(database);

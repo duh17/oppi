@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { mintSessionId } from "../id.js";
@@ -165,10 +165,7 @@ export class SessionSqliteStore {
 
     this.dataDir = resolve(dataDir);
     const dbPath = resolve(options.dbPath ?? join(dataDir, "session-state.db"));
-    this.db = openDatabase(dbPath);
-    chmodSync(dbPath, 0o600);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.db = openDatabase(dbPath, { wal: true, mode: 0o600 });
     this.ensureSchema();
     this.prepareStatements();
   }

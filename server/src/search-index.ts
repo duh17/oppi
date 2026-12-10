@@ -372,10 +372,7 @@ export class SearchIndex {
   constructor(dataDir: string, getSession: (id: string) => Session | undefined) {
     this.getSession = getSession;
     const dbPath = join(dataDir, "session-search.db");
-    this.db = openDatabase(dbPath);
-    // Use exec() for pragmas — bun:sqlite lacks the .pragma() method
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.db = openDatabase(dbPath, { wal: true });
     this.ensureSchema();
     this.prepareStatements();
     this.migrateToV6();

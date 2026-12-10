@@ -9,15 +9,7 @@
  * symlinks before path validation. All paths returned are real paths.
  */
 
-import {
-  chmodSync,
-  existsSync,
-  mkdirSync,
-  openSync,
-  readSync,
-  closeSync,
-  realpathSync,
-} from "node:fs";
+import { existsSync, mkdirSync, openSync, readSync, closeSync, realpathSync } from "node:fs";
 import { stat, readdir, realpath } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
@@ -300,10 +292,7 @@ class TuiSessionCatalog {
   constructor(dataDir: string) {
     mkdirSync(dataDir, { recursive: true, mode: 0o700 });
     const dbPath = join(dataDir, "session-state.db");
-    this.db = openDatabase(dbPath);
-    chmodSync(dbPath, 0o600);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.db = openDatabase(dbPath, { wal: true, mode: 0o600 });
     this.ensureSchema();
     runSessionStateDeadSchemaCleanup(this.db, dataDir);
   }

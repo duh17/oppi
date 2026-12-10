@@ -47,6 +47,7 @@ import { dirname, join, posix, resolve, sep } from "node:path";
 import { createLogger } from "../logger.js";
 import { safeErrorMessage } from "../log-utils.js";
 import { syncDirectory, writeFileAtomic } from "../storage/atomic-file.js";
+import { selectSqliteLibrary } from "../sqlite-compat.js";
 import { DEFAULT_DATA_DIR } from "../storage/config-store.js";
 import {
   STATE_DATABASE,
@@ -333,6 +334,7 @@ export class StateMirror {
     if (file.kind === "file")
       return readChunks(absolute, (hash, chunk) => uploader.add(hash, chunk));
     // Through SQLite: a plain read could see a half-checkpointed file and miss the WAL.
+    selectSqliteLibrary(); // the library openDatabase uses, if this is the process's first open
     const { DatabaseSync, backup } = await import("node:sqlite");
     if (!existsSync(absolute)) throw Object.assign(new Error("gone"), { code: "ENOENT" });
     const copy = join(this.dataDir, BACKUP_COPY);

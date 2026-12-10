@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import { generateId } from "./id.js";
@@ -164,10 +164,7 @@ export class AgentDefinitionStore {
     const resolvedDataDir = resolve(dataDir);
     this.dataDir = resolvedDataDir;
     const resolvedDbPath = resolve(dbPath ?? join(dataDir, "session-state.db"));
-    this.db = openDatabase(resolvedDbPath);
-    chmodSync(resolvedDbPath, 0o600);
-    this.db.exec("PRAGMA journal_mode = WAL");
-    this.db.exec("PRAGMA synchronous = NORMAL");
+    this.db = openDatabase(resolvedDbPath, { wal: true, mode: 0o600 });
     this.ensureSchema();
     runSessionStateDeadSchemaCleanup(this.db, resolvedDataDir);
   }

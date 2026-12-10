@@ -1,15 +1,19 @@
 /**
  * SQLite compatibility layer — abstracts over built-in drivers:
  *
- * - Bun:       bun:sqlite (built-in)
- * - Node 22+:  node:sqlite (built-in)
+ * - Bun:  bun:sqlite (on macOS, Homebrew's SQLite when installed: `selectSqliteLibrary`)
+ * - Node: node:sqlite (built-in)
  *
  * No native addons required.
  */
 
+import { chmodSync, existsSync } from "node:fs";
 import { createRequire } from "node:module";
 
+import { createLogger } from "./logger.js";
+
 const cjsRequire = createRequire(import.meta.url);
+const log = createLogger({ base: { component: "sqlite" } });
 
 /** Minimal Database interface covering the API surface we actually use. */
 export interface SqliteDatabase {
@@ -25,34 +29,76 @@ export interface SqliteStatement {
   all(...params: unknown[]): unknown[];
 }
 
+export interface OpenDatabaseOptions {
+  /** Enable WAL journal mode and `PRAGMA synchronous = NORMAL`. */
+  wal?: boolean;
+  /** File mode for the database, set before WAL so its `-wal` and `-shm` files take it too. */
+  mode?: number;
+}
+
 const isBun = typeof (globalThis as Record<string, unknown>).Bun !== "undefined";
 const BUSY_TIMEOUT_MS = 5000;
 
+const HOMEBREW_SQLITE_PATHS = [
+  "/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib",
+  "/usr/local/opt/sqlite/lib/libsqlite3.dylib",
+] as const;
+
+let sqliteLibrary: string | undefined;
+let loggedDriverInfo = false;
+
 /**
- * Open a SQLite database file using the best available built-in driver.
+ * The SQLite library this process uses: a Homebrew path, `system` (Bun on macOS without
+ * Homebrew's SQLite) or `bundled` (Bun elsewhere, and every `node:sqlite`).
+ *
+ * Under Bun on macOS, `bun:sqlite` and `node:sqlite` share one SQLite, the system's by default,
+ * which trails Homebrew's. Bun refuses a new library once either has opened a database, so call
+ * this before the first open; `openDatabase` calls it too, and later calls return the first answer.
  */
-export function openDatabase(path: string): SqliteDatabase {
-  if (isBun) return openBunDatabase(path);
-  return openNodeSqliteDatabase(path);
+export function selectSqliteLibrary(): string {
+  if (sqliteLibrary) return sqliteLibrary;
+  if (!isBun || process.platform !== "darwin") return (sqliteLibrary = "bundled");
+  sqliteLibrary = "system";
+  const path = HOMEBREW_SQLITE_PATHS.find((candidate) => existsSync(candidate));
+  if (!path) return sqliteLibrary;
+  const { Database } = cjsRequire("bun:sqlite") as {
+    Database: { setCustomSQLite(path: string): void };
+  };
+  try {
+    Database.setCustomSQLite(path);
+    sqliteLibrary = path;
+  } catch (error) {
+    // A database opened before this call loaded the system library.
+    log.warn("sqlite.custom_library_failed", {
+      path,
+      error: error instanceof Error ? error.message : String(error),
+    });
+  }
+  return sqliteLibrary;
+}
+
+/**
+ * Open a SQLite database using the current runtime's built-in driver
+ * (`bun:sqlite` under Bun, `node:sqlite` under Node).
+ */
+export function openDatabase(path: string, options?: OpenDatabaseOptions): SqliteDatabase {
+  selectSqliteLibrary();
+  if (isBun) return openBunDatabase(path, options);
+  return openNodeSqliteDatabase(path, options);
 }
 
 // ---------------------------------------------------------------------------
 // Bun runtime
 // ---------------------------------------------------------------------------
 
-function openBunDatabase(path: string): SqliteDatabase {
+function openBunDatabase(path: string, options?: OpenDatabaseOptions): SqliteDatabase {
   // bun:sqlite is a Bun built-in — always available under Bun.
   // Use cjsRequire because this file is ESM and dynamic import() is async.
   const { Database } = cjsRequire("bun:sqlite") as {
     Database: new (path: string) => BunSqliteDb;
   };
   const db = new Database(path);
-  try {
-    configureDatabase(db);
-  } catch (error) {
-    db.close();
-    throw error;
-  }
+  initializeDatabase(db, path, "bun:sqlite", options);
 
   return {
     exec: (sql: string) => db.exec(sql),
@@ -82,20 +128,15 @@ interface BunSqliteDb {
 }
 
 // ---------------------------------------------------------------------------
-// Node.js 22+ runtime (built-in node:sqlite)
+// Node.js runtime (built-in node:sqlite)
 // ---------------------------------------------------------------------------
 
-function openNodeSqliteDatabase(path: string): SqliteDatabase {
+function openNodeSqliteDatabase(path: string, options?: OpenDatabaseOptions): SqliteDatabase {
   const { DatabaseSync } = cjsRequire("node:sqlite") as {
     DatabaseSync: new (path: string) => NodeSqliteDb;
   };
   const db = new DatabaseSync(path);
-  try {
-    configureDatabase(db);
-  } catch (error) {
-    db.close();
-    throw error;
-  }
+  initializeDatabase(db, path, "node:sqlite", options);
 
   return {
     exec: (sql: string) => db.exec(sql),
@@ -125,6 +166,32 @@ interface NodeSqliteDb {
   close(): void;
 }
 
-function configureDatabase(db: Pick<SqliteDatabase, "exec">): void {
-  db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+function initializeDatabase(
+  db: Pick<SqliteDatabase, "exec" | "prepare" | "close">,
+  path: string,
+  driver: "bun:sqlite" | "node:sqlite",
+  options?: OpenDatabaseOptions,
+): void {
+  try {
+    if (options?.mode !== undefined) chmodSync(path, options.mode);
+    db.exec(`PRAGMA busy_timeout = ${BUSY_TIMEOUT_MS}`);
+    if (options?.wal) {
+      db.exec("PRAGMA journal_mode = WAL");
+      db.exec("PRAGMA synchronous = NORMAL");
+      // Apple's SQLite defaults; Homebrew's, which Bun loads on macOS, has neither. The fsync
+      // flushes the drive cache at checkpoints (macOS only); the limit trims the WAL after a burst.
+      db.exec("PRAGMA checkpoint_fullfsync = ON");
+      db.exec("PRAGMA journal_size_limit = 32768");
+    }
+  } catch (error) {
+    db.close();
+    throw error;
+  }
+
+  if (loggedDriverInfo) return;
+  loggedDriverInfo = true;
+  const { version } = db.prepare("SELECT sqlite_version() AS version").get() as {
+    version: string;
+  };
+  log.info("sqlite.ready", { driver, version, library: sqliteLibrary });
 }
