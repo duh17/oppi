@@ -104,7 +104,8 @@ run_self_test() {
     bun test "$REPO_ROOT/scripts/pre-push-plan.test.ts" "$REPO_ROOT/scripts/heavy.test.ts" \
       "$REPO_ROOT/scripts/batch-gate.test.ts" "$REPO_ROOT/scripts/batch-gate-health.test.ts" \
       "$REPO_ROOT/scripts/gate-report.test.ts" "$REPO_ROOT/scripts/dev-docs-guard.test.ts" \
-      "$REPO_ROOT/scripts/apple-warnings.test.ts" "$REPO_ROOT/scripts/release/changelog.test.ts"
+      "$REPO_ROOT/scripts/apple-warnings.test.ts" "$REPO_ROOT/scripts/release/changelog.test.ts" \
+      "$REPO_ROOT/scripts/test-health-audit.test.ts"
     if [[ "$mode" != "--no-sim-pool" ]]; then
       "$SIM_POOL" self-test
     fi

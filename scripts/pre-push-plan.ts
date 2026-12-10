@@ -30,6 +30,8 @@ const gatePolicyPaths = new Set([
   "scripts/dev-docs-guard.test.ts",
   "scripts/release/changelog.ts",
   "scripts/release/changelog.test.ts",
+  "scripts/test-health-audit.ts",
+  "scripts/test-health-audit.test.ts",
 ]);
 
 function affectsDevDocs(path: string): boolean {

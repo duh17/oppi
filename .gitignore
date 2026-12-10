@@ -52,6 +52,8 @@ scripts/*
 !scripts/dev-docs-guard.test.ts
 !scripts/deps-check.ts
 !scripts/deps-check.test.ts
+!scripts/test-health-audit.ts
+!scripts/test-health-audit.test.ts
 !scripts/sim-pool.sh
 server/scripts/manual/*
 

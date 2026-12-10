@@ -26,6 +26,7 @@ import type { ConversationEntryView, Session, Workspace } from "../src/types.js"
 import {
   conversationReference,
   shownEntries,
+  type ConversationReference,
   upsertEntries,
 } from "./harness/conversation-stream-reference.js";
 import { featuresOn } from "./harness/durable-features.js";
@@ -134,14 +135,20 @@ class StreamClient {
     const existing = this.frames.slice(fromIndex).find(predicate);
     if (existing) return Promise.resolve(existing);
     return new Promise((resolve, reject) => {
-      const waiter = { predicate, resolve };
-      this.waiters.add(waiter);
-      setTimeout(() => {
+      const timer = setTimeout(() => {
         if (!this.waiters.delete(waiter)) return;
         reject(
           new Error(`Timed out; frames seen: ${this.frames.map((frame) => frame.type).join(",")}`),
         );
       }, timeoutMs);
+      const waiter = {
+        predicate,
+        resolve: (frame: Frame) => {
+          clearTimeout(timer);
+          resolve(frame);
+        },
+      };
+      this.waiters.add(waiter);
     });
   }
 
@@ -187,16 +194,9 @@ let faux: FauxProviderHandle;
 let previousTls: string | undefined;
 let previousAgentDir: string | undefined;
 
-beforeAll(() => {
+beforeAll(async () => {
   previousTls = process.env.NODE_TLS_REJECT_UNAUTHORIZED;
   process.env.NODE_TLS_REJECT_UNAUTHORIZED = "0";
-});
-afterAll(() => {
-  if (previousTls === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
-  else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previousTls;
-});
-
-beforeEach(async () => {
   dataDir = makeTempDir("oppi-conversation-stream-ws-");
   previousAgentDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PI_CODING_AGENT_DIR = join(dataDir, "agent");
@@ -206,12 +206,9 @@ beforeEach(async () => {
     modelsStorePath: join(dataDir, "models-cache.json"),
     refreshOnCreate: false,
   });
+  // LONG_ANSWER streams over about 15 frame intervals: enough appends to count, and a turn long
+  // enough to steer or disconnect in.
   faux = fauxProvider({ tokensPerSecond: 60, tokenSize: { min: 3, max: 3 } });
-  faux.setResponses([
-    fauxAssistantMessage(LONG_ANSWER),
-    fauxAssistantMessage(LONG_ANSWER),
-    fauxAssistantMessage("## Goal\nSummarized"),
-  ]);
   models.registerNativeProvider(faux.provider);
   await models.setRuntimeApiKey("faux", "test-only-faux-credential");
   await models.refresh({ allowNetwork: false });
@@ -236,10 +233,6 @@ beforeEach(async () => {
   storage.ensurePaired();
   token = enrollTestDevice(storage);
   workspace = storage.createWorkspace({ name: "Conversation stream", hostMount: dataDir });
-  session = storage.createSession("Conversation stream", "faux/faux-1");
-  session.workspaceId = workspace.id;
-  session.serverDurable = { storeId: session.id };
-  storage.saveSession(session);
 
   server = new Server(storage);
   await server.start();
@@ -247,14 +240,46 @@ beforeEach(async () => {
   // Server start (TLS, harness, model catalog) is slow on a loaded host.
 }, 60_000);
 
-afterEach(async () => {
+afterAll(async () => {
   await Promise.all(clients.map((client) => client.close().catch(() => {})));
   clients = [];
-  await server.stop().catch(() => {});
+  await server?.stop().catch(() => {});
   vi.restoreAllMocks();
   if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
-  rmSync(dataDir, { recursive: true, force: true });
+  if (previousTls === undefined) delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;
+  else process.env.NODE_TLS_REJECT_UNAUTHORIZED = previousTls;
+  if (dataDir) rmSync(dataDir, { recursive: true, force: true });
+}, 60_000);
+
+beforeEach(() => {
+  faux.setResponses([
+    fauxAssistantMessage(LONG_ANSWER),
+    fauxAssistantMessage(LONG_ANSWER),
+    fauxAssistantMessage("## Goal\nSummarized"),
+  ]);
+  session = storage.createSession("Conversation stream", "faux/faux-1");
+  session.workspaceId = workspace.id;
+  session.serverDurable = { storeId: session.id };
+  storage.saveSession(session);
+});
+
+afterEach(async () => {
+  await Promise.all(clients.map((client) => client.close().catch(() => {})));
+  clients = [];
+  // Tear down every session (and its durable store, subagents, and rooms) created during the test
+  // so each test runs against a clean session list on the shared server.
+  // A parent's delete may take its subagents with it.
+  for (const existing of storage.listSessions()) {
+    if (!storage.getSession(existing.id)) continue;
+    const workspaceId = existing.workspaceId ?? workspace.id;
+    const response = await fetch(`${baseUrl}/workspaces/${workspaceId}/sessions/${existing.id}`, {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    expect(response.ok, `DELETE session ${existing.id}: HTTP ${response.status}`).toBe(true);
+  }
+  expect(storage.listSessions()).toEqual([]);
 }, 60_000);
 
 function enrollTestDevice(target: Storage): string {
@@ -288,7 +313,16 @@ async function prompt(client: StreamClient, message: string): Promise<void> {
   await client.next((frame) => frame.type === "agent_end", from);
 }
 
-const settle = () => new Promise((resolve) => setTimeout(resolve, 300));
+/**
+ * Wait for the frame that ends the turn on `client`'s replica: it holds the newest entry the
+ * server's Harness committed, and no run. A durable socket's `agent_end` is translated from the
+ * commit that ends the run, so the Harness has it by then; the stream sends it within a frame
+ * interval (`CONVERSATION_FRAME_INTERVAL_MS`).
+ */
+async function settle(client: StreamClient): Promise<void> {
+  const tip = Math.max(0, ...(await serverReference()).entries.map((entry) => entry.id));
+  await client.next(() => client.tip >= tip && !isRunning(client));
+}
 
 /** Classic events a durable session's socket must not get: the stream's entries and documents restate them. */
 const RESTATED_EVENTS = new Set([
@@ -321,19 +355,20 @@ function frameBytes(frames: Frame[]): number[] {
   return frames.map((frame) => Buffer.byteLength(JSON.stringify(frame)));
 }
 
-/** The replica must converge to the conversation as the server's Harness reads it, without a room. */
-async function expectConverged(client: StreamClient): Promise<void> {
+/** The session's current conversation as the server's Harness reads it, without a room. */
+async function serverReference(): Promise<ConversationReference> {
   const sessions = (server as unknown as { sessions: SessionManager }).sessions;
   const durable = await (sessions as unknown as { durableHarness: Promise<DurableHarness> })
     .durableHarness;
   const storeId = storage.getSession(session.id)?.serverDurable?.storeId ?? session.id;
   const { harness } = await (await durable.openHost(storeId)).open();
   const conversationId = storage.getSession(session.id)?.serverDurable?.conversationId;
-  const reference = await conversationReference(
-    harness,
-    conversationId as ConversationId,
-    sessions.mobileRenderer,
-  );
+  return conversationReference(harness, conversationId as ConversationId, sessions.mobileRenderer);
+}
+
+/** The replica must converge to the conversation as the server's Harness reads it, without a room. */
+async function expectConverged(client: StreamClient): Promise<void> {
+  const reference = await serverReference();
   expect(shownEntries(client.entries)).toEqual(reference.entries);
   expect(client.docs).toEqual(reference.docs);
   expect(client.head).toBe(reference.head);
@@ -355,7 +390,7 @@ describe("durable conversation stream over the focused session socket", { timeou
     );
 
     await prompt(attached, "stream please");
-    await settle();
+    await settle(attached);
 
     // No socket of a durable session gets an event the stream's entries and documents restate,
     // attached or not; both still get the run boundaries. One that never attaches gets no
@@ -444,11 +479,12 @@ describe("durable conversation stream over the focused session socket", { timeou
   });
 
   it("resumes from afterEntryId after a disconnect while a turn ran", async () => {
+    faux.setResponses([fauxAssistantMessage("first reply"), fauxAssistantMessage(LONG_ANSWER)]);
     const driver = await connect();
     const first = await connect();
     await first.attach();
     await prompt(driver, "one");
-    await settle();
+    await settle(first);
 
     const from = first.frames.length;
     const driverFrom = driver.frames.length;
@@ -457,8 +493,8 @@ describe("durable conversation stream over the focused session socket", { timeou
     const cursor = first.tip;
     const held = { entries: [...first.entries], docs: { ...first.docs } };
     await first.close();
+    // The driver's `agent_end` follows the commit that ended the run: the Harness has the answer.
     await driver.next((frame) => frame.type === "agent_end", driverFrom);
-    await settle();
 
     const resumed = await connect();
     resumed.entries = held.entries;
@@ -487,7 +523,6 @@ describe("durable conversation stream over the focused session socket", { timeou
     ]);
     const driver = await connect();
     await prompt(driver, "run it");
-    await settle();
 
     const byCall = (entries: ConversationEntryView[]) =>
       entries.find((entry) => entry.model?.[0]?.toolCallId === "call-big")!;
@@ -567,7 +602,7 @@ describe("durable conversation stream over the focused session socket", { timeou
 
     await prompt(driver, "one");
     await prompt(driver, "two");
-    await settle();
+    await settle(watcher);
 
     const tree = await driver.request({ type: "get_session_tree" });
     const nodes = (tree.data as { nodes: Array<{ id: string; role?: string; preview?: string }> })
@@ -614,12 +649,13 @@ describe("durable conversation stream over the focused session socket", { timeou
   });
 
   it("follows the session to the branch a tree navigation makes", async () => {
+    faux.setResponses([fauxAssistantMessage("first reply"), fauxAssistantMessage("second reply")]);
     const driver = await connect();
     const watcher = await connect();
     await watcher.attach();
     const left = watcher.conversationId!;
     await prompt(driver, "one");
-    await settle();
+    await settle(watcher);
     const tree = await driver.request({ type: "get_session_tree" });
     const nodes = (tree.data as { nodes: Array<{ id: string; role?: string }> }).nodes;
     const first = nodes.find((node) => node.role === "user")!;
@@ -642,7 +678,7 @@ describe("durable conversation stream over the focused session socket", { timeou
 
     const sinceSnapshot = watcher.frames.indexOf(snapshot);
     await prompt(driver, "two");
-    await settle();
+    await settle(watcher);
     expect(
       watcher
         .conversationFrames()
@@ -654,11 +690,17 @@ describe("durable conversation stream over the focused session socket", { timeou
   });
 
   it("sends a snapshot when compaction moves the head, and for a stale cursor", async () => {
+    // No streaming cadence here: short answers.
+    faux.setResponses([
+      fauxAssistantMessage("first reply"),
+      fauxAssistantMessage("second reply"),
+      fauxAssistantMessage("## Goal\nSummarized"),
+    ]);
     const client = await connect();
     await client.attach();
     await prompt(client, "one");
     await prompt(client, "two");
-    await settle();
+    await settle(client);
     const stale = client.tip;
 
     const from = client.frames.length;
@@ -673,7 +715,7 @@ describe("durable conversation stream over the focused session socket", { timeou
     expect(entries[0]?.kind).toBe("pi.compaction");
     expect(snapshot.head).toBe(entries[0]?.id);
     expect(snapshot.hasOlder).toBe(true);
-    await settle();
+    await settle(client);
 
     // Attaching again replaces this socket's subscription, the room's only one, so the
     // room closes and the new attach loads a new room from the Harness.
@@ -812,7 +854,7 @@ describe("durable conversation stream over the focused session socket", { timeou
     );
     // The child's report starts a parent turn; the parent's replica follows only its own frames.
     await parent.next((frame) => frame.type === "agent_end", afterDetach);
-    await settle();
+    await settle(parent);
     const childFrames = parent
       .conversationFrames()
       .filter((frame) => frame.conversationId === childConversation);
