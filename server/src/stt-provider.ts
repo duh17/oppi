@@ -188,6 +188,33 @@ const MAX_FEED_RETRIES = 3;
  * marked incomplete.
  */
 const STOP_DEADLINE_MS = 3_000;
+/** How long a `/v1/info` engine-model probe stays fresh across takes. */
+const ENGINE_MODEL_CACHE_TTL_MS = 15_000;
+
+interface EngineModelCacheEntry {
+  model: string | undefined;
+  checkedAt?: number;
+  refreshing?: Promise<void>;
+}
+
+/**
+ * Shared across `StreamingSttProvider` instances using the same `fetchFn` (e.g. every
+ * `/dictation/stream` WebSocket in production uses `globalThis.fetch`), while keeping
+ * unit tests with distinct mock `fetchFn` instances isolated.
+ */
+const engineModelCacheByFetch = new WeakMap<
+  typeof globalThis.fetch,
+  Map<string, EngineModelCacheEntry>
+>();
+
+function getEngineModelCache(fetchFn: typeof globalThis.fetch): Map<string, EngineModelCacheEntry> {
+  let byEndpoint = engineModelCacheByFetch.get(fetchFn);
+  if (!byEndpoint) {
+    byEndpoint = new Map();
+    engineModelCacheByFetch.set(fetchFn, byEndpoint);
+  }
+  return byEndpoint;
+}
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -236,7 +263,7 @@ export class StreamingSttProvider implements SttProvider {
   readonly endpoint: string;
   /** Model requested on session create. Yuwp serves whatever it loaded, regardless. */
   private readonly configuredModel: string;
-  /** Model id from the engine's `GET /v1/info`, refreshed each take. */
+  /** Model id from the engine's `GET /v1/info`, cached across takes. */
   private engineModel: string | undefined;
   private fetchFn: typeof globalThis.fetch;
   private sessionId: string | null = null;
@@ -323,8 +350,22 @@ export class StreamingSttProvider implements SttProvider {
         ? Object.freeze([...options.contextualStrings])
         : undefined;
 
-    // The info read runs beside the create so it adds no setup latency.
-    await Promise.all([this.createSession(), this.refreshEngineModel()]);
+    // On the very first probe for this endpoint, fetch `/v1/info` alongside session
+    // create so `dictation_ready` reports the loaded model. Once checked, serve from the
+    // 15 s cache and refresh stale entries in the background off the critical path.
+    const cached = getEngineModelCache(this.fetchFn).get(this.endpoint);
+    if (cached?.model !== undefined) {
+      this.engineModel = cached.model;
+    }
+    const now = Date.now();
+    if (cached?.checkedAt === undefined) {
+      await Promise.all([this.createSession(), this.refreshEngineModel()]);
+    } else if (now - cached.checkedAt >= ENGINE_MODEL_CACHE_TTL_MS) {
+      void this.refreshEngineModel();
+      await this.createSession();
+    } else {
+      await this.createSession();
+    }
 
     // stop()/cancel() landed while the create was in flight and saw no session to close;
     // release the new one instead of orphaning it with a feed timer.
@@ -496,25 +537,47 @@ export class StreamingSttProvider implements SttProvider {
 
   /** Read the engine's loaded model id. A failed read keeps the last known id. */
   private async refreshEngineModel(): Promise<void> {
-    try {
-      const res = await this.fetchFn(`${this.endpoint}/v1/info`, {
-        signal: AbortSignal.timeout(2_000),
-      });
-      if (!res.ok) {
-        await res.arrayBuffer().catch(() => undefined);
-        return;
-      }
-      const data = (await res.json()) as unknown;
-      const model =
-        typeof data === "object" && data !== null
-          ? (data as Record<string, unknown>).model
-          : undefined;
-      if (typeof model === "string" && model.trim().length > 0) {
-        this.engineModel = model.trim();
-      }
-    } catch {
-      // Older engines without /v1/info keep the configured label.
+    const cache = getEngineModelCache(this.fetchFn);
+    const existing = cache.get(this.endpoint);
+    if (existing?.refreshing) {
+      await existing.refreshing;
+      const updated = cache.get(this.endpoint);
+      if (updated?.model !== undefined) this.engineModel = updated.model;
+      return;
     }
+
+    const entry: EngineModelCacheEntry = existing ?? { model: this.engineModel };
+    cache.set(this.endpoint, entry);
+
+    const refresh = (async () => {
+      try {
+        const res = await this.fetchFn(`${this.endpoint}/v1/info`, {
+          signal: AbortSignal.timeout(2_000),
+        });
+        if (!res.ok) {
+          await res.arrayBuffer().catch(() => undefined);
+          return;
+        }
+        const data = (await res.json()) as unknown;
+        const model =
+          typeof data === "object" && data !== null
+            ? (data as Record<string, unknown>).model
+            : undefined;
+        if (typeof model === "string" && model.trim().length > 0) {
+          const trimmed = model.trim();
+          entry.model = trimmed;
+          this.engineModel = trimmed;
+        }
+      } catch {
+        // Older engines without /v1/info keep the configured label.
+      } finally {
+        entry.checkedAt = Date.now();
+        entry.refreshing = undefined;
+      }
+    })();
+
+    entry.refreshing = refresh;
+    await refresh;
   }
 
   /** `takeSignal` bounds a mid-take recreate by the take's stop deadline. */

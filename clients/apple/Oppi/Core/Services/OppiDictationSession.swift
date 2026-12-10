@@ -54,6 +54,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     /// Counts `AVAudioSession` route changes while the first start waits for a
     /// preferred headset route; see `startAudioCapture`.
     private var routeChangeObserver: NSObjectProtocol?
+    private var routeChangeObserverCenter: NotificationCenter?
     private var routeChangeCount = 0
     #endif
     /// Actual route/formats observed after this engine started, not a requested preference.
@@ -211,8 +212,9 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     ) async throws {
         #if os(iOS)
         // The wait for a pending headset ends at the first route change after it
-        // began, whatever the destination: device logs show takes where the OS
-        // settles on the built-in mic within ~230 ms and HFP never arrives.
+        // began — excluding `.categoryChange` (reason 3) — whatever the destination:
+        // device logs show takes where the OS settles on the built-in mic within
+        // ~230 ms and HFP never arrives.
         if waitForPreferredRoute { startCountingRouteChanges() }
         defer { stopCountingRouteChanges() }
         let routeChangesAtStart = routeChangeCount
@@ -249,19 +251,24 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     }
 
     #if os(iOS)
-    private func startCountingRouteChanges() {
+    private func startCountingRouteChanges(center: NotificationCenter = .default) {
         guard routeChangeObserver == nil else { return }
-        routeChangeObserver = NotificationCenter.default.addObserver(
+        routeChangeObserverCenter = center
+        routeChangeObserver = center.addObserver(
             forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
+        ) { [weak self] notification in
+            let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
+            let reason = rawReason.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
+            guard DictationAudioEngineHelper.shouldCountRouteSettleChange(reason: reason) else { return }
             MainActor.assumeIsolated { self?.routeChangeCount += 1 }
         }
     }
 
     private func stopCountingRouteChanges() {
         guard let observer = routeChangeObserver else { return }
-        NotificationCenter.default.removeObserver(observer)
+        (routeChangeObserverCenter ?? .default).removeObserver(observer)
         routeChangeObserver = nil
+        routeChangeObserverCenter = nil
     }
     #endif
 
@@ -603,6 +610,23 @@ extension OppiDictationSession {
     func _startAudioDrainTaskForTesting() {
         startAudioDrainTask()
     }
+
+    #if os(iOS)
+    // periphery:ignore - exercises production route-change filtering without microphone hardware
+    func _startCountingRouteChangesForTesting(center: NotificationCenter) {
+        startCountingRouteChanges(center: center)
+    }
+
+    // periphery:ignore - exercises production route-change filtering without microphone hardware
+    func _stopCountingRouteChangesForTesting() {
+        stopCountingRouteChanges()
+    }
+
+    // periphery:ignore - exercises production route-change filtering without microphone hardware
+    var _routeChangeCountForTesting: Int {
+        routeChangeCount
+    }
+    #endif
 }
 #endif
 
@@ -653,6 +677,14 @@ enum DictationAudioEngineHelper {
     static func settlingRoute(_ route: PreferredHFPRoute, routeChangedSinceWaitBegan: Bool) -> PreferredHFPRoute {
         route == .pending && routeChangedSinceWaitBegan ? .notPreferred : route
     }
+
+    #if os(iOS)
+    /// Ignore `.categoryChange` (reason 3): iOS posts it ~12 ms after `setCategory`
+    /// while a requested Bluetooth HFP route is still connecting.
+    static func shouldCountRouteSettleChange(reason: AVAudioSession.RouteChangeReason?) -> Bool {
+        reason != .categoryChange
+    }
+    #endif
 
     /// Port types only, like `sessionRouteMetadata`.
     @MainActor

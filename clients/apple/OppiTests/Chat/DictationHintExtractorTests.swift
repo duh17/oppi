@@ -57,6 +57,150 @@ struct DictationHintWiringTests {
         await manager.cancelRecording()
     }
 
+    @Test func serverDictationSkipsDictionaryFetchWhenConsentIsOff() async throws {
+        resetHintPreferences()
+        defer {
+            resetHintPreferences()
+            TestURLProtocol.handler = nil
+        }
+
+        let serverId = "server-no-consent-\(UUID().uuidString)"
+        var requestCount = 0
+        let config = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: config)
+        let api = try APIClient(
+            baseURL: #require(URL(string: "http://localhost:7749")),
+            token: "sk_test", configuration: config
+        )
+        TestURLProtocol.handler = { request in
+            requestCount += 1
+            let url = testUnwrap(request.url)
+            let response = try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            return (Data(#"{"phrases":["Yuwp"],"revision":1,"provider":"xai"}"#.utf8), response)
+        }
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(api)
+        connection.setSplitStreamCapabilitiesForTesting(dictationStream: true)
+        let serverProvider = MockVoiceProvider(id: .oppiServer, engine: .serverDictation)
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        manager.setEngineMode(.remote)
+        _ = manager.beginStandaloneComposer(
+            serverId: serverId, credentials: testCredentials(host: "remote.example"), connection: connection
+        )
+
+        try await manager.startRecording(source: "test")
+        #expect(manager.activeEngine == .serverDictation)
+        #expect(requestCount == 0, "Server dictation must not fetch dictionary HTTP when consent is off")
+        #expect(serverProvider.lastContext?.contextualStrings.isEmpty == true)
+        await manager.cancelRecording()
+    }
+
+    @Test func serverDictationFetchesDictionaryWhenConsentIsOnAndBoundsStalledFetch() async throws {
+        resetHintPreferences()
+        let serverId = "server-consented-\(UUID().uuidString)"
+        DictationDictionaryConsent.setEnabled(true, serverId: serverId, provider: "xai")
+        defer {
+            DictationDictionaryConsent.setEnabled(false, serverId: serverId, provider: "xai")
+            resetHintPreferences()
+            TestURLProtocol.handler = nil
+        }
+
+        // Part 1: Fast consented fetch forwards hints.
+        let config = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: config)
+        let api = try APIClient(
+            baseURL: #require(URL(string: "http://localhost:7749")),
+            token: "sk_test", configuration: config
+        )
+        TestURLProtocol.handler = { request in
+            let url = testUnwrap(request.url)
+            let response = try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            return (Data(#"{"phrases":["Yuwp","Oppi"],"revision":1,"provider":"xai"}"#.utf8), response)
+        }
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(api)
+        connection.setSplitStreamCapabilitiesForTesting(dictationStream: true)
+        let serverProvider = MockVoiceProvider(id: .oppiServer, engine: .serverDictation)
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        manager.setEngineMode(.remote)
+        _ = manager.beginStandaloneComposer(
+            serverId: serverId, credentials: testCredentials(host: "remote.example"), connection: connection
+        )
+
+        try await manager.startRecording(source: "test")
+        #expect(serverProvider.lastContext?.contextualStrings == ["Yuwp", "Oppi"])
+        await manager.cancelRecording()
+
+        // Part 2: Stalled server times out at dictionaryFetchTimeout (not 15 s) and
+        // startTime captures the dictionary wait in app.dictation_setup total_ms.
+        TestURLProtocol.handler = { _ in
+            throw TestURLProtocol.Held { _ in }
+        }
+        manager.dictionaryFetchTimeout = .milliseconds(80)
+        let capture = TelemetryCapture()
+        let wallStart = ContinuousClock.now
+        try await capture.run {
+            try await manager.startRecording(source: "test")
+            await manager.cancelRecording()
+        }
+        let elapsedMs = wallStart.elapsedMs()
+        #expect(elapsedMs >= 70 && elapsedMs < 2_000, "Stalled fetch should time out near 80 ms, got \(elapsedMs) ms")
+        #expect(serverProvider.lastContext?.contextualStrings.isEmpty == true)
+        let setups = capture.events(named: "app.dictation_setup")
+        let totalMs = try #require(setups.first?.fields["total_ms"])
+        #expect(totalMs >= 70, "startTime must be captured before dictionary fetch so total_ms includes it")
+    }
+
+    @Test func onDeviceStalledDictionaryFetchTimesOutWithinBound() async throws {
+        resetHintPreferences()
+        defer {
+            resetHintPreferences()
+            TestURLProtocol.handler = nil
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: config)
+        let api = try APIClient(
+            baseURL: #require(URL(string: "http://localhost:7749")),
+            token: "sk_test", configuration: config
+        )
+        TestURLProtocol.handler = { _ in
+            throw TestURLProtocol.Held { _ in }
+        }
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(api)
+        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        manager.dictionaryFetchTimeout = .milliseconds(80)
+        manager.setEngineMode(.onDevice)
+        _ = manager.beginStandaloneComposer(
+            serverId: "server", credentials: nil, connection: connection
+        )
+
+        let wallStart = ContinuousClock.now
+        try await manager.startRecording(source: "test")
+        let elapsedMs = wallStart.elapsedMs()
+        #expect(elapsedMs >= 70 && elapsedMs < 2_000, "Stalled on-device fetch should time out near 80 ms, got \(elapsedMs) ms")
+        #expect(manager.activeEngine == .classicDictation)
+        #expect(classicProvider.lastContext?.contextualStrings.isEmpty == true)
+        await manager.cancelRecording()
+    }
+
     @Test func restoredChatUsesItsServerAfterDifferentServerStandalone() async throws {
         resetHintPreferences()
         defer { resetHintPreferences() }
@@ -505,6 +649,9 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
+        // Keep the dictionary fetch in flight long enough for the test to simulate
+        // dismiss-during-fetch even under parallel test-suite MainActor contention.
+        manager.dictionaryFetchTimeout = .seconds(10)
         manager.setEngineMode(.onDevice)
         let generation = manager.beginStandaloneComposer(
             serverId: "server", credentials: nil, connection: connection

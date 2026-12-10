@@ -839,6 +839,116 @@ struct OppiDictationProviderLifecycleTests {
 
         provider.invalidateCache()
     }
+
+    @Test func dictationReadyBeforeWaitForReadyResolvesImmediately() async throws {
+        let (context, _) = await Self.makeContextWithConnection()
+        let provider = OppiDictationProvider()
+        provider._readyTimeoutForTesting = .seconds(30)
+        let incoming = AsyncStream<ServerMessage>.makeStream()
+        let transport = TestDictationTransport()
+        let expectedInfo = DictationProviderInfo(sttProvider: "streaming", sttModel: "fast-model")
+        transport.onSendDictation = { message in
+            if case .dictationStart = message {
+                // Deliver dictation_ready BEFORE sendDictation returns (so before waitForReady installs readyContinuation).
+                incoming.continuation.yield(.dictationReady(provider: expectedInfo))
+                await Task.yield()
+                await Task.yield()
+            }
+        }
+        _ = installTestDictationTransport(on: provider, transport: transport, messages: incoming.stream)
+        let preparation = try await provider.prepareSession(context: context)
+        let session = try #require(
+            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+        )
+        session._installPCMInputForTesting()
+        session._startMessageListenerForTesting()
+        session._startAudioDrainTaskForTesting()
+
+        let resolvedTask = Task { () -> (String, String)? in
+            do {
+                for try await event in session.events {
+                    if case .sttResolved(let backend, let model) = event {
+                        return (backend, model)
+                    }
+                }
+            } catch {}
+            return nil
+        }
+
+        #expect(session._enqueuePCMForTesting(Data([0x11, 0x22])))
+        let sentPCM = await waitForMainActorCondition(timeout: .seconds(1)) {
+            transport.sentAudio == [Data([0x11, 0x22])]
+        }
+        #expect(sentPCM, "Pre-latched dictation_ready must flush PCM immediately instead of hanging 10 s")
+
+        let resolved = await resolvedTask.value
+        #expect(resolved?.0 == "streaming")
+        #expect(resolved?.1 == "fast-model")
+
+        await session.cancel()
+        provider.cancelPreparation()
+    }
+
+    @Test func fatalErrorBeforeWaitForReadyFailsImmediately() async throws {
+        let (context, _) = await Self.makeContextWithConnection()
+        let provider = OppiDictationProvider()
+        provider._readyTimeoutForTesting = .seconds(30)
+        let incoming = AsyncStream<ServerMessage>.makeStream()
+        let transport = TestDictationTransport()
+        transport.onSendDictation = { message in
+            if case .dictationStart = message {
+                // Deliver fatal error BEFORE waitForReady runs.
+                incoming.continuation.yield(.dictationError(error: "Backend down", fatal: true))
+                await Task.yield()
+                await Task.yield()
+            }
+        }
+        _ = installTestDictationTransport(on: provider, transport: transport, messages: incoming.stream)
+        let preparation = try await provider.prepareSession(context: context)
+        let session = try #require(
+            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+        )
+        session._installPCMInputForTesting()
+        session._startAudioDrainTaskForTesting()
+
+        let errorTask = Task { () -> Error? in
+            do {
+                for try await _ in session.events {}
+                return nil
+            } catch {
+                return error
+            }
+        }
+
+        let error = await errorTask.value
+        #expect(error?.localizedDescription.contains("Backend down") == true)
+        await session.cancel()
+        provider.cancelPreparation()
+    }
+
+    @Test func cancellingReadinessTaskUnblocksWaitForReadyWithoutTimeout() async throws {
+        let (context, _) = await Self.makeContextWithConnection()
+        let provider = OppiDictationProvider()
+        provider._readyTimeoutForTesting = .seconds(30)
+        let incoming = AsyncStream<ServerMessage>.makeStream()
+        let transport = installTestDictationTransport(on: provider, messages: incoming.stream)
+        let preparation = try await provider.prepareSession(context: context)
+        let session = try #require(
+            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+        )
+        session._installPCMInputForTesting()
+        session._startAudioDrainTaskForTesting()
+
+        // Wait until dictation_start has been sent so waitForReady is suspended on readyContinuation.
+        #expect(await waitForMainActorCondition { !transport.sentMessages.isEmpty })
+        await Task.yield()
+
+        // Cancel session (which cancels readinessTask directly, without calling provider.cancelPreparation first).
+        let started = ContinuousClock.now
+        await session.cancel()
+        #expect(started.elapsedMs() < 1_000)
+        provider.cancelPreparation()
+    }
 }
 
 // MARK: - Session Message Listener Tests
@@ -1420,6 +1530,49 @@ struct DictationCaptureStartupTests {
         #expect(Helper.settlingRoute(.active, routeChangedSinceWaitBegan: true) == .active)
         #expect(Helper.settlingRoute(.notPreferred, routeChangedSinceWaitBegan: true) == .notPreferred)
     }
+
+    #if os(iOS)
+    @Test func categoryChangeNotificationDoesNotEndHeadsetRouteSettleWait() async {
+        typealias Helper = DictationAudioEngineHelper
+        #expect(!Helper.shouldCountRouteSettleChange(reason: .categoryChange))
+        #expect(Helper.shouldCountRouteSettleChange(reason: .routeConfigurationChange))
+        #expect(Helper.shouldCountRouteSettleChange(reason: .newDeviceAvailable))
+        #expect(Helper.shouldCountRouteSettleChange(reason: .oldDeviceUnavailable))
+        #expect(Helper.shouldCountRouteSettleChange(reason: .override))
+        #expect(Helper.shouldCountRouteSettleChange(reason: nil))
+
+        let center = NotificationCenter()
+        let transport = TestDictationTransport()
+        let (messages, _) = AsyncStream.makeStream(of: ServerMessage.self)
+        let session = OppiDictationSession(
+            transport: transport,
+            readinessTask: Task { nil },
+            messages: messages
+        )
+        session._startCountingRouteChangesForTesting(center: center)
+        defer { session._stopCountingRouteChangesForTesting() }
+
+        // iOS emits .categoryChange (~12 ms after setCategory) before HFP connects; ignore it.
+        center.post(
+            name: AVAudioSession.routeChangeNotification,
+            object: nil,
+            userInfo: [
+                AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.categoryChange.rawValue,
+            ]
+        )
+        // A real route change posted afterwards is processed in FIFO order on OperationQueue.main.
+        center.post(
+            name: AVAudioSession.routeChangeNotification,
+            object: nil,
+            userInfo: [
+                AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue,
+            ]
+        )
+
+        #expect(await waitForMainActorCondition { session._routeChangeCountForTesting >= 1 })
+        #expect(session._routeChangeCountForTesting == 1)
+    }
+    #endif
 
     @Test func headsetRouteThatNeverArrivesWaitsOnlyTheBoundThenStartsAsBefore() async throws {
         var waits = 0

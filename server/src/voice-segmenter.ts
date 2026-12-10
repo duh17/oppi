@@ -14,6 +14,8 @@ export const VOICE_SAMPLE_RATE = 16_000;
 const DEFAULT_FRAME_MS = 20;
 /** Speech this long without a silent frame opens an utterance. */
 const DEFAULT_MIN_SPEECH_MS = 200;
+/** Minimum speech in pre-roll before `cut(..., { includePendingSpeech: true })` flushes it. */
+const MIN_PENDING_SPEECH_MS = 80;
 /** Audio kept from before the utterance opened, so its first syllable is not clipped. */
 const DEFAULT_PRE_ROLL_MS = 400;
 /** Silence kept at the end of an upload; the rest of the closing pause is not sent. */
@@ -77,8 +79,9 @@ export class EnergyVoiceSegmenter {
   /** Bytes fed that do not yet fill a frame. */
   private carry: Buffer = Buffer.alloc(0);
   private noiseFloorDb = INITIAL_FLOOR_DBFS;
-  /** Recent frames while no utterance is open: the pre-roll, ending in the current speech run. */
-  private preRoll: Buffer[] = [];
+  /** Recent frames while no utterance is open: the pre-roll, ending in any short speech. */
+  private preRoll: Array<{ frame: Buffer; speech: boolean }> = [];
+  private preRollSpeechFrames = 0;
   private speechRunMs = 0;
   /** The open utterance's frames; undefined between utterances. */
   private utterance: Buffer[] | undefined;
@@ -113,9 +116,29 @@ export class EnergyVoiceSegmenter {
     this.carry = Buffer.from(bytes);
   }
 
-  /** Close the open utterance now (end of audio, mute, hold); no-op when none is open. */
-  cut(end: Extract<VoiceUtteranceEnd, "call_stop" | "audio_stalled">): void {
-    this.close(end);
+  /**
+   * Close the open utterance now (end of audio, mute, hold). When `includePendingSpeech`
+   * is true and no utterance is open, also flushes `preRoll` if it holds at least
+   * `MIN_PENDING_SPEECH_MS` of speech frames (ignoring brief clicks/taps and pure silence).
+   */
+  cut(
+    end: Extract<VoiceUtteranceEnd, "call_stop" | "audio_stalled">,
+    options?: { includePendingSpeech?: boolean },
+  ): void {
+    if (this.utterance) {
+      this.close(end);
+      return;
+    }
+    if (
+      options?.includePendingSpeech &&
+      this.preRollSpeechFrames * this.frameMs >= MIN_PENDING_SPEECH_MS
+    ) {
+      const audio = Buffer.concat(this.preRoll.map((entry) => entry.frame));
+      this.preRoll = [];
+      this.preRollSpeechFrames = 0;
+      this.speechRunMs = 0;
+      this.events.utterance(audio, end);
+    }
   }
 
   private handleFrame(frame: Buffer): void {
@@ -134,16 +157,20 @@ export class EnergyVoiceSegmenter {
       const rate = db < this.noiseFloorDb ? 0.3 : 0.05;
       this.noiseFloorDb += (db - this.noiseFloorDb) * rate;
     }
-    this.preRoll.push(frame);
-    if (this.preRoll.length > this.preRollFrames) this.preRoll.shift();
+    this.preRoll.push({ frame, speech });
+    if (speech) this.preRollSpeechFrames += 1;
+    if (this.preRoll.length > this.preRollFrames) {
+      if (this.preRoll.shift()?.speech) this.preRollSpeechFrames -= 1;
+    }
     this.speechRunMs = speech ? this.speechRunMs + this.frameMs : 0;
     if (this.speechRunMs >= this.minSpeechMs) this.open();
   }
 
   private open(): void {
-    this.utterance = this.preRoll;
-    this.utteranceMs = this.preRoll.length * this.frameMs;
+    this.utterance = this.preRoll.map((entry) => entry.frame);
+    this.utteranceMs = this.utterance.length * this.frameMs;
     this.preRoll = [];
+    this.preRollSpeechFrames = 0;
     this.speechRunMs = 0;
     this.silenceMs = 0;
     this.events.speechStarted();

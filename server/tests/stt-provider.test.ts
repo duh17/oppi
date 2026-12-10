@@ -942,6 +942,110 @@ describe("StreamingSttProvider", () => {
       expect(provider.model).toBe("test-model");
       await provider.dispose();
     });
+
+    it("caches /v1/info within the 15 s TTL across takes and across provider instances", async () => {
+      let infoCalls = 0;
+      const { fetchFn } = createMockFetch([
+        {
+          match: (url, method) => method === "GET" && url === INFO_URL,
+          response: () => {
+            infoCalls += 1;
+            return jsonResponse({ status: "ready", model: "yuwp-cached-v1" })();
+          },
+        },
+        { match: isCreate, response: jsonResponse({ session_id: "s1" }) },
+        { match: isDelete, response: jsonResponse({ text: "" }) },
+      ]);
+
+      const first = makeProvider(fetchFn);
+      await first.start();
+      expect(first.model).toBe("yuwp-cached-v1");
+      expect(infoCalls).toBe(1);
+      await first.stop();
+
+      // Within 15 s TTL, even a brand-new StreamingSttProvider (new /dictation/stream WS)
+      // reuses the cached model id without issuing another GET /v1/info.
+      vi.advanceTimersByTime(10_000);
+      const second = makeProvider(fetchFn);
+      await second.start();
+      expect(second.model).toBe("yuwp-cached-v1");
+      expect(infoCalls).toBe(1);
+      await second.stop();
+    });
+
+    it("refreshes a stale /v1/info entry in the background without blocking start()", async () => {
+      let infoCalls = 0;
+      let releaseSecondInfo: (() => void) | undefined;
+      const { fetchFn } = createMockFetch([
+        {
+          match: (url, method) => method === "GET" && url === INFO_URL,
+          response: () => {
+            infoCalls += 1;
+            if (infoCalls === 1) {
+              return jsonResponse({ status: "ready", model: "yuwp-v1" })();
+            }
+            return new Promise<Response>((resolve) => {
+              releaseSecondInfo = () =>
+                resolve(jsonResponse({ status: "ready", model: "yuwp-v2" })());
+            });
+          },
+        },
+        { match: isCreate, response: jsonResponse({ session_id: "s1" }) },
+        { match: isDelete, response: jsonResponse({ text: "" }) },
+      ]);
+
+      const provider = makeProvider(fetchFn);
+      await provider.start();
+      expect(provider.model).toBe("yuwp-v1");
+      await provider.stop();
+
+      // Expire the 15 s TTL: start() must resolve immediately on createSession()
+      // even though the refreshed GET /v1/info is still pending.
+      vi.advanceTimersByTime(15_000);
+      let startSettled = false;
+      const secondStart = provider.start().then(() => {
+        startSettled = true;
+      });
+      await flush();
+      expect(startSettled).toBe(true);
+      expect(infoCalls).toBe(2);
+      expect(provider.model).toBe("yuwp-v1");
+      await secondStart;
+
+      // Once the background refresh finishes, the updated model id is adopted.
+      releaseSecondInfo?.();
+      await flush();
+      expect(provider.model).toBe("yuwp-v2");
+      await provider.stop();
+    });
+
+    it("caches a failed /v1/info probe for the TTL so an engine without it does not stall every take", async () => {
+      let infoCalls = 0;
+      const { fetchFn } = createMockFetch([
+        {
+          match: (url, method) => method === "GET" && url === INFO_URL,
+          response: () => {
+            infoCalls += 1;
+            return errorResponse(404)();
+          },
+        },
+        { match: isCreate, response: jsonResponse({ session_id: "s1" }) },
+        { match: isDelete, response: jsonResponse({ text: "" }) },
+      ]);
+
+      const first = makeProvider(fetchFn);
+      await first.start();
+      expect(first.model).toBe("test-model");
+      expect(infoCalls).toBe(1);
+      await first.stop();
+
+      vi.advanceTimersByTime(5_000);
+      const second = makeProvider(fetchFn);
+      await second.start();
+      expect(second.model).toBe("test-model");
+      expect(infoCalls).toBe(1);
+      await second.stop();
+    });
   });
 
   it("dispose handles network errors gracefully", async () => {

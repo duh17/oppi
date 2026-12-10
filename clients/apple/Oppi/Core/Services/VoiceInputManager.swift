@@ -721,6 +721,8 @@ final class VoiceInputManager {
     private var onDevicePauseSettleTask: Task<Void, Never>?
     private var onDevicePauseSettleGeneration = 0
     var onDevicePauseSettleDelay: Duration = .milliseconds(700)
+    /// Upper bound on pre-mic Dictation Dictionary HTTP reads so a sleeping server never stalls startup.
+    var dictionaryFetchTimeout: Duration = .milliseconds(350)
     private var lastCaptureAudioAt: ContinuousClock.Instant?
     private var captureHealthTask: Task<Void, Never>?
     private var activeCaptureRebuildID: UUID?
@@ -897,49 +899,30 @@ final class VoiceInputManager {
         let provider: String?
     }
 
-    private func freezeAuthorizedTake() async -> AuthorizedTakeSnapshot {
-        // Capture ownership and credentials before the HTTP suspension. Failure is an
-        // ordinary take without hints, never a cache of a deleted/corrupt dictionary.
-        let credentials = serverCredentials
-        let connection = serverConnection
-        let workspaceId = composerOwner?.workspaceId
-        let serverId = composerOwner?.serverId
-        var selected: [String]?
-        var sendToServer = false
-        var provider: String?
-        if let api = connection?.apiClient {
-            do {
-                async let global = api.dictationDictionary(workspaceId: nil)
-                if let workspaceId {
-                    let workspace = try await api.dictationDictionary(workspaceId: workspaceId)
-                    let all = try await global
-                    selected = DictationDictionarySelection.make(
-                        workspace: workspace.phrases, global: all.phrases
-                    ).selected
-                    if let serverId, let configuredProvider = all.provider,
-                       configuredProvider == workspace.provider {
-                        provider = configuredProvider
-                        sendToServer = DictationDictionaryConsent.isEnabled(
-                            serverId: serverId, provider: configuredProvider
-                        )
-                    }
-                } else {
-                    let all = try await global
-                    selected = DictationDictionarySelection.make(workspace: [], global: all.phrases).selected
-                    if let serverId, let configuredProvider = all.provider {
-                        provider = configuredProvider
-                        sendToServer = DictationDictionaryConsent.isEnabled(
-                            serverId: serverId, provider: configuredProvider
-                        )
-                    }
-                }
-            } catch {
-                // Failed/corrupt store never revives an earlier snapshot.
-            }
+    private func freezeAuthorizedTake(
+        credentials: ServerCredentials?,
+        connection: ServerConnection?,
+        workspaceId: String?,
+        serverId: String?,
+        shouldFetchDictionary: Bool
+    ) async -> AuthorizedTakeSnapshot {
+        // Ownership and credentials were captured synchronously before any suspension.
+        // Failure or timeout is an ordinary take without hints, never a stale cache.
+        var fetched: DictationTakeDictionarySnapshot?
+        if shouldFetchDictionary, let api = connection?.apiClient {
+            fetched = await api.fetchDictationTakeDictionary(
+                workspaceId: workspaceId,
+                serverId: serverId,
+                timeout: dictionaryFetchTimeout
+            )
         }
         return AuthorizedTakeSnapshot(
-            credentials: credentials, connection: connection, workspaceId: workspaceId,
-            selected: selected, sendToServer: sendToServer, provider: provider
+            credentials: credentials,
+            connection: connection,
+            workspaceId: workspaceId,
+            selected: fetched?.selected,
+            sendToServer: fetched?.sendToServer ?? false,
+            provider: fetched?.provider
         )
     }
 
@@ -1153,14 +1136,19 @@ final class VoiceInputManager {
         inputLevelPeak = 0
         replaceTranscriptState.reset()
         activeRecordingSource = source
-        // Expose the take before HTTP suspends so dismiss can retire it even if
-        // the dictionary endpoint stalls. A later composer must not inherit it.
+        // Expose the take before any suspension so dismiss can retire it even if
+        // route resolution or the dictionary endpoint stalls. A later composer must not inherit it.
         state = .preparingModel
+        let startTime = ContinuousClock.now
         let claimedComposer = composerOwner != nil
-        let fetchTask = Task { await freezeAuthorizedTake() }
-        dictionaryFetchTask = fetchTask
-        let frozenTake = await fetchTask.value
-        if activeStartRequestID == requestID { dictionaryFetchTask = nil }
+        let frozenCredentials = serverCredentials
+        let frozenConnection = serverConnection
+        let frozenWorkspaceId = composerOwner?.workspaceId
+        let frozenServerId = composerOwner?.serverId
+
+        let locale = Self.resolvedLocale(keyboardLanguage: keyboardLanguage)
+        let localeID = locale.identifier(.bcp47)
+        let engine = await effectiveEngine(for: locale, connection: frozenConnection)
         guard activeStartRequestID == requestID, state == .preparingModel else {
             ownsOperation = false
             throw CancellationError()
@@ -1171,15 +1159,52 @@ final class VoiceInputManager {
             throw CancellationError()
         }
 
-        let startTime = ContinuousClock.now
-        let locale = Self.resolvedLocale(keyboardLanguage: keyboardLanguage)
-        let localeID = locale.identifier(.bcp47)
-        activeLanguageLabel = Self.languageLabel(for: locale)
-        let engine = await effectiveEngine(for: locale, connection: frozenTake.connection)
+        // Skip the HTTP round-trip on server dictation when server-send consent is off.
+        // On-device dictation can still consume phrases locally without server-send consent,
+        // bounded by `dictionaryFetchTimeout`.
+        let shouldFetchDictionary: Bool = if frozenConnection?.apiClient == nil {
+            false
+        } else if engine == .serverDictation {
+            frozenServerId.map { DictationDictionaryConsent.hasAnyEnabled(serverId: $0) } ?? false
+        } else {
+            true
+        }
+
+        let frozenTake: AuthorizedTakeSnapshot
+        if shouldFetchDictionary {
+            let fetchTask = Task {
+                await freezeAuthorizedTake(
+                    credentials: frozenCredentials,
+                    connection: frozenConnection,
+                    workspaceId: frozenWorkspaceId,
+                    serverId: frozenServerId,
+                    shouldFetchDictionary: true
+                )
+            }
+            dictionaryFetchTask = fetchTask
+            frozenTake = await fetchTask.value
+            if activeStartRequestID == requestID { dictionaryFetchTask = nil }
+        } else {
+            frozenTake = AuthorizedTakeSnapshot(
+                credentials: frozenCredentials,
+                connection: frozenConnection,
+                workspaceId: frozenWorkspaceId,
+                selected: nil,
+                sendToServer: false,
+                provider: nil
+            )
+        }
         guard activeStartRequestID == requestID, state == .preparingModel else {
             ownsOperation = false
             throw CancellationError()
         }
+        if claimedComposer && (composerOwner == nil || composerGeneration != activeStartComposerGeneration) {
+            await cancelRecording()
+            ownsOperation = false
+            throw CancellationError()
+        }
+
+        activeLanguageLabel = Self.languageLabel(for: locale)
         // Server dictation streams the microphone to the server's speech backend: nothing is
         // recorded until this device allows it. Not Now ends the take like a cancel.
         if engine == .serverDictation {

@@ -14,6 +14,7 @@ import { createLogger } from "./logger.js";
 import {
   SttSessionCreateError,
   type SttFinalTranscript,
+  type SttIncompleteReason,
   type SttProvider,
   type SttStartOptions,
   type SttStartResult,
@@ -33,6 +34,8 @@ export const DICTATION_SILENCE_MS = 800;
  * leaves room under that while the phone still waits for a segment's text.
  */
 const TRANSCRIPTION_TIMEOUT_MS = 30_000;
+/** How long `stop()` waits for in-flight uploads before returning the text so far as incomplete. */
+const STOP_DRAIN_TIMEOUT_MS = 10_000;
 /** Keeps a host prompt bounded; the app's consented hint list is already capped in bytes. */
 const MAX_PROMPT_CHARS = 1_000;
 
@@ -51,6 +54,7 @@ export interface OpenAiSttOptions {
   fetchFn?: typeof globalThis.fetch;
   silenceDurationMs?: number;
   transcriptionTimeoutMs?: number;
+  stopDrainTimeoutMs?: number;
 }
 
 /** What the upload sends besides the audio. */
@@ -58,6 +62,12 @@ interface UploadForm {
   model: string;
   language?: string;
   prompt?: string;
+}
+
+interface PendingSegment {
+  settled: boolean;
+  text: string;
+  failed: boolean;
 }
 
 export class OpenAiSttProvider implements SttProvider {
@@ -71,6 +81,7 @@ export class OpenAiSttProvider implements SttProvider {
   private readonly fetchFn: typeof globalThis.fetch;
   private readonly silenceDurationMs: number;
   private readonly transcriptionTimeoutMs: number;
+  private readonly stopDrainTimeoutMs: number;
 
   private tokenCb: ((update: SttTranscriptUpdate) => void) | null = null;
   private segmenter: EnergyVoiceSegmenter | undefined;
@@ -81,9 +92,10 @@ export class OpenAiSttProvider implements SttProvider {
   private pendingPcm: Buffer[] = [];
   /** Settled text from every uploaded segment, joined in the order spoken. */
   private committedText = "";
-  /** Serializes uploads so text is committed in order even when a host is slow. */
-  private chain: Promise<void> = Promise.resolve();
-  /** The take's requests; aborted by dispose and by a newer start. */
+  /** Segments uploaded concurrently and committed in the order spoken. */
+  private pending: PendingSegment[] = [];
+  private drainWait: (() => void) | undefined;
+  /** The take's requests; aborted by dispose, stop timeout, auth failure, or a newer start. */
   private takeAbort = new AbortController();
   private stopped = false;
   private disposed = false;
@@ -98,6 +110,7 @@ export class OpenAiSttProvider implements SttProvider {
     this.fetchFn = options.fetchFn ?? globalThis.fetch;
     this.silenceDurationMs = options.silenceDurationMs ?? DICTATION_SILENCE_MS;
     this.transcriptionTimeoutMs = options.transcriptionTimeoutMs ?? TRANSCRIPTION_TIMEOUT_MS;
+    this.stopDrainTimeoutMs = options.stopDrainTimeoutMs ?? STOP_DRAIN_TIMEOUT_MS;
   }
 
   async start(options?: SttStartOptions): Promise<SttStartResult> {
@@ -109,7 +122,8 @@ export class OpenAiSttProvider implements SttProvider {
     this.disposed = false;
     this.authFailed = false;
     this.uploadFailed = false;
-    this.chain = Promise.resolve();
+    this.pending = [];
+    this.drainWait = undefined;
     this.pendingPcm = [];
     // The previous take's segmenter must not receive this take's opening audio while the
     // base URL and credential resolve; feedAudio parks it in pendingPcm instead.
@@ -170,14 +184,46 @@ export class OpenAiSttProvider implements SttProvider {
 
   async stop(): Promise<SttFinalTranscript> {
     this.stopped = true;
-    // What the caller said after the last pause is still uploaded.
-    if (this.segmenter?.hasOpenUtterance) this.segmenter.cut("call_stop");
-    await this.chain;
+    // What the caller said after the last pause (including short one-word takes) is still uploaded.
+    this.segmenter?.cut("call_stop", { includePendingSpeech: true });
+    let drainTimedOut = false;
+    if (this.pending.length > 0 && !this.authFailed) {
+      const take = this.takeAbort.signal;
+      drainTimedOut = await new Promise<boolean>((resolve) => {
+        const timer = setTimeout(() => {
+          take.removeEventListener("abort", onAbort);
+          this.drainWait = undefined;
+          log.warn("openai_stt.stop.drain_timeout", { pendingSegments: this.pending.length });
+          resolve(true);
+        }, this.stopDrainTimeoutMs);
+        const onAbort = (): void => {
+          clearTimeout(timer);
+          this.drainWait = undefined;
+          resolve(false);
+        };
+        take.addEventListener("abort", onAbort, { once: true });
+        this.drainWait = () => {
+          clearTimeout(timer);
+          take.removeEventListener("abort", onAbort);
+          this.drainWait = undefined;
+          resolve(false);
+        };
+      });
+    }
+    if (drainTimedOut) {
+      this.pending = [];
+      this.takeAbort.abort();
+    }
     if (this.authFailed) throw new SttSessionCreateError({ category: "auth" });
+    const incomplete: SttIncompleteReason | undefined = drainTimedOut
+      ? "stt_final_incomplete"
+      : this.uploadFailed
+        ? "stt_audio_lost"
+        : undefined;
     return {
       text: this.committedText,
       committedText: this.committedText,
-      ...(this.uploadFailed ? { incomplete: "stt_audio_lost" as const } : {}),
+      ...(incomplete ? { incomplete } : {}),
     };
   }
 
@@ -187,28 +233,65 @@ export class OpenAiSttProvider implements SttProvider {
     this.stopped = true;
     this.segmenter = undefined;
     this.pendingPcm = [];
+    this.pending = [];
     this.takeAbort.abort();
-    this.chain = Promise.resolve();
   }
 
   // ─── Internals ───
 
   private enqueue(pcm: Buffer): void {
     const take = this.takeAbort.signal;
-    this.chain = this.chain
-      .then(() => this.upload(pcm, take))
-      .catch((error: unknown) => {
-        this.uploadFailed = true;
-        log.warn("openai_stt.transcription.failed", {
+    if (!this.form || this.disposed || this.authFailed || take.aborted) return;
+    const segment: PendingSegment = { settled: false, text: "", failed: false };
+    this.pending.push(segment);
+    void this.upload(pcm, take)
+      .then((outcome) => {
+        if (take.aborted || this.disposed) return;
+        segment.text = outcome.text;
+        segment.failed = outcome.failed;
+        segment.settled = true;
+        this.deliver();
+      })
+      .catch((error) => {
+        if (take.aborted || this.disposed) return;
+        log.warn("openai_stt.segment.failed", {
           error: error instanceof Error ? error.message : String(error),
         });
+        segment.settled = true;
+        segment.failed = true;
+        this.deliver();
       });
   }
 
+  /** Commit settled segments from the front in spoken order, whichever upload finished first. */
+  private deliver(): void {
+    while (this.pending[0]?.settled) {
+      const segment = this.pending.shift() as PendingSegment;
+      if (segment.failed) {
+        this.uploadFailed = true;
+      }
+      if (segment.text) {
+        this.committedText = this.committedText
+          ? `${this.committedText} ${segment.text}`
+          : segment.text;
+        try {
+          this.tokenCb?.({ text: this.committedText, committedText: this.committedText });
+        } catch (error) {
+          log.warn("openai_stt.token_cb.failed", {
+            error: error instanceof Error ? error.message : String(error),
+          });
+        }
+      }
+    }
+    if (this.pending.length === 0) this.drainWait?.();
+  }
+
   /** One WAV upload. Records a failure; never rejects the take. */
-  private async upload(pcm: Buffer, take: AbortSignal): Promise<void> {
+  private async upload(pcm: Buffer, take: AbortSignal): Promise<{ text: string; failed: boolean }> {
     const form = this.form;
-    if (!form || this.disposed || this.authFailed || take.aborted) return;
+    if (!form || this.disposed || this.authFailed || take.aborted) {
+      return { text: "", failed: false };
+    }
 
     const body = new FormData();
     body.append(
@@ -230,35 +313,32 @@ export class OpenAiSttProvider implements SttProvider {
       });
       if (take.aborted || this.disposed) {
         await response.body?.cancel().catch(() => undefined);
-        return;
+        return { text: "", failed: false };
       }
       if (response.status === 401 || response.status === 403) {
         await response.body?.cancel().catch(() => undefined);
         this.authFailed = true;
-        return;
+        this.pending = [];
+        this.takeAbort.abort();
+        return { text: "", failed: true };
       }
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
-        this.uploadFailed = true;
         log.warn("openai_stt.transcription.failed", { status: response.status });
-        return;
+        return { text: "", failed: true };
       }
       const data = (await response.json()) as { text?: unknown };
-      if (take.aborted || this.disposed) return;
-      const text = typeof data.text === "string" ? data.text.trim() : "";
+      if (take.aborted || this.disposed) return { text: "", failed: false };
       if (typeof data.text !== "string") {
-        this.uploadFailed = true;
-        return;
+        return { text: "", failed: true };
       }
-      if (!text) return;
-      this.committedText = this.committedText ? `${this.committedText} ${text}` : text;
-      this.tokenCb?.({ text: this.committedText, committedText: this.committedText });
+      return { text: data.text.trim(), failed: false };
     } catch (error) {
-      if (take.aborted || this.disposed) return;
-      this.uploadFailed = true;
+      if (take.aborted || this.disposed) return { text: "", failed: false };
       log.warn("openai_stt.transcription.failed", {
         error: error instanceof Error ? error.message : String(error),
       });
+      return { text: "", failed: true };
     }
   }
 }

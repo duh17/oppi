@@ -282,4 +282,186 @@ describe("OpenAI-compatible dictation", () => {
     });
     await expect(provider.start()).rejects.toBeInstanceOf(SttSessionCreateError);
   });
+
+  it("transcribes a short one-word take (<200 ms speech) on stop without uploading pure silence", async () => {
+    const api = await fakeTranscription([(res) => json(res, 200, { text: "Yes" })]);
+    const provider = new OpenAiSttProvider({
+      baseUrl: api.baseUrl,
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+    });
+    await provider.start();
+    // 120 ms speech + 100 ms trailing pause before Stop stays under minSpeechMs (200 ms).
+    feed(provider, Buffer.concat([speech(120), silence(100)]));
+    await expect(provider.stop()).resolves.toEqual({
+      text: "Yes",
+      committedText: "Yes",
+    });
+    expect(api.requests).toHaveLength(1);
+
+    // Pure silence on the next take must not upload anything.
+    await provider.start();
+    feed(provider, silence(600));
+    await expect(provider.stop()).resolves.toEqual({
+      text: "",
+      committedText: "",
+    });
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it("uploads paused segments concurrently while committing updates in spoken order", async () => {
+    const resolvers: Array<() => void> = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    let requestIndex = 0;
+    const fetchFn = (async () => {
+      requestIndex += 1;
+      const index = requestIndex;
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      try {
+        if (index === 1) {
+          await new Promise<void>((resolve) => {
+            resolvers.push(resolve);
+          });
+          return new Response(JSON.stringify({ text: "First." }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          });
+        }
+        return new Response(JSON.stringify({ text: "Second." }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      } finally {
+        inFlight -= 1;
+      }
+    }) as typeof fetch;
+
+    const provider = new OpenAiSttProvider({
+      baseUrl: "https://host.test/v1",
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+      fetchFn,
+    });
+    const updates: string[] = [];
+    provider.onToken((update) => updates.push(update.text));
+    await provider.start();
+
+    feed(provider, speech(400));
+    feed(provider, silence(900));
+    feed(provider, speech(400));
+    feed(provider, silence(900));
+
+    // Segment 2 starts uploading while Segment 1 is still in flight, and waits to commit.
+    await waitForCondition(() => requestIndex === 2, { description: "both uploads started" });
+    expect(maxInFlight).toBe(2);
+    expect(updates).toEqual([]);
+
+    resolvers[0]?.();
+    await waitForCondition(() => updates.length === 2, { description: "in-order commit" });
+    expect(updates).toEqual(["First.", "First. Second."]);
+    await expect(provider.stop()).resolves.toEqual({
+      text: "First. Second.",
+      committedText: "First. Second.",
+    });
+  });
+
+  it("bounds stop() drain and marks the transcript incomplete when an upload hangs", async () => {
+    let requestIndex = 0;
+    let hungAborted = false;
+    const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requestIndex += 1;
+      if (requestIndex === 1) {
+        return new Response(JSON.stringify({ text: "Committed part." }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener(
+          "abort",
+          () => {
+            hungAborted = true;
+            reject(new DOMException("Aborted", "AbortError"));
+          },
+          { once: true },
+        );
+      });
+    }) as typeof fetch;
+
+    const provider = new OpenAiSttProvider({
+      baseUrl: "https://host.test/v1",
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+      fetchFn,
+      stopDrainTimeoutMs: 60,
+    });
+    await provider.start();
+
+    feed(provider, speech(400));
+    feed(provider, silence(900));
+    await waitForCondition(() => requestIndex === 1, { description: "first segment uploaded" });
+    feed(provider, speech(400));
+
+    const result = await provider.stop();
+    expect(result).toEqual({
+      text: "Committed part.",
+      committedText: "Committed part.",
+      incomplete: "stt_final_incomplete",
+    });
+    expect(hungAborted).toBe(true);
+  });
+
+  it("does not hang stop() or reject unhandled when onToken throws", async () => {
+    let releaseFirst!: () => void;
+    let requestIndex = 0;
+    const fetchFn = (async () => {
+      requestIndex += 1;
+      if (requestIndex === 1) {
+        await new Promise<void>((resolve) => {
+          releaseFirst = resolve;
+        });
+        return new Response(JSON.stringify({ text: "First." }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ text: "Second." }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    const provider = new OpenAiSttProvider({
+      baseUrl: "https://host.test/v1",
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+      fetchFn,
+      stopDrainTimeoutMs: 100,
+    });
+    let cbCalls = 0;
+    provider.onToken(() => {
+      cbCalls += 1;
+      throw new Error("downstream send failed");
+    });
+    await provider.start();
+
+    feed(provider, speech(400));
+    feed(provider, silence(900));
+    feed(provider, speech(400));
+    await waitForCondition(() => requestIndex === 1, { description: "first upload started" });
+
+    const stopping = provider.stop();
+    await waitForCondition(() => requestIndex === 2, { description: "second upload started" });
+    // Let segment 2 settle in pending before segment 1 finishes so deliver() handles both.
+    await Promise.resolve();
+    releaseFirst();
+
+    await expect(stopping).resolves.toEqual({
+      text: "First. Second.",
+      committedText: "First. Second.",
+    });
+    expect(cbCalls).toBe(2);
+  });
 });

@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { SttSessionCreateError } from "../src/stt-provider.js";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { SttSessionCreateError, type SttTranscriptUpdate } from "../src/stt-provider.js";
 import {
   joinXaiTranscript,
   mergeXaiStreamingTranscript,
@@ -103,6 +103,10 @@ describe("xAI transcript accumulation", () => {
 });
 
 describe("XaiSttProvider", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("connects the official streaming STT WebSocket with bearer auth", async () => {
     const sockets: FakeSttSocket[] = [];
     const provider = makeProvider(sockets);
@@ -397,5 +401,152 @@ describe("XaiSttProvider", () => {
     await flush();
     sockets[0]?.emitJson(doneEvent);
     await expect(stopPromise).resolves.toEqual({ text: "hello" });
+  });
+
+  it("forwards committedText and activeText splits in tokenCb updates", async () => {
+    const sockets: FakeSttSocket[] = [];
+    const provider = makeProvider(sockets);
+    const updates: SttTranscriptUpdate[] = [];
+    provider.onToken((update) => updates.push(update));
+    await provider.start();
+    await flush();
+
+    sockets[0]?.emitJson({
+      type: "transcript.partial",
+      text: "hello",
+      is_final: false,
+      speech_final: false,
+    });
+    sockets[0]?.emitJson({
+      type: "transcript.partial",
+      text: "hello world",
+      is_final: true,
+      speech_final: false,
+    });
+    sockets[0]?.emitJson({
+      type: "transcript.partial",
+      text: "testing",
+      is_final: false,
+      speech_final: false,
+    });
+
+    expect(updates).toEqual([
+      { text: "hello", committedText: "", activeText: "hello" },
+      { text: "hello world", snap: true, committedText: "hello world", activeText: "" },
+      { text: "hello world testing", committedText: "hello world", activeText: "testing" },
+    ]);
+    await provider.dispose();
+  });
+
+  it.each([
+    ["connecting (readyState=0)", false],
+    ["open before transcript.created (readyState=1)", true],
+  ])(
+    "stop() while %s settles start() immediately instead of hanging 10 s",
+    async (_label, openSocket) => {
+      vi.useFakeTimers();
+      const sockets: FakeSttSocket[] = [];
+      const provider = new XaiSttProvider({
+        endpoint: "https://api.x.ai",
+        resolveApiKey: () => "xai-test",
+        createWebSocket: (url, headers) => {
+          const socket = new FakeSttSocket(url, headers);
+          sockets.push(socket);
+          if (openSocket) socket.open();
+          return socket;
+        },
+      });
+
+      const startPromise = provider.start();
+      const startRejection = expect(startPromise).rejects.toMatchObject({
+        constructor: SttSessionCreateError,
+        category: "network",
+      });
+      await flush();
+      expect(sockets).toHaveLength(1);
+
+      // Must settle both stop() and start() without advancing the 10 s start timer.
+      await expect(provider.stop()).resolves.toEqual({ text: "" });
+      await startRejection;
+      expect(sockets[0]?.readyState).toBe(3);
+    },
+  );
+
+  it("stop() while resolveApiKey is pending fails start() cleanly without opening a socket", async () => {
+    let releaseKey!: (key: string | undefined) => void;
+    const sockets: FakeSttSocket[] = [];
+    const provider = new XaiSttProvider({
+      endpoint: "https://api.x.ai",
+      resolveApiKey: () =>
+        new Promise<string | undefined>((resolve) => {
+          releaseKey = resolve;
+        }),
+      createWebSocket: (url, headers) => {
+        const socket = new FakeSttSocket(url, headers);
+        sockets.push(socket);
+        return socket;
+      },
+    });
+
+    const startPromise = provider.start();
+    const startRejection = expect(startPromise).rejects.toMatchObject({
+      constructor: SttSessionCreateError,
+      category: "network",
+    });
+    await expect(provider.stop()).resolves.toEqual({ text: "" });
+    releaseKey("xai-test");
+    await startRejection;
+    expect(sockets).toHaveLength(0);
+  });
+
+  it("marks stop() incomplete when waiting for transcript.done times out", async () => {
+    vi.useFakeTimers();
+    const sockets: FakeSttSocket[] = [];
+    const provider = makeProvider(sockets);
+    await provider.start();
+    await flush();
+
+    sockets[0]?.emitJson({
+      type: "transcript.partial",
+      text: "partial words",
+      is_final: false,
+      speech_final: false,
+    });
+
+    const stopPromise = provider.stop();
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(stopPromise).resolves.toEqual({
+      text: "partial words",
+      incomplete: "stt_final_incomplete",
+    });
+  });
+
+  it.each([
+    ["socket closes mid-stop", (socket: FakeSttSocket) => socket.close()],
+    ["socket errors mid-stop", (socket: FakeSttSocket) => socket.emit("error", new Error("reset"))],
+    [
+      "xAI sends an error frame mid-stop",
+      (socket: FakeSttSocket) => socket.emitJson({ type: "error", message: "upstream failure" }),
+    ],
+  ] as const)("marks stop() incomplete when %s", async (_label, trigger) => {
+    const sockets: FakeSttSocket[] = [];
+    const provider = makeProvider(sockets);
+    await provider.start();
+    await flush();
+
+    sockets[0]?.emitJson({
+      type: "transcript.partial",
+      text: "hello wor",
+      is_final: false,
+      speech_final: false,
+    });
+
+    const stopPromise = provider.stop();
+    await flush();
+    trigger(sockets[0]!);
+    await expect(stopPromise).resolves.toEqual({
+      text: "hello wor",
+      incomplete: "stt_final_incomplete",
+    });
   });
 });

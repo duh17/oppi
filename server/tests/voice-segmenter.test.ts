@@ -1,0 +1,128 @@
+import { describe, expect, it } from "vitest";
+import { EnergyVoiceSegmenter, type VoiceUtteranceEnd } from "../src/voice-segmenter.js";
+
+/** `ms` of 16 kHz mono PCM: a loud tone (speech) or digital silence. */
+function pcm(ms: number, amplitude = 0): Buffer {
+  const samples = (16_000 * ms) / 1_000;
+  const out = Buffer.alloc(samples * 2);
+  for (let i = 0; i < samples; i++) {
+    out.writeInt16LE(Math.round(amplitude * Math.sin((2 * Math.PI * 220 * i) / 16_000)), i * 2);
+  }
+  return out;
+}
+
+const speech = (ms: number) => pcm(ms, 8_000);
+const silence = (ms: number) => pcm(ms);
+
+describe("EnergyVoiceSegmenter", () => {
+  it("flushes short <200 ms speech on cut when includePendingSpeech is set", () => {
+    const utterances: Array<{ pcm: Buffer; end: VoiceUtteranceEnd }> = [];
+    let speechStarts = 0;
+    const segmenter = new EnergyVoiceSegmenter(
+      { silenceDurationMs: 800 },
+      {
+        speechStarted: () => {
+          speechStarts += 1;
+        },
+        utterance: (audio, end) => utterances.push({ pcm: audio, end }),
+      },
+    );
+
+    segmenter.feedAudio(Buffer.concat([silence(60), speech(120)]));
+    expect(segmenter.hasOpenUtterance).toBe(false);
+    expect(speechStarts).toBe(0);
+    expect(utterances).toHaveLength(0);
+
+    segmenter.cut("call_stop", { includePendingSpeech: true });
+    expect(utterances).toHaveLength(1);
+    expect(utterances[0]?.end).toBe("call_stop");
+    expect(utterances[0]?.pcm.length).toBe((60 + 120) * 32);
+
+    // Calling cut again after flush is a no-op.
+    segmenter.cut("call_stop", { includePendingSpeech: true });
+    expect(utterances).toHaveLength(1);
+  });
+
+  it("still flushes short speech when a brief pause precedes stop inside the pre-roll window", () => {
+    const utterances: Buffer[] = [];
+    const segmenter = new EnergyVoiceSegmenter(
+      { silenceDurationMs: 800 },
+      {
+        speechStarted: () => undefined,
+        utterance: (audio) => utterances.push(audio),
+      },
+    );
+
+    segmenter.feedAudio(Buffer.concat([speech(100), silence(160)]));
+    expect(segmenter.hasOpenUtterance).toBe(false);
+    expect(utterances).toHaveLength(0);
+
+    segmenter.cut("call_stop", { includePendingSpeech: true });
+    expect(utterances).toHaveLength(1);
+    expect(utterances[0]?.length).toBe((100 + 160) * 32);
+  });
+
+  it("ignores a 40 ms click before cut while flushing 80 ms and 120 ms pending speech", () => {
+    const run = (audio: Buffer): Buffer[] => {
+      const utterances: Buffer[] = [];
+      const segmenter = new EnergyVoiceSegmenter(
+        { silenceDurationMs: 800 },
+        {
+          speechStarted: () => undefined,
+          utterance: (chunk) => utterances.push(chunk),
+        },
+      );
+      segmenter.feedAudio(audio);
+      segmenter.cut("call_stop", { includePendingSpeech: true });
+      return utterances;
+    };
+
+    // A 40 ms (2-frame) or 60 ms (3-frame) click right before Stop must not trigger an upload.
+    expect(run(Buffer.concat([silence(100), speech(40)]))).toHaveLength(0);
+    expect(run(Buffer.concat([silence(100), speech(60)]))).toHaveLength(0);
+
+    // 80 ms (4 frames, minimum) and 120 ms (6 frames) flush cleanly.
+    const atThreshold = run(Buffer.concat([silence(100), speech(80)]));
+    expect(atThreshold).toHaveLength(1);
+    expect(atThreshold[0]?.length).toBe((100 + 80) * 32);
+
+    const shortWord = run(Buffer.concat([silence(100), speech(120)]));
+    expect(shortWord).toHaveLength(1);
+    expect(shortWord[0]?.length).toBe((100 + 120) * 32);
+  });
+
+  it("does not flush pure silence or speech that aged out of pre-roll", () => {
+    const utterances: Buffer[] = [];
+    const segmenter = new EnergyVoiceSegmenter(
+      { silenceDurationMs: 800 },
+      {
+        speechStarted: () => undefined,
+        utterance: (audio) => utterances.push(audio),
+      },
+    );
+
+    segmenter.feedAudio(silence(600));
+    segmenter.cut("call_stop", { includePendingSpeech: true });
+    expect(utterances).toHaveLength(0);
+
+    // Speech that would otherwise flush shifts out of the 400 ms pre-roll after 500 ms of silence.
+    segmenter.feedAudio(Buffer.concat([speech(120), silence(500)]));
+    segmenter.cut("call_stop", { includePendingSpeech: true });
+    expect(utterances).toHaveLength(0);
+  });
+
+  it("leaves default cut() without includePendingSpeech ignoring sub-threshold speech", () => {
+    const utterances: Buffer[] = [];
+    const segmenter = new EnergyVoiceSegmenter(
+      { silenceDurationMs: 800 },
+      {
+        speechStarted: () => undefined,
+        utterance: (audio) => utterances.push(audio),
+      },
+    );
+
+    segmenter.feedAudio(speech(120));
+    segmenter.cut("call_stop");
+    expect(utterances).toHaveLength(0);
+  });
+});

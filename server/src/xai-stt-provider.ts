@@ -194,13 +194,15 @@ export class XaiSttProvider implements SttProvider {
   async start(options?: SttStartOptions): Promise<SttStartResult> {
     this.resetSession();
     const apiKey = (await this.resolveApiKey())?.trim();
+    if (this.stopped) {
+      throw new SttSessionCreateError({ category: "network" });
+    }
     if (!apiKey) {
       throw new SttSessionCreateError({ category: "auth" });
     }
 
     const keyterms = xaiKeyterms(options?.contextualStrings);
     this.contextApplied = keyterms.length > 0;
-    this.stopped = false;
 
     const url = xaiSttWebSocketUrl(this.endpoint, keyterms);
     let socket: SttWebSocket;
@@ -250,6 +252,11 @@ export class XaiSttProvider implements SttProvider {
 
   async stop(): Promise<SttFinalTranscript> {
     this.stopped = true;
+    if (this.startWait) {
+      // Unblock a connecting/pre-ready start() instead of leaving startWait hanging until START_TIMEOUT_MS.
+      this.failStart("network");
+      return { text: this.lastText };
+    }
     this.flushAudioQueue();
     const socket = this.socket;
     if (!socket || socket.readyState !== 1) {
@@ -261,16 +268,12 @@ export class XaiSttProvider implements SttProvider {
       this.stopWait = { resolve, reject };
       this.stopTimer = setTimeout(() => {
         this.stopTimer = null;
-        const result = { text: this.lastText };
-        this.teardownSocket();
-        resolve(result);
+        this.finishStop({ text: this.lastText, incomplete: "stt_final_incomplete" });
       }, STOP_TIMEOUT_MS);
       try {
         socket.send(JSON.stringify({ type: "audio.done" }));
       } catch {
-        this.clearStopTimer();
-        this.teardownSocket();
-        resolve({ text: this.lastText });
+        this.finishStop({ text: this.lastText, incomplete: "stt_final_incomplete" });
       }
     });
   }
@@ -278,6 +281,10 @@ export class XaiSttProvider implements SttProvider {
   async dispose(): Promise<void> {
     this.stopped = true;
     this.failStart("network");
+    if (this.stopWait) {
+      this.finishStop({ text: this.lastText, incomplete: "stt_final_incomplete" });
+      return;
+    }
     this.teardownSocket();
   }
 
@@ -300,7 +307,7 @@ export class XaiSttProvider implements SttProvider {
         return;
       }
       if (this.stopWait) {
-        this.finishStop({ text: this.lastText });
+        this.finishStop({ text: this.lastText, incomplete: "stt_final_incomplete" });
       }
       return;
     }
@@ -314,13 +321,22 @@ export class XaiSttProvider implements SttProvider {
         isFinal: event.is_final === true,
         speechFinal: event.speech_final === true,
       });
-      if (merged.text === this.lastText && !merged.snap) return;
+      if (
+        merged.text === this.lastText &&
+        !merged.snap &&
+        merged.committed === this.committed &&
+        merged.volatile === this.volatile
+      ) {
+        return;
+      }
       this.committed = merged.committed;
       this.volatile = merged.volatile;
       this.lastText = merged.text;
       this.tokenCb?.({
         text: merged.text,
         ...(merged.snap ? { snap: true } : {}),
+        committedText: this.committed,
+        activeText: this.volatile,
       });
       return;
     }
@@ -341,7 +357,7 @@ export class XaiSttProvider implements SttProvider {
       return;
     }
     if (this.stopWait) {
-      this.finishStop({ text: this.lastText });
+      this.finishStop({ text: this.lastText, incomplete: "stt_final_incomplete" });
       return;
     }
     this.teardownSocket();
@@ -353,7 +369,7 @@ export class XaiSttProvider implements SttProvider {
       return;
     }
     if (this.stopWait) {
-      this.finishStop({ text: this.lastText });
+      this.finishStop({ text: this.lastText, incomplete: "stt_final_incomplete" });
       return;
     }
     this.teardownSocket();

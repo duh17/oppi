@@ -17,11 +17,15 @@ struct DictationDictionarySelectionTests {
     @Test func serverSendConsentIsFreshAndScopedToServerAndProvider() {
         let server = UUID().uuidString
         #expect(!DictationDictionaryConsent.isEnabled(serverId: server, provider: "xai"))
+        #expect(!DictationDictionaryConsent.hasAnyEnabled(serverId: server))
         DictationDictionaryConsent.setEnabled(true, serverId: server, provider: "xai")
         defer { DictationDictionaryConsent.setEnabled(false, serverId: server, provider: "xai") }
         #expect(DictationDictionaryConsent.isEnabled(serverId: server, provider: "xai"))
+        #expect(DictationDictionaryConsent.hasAnyEnabled(serverId: server))
         #expect(!DictationDictionaryConsent.isEnabled(serverId: server, provider: "http"))
-        #expect(!DictationDictionaryConsent.isEnabled(serverId: UUID().uuidString, provider: "xai"))
+        let otherServer = UUID().uuidString
+        #expect(!DictationDictionaryConsent.isEnabled(serverId: otherServer, provider: "xai"))
+        #expect(!DictationDictionaryConsent.hasAnyEnabled(serverId: otherServer))
     }
 
     @Test func takePayloadKeepsOnDeviceHintsWhenServerConsentIsOff() {
