@@ -356,6 +356,201 @@ describe("RexMonitor", () => {
       server.kill("SIGKILL");
     }
   });
+
+  test("retire() keeps delivering events while a listener stays, then stops on last unsubscribe", async () => {
+    writeFileSync(join(dir, "events-0.ndjson"), "");
+    const received: string[] = [];
+    const unsub1 = monitor.subscribe((block) => received.push(`1:${block}`));
+    const unsub2 = monitor.subscribe((block) => received.push(`2:${block}`));
+
+    monitor.follow(SESSION, BLOCK);
+    await emit([RECORDED[0]!]);
+    await until(() => monitor.status(BLOCK)?.open === true, "initial probe");
+    const events = pid(0);
+    expect(alive(events)).toBe(true);
+
+    // Retiring with active listeners keeps the stream child alive and keeps delivering events.
+    monitor.retire();
+    monitor.retire();
+    expect(monitor.status(BLOCK)?.open).toBe(true);
+    expect(alive(events)).toBe(true);
+    received.length = 0;
+
+    const working = await emit([RECORDED[11]!]);
+    expect(working?.records[""]?.state).toBe("working");
+    expect(received).toEqual([`1:${BLOCK}`, `2:${BLOCK}`]);
+    expect(alive(events)).toBe(true);
+
+    // Unsubscribing one of two listeners keeps the retired monitor alive for the remaining one.
+    unsub1();
+    received.length = 0;
+    const done = await emit([RECORDED[17]!]);
+    expect(done?.records[""]?.state).toBe("done");
+    expect(received).toEqual([`2:${BLOCK}`]);
+    expect(alive(events)).toBe(true);
+
+    // Unsubscribing the last listener stops the monitor cleanly.
+    unsub2();
+    await until(() => !alive(events), "retired events child to stop after last unsubscribe");
+    expect(monitor.status(BLOCK)).toBeUndefined();
+    expect(monitor.sessionOf(BLOCK)).toBeUndefined();
+    // Stopped monitor follows nothing again; calling stop() / retire() after is safe.
+    monitor.follow(SESSION, OTHER);
+    monitor.retire();
+    monitor.stop();
+    await new Promise((resolve) => setTimeout(resolve, 60));
+    expect(existsSync(join(dir, "events-1.pid"))).toBe(false);
+  });
+
+  test("retire() with no listeners stops at once, and stop() after retire() stops immediately", async () => {
+    writeFileSync(join(dir, "events-0.ndjson"), "");
+    monitor.follow(SESSION, BLOCK);
+    await emit([RECORDED[0]!]);
+    await until(() => monitor.status(BLOCK)?.open === true, "initial probe");
+    const events = pid(0);
+    expect(alive(events)).toBe(true);
+
+    monitor.retire();
+    await until(() => !alive(events), "events child to stop at once on retire without listeners");
+    expect(monitor.status(BLOCK)).toBeUndefined();
+    expect(monitor.sessionOf(BLOCK)).toBeUndefined();
+    monitor.retire();
+    monitor.stop();
+
+    // Calling stop() after retire() while a listener is still attached stops at once.
+    const second = new RexMonitor({ backoffMs: 20, maxBackoffMs: 50 });
+    writeFileSync(join(dir, "events-1.ndjson"), "");
+    const unsub = second.subscribe(() => undefined);
+    try {
+      second.follow(SESSION, BLOCK);
+      await until(() => existsSync(join(dir, "events-1.pid")), "second events child");
+      appendFileSync(join(dir, "events-1.ndjson"), `${RECORDED[0]}\n`);
+      await until(() => second.status(BLOCK)?.open === true, "second probe");
+      const secondPid = pid(1);
+      expect(alive(secondPid)).toBe(true);
+
+      second.retire();
+      expect(second.status(BLOCK)?.open).toBe(true);
+      expect(alive(secondPid)).toBe(true);
+      second.stop();
+      await until(() => !alive(secondPid), "second events child to stop on explicit stop()");
+      expect(second.status(BLOCK)).toBeUndefined();
+      // Late unsubscribe after explicit stop() is safe.
+      unsub();
+    } finally {
+      second.stop();
+    }
+  });
+
+  test("reloaded server.ts retires a previous monitor that supports retire() and falls back to stop()", () => {
+    const serverPath = JSON.stringify(join(import.meta.dir, "server.ts"));
+    const runReload = (withRetire: boolean): string[] => {
+      const previous = withRetire
+        ? `{ retire: () => calls.push("retire"), stop: () => calls.push("stop") }`
+        : `{ stop: () => calls.push("stop") }`;
+      const script = `const MONITOR = Symbol.for("oppi.rex-panes.monitor");
+        const calls = [];
+        globalThis[MONITOR] = ${previous};
+        const { panesView } = await import(${serverPath});
+        const stopWatch = panesView.watch(
+          { page: "list", target: { scope: "session", sessionId: "s", conversation: {} } },
+          () => undefined,
+        );
+        stopWatch();
+        console.log(JSON.stringify(calls));`;
+      const result = Bun.spawnSync([process.execPath, "-e", script], {
+        cwd: import.meta.dir,
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      if (result.exitCode !== 0) {
+        throw new Error(result.stderr.toString() || `exit ${result.exitCode}`);
+      }
+      return JSON.parse(result.stdout.toString().trim()) as string[];
+    };
+
+    expect(runReload(true)).toEqual(["retire"]);
+    expect(runReload(false)).toEqual(["stop"]);
+  });
+
+  test("exit hook stops every unstopped monitor (including a retired one) and stopped monitors leave the set", () => {
+    const serverPath = JSON.stringify(join(import.meta.dir, "server.ts"));
+    const statusPath = JSON.stringify(join(import.meta.dir, "status.ts"));
+    const outFile = join(dir, "exit-stops.json");
+    const script = `
+      import { writeFileSync } from "node:fs";
+      import { RexMonitor } from ${statusPath};
+      const MONITOR = Symbol.for("oppi.rex-panes.monitor");
+      const LIVE = Symbol.for("oppi.rex-panes.live-monitors");
+      const stopped = [];
+      const live = new Set();
+      globalThis[LIVE] = live;
+
+      // Simulate an earlier reloaded monitor that drains before exit (must leave the live set).
+      const drained = new RexMonitor({
+        onStop: () => {
+          stopped.push("drained");
+          live.delete(drained);
+        },
+      });
+      live.add(drained);
+      const unsubDrained = drained.subscribe(() => undefined);
+      drained.retire();
+      unsubDrained();
+      const drainedStillInSet = live.has(drained);
+
+      // Simulate a previous live monitor with an active watch when server.ts reloads.
+      const prev = new RexMonitor({
+        onStop: () => {
+          stopped.push("prev");
+          live.delete(prev);
+        },
+      });
+      live.add(prev);
+      prev.subscribe(() => undefined);
+      globalThis[MONITOR] = prev;
+
+      const { panesView } = await import(${serverPath});
+      panesView.watch(
+        { page: "list", target: { scope: "session", sessionId: "s", conversation: {} } },
+        () => undefined,
+      );
+      const current = globalThis[MONITOR];
+      const origStop = current.stop.bind(current);
+      current.stop = () => {
+        stopped.push("current");
+        origStop();
+      };
+      const liveBeforeExit = live.size;
+
+      process.on("exit", () => {
+        writeFileSync(${JSON.stringify(outFile)}, JSON.stringify({
+          stopped,
+          drainedStillInSet,
+          liveBeforeExit,
+          liveAfterExit: live.size,
+        }));
+      });
+    `;
+    const result = Bun.spawnSync([process.execPath, "-e", script], {
+      cwd: import.meta.dir,
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    if (result.exitCode !== 0) {
+      throw new Error(result.stderr.toString() || `exit ${result.exitCode}`);
+    }
+    const data = JSON.parse(readFileSync(outFile, "utf8")) as {
+      stopped: string[];
+      drainedStillInSet: boolean;
+      liveBeforeExit: number;
+      liveAfterExit: number;
+    };
+    expect(data.drainedStillInSet).toBe(false);
+    expect(data.liveBeforeExit).toBe(2);
+    expect(data.stopped).toEqual(["drained", "prev", "current"]);
+    expect(data.liveAfterExit).toBe(0);
+  });
 });
 
 describe("pill", () => {
@@ -1016,6 +1211,81 @@ describe("shared end rule (watchTurn & typeText)", () => {
       msg: "Allow edit?",
     });
   });
+
+  test("adapted/launch turn never ends early on quiet when OSC 7501 arrives after 2 s, and transcript end stops once OSC 7501 arrives", async () => {
+    writeFileSync(join(dir, "events-0.ndjson"), `${RECORDED[0]}\n`);
+    writeFileSync(join(dir, "program_status.json"), JSON.stringify({ records: [] }));
+    writeFileSync(
+      join(dir, "process.json"),
+      JSON.stringify({
+        child: { name: "claude", pid: 10 },
+        foreground: { name: "claude", pid: 10 },
+        last_exit: null,
+      }),
+    );
+    monitor.follow(SESSION, BLOCK);
+    await until(() => monitor.status(BLOCK)?.open === true, "launch monitor ready");
+
+    // 1. No quiet end on launch/adapted panes: OSC 7501 arriving after > 2 s wins cleanly.
+    const since = Date.now();
+    let transcriptReady = false;
+    let pollCalls = 0;
+    const watch = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      {
+        since,
+        isLaunch: true,
+        timeoutMs: 6_000,
+        transcriptPollMs: 40,
+        checkTranscriptEnd: () => {
+          pollCalls += 1;
+          return transcriptReady;
+        },
+      },
+    );
+    let settled = false;
+    watch.then(() => (settled = true));
+
+    // Wait past QUIET_MS (2 s) with no OSC 7501 and no terminal transcript yet -> must NOT end!
+    await sleep(2_150);
+    expect(settled).toBe(false);
+    expect(pollCalls).toBeGreaterThan(0);
+
+    // First OSC 7501 arrives after 2 s: disables transcript polling and OSC 7501 wins.
+    append(statusEvent("working", { updatedAt: since + 2_200, pid: 10 }));
+    await sleep(80);
+    const pollsAfterOsc = pollCalls;
+    // Even if transcript reports ready now, OSC 7501 has taken over so transcript cannot end it.
+    transcriptReady = true;
+    await sleep(120);
+    expect(settled).toBe(false);
+    expect(pollCalls).toBe(pollsAfterOsc);
+
+    append(statusEvent("done", { msg: "osc-won", updatedAt: since + 2_500, pid: 10 }));
+    expect((await watch).end).toMatchObject({ reason: "status", state: "done", msg: "osc-won" });
+
+    // 2. When NO OSC 7501 arrives for the turn, transcript end resolves the turn once ready.
+    const since2 = Date.now() + 3_000;
+    let ready2 = false;
+    const watch2 = watchTurn(
+      monitor,
+      { session: SESSION, block: BLOCK },
+      {
+        since: since2,
+        isLaunch: true,
+        timeoutMs: 3_000,
+        transcriptPollMs: 40,
+        checkTranscriptEnd: () => ready2,
+      },
+    );
+    let settled2 = false;
+    watch2.then(() => (settled2 = true));
+    await sleep(100);
+    expect(settled2).toBe(false);
+    ready2 = true;
+    expect((await watch2).end).toEqual({ reason: "transcript" });
+  });
 });
 
 describe("session attach detection and empty oppi- session cleanup", () => {
@@ -1168,6 +1438,29 @@ describe("session attach detection and empty oppi- session cleanup", () => {
       expect(existsSync(join(dir, "killed"))).toBe(false);
     } finally {
       release();
+    }
+  });
+
+  test("a retired monitor still serving a subscriber never prunes an empty oppi- session", async () => {
+    writeFileSync(join(dir, "events-0.ndjson"), `${RECORDED[0]}\n`);
+    writeFileSync(
+      join(dir, `session.${SESSION}.json`),
+      JSON.stringify({ ...EMPTY_SAMPLE, session_id: SESSION, label: "oppi-retired" }),
+    );
+    monitor.trackSession(SESSION);
+    monitor.follow(SESSION, BLOCK);
+    const unsubscribe = monitor.subscribe(() => undefined);
+    try {
+      await until(() => monitor.status(BLOCK)?.open === true, "block open");
+      monitor.retire();
+
+      writeFileSync(join(dir, `gone.${BLOCK}`), "");
+      await emit([event("block_closed", { block_id: BLOCK })]);
+      await until(() => monitor.status(BLOCK)?.open === false, "block closed");
+      await new Promise((r) => setTimeout(r, 120));
+      expect(existsSync(join(dir, "killed"))).toBe(false);
+    } finally {
+      unsubscribe();
     }
   });
 });

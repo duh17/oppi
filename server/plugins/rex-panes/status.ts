@@ -213,6 +213,8 @@ export type MonitorOptions = {
   /** The first restart's wait; each next one doubles it, up to `maxBackoffMs`. */
   backoffMs?: number;
   maxBackoffMs?: number;
+  /** Called once when `stop()` transitions this monitor from live to stopped. */
+  onStop?: () => void;
 };
 
 export class RexMonitor {
@@ -235,12 +237,15 @@ export class RexMonitor {
   readonly #queued = new Set<string>();
   #probing = 0;
   #stopped = false;
+  #retired = false;
   readonly #backoffMs: number;
   readonly #maxBackoffMs: number;
+  readonly #onStop?: () => void;
 
   constructor(options: MonitorOptions = {}) {
     this.#backoffMs = options.backoffMs ?? 1_000;
     this.#maxBackoffMs = options.maxBackoffMs ?? 30_000;
+    this.#onStop = options.onStop;
   }
 
   /**
@@ -262,7 +267,7 @@ export class RexMonitor {
    * no remaining windows or blocks.
    */
   trackSession(session: string): void {
-    if (this.#stopped || !session) return;
+    if (this.#stopped || this.#retired || !session) return;
     this.#ownedSessions.add(session);
   }
 
@@ -307,11 +312,26 @@ export class RexMonitor {
   /** Calls `listener` with each block whose status changed. Returns its stop. */
   subscribe(listener: (block: string) => void): () => void {
     this.#listeners.add(listener);
-    return () => this.#listeners.delete(listener);
+    return () => {
+      this.#listeners.delete(listener);
+      if (this.#retired && !this.#stopped && this.#listeners.size === 0) this.stop();
+    };
+  }
+
+  /**
+   * Stops this monitor once its last listener unsubscribes, or at once when nobody listens, so a
+   * plugin reload does not cut off in-flight watches on the replaced monitor.
+   */
+  retire(): void {
+    if (this.#stopped || this.#retired) return;
+    this.#retired = true;
+    this.#ownedSessions.clear();
+    if (this.#listeners.size === 0) this.stop();
   }
 
   /** Ends every child and timer; a stopped monitor follows nothing again. */
   stop(): void {
+    const wasStopped = this.#stopped;
     this.#stopped = true;
     for (const session of [...this.#streams.keys()]) this.#release(session);
     this.#followed.clear();
@@ -320,6 +340,7 @@ export class RexMonitor {
     this.#starting.clear();
     this.#lastWorkingAt.clear();
     this.#listeners.clear();
+    if (!wasStopped) this.#onStop?.();
   }
 
   // ─── Streams ──────────────────────────────────────────────────────────────────────────────────
@@ -542,12 +563,19 @@ export class RexMonitor {
    * Safe to run more than once (a session already gone is a no-op).
    */
   async #pruneEmptySession(session: string): Promise<void> {
-    if (this.#stopped || !this.#ownedSessions.has(session) || this.#pruning.has(session)) return;
+    if (
+      this.#stopped ||
+      this.#retired ||
+      !this.#ownedSessions.has(session) ||
+      this.#pruning.has(session)
+    ) {
+      return;
+    }
     if (this.#blocksOf(session).length > 0 || (this.#starting.get(session) ?? 0) > 0) return;
     this.#pruning.add(session);
     try {
       const inspected = await inspectSession(session);
-      if (this.#stopped) return;
+      if (this.#stopped || this.#retired) return;
       if (inspected.status === "gone") {
         this.#ownedSessions.delete(session);
         return;

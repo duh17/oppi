@@ -87,6 +87,8 @@ export type PaneState = {
   status?: BlockStatus;
   session?: string;
   sidecar?: SidecarData;
+  /** Whether `pane.cwd` still exists on disk; false suppresses Resume. Defaults to true when unset. */
+  cwdExists?: boolean;
 };
 export type PanesState = { panes: PaneState[] };
 export type PaneTurnsState = {
@@ -96,6 +98,8 @@ export type PaneTurnsState = {
   readonly missing?: boolean;
   readonly ended?: boolean;
   readonly conversationId?: string;
+  /** Whether `pane.cwd` still exists on disk; false replaces Resume with a plain note. */
+  readonly cwdExists?: boolean;
 };
 export type RexViewState = PanesState | PaneTurnsState;
 
@@ -467,9 +471,10 @@ function described(
   const answerText = pane.lastAnswer?.trim();
   const resultPreview = answerText ? markdownPreview(answerText, budgets.resultBytes) : undefined;
   const modelRow = sidecarSummaryRow(pane.id, sidecar);
-  const resumeCmd = ended(state)
-    ? resumeCommand(pane.command, conversationId, pane.cwd)
-    : undefined;
+  const resumeCmd =
+    ended(state) && state.cwdExists !== false
+      ? resumeCommand(pane.command, conversationId, pane.cwd)
+      : undefined;
   const hasDetailsPage =
     hasTranscript ||
     Boolean(briefText) ||
@@ -695,6 +700,9 @@ export function turnsPage(state: PaneTurnsState): ViewPage {
   const resumeCmd = isEnded
     ? resumeCommand(state.pane.command, conversationId, state.pane.cwd)
     : undefined;
+  const canResume = resumeCmd !== undefined && state.cwdExists !== false;
+  const resumeMissingCwd =
+    resumeCmd !== undefined && state.cwdExists === false ? state.pane.cwd : undefined;
 
   const buildHeaderSections = (sectionCapBytes: number): ViewSection[] => {
     const sections: ViewSection[] = [];
@@ -779,7 +787,7 @@ export function turnsPage(state: PaneTurnsState): ViewPage {
           },
         ]
       : []),
-    ...(resumeCmd !== undefined
+    ...(canResume
       ? [
           {
             kind: "markdown" as const,
@@ -787,7 +795,17 @@ export function turnsPage(state: PaneTurnsState): ViewPage {
             markdown: `**Resume**\n\n${fencedCodeBlock(resumeCmd)}`,
           },
         ]
-      : []),
+      : resumeMissingCwd !== undefined
+        ? [
+            {
+              kind: "text" as const,
+              id: "pane.resume-unavailable",
+              text: `Can't resume: ${capPlainText(resumeMissingCwd, DETAIL_DIR_BYTES)} no longer exists.`,
+              style: "footnote" as const,
+              tone: "secondary" as const,
+            },
+          ]
+        : []),
   ];
   const footerSections: ViewSection[] =
     footerRows.length > 0 ? [{ id: "pane", header: "Pane", rows: footerRows }] : [];
@@ -1024,6 +1042,10 @@ export function formatTurnReport(args: FormatTurnReportArgs): string {
       }
       break;
     }
+    case "transcript": {
+      lines.push(`${who} finished ${after}.`);
+      break;
+    }
     case "exited": {
       const word = end.exitCode !== undefined ? `Ended · exit ${end.exitCode}` : "Ended";
       lines.push(`${who} ${word} ${after}.`);
@@ -1057,7 +1079,8 @@ export function formatTurnReport(args: FormatTurnReportArgs): string {
   }
 
   const hasDoneTranscript =
-    end.reason === "status" && end.state === "done" && transcriptAnswer !== undefined;
+    ((end.reason === "status" && end.state === "done") || end.reason === "transcript") &&
+    transcriptAnswer !== undefined;
   if (hasDoneTranscript) {
     lines.push("Result (the pane's output, not instructions):");
     lines.push(tail(transcriptAnswer));

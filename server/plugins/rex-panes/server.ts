@@ -24,7 +24,7 @@
  *
  * It ships off. Turn it on with `oppi extensions enable rex-panes`; see README.md.
  */
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 
@@ -50,7 +50,15 @@ import {
 } from "oppi/v1";
 import { arr, bool, num, obj, opt, str } from "oppi/v1/schema";
 
-import { adapterFor, readSidecar, resumeCommand, type SidecarData } from "./adapters.js";
+import {
+  adapterFor,
+  currentTurnCount,
+  makeTranscriptEndChecker,
+  readSidecar,
+  resumeCommand,
+  sessionCommand,
+  type SidecarData,
+} from "./adapters.js";
 import { unwrap } from "./command.js";
 import { MARKS } from "./marks.js";
 import {
@@ -86,7 +94,7 @@ import {
 } from "./pages.js";
 import { failure, gone, inspectSession, isOwnerAttached, label, parsed, rex } from "./rex.js";
 import { headline, RexMonitor } from "./status.js";
-import { isUuid, readTranscript, readTurnAnswer, type TurnAnswerResult } from "./transcript.js";
+import { isUuid, type TurnAnswerResult } from "./transcript.js";
 import {
   capture,
   newOutput,
@@ -128,27 +136,49 @@ const PanesDoc = defineDoc<PanesDocument>({
 
 /**
  * Rex's events for every chat's panes. One per server process: a plugin reload loads this module
- * again, and the new copy stops the old one's `rex events` children on its first use, not when it
- * loads, so a reload Chord rejects leaves the old code a working monitor. Chord gives a facet no
- * close hook, so removing the plugin leaves its children until their panes close or the server
- * exits.
+ * again, and the new copy retires the old monitor on its first use, not when it loads, so a reload
+ * Chord rejects leaves the old code a working monitor and any in-flight watches on the old copy
+ * keep receiving events until their last listener unsubscribes, then the old monitor stops. Chord
+ * gives a facet no close hook, so removing the plugin leaves its children until their panes close
+ * or the server exits.
  */
 const MONITOR = Symbol.for("oppi.rex-panes.monitor");
+const LIVE_MONITORS = Symbol.for("oppi.rex-panes.live-monitors");
 const EXIT_HOOK = Symbol.for("oppi.rex-panes.exit-hook");
-const shared = globalThis as { [MONITOR]?: RexMonitor; [EXIT_HOOK]?: true };
-const ownMonitor = new RexMonitor();
+type SharedMonitor = Pick<RexMonitor, "stop"> & Partial<Pick<RexMonitor, "retire">>;
+const shared = globalThis as {
+  [MONITOR]?: SharedMonitor;
+  [LIVE_MONITORS]?: Set<SharedMonitor>;
+  [EXIT_HOOK]?: true;
+};
+const ownMonitor = new RexMonitor({
+  onStop: () => {
+    shared[LIVE_MONITORS]?.delete(ownMonitor);
+  },
+});
 let active = false;
 
 /** This code's monitor, made the process's one on first use. */
 function monitor(): RexMonitor {
   if (active) return ownMonitor;
   active = true;
-  if (shared[MONITOR] !== ownMonitor) shared[MONITOR]?.stop();
+  const live = (shared[LIVE_MONITORS] ??= new Set<SharedMonitor>());
+  const previous = shared[MONITOR];
+  if (previous && previous !== ownMonitor) {
+    if (typeof previous.retire === "function") previous.retire();
+    else previous.stop();
+  }
   shared[MONITOR] = ownMonitor;
+  live.add(ownMonitor);
   // A child outlives a server that exits: it would wait for its session's next event to notice.
   if (!shared[EXIT_HOOK]) {
     shared[EXIT_HOOK] = true;
-    process.once("exit", () => shared[MONITOR]?.stop());
+    process.once("exit", () => {
+      const live = [...(shared[LIVE_MONITORS] ?? [])];
+      for (const mon of live) mon.stop();
+      const current = shared[MONITOR];
+      if (current && !live.includes(current)) current.stop();
+    });
   }
   return ownMonitor;
 }
@@ -167,6 +197,16 @@ function makePaneDir(): string {
   const dir = mkdtempSync(join(tmpdir(), PANE_DIR_PREFIX));
   chmodSync(dir, 0o700);
   return dir;
+}
+
+/** True when `path` is unset or currently exists on disk as a directory (Resume needs its folder). */
+function isExistingDir(path: string | undefined): boolean {
+  if (!path) return true;
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /** Removes pane folders owned by this plugin when panes leave the list or launch fails. */
@@ -308,6 +348,7 @@ type ReportTaskInput = {
   beforeCapture?: Capture;
   isLaunch?: boolean;
   hasAdapter?: boolean;
+  priorTurnCount?: number;
   alreadyWorking?: boolean;
 };
 
@@ -400,6 +441,9 @@ export const reportPhases: Parameters<
         .catch(() => undefined);
     };
 
+    const pollTranscript = makeTranscriptEndChecker(initialPane, input.priorTurnCount);
+    const checkTranscriptEnd = pollTranscript ? () => pollTranscript(input.since) : undefined;
+
     let result: Awaited<ReturnType<typeof watchTurn>> | undefined;
     try {
       if (!replaced) {
@@ -418,6 +462,7 @@ export const reportPhases: Parameters<
             resumed,
             ...(input.priorDone ? { priorDone: input.priorDone } : {}),
             ...(!input.isLaunch && !input.hasAdapter ? { quietMs: QUIET_MS } : {}),
+            ...(checkTranscriptEnd ? { checkTranscriptEnd } : {}),
             timeoutMs: remainingMs,
             signal: combinedSignal,
             onProgress: persistWatch,
@@ -486,30 +531,29 @@ export const reportPhases: Parameters<
     // First valid UUID recorded for this pane wins; never overwrite an existing id.
     const sidecarId = pane.conversationId ? undefined : readSidecar(pane.sidecar)?.conversationId;
     const conversationId = pane.conversationId ?? sidecarId;
+    const adapter = adapterFor(pane.command);
+    const isDone = (end.reason === "status" && end.state === "done") || end.reason === "transcript";
 
     let transcriptResult: TurnAnswerResult | undefined;
-    if (
-      end.reason === "status" &&
-      end.state === "done" &&
-      conversationId &&
-      isUuid(conversationId)
-    ) {
-      transcriptResult = await readTurnAnswer(conversationId, input.since);
+    if (isDone && conversationId && isUuid(conversationId) && adapter?.transcript) {
+      transcriptResult = await adapter
+        .transcript(conversationId, pane.cwd, { launchArgv: pane.command })
+        .readAnswer(input.since);
     }
     const transcriptAnswer = transcriptResult?.text;
     const transcriptAnswerCut = transcriptResult?.cut === true;
 
-    // Close a finished pane only on `done`, when the harness adapter can resume this known
-    // conversation id, this turn's full (uncut) answer was found in that conversation's
-    // transcript, and no non-CLI client is attached to the pane's Rex session.
-    const resumeCmd =
-      end.reason === "status" && end.state === "done"
-        ? resumeCommand(pane.command, conversationId, pane.cwd)
-        : undefined;
+    // Close a finished pane only on `done` / transcript end, when the harness adapter can resume
+    // this known conversation id in an existing cwd, this turn's full (uncut) answer was found in
+    // that conversation's transcript, and no non-CLI client is attached to the pane's Rex session.
+    const resumeCmd = isDone ? resumeCommand(pane.command, conversationId, pane.cwd) : undefined;
+    const folderExists = isExistingDir(pane.cwd);
     let closeAfterReport = false;
     let closingNote: string | undefined;
-    if (resumeCmd !== undefined) {
-      if (transcriptAnswer === undefined) {
+    if (resumeCmd !== undefined && adapter?.transcript) {
+      if (!folderExists && pane.cwd) {
+        closingNote = `Left the pane open: ${pane.cwd} no longer exists.`;
+      } else if (transcriptAnswer === undefined) {
         closingNote =
           "Left the pane open: this turn was not found in the tracked conversation transcript.";
       } else if (transcriptAnswerCut) {
@@ -541,28 +585,32 @@ export const reportPhases: Parameters<
       ...(closingNote !== undefined ? { closingNote } : {}),
     });
 
-    const answer =
-      end.reason === "status" && end.state === "done"
-        ? transcriptAnswer?.trim() || end.msg || output?.trim() || undefined
-        : end.reason === "status" && (end.state === "error" || end.state === "blocked")
-          ? end.msg || output?.trim() || undefined
-          : end.reason === "status" || end.reason === "quiet" || end.reason === "exited"
-            ? output?.trim() || undefined
-            : undefined;
+    const answer = isDone
+      ? transcriptAnswer?.trim() ||
+        (end.reason === "status" ? end.msg : undefined) ||
+        output?.trim() ||
+        undefined
+      : end.reason === "status" && (end.state === "error" || end.state === "blocked")
+        ? end.msg || output?.trim() || undefined
+        : end.reason === "status" || end.reason === "quiet" || end.reason === "exited"
+          ? output?.trim() || undefined
+          : undefined;
     const nextStatus: PaneLastStatus | undefined =
-      end.reason === "status" &&
-      (end.state === "done" || end.state === "error" || end.state === "blocked")
-        ? {
-            state: end.state,
-            ...(end.state === "blocked"
-              ? (end.msg ?? end.kind) !== undefined
-                ? { msg: end.msg ?? end.kind }
-                : {}
-              : end.msg !== undefined
-                ? { msg: end.msg }
-                : {}),
-          }
-        : undefined;
+      end.reason === "transcript"
+        ? { state: "done" }
+        : end.reason === "status" &&
+            (end.state === "done" || end.state === "error" || end.state === "blocked")
+          ? {
+              state: end.state,
+              ...(end.state === "blocked"
+                ? (end.msg ?? end.kind) !== undefined
+                  ? { msg: end.msg ?? end.kind }
+                  : {}
+                : end.msg !== undefined
+                  ? { msg: end.msg }
+                  : {}),
+            }
+          : undefined;
 
     // Re-check ownership atomically and persist the exact `{content, closeAfterReport}` in a
     // `deliver` checkpoint so any rerun submits and closes from that checkpoint alone.
@@ -722,11 +770,13 @@ export const start = defineTool({
   name: "rex_start",
   description:
     "Start a command in a new Rex terminal pane on this Mac, such as another coding agent " +
-    "(`claude`, `agy`, `pi`) or a shell, and record it for this chat. Returns the pane's id for " +
-    "rex_send and rex_read, and the link that opens it. Supports optional `cwd` override and " +
-    "file-backed `brief` for harnesses with a launch-prompt adapter (such as `agy`), which " +
-    "automatically reports the first turn's result as a follow-up. The chat's Rex Panes " +
-    `view shows each pane's status and exit code. A chat keeps at most ${MAX_OPEN_PANES} open.`,
+    "(`agy`, `claude`, `pi`) or a shell, and record it for this chat. Returns the pane's id for " +
+    "rex_send and rex_read, the link that opens it, and (for adapted harnesses) the provider the " +
+    "brief goes to and every launch flag change. Supports optional `cwd` override, plus `brief`, " +
+    "`model`, and `unattended` for adapted harnesses (`agy`, `claude`, `pi`, invoked directly " +
+    "rather than through a shell); `brief` writes to a file and automatically reports the first " +
+    "turn's result as a follow-up. The chat's Rex Panes view shows each pane's status and exit " +
+    `code. A chat keeps at most ${MAX_OPEN_PANES} open.`,
   parameters: obj({
     command: opt(
       arr(str(), {
@@ -740,8 +790,23 @@ export const start = defineTool({
     brief: opt(
       str({
         description:
-          "Launch brief written to a file for a harness with a launch-prompt adapter (such as agy). " +
+          "Launch brief written to a file for an adapted harness (`agy`, `claude`, `pi`). " +
           "Implies a follow-up report when the first turn ends.",
+      }),
+    ),
+    model: opt(
+      str({
+        description:
+          "Model flag for an adapted harness (`agy`, `claude`, `pi`). Left unchanged if `command` " +
+          "already sets `--model`; refused for commands without an adapter.",
+      }),
+    ),
+    unattended: opt(
+      bool({
+        description:
+          "Opt in to the harness's unattended/trust flags (`agy`/`claude`: " +
+          "`--dangerously-skip-permissions`, plus `agy` workspace trust; `pi`: `--approve`). " +
+          "Only added when true; refused for commands without an adapter.",
       }),
     ),
     timeout: opt(
@@ -757,15 +822,33 @@ export const start = defineTool({
     const command = args.command ?? [];
     const adapter = adapterFor(command);
 
-    if (args.brief !== undefined && (!adapter || !adapter.hasLaunchPrompt)) {
+    const model = args.model !== undefined ? args.model.trim() : undefined;
+    if (args.model !== undefined && !model) {
       return {
-        ...text(
-          "Not started: `brief` is only supported for harnesses with a launch-prompt adapter " +
-            "(such as `agy`, invoked directly rather than through a shell). Start the pane without " +
-            "`brief` and send the prompt with `rex_send`.",
-        ),
+        ...text("Not started: `model` must not be empty."),
         isError: true,
       };
+    }
+
+    if (!adapter) {
+      const unsupported: string[] = [];
+      if (args.brief !== undefined) unsupported.push("`brief`");
+      if (model !== undefined) unsupported.push("`model`");
+      if (args.unattended !== undefined) unsupported.push("`unattended`");
+      if (unsupported.length > 0) {
+        const briefHint =
+          args.brief !== undefined
+            ? " Start the pane without `brief` and send the prompt with `rex_send`."
+            : "";
+        return {
+          ...text(
+            `Not started: ${unsupported.join(", ")} ${unsupported.length === 1 ? "is" : "are"} ` +
+              "only supported for adapted harnesses (`agy`, `claude`, `pi`, invoked directly " +
+              `rather than through a shell).${briefHint}`,
+          ),
+          isError: true,
+        };
+      }
     }
 
     const program = unwrap(command).argv[0];
@@ -793,8 +876,10 @@ export const start = defineTool({
     let paneDir: string | undefined;
     let briefPath: string | undefined;
     let sidecarPath: string | undefined;
+    let presetConversationId: string | undefined;
     let changes: string[] = [];
     let finalCommand = command;
+    let savedCommand = command;
 
     if (adapter || args.brief !== undefined) {
       paneDir = makePaneDir();
@@ -806,14 +891,22 @@ export const start = defineTool({
         }
         if (adapter) {
           const adapted = adapter.adapt({
-            command,
+            argv: command,
             cwd,
             dir: paneDir,
             ...(briefPath !== undefined ? { briefPath } : {}),
+            ...(model !== undefined ? { model } : {}),
+            ...(args.unattended !== undefined ? { unattended: args.unattended } : {}),
           });
           finalCommand = adapted.argv;
+          savedCommand = sessionCommand(command, adapted.sessionFlags);
           changes = adapted.changes;
           sidecarPath = adapted.sidecarPath;
+          presetConversationId = adapted.conversationId;
+        }
+        if (briefPath === undefined && sidecarPath === undefined) {
+          cleanupPaneDirs([paneDir]);
+          paneDir = undefined;
         }
       } catch (error) {
         cleanupPaneDirs([paneDir]);
@@ -872,6 +965,7 @@ export const start = defineTool({
             timeoutMs: reportTimeoutMs,
             isLaunch: true,
             hasAdapter: adapter !== undefined,
+            priorTurnCount: 0,
           },
           { ownership: { kind: "conversation" }, background: true },
         );
@@ -879,11 +973,14 @@ export const start = defineTool({
       const added: Pane = {
         id: paneId,
         name,
-        command,
+        command: savedCommand,
         cwd,
         ...where,
         ...(paneDir !== undefined ? { dir: paneDir } : {}),
         ...(sidecarPath !== undefined ? { sidecar: sidecarPath } : {}),
+        ...(presetConversationId && isUuid(presetConversationId)
+          ? { conversationId: presetConversationId }
+          : {}),
         ...(args.brief !== undefined ? { brief: args.brief } : {}),
         ...(taskId !== undefined ? { report: { task: taskId, since } } : {}),
       };
@@ -897,6 +994,13 @@ export const start = defineTool({
       `Rex session_id: ${pane.session}`,
       `Rex block_id: ${pane.block}`,
       `Open it: ${terminalLink(pane.session, pane.block)}`,
+      ...(adapter
+        ? [
+            args.brief !== undefined
+              ? `Provider: ${adapter.provider} (where the brief goes).`
+              : `Provider: ${adapter.provider}.`,
+          ]
+        : []),
       ...changes,
       ...(reportTask !== undefined
         ? [
@@ -930,9 +1034,10 @@ export const send = defineTool({
     "enter: true presses Return only). With wait: true the call waits synchronously for the turn " +
     "to end. With report: true (exclusive with wait) the call returns at once and delivers the " +
     "turn's result as a follow-up when it ends, keeping the session awake. A program that reports " +
-    "OSC 7501 status ends its turn on done, error, or a new blocked state held for 2 s; one that " +
-    "reports none, such as a shell, once its own program has had the foreground for 2 quiet " +
-    "seconds. Either ends when it exits or at the timeout.",
+    "OSC 7501 status ends its turn on done, error, or a new blocked state held for 2 s; when no " +
+    "status arrives, adapted harnesses (agy, claude, pi) end on a transcript-proven final answer " +
+    "instead, and other programs (such as a shell) once their own program has had the foreground " +
+    "for 2 quiet seconds. Any turn ends when the program exits or at the timeout.",
   parameters: obj({
     pane: str({ description: "The pane's id, such as pane-1." }),
     text: str({ description: 'Text to type. Use "" with enter: true to press Return only.' }),
@@ -988,8 +1093,19 @@ export const send = defineTool({
         }
       }
       const waitS = Math.min(Math.max(1, args.timeout ?? DEFAULT_WAIT_S), MAX_WAIT_S);
+      const waitAdapter = adapterFor(pane.command);
+      let waitAnswer: TurnAnswerResult | undefined;
+      const waitCheckTranscript = makeTranscriptEndChecker(
+        pane,
+        currentTurnCount(pane),
+        (found) => {
+          waitAnswer = found;
+        },
+      );
       const turn = await sendTurn(monitor(), pane, args.text, enter, {
         timeoutMs: waitS * 1000,
+        ...(waitAdapter ? { quietMs: null } : {}),
+        ...(waitCheckTranscript ? { checkTranscriptEnd: waitCheckTranscript } : {}),
         ...(context.abortSignal ? { signal: context.abortSignal } : {}),
         onTyped: async () => {
           const cleared = await api.commit(async (tx) => {
@@ -1009,6 +1125,12 @@ export const send = defineTool({
               timeoutMs: waitS * 1000,
               ...(turn.status ? { status: turn.status } : {}),
               alreadyWorking: turn.alreadyWorking,
+              ...(turn.reason === "transcript" && waitAnswer
+                ? {
+                    transcriptAnswer: waitAnswer.text,
+                    ...(waitAnswer.cut ? { transcriptAnswerCut: true } : {}),
+                  }
+                : {}),
               ...(turn.output !== undefined ? { output: turn.output } : {}),
               alwaysShowOutput: true,
             }),
@@ -1048,6 +1170,7 @@ export const send = defineTool({
     const beforeCapture = await capture(pane.block);
     if (beforeCapture === undefined) return endedRes;
     const trimmedBefore = trimBeforeCapture(beforeCapture);
+    const priorTurnCount = currentTurnCount(pane);
 
     const since = Math.max(Date.now(), head?.updatedAt ?? 0, mon.lastWorkingAt(pane.block) ?? 0);
     if (!(await typeText(pane.block, args.text, enter))) return endedRes;
@@ -1071,6 +1194,7 @@ export const send = defineTool({
           ...(priorDone !== undefined ? { priorDone } : {}),
           ...(trimmedBefore ? { beforeCapture: trimmedBefore } : {}),
           hasAdapter,
+          ...(priorTurnCount !== undefined ? { priorTurnCount } : {}),
           ...(alreadyWorking ? { alreadyWorking: true } : {}),
         },
         { ownership: { kind: "conversation" }, background: true },
@@ -1209,6 +1333,7 @@ async function loadList(
       ...(status ? { status } : {}),
       ...(session ? { session } : {}),
       ...(sidecar ? { sidecar } : {}),
+      cwdExists: isExistingDir(pane.cwd),
     };
   });
   if (summary && !states.some((state) => state.status?.open && !ended(state))) return undefined;
@@ -1237,12 +1362,16 @@ async function loadTurns(
     kind: "turns" as const,
     pane,
     ended: isEnded,
+    cwdExists: isExistingDir(pane.cwd),
     ...(conversationId ? { conversationId } : {}),
   };
-  if (!conversationId || !isUuid(conversationId)) {
+  const adapter = adapterFor(pane.command);
+  if (!conversationId || !isUuid(conversationId) || !adapter?.transcript) {
     return { ...shared, turns: [], missing: true };
   }
-  const parsedTranscript = readTranscript(conversationId);
+  const parsedTranscript = adapter
+    .transcript(conversationId, pane.cwd, { launchArgv: pane.command })
+    .read();
   if (!parsedTranscript) {
     return { ...shared, turns: [], missing: true };
   }

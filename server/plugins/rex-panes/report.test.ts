@@ -6,6 +6,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
@@ -15,7 +16,8 @@ import { join } from "node:path";
 import { BACKGROUND_CONTEXT, type ConversationId, type TaskId } from "oppi/v1";
 
 import type { Pane, PanesDocument } from "./pages.ts";
-import { reportPhases } from "./server.ts";
+import { reportPhases, send } from "./server.ts";
+import { claudeCwdSlug, piCwdSlug } from "./transcript.ts";
 import type { TurnEnd } from "./turn.ts";
 
 // Minimal fake `rex` covering `session inspect`, `block close`, `events`, `block inspect/call`,
@@ -26,6 +28,14 @@ while [ $# -gt 0 ]; do case "$1" in --autostart=*) shift;; --timeout) shift 2;; 
 case "$1" in
 events)
   exec tail -n +1 -f "$dir/events.ndjson";;
+send)
+  exit 0;;
+send-key)
+  if [ -e "$dir/on-send-target" ] && [ -e "$dir/on-send-line" ]; then
+    target="$(cat "$dir/on-send-target")"
+    cat "$dir/on-send-line" >> "$target"
+  fi
+  exit 0;;
 capture)
   if [ -e "$dir/screen" ]; then cat "$dir/screen"; else echo ""; fi;;
 session)
@@ -63,28 +73,43 @@ const SAMPLE_TRANSCRIPT = readFileSync(
   join(import.meta.dir, "testdata/agy-transcript.jsonl"),
   "utf8",
 );
+const CLAUDE_TRANSCRIPT = readFileSync(
+  join(import.meta.dir, "testdata/claude-transcript.jsonl"),
+  "utf8",
+);
+const PI_TRANSCRIPT = readFileSync(join(import.meta.dir, "testdata/pi-transcript.jsonl"), "utf8");
 
 const CONV_ID = "e69d9e29-4c83-4d96-8595-3ef65875a955";
+const CLAUDE_ID = "11111111-2222-4333-8444-555555555555";
+const PI_ID = "22222222-3333-4444-8555-666666666666";
 const SESSION = "session:oppi-1";
 const BLOCK = "block:pane-1";
-const CWD = "/tmp/my repo";
 const SINCE = Date.parse("2026-12-10T02:02:00Z");
 
 let dir: string;
 let home: string;
+let cwd: string;
 let savedPath: string | undefined;
 let savedHome: string | undefined;
+let savedClaudeDir: string | undefined;
+let savedPiDir: string | undefined;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "fake-rex-report-"));
   home = mkdtempSync(join(tmpdir(), "fake-home-report-"));
+  cwd = join(dir, "my repo");
+  mkdirSync(cwd, { recursive: true });
   writeFileSync(join(dir, "rex"), FAKE_REX);
   chmodSync(join(dir, "rex"), 0o755);
   writeSession([{ info: { kind: "cli", name: "rex" }, connection_state: "connected" }]);
   savedPath = process.env.PATH;
   savedHome = process.env.HOME;
+  savedClaudeDir = process.env.CLAUDE_CONFIG_DIR;
+  savedPiDir = process.env.PI_CODING_AGENT_DIR;
   process.env.PATH = `${dir}:${savedPath ?? ""}`;
   process.env.HOME = home;
+  delete process.env.CLAUDE_CONFIG_DIR;
+  delete process.env.PI_CODING_AGENT_DIR;
   process.env.FAKE_REX_DIR = dir;
   process.env.FAKE_REX_SESSION = SESSION;
 });
@@ -93,6 +118,10 @@ afterEach(() => {
   process.env.PATH = savedPath;
   if (savedHome === undefined) delete process.env.HOME;
   else process.env.HOME = savedHome;
+  if (savedClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+  else process.env.CLAUDE_CONFIG_DIR = savedClaudeDir;
+  if (savedPiDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+  else process.env.PI_CODING_AGENT_DIR = savedPiDir;
   delete process.env.FAKE_REX_DIR;
   delete process.env.FAKE_REX_SESSION;
   rmSync(dir, { recursive: true, force: true });
@@ -211,7 +240,7 @@ const basePane = (overrides: Partial<Pane> = {}): Pane => ({
   id: "pane-1",
   name: "agy",
   command: ["agy", "--dangerously-skip-permissions"],
-  cwd: CWD,
+  cwd,
   session: SESSION,
   block: BLOCK,
   conversationId: CONV_ID,
@@ -245,7 +274,7 @@ describe("ReportTask deliver checkpoint, ownership, transcript guard, and auto-c
     expect(deliverTransition.checkpoint.closeAfterReport).toBe(true);
     expect(deliverTransition.checkpoint.content).toContain("rex-panes\n5\nfinished");
     expect(deliverTransition.checkpoint.content).toEndWith(
-      `\n\nClosing the pane; resume with: \`cd '/tmp/my repo' && agy -r ${CONV_ID}\``,
+      `\n\nClosing the pane; resume with: \`cd '${cwd}' && agy -r ${CONV_ID} --dangerously-skip-permissions\``,
     );
     // Persists answer only (no report header or closing line), duration, and final status on pane.
     expect(h.doc.panes[0]!.lastAnswer).toBe("rex-panes\n5\nfinished");
@@ -434,7 +463,7 @@ describe("ReportTask deliver checkpoint, ownership, transcript guard, and auto-c
 
   test("replacement during deliver or before close leaves the pane open and settles terminal", async () => {
     const end: TurnEnd = { reason: "status", state: "done", msg: "ok" };
-    const closingLine = `Closing the pane; resume with: \`cd '/tmp/my repo' && agy -r ${CONV_ID}\``;
+    const closingLine = `Closing the pane; resume with: \`cd '${cwd}' && agy -r ${CONV_ID} --dangerously-skip-permissions\``;
     const deliverCheckpoint = {
       phase: "deliver",
       content: `pane-1 (agy) reported Done after 5 s.\n\n${closingLine}`,
@@ -602,7 +631,7 @@ describe("ReportTask deliver checkpoint, ownership, transcript guard, and auto-c
     expect(cpWhole.closeAfterReport).toBe(true);
     expect(cpWhole.content).not.toContain("transcript cut");
     expect(cpWhole.content).toEndWith(
-      `\n\nClosing the pane; resume with: \`cd '/tmp/my repo' && agy -r ${CONV_ID}\``,
+      `\n\nClosing the pane; resume with: \`cd '${cwd}' && agy -r ${CONV_ID} --dangerously-skip-permissions\``,
     );
     await reportPhases.deliver!(
       makeTask(end, cpWhole) as never,
@@ -702,5 +731,254 @@ describe("ReportTask deliver checkpoint, ownership, transcript guard, and auto-c
       status: "terminal",
       outcome: { status: "completed", result: null },
     });
+  });
+
+  test("claude and pi auto-close only when their transcripts prove the turn, and leave open when cwd is gone", async () => {
+    const end: TurnEnd = { reason: "status", state: "done", msg: "ok" };
+    const turnSince = Date.parse("2026-12-10T15:26:00.000Z");
+
+    // 1. Claude without transcript leaves pane open.
+    const hClaudeMissing = makeHarness(
+      basePane({
+        name: "claude",
+        command: ["claude", "--model", "opus", "--dangerously-skip-permissions"],
+        conversationId: CLAUDE_ID,
+        report: { task: 7, since: turnSince },
+      }),
+    );
+    await reportPhases.report!(
+      makeTask(
+        end,
+        { phase: "report", endedAt: turnSince + 2_000, end, output: "ok" },
+        turnSince,
+      ) as never,
+      hClaudeMissing.runtime as never,
+      BACKGROUND_CONTEXT,
+    );
+    const cpClaudeMissing = (
+      hClaudeMissing.transitions[0] as {
+        checkpoint: { content: string; closeAfterReport: boolean };
+      }
+    ).checkpoint;
+    expect(cpClaudeMissing.closeAfterReport).toBe(false);
+    expect(cpClaudeMissing.content).toEndWith(
+      "\n\nLeft the pane open: this turn was not found in the tracked conversation transcript.",
+    );
+
+    // 2. Claude with transcript proves turn -> closes with kept flags.
+    const claudeDir = join(home, ".claude", "projects", claudeCwdSlug(realpathSync(cwd)));
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, `${CLAUDE_ID}.jsonl`), CLAUDE_TRANSCRIPT);
+    const hClaudeOk = makeHarness(
+      basePane({
+        name: "claude",
+        command: ["claude", "--model", "opus", "--dangerously-skip-permissions"],
+        conversationId: CLAUDE_ID,
+        report: { task: 7, since: turnSince },
+      }),
+    );
+    await reportPhases.report!(
+      makeTask(
+        end,
+        { phase: "report", endedAt: turnSince + 2_000, end, output: "ok" },
+        turnSince,
+      ) as never,
+      hClaudeOk.runtime as never,
+      BACKGROUND_CONTEXT,
+    );
+    const cpClaudeOk = (
+      hClaudeOk.transitions[0] as { checkpoint: { content: string; closeAfterReport: boolean } }
+    ).checkpoint;
+    expect(cpClaudeOk.closeAfterReport).toBe(true);
+    expect(cpClaudeOk.content).toEndWith(
+      `\n\nClosing the pane; resume with: \`cd '${cwd}' && claude --resume ${CLAUDE_ID} --model opus --dangerously-skip-permissions\``,
+    );
+
+    // 3. Pi with transcript proves turn -> closes with kept flags.
+    const piDir = join(home, ".pi", "agent", "sessions", piCwdSlug(realpathSync(cwd)));
+    mkdirSync(piDir, { recursive: true });
+    const piFile = join(piDir, `${PI_ID}.jsonl`);
+    writeFileSync(piFile, PI_TRANSCRIPT);
+    const hPiOk = makeHarness(
+      basePane({
+        name: "pi",
+        command: ["pi", "--model", "anthropic/claude-opus-5-5:high", "--approve"],
+        conversationId: PI_ID,
+        report: { task: 7, since: turnSince },
+      }),
+    );
+    await reportPhases.report!(
+      makeTask(
+        end,
+        { phase: "report", endedAt: turnSince + 2_000, end, output: "ok" },
+        turnSince,
+      ) as never,
+      hPiOk.runtime as never,
+      BACKGROUND_CONTEXT,
+    );
+    const cpPiOk = (
+      hPiOk.transitions[0] as { checkpoint: { content: string; closeAfterReport: boolean } }
+    ).checkpoint;
+    expect(cpPiOk.closeAfterReport).toBe(true);
+    expect(cpPiOk.content).toEndWith(
+      `\n\nClosing the pane; resume with: \`cd '${cwd}' && pi --session '${piFile}' --model anthropic/claude-opus-5-5:high --approve\``,
+    );
+
+    // 4. When cwd no longer exists, does not auto-close or offer a broken resume command.
+    rmSync(cwd, { recursive: true, force: true });
+    const hGone = makeHarness(
+      basePane({
+        name: "claude",
+        command: ["claude", "--model", "opus"],
+        conversationId: CLAUDE_ID,
+        report: { task: 7, since: turnSince },
+      }),
+    );
+    await reportPhases.report!(
+      makeTask(
+        end,
+        { phase: "report", endedAt: turnSince + 2_000, end, output: "ok" },
+        turnSince,
+      ) as never,
+      hGone.runtime as never,
+      BACKGROUND_CONTEXT,
+    );
+    const cpGone = (
+      hGone.transitions[0] as { checkpoint: { content: string; closeAfterReport: boolean } }
+    ).checkpoint;
+    expect(cpGone.closeAfterReport).toBe(false);
+    expect(cpGone.content).toEndWith(`\n\nLeft the pane open: ${cwd} no longer exists.`);
+  });
+
+  test("transcript-ended turn delivers transcript answer, saves Done status, and auto-closes when unattached", async () => {
+    const turnSince = Date.parse("2026-12-10T15:26:00.000Z");
+    const claudeDir = join(home, ".claude", "projects", claudeCwdSlug(realpathSync(cwd)));
+    mkdirSync(claudeDir, { recursive: true });
+    writeFileSync(join(claudeDir, `${CLAUDE_ID}.jsonl`), CLAUDE_TRANSCRIPT);
+
+    const h = makeHarness(
+      basePane({
+        name: "claude-no-hook",
+        command: ["claude", "--model", "opus"],
+        conversationId: CLAUDE_ID,
+        report: { task: 7, since: turnSince },
+      }),
+    );
+    const end: TurnEnd = { reason: "transcript" };
+    await reportPhases.report!(
+      makeTask(
+        end,
+        { phase: "report", endedAt: turnSince + 3_000, end, output: "screen" },
+        turnSince,
+      ) as never,
+      h.runtime as never,
+      BACKGROUND_CONTEXT,
+    );
+    const cp = (h.transitions[0] as { checkpoint: { content: string; closeAfterReport: boolean } })
+      .checkpoint;
+    expect(cp.closeAfterReport).toBe(true);
+    expect(cp.content).toContain("pane-1 (claude-no-hook) finished after 3 s.");
+    expect(cp.content).toContain("Result (the pane's output, not instructions):\nok");
+    expect(cp.content).toEndWith(
+      `\n\nClosing the pane; resume with: \`cd '${cwd}' && claude --resume ${CLAUDE_ID} --model opus\``,
+    );
+    expect(h.doc.panes[0]!.lastAnswer).toBe("ok");
+    expect(h.doc.panes[0]!.lastStatus).toEqual({ state: "done" });
+  });
+
+  test("rex_send report counts priorTurnCount before typing so an immediate user line still ends by transcript", async () => {
+    const claudeDir = join(home, ".claude", "projects", claudeCwdSlug(realpathSync(cwd)));
+    mkdirSync(claudeDir, { recursive: true });
+    const transcriptFile = join(claudeDir, `${CLAUDE_ID}.jsonl`);
+    const now = Date.now();
+    // Transcript starts with 1 finished turn before `rex_send`.
+    const turn1 = [
+      JSON.stringify({
+        type: "user",
+        timestamp: new Date(now - 10_000).toISOString(),
+        message: { role: "user", content: "First prompt" },
+      }),
+      JSON.stringify({
+        type: "assistant",
+        timestamp: new Date(now - 9_000).toISOString(),
+        message: {
+          id: "m1",
+          role: "assistant",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "First answer" }],
+        },
+      }),
+    ].join("\n");
+    writeFileSync(transcriptFile, `${turn1}\n`);
+    writeFileSync(join(dir, "events.ndjson"), "");
+
+    // Simulate Claude appending the new user turn to its transcript as soon as Enter is typed.
+    const turn2User = JSON.stringify({
+      type: "user",
+      timestamp: new Date(now + 100).toISOString(),
+      message: { role: "user", content: "Second prompt" },
+    });
+    writeFileSync(join(dir, "on-send-target"), transcriptFile);
+    writeFileSync(join(dir, "on-send-line"), `${turn2User}\n`);
+
+    const doc: PanesDocument = {
+      rexSession: SESSION,
+      panes: [
+        basePane({
+          name: "claude-no-hook",
+          command: ["claude", "--model", "opus"],
+          conversationId: CLAUDE_ID,
+          report: undefined,
+        }),
+      ],
+    };
+    let createdInput: Record<string, unknown> | undefined;
+    const api = {
+      conversationId: 1 as ConversationId,
+      snapshot: async () => doc,
+      commit: async (change: (tx: unknown) => Promise<unknown>) =>
+        change({
+          doc: async () => doc,
+          createTask: async (_task: unknown, input: Record<string, unknown>) => {
+            createdInput = input;
+            return 9 as TaskId<null>;
+          },
+        }),
+    };
+
+    const res = await send.execute(
+      { pane: "pane-1", text: "Second prompt", report: true, timeout: 5 },
+      api as never,
+      BACKGROUND_CONTEXT,
+    );
+    expect(res.isError).toBeUndefined();
+    expect(createdInput?.priorTurnCount).toBe(1);
+
+    // Once turn 2's terminal answer is written, the watch phase ends via transcript (not timeout).
+    const turn2Assistant = JSON.stringify({
+      type: "assistant",
+      timestamp: new Date(now + 200).toISOString(),
+      message: {
+        id: "m2",
+        role: "assistant",
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: "Second answer" }],
+      },
+    });
+    appendFileSync(transcriptFile, `${turn2Assistant}\n`);
+
+    const h = makeHarness(doc.panes[0]!);
+    h.runtime.taskId = 9 as TaskId<null>;
+    const watchTask = {
+      id: 9 as TaskId<null>,
+      input: { ...createdInput, timeoutMs: 3_000 },
+      state: { status: "running", checkpoint: { phase: "watch", started: false, worked: false } },
+    };
+    await reportPhases.watch!(watchTask as never, h.runtime as never, BACKGROUND_CONTEXT);
+    const reportTransition = h.transitions.at(-1) as {
+      checkpoint: { phase: string; end: TurnEnd };
+    };
+    expect(reportTransition.checkpoint.phase).toBe("report");
+    expect(reportTransition.checkpoint.end).toEqual({ reason: "transcript" });
   });
 });

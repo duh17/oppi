@@ -36,6 +36,8 @@ import {
 export const QUIET_MS = 2_000;
 /** How long `blocked` must hold after a state change before ending a turn. */
 export const BLOCKED_HOLD_MS = 2_000;
+/** How often to stat-poll an adapted pane's transcript while no OSC 7501 status has arrived. */
+export const TRANSCRIPT_POLL_MS = 2_000;
 /** How long to wait for Rex's events to know the pane before typing into it. */
 const READY_MS = 10_000;
 /** Lines of a cut capture that must match the earlier one to line the two up. */
@@ -143,6 +145,8 @@ export type TurnEnd =
       msg?: string;
       ownerPid?: number;
     }
+  /** The pane reported no OSC 7501 status this turn, and its transcript recorded a terminal answer. */
+  | { reason: "transcript" }
   /** Its process exited, or its pane closed. */
   | { reason: "exited"; exitCode?: number }
   /** It reports no status, and its own process held the foreground, quiet, for `quietMs`. */
@@ -186,6 +190,13 @@ export type WatchTurnOptions = {
   quietMs?: number;
   /** How long `blocked` must hold to end the turn; default `BLOCKED_HOLD_MS` (2,000 ms). */
   blockedHoldMs?: number;
+  /**
+   * Optional transcript-end check for adapted panes while no OSC 7501 record has arrived in this
+   * turn. Polled every `transcriptPollMs` and disabled as soon as any OSC 7501 record arrives.
+   */
+  checkTranscriptEnd?: () => boolean;
+  /** Interval between transcript-end checks; default `TRANSCRIPT_POLL_MS` (2,000 ms). */
+  transcriptPollMs?: number;
   /** Stops the wait, rejecting with its reason. */
   signal?: AbortSignal;
 };
@@ -244,8 +255,9 @@ export async function watchTurn(
   options: WatchTurnOptions,
 ): Promise<WatchTurnResult> {
   const { block } = pane;
-  const { since, signal, quietMs, priorDone } = options;
+  const { since, signal, quietMs, priorDone, checkTranscriptEnd } = options;
   const blockedHoldMs = options.blockedHoldMs ?? BLOCKED_HOLD_MS;
+  const transcriptPollMs = options.transcriptPollMs ?? TRANSCRIPT_POLL_MS;
   const resumed = options.resumed ?? false;
   const isLaunch = options.isLaunch ?? false;
   signal?.throwIfAborted();
@@ -253,14 +265,29 @@ export async function watchTurn(
 
   let started = options.started ?? false;
   let worked = options.worked ?? options.alreadyWorking ?? false;
+  let sawTurnStatus = started || options.alreadyWorking === true;
   let firstLook = true;
   let lastKey = options.priorKey;
   let end: TurnEnd | undefined;
   let quietTimer: ReturnType<typeof setTimeout> | undefined;
   let blockedTimer: ReturnType<typeof setTimeout> | undefined;
+  let transcriptTimer: ReturnType<typeof setInterval> | undefined;
   let blockedKey: string | undefined;
   let blockedInterrupted = false;
   let timeoutTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const stopTranscriptPoll = (): void => {
+    if (transcriptTimer !== undefined) {
+      clearInterval(transcriptTimer);
+      transcriptTimer = undefined;
+    }
+  };
+
+  const markTurnStatus = (): void => {
+    if (sawTurnStatus) return;
+    sawTurnStatus = true;
+    stopTranscriptPoll();
+  };
 
   const markProgress = (nextWorked: boolean): void => {
     const startedChanged = !started;
@@ -327,6 +354,7 @@ export async function watchTurn(
         clearBlocked();
         return;
       }
+      markTurnStatus();
 
       if (head.state === "working") {
         clearBlocked();
@@ -401,6 +429,7 @@ export async function watchTurn(
       return;
     }
     if (key !== lastKey || (head.state === "blocked" && resumeBlocked)) {
+      markTurnStatus();
       lastKey = key;
       clearBlocked();
       if (head.state === "working") {
@@ -430,13 +459,25 @@ export async function watchTurn(
     }
   };
 
+  const pollTranscript = (): void => {
+    if (end || sawTurnStatus || !checkTranscriptEnd) return;
+    if (checkTranscriptEnd()) {
+      stopTranscriptPoll();
+      clearBlocked();
+      end = { reason: "transcript" };
+      wake();
+    }
+  };
+
   if (options.timeoutMs <= 0) {
     if (monitor.status(block)?.open === undefined) {
       await waitForKnown(monitor, pane, READY_MS, signal);
     }
     look();
+    pollTranscript();
     clearTimeout(quietTimer);
     clearBlocked();
+    stopTranscriptPoll();
     const status = monitor.status(block);
     return {
       end: end ?? { reason: "timeout" },
@@ -465,6 +506,12 @@ export async function watchTurn(
         wake();
       }, options.timeoutMs);
       look();
+      if (checkTranscriptEnd && !sawTurnStatus && !end) {
+        if (resumed) pollTranscript();
+        if (!end && !sawTurnStatus) {
+          transcriptTimer = setInterval(pollTranscript, transcriptPollMs);
+        }
+      }
       wake();
     });
     const status = monitor.status(block);
@@ -478,6 +525,7 @@ export async function watchTurn(
     clearTimeout(timeoutTimer);
     clearTimeout(quietTimer);
     clearBlocked();
+    stopTranscriptPoll();
     unsubscribe();
     signal?.removeEventListener("abort", onAbort);
   }
@@ -486,10 +534,14 @@ export async function watchTurn(
 export type TurnOptions = {
   /** How long to wait for the end, from the send. */
   timeoutMs: number;
-  /** How long a program without status must be quiet to have finished; default `QUIET_MS`. */
-  quietMs?: number;
+  /** How long a program without status must be quiet to have finished; default `QUIET_MS`, `null` disables. */
+  quietMs?: number | null;
   /** How long `blocked` must hold to end the turn; default `BLOCKED_HOLD_MS`. */
   blockedHoldMs?: number;
+  /** Optional transcript-end check (for adapted panes while no OSC 7501 arrives in this turn). */
+  checkTranscriptEnd?: (since: number) => boolean;
+  /** Interval between transcript-end checks; default `TRANSCRIPT_POLL_MS`. */
+  transcriptPollMs?: number;
   /** Stops the wait, which then rejects with its reason; the program keeps running. */
   signal?: AbortSignal;
   /** Called right after text is typed into the pane (never called when the pane already ended). */
@@ -509,7 +561,7 @@ export async function sendTurn(
 ): Promise<Turn | undefined> {
   const { block } = pane;
   const { signal } = options;
-  const quietMs = options.quietMs ?? QUIET_MS;
+  const quietMs = options.quietMs === null ? undefined : (options.quietMs ?? QUIET_MS);
   signal?.throwIfAborted();
 
   if (!(await waitForKnown(monitor, pane, READY_MS, signal))) {
@@ -534,6 +586,7 @@ export async function sendTurn(
   if (!(await typeText(block, text, enter))) return undefined;
   await options.onTyped?.();
 
+  const checkTranscriptEnd = options.checkTranscriptEnd;
   const result = await watchTurn(monitor, pane, {
     since,
     ...(priorKey !== undefined ? { priorKey } : {}),
@@ -541,8 +594,12 @@ export async function sendTurn(
     started: alreadyWorking,
     alreadyWorking,
     timeoutMs: options.timeoutMs,
-    quietMs,
+    ...(quietMs !== undefined ? { quietMs } : {}),
     ...(options.blockedHoldMs !== undefined ? { blockedHoldMs: options.blockedHoldMs } : {}),
+    ...(checkTranscriptEnd ? { checkTranscriptEnd: () => checkTranscriptEnd(since) } : {}),
+    ...(options.transcriptPollMs !== undefined
+      ? { transcriptPollMs: options.transcriptPollMs }
+      : {}),
     ...(signal ? { signal } : {}),
   });
 

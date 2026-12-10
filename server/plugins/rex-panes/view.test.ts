@@ -473,7 +473,7 @@ describe("the drawer", () => {
     expect(endedRow.detail![3]).toEqual({
       kind: "markdown",
       id: "pane-1.resume",
-      markdown: `**Resume**\n\n\`\`\`bash\ncd /tmp/qa-rex-agy-scratch && agy -r ${convId}\n\`\`\``,
+      markdown: `**Resume**\n\n\`\`\`bash\ncd /tmp/qa-rex-agy-scratch && agy -r ${convId} --dangerously-skip-permissions\n\`\`\``,
     });
   });
 
@@ -848,8 +848,48 @@ describe("the drawer", () => {
     expect(endedPage.sections[4]!.rows[2]).toEqual({
       kind: "markdown",
       id: "pane.resume",
-      markdown: `**Resume**\n\n\`\`\`bash\ncd /tmp/qa-rex-agy-scratch && agy -r ${convId}\n\`\`\``,
+      markdown: `**Resume**\n\n\`\`\`bash\ncd /tmp/qa-rex-agy-scratch && agy -r ${convId} --model gemini-4-neon-high --dangerously-skip-permissions\n\`\`\``,
     });
+
+    // When the pane's cwd no longer exists: Resume is hidden on the drawer row, and the Details
+    // page explains plainly why for every adapter (agy, claude, pi).
+    for (const [harnessName, command] of [
+      ["agy", ["agy", "--model", "gemini-4-neon-high", "--dangerously-skip-permissions"]],
+      ["claude", ["claude", "--model", "opus", "--dangerously-skip-permissions"]],
+      ["pi", ["pi", "--model", "anthropic/claude-opus-5-5:high", "--approve"]],
+    ] as const) {
+      const missingCwd = `/tmp/deleted-${harnessName}-wt`;
+      const deletedPane = {
+        ...p,
+        name: harnessName,
+        command: [...command],
+        cwd: missingCwd,
+        endedAt: NOW,
+      };
+      const rowWithoutResume = paneRow({
+        pane: deletedPane,
+        status: { open: false, records: { "": { state: "done", msg: "ok" } } },
+        cwdExists: false,
+      }) as { detail?: Record<string, unknown>[] };
+      expect(rowWithoutResume.detail?.some((r) => r.id === `${deletedPane.id}.resume`)).toBe(false);
+
+      const detailsWithoutResume = turnsPage({
+        kind: "turns",
+        pane: deletedPane,
+        turns,
+        ended: true,
+        cwdExists: false,
+      });
+      const paneSection = detailsWithoutResume.sections.find((s) => s.id === "pane");
+      expect(paneSection?.rows.some((r) => r.id === "pane.resume")).toBe(false);
+      expect(paneSection?.rows).toContainEqual({
+        kind: "text",
+        id: "pane.resume-unavailable",
+        text: `Can't resume: ${missingCwd} no longer exists.`,
+        style: "footnote",
+        tone: "secondary",
+      });
+    }
 
     const json = JSON.stringify(endedPage);
     expect(json).not.toContain("Target directory evaluation");
@@ -1037,22 +1077,71 @@ describe("the drawer", () => {
     expect(allowed.output[0]?.text).toContain("pane-1");
   });
 
-  test("rex_start refuses brief for a program without a launch-prompt adapter", async () => {
+  test("rex_start refuses brief, model, and unattended for commands without an adapter and names provider for adapted harnesses", async () => {
     const doc: Doc = { rexSession: "session:s1", panes: [] };
+    let nextTaskId = 10;
     const api = {
       env: { cwd: dir },
       conversationId: 1,
       snapshot: async () => doc,
-      commit: async (change: (tx: unknown) => unknown) => change({ doc: async () => doc }),
+      commit: async (change: (tx: unknown) => unknown) =>
+        change({
+          doc: async () => doc,
+          createTask: async () => nextTaskId++,
+        }),
     };
-    const res = await start.execute(
-      { command: ["claude"], brief: "Do something" },
+
+    // Unadapted programs (plain shell, codex, shell-wrapped claude) reject brief, model, unattended.
+    const briefRefused = await start.execute(
+      { command: ["codex"], brief: "Do something" },
       api as never,
       BACKGROUND_CONTEXT,
     );
-    expect(res.isError).toBe(true);
-    expect(res.output[0]?.text).toContain("rex_send");
+    expect(briefRefused.isError).toBe(true);
+    expect(briefRefused.output[0]?.text).toContain("rex_send");
+
+    const modelRefused = await start.execute(
+      { command: ["bash"], model: "opus" },
+      api as never,
+      BACKGROUND_CONTEXT,
+    );
+    expect(modelRefused.isError).toBe(true);
+    expect(modelRefused.output[0]?.text).toContain("`model`");
+
+    const unattendedRefused = await start.execute(
+      { command: ["bash", "-lc", "claude"], unattended: true },
+      api as never,
+      BACKGROUND_CONTEXT,
+    );
+    expect(unattendedRefused.isError).toBe(true);
+    expect(unattendedRefused.output[0]?.text).toContain("`unattended`");
     expect(doc.panes).toEqual([]);
+
+    // Adapted harness (`pi`) accepts model, unattended, brief; names provider and presets session id.
+    const piRes = await start.execute(
+      {
+        command: ["pi"],
+        model: "anthropic/claude-opus-5-5:high",
+        unattended: true,
+        brief: "Check README.",
+      },
+      api as never,
+      BACKGROUND_CONTEXT,
+    );
+    expect(piRes.isError).toBeUndefined();
+    expect(piRes.output[0]?.text).toContain("Provider: the model pi runs (where the brief goes).");
+    expect(piRes.output[0]?.text).toContain("--approve (trusts project-local files for this run)");
+    expect(doc.panes).toHaveLength(1);
+    expect(doc.panes[0]?.command).toEqual([
+      "pi",
+      "--model",
+      "anthropic/claude-opus-5-5:high",
+      "--approve",
+    ]);
+    expect(doc.panes[0]?.conversationId).toMatch(
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i,
+    );
+    if (doc.panes[0]?.dir) rmSync(doc.panes[0].dir, { recursive: true, force: true });
   });
 
   test("rex_send clears stale lastStatus, lastAnswer, and lastDurationMs across plain, wait, and report sends", async () => {

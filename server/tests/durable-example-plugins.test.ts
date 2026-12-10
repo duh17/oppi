@@ -5,6 +5,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -817,15 +818,20 @@ describe("example plugins", () => {
       // Each word reaches Rex as one argument, after `--`: nothing reads `$(…)` or `;`.
       const tricky = ["claude", "--append-system-prompt", "$(touch pwned); echo hi"];
       const first = await f.call(chat, "rex_start", { command: tricky, name: "Reviewer" });
-      expect(first).toEqual({
-        isError: false,
-        text: [
+      expect(first.isError).toBe(false);
+      const claudeSessionMatch = /Added --session-id ([0-9a-f-]+)\./i.exec(first.text);
+      expect(claudeSessionMatch).not.toBeNull();
+      const claudeSessionId = claudeSessionMatch![1]!;
+      expect(first.text).toBe(
+        [
           'Started "Reviewer" as pane-1.',
           "Rex session_id: session:fake-1",
           "Rex block_id: block:fake-2",
           "Open it: oppi://terminal/rex?session=session:fake-1&block=block:fake-2",
+          "Provider: Anthropic.",
+          `Added --session-id ${claudeSessionId}.`,
         ].join("\n"),
-      });
+      );
       // The chat's second pane is a tab in its Rex session, named after its program.
       expect((await f.call(chat, "rex_start", { command: ["bash"] })).text).toContain(
         'Started "bash" as pane-2.',
@@ -836,7 +842,7 @@ describe("example plugins", () => {
       });
       expect(await f.call(chat, "rex_read", { pane: "pane-1" })).toEqual({
         isError: false,
-        text: `pane-1 (Reviewer), its last 60 lines at most:\n$ ${tricky.join(" ")}\n-h; echo $HOME\n<enter>`,
+        text: `pane-1 (Reviewer), its last 60 lines at most:\n$ ${[...tricky, "--session-id", claudeSessionId].join(" ")}\n-h; echo $HOME\n<enter>`,
       });
       // The tools' calls, after the global options; the view's reads of Rex run alongside them.
       const calls = rex
@@ -854,6 +860,8 @@ describe("example plugins", () => {
           "--json",
           "--",
           ...tricky,
+          "--session-id",
+          claudeSessionId,
         ],
         [
           "run",
@@ -1072,6 +1080,7 @@ describe("example plugins", () => {
       });
       expect(launched.isError).toBe(false);
       expect(launched.text).toContain('Started "agy-worker" as pane-1.');
+      expect(launched.text).toContain("Provider: Google (where the brief goes).");
       expect(launched.text).toContain("trustedWorkspaces");
       expect(launched.text).toContain("statusLine");
       expect(launched.text).toContain("Watching launch brief (report task");
@@ -1190,7 +1199,7 @@ describe("example plugins", () => {
       }, "first report follow-up");
       expect(report1).toContain("rex-panes\n5\nfinished");
       expect(report1).toContain(
-        `\n\nClosing the pane; resume with: \`cd ${customCwd} && agy -r ${convId}\``,
+        `\n\nClosing the pane; resume with: \`cd ${customCwd} && agy -r ${convId} --model gemini-4-neon-high --dangerously-skip-permissions\``,
       );
       expect(report1).not.toContain("Target directory evaluation");
 
@@ -1239,7 +1248,7 @@ describe("example plugins", () => {
         expect(detail?.[3]).toEqual({
           kind: "markdown",
           id: "pane-1.resume",
-          markdown: `**Resume**\n\n\`\`\`bash\ncd ${customCwd} && agy -r ${convId}\n\`\`\``,
+          markdown: `**Resume**\n\n\`\`\`bash\ncd ${customCwd} && agy -r ${convId} --model gemini-4-neon-high --dangerously-skip-permissions\n\`\`\``,
         });
       });
 
@@ -1270,7 +1279,9 @@ describe("example plugins", () => {
         expect(serialized).toContain(
           "agy --model gemini-4-neon-high --dangerously-skip-permissions",
         );
-        expect(serialized).toContain(`cd ${customCwd} && agy -r ${convId}`);
+        expect(serialized).toContain(
+          `cd ${customCwd} && agy -r ${convId} --model gemini-4-neon-high --dangerously-skip-permissions`,
+        );
         expect(serialized).not.toContain("--settings");
         expect(serialized).not.toContain("Target directory evaluation");
         expect(serialized).not.toContain("CommandLine");
@@ -1507,6 +1518,682 @@ describe("example plugins", () => {
       if (prevHome === undefined) delete process.env.HOME;
       else process.env.HOME = prevHome;
       // Clean up any leftover pane temp dirs in vitest's TMPDIR so the temp guard stays clean.
+      for (const entry of readdirSync(tmpdir())) {
+        if (entry.startsWith("oppi-rex-")) {
+          rmSync(join(tmpdir(), entry), { recursive: true, force: true });
+        }
+      }
+    }
+  }, 30_000);
+
+  it("rex-panes claude adapter: transcript end without Rex hook (launch + follow-up), hooked Turns and auto-close, and missing-cwd resume note", async () => {
+    const rex = fakeRex();
+    const claudeConfigDir = makeTempDir("oppi-rex-claude-cfg-");
+    const noHookCwd = makeTempDir("oppi-rex-claude-nohook-");
+    const hookCwd = makeTempDir("oppi-rex-claude-hook-");
+    const path = process.env.PATH;
+    const prevClaudeDir = process.env.CLAUDE_CONFIG_DIR;
+    process.env.PATH = `${rex.dir}${delimiter}${path}`;
+    process.env.CLAUDE_CONFIG_DIR = claudeConfigDir;
+
+    const claudeFixture = readFileSync(
+      new URL("../plugins/rex-panes/testdata/claude-transcript.jsonl", import.meta.url),
+      "utf8",
+    );
+
+    const atomicWrite = (target: string, body: string): void => {
+      const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmp, body);
+      renameSync(tmp, target);
+    };
+
+    const waitFor = async <T>(
+      fn: () => Promise<T | undefined>,
+      what: string,
+      ms = 8_000,
+    ): Promise<T> => {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const val = await fn();
+        if (val !== undefined) return val;
+        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    };
+
+    const userInputs = async (
+      f: Awaited<ReturnType<typeof fixture>>,
+      session: Session,
+    ): Promise<string[]> => {
+      const conv = await (await f.harness(session)).conversation(f.conversation(session), context);
+      const page = await conv!.entries({}, 200, undefined, context);
+      return page.items
+        .map((entry) => entry.model?.[0])
+        .filter((m): m is Message => m?.role === "user")
+        .map((m) => textOf(m))
+        .reverse();
+    };
+
+    const wakingTasksOf = async (
+      f: Awaited<ReturnType<typeof fixture>>,
+      session: Session,
+    ): Promise<number[]> => f.host(session).pendingWakers(f.conversation(session));
+
+    try {
+      const f = await fixture();
+      await f.manager.setPluginEnabled("rex-panes", true);
+      const chat = await f.session("Claude lead");
+
+      // 1. No-hook claude pane (NO OSC 7501): must NOT end early after 2 s quiet or on mid-turn
+      //    tool_use text; ends ONLY when the transcript records `stop_reason: "end_turn"`, on both
+      //    launch and follow-up.
+      const noHookLaunch = await f.call(chat, "rex_start", {
+        command: ["claude", "--add-dir", "/tmp"],
+        name: "claude-no-hook",
+        cwd: noHookCwd,
+        model: "opus",
+        unattended: true,
+        brief: "Inspect docs without Rex hook.",
+      });
+      expect(noHookLaunch.isError).toBe(false);
+      expect(noHookLaunch.text).toContain('Started "claude-no-hook" as pane-1.');
+      expect(noHookLaunch.text).toContain("Provider: Anthropic (where the brief goes).");
+      expect(noHookLaunch.text).toContain("Added --model opus.");
+      expect(noHookLaunch.text).toContain(
+        "Added --dangerously-skip-permissions (unattended mode).",
+      );
+      const noHookSessionId = /Added --session-id ([0-9a-f-]+)\./i.exec(noHookLaunch.text)![1]!;
+      const noHookBlock = /Rex block_id: (\S+)/.exec(noHookLaunch.text)![1]!;
+      const rexSession = /Rex session_id: (\S+)/.exec(noHookLaunch.text)![1]!;
+
+      // Verify `--` precedes the positional launch brief so `--add-dir` cannot swallow it.
+      const firstNewCall = rex
+        .calls()
+        .map((args) => args.slice(3))
+        .find((args) => args[0] === "new")!;
+      expect(firstNewCall.at(-2)).toBe("--");
+      expect(firstNewCall.at(-1)).toMatch(/^Read .+\/brief\.md and do it\.$/);
+
+      // Keep pane-1 open across turns by marking an app client attached.
+      rex.setClients(rexSession, [{ info: { kind: "app" }, connection_state: "connected" }]);
+
+      // Wait > 2 s with no OSC 7501 and no transcript yet: must NOT end early on quiet!
+      await new Promise((r) => setTimeout(r, 2_150));
+      expect(await wakingTasksOf(f, chat)).toHaveLength(1);
+      expect((await userInputs(f, chat)).some((m) => m.includes("pane-1 (claude-no-hook)"))).toBe(
+        false,
+      );
+
+      // Write mid-turn text + tool_use (stop_reason: "tool_use", not "end_turn"): must NOT end!
+      const noHookProj = join(
+        claudeConfigDir,
+        "projects",
+        realpathSync(noHookCwd).replace(/[^a-zA-Z0-9]/g, "-"),
+      );
+      mkdirSync(noHookProj, { recursive: true });
+      const noHookFile = join(noHookProj, `${noHookSessionId}.jsonl`);
+      const t1Iso = new Date().toISOString();
+      const turn1Mid = [
+        JSON.stringify({
+          type: "user",
+          timestamp: t1Iso,
+          message: { role: "user", content: "Read brief.md and do it." },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: t1Iso,
+          message: {
+            id: "msg_mid1",
+            role: "assistant",
+            model: "claude-opus-5-5",
+            stop_reason: "tool_use",
+            content: [
+              { type: "text", text: "Checking files first..." },
+              { type: "tool_use", id: "toolu_1", name: "Read", input: { file_path: "README.md" } },
+            ],
+          },
+        }),
+      ].join("\n");
+      atomicWrite(noHookFile, `${turn1Mid}\n`);
+      await new Promise((r) => setTimeout(r, 2_150));
+      expect(await wakingTasksOf(f, chat)).toHaveLength(1);
+
+      // Write Turn 1 final `stop_reason: "end_turn"` answer -> launch turn ends by transcript!
+      const turn1Done = JSON.stringify({
+        type: "assistant",
+        timestamp: new Date().toISOString(),
+        message: {
+          id: "msg_done1",
+          role: "assistant",
+          model: "claude-opus-5-5",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "Launch turn answer from transcript." }],
+        },
+      });
+      atomicWrite(noHookFile, `${turn1Mid}\n${turn1Done}\n`);
+
+      const launchReport = await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find((msg) => msg.includes("pane-1 (claude-no-hook) finished"));
+      }, "transcript-end report for no-hook claude launch");
+      expect(launchReport).toContain("Launch turn answer from transcript.");
+      expect(launchReport).not.toContain("Checking files first...");
+      expect(launchReport).toContain("Left the pane open: you are attached to it.");
+      expect(rex.blocks(rexSession)).toContain(noHookBlock);
+
+      await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length === 0 ? true : undefined;
+      }, "waking list cleared after launch transcript report");
+
+      // Follow-up turn on the same no-hook pane: Turn 1's end_turn and Turn 2's tool_use must NOT
+      // end it; Turn 2's `end_turn` ends it and delivers Turn 2's answer.
+      const followSend = await f.call(chat, "rex_send", {
+        pane: "pane-1",
+        text: "Now summarize.",
+        report: true,
+      });
+      expect(followSend.isError).toBe(false);
+
+      const t2Iso = new Date().toISOString();
+      const turn2Mid = [
+        JSON.stringify({
+          type: "user",
+          timestamp: t2Iso,
+          message: { role: "user", content: "Now summarize." },
+        }),
+        JSON.stringify({
+          type: "assistant",
+          timestamp: t2Iso,
+          message: {
+            id: "msg_mid2",
+            role: "assistant",
+            model: "claude-opus-5-5",
+            stop_reason: "tool_use",
+            content: [
+              { type: "text", text: "Let me double check..." },
+              { type: "tool_use", id: "toolu_2", name: "Read", input: {} },
+            ],
+          },
+        }),
+      ].join("\n");
+      atomicWrite(noHookFile, `${turn1Mid}\n${turn1Done}\n${turn2Mid}\n`);
+      await new Promise((r) => setTimeout(r, 2_150));
+      expect(await wakingTasksOf(f, chat)).toHaveLength(1);
+
+      const turn2Done = JSON.stringify({
+        type: "assistant",
+        timestamp: new Date().toISOString(),
+        message: {
+          id: "msg_done2",
+          role: "assistant",
+          model: "claude-opus-5-5",
+          stop_reason: "end_turn",
+          content: [{ type: "text", text: "Follow-up summary complete." }],
+        },
+      });
+      atomicWrite(noHookFile, `${turn1Mid}\n${turn1Done}\n${turn2Mid}\n${turn2Done}\n`);
+
+      const followReport = await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find((msg) => msg.includes("Follow-up summary complete."));
+      }, "transcript-end report for no-hook claude follow-up");
+      expect(followReport).toContain("pane-1 (claude-no-hook) finished");
+      expect(followReport).not.toContain("Let me double check...");
+
+      await waitFor(async () => {
+        const list = await wakingTasksOf(f, chat);
+        return list.length === 0 ? true : undefined;
+      }, "waking list cleared after follow-up transcript report");
+
+      // 2. Claude-shaped pane with OSC 7501 records: auto-closes ONLY once the transcript proves
+      //    the turn (not when the transcript is missing).
+      const hookLaunch = await f.call(chat, "rex_start", {
+        command: ["claude"],
+        name: "claude-hooked",
+        cwd: hookCwd,
+        model: "opus",
+        unattended: true,
+        brief: "Check README and reply.",
+      });
+      expect(hookLaunch.isError).toBe(false);
+      const hookSessionId = /Added --session-id ([0-9a-f-]+)\./i.exec(hookLaunch.text)![1]!;
+      const hookBlock = /Rex block_id: (\S+)/.exec(hookLaunch.text)![1]!;
+
+      // Unattached session (CLI only).
+      rex.setClients(rexSession, [{ info: { kind: "cli" }, connection_state: "connected" }]);
+
+      let clock = Date.now();
+      const tick = (ms = 20): string => {
+        clock = Math.max(clock + ms, Date.now() + ms);
+        return new Date(clock).toISOString();
+      };
+
+      // Turn 1: OSC 7501 working -> done WITHOUT a transcript yet -> reports, leaves pane open.
+      rex.report(hookBlock, {
+        state: "working",
+        updated_at: tick(20),
+        owner: { pid: 7777, name: "claude" },
+      });
+      rex.report(hookBlock, {
+        state: "done",
+        msg: "done without transcript",
+        updated_at: tick(30),
+        owner: { pid: 7777, name: "claude" },
+      });
+      const noTranscriptReport = await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find(
+          (msg) =>
+            msg.includes("pane-2 (claude-hooked) reported Done") &&
+            msg.includes("not found in the tracked conversation transcript"),
+        );
+      }, "done report without transcript");
+      expect(noTranscriptReport).not.toContain("Closing the pane");
+      expect(rex.blocks(rexSession)).toContain(hookBlock);
+
+      // Turn 2: write fixture transcript atomically for the preset id, then emit working -> done.
+      const send2 = await f.call(chat, "rex_send", {
+        pane: "pane-2",
+        text: "Reply with the word ok.",
+        report: true,
+      });
+      expect(send2.isError).toBe(false);
+
+      const realHookCwd = realpathSync(hookCwd);
+      const slug = realHookCwd.replace(/[^a-zA-Z0-9]/g, "-");
+      const projectDir = join(claudeConfigDir, "projects", slug);
+      mkdirSync(projectDir, { recursive: true });
+      const nowIso = new Date().toISOString();
+      const freshClaudeTranscript = claudeFixture
+        .replaceAll("11111111-2222-4333-8444-555555555555", hookSessionId)
+        .replaceAll("2026-12-10T15:26:00.000Z", nowIso)
+        .replaceAll("2026-12-10T15:26:01.761Z", nowIso);
+      atomicWrite(join(projectDir, `${hookSessionId}.jsonl`), freshClaudeTranscript);
+
+      rex.report(hookBlock, {
+        state: "working",
+        updated_at: tick(20),
+        owner: { pid: 7777, name: "claude" },
+      });
+      rex.report(hookBlock, {
+        state: "done",
+        msg: "ok",
+        updated_at: tick(30),
+        owner: { pid: 7777, name: "claude" },
+      });
+
+      const provenReport = await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find(
+          (msg) =>
+            msg.includes("pane-2 (claude-hooked) reported Done") &&
+            msg.includes("Closing the pane; resume with:"),
+        );
+      }, "transcript-proven done report");
+      expect(provenReport).toContain(
+        `cd ${hookCwd} && claude --resume ${hookSessionId} --model opus --dangerously-skip-permissions`,
+      );
+      expect(provenReport).not.toContain("SECRET_CLAUDE_THINKING");
+      expect(provenReport).not.toContain("SECRET_CLAUDE_TOOL_RESULT");
+
+      // Pane auto-closed once transcript proved the turn.
+      await waitFor(
+        async () => (!rex.blocks(rexSession).includes(hookBlock) ? true : undefined),
+        "claude pane auto-closed after transcript proof",
+      );
+
+      // Drawer and Details page show Result, Turns (without thinking/tool results), and Resume.
+      const app = f.screens();
+      app.send({
+        type: "watch",
+        watch: "list1",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "list",
+        v: 1,
+      });
+      app.send({
+        type: "watch",
+        watch: "turns1",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "pane/pane-2",
+        v: 1,
+      });
+      await app.until(() => {
+        const list = app.replica("list1") as Page | undefined;
+        const endedRow = list?.sections.find((s) => s.id === "ended")?.rows[0];
+        const detail = endedRow?.detail as Record<string, unknown>[] | undefined;
+        expect(detail?.map((d) => d.id)).toEqual([
+          "pane-2.result",
+          "pane-2.details",
+          "pane-2.resume",
+        ]);
+      });
+      await app.until(() => {
+        const page = app.replica("turns1") as Page | undefined;
+        expect(page?.sections.map((s) => s.id)).toEqual([
+          "brief",
+          "summary",
+          "turn-1",
+          "turn-2",
+          "pane",
+        ]);
+        const serialized = JSON.stringify(page);
+        expect(serialized).toContain("README covers adapters and tests.");
+        expect(serialized).toContain(
+          `cd ${hookCwd} && claude --resume ${hookSessionId} --model opus --dangerously-skip-permissions`,
+        );
+        expect(serialized).not.toContain("SECRET_CLAUDE_THINKING");
+        expect(serialized).not.toContain("SECRET_CLAUDE_TOOL_RESULT");
+        expect(serialized).not.toContain("COMPACT_SUMMARY_MUST_NOT_APPEAR");
+        expect(serialized).not.toContain("META_MESSAGE_MUST_NOT_APPEAR");
+        expect(serialized).not.toContain("LOCAL_COMMAND_MUST_NOT_APPEAR");
+        expect(serialized).not.toContain("HOOK_FEEDBACK_MUST_NOT_APPEAR");
+        expect(serialized).not.toContain("SIDECHAIN_");
+      });
+
+      // 3. Close the drawer, delete the pane's cwd, and reopen: Resume disappears from the drawer
+      //    and Details says plainly why.
+      app.ws.terminate();
+      rmSync(hookCwd, { recursive: true, force: true });
+      const appAfterDelete = f.screens();
+      appAfterDelete.send({
+        type: "watch",
+        watch: "list2",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "list",
+        v: 1,
+      });
+      appAfterDelete.send({
+        type: "watch",
+        watch: "turns2",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "pane/pane-2",
+        v: 1,
+      });
+      await appAfterDelete.until(() => {
+        const list = appAfterDelete.replica("list2") as Page | undefined;
+        const endedRow = list?.sections.find((s) => s.id === "ended")?.rows[0];
+        const detail = endedRow?.detail as Record<string, unknown>[] | undefined;
+        expect(detail?.map((d) => d.id)).toEqual(["pane-2.result", "pane-2.details"]);
+      });
+      await appAfterDelete.until(() => {
+        const page = appAfterDelete.replica("turns2") as Page | undefined;
+        const paneSection = page?.sections.find((s) => s.id === "pane");
+        expect(paneSection?.rows.some((r) => r.id === "pane.resume")).toBe(false);
+        expect(paneSection?.rows).toContainEqual({
+          kind: "text",
+          id: "pane.resume-unavailable",
+          text: `Can't resume: ${hookCwd} no longer exists.`,
+          style: "footnote",
+          tone: "secondary",
+        });
+      });
+    } finally {
+      (globalThis as { [key: symbol]: { stop(): void } | undefined })[
+        Symbol.for("oppi.rex-panes.monitor")
+      ]?.stop();
+      process.env.PATH = path;
+      if (prevClaudeDir === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = prevClaudeDir;
+      for (const entry of readdirSync(tmpdir())) {
+        if (entry.startsWith("oppi-rex-")) {
+          rmSync(join(tmpdir(), entry), { recursive: true, force: true });
+        }
+      }
+    }
+  }, 30_000);
+
+  it("rex-panes pi adapter: preset session id, provider, transcript-proven Turns and auto-close, and missing-cwd resume note", async () => {
+    const rex = fakeRex();
+    const piCwd = makeTempDir("oppi-rex-pi-cwd-");
+    const path = process.env.PATH;
+    process.env.PATH = `${rex.dir}${delimiter}${path}`;
+    const piAgentDir = process.env.PI_CODING_AGENT_DIR!;
+
+    const piFixture = readFileSync(
+      new URL("../plugins/rex-panes/testdata/pi-transcript.jsonl", import.meta.url),
+      "utf8",
+    );
+
+    const atomicWrite = (target: string, body: string): void => {
+      const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+      writeFileSync(tmp, body);
+      renameSync(tmp, target);
+    };
+
+    const waitFor = async <T>(
+      fn: () => Promise<T | undefined>,
+      what: string,
+      ms = 8_000,
+    ): Promise<T> => {
+      const deadline = Date.now() + ms;
+      for (;;) {
+        const val = await fn();
+        if (val !== undefined) return val;
+        if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
+        await new Promise((r) => setTimeout(r, 30));
+      }
+    };
+
+    const userInputs = async (
+      f: Awaited<ReturnType<typeof fixture>>,
+      session: Session,
+    ): Promise<string[]> => {
+      const conv = await (await f.harness(session)).conversation(f.conversation(session), context);
+      const page = await conv!.entries({}, 200, undefined, context);
+      return page.items
+        .map((entry) => entry.model?.[0])
+        .filter((m): m is Message => m?.role === "user")
+        .map((m) => textOf(m))
+        .reverse();
+    };
+
+    try {
+      const f = await fixture();
+      await f.manager.setPluginEnabled("rex-panes", true);
+      const chat = await f.session("Pi lead");
+
+      const launched = await f.call(chat, "rex_start", {
+        command: ["pi", "--thinking", "high"],
+        name: "pi-worker",
+        cwd: piCwd,
+        model: "anthropic/claude-opus-5-5:high",
+        unattended: true,
+        brief: "Check package name and reply.",
+      });
+      expect(launched.isError).toBe(false);
+      expect(launched.text).toContain('Started "pi-worker" as pane-1.');
+      expect(launched.text).toContain("Provider: the model pi runs (where the brief goes).");
+      expect(launched.text).toContain("Added --model anthropic/claude-opus-5-5:high.");
+      expect(launched.text).toContain("Added --approve (trusts project-local files for this run).");
+      const piSessionFile = /Added --session (\S+\.jsonl)\./.exec(launched.text)![1]!;
+      const piSessionId = /([0-9a-f-]{36})\.jsonl$/i.exec(piSessionFile)![1]!;
+      const piBlock = /Rex block_id: (\S+)/.exec(launched.text)![1]!;
+      const rexSession = /Rex session_id: (\S+)/.exec(launched.text)![1]!;
+
+      const launchCall = rex
+        .calls()
+        .map((args) => args.slice(3))
+        .find((args) => args[0] === "new")!;
+      expect(launchCall.at(-2)).toBe("--");
+      expect(launchCall.at(-1)).toMatch(/^Read .+\/brief\.md and do it\.$/);
+
+      rex.setClients(rexSession, [{ info: { kind: "cli" }, connection_state: "connected" }]);
+
+      let clock = Date.now();
+      const tick = (ms = 20): string => {
+        clock = Math.max(clock + ms, Date.now() + ms);
+        return new Date(clock).toISOString();
+      };
+
+      // Turn 1: OSC 7501 working -> done WITHOUT transcript -> reports and leaves pane open.
+      rex.report(piBlock, {
+        state: "working",
+        updated_at: tick(20),
+        owner: { pid: 8888, name: "pi" },
+      });
+      rex.report(piBlock, {
+        state: "done",
+        msg: "no transcript yet",
+        updated_at: tick(30),
+        owner: { pid: 8888, name: "pi" },
+      });
+      const missingReport = await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find(
+          (msg) =>
+            msg.includes("pane-1 (pi-worker) reported Done") &&
+            msg.includes("not found in the tracked conversation transcript"),
+        );
+      }, "pi done report without transcript");
+      expect(missingReport).not.toContain("Closing the pane");
+      expect(rex.blocks(rexSession)).toContain(piBlock);
+
+      // Turn 2: write scrubbed pi fixture atomically, send follow-up, emit working -> done -> auto-closes.
+      const send2 = await f.call(chat, "rex_send", {
+        pane: "pane-1",
+        text: "Reply with the word ok.",
+        report: true,
+      });
+      expect(send2.isError).toBe(false);
+
+      const realPiCwd = realpathSync(piCwd);
+      const slug = `--${realPiCwd.replace(/^[/\\]/, "").replace(/[/\\:]/g, "-")}--`;
+      const sessDir = join(piAgentDir, "sessions", slug);
+      mkdirSync(sessDir, { recursive: true });
+      const nowIso = new Date().toISOString();
+      const freshPiTranscript = piFixture
+        .replaceAll("22222222-3333-4444-8555-666666666666", piSessionId)
+        .replaceAll("2026-12-10T15:26:00.000Z", nowIso)
+        .replaceAll("2026-12-10T15:26:01.771Z", nowIso);
+      expect(piSessionFile).toBe(join(sessDir, `${piSessionId}.jsonl`));
+      atomicWrite(piSessionFile, freshPiTranscript);
+
+      rex.report(piBlock, {
+        state: "working",
+        updated_at: tick(20),
+        owner: { pid: 8888, name: "pi" },
+      });
+      rex.report(piBlock, {
+        state: "done",
+        msg: "ok",
+        updated_at: tick(30),
+        owner: { pid: 8888, name: "pi" },
+      });
+
+      const provenReport = await waitFor(async () => {
+        const inputs = await userInputs(f, chat);
+        return inputs.find(
+          (msg) =>
+            msg.includes("pane-1 (pi-worker) reported Done") &&
+            msg.includes("Closing the pane; resume with:"),
+        );
+      }, "pi transcript-proven done report");
+      expect(provenReport).toContain(
+        `cd ${piCwd} && pi --session ${piSessionFile} --thinking high --model anthropic/claude-opus-5-5:high --approve`,
+      );
+      expect(provenReport).not.toContain("SECRET_PI_SYSTEM_PROMPT");
+      expect(provenReport).not.toContain("SECRET_PI_THINKING");
+      expect(provenReport).not.toContain("SECRET_PI_TOOL_RESULT");
+
+      await waitFor(
+        async () => (!rex.blocks(rexSession).includes(piBlock) ? true : undefined),
+        "pi pane auto-closed after transcript proof",
+      );
+
+      const app = f.screens();
+      app.send({
+        type: "watch",
+        watch: "list1",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "list",
+        v: 1,
+      });
+      app.send({
+        type: "watch",
+        watch: "turns1",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "pane/pane-1",
+        v: 1,
+      });
+      await app.until(() => {
+        const list = app.replica("list1") as Page | undefined;
+        const endedRow = list?.sections.find((s) => s.id === "ended")?.rows[0];
+        const detail = endedRow?.detail as Record<string, unknown>[] | undefined;
+        expect(detail?.map((d) => d.id)).toEqual([
+          "pane-1.result",
+          "pane-1.details",
+          "pane-1.resume",
+        ]);
+      });
+      await app.until(() => {
+        const page = app.replica("turns1") as Page | undefined;
+        expect(page?.sections.map((s) => s.id)).toEqual([
+          "brief",
+          "summary",
+          "turn-1",
+          "turn-2",
+          "pane",
+        ]);
+        const serialized = JSON.stringify(page);
+        expect(serialized).toContain("The package name is rex-panes.");
+        expect(serialized).toContain(
+          `cd ${piCwd} && pi --session ${piSessionFile} --thinking high --model anthropic/claude-opus-5-5:high --approve`,
+        );
+        expect(serialized).not.toContain("SECRET_PI_SYSTEM_PROMPT");
+        expect(serialized).not.toContain("SECRET_PI_THINKING");
+        expect(serialized).not.toContain("SECRET_PI_TOOL_RESULT");
+      });
+
+      app.ws.terminate();
+      rmSync(piCwd, { recursive: true, force: true });
+      const appAfterDelete = f.screens();
+      appAfterDelete.send({
+        type: "watch",
+        watch: "list2",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "list",
+        v: 1,
+      });
+      appAfterDelete.send({
+        type: "watch",
+        watch: "turns2",
+        entry: "rex-panes",
+        scope: `session:${chat.id}`,
+        page: "pane/pane-1",
+        v: 1,
+      });
+      await appAfterDelete.until(() => {
+        const list = appAfterDelete.replica("list2") as Page | undefined;
+        const endedRow = list?.sections.find((s) => s.id === "ended")?.rows[0];
+        const detail = endedRow?.detail as Record<string, unknown>[] | undefined;
+        expect(detail?.map((d) => d.id)).toEqual(["pane-1.result", "pane-1.details"]);
+      });
+      await appAfterDelete.until(() => {
+        const page = appAfterDelete.replica("turns2") as Page | undefined;
+        const paneSection = page?.sections.find((s) => s.id === "pane");
+        expect(paneSection?.rows.some((r) => r.id === "pane.resume")).toBe(false);
+        expect(paneSection?.rows).toContainEqual({
+          kind: "text",
+          id: "pane.resume-unavailable",
+          text: `Can't resume: ${piCwd} no longer exists.`,
+          style: "footnote",
+          tone: "secondary",
+        });
+      });
+    } finally {
+      (globalThis as { [key: symbol]: { stop(): void } | undefined })[
+        Symbol.for("oppi.rex-panes.monitor")
+      ]?.stop();
+      process.env.PATH = path;
       for (const entry of readdirSync(tmpdir())) {
         if (entry.startsWith("oppi-rex-")) {
           rmSync(join(tmpdir(), entry), { recursive: true, force: true });

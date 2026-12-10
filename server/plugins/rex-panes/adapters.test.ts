@@ -20,33 +20,59 @@ import {
   adapterFor,
   readSidecar,
   resumeCommand,
+  sessionCommand,
   stableRuntimePath,
 } from "./adapters.ts";
+import { piTranscriptPath } from "./transcript.ts";
 
 const SAMPLE_STATUSLINE = JSON.parse(
   readFileSync(join(import.meta.dir, "testdata/agy-statusline.json"), "utf8"),
 ) as Record<string, unknown>;
 
 describe("adapters", () => {
-  test("agy with --dangerously-skip-permissions gets statusLine and trustedWorkspaces", () => {
-    const adapter = adapterFor([
-      "agy",
-      "--model",
-      "gemini-4-neon-high",
-      "--dangerously-skip-permissions",
-    ]);
-    expect(adapter?.id).toBe("agy");
-    expect(adapter?.hasLaunchPrompt).toBe(true);
+  const fixedId = "e69d9e29-4c83-4d96-8595-3ef65875a955";
 
-    const res = adapter!.adapt({
-      command: ["agy", "--model", "gemini-4-neon-high", "--dangerously-skip-permissions"],
+  test("registry covers agy, claude, and pi only; skips codex, cursor-agent, opencode, and shell wrappers", () => {
+    expect(adapterFor(["agy"])?.provider).toBe("Google");
+    expect(adapterFor(["/Users/me/.local/bin/agy"])?.id).toBe("agy");
+    expect(adapterFor(["claude"])?.provider).toBe("Anthropic");
+    expect(adapterFor(["/opt/homebrew/bin/claude"])?.id).toBe("claude");
+    expect(adapterFor(["pi"])?.provider).toBe("the model pi runs");
+    expect(adapterFor(["/opt/homebrew/bin/pi"])?.id).toBe("pi");
+
+    expect(adapterFor(["codex"])).toBeUndefined();
+    expect(adapterFor(["cursor-agent"])).toBeUndefined();
+    expect(adapterFor(["opencode"])).toBeUndefined();
+    expect(
+      adapterFor(["bash", "-lc", "cd ~/repo && agy --dangerously-skip-permissions"]),
+    ).toBeUndefined();
+    expect(adapterFor(["bash", "-lc", "claude"])).toBeUndefined();
+    expect(adapterFor([])).toBeUndefined();
+  });
+
+  test("agy: model, unattended (trust follows), existing flags kept, brief -i, and resume keeps flags", () => {
+    const adapter = adapterFor(["agy"])!;
+    expect(adapter.id).toBe("agy");
+    expect(adapter.provider).toBe("Google");
+
+    // 1. Fresh agy with model + unattended + brief: adds --model, --dangerously-skip-permissions,
+    //    --settings (statusLine + trustedWorkspaces), and -i brief prompt.
+    const res = adapter.adapt({
+      argv: ["agy"],
       cwd: "/tmp/wt",
       dir: "/tmp/oppi-rex-test",
+      model: "gemini-4-neon-high",
+      unattended: true,
+      briefPath: "/tmp/oppi-rex-test/brief.md",
       runtime: "/opt/bin/bun",
       scriptPath: "/srv/agy-statusline.mjs",
     });
 
     expect(res.sidecarPath).toBe("/tmp/oppi-rex-test/sidecar.json");
+    expect(res.conversationId).toBeUndefined();
+    expect(res.argv).toContain("--model");
+    expect(res.argv[res.argv.indexOf("--model") + 1]).toBe("gemini-4-neon-high");
+    expect(res.argv).toContain("--dangerously-skip-permissions");
     const settingsIndex = res.argv.indexOf("--settings");
     expect(settingsIndex).toBeGreaterThan(0);
     const parsed = JSON.parse(res.argv[settingsIndex + 1]!) as {
@@ -61,73 +87,472 @@ describe("adapters", () => {
       },
       trustedWorkspaces: ["/tmp/wt"],
     });
+    expect(res.argv.slice(-2)).toEqual(["-i", "Read /tmp/oppi-rex-test/brief.md and do it."]);
+    expect(res.changes.some((line) => line.includes("--model gemini-4-neon-high"))).toBe(true);
+    expect(res.changes.some((line) => line.includes("--dangerously-skip-permissions"))).toBe(true);
     expect(res.changes.some((line) => line.includes("trustedWorkspaces"))).toBe(true);
     expect(res.changes.some((line) => line.includes("statusLine"))).toBe(true);
-  });
+    expect(res.changes.some((line) => line.includes("brief.md"))).toBe(true);
 
-  test("agy without --dangerously-skip-permissions gets statusLine only (no trustedWorkspaces)", () => {
-    const adapter = adapterFor(["/Users/me/.local/bin/agy", "--model", "gemini-4-neon-high"]);
-    expect(adapter?.id).toBe("agy");
+    // sessionCommand keeps model & unattended without --settings or -i brief.
+    expect(res.sessionFlags).toEqual([
+      "--model",
+      "gemini-4-neon-high",
+      "--dangerously-skip-permissions",
+    ]);
+    expect(sessionCommand(["agy"], res.sessionFlags)).toEqual([
+      "agy",
+      "--model",
+      "gemini-4-neon-high",
+      "--dangerously-skip-permissions",
+    ]);
 
-    const res = adapter!.adapt({
-      command: ["/Users/me/.local/bin/agy", "--model", "gemini-4-neon-high"],
-      cwd: "/tmp/wt",
-      dir: "/tmp/oppi-rex-test",
-    });
-
-    const settingsIndex = res.argv.indexOf("--settings");
-    const parsed = JSON.parse(res.argv[settingsIndex + 1]!) as Record<string, unknown>;
-    expect(parsed.trustedWorkspaces).toBeUndefined();
-    expect(parsed.statusLine).toMatchObject({ type: "command", stack_with_default: true });
-    expect(res.changes.some((line) => line.includes("trustedWorkspaces"))).toBe(false);
-  });
-
-  test("shell-wrapped command has no adapter, and existing --settings is left alone", () => {
+    // resume keeps model, effort, and unattended flags while dropping --settings and -i.
+    expect(adapter.resume(fixedId, res.argv)).toEqual([
+      "-r",
+      fixedId,
+      "--model",
+      "gemini-4-neon-high",
+      "--dangerously-skip-permissions",
+    ]);
     expect(
-      adapterFor(["bash", "-lc", "cd ~/repo && agy --dangerously-skip-permissions"]),
-    ).toBeUndefined();
-    expect(adapterFor(["claude"])).toBeUndefined();
-    expect(adapterFor([])).toBeUndefined();
+      adapter.resume(fixedId, [
+        "agy",
+        "--model=gemini-4-pro",
+        "--effort",
+        "high",
+        "--dangerously-skip-permissions",
+      ]),
+    ).toEqual([
+      "-r",
+      fixedId,
+      "--model=gemini-4-pro",
+      "--effort",
+      "high",
+      "--dangerously-skip-permissions",
+    ]);
 
-    const adapter = adapterFor(["agy", "--settings", '{"foo":1}'])!;
-    const res = adapter.adapt({
-      command: ["agy", "--settings", '{"foo":1}'],
+    // 2. Without unattended (and without --dangerously-skip-permissions): statusLine only, no trust.
+    const safe = adapter.adapt({
+      argv: ["/Users/me/.local/bin/agy", "--model", "gemini-4-neon-high"],
       cwd: "/tmp/wt",
       dir: "/tmp/oppi-rex-test",
     });
-    expect(res.argv).toEqual(["agy", "--settings", '{"foo":1}']);
-    expect(res.sidecarPath).toBeUndefined();
-    expect(res.changes.some((line) => line.includes("--settings"))).toBe(true);
+    const safeSettings = JSON.parse(safe.argv[safe.argv.indexOf("--settings") + 1]!) as Record<
+      string,
+      unknown
+    >;
+    expect(safeSettings.trustedWorkspaces).toBeUndefined();
+    expect(safeSettings.statusLine).toMatchObject({ type: "command", stack_with_default: true });
+    expect(safe.argv).not.toContain("--dangerously-skip-permissions");
+    expect(safe.changes.some((line) => line.includes("trustedWorkspaces"))).toBe(false);
+
+    // 3. Lead's existing --model, --dangerously-skip-permissions, and --settings are never duplicated.
+    const kept = adapter.adapt({
+      argv: [
+        "agy",
+        "--model",
+        "lead-model",
+        "--dangerously-skip-permissions",
+        "--settings",
+        '{"foo":1}',
+      ],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      model: "other-model",
+      unattended: true,
+    });
+    expect(kept.argv).toEqual([
+      "agy",
+      "--model",
+      "lead-model",
+      "--dangerously-skip-permissions",
+      "--settings",
+      '{"foo":1}',
+    ]);
+    expect(kept.sidecarPath).toBeUndefined();
+    expect(kept.changes).toEqual([
+      "Kept existing --model unchanged.",
+      "Kept existing --dangerously-skip-permissions unchanged.",
+      "Kept existing --settings unchanged (did not add statusLine sidecar or trustedWorkspaces).",
+    ]);
   });
 
-  test("brief appends -i launch prompt", () => {
-    const adapter = adapterFor(["agy", "--dangerously-skip-permissions"])!;
+  test("claude: preset --session-id, exceptions, model, unattended, positional brief, and resume", () => {
+    const adapter = adapterFor(["claude"])!;
+    expect(adapter.id).toBe("claude");
+    expect(adapter.provider).toBe("Anthropic");
+
+    // 1. Fresh claude with model, unattended, brief.
     const res = adapter.adapt({
-      command: ["agy", "--dangerously-skip-permissions"],
+      argv: ["claude", "--effort", "high"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      model: "opus",
+      unattended: true,
+      briefPath: "/tmp/oppi-rex-test/brief.md",
+      sessionId: fixedId,
+    });
+    expect(res.conversationId).toBe(fixedId);
+    expect(res.sidecarPath).toBeUndefined();
+    expect(res.argv).toEqual([
+      "claude",
+      "--effort",
+      "high",
+      "--session-id",
+      fixedId,
+      "--model",
+      "opus",
+      "--dangerously-skip-permissions",
+      "--",
+      "Read /tmp/oppi-rex-test/brief.md and do it.",
+    ]);
+    expect(res.changes).toEqual([
+      `Added --session-id ${fixedId}.`,
+      "Added --model opus.",
+      "Added --dangerously-skip-permissions (unattended mode).",
+      'Added positional launch prompt ("Read /tmp/oppi-rex-test/brief.md and do it.").',
+    ]);
+    expect(res.sessionFlags).toEqual(["--model", "opus", "--dangerously-skip-permissions"]);
+    expect(sessionCommand(["claude", "--effort", "high"], res.sessionFlags)).toEqual([
+      "claude",
+      "--effort",
+      "high",
+      "--model",
+      "opus",
+      "--dangerously-skip-permissions",
+    ]);
+    expect(adapter.resume(fixedId, res.argv)).toEqual([
+      "--resume",
+      fixedId,
+      "--effort",
+      "high",
+      "--model",
+      "opus",
+      "--dangerously-skip-permissions",
+    ]);
+
+    // Trailing optional-value `-r` or variadic `--add-dir` cannot swallow the positional brief,
+    // and an existing `--` is never duplicated.
+    const trailingR = adapter.adapt({
+      argv: ["claude", "-r"],
       cwd: "/tmp/wt",
       dir: "/tmp/oppi-rex-test",
       briefPath: "/tmp/oppi-rex-test/brief.md",
+      sessionId: fixedId,
     });
-    expect(res.argv.slice(-2)).toEqual(["-i", "Read /tmp/oppi-rex-test/brief.md and do it."]);
-    expect(res.changes.some((line) => line.includes("brief.md"))).toBe(true);
+    expect(trailingR.argv).toEqual([
+      "claude",
+      "-r",
+      "--",
+      "Read /tmp/oppi-rex-test/brief.md and do it.",
+    ]);
+    const trailingAddDir = adapter.adapt({
+      argv: ["claude", "--add-dir", "/extra"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      briefPath: "/tmp/oppi-rex-test/brief.md",
+      sessionId: fixedId,
+    });
+    expect(trailingAddDir.argv).toEqual([
+      "claude",
+      "--add-dir",
+      "/extra",
+      "--session-id",
+      fixedId,
+      "--",
+      "Read /tmp/oppi-rex-test/brief.md and do it.",
+    ]);
+    const existingDashDash = adapter.adapt({
+      argv: ["claude", "--", "existing"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      briefPath: "/tmp/oppi-rex-test/brief.md",
+      sessionId: fixedId,
+    });
+    expect(existingDashDash.argv).toEqual([
+      "claude",
+      "--session-id",
+      fixedId,
+      "--",
+      "existing",
+      "Read /tmp/oppi-rex-test/brief.md and do it.",
+    ]);
+
+    // 2. Without unattended: never adds --dangerously-skip-permissions.
+    const safe = adapter.adapt({
+      argv: ["claude"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      sessionId: fixedId,
+    });
+    expect(safe.argv).toEqual(["claude", "--session-id", fixedId]);
+    expect(safe.argv).not.toContain("--dangerously-skip-permissions");
+
+    // 3. Lead's own --session-id, --model, --dangerously-skip-permissions are kept unchanged.
+    const leadId = "11111111-2222-4333-8444-555555555555";
+    const kept = adapter.adapt({
+      argv: ["claude", "--session-id", leadId, "--model=sonnet", "--dangerously-skip-permissions"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      model: "opus",
+      unattended: true,
+      sessionId: fixedId,
+    });
+    expect(kept.conversationId).toBe(leadId);
+    expect(kept.argv).toEqual([
+      "claude",
+      "--session-id",
+      leadId,
+      "--model=sonnet",
+      "--dangerously-skip-permissions",
+    ]);
+    expect(kept.changes).toEqual([
+      "Kept existing --session-id unchanged.",
+      "Kept existing --model unchanged.",
+      "Kept existing --dangerously-skip-permissions unchanged.",
+    ]);
+
+    // 4. Resume/continue exceptions: never presets --session-id; records valid UUID from --resume/-r.
+    for (const [flags, expectedId] of [
+      [["--resume", leadId], leadId],
+      [[`--resume=${leadId}`], leadId],
+      [["-r", leadId], leadId],
+      [["--resume", "not-a-uuid"], undefined],
+      [["-r"], undefined],
+      [["--continue"], undefined],
+      [["-c"], undefined],
+    ] as const) {
+      const skipped = adapter.adapt({
+        argv: ["claude", ...flags],
+        cwd: "/tmp/wt",
+        dir: "/tmp/oppi-rex-test",
+        sessionId: fixedId,
+      });
+      expect(skipped.conversationId).toBe(expectedId);
+      expect(skipped.argv).toEqual(["claude", ...flags]);
+      expect(skipped.changes.some((line) => line.includes("did not preset --session-id"))).toBe(
+        true,
+      );
+    }
   });
 
-  test("resumeCommand builds shell-quoted cd + resume argv only for resumable harnesses with valid UUID", () => {
-    const id = "e69d9e29-4c83-4d96-8595-3ef65875a955";
-    expect(resumeCommand(["agy", "--dangerously-skip-permissions"], id)).toBe(`agy -r ${id}`);
-    expect(resumeCommand(["agy", "--dangerously-skip-permissions"], id, "/tmp/wt")).toBe(
-      `cd /tmp/wt && agy -r ${id}`,
+  test("pi: preset --session path, exceptions, model, unattended (--approve), positional brief, and resume", () => {
+    const adapter = adapterFor(["pi"])!;
+    expect(adapter.id).toBe("pi");
+    expect(adapter.provider).toBe("the model pi runs");
+    const expectedSessionFile = piTranscriptPath(fixedId, "/tmp/wt")!;
+    expect(expectedSessionFile.endsWith(`/${fixedId}.jsonl`)).toBe(true);
+
+    // 1. Fresh pi with model, unattended, brief.
+    const res = adapter.adapt({
+      argv: ["pi", "--thinking", "high"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      model: "anthropic/claude-opus-5-5:high",
+      unattended: true,
+      briefPath: "/tmp/oppi-rex-test/brief.md",
+      sessionId: fixedId,
+    });
+    expect(res.conversationId).toBe(fixedId);
+    expect(res.sidecarPath).toBeUndefined();
+    expect(res.argv).toEqual([
+      "pi",
+      "--thinking",
+      "high",
+      "--session",
+      expectedSessionFile,
+      "--model",
+      "anthropic/claude-opus-5-5:high",
+      "--approve",
+      "--",
+      "Read /tmp/oppi-rex-test/brief.md and do it.",
+    ]);
+    expect(res.changes).toEqual([
+      `Added --session ${expectedSessionFile}.`,
+      "Added --model anthropic/claude-opus-5-5:high.",
+      "Added --approve (trusts project-local files for this run).",
+      'Added positional launch prompt ("Read /tmp/oppi-rex-test/brief.md and do it.").',
+    ]);
+    expect(res.sessionFlags).toEqual(["--model", "anthropic/claude-opus-5-5:high", "--approve"]);
+    expect(sessionCommand(["pi", "--thinking", "high"], res.sessionFlags)).toEqual([
+      "pi",
+      "--thinking",
+      "high",
+      "--model",
+      "anthropic/claude-opus-5-5:high",
+      "--approve",
+    ]);
+    expect(adapter.resume(fixedId, res.argv, "/tmp/wt")).toEqual([
+      "--session",
+      expectedSessionFile,
+      "--thinking",
+      "high",
+      "--model",
+      "anthropic/claude-opus-5-5:high",
+      "--approve",
+    ]);
+
+    // Trailing option or existing `--` handles positional brief cleanly without duplicating `--`.
+    const piWithDashDash = adapter.adapt({
+      argv: ["pi", "--", "@notes.md"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      briefPath: "/tmp/oppi-rex-test/brief.md",
+      sessionId: fixedId,
+    });
+    expect(piWithDashDash.argv).toEqual([
+      "pi",
+      "--session",
+      expectedSessionFile,
+      "--",
+      "@notes.md",
+      "Read /tmp/oppi-rex-test/brief.md and do it.",
+    ]);
+
+    // 2. Without unattended: never adds --approve.
+    const safe = adapter.adapt({
+      argv: ["pi"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      sessionId: fixedId,
+    });
+    expect(safe.argv).toEqual(["pi", "--session", expectedSessionFile]);
+    expect(safe.argv).not.toContain("--approve");
+
+    // 3. Lead's --approve/-a/--no-approve/-na and --model are respected; options insert before `--`.
+    const noApprove = adapter.adapt({
+      argv: ["pi", "--no-approve", "--model", "sonnet", "--", "- literal"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      model: "opus",
+      unattended: true,
+      sessionId: fixedId,
+    });
+    expect(noApprove.argv).toEqual([
+      "pi",
+      "--no-approve",
+      "--model",
+      "sonnet",
+      "--session",
+      expectedSessionFile,
+      "--",
+      "- literal",
+    ]);
+    expect(noApprove.changes).toEqual([
+      `Added --session ${expectedSessionFile}.`,
+      "Kept existing --model unchanged.",
+      "Kept existing --no-approve unchanged (did not add --approve).",
+    ]);
+
+    const shortApprove = adapter.adapt({
+      argv: ["pi", "-a"],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      unattended: true,
+      sessionId: fixedId,
+    });
+    expect(shortApprove.argv).toEqual(["pi", "-a", "--session", expectedSessionFile]);
+    expect(shortApprove.changes).toContain("Kept existing -a unchanged.");
+
+    // 4. Pi resume/session exceptions: never presets --session.
+    const leadId = "22222222-3333-4444-8555-666666666666";
+    const ownId = adapter.adapt({
+      argv: ["pi", "--session-id", leadId],
+      cwd: "/tmp/wt",
+      dir: "/tmp/oppi-rex-test",
+      sessionId: fixedId,
+    });
+    expect(ownId.conversationId).toBe(leadId);
+    expect(ownId.argv).toEqual(["pi", "--session-id", leadId]);
+    expect(ownId.changes).toContain(
+      "Kept existing --session-id unchanged (did not preset --session).",
     );
-    expect(resumeCommand(["agy"], id, "/Users/me/my repo")).toBe(
-      `cd '/Users/me/my repo' && agy -r ${id}`,
+
+    for (const [flags, expectedId, expectedChange] of [
+      [["--session", leadId], leadId, "Kept existing --session unchanged."],
+      [[`--session=${leadId}`], leadId, "Kept existing --session unchanged."],
+      [["--session", "/tmp/session.jsonl"], undefined, "Kept existing --session unchanged."],
+      [["--resume"], undefined, "did not preset --session"],
+      [["-r"], undefined, "did not preset --session"],
+      [["--continue"], undefined, "did not preset --session"],
+      [["-c"], undefined, "did not preset --session"],
+      [["--fork", leadId], undefined, "did not preset --session"],
+      [["--no-session"], undefined, "did not preset --session"],
+    ] as const) {
+      const skipped = adapter.adapt({
+        argv: ["pi", ...flags],
+        cwd: "/tmp/wt",
+        dir: "/tmp/oppi-rex-test",
+        sessionId: fixedId,
+      });
+      expect(skipped.conversationId).toBe(expectedId);
+      expect(skipped.argv).toEqual(["pi", ...flags]);
+      expect(skipped.changes.some((line) => line.includes(expectedChange))).toBe(true);
+    }
+
+    // 5. Lead-supplied pi UUIDs resume by id (--session <id>), while preset sessions resume by path.
+    expect(adapter.resume(leadId, ["pi", "--session-id", leadId], "/tmp/wt")).toEqual([
+      "--session",
+      leadId,
+    ]);
+    expect(adapter.resume(leadId, ["pi", "--session", leadId], "/tmp/wt")).toEqual([
+      "--session",
+      leadId,
+    ]);
+    expect(
+      adapter.resume(leadId, ["pi", `--session-id=${leadId}`, "--approve"], "/tmp/wt"),
+    ).toEqual(["--session", leadId, "--approve"]);
+    expect(
+      adapter.resume(leadId, ["pi", `--session=${leadId}`, "--model", "opus"], "/tmp/wt"),
+    ).toEqual(["--session", leadId, "--model", "opus"]);
+    expect(adapter.resume(fixedId, ["pi"], "/tmp/wt")).toEqual(["--session", expectedSessionFile]);
+    expect(resumeCommand(["pi", "--session-id", leadId, "--approve"], leadId, "/tmp/wt")).toBe(
+      `cd /tmp/wt && pi --session ${leadId} --approve`,
     );
-    expect(resumeCommand(["/Users/me/my tools/agy"], id, "/Users/me/it's here")).toBe(
-      `cd '/Users/me/it'\\''s here' && '/Users/me/my tools/agy' -r ${id}`,
+  });
+
+  test("resumeCommand builds shell-quoted cd + resume argv with kept flags for agy, claude, and pi", () => {
+    expect(resumeCommand(["agy", "--dangerously-skip-permissions"], fixedId)).toBe(
+      `agy -r ${fixedId} --dangerously-skip-permissions`,
     );
+    expect(
+      resumeCommand(
+        ["agy", "--model", "gemini-4-neon-high", "--dangerously-skip-permissions"],
+        fixedId,
+        "/tmp/wt",
+      ),
+    ).toBe(
+      `cd /tmp/wt && agy -r ${fixedId} --model gemini-4-neon-high --dangerously-skip-permissions`,
+    );
+    expect(resumeCommand(["agy"], fixedId, "/Users/me/my repo")).toBe(
+      `cd '/Users/me/my repo' && agy -r ${fixedId}`,
+    );
+    expect(resumeCommand(["/Users/me/my tools/agy"], fixedId, "/Users/me/it's here")).toBe(
+      `cd '/Users/me/it'\\''s here' && '/Users/me/my tools/agy' -r ${fixedId}`,
+    );
+    expect(
+      resumeCommand(
+        ["claude", "--model", "opus", "--dangerously-skip-permissions"],
+        fixedId,
+        "/tmp/wt",
+      ),
+    ).toBe(`cd /tmp/wt && claude --resume ${fixedId} --model opus --dangerously-skip-permissions`);
+    const expectedPiPath = piTranscriptPath(fixedId, "/tmp/wt")!;
+    expect(
+      resumeCommand(
+        ["pi", "--model", "anthropic/claude-opus-5-5:high", "--approve"],
+        fixedId,
+        "/tmp/wt",
+      ),
+    ).toBe(
+      `cd /tmp/wt && pi --session ${expectedPiPath} --model anthropic/claude-opus-5-5:high --approve`,
+    );
+
     expect(resumeCommand(["agy"], undefined, "/tmp/wt")).toBeUndefined();
     expect(resumeCommand(["agy"], "../bad", "/tmp/wt")).toBeUndefined();
-    expect(resumeCommand(["claude"], id, "/tmp/wt")).toBeUndefined();
-    expect(resumeCommand(["bash", "-lc", "agy"], id, "/tmp/wt")).toBeUndefined();
+    expect(resumeCommand(["codex"], fixedId, "/tmp/wt")).toBeUndefined();
+    expect(resumeCommand(["bash", "-lc", "agy"], fixedId, "/tmp/wt")).toBeUndefined();
   });
 
   test("stableRuntimePath prefers PATH symlink over versioned Cellar execPath and falls back when absent", () => {
