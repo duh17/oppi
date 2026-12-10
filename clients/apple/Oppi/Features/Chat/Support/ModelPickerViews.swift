@@ -148,6 +148,13 @@ final class ModelPickerCell: UICollectionViewListCell {
 /// read in its label instead. The pills sit inline when the row has room and
 /// wrap below the name otherwise.
 final class ModelPickerHeaderView: UICollectionReusableView {
+    private static let iconSize: CGFloat = 16
+    private static let iconSpacing: CGFloat = 8
+    private static let rowSpacing: CGFloat = 6
+    private static let topPadding: CGFloat = 16
+    private static let bottomPadding: CGFloat = 8
+    private static let minTapHeight: CGFloat = 44
+
     private let iconView = UIImageView()
     private let nameLabel = UILabel()
     private let pills = UIStackView()
@@ -162,6 +169,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         nameLabel.lineBreakMode = .byTruncatingTail
+        nameLabel.adjustsFontForContentSizeCategory = true
         nameLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         iconView.contentMode = .scaleAspectFit
@@ -173,6 +181,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         slack.setContentHuggingPriority(.defaultLow, for: .horizontal)
         pillsRow.addArrangedSubview(slack)
         pills.setContentHuggingPriority(.required, for: .horizontal)
+        countLabel.adjustsFontForContentSizeCategory = true
         countLabel.setContentHuggingPriority(.required, for: .horizontal)
         chevron.contentMode = .center
         chevron.setContentHuggingPriority(.required, for: .horizontal)
@@ -181,22 +190,26 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         controls.addArrangedSubview(countLabel)
         controls.addArrangedSubview(chevron)
         controls.setContentHuggingPriority(.required, for: .horizontal)
-        topRow.spacing = 6
+        topRow.spacing = Self.rowSpacing
         topRow.alignment = .center
         for view in [iconView, nameLabel, controls] { topRow.addArrangedSubview(view) }
+        topRow.setCustomSpacing(Self.iconSpacing, after: iconView)
         column.axis = .vertical
         column.alignment = .fill
         column.spacing = 5
         column.addArrangedSubview(topRow)
         column.translatesAutoresizingMaskIntoConstraints = false
         addSubview(column)
+        let minHeight = heightAnchor.constraint(greaterThanOrEqualToConstant: Self.minTapHeight)
+        minHeight.priority = UILayoutPriority(999)
         NSLayoutConstraint.activate([
-            iconView.widthAnchor.constraint(equalToConstant: 11),
-            iconView.heightAnchor.constraint(equalToConstant: 11),
-            column.topAnchor.constraint(equalTo: topAnchor, constant: 10),
-            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -10),
+            iconView.widthAnchor.constraint(equalToConstant: Self.iconSize),
+            iconView.heightAnchor.constraint(equalToConstant: Self.iconSize),
+            column.topAnchor.constraint(greaterThanOrEqualTo: topAnchor, constant: Self.topPadding),
+            column.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -Self.bottomPadding),
             column.leadingAnchor.constraint(equalTo: layoutMarginsGuide.leadingAnchor),
             column.trailingAnchor.constraint(equalTo: layoutMarginsGuide.trailingAnchor),
+            minHeight,
         ])
         addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(tapped)))
         isAccessibilityElement = true
@@ -223,6 +236,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         onToggle = nil
         accessibilityLabel = "Recent"
         accessibilityTraits = .header
+        placePills(availableWidth: nil)
     }
 
     func configure(
@@ -239,13 +253,14 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         let name = providerDisplayLabel(provider)
         configureText(name, palette: palette)
         iconView.isHidden = false
-        iconView.image = EntityIcon.image(.provider(provider), size: 11)
+        iconView.image = EntityIcon.image(.provider(provider), size: Self.iconSize)
         pills.arrangedSubviews.forEach { $0.removeFromSuperview() }
         for badge in badges {
             let pill = InsetLabel(insets: UIEdgeInsets(top: 3, left: 7, bottom: 3, right: 7), capsule: true)
             let color = badge.tone.color(palette)
             pill.text = badge.label
-            pill.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .semibold)
+            pill.font = .scaled(.caption2, .semibold, monospacedDigits: true)
+            pill.adjustsFontForContentSizeCategory = true
             pill.textColor = color
             pill.backgroundColor = color.withAlphaComponent(0.14)
             pills.addArrangedSubview(pill)
@@ -254,7 +269,7 @@ final class ModelPickerHeaderView: UICollectionReusableView {
         pills.isAccessibilityElement = false
         controls.isHidden = isSearching
         countLabel.text = "\(modelCount)"
-        countLabel.font = .monospacedDigitSystemFont(ofSize: UIFont.preferredFont(forTextStyle: .caption2).pointSize, weight: .regular)
+        countLabel.font = .scaled(.caption2, .regular, monospacedDigits: true)
         countLabel.textColor = palette.ui.comment
         chevron.isHidden = !hasVisibleModels
         chevron.image = UIImage(
@@ -275,31 +290,43 @@ final class ModelPickerHeaderView: UICollectionReusableView {
 
     private func configureText(_ text: String, palette: ThemePalette) {
         nameLabel.text = text
-        nameLabel.font = SessionOutlineStyle.font(.caption1, bold: true)
-        nameLabel.textColor = palette.ui.fgDim
+        nameLabel.font = .scaled(.subheadline, .semibold)
+        nameLabel.textColor = palette.ui.fg
     }
 
     /// Pills inline between the name and the controls when they fit, else on
     /// their own row (stacked vertically when even that is too narrow).
     private func placePills(availableWidth: CGFloat?) {
         guard !pills.isHidden else {
+            pills.removeFromSuperview()
             pillsRow.removeFromSuperview()
             return
         }
         let compressed = UIView.layoutFittingCompressedSize
         pills.axis = .horizontal
-        let pillsWidth = pills.systemLayoutSizeFitting(compressed).width
-        let fixedWidth = (iconView.isHidden ? 0 : 17)
-            + nameLabel.intrinsicContentSize.width + 6
-            + controls.systemLayoutSizeFitting(compressed).width + 6
+        let pillsWidth = ceil(pills.systemLayoutSizeFitting(compressed).width)
+        let iconWidth: CGFloat = iconView.isHidden ? 0 : Self.iconSize + Self.iconSpacing
+        let nameWidth = ceil(nameLabel.intrinsicContentSize.width) + Self.rowSpacing
+        let controlsWidth: CGFloat = controls.isHidden
+            ? 0
+            : ceil(controls.systemLayoutSizeFitting(compressed).width) + Self.rowSpacing
+        let fixedWidth = iconWidth + nameWidth + controlsWidth
         let width = availableWidth ?? (bounds.width - layoutMargins.left - layoutMargins.right)
         let inline = width <= 0 || fixedWidth + pillsWidth <= width
         if inline {
-            topRow.insertArrangedSubview(pills, at: 2)
+            if pills.superview !== topRow {
+                pills.removeFromSuperview()
+                topRow.insertArrangedSubview(pills, at: 2)
+            }
             pillsRow.removeFromSuperview()
         } else {
-            pillsRow.insertArrangedSubview(pills, at: 0)
-            column.addArrangedSubview(pillsRow)
+            if pills.superview !== pillsRow {
+                pills.removeFromSuperview()
+                pillsRow.insertArrangedSubview(pills, at: 0)
+            }
+            if pillsRow.superview !== column {
+                column.addArrangedSubview(pillsRow)
+            }
             if pillsWidth > width { pills.axis = .vertical }
         }
     }

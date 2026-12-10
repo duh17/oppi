@@ -307,10 +307,15 @@ final class ModelPickerViewController: UIViewController, UICollectionViewDelegat
     // MARK: - Headers
 
     private func refreshHeaders() {
-        for indexPath in list.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader) {
+        let visible = list.indexPathsForVisibleSupplementaryElements(ofKind: UICollectionView.elementKindSectionHeader)
+        guard !visible.isEmpty else { return }
+        for indexPath in visible {
             if let header = list.supplementaryView(forElementKind: UICollectionView.elementKindSectionHeader, at: indexPath) as? ModelPickerHeaderView {
                 configure(header, at: indexPath)
             }
+        }
+        UIView.performWithoutAnimation {
+            list.collectionViewLayout.invalidateLayout()
         }
     }
 
