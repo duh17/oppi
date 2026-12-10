@@ -178,16 +178,38 @@ const DEFAULT_FEED_INTERVAL_MS = 200;
 
 /** 200ms of s16le 16kHz mono. Yuwp E7 peeks first-text only while pending is in [0.9s, 1.2s]. */
 const STARTUP_FEED_MAX_BYTES = 6400;
-/** Leave startup after this much audio is successfully forwarded, even if Yuwp text stays empty. */
-const STARTUP_EXIT_FORWARDED_BYTES = 48_000;
 /** Retries for one unsent chunk before the take stops uploading and is marked incomplete. */
 const MAX_FEED_RETRIES = 3;
+/** Raw PCM rate: 16 kHz, 16-bit signed, mono. */
+const PCM_BYTES_PER_SECOND = 16_000 * 2;
 /**
- * Longest a stop may take. A stalled engine otherwise holds the user's take for up to four
- * 10 s feed attempts plus a 10 s final; past this the take ends with the text so far,
- * marked incomplete.
+ * Leave startup immediate-forward mode once first non-empty text arrives, or after
+ * this cap (6 s wall-clock or 6 s of forwarded PCM) if the take stays silent.
  */
-const STOP_DEADLINE_MS = 3_000;
+const STARTUP_FEED_MAX_MS = 6_000;
+const STARTUP_FEED_MAX_AUDIO_BYTES = 6 * PCM_BYTES_PER_SECOND;
+/**
+ * Floor and ceiling for how long `stop()` waits for drain + final transcription.
+ * Scales with the take's audio length so a long take on a slow final-pass model is
+ * not cut off and marked `stt_final_incomplete`, while short takes and stalled
+ * engines still settle quickly.
+ */
+const STOP_DEADLINE_MIN_MS = 3_000;
+const STOP_DEADLINE_MAX_MS = 60_000;
+/** Extra stop budget per millisecond of captured audio (200 ms per audio second). */
+const STOP_DEADLINE_AUDIO_RATIO = 0.2;
+
+export function computeStopDeadlineMs(audioBytes: number): number {
+  if (!Number.isFinite(audioBytes) || audioBytes <= 0) return STOP_DEADLINE_MIN_MS;
+  const audioMs = (audioBytes / PCM_BYTES_PER_SECOND) * 1_000;
+  return Math.min(
+    STOP_DEADLINE_MAX_MS,
+    Math.max(
+      STOP_DEADLINE_MIN_MS,
+      Math.round(STOP_DEADLINE_MIN_MS + audioMs * STOP_DEADLINE_AUDIO_RATIO),
+    ),
+  );
+}
 /** How long a `/v1/info` engine-model probe stays fresh across takes. */
 const ENGINE_MODEL_CACHE_TTL_MS = 15_000;
 
@@ -282,14 +304,18 @@ export class StreamingSttProvider implements SttProvider {
   private inFlightFlush: Promise<boolean> | null = null;
   /** Max time audio may sit in the proxy queue before forwarding upstream. */
   private feedIntervalMs: number;
-  /** True until the first nonempty transcript or 1.5s of successfully forwarded audio. */
+  /** True until the first nonempty transcript or the 6 s startup cap elapses. */
   private startupFeed = true;
+  /** Wall-clock start of the current startup immediate-forward window. */
+  private startupFeedStartedAt = 0;
   /** Bytes accepted by Yuwp during startup. Failed feeds are requeued, not counted. */
   private forwardedStartupBytes = 0;
   /** Failed uploads of the chunk now at the front of the queue. */
   private consecutiveFeedFailures = 0;
   /** Retried uploads this take, for telemetry. */
   private retriedFeeds = 0;
+  /** Total PCM bytes fed during the current take, used to scale the stop deadline. */
+  private totalAudioBytes = 0;
   /** A chunk exhausted its retries or the session could not be recreated: the take misses audio. */
   private audioLost = false;
   /** Frozen vocabulary for the current take. Never reused across different hints. */
@@ -340,9 +366,11 @@ export class StreamingSttProvider implements SttProvider {
     this.inFlightFlush = null;
     this.stopped = false;
     this.startupFeed = true;
+    this.startupFeedStartedAt = Date.now();
     this.forwardedStartupBytes = 0;
     this.consecutiveFeedFailures = 0;
     this.retriedFeeds = 0;
+    this.totalAudioBytes = 0;
     this.audioLost = false;
     this.contextApplied = false;
     this.takeContextualStrings =
@@ -379,6 +407,7 @@ export class StreamingSttProvider implements SttProvider {
       throw new SttSessionCreateError({ category: "invalid_response" });
     }
 
+    this.startupFeedStartedAt = Date.now();
     this.feedTimer = setInterval(() => void this.flushAudio(), this.feedIntervalMs);
     return { contextApplied: this.contextApplied };
   }
@@ -386,9 +415,13 @@ export class StreamingSttProvider implements SttProvider {
   feedAudio(pcm: Buffer): void {
     // After lost audio nothing more can reach the backend; buffering would only grow memory.
     if (this.stopped || this.audioLost) return;
+    this.totalAudioBytes += pcm.length;
     this.audioQueue.push(pcm);
-    // First startup audio must not wait for the coalesce timer; a large iOS
-    // dictation_ready dump would otherwise land as one >=1.5s Yuwp POST.
+    if (this.startupFeed && Date.now() - this.startupFeedStartedAt >= STARTUP_FEED_MAX_MS) {
+      this.startupFeed = false;
+    }
+    // Startup audio must not wait for the coalesce timer before first visible text
+    // arrives; a large iOS dictation_ready dump would otherwise land as one >=1.5s POST.
     // A chunk awaiting retry waits for the timer so retries stay spaced.
     if (this.startupFeed && this.sessionId && this.consecutiveFeedFailures === 0) {
       void this.flushAudio();
@@ -407,9 +440,10 @@ export class StreamingSttProvider implements SttProvider {
     }
 
     const take = this.takeAbort;
+    const deadlineMs = computeStopDeadlineMs(this.totalAudioBytes);
     const deadline = setTimeout(
-      () => take.abort(new Error(`stop exceeded ${STOP_DEADLINE_MS} ms`)),
-      STOP_DEADLINE_MS,
+      () => take.abort(new Error(`stop exceeded ${deadlineMs} ms`)),
+      deadlineMs,
     );
     try {
       return await this.finishTake(take.signal);
@@ -457,7 +491,7 @@ export class StreamingSttProvider implements SttProvider {
         (async () => {
           const res = await this.fetchFn(`${this.basePath}/${sessionId}`, {
             method: "DELETE",
-            signal: AbortSignal.any([AbortSignal.timeout(10_000), takeSignal]),
+            signal: takeSignal,
           });
           if (!res.ok) {
             await res.arrayBuffer().catch(() => undefined);
@@ -750,7 +784,9 @@ export class StreamingSttProvider implements SttProvider {
         const text = (data.text ?? "").trim();
         if (
           this.startupFeed &&
-          (text.length > 0 || this.forwardedStartupBytes >= STARTUP_EXIT_FORWARDED_BYTES)
+          (text.length > 0 ||
+            this.forwardedStartupBytes >= STARTUP_FEED_MAX_AUDIO_BYTES ||
+            Date.now() - this.startupFeedStartedAt >= STARTUP_FEED_MAX_MS)
         ) {
           this.startupFeed = false;
         }
@@ -797,6 +833,7 @@ export class StreamingSttProvider implements SttProvider {
         // No session (failed, or stop already began) leaves the requeued chunk nowhere to go.
         if (this.sessionId) {
           this.startupFeed = true;
+          this.startupFeedStartedAt = Date.now();
           this.forwardedStartupBytes = 0;
           // The new session's first text starts a new transcript, even if it repeats the old one.
           this.lastPreviewSignature = null;

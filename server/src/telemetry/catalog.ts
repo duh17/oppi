@@ -313,7 +313,10 @@ const TAGS = {
       "misconfigured",
       "capture_buffer_overflow",
       "bluetooth_route_lost",
+      "route_lost",
       "capture_pipeline_dead",
+      "engine_stopped",
+      "converter_failed",
       "unsupported_mime",
       "remote_error",
       "invalid_format",
@@ -1303,7 +1306,9 @@ const EVENTS = {
       audio_session_ms: OPT_MS,
       audio_start_ms: OPT_MS,
       // Split of audio_start_ms for providers that measure it (server dictation):
-      // engine_start_ms + first_audio_wait_ms = audio_start_ms.
+      // route_settle_ms + retry_ms + engine_start_ms + first_audio_wait_ms = audio_start_ms.
+      route_settle_ms: OPT_MS,
+      retry_ms: OPT_MS,
       engine_start_ms: OPT_MS,
       first_audio_wait_ms: OPT_MS,
       audio_sample_rate: OPT_COUNT,

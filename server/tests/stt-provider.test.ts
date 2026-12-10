@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DictationManager } from "../src/dictation-manager.js";
 import type { DictationServerMessage } from "../src/dictation-types.js";
 import {
+  computeStopDeadlineMs,
   SttSessionCreateError,
   StreamingSttProvider,
   type SttTranscriptUpdate,
@@ -89,9 +90,11 @@ function createBodies(calls: FetchCall[]): unknown[] {
   return calls.filter((c) => isCreate(c.url, c.method)).map((c) => c.jsonBody);
 }
 
-/** s16le 16kHz mono: 200ms = 6400 bytes, 0.9s = 28800, 1.2s = 38400, 1.5s = 48000. */
+/** s16le 16kHz mono: 200ms = 6400 bytes, 0.9s = 28800, 1.2s = 38400, 1.5s = 48000, 6s = 192000. */
 const STARTUP_FEED_BYTES = 6400;
-const STARTUP_EXIT_BYTES = 48_000;
+const PREVIEW_JUMP_BYTES = 48_000;
+const STARTUP_MAX_AUDIO_BYTES = 6 * 32_000;
+const STARTUP_MAX_DURATION_MS = 6_000;
 const PREVIEW_MIN_BYTES = 28_800;
 const PREVIEW_MAX_BYTES = 38_400;
 
@@ -125,7 +128,7 @@ function expectPreviewWindowVisited(sizes: number[]): void {
   let visited = false;
   for (const size of sizes) {
     if (!visited) {
-      expect(size).toBeLessThan(STARTUP_EXIT_BYTES);
+      expect(size).toBeLessThan(PREVIEW_JUMP_BYTES);
     }
     cumulative += size;
     if (cumulative > PREVIEW_MIN_BYTES && cumulative <= PREVIEW_MAX_BYTES) {
@@ -889,6 +892,66 @@ describe("StreamingSttProvider", () => {
       await expect(provider.stop()).resolves.toEqual({ text: "second take" });
       expect(tokens).toEqual(["second"]);
     });
+
+    it("scales the stop deadline with take length (3 s floor, 60 s cap)", () => {
+      expect(computeStopDeadlineMs(0)).toBe(3_000);
+      expect(computeStopDeadlineMs(-100)).toBe(3_000);
+      // 30 s of 16 kHz mono s16le PCM -> 3 s + 6 s = 9 s
+      expect(computeStopDeadlineMs(30 * 32_000)).toBe(9_000);
+      // 60 s -> 3 s + 12 s = 15 s
+      expect(computeStopDeadlineMs(60 * 32_000)).toBe(15_000);
+      // 10 min -> capped at 60 s
+      expect(computeStopDeadlineMs(600 * 32_000)).toBe(60_000);
+    });
+
+    it("lets a long take finish a slow final pass beyond 3 s and 10 s without marking it incomplete", async () => {
+      const { fetchFn } = createMockFetch([
+        { match: isCreate, response: jsonResponse({ session_id: "s1" }) },
+        { match: isFeed, response: jsonResponse({ text: "long partial" }) },
+        {
+          match: isDelete,
+          response: async () => {
+            // 11 s exceeds both the old 3 s stop deadline and the old 10 s DELETE timeout,
+            // but fits inside a 60 s take's 15 s scaled deadline.
+            await new Promise((resolve) => setTimeout(resolve, 11_000));
+            return jsonResponse({ text: "long complete final" })();
+          },
+        },
+      ]);
+      const provider = makeProvider(fetchFn);
+      await provider.start();
+      // Feed 60 s of 16 kHz mono s16le PCM (60 * 32_000 bytes).
+      provider.feedAudio(Buffer.alloc(60 * 32_000));
+      await vi.advanceTimersByTimeAsync(1_000);
+
+      const stopped = provider.stop();
+      expect(await settleWithin(stopped, 12_000)).not.toBeNull();
+      await expect(stopped).resolves.toEqual({ text: "long complete final" });
+    });
+
+    it("resets the scaled stop deadline back to the 3 s floor on a subsequent short take", async () => {
+      let takeIndex = 0;
+      const engine = stallingEngine((url, method) => takeIndex === 2 && isDelete(url, method));
+      const provider = makeProvider(engine.fetchFn);
+
+      takeIndex = 1;
+      await provider.start();
+      provider.feedAudio(Buffer.alloc(60 * 32_000));
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(provider.stop()).resolves.toEqual({ text: "hello world" });
+
+      takeIndex = 2;
+      await provider.start();
+      provider.feedAudio(Buffer.from([1, 2]));
+      await vi.advanceTimersByTimeAsync(100);
+      const stopped = provider.stop();
+      const elapsed = await settleWithin(stopped, 3_100);
+      expect(elapsed).not.toBeNull();
+      await expect(stopped).resolves.toEqual({
+        text: "hello wor",
+        incomplete: "stt_final_incomplete",
+      });
+    });
   });
 
   describe("model label", () => {
@@ -1221,16 +1284,16 @@ describe("StreamingSttProvider", () => {
       await provider.stop();
     });
 
-    it("splits a >1.5s pre-ready burst so cumulative pending visits (0.9s, 1.2s] before a >=1.5s POST", async () => {
+    it("splits a pre-ready burst in 6400 B slices, visits (0.9s, 1.2s], and exits at the 6s audio cap", async () => {
       const { fetchFn, calls, maxFeedInFlight } = createRecordingFetch();
       const provider = makeProvider(fetchFn);
       await provider.start();
 
-      const burst = patternPcm(64_000);
+      const burst = patternPcm(STARTUP_MAX_AUDIO_BYTES + 16_000);
       provider.feedAudio(burst);
       await waitUntil(
-        () => concatFeedBodies(calls).length >= STARTUP_EXIT_BYTES,
-        "startup budget forwarded",
+        () => concatFeedBodies(calls).length >= STARTUP_MAX_AUDIO_BYTES,
+        "startup 6s audio cap forwarded",
       );
 
       const startupSizes = feedPcmCalls(calls).map((c) => c.bodyLength ?? 0);
@@ -1301,16 +1364,77 @@ describe("StreamingSttProvider", () => {
       await provider.stop();
     });
 
-    it("exits startup after 1.5s of successfully forwarded empty-text audio", async () => {
+    it("keeps immediate-forward active past 1.5s until first nonempty text arrives", async () => {
+      // 2.5 s of 100 ms chunks (3200 B each) before text appears on chunk 25 — well past
+      // the old 48,000 B (1.5 s) exit threshold.
+      const chunkBytes = 3200;
+      const textSeq = 25;
+      const { fetchFn, calls } = createRecordingFetch({
+        feedText: (seq) => (seq >= textSeq ? "hello" : ""),
+      });
+      const provider = new StreamingSttProvider({ endpoint: BASE, model: "test-model" }, fetchFn);
+      await provider.start();
+
+      for (let i = 0; i < textSeq; i++) {
+        provider.feedAudio(patternPcm(chunkBytes, i * chunkBytes));
+        // Must forward immediately without advancing the 200ms coalesce timer.
+        await waitUntil(() => feedPcmCalls(calls).length === i + 1, `immediate feed ${i + 1}`);
+        vi.advanceTimersByTime(100);
+      }
+      expect(concatFeedBodies(calls).length).toBe(textSeq * chunkBytes);
+      expect(concatFeedBodies(calls).length).toBeGreaterThan(PREVIEW_JUMP_BYTES);
+
+      // Once first non-empty text arrived, subsequent chunks coalesce on the 200ms timer.
+      const tail1 = patternPcm(64, textSeq * chunkBytes);
+      const tail2 = patternPcm(64, textSeq * chunkBytes + 64);
+      provider.feedAudio(tail1);
+      provider.feedAudio(tail2);
+      await flush();
+      expect(feedPcmCalls(calls).length).toBe(textSeq);
+
+      vi.advanceTimersByTime(200);
+      await waitUntil(() => feedPcmCalls(calls).length === textSeq + 1, "post-text coalesce");
+      expect(feedPcmCalls(calls).at(-1)?.body?.equals(Buffer.concat([tail1, tail2]))).toBe(true);
+      await provider.stop();
+    });
+
+    it("exits startup after the 6s wall-clock cap when text stays empty", async () => {
+      const { fetchFn, calls } = createRecordingFetch();
+      const provider = new StreamingSttProvider({ endpoint: BASE, model: "test-model" }, fetchFn);
+      await provider.start();
+
+      // At 5.9 s with empty text, startup immediate-forward is still active.
+      vi.advanceTimersByTime(STARTUP_MAX_DURATION_MS - 100);
+      provider.feedAudio(patternPcm(3200, 0));
+      await waitUntil(() => feedPcmCalls(calls).length === 1, "immediate feed before 6s cap");
+
+      // At 6.0 s with empty text, startup exits and subsequent audio coalesces on the 200ms timer.
+      vi.advanceTimersByTime(100);
+      const feedsBeforeCap = feedPcmCalls(calls).length;
+      const tail = patternPcm(64, 3200);
+      provider.feedAudio(tail);
+      await flush();
+      expect(feedPcmCalls(calls).length).toBe(feedsBeforeCap);
+
+      vi.advanceTimersByTime(200);
+      await waitUntil(
+        () => feedPcmCalls(calls).length === feedsBeforeCap + 1,
+        "coalesced feed after 6s cap",
+      );
+      expect(feedPcmCalls(calls).at(-1)?.body?.equals(tail)).toBe(true);
+      await provider.stop();
+    });
+
+    it("exits startup after 6s of successfully forwarded empty-text audio", async () => {
       const { fetchFn, calls } = createRecordingFetch();
       const provider = makeProvider(fetchFn);
       await provider.start();
 
-      const silence = patternPcm(STARTUP_EXIT_BYTES);
+      const silence = patternPcm(STARTUP_MAX_AUDIO_BYTES);
       provider.feedAudio(silence);
       await waitUntil(
-        () => concatFeedBodies(calls).length >= STARTUP_EXIT_BYTES,
-        "silence startup budget",
+        () => concatFeedBodies(calls).length >= STARTUP_MAX_AUDIO_BYTES,
+        "silence 6s startup cap",
       );
       expect(concatFeedBodies(calls).equals(silence)).toBe(true);
       const feedsAfterExit = feedPcmCalls(calls).length;
@@ -1319,7 +1443,7 @@ describe("StreamingSttProvider", () => {
       );
       expectPreviewWindowVisited(feedPcmCalls(calls).map((c) => c.bodyLength ?? 0));
 
-      const tail = patternPcm(64, STARTUP_EXIT_BYTES);
+      const tail = patternPcm(64, STARTUP_MAX_AUDIO_BYTES);
       provider.feedAudio(tail);
       await flush();
       expect(feedPcmCalls(calls).length).toBe(feedsAfterExit);
@@ -1394,29 +1518,32 @@ describe("StreamingSttProvider", () => {
       expect(maxFeedInFlight()).toBe(1);
     });
 
-    it("resets the startup budget when a 404 recreates the Yuwp session", async () => {
-      const { fetchFn, calls } = createRecordingFetch({ notFoundSeq: 8 });
+    it("resets the startup window when a 404 recreates the Yuwp session", async () => {
+      const { fetchFn, calls } = createRecordingFetch({ notFoundSeq: 2 });
       const provider = makeProvider(fetchFn);
       await provider.start();
 
-      provider.feedAudio(patternPcm(STARTUP_FEED_BYTES * 7));
-      await waitUntil(() => feedPcmCalls(calls).length === 7, "seven startup slices");
-      expect(feedPcmCalls(calls).every((c) => c.bodyLength === STARTUP_FEED_BYTES)).toBe(true);
+      // Advance past the 6s wall-clock cap so startupFeed is off before the 404 hits.
+      provider.feedAudio(patternPcm(STARTUP_FEED_BYTES));
+      await waitUntil(() => feedPcmCalls(calls).length === 1, "initial startup slice");
+      vi.advanceTimersByTime(STARTUP_MAX_DURATION_MS);
 
-      provider.feedAudio(patternPcm(STARTUP_FEED_BYTES, STARTUP_FEED_BYTES * 7));
+      provider.feedAudio(patternPcm(STARTUP_FEED_BYTES, STARTUP_FEED_BYTES));
+      await vi.advanceTimersByTimeAsync(100);
       await waitUntil(
         () => calls.filter((c) => isCreate(c.url, c.method)).length === 2,
         "session recreate after 404",
       );
 
       const feedsBeforeBurst = feedPcmCalls(calls).length;
-      const burst = patternPcm(STARTUP_EXIT_BYTES, STARTUP_FEED_BYTES * 8);
+      const burst = patternPcm(PREVIEW_JUMP_BYTES, STARTUP_FEED_BYTES * 2);
       provider.feedAudio(burst);
-      // The refused slice is retried on the next tick, ahead of the burst.
+      // The refused slice is retried on the next tick, ahead of the burst, and startup
+      // slicing is active again on the recreated session.
       await vi.advanceTimersByTimeAsync(100);
       await waitUntil(
         () =>
-          feedPcmCalls(calls).length >= feedsBeforeBurst + STARTUP_EXIT_BYTES / STARTUP_FEED_BYTES,
+          feedPcmCalls(calls).length >= feedsBeforeBurst + PREVIEW_JUMP_BYTES / STARTUP_FEED_BYTES,
         "post-recreate startup slices",
       );
 

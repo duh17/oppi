@@ -35,6 +35,8 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     private let readinessTask: Task<DictationProviderInfo?, Error>
     /// Recording-scoped message stream, routed from the active dictation transport.
     private let recordingMessages: AsyncStream<ServerMessage>
+    /// Releases the provider-created message route when this session finishes.
+    private var onCleanup: (() -> Void)?
     private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
     private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
     private var messageListenTask: Task<Void, Never>?
@@ -48,6 +50,8 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     /// plus scheduling slack. Crossing either queue bound fails the whole take.
     nonisolated static let preReadyPCMByteLimit = 512 * 1024
     private var audioEngine: AVAudioEngine?
+    private var audioConverter: AVAudioConverter?
+    private var audioTargetFormat: AVAudioFormat?
     private var audioLevelTask: Task<Void, Never>?
     private var hasCapturedAudio = false
     #if os(iOS)
@@ -77,11 +81,13 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     init(
         transport: any DictationTransport,
         readinessTask: Task<DictationProviderInfo?, Error>,
-        messages: AsyncStream<ServerMessage>
+        messages: AsyncStream<ServerMessage>,
+        onCleanup: (() -> Void)? = nil
     ) {
         self.transport = transport
         self.readinessTask = readinessTask
         self.recordingMessages = messages
+        self.onCleanup = onCleanup
 
         let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self)
         self.events = events
@@ -106,24 +112,29 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         startMessageListener()
         let analyzerStartMs = analyzerStart.elapsedMs()
 
-        // Start audio engine with conversion to 16kHz mono
-        // audio_start splits into engine_start (to the last engine start()
-        // returning) and first_audio_wait (the rest), so they sum to audio_start.
-        let audioStart = ContinuousClock.now
-        var engineStarted = audioStart
+        // Start audio engine with conversion to 16kHz mono.
+        // audio_start splits into route_settle, retry, engine_start, and
+        // first_audio_wait so they sum to audio_start.
         // Only this first start may wait for a headset route; rebuilds never do.
-        try await startAudioCapture(waitForPreferredRoute: true, onEngineStarted: { engineStarted = ContinuousClock.now })
-        let audioStartMs = audioStart.elapsedMs()
-        let engineStartMs = audioStart.elapsedMs(until: engineStarted)
+        let captureTimings: DictationAudioEngineHelper.CaptureStartTimings
+        do {
+            captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
+        } catch is CancellationError {
+            if let terminalError { throw terminalError }
+            throw CancellationError()
+        }
+        if let terminalError { throw terminalError }
 
         // Consume tap audio immediately; readiness gates sending, not capture.
         startAudioDrainTask()
 
         return VoiceSessionStartTimings(
             analyzerStartMs: analyzerStartMs,
-            audioStartMs: audioStartMs,
-            engineStartMs: engineStartMs,
-            firstAudioWaitMs: max(0, audioStartMs - engineStartMs)
+            audioStartMs: captureTimings.audioStartMs,
+            routeSettleMs: captureTimings.routeSettleMs,
+            retryMs: captureTimings.retryMs,
+            engineStartMs: captureTimings.engineStartMs,
+            firstAudioWaitMs: captureTimings.firstAudioWaitMs
         )
     }
 
@@ -131,7 +142,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         guard !stopped, audioContinuation != nil else {
             throw VoiceInputError.audioCaptureUnavailable
         }
-        stopAudioEngine()
+        stopAudioEngine(flush: true)
         try await startAudioCapture(replacingStream: false)
         if let audioEngine {
             captureMetadata = DictationAudioEngineHelper.captureMetadata(engine: audioEngine)
@@ -144,7 +155,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         stopped = true
         defer { cleanup() }
 
-        stopAudioEngine()
+        stopAudioEngine(flush: true)
         // Readiness closes the drain after its marker when Stop arrives first.
         // A terminal failure can also close it immediately, without waiting for
         // a readiness task or receive stream that can no longer deliver a final.
@@ -172,7 +183,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         guard !stopped else { return }
         stopped = true
 
-        stopAudioEngine()
+        stopAudioEngine(flush: false)
         audioContinuation?.finish()
         audioContinuation = nil
 
@@ -205,11 +216,11 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     /// PCM chunks are yielded into `pendingAudioStream` via `audioContinuation`.
     /// `AsyncStream.Continuation.yield()` is thread-safe and safe to call
     /// directly from the RT audio thread without dispatch indirection.
+    @discardableResult
     private func startAudioCapture(
         replacingStream: Bool = true,
-        waitForPreferredRoute: Bool = false,
-        onEngineStarted: () -> Void = {}
-    ) async throws {
+        waitForPreferredRoute: Bool = false
+    ) async throws -> DictationAudioEngineHelper.CaptureStartTimings {
         #if os(iOS)
         // The wait for a pending headset ends at the first route change after it
         // began — excluding `.categoryChange` (reason 3) — whatever the destination:
@@ -227,19 +238,18 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         #else
         let hfpRoute = { DictationAudioEngineHelper.PreferredHFPRoute.notPreferred }
         #endif
-        try await DictationAudioEngineHelper.startWithFirstAudio(
+        let timings = try await DictationAudioEngineHelper.startWithFirstAudio(
             start: { try self.startCaptureAttempt(replacingStream: replacingStream) },
-            didStartEngine: onEngineStarted,
             hasAudio: { self.hasCapturedAudio },
             isRunning: { self.audioEngine?.isRunning == true },
             stop: {
-                self.stopAudioEngine()
+                self.stopAudioEngine(flush: false)
                 guard replacingStream else { return }
                 self.audioContinuation?.finish()
                 self.audioContinuation = nil
                 self.pendingAudioStream = nil
             },
-            isCancelled: { self.stopped },
+            isCancelled: { self.stopped || self.terminalError != nil },
             waitForPreferredRoute: waitForPreferredRoute,
             hfpRoute: hfpRoute
         )
@@ -248,6 +258,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
             ClientLog.info("VoiceInput", "Dictation audio engine started", metadata: captureMetadata ?? [:])
         }
         logger.info("Audio capture delivering PCM (16kHz, 16-bit, mono)")
+        return timings
     }
 
     #if os(iOS)
@@ -283,15 +294,17 @@ final class OppiDictationSession: VoiceTranscriptionSession {
             throw VoiceInputError.internalError("Dictation audio stream missing")
         }
 
-        let (engine, levelStream) = try DictationAudioEngineHelper.startEngine(
+        let started = try DictationAudioEngineHelper.startEngine(
             audioContinuation: audioContinuation,
             events: eventContinuation
         )
-        self.audioEngine = engine
+        self.audioEngine = started.engine
+        self.audioConverter = started.converter
+        self.audioTargetFormat = started.targetFormat
 
         // Drain level stream in the background (inherits MainActor from class)
         audioLevelTask = Task { [weak self] in
-            for await level in levelStream {
+            for await level in started.audioLevels {
                 guard !Task.isCancelled else { return }
                 self?.hasCapturedAudio = true
                 self?.audioLevelContinuation.yield(level)
@@ -390,12 +403,25 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         }
     }
 
-    private func stopAudioEngine() {
+    private func stopAudioEngine(flush: Bool) {
         audioLevelTask?.cancel()
         audioLevelTask = nil
-        audioEngine?.stop()
         audioEngine?.inputNode.removeTap(onBus: 0)
+        audioEngine?.stop()
         audioEngine = nil
+
+        let converter = audioConverter
+        let targetFormat = audioTargetFormat
+        audioConverter = nil
+        audioTargetFormat = nil
+
+        guard flush, terminalError == nil, let audioContinuation else { return }
+        DictationAudioEngineHelper.flushPendingAudio(
+            converter: converter,
+            targetFormat: targetFormat,
+            into: audioContinuation,
+            events: eventContinuation
+        )
     }
 
     // MARK: - PCM Conversion
@@ -459,7 +485,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
                 case .dictationError(let error, let fatal):
                     logger.error("Dictation error (fatal=\(fatal)): \(error, privacy: .public)")
                     if fatal {
-                        failSession(VoiceInputError.internalError("Server error: \(error)"))
+                        failSession(VoiceInputError.remoteServerError("Server error: \(error)"))
                         return
                     }
 
@@ -510,7 +536,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     }
 
     nonisolated private static func disconnectError() -> VoiceInputError {
-        .internalError("Dictation connection lost")
+        .dictationConnectionLost
     }
 
     nonisolated private static func surfacedDisconnectError(for error: Error) -> Error {
@@ -544,6 +570,9 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         lastTranscriptUpdate = nil
         eventContinuation.finish()
         audioLevelContinuation.finish()
+        let cleanupHook = onCleanup
+        onCleanup = nil
+        cleanupHook?()
         transport.closeDictationTransport()
     }
 }
@@ -585,6 +614,12 @@ extension OppiDictationSession {
         return AudioEngineHelper.enqueueCaptureInput(
             DictationAudioInput.pcm(data), into: audioContinuation, events: eventContinuation
         )
+    }
+
+    // periphery:ignore - production converter flush on stop/cancel, without microphone hardware
+    func _installConverterForTesting(_ converter: AVAudioConverter, targetFormat: AVAudioFormat) {
+        audioConverter = converter
+        audioTargetFormat = targetFormat
     }
 
     // periphery:ignore - production tap conversion and terminal publisher, without microphone hardware
@@ -698,18 +733,28 @@ enum DictationAudioEngineHelper {
         #endif
     }
 
+    struct CaptureStartTimings: Sendable, Equatable {
+        let routeSettleMs: Int
+        let retryMs: Int
+        let engineStartMs: Int
+        let firstAudioWaitMs: Int
+        let audioStartMs: Int
+    }
+
     @MainActor
+    @discardableResult
     static func startWithFirstAudio(
         start: () throws -> Void,
-        didStartEngine: () -> Void = {},
         hasAudio: () -> Bool,
         isRunning: () -> Bool,
         stop: () -> Void,
         isCancelled: () -> Bool,
         waitForPreferredRoute: Bool = false,
         hfpRoute: () -> PreferredHFPRoute = { preferredHFPRoute() },
-        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
-    ) async throws {
+        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        now: () -> ContinuousClock.Instant = { .now }
+    ) async throws -> CaptureStartTimings {
+        let totalStart = now()
         // A headset route switches after activation returns. An engine started
         // before the switch captures the built-in mic, gets no audio, and is
         // stopped by the route change. Wait (bounded) so the first start is the
@@ -730,6 +775,14 @@ enum DictationAudioEngineHelper {
             metadata["polls"] = String(polls)
             ClientLog.info("VoiceInput", "Waited for preferred Bluetooth route", metadata: metadata)
         }
+        let routeSettled = now()
+        let routeSettleMs = max(0, totalStart.elapsedMs(until: routeSettled))
+
+        // Preserve attempt 0's engine start duration when attempt 0 succeeded in
+        // starting the engine but failed waiting for first audio, so attempt 1
+        // does not overwrite attempt 0's timing or fold retry wait into engineStartMs.
+        var firstAttemptEngineStartMs: Int?
+
         // A hardware format change can stop AVAudioEngine during start(),
         // without start() throwing. Require a running engine AND real tap audio.
         // Rebuild once on the same route, outside any configuration-change
@@ -740,19 +793,53 @@ enum DictationAudioEngineHelper {
             // Only an attempt that began on the headset can lose it; one that
             // began elsewhere keeps the engine-state and timeout checks alone.
             let startedOnHeadset = hfpRoute() == .active
+            let attemptStart = now()
             do {
                 try start()
-                didStartEngine()
+                let engineStarted = now()
+                let thisEngineStartMs = max(0, attemptStart.elapsedMs(until: engineStarted))
+                if attempt == 0 {
+                    firstAttemptEngineStartMs = thisEngineStartMs
+                }
+
+                func finishTimings() -> CaptureStartTimings {
+                    let done = now()
+                    let engineStartMs: Int
+                    let retryMs: Int
+                    if attempt == 0 {
+                        engineStartMs = thisEngineStartMs
+                        retryMs = 0
+                    } else if let firstStart = firstAttemptEngineStartMs {
+                        engineStartMs = firstStart
+                        retryMs = max(0, routeSettled.elapsedMs(until: engineStarted) - firstStart)
+                    } else {
+                        engineStartMs = thisEngineStartMs
+                        retryMs = max(0, routeSettled.elapsedMs(until: attemptStart))
+                    }
+                    let totalMs = max(
+                        routeSettleMs + retryMs + engineStartMs,
+                        totalStart.elapsedMs(until: done)
+                    )
+                    let firstAudioWaitMs = max(0, totalMs - routeSettleMs - retryMs - engineStartMs)
+                    return CaptureStartTimings(
+                        routeSettleMs: routeSettleMs,
+                        retryMs: retryMs,
+                        engineStartMs: engineStartMs,
+                        firstAudioWaitMs: firstAudioWaitMs,
+                        audioStartMs: totalMs
+                    )
+                }
+
                 // engine.start() blocks MainActor; the RT tap can queue first
                 // PCM before the level latch runs. Yield so already-delivered
                 // audio can complete without a poll bucket.
-                if hasAudio() { return }
+                if hasAudio() { return finishTimings() }
                 await Task.yield()
                 for _ in 0..<firstAudioPollAttempts {
                     try Task.checkCancellation()
                     guard !isCancelled() else { throw CancellationError() }
                     guard isRunning() else { break }
-                    if hasAudio() { return }
+                    if hasAudio() { return finishTimings() }
                     // Route left the headset: no audio will arrive, so end the
                     // attempt now instead of polling out the full window.
                     if startedOnHeadset, hfpRoute() != .active {
@@ -777,12 +864,20 @@ enum DictationAudioEngineHelper {
                 try await sleep(.milliseconds(250))
             }
         }
+        throw VoiceInputError.audioCaptureUnavailable
+    }
+
+    struct StartedEngine {
+        let engine: AVAudioEngine
+        let audioLevels: AsyncStream<VoiceSpectrumFrame>
+        let converter: AVAudioConverter?
+        let targetFormat: AVAudioFormat
     }
 
     static func startEngine(
         audioContinuation: AsyncStream<DictationAudioInput>.Continuation,
         events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
-    ) throws -> (AVAudioEngine, AsyncStream<VoiceSpectrumFrame>) {
+    ) throws -> StartedEngine {
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
@@ -794,13 +889,13 @@ enum DictationAudioEngineHelper {
             channels: 1,
             interleaved: false
         ) else {
-            throw VoiceInputError.internalError("Cannot create 16kHz mono format")
+            throw VoiceInputError.invalidAudioFormat("Cannot create 16kHz mono format")
         }
 
         let converter: AVAudioConverter?
         if inputFormat != targetFormat {
             guard let audioConverter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-                throw VoiceInputError.internalError("Cannot create dictation audio converter")
+                throw VoiceInputError.audioConverterFailed("Cannot create dictation audio converter")
             }
             converter = audioConverter
         } else {
@@ -845,7 +940,63 @@ enum DictationAudioEngineHelper {
             levelContinuation.finish()
             throw error
         }
-        return (engine, levelStream)
+        return StartedEngine(
+            engine: engine,
+            audioLevels: levelStream,
+            converter: converter,
+            targetFormat: targetFormat
+        )
+    }
+
+    /// Drains converter remainder after the mic tap is removed. Bounded so a stuck
+    /// converter cannot hang stop. Tail flush failure is logged rather than failing
+    /// the take so `stop()` still sends `dictation_stop` and keeps the server final.
+    static func flushPendingAudio(
+        converter: AVAudioConverter?,
+        targetFormat: AVAudioFormat?,
+        into audioContinuation: AsyncStream<DictationAudioInput>.Continuation,
+        events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation,
+        allocateBuffer: (AVAudioFormat, AVAudioFrameCount) -> AVAudioPCMBuffer? = {
+            AVAudioPCMBuffer(pcmFormat: $0, frameCapacity: $1)
+        }
+    ) {
+        guard let converter, let targetFormat else { return }
+
+        do {
+            for _ in 0..<8 {
+                guard let output = allocateBuffer(targetFormat, 4_096) else {
+                    throw VoiceInputError.audioConverterFailed("Cannot allocate dictation converter flush buffer")
+                }
+                var error: NSError?
+                let status = converter.convert(to: output, error: &error) { _, outStatus in
+                    outStatus.pointee = .endOfStream
+                    return nil
+                }
+                if let error { throw error }
+                guard status != .error else {
+                    throw VoiceInputError.audioConverterFailed("Dictation audio converter flush failed")
+                }
+                if output.frameLength > 0 {
+                    let pcmData = OppiDictationSession.convertToInt16PCM(buffer: output)
+                    guard !pcmData.isEmpty else {
+                        throw VoiceInputError.audioConverterFailed("Microphone PCM data unavailable")
+                    }
+                    guard AudioEngineHelper.enqueueCaptureInput(
+                        DictationAudioInput.pcm(pcmData), into: audioContinuation, events: events
+                    ) else {
+                        return
+                    }
+                }
+                if status != .haveData { return }
+            }
+            throw VoiceInputError.audioConverterFailed("Dictation audio converter did not finish flushing")
+        } catch {
+            var metadata = sessionRouteMetadata()
+            metadata["error_domain"] = (error as NSError).domain
+            metadata["error_code"] = String((error as NSError).code)
+            ClientLog.warning("VoiceInput", "Dictation audio converter flush failed; continuing stop", metadata: metadata)
+            logger.warning("Dictation audio converter flush failed: \(error.localizedDescription, privacy: .public)")
+        }
     }
 
     /// Returns only successfully queued PCM for the tap's delivery heartbeat.
@@ -874,7 +1025,7 @@ enum DictationAudioEngineHelper {
             guard outputBuffer.frameLength > 0 else { return nil }
             let pcmData = OppiDictationSession.convertToInt16PCM(buffer: outputBuffer)
             guard !pcmData.isEmpty else {
-                throw VoiceInputError.internalError("Microphone PCM data unavailable")
+                throw VoiceInputError.audioConverterFailed("Microphone PCM data unavailable")
             }
             // A queued PCM chunk is real capture, including before readiness.
             guard AudioEngineHelper.enqueueCaptureInput(

@@ -60,8 +60,12 @@ struct VoiceProviderPreparation {
 struct VoiceSessionStartTimings: Sendable {
     let analyzerStartMs: Int
     let audioStartMs: Int
-    /// Split of `audioStartMs`: begin of audio start until the engine's last
-    /// `start()` returned. Nil when the provider does not measure the split.
+    /// Split of `audioStartMs`: bounded wait for a preferred Bluetooth HFP route to settle.
+    let routeSettleMs: Int?
+    /// Split of `audioStartMs`: failed capture attempt + retry backoff (0 when first attempt succeeds).
+    let retryMs: Int?
+    /// Split of `audioStartMs`: pure `AVAudioEngine.start()` duration, excluding route settle and retries.
+    /// Nil when the provider does not measure the split.
     let engineStartMs: Int?
     /// Split of `audioStartMs`: engine started until first real buffer accepted.
     let firstAudioWaitMs: Int?
@@ -69,11 +73,15 @@ struct VoiceSessionStartTimings: Sendable {
     init(
         analyzerStartMs: Int,
         audioStartMs: Int,
+        routeSettleMs: Int? = nil,
+        retryMs: Int? = nil,
         engineStartMs: Int? = nil,
         firstAudioWaitMs: Int? = nil
     ) {
         self.analyzerStartMs = analyzerStartMs
         self.audioStartMs = audioStartMs
+        self.routeSettleMs = routeSettleMs
+        self.retryMs = retryMs
         self.engineStartMs = engineStartMs
         self.firstAudioWaitMs = firstAudioWaitMs
     }

@@ -324,8 +324,11 @@ struct VoiceInputManagerTests {
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
         session.startTimings = VoiceSessionStartTimings(
-            analyzerStartMs: 11, audioStartMs: 22,
-            engineStartMs: measured ? 7 : nil, firstAudioWaitMs: measured ? 15 : nil
+            analyzerStartMs: 11, audioStartMs: 42,
+            routeSettleMs: measured ? 12 : nil,
+            retryMs: measured ? 8 : nil,
+            engineStartMs: measured ? 7 : nil,
+            firstAudioWaitMs: measured ? 15 : nil
         )
         // The mock reports fixed phase values; the sleep makes the real total
         // longer than the audio start it contains.
@@ -348,16 +351,20 @@ struct VoiceInputManagerTests {
         #expect(setups.count == 1)
         let fields = try #require(setups.first?.fields)
         #expect(fields["analyzer_start_ms"] == 11)
-        #expect(fields["audio_start_ms"] == 22)
+        #expect(fields["audio_start_ms"] == 42)
         let total = try #require(fields["total_ms"])
         #expect(total >= 40)
         if measured {
+            let routeSettle = try #require(fields["route_settle_ms"])
+            let retry = try #require(fields["retry_ms"])
             let engine = try #require(fields["engine_start_ms"])
             let wait = try #require(fields["first_audio_wait_ms"])
-            #expect(engine == 7 && wait == 15)
+            #expect(routeSettle == 12 && retry == 8 && engine == 7 && wait == 15)
             #expect(engine <= total && wait <= total)
-            #expect(engine + wait == fields["audio_start_ms"])
+            #expect(routeSettle + retry + engine + wait == fields["audio_start_ms"])
         } else {
+            #expect(fields["route_settle_ms"] == nil)
+            #expect(fields["retry_ms"] == nil)
             #expect(fields["engine_start_ms"] == nil)
             #expect(fields["first_audio_wait_ms"] == nil)
         }
@@ -1661,6 +1668,69 @@ struct VoiceInputManagerTests {
         #expect(event.tags?["interruption"] == interruption.rawValue)
         #expect(event.fields["kept_text"] == 1)
         #expect(event.fields["session_ms"] != nil)
+    }
+
+    @Test(arguments: [
+        ("disconnect", "not_connected"),
+        ("server_error", "remote_error"),
+        ("converter", "converter_failed"),
+        ("invalid_format", "invalid_format"),
+        ("engine_stopped", "engine_stopped"),
+        ("overflow", "capture_buffer_overflow"),
+        ("avfoundation", "avfoundation"),
+        ("osstatus", "avfoundation"),
+        ("non_bluetooth_route_lost", "route_lost"),
+        ("bluetooth_route_lost", "bluetooth_route_lost"),
+    ])
+    func dictationCaptureErrorClassifiesRealFailureCauses(cause: String, expectedKind: String) async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        let session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        let capture = TelemetryCapture()
+        try await capture.run {
+            try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
+            switch cause {
+            case "disconnect":
+                session.finishEvents(throwing: VoiceInputError.dictationConnectionLost)
+            case "server_error":
+                session.finishEvents(throwing: VoiceInputError.remoteServerError("Server error: boom"))
+            case "converter":
+                session.finishEvents(throwing: VoiceInputError.audioConverterFailed("flush failed"))
+            case "invalid_format":
+                session.finishEvents(throwing: VoiceInputError.invalidAudioFormat("0 Hz"))
+            case "engine_stopped":
+                session.finishEvents(throwing: VoiceInputError.audioCaptureUnavailable)
+            case "overflow":
+                session.finishEvents(throwing: VoiceInputError.captureBufferOverflow)
+            case "avfoundation":
+                session.finishEvents(throwing: NSError(domain: "com.apple.coreaudio.avfaudio", code: 1936094051))
+            case "osstatus":
+                session.finishEvents(throwing: NSError(domain: NSOSStatusErrorDomain, code: -50))
+            case "non_bluetooth_route_lost":
+                await manager.handleAudioRouteChange(
+                    rawReason: AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue,
+                    previousHadBluetooth: false
+                )
+            case "bluetooth_route_lost":
+                await manager.handleLostBluetoothRoute(
+                    rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+                    previousHadBluetooth: true
+                )
+            default:
+                Issue.record("Unknown cause \(cause)")
+            }
+            #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession })
+        }
+
+        let events = capture.events(named: AppDictationCaptureError.name)
+        #expect(events.count == 1)
+        #expect(events.first?.tags?["error_kind"] == expectedKind)
     }
 
     @Test(arguments: [false, true], ["route", "overflow", "overflow_stop", "analyzer", "transport_stop"])
@@ -3373,6 +3443,151 @@ struct VoiceInputManagerTests {
         await manager.cancelRecording()
         #expect(sessionB.cancelCallCount == 1)
         #expect(manager.state == .idle)
+    }
+
+    @Test func setServerCredentialsOnlyInvalidatesWhenCredentialsChange() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+
+        let serverProvider = MockVoiceProvider(id: .oppiServer, engine: .serverDictation)
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        manager.setEngineMode(.remote)
+
+        let credA = ServerCredentials(host: "alpha.test", port: 443, token: "tok-a", name: "alpha")
+        let credB = ServerCredentials(host: "beta.test", port: 443, token: "tok-b", name: "beta")
+        let connection = serverDictationConnection()
+        let baselineInvalidations = serverProvider.invalidateCacheCallCount
+
+        // First set changes nil -> credA: invalidates once.
+        _ = manager.activateConversationComposer(
+            serverId: "srv-a", sessionId: "chat-1", credentials: credA, connection: connection
+        )
+        #expect(serverProvider.invalidateCacheCallCount == baselineInvalidations + 1)
+
+        // Switching to another chat on the same server (unchanged credentials): no invalidation.
+        _ = manager.activateConversationComposer(
+            serverId: "srv-a", sessionId: "chat-2", credentials: credA, connection: connection
+        )
+        #expect(serverProvider.invalidateCacheCallCount == baselineInvalidations + 1)
+
+        // Setting identical credentials directly: no invalidation.
+        manager.setServerCredentials(credA)
+        #expect(serverProvider.invalidateCacheCallCount == baselineInvalidations + 1)
+
+        // Changing credentials invalidates immediately (OppiDictationProvider leaves handed-off takes intact).
+        manager.setServerCredentials(credB)
+        #expect(serverProvider.invalidateCacheCallCount == baselineInvalidations + 2)
+
+        // Clearing credentials invalidates once; clearing again does not.
+        manager.setServerCredentials(nil)
+        #expect(serverProvider.invalidateCacheCallCount == baselineInvalidations + 3)
+        manager.setServerCredentials(nil)
+        #expect(serverProvider.invalidateCacheCallCount == baselineInvalidations + 3)
+    }
+
+    @Test func fatalSessionErrorWhilePreparingModelReportsSetupErrorNotBackendDrop() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+
+        let session = MockVoiceSession()
+        let serverProvider = MockVoiceProvider(id: .oppiServer, engine: .serverDictation)
+        serverProvider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        session.startHandler = {
+            // Simulate a fast fatal server dictation_error arriving on session.events
+            // while VoiceInputManager is still in .preparingModel (e.g., during audio capture start).
+            session.finishEvents(throwing: VoiceInputError.remoteServerError("Server error: upstream down"))
+            _ = await waitForMainActorCondition(timeout: .seconds(1)) {
+                manager._testHasPendingStartupSessionError || manager.state != .preparingModel
+            }
+        }
+        manager.setEngineMode(.remote)
+        let connection = serverDictationConnection()
+        manager.setServerCredentials(ServerCredentials(host: "srv.test", port: 443, token: "t", name: "srv"))
+        manager.setServerConnection(connection)
+
+        var interruptedCalls = 0
+        let capture = TelemetryCapture()
+        var thrownError: Error?
+        await capture.run {
+            do {
+                try await manager.startRecording(
+                    keyboardLanguage: "en-US",
+                    source: "composer_mic",
+                    onInterrupted: { _ in interruptedCalls += 1 }
+                )
+            } catch {
+                thrownError = error
+            }
+        }
+
+        // Must surface as a setup error with the real remote_error kind, never as
+        // a mid-take backend_drop interruption + capture_error + setup cancelled.
+        #expect(thrownError is VoiceInputError)
+        #expect(interruptedCalls == 0)
+        #expect(manager.captureFailure == nil)
+        if case .error = manager.state {
+            // expected
+        } else {
+            Issue.record("Expected .error state after preparingModel setup failure, got \(manager.state)")
+        }
+
+        let setups = capture.events(named: "app.dictation_setup")
+        #expect(setups.count == 1)
+        #expect(setups.first?.tags?["status"] == "error")
+        #expect(setups.first?.tags?["error_kind"] == "remote_error")
+        #expect(capture.events(named: "app.dictation_interrupted").isEmpty)
+        #expect(capture.events(named: "app.dictation_capture_error").isEmpty)
+    }
+
+    @Test func fatalSessionErrorDuringPreparingModelWinsOverStartCancellationError() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+
+        let session = MockVoiceSession()
+        // Mirrors OppiDictationSession.startAudioCapture aborting with CancellationError
+        // once a fatal server error arrives while capture is still starting.
+        session.startError = CancellationError()
+
+        let serverProvider = MockVoiceProvider(id: .oppiServer, engine: .serverDictation)
+        serverProvider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        session.startHandler = {
+            session.finishEvents(throwing: VoiceInputError.remoteServerError("Server error: backend offline"))
+            _ = await waitForMainActorCondition(timeout: .seconds(1)) {
+                manager._testHasPendingStartupSessionError || manager.state != .preparingModel
+            }
+        }
+        manager.setEngineMode(.remote)
+        manager.setServerCredentials(ServerCredentials(host: "srv.test", port: 443, token: "t", name: "srv"))
+        manager.setServerConnection(serverDictationConnection())
+
+        let capture = TelemetryCapture()
+        var thrownError: Error?
+        await capture.run {
+            do {
+                try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
+            } catch {
+                thrownError = error
+            }
+        }
+
+        #expect(thrownError is VoiceInputError)
+        let setups = capture.events(named: "app.dictation_setup")
+        #expect(setups.count == 1)
+        #expect(setups.first?.tags?["status"] == "error")
+        #expect(setups.first?.tags?["error_kind"] == "remote_error")
+        #expect(capture.events(named: "app.dictation_interrupted").isEmpty)
+        #expect(capture.events(named: "app.dictation_capture_error").isEmpty)
     }
 
     private func resetVoicePreferences() {

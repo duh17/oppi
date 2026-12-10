@@ -231,7 +231,7 @@ final class AnalyzerInputBuffer: AsyncSequence, @unchecked Sendable {
 
     private static func copyPCM(_ buffer: AVAudioPCMBuffer) throws -> AVAudioPCMBuffer {
         guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength) else {
-            throw VoiceInputError.internalError("Cannot allocate microphone input buffer")
+            throw VoiceInputError.audioConverterFailed("Cannot allocate microphone input buffer")
         }
         copy.frameLength = buffer.frameLength
         let source = UnsafeMutableAudioBufferListPointer(buffer.mutableAudioBufferList)
@@ -239,7 +239,7 @@ final class AnalyzerInputBuffer: AsyncSequence, @unchecked Sendable {
         for (from, to) in zip(source, destination) {
             guard let sourceData = from.mData, let destinationData = to.mData,
                   from.mDataByteSize <= to.mDataByteSize else {
-                throw VoiceInputError.internalError("Cannot copy microphone input buffer")
+                throw VoiceInputError.audioConverterFailed("Cannot copy microphone input buffer")
             }
             destinationData.copyMemory(from: sourceData, byteCount: Int(from.mDataByteSize))
         }
@@ -384,7 +384,7 @@ enum AudioEngineHelper {
 
     static func validateInputFormat(_ format: AVAudioFormat) throws {
         guard format.sampleRate > 0, format.channelCount > 0 else {
-            throw VoiceInputError.internalError("Microphone input format unavailable")
+            throw VoiceInputError.invalidAudioFormat("Microphone input format unavailable")
         }
     }
 
@@ -401,7 +401,7 @@ enum AudioEngineHelper {
         do {
             for _ in 0..<8 {
                 guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 4_096) else {
-                    throw VoiceInputError.internalError("Cannot allocate microphone converter flush buffer")
+                    throw VoiceInputError.audioConverterFailed("Cannot allocate microphone converter flush buffer")
                 }
                 var error: NSError?
                 let status = converter.convert(to: output, error: &error) { _, outStatus in
@@ -410,7 +410,7 @@ enum AudioEngineHelper {
                 }
                 if let error { throw error }
                 guard status != .error else {
-                    throw VoiceInputError.internalError("Microphone audio converter flush failed")
+                    throw VoiceInputError.audioConverterFailed("Microphone audio converter flush failed")
                 }
                 if output.frameLength > 0 {
                     guard enqueueCaptureInput(AnalyzerInput(buffer: output), into: inputBuilder, events: events) else {
@@ -419,7 +419,7 @@ enum AudioEngineHelper {
                 }
                 if status != .haveData { return }
             }
-            throw VoiceInputError.internalError("Microphone audio converter did not finish flushing")
+            throw VoiceInputError.audioConverterFailed("Microphone audio converter did not finish flushing")
         } catch {
             failCaptureConversion(error, into: inputBuilder, events: events, flushing: true)
         }
@@ -490,7 +490,7 @@ enum AudioEngineHelper {
             Double(buffer.frameLength) * targetFormat.sampleRate / inputFormat.sampleRate
         ))
         guard let converted = allocateBuffer(targetFormat, frameCapacity) else {
-            throw VoiceInputError.internalError("Cannot allocate microphone conversion buffer")
+            throw VoiceInputError.audioConverterFailed("Cannot allocate microphone conversion buffer")
         }
         var error: NSError?
         // AVAudioConverter invokes this synchronously within convert; each tap
@@ -507,7 +507,7 @@ enum AudioEngineHelper {
         }
         if let error { throw error }
         guard status != .error else {
-            throw VoiceInputError.internalError("Microphone audio conversion failed")
+            throw VoiceInputError.audioConverterFailed("Microphone audio conversion failed")
         }
         return converted.frameLength > 0 ? converted : nil
     }
@@ -546,7 +546,7 @@ enum AudioEngineHelper {
             return PassthroughFeed(inputBuilder: inputBuilder, events: events)
         }
         guard let converter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-            throw VoiceInputError.internalError("Cannot create microphone audio converter")
+            throw VoiceInputError.audioConverterFailed("Cannot create microphone audio converter")
         }
         return LegacyConverterFeed(
             converter: converter,

@@ -54,6 +54,8 @@ struct VoiceSetupTimings: Sendable, Equatable {
     var audioSessionMs = 0
     var audioStartMs = 0
     /// Split of `audioStartMs`; nil when the provider does not measure it.
+    var routeSettleMs: Int?
+    var retryMs: Int?
     var engineStartMs: Int?
     var firstAudioWaitMs: Int?
     var totalMs = 0
@@ -108,6 +110,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             analyzerStartMs: includesPhases ? Double(max(0, timings.analyzerStartMs)) : nil,
             audioSessionMs: includesPhases ? Double(max(0, timings.audioSessionMs)) : nil,
             audioStartMs: includesPhases ? Double(max(0, timings.audioStartMs)) : nil,
+            routeSettleMs: includesPhases ? timings.routeSettleMs.map { Double(max(0, $0)) } : nil,
+            retryMs: includesPhases ? timings.retryMs.map { Double(max(0, $0)) } : nil,
             engineStartMs: includesPhases ? timings.engineStartMs.map { Double(max(0, $0)) } : nil,
             firstAudioWaitMs: includesPhases ? timings.firstAudioWaitMs.map { Double(max(0, $0)) } : nil,
             audioSampleRate: route.sampleRate,
@@ -244,6 +248,17 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
 }
 
 enum VoiceInputTelemetry {
+    /// Classifies voice capture and setup errors, mapping CoreAudio/AVAudioSession
+    /// `NSOSStatusErrorDomain` errors to `.avfoundation` without applying OSStatus
+    /// app-wide (where Security/Keychain also use `NSOSStatusErrorDomain`).
+    static func classifyCaptureError(_ error: Error) -> TelemetryTag.ErrorKind {
+        let kind = TelemetryErrorKind.classify(error)
+        if kind == .other, (error as NSError).domain == NSOSStatusErrorDomain {
+            return .avfoundation
+        }
+        return kind
+    }
+
     static func userFacingMessage(for error: Error) -> String {
         if let voiceError = error as? VoiceInputError,
            let description = voiceError.errorDescription,

@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 
 /// The one classifier from a thrown error to the catalog `error_kind`
@@ -58,6 +59,12 @@ enum TelemetryErrorKind {
         if error is DecodingError {
             return .decode
         }
-        return .other
+        let nsError = error as NSError
+        switch nsError.domain {
+        case AVFoundationErrorDomain, "com.apple.coreaudio.avfaudio":
+            return .avfoundation
+        default:
+            return .other
+        }
     }
 }

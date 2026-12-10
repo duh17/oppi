@@ -79,7 +79,9 @@ struct VoiceInputTelemetryTests {
         let event = take.setupEvent(
             timings: VoiceSetupTimings(
                 modelReadyMs: 40, transcriberCreateMs: 20, analyzerStartMs: 15,
-                audioSessionMs: 90, audioStartMs: 60, totalMs: 310
+                audioSessionMs: 90, audioStartMs: 60,
+                routeSettleMs: 18, retryMs: 12, engineStartMs: 10, firstAudioWaitMs: 20,
+                totalMs: 310
             ),
             includesPhases: true,
             status: .ok
@@ -88,6 +90,7 @@ struct VoiceInputTelemetryTests {
         #expect(event.fieldValues == [
             "total_ms": 310, "model_ready_ms": 40, "transcriber_create_ms": 20,
             "analyzer_start_ms": 15, "audio_session_ms": 90, "audio_start_ms": 60,
+            "route_settle_ms": 18, "retry_ms": 12, "engine_start_ms": 10, "first_audio_wait_ms": 20,
         ])
     }
 

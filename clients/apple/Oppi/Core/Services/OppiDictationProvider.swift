@@ -4,6 +4,141 @@ import OSLog
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "DictationProvider")
 
+/// Per-take dictation message router. Created during `prepareSession`, then handed off
+/// to `OppiDictationSession` in `makeSession` so provider-level cache invalidation never
+/// tears down a live take's transport routing.
+@MainActor
+private final class DictationMessageRoute {
+    let transport: any DictationTransport
+    let recordingMessages: AsyncStream<ServerMessage>
+
+    private var recordingContinuation: AsyncStream<ServerMessage>.Continuation?
+    private var routeTask: Task<Void, Never>?
+    private var readyContinuation: CheckedContinuation<DictationProviderInfo?, Error>?
+    private var readyTimeoutTask: Task<Void, Never>?
+    private var readyResult: Result<DictationProviderInfo?, Error>?
+    private var stopped = false
+
+    init(transport: any DictationTransport, messages: AsyncStream<ServerMessage>) {
+        self.transport = transport
+        let (recordingStream, recordingContinuation) = AsyncStream.makeStream(of: ServerMessage.self)
+        self.recordingMessages = recordingStream
+        self.recordingContinuation = recordingContinuation
+        startRouting(messages: messages)
+    }
+
+    private func startRouting(messages: AsyncStream<ServerMessage>) {
+        routeTask = Task { [weak self] in
+            for await message in messages {
+                guard !Task.isCancelled, let self, !self.stopped else { break }
+
+                // Resolve or latch readiness
+                if case .dictationReady(let provider, _) = message {
+                    resolveReadiness(.success(provider))
+                }
+
+                // Resolve or latch readiness on fatal error too
+                if case .dictationError(let errorMsg, let fatal) = message, fatal {
+                    resolveReadiness(.failure(VoiceInputError.remoteServerError("Server: \(errorMsg)")))
+                }
+
+                // Forward to recording stream
+                recordingContinuation?.yield(message)
+
+                // dictation_final ends this recording's stream
+                if case .dictationFinal = message {
+                    recordingContinuation?.finish()
+                    recordingContinuation = nil
+                }
+            }
+            // Explicit stop() cancels this task. Only a live route may terminate
+            // its recording on upstream EOF.
+            guard !Task.isCancelled, let self, !self.stopped else { return }
+            resolveReadiness(.failure(VoiceInputError.dictationConnectionLost))
+            recordingContinuation?.finish()
+            recordingContinuation = nil
+        }
+    }
+
+    private func resolveReadiness(_ result: Result<DictationProviderInfo?, Error>) {
+        guard !stopped, readyResult == nil else { return }
+        readyResult = result
+        readyTimeoutTask?.cancel()
+        readyTimeoutTask = nil
+        if let cont = readyContinuation {
+            readyContinuation = nil
+            cont.resume(with: result)
+        }
+    }
+
+    private func cancelWaitForReady() {
+        readyTimeoutTask?.cancel()
+        readyTimeoutTask = nil
+        if let cont = readyContinuation {
+            readyContinuation = nil
+            cont.resume(throwing: CancellationError())
+        }
+    }
+
+    /// Wait for `dictation_ready` from the server. Latches the per-take result so
+    /// messages arriving before `waitForReady` installs `readyContinuation` resolve
+    /// immediately instead of waiting out the timeout.
+    func waitForReady(timeout: Duration) async throws -> DictationProviderInfo? {
+        try Task.checkCancellation()
+        guard !stopped else {
+            throw VoiceInputError.dictationRoutingStopped
+        }
+        if let readyResult {
+            return try readyResult.get()
+        }
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DictationProviderInfo?, Error>) in
+                if Task.isCancelled {
+                    continuation.resume(throwing: CancellationError())
+                    return
+                }
+                guard !stopped else {
+                    continuation.resume(throwing: VoiceInputError.dictationRoutingStopped)
+                    return
+                }
+                if let readyResult {
+                    continuation.resume(with: readyResult)
+                    return
+                }
+                readyContinuation = continuation
+
+                readyTimeoutTask = Task { [weak self] in
+                    do { try await Task.sleep(for: timeout) } catch { return }
+                    self?.resolveReadiness(.failure(VoiceInputError.remoteRequestTimedOut))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor [weak self] in
+                self?.cancelWaitForReady()
+            }
+        }
+    }
+
+    func stop(closeTransport: Bool) {
+        guard !stopped else { return }
+        stopped = true
+        readyResult = nil
+        routeTask?.cancel()
+        routeTask = nil
+        recordingContinuation?.finish()
+        recordingContinuation = nil
+        readyTimeoutTask?.cancel()
+        readyTimeoutTask = nil
+        if closeTransport {
+            transport.closeDictationTransport()
+        }
+        if let cont = readyContinuation {
+            readyContinuation = nil
+            cont.resume(throwing: VoiceInputError.dictationRoutingStopped)
+        }
+    }
+}
+
 /// Voice transcription provider that streams audio to the Oppi server.
 ///
 /// Dictation uses the server-level `/dictation/stream` WebSocket directly.
@@ -12,15 +147,14 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
     nonisolated let id: VoiceProviderID = .oppiServer
     nonisolated let engine: VoiceInputManager.TranscriptionEngine = .serverDictation
 
-    /// Per-recording message stream. Created in `prepareSession`, consumed by the session.
-    private var activeRecordingMessages: AsyncStream<ServerMessage>?
-    /// Continuation for feeding dictation messages into the recording stream.
-    private var activeRecordingContinuation: AsyncStream<ServerMessage>.Continuation?
-    /// Background task that sends `dictation_start` and awaits `dictation_ready`.
-    private var activeReadinessTask: Task<DictationProviderInfo?, Error>?
-    /// Task consuming the active dictation transport.
-    private var dictationRouteTask: Task<Void, Never>?
-    private var activeTransport: (any DictationTransport)?
+    private struct PreparedTake {
+        let route: DictationMessageRoute
+        let readinessTask: Task<DictationProviderInfo?, Error>
+    }
+
+    /// Prepared but not yet handed off to an `OppiDictationSession`.
+    /// Cleared in `makeSession`; once handed off, the session owns the route.
+    private var preparedTake: PreparedTake?
 
 #if DEBUG
     var _makeDictationTransportForTesting: (() -> (transport: any DictationTransport, messages: AsyncStream<ServerMessage>))?
@@ -28,15 +162,20 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
 #endif
 
     func invalidateCache() {
-        activeReadinessTask?.cancel()
-        activeReadinessTask = nil
-        stopDictationRouting()
+        // Only clear an un-handed-off preparation. Already handed-off live
+        // sessions own their own route and must not be torn down here.
+        clearPreparedTake()
     }
 
     func cancelPreparation() {
-        activeReadinessTask?.cancel()
-        activeReadinessTask = nil
-        stopDictationRouting()
+        clearPreparedTake()
+    }
+
+    private func clearPreparedTake() {
+        guard let prepared = preparedTake else { return }
+        preparedTake = nil
+        prepared.readinessTask.cancel()
+        prepared.route.stop(closeTransport: true)
     }
 
     func prewarm(context _: VoiceProviderContext) async throws {
@@ -72,16 +211,10 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
         transport = client
         messageStream = client.connect()
 #endif
-        stopDictationRouting()
-        activeTransport = transport
+        clearPreparedTake()
 
-        // Subscribe to dictation messages before creating the recording stream.
-        let generation = startDictationRouting(messages: messageStream)
-
-        // Create a fresh per-recording message stream.
-        let (recordingStream, recordingContinuation) = AsyncStream.makeStream(of: ServerMessage.self)
-        self.activeRecordingMessages = recordingStream
-        self.activeRecordingContinuation = recordingContinuation
+        // Route incoming transport messages into a per-take stream owned by this route.
+        let route = DictationMessageRoute(transport: transport, messages: messageStream)
 
         // Fire readiness in the background. The session awaits this task before
         // flushing buffered audio, so the UI transitions to .recording immediately
@@ -100,143 +233,19 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
 
             // Wait for dictation_ready to arrive in the recording stream.
             // The message routing task yields it; we consume a copy here.
-            let info = try await waitForReady(generation: generation, timeout: readyTimeout)
+            let info = try await route.waitForReady(timeout: readyTimeout)
             logger.info(
                 "Dictation recording ready (stt=\(info?.sttProvider ?? "unknown", privacy: .public), model=\(info?.sttModel ?? "unknown", privacy: .public))"
             )
             return info
         }
-        self.activeReadinessTask = readinessTask
+        self.preparedTake = PreparedTake(route: route, readinessTask: readinessTask)
 
         return VoiceProviderPreparation(
             audioFormat: nil,
             modelPath: .dictationAudioWs,
             provider: Self.providerTelemetry()
         )
-    }
-
-    /// Wait for `dictation_ready` from the server by monitoring the dictation subscription.
-    /// Latches the per-take result so messages arriving before `waitForReady` installs
-    /// `readyContinuation` resolve immediately instead of waiting out the timeout.
-    private var readyContinuation: CheckedContinuation<DictationProviderInfo?, Error>?
-    private var readyTimeoutTask: Task<Void, Never>?
-    private var readyResult: Result<DictationProviderInfo?, Error>?
-    private var readinessGeneration = 0
-
-    private func resolveReadiness(_ result: Result<DictationProviderInfo?, Error>, generation: Int) {
-        guard generation == readinessGeneration, readyResult == nil else { return }
-        readyResult = result
-        readyTimeoutTask?.cancel()
-        readyTimeoutTask = nil
-        if let cont = readyContinuation {
-            readyContinuation = nil
-            cont.resume(with: result)
-        }
-    }
-
-    private func cancelWaitForReady(generation: Int) {
-        guard generation == readinessGeneration else { return }
-        readyTimeoutTask?.cancel()
-        readyTimeoutTask = nil
-        if let cont = readyContinuation {
-            readyContinuation = nil
-            cont.resume(throwing: CancellationError())
-        }
-    }
-
-    private func waitForReady(generation: Int, timeout: Duration) async throws -> DictationProviderInfo? {
-        try Task.checkCancellation()
-        guard generation == readinessGeneration else {
-            throw VoiceInputError.internalError("Dictation routing stopped")
-        }
-        if let readyResult {
-            return try readyResult.get()
-        }
-        return try await withTaskCancellationHandler {
-            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<DictationProviderInfo?, Error>) in
-                if Task.isCancelled {
-                    continuation.resume(throwing: CancellationError())
-                    return
-                }
-                guard generation == readinessGeneration else {
-                    continuation.resume(throwing: VoiceInputError.internalError("Dictation routing stopped"))
-                    return
-                }
-                if let readyResult {
-                    continuation.resume(with: readyResult)
-                    return
-                }
-                readyContinuation = continuation
-
-                readyTimeoutTask = Task { [weak self] in
-                    do { try await Task.sleep(for: timeout) } catch { return }
-                    self?.resolveReadiness(.failure(VoiceInputError.remoteRequestTimedOut), generation: generation)
-                }
-            }
-        } onCancel: {
-            Task { @MainActor [weak self] in
-                self?.cancelWaitForReady(generation: generation)
-            }
-        }
-    }
-
-    /// Start a task that consumes dictation messages from the active transport
-    /// and forwards them to the per-recording stream + resolves readiness.
-    @discardableResult
-    private func startDictationRouting(messages: AsyncStream<ServerMessage>) -> Int {
-        readinessGeneration += 1
-        let generation = readinessGeneration
-        readyResult = nil
-        dictationRouteTask = Task { [weak self] in
-            for await message in messages {
-                guard !Task.isCancelled, let self, self.readinessGeneration == generation else { break }
-
-                // Resolve or latch readiness
-                if case .dictationReady(let provider, _) = message {
-                    resolveReadiness(.success(provider), generation: generation)
-                }
-
-                // Resolve or latch readiness on fatal error too
-                if case .dictationError(let errorMsg, let fatal) = message, fatal {
-                    resolveReadiness(.failure(VoiceInputError.internalError("Server: \(errorMsg)")), generation: generation)
-                }
-
-                // Forward to recording stream
-                activeRecordingContinuation?.yield(message)
-
-                // dictation_final ends this recording's stream
-                if case .dictationFinal = message {
-                    activeRecordingContinuation?.finish()
-                    activeRecordingContinuation = nil
-                    activeRecordingMessages = nil
-                }
-            }
-            // Cancellation belongs to stopDictationRouting (possibly an older
-            // take). Only a live route may terminate its recording on upstream EOF.
-            guard !Task.isCancelled, let self, self.readinessGeneration == generation else { return }
-            resolveReadiness(.failure(VoiceInputError.internalError("Dictation connection lost")), generation: generation)
-            activeRecordingContinuation?.finish()
-            activeRecordingContinuation = nil
-        }
-        return generation
-    }
-
-    private func stopDictationRouting() {
-        readinessGeneration += 1
-        readyResult = nil
-        dictationRouteTask?.cancel()
-        dictationRouteTask = nil
-        activeRecordingContinuation?.finish()
-        activeRecordingContinuation = nil
-        activeRecordingMessages = nil
-        readyTimeoutTask?.cancel()
-        readyTimeoutTask = nil
-        activeTransport?.closeDictationTransport()
-        activeTransport = nil
-        if let cont = readyContinuation {
-            readyContinuation = nil
-            cont.resume(throwing: VoiceInputError.internalError("Dictation routing stopped"))
-        }
     }
 
     // MARK: - Telemetry
@@ -259,23 +268,17 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
         guard context.serverConnection != nil else {
             throw VoiceInputError.serverNotConnected
         }
-        guard let readinessTask = activeReadinessTask else {
-            throw VoiceInputError.internalError("Dictation readiness task not prepared")
+        guard let prepared = preparedTake else {
+            throw VoiceInputError.internalError("Dictation take not prepared")
         }
-        guard let recordingMessages = activeRecordingMessages else {
-            throw VoiceInputError.internalError("Dictation recording messages not prepared")
-        }
-        guard let transport = activeTransport else {
-            throw VoiceInputError.internalError("Dictation transport not prepared")
-        }
-        // Clear per-recording state — session now owns these.
-        activeReadinessTask = nil
-        activeRecordingMessages = nil
-        activeTransport = nil
+        // Clear per-recording state — session now owns the route and readiness task.
+        preparedTake = nil
+        let route = prepared.route
         return OppiDictationSession(
-            transport: transport,
-            readinessTask: readinessTask,
-            messages: recordingMessages
+            transport: route.transport,
+            readinessTask: prepared.readinessTask,
+            messages: route.recordingMessages,
+            onCleanup: { route.stop(closeTransport: false) }
         )
     }
 

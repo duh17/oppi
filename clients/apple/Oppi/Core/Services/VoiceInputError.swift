@@ -5,6 +5,11 @@ enum VoiceInputError: LocalizedError {
     case microphoneHeldByLiveVoice
     case audioCaptureUnavailable
     case captureBufferOverflow
+    case invalidAudioFormat(String)
+    case audioConverterFailed(String)
+    case dictationConnectionLost
+    case dictationRoutingStopped
+    case remoteServerError(String)
     case microphonePermissionDenied
     case localeNotSupported(String)
     case serverNotConnected
@@ -18,8 +23,22 @@ enum VoiceInputError: LocalizedError {
 
     var telemetryKind: TelemetryTag.ErrorKind {
         switch self {
+        case .audioCaptureUnavailable:
+            .engineStopped
         case .captureBufferOverflow:
             .captureBufferOverflow
+        case .invalidAudioFormat:
+            .invalidFormat
+        case .audioConverterFailed:
+            .converterFailed
+        case .dictationConnectionLost, .dictationRoutingStopped:
+            .notConnected
+        case .remoteServerError:
+            .remoteError
+        case .microphonePermissionDenied:
+            .auth
+        case .localeNotSupported, .serverNotConnected, .serverAsrUnavailable:
+            .misconfigured
         case .remoteRequestTimedOut:
             .timeout
         case .remoteNetwork:
@@ -28,9 +47,7 @@ enum VoiceInputError: LocalizedError {
             .httpStatus
         case .remoteInvalidResponse, .remoteDecodeFailed:
             .decode
-        case .serverNotConnected, .serverAsrUnavailable:
-            .misconfigured
-        case .captureBusy, .microphoneHeldByLiveVoice, .audioCaptureUnavailable, .microphonePermissionDenied, .localeNotSupported, .internalError:
+        case .captureBusy, .microphoneHeldByLiveVoice, .internalError:
             .other
         }
     }
@@ -45,6 +62,12 @@ enum VoiceInputError: LocalizedError {
             "The microphone did not deliver audio. Please try dictation again."
         case .captureBufferOverflow:
             "Dictation couldn’t continue. Please try again."
+        case .invalidAudioFormat(let message), .audioConverterFailed(let message), .remoteServerError(let message):
+            message
+        case .dictationConnectionLost:
+            "Dictation connection lost"
+        case .dictationRoutingStopped:
+            "Dictation routing stopped"
         case .microphonePermissionDenied:
             "Microphone permission denied"
         case .localeNotSupported(let locale):

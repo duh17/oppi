@@ -330,7 +330,10 @@ enum TelemetryTag {
         case misconfigured
         case captureBufferOverflow = "capture_buffer_overflow"
         case bluetoothRouteLost = "bluetooth_route_lost"
+        case routeLost = "route_lost"
         case capturePipelineDead = "capture_pipeline_dead"
+        case engineStopped = "engine_stopped"
+        case converterFailed = "converter_failed"
         case unsupportedMime = "unsupported_mime"
         case remoteError = "remote_error"
         case invalidFormat = "invalid_format"
@@ -2691,6 +2694,8 @@ struct AppDictationSetup: TelemetryEvent {
     let analyzerStartMs: Double?
     let audioSessionMs: Double?
     let audioStartMs: Double?
+    let routeSettleMs: Double?
+    let retryMs: Double?
     let engineStartMs: Double?
     let firstAudioWaitMs: Double?
     let audioSampleRate: Int?
@@ -2717,6 +2722,8 @@ struct AppDictationSetup: TelemetryEvent {
         analyzerStartMs: Double? = nil,
         audioSessionMs: Double? = nil,
         audioStartMs: Double? = nil,
+        routeSettleMs: Double? = nil,
+        retryMs: Double? = nil,
         engineStartMs: Double? = nil,
         firstAudioWaitMs: Double? = nil,
         audioSampleRate: Int? = nil,
@@ -2742,6 +2749,8 @@ struct AppDictationSetup: TelemetryEvent {
         self.analyzerStartMs = analyzerStartMs
         self.audioSessionMs = audioSessionMs
         self.audioStartMs = audioStartMs
+        self.routeSettleMs = routeSettleMs
+        self.retryMs = retryMs
         self.engineStartMs = engineStartMs
         self.firstAudioWaitMs = firstAudioWaitMs
         self.audioSampleRate = audioSampleRate
@@ -2770,6 +2779,8 @@ struct AppDictationSetup: TelemetryEvent {
         if let analyzerStartMs { values["analyzer_start_ms"] = analyzerStartMs }
         if let audioSessionMs { values["audio_session_ms"] = audioSessionMs }
         if let audioStartMs { values["audio_start_ms"] = audioStartMs }
+        if let routeSettleMs { values["route_settle_ms"] = routeSettleMs }
+        if let retryMs { values["retry_ms"] = retryMs }
         if let engineStartMs { values["engine_start_ms"] = engineStartMs }
         if let firstAudioWaitMs { values["first_audio_wait_ms"] = firstAudioWaitMs }
         if let audioSampleRate { values["audio_sample_rate"] = Double(audioSampleRate) }

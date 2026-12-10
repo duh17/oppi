@@ -808,6 +808,69 @@ struct OppiDictationProviderLifecycleTests {
         }
     }
 
+    @Test func invalidateCacheLeavesHandedOffLiveSessionRoutingIntact() async throws {
+        let (context, _) = await Self.makeContextWithConnection()
+        let provider = OppiDictationProvider()
+        let incoming = AsyncStream<ServerMessage>.makeStream()
+        let transport = TestDictationTransport()
+        transport.onSendDictation = { message in
+            switch message {
+            case .dictationStart:
+                incoming.continuation.yield(.dictationReady(
+                    provider: DictationProviderInfo(sttProvider: "streaming", sttModel: "live-model")
+                ))
+            case .dictationStop:
+                incoming.continuation.yield(.dictationFinal(text: "still alive"))
+            default:
+                break
+            }
+        }
+        _ = installTestDictationTransport(on: provider, transport: transport, messages: incoming.stream)
+
+        let preparation = try await provider.prepareSession(context: context)
+        let session = try #require(
+            provider.makeSession(context: context, preparation: preparation) as? OppiDictationSession
+        )
+        session._installPCMInputForTesting()
+        session._startMessageListenerForTesting()
+        session._startAudioDrainTaskForTesting()
+
+        // Calling invalidateCache after makeSession handed off the live session must
+        // leave its transport and message routing untouched.
+        provider.invalidateCache()
+        #expect(transport.closeCount == 0)
+
+        var receivedTexts: [String] = []
+        var receivedError: Error?
+        let collectTask = Task {
+            do {
+                for try await event in session.events {
+                    if case .replaceFinalTranscript(let text, _, _, _) = event {
+                        receivedTexts.append(text)
+                    }
+                }
+            } catch {
+                receivedError = error
+            }
+        }
+
+        #expect(session._enqueuePCMForTesting(Data([0x01, 0x02])))
+        #expect(await waitForMainActorCondition(timeout: .seconds(1)) {
+            transport.sentAudio == [Data([0x01, 0x02])]
+        })
+        incoming.continuation.yield(.dictationResult(text: "hello", snap: false))
+        #expect(await waitForMainActorCondition(timeout: .seconds(1)) {
+            receivedTexts.contains("hello")
+        })
+
+        await session.stop()
+        await collectTask.value
+
+        #expect(receivedError == nil)
+        #expect(receivedTexts.last == "still alive")
+        #expect(transport.closeCount == 1)
+    }
+
     // MARK: - cancelPreparation after prepare
 
     @Test func cancelPreparationClearsActiveState() async throws {
@@ -1401,26 +1464,6 @@ struct DictationCaptureStartupTests {
         #expect(waits > 0)
     }
 
-    @Test func engineStartedIsSignalledAfterEachSuccessfulStartAndBeforeAudioWait() async throws {
-        var log: [String] = []
-        var starts = 0
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {
-                starts += 1
-                log.append("start\(starts)")
-                if starts == 1 { throw VoiceInputError.audioCaptureUnavailable }
-            },
-            didStartEngine: { log.append("started\(starts)") },
-            hasAudio: { log.contains("poll") },
-            isRunning: { true },
-            stop: { log.append("stop") },
-            isCancelled: { false },
-            sleep: { log.append($0 == .milliseconds(250) ? "backoff" : "poll") }
-        )
-        // A throwing start() is not a started engine; the signal precedes polling.
-        #expect(log == ["start1", "stop", "backoff", "start2", "started2", "poll"])
-    }
-
     @Test func alreadyLatchedPCMDoesNotPoll() async throws {
         try await DictationAudioEngineHelper.startWithFirstAudio(
             start: {}, hasAudio: { true }, isRunning: { true },
@@ -1529,6 +1572,115 @@ struct DictationCaptureStartupTests {
         #expect(Helper.settlingRoute(.pending, routeChangedSinceWaitBegan: true) == .notPreferred)
         #expect(Helper.settlingRoute(.active, routeChangedSinceWaitBegan: true) == .active)
         #expect(Helper.settlingRoute(.notPreferred, routeChangedSinceWaitBegan: true) == .notPreferred)
+    }
+
+    // MARK: Startup timing attribution (0.4)
+
+    @Test func startWithFirstAudioSplitsRouteSettleFromEngineStart() async throws {
+        var clock = ContinuousClock.now
+        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
+        var settlePolls = 0
+        var audioPolls = 0
+        var started = false
+
+        let timings = try await DictationAudioEngineHelper.startWithFirstAudio(
+            start: {
+                clock = clock.advanced(by: .milliseconds(15))
+                started = true
+            },
+            hasAudio: { audioPolls >= 10 },
+            isRunning: { true },
+            stop: { Issue.record("Healthy capture must not stop") },
+            isCancelled: { false },
+            waitForPreferredRoute: true,
+            hfpRoute: { route },
+            sleep: { duration in
+                clock = clock.advanced(by: duration)
+                if !started {
+                    settlePolls += 1
+                    if settlePolls == 4 { route = .active }
+                } else {
+                    audioPolls += 1
+                }
+            },
+            now: { clock }
+        )
+
+        #expect(timings.routeSettleMs == 40)
+        #expect(timings.retryMs == 0)
+        #expect(timings.engineStartMs == 15)
+        #expect(timings.firstAudioWaitMs == 100)
+        #expect(timings.audioStartMs == 155)
+    }
+
+    @Test func startWithFirstAudioSplitsRetryOutOfEngineStartAndKeepsAttempt0Timing() async throws {
+        var clock = ContinuousClock.now
+        var starts = 0
+        var audioPollsOnAttempt1 = 0
+
+        let timings = try await DictationAudioEngineHelper.startWithFirstAudio(
+            start: {
+                starts += 1
+                clock = clock.advanced(by: starts == 1 ? .milliseconds(150) : .milliseconds(120))
+            },
+            hasAudio: { starts == 2 && audioPollsOnAttempt1 >= 10 },
+            isRunning: { true },
+            stop: {},
+            isCancelled: { false },
+            sleep: { duration in
+                clock = clock.advanced(by: duration)
+                if starts == 2 {
+                    audioPollsOnAttempt1 += 1
+                }
+            },
+            now: { clock }
+        )
+
+        #expect(starts == 2)
+        #expect(timings.routeSettleMs == 0)
+        // Attempt 0's engine start (150ms) is preserved rather than overwritten by attempt 1
+        // or inflated by attempt 0's 1000ms first-audio timeout + 250ms backoff.
+        #expect(timings.engineStartMs == 150)
+        #expect(timings.retryMs == 1_370)
+        #expect(timings.firstAudioWaitMs == 100)
+        #expect(timings.audioStartMs == 1_620)
+        #expect(
+            timings.routeSettleMs + timings.retryMs + timings.engineStartMs + timings.firstAudioWaitMs
+                == timings.audioStartMs
+        )
+    }
+
+    @Test func startWithFirstAudioAttributesThrowingAttempt0ToRetryAndUsesAttempt1EngineStart() async throws {
+        var clock = ContinuousClock.now
+        var starts = 0
+        var audioPolls = 0
+
+        let timings = try await DictationAudioEngineHelper.startWithFirstAudio(
+            start: {
+                starts += 1
+                if starts == 1 {
+                    clock = clock.advanced(by: .milliseconds(40))
+                    throw VoiceInputError.audioCaptureUnavailable
+                }
+                clock = clock.advanced(by: .milliseconds(120))
+            },
+            hasAudio: { starts == 2 && audioPolls >= 10 },
+            isRunning: { true },
+            stop: {},
+            isCancelled: { false },
+            sleep: { duration in
+                clock = clock.advanced(by: duration)
+                if starts == 2 { audioPolls += 1 }
+            },
+            now: { clock }
+        )
+
+        #expect(starts == 2)
+        #expect(timings.routeSettleMs == 0)
+        #expect(timings.retryMs == 290)
+        #expect(timings.engineStartMs == 120)
+        #expect(timings.firstAudioWaitMs == 100)
+        #expect(timings.audioStartMs == 510)
     }
 
     #if os(iOS)
@@ -2228,6 +2380,184 @@ struct DictationErrorSurfacingTests {
         try? await Task.sleep(for: .milliseconds(50))
         checkTask.cancel()
         #expect(!gotError)
+    }
+
+    @Test func stopFlushesResamplerTailBeforeSendingDictationStop() async throws {
+        let inputFormat = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false
+        ))
+        let targetFormat = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
+        ))
+        let converter = try #require(AVAudioConverter(from: inputFormat, to: targetFormat))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: 4_800))
+        buffer.frameLength = 4_800
+        if let samples = buffer.floatChannelData?[0] {
+            for i in 0..<4_800 {
+                samples[i] = sin(Float(i) * 0.05) * 0.5
+            }
+        }
+
+        let transport = TestDictationTransport()
+        let (messageStream, messageCont) = AsyncStream.makeStream(of: ServerMessage.self)
+        let session = OppiDictationSession(
+            transport: transport,
+            readinessTask: Task { nil },
+            messages: messageStream
+        )
+
+        var bytesWhenStopSent = 0
+        transport.onSendDictation = { message in
+            if case .dictationStop = message {
+                bytesWhenStopSent = transport.sentAudio.reduce(0) { $0 + $1.count }
+                messageCont.yield(.dictationFinal(text: "flushed", split: nil, incomplete: false))
+                messageCont.finish()
+            }
+        }
+
+        session._installPCMInputForTesting()
+        session._installConverterForTesting(converter, targetFormat: targetFormat)
+        session._startMessageListenerForTesting()
+        session._startAudioDrainTaskForTesting()
+
+        let fed = session._feedCaptureBufferForTesting(buffer, converter: converter) { format, capacity in
+            AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
+        }
+        #expect(fed)
+        #expect(await waitForMainActorCondition { !transport.sentAudio.isEmpty })
+
+        let bytesBeforeStop = transport.sentAudio.reduce(0) { $0 + $1.count }
+        // 4,800 frames @ 48 kHz = 1,600 frames @ 16 kHz = 3,200 Int16 PCM bytes;
+        // AVAudioConverter holds back filter delay frames until endOfStream flush.
+        #expect(bytesBeforeStop > 0)
+        #expect(bytesBeforeStop < 3_200)
+
+        await session.stop()
+
+        #expect(bytesWhenStopSent > bytesBeforeStop, "stop() must flush resampler tail before dictation_stop")
+        #expect(transport.sentMessages.contains { if case .dictationStop = $0 { return true }; return false })
+    }
+
+    @Test func cancelDoesNotFlushResamplerTail() async throws {
+        let inputFormat = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 48_000, channels: 1, interleaved: false
+        ))
+        let targetFormat = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
+        ))
+        let converter = try #require(AVAudioConverter(from: inputFormat, to: targetFormat))
+        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: inputFormat, frameCapacity: 4_800))
+        buffer.frameLength = 4_800
+        if let samples = buffer.floatChannelData?[0] {
+            for i in 0..<4_800 {
+                samples[i] = sin(Float(i) * 0.05) * 0.5
+            }
+        }
+
+        let transport = TestDictationTransport()
+        let (messageStream, _) = AsyncStream.makeStream(of: ServerMessage.self)
+        let session = OppiDictationSession(
+            transport: transport,
+            readinessTask: Task { nil },
+            messages: messageStream
+        )
+
+        session._installPCMInputForTesting()
+        session._installConverterForTesting(converter, targetFormat: targetFormat)
+        session._startMessageListenerForTesting()
+        session._startAudioDrainTaskForTesting()
+
+        let fed = session._feedCaptureBufferForTesting(buffer, converter: converter) { format, capacity in
+            AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
+        }
+        #expect(fed)
+        #expect(await waitForMainActorCondition { !transport.sentAudio.isEmpty })
+
+        let bytesBeforeCancel = transport.sentAudio.reduce(0) { $0 + $1.count }
+        await session.cancel()
+
+        let bytesAfterCancel = transport.sentAudio.reduce(0) { $0 + $1.count }
+        #expect(bytesAfterCancel == bytesBeforeCancel)
+        #expect(transport.sentMessages.contains { if case .dictationCancel = $0 { return true }; return false })
+    }
+
+    @Test func stopLogsConverterFlushFailureAndStillSendsDictationStop() async throws {
+        let format = try #require(AVAudioFormat(
+            commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
+        ))
+        let converter = try #require(TestFailingFlushConverter(from: format, to: format))
+        converter.reportsNSError = false
+
+        let transport = TestDictationTransport()
+        let (messageStream, messageCont) = AsyncStream.makeStream(of: ServerMessage.self)
+        let session = OppiDictationSession(
+            transport: transport,
+            readinessTask: Task { nil },
+            messages: messageStream
+        )
+
+        transport.onSendDictation = { message in
+            if case .dictationStop = message {
+                messageCont.yield(.dictationFinal(text: "kept server final", split: nil, incomplete: false))
+                messageCont.finish()
+            }
+        }
+
+        let eventsTask = Task { () -> (events: [VoiceSessionEvent], error: Error?) in
+            var collected: [VoiceSessionEvent] = []
+            do {
+                for try await event in session.events {
+                    collected.append(event)
+                }
+                return (collected, nil)
+            } catch {
+                return (collected, error)
+            }
+        }
+
+        session._installPCMInputForTesting()
+        session._installConverterForTesting(converter, targetFormat: format)
+        session._startMessageListenerForTesting()
+        session._startAudioDrainTaskForTesting()
+
+        await session.stop()
+
+        let result = await eventsTask.value
+        #expect(result.error == nil, "Tail flush failure must not fail the take")
+        #expect(transport.sentMessages.contains { if case .dictationStop = $0 { return true }; return false })
+        #expect(result.events == [
+            .replaceFinalTranscript("kept server final", snap: true, committedText: nil, activeText: nil),
+        ])
+    }
+
+    @Test func sessionDisconnectAndFatalServerErrorClassifyToNonOtherKinds() async throws {
+        // 1. Stream EOF without dictation_final -> .notConnected
+        do {
+            let transport = TestDictationTransport()
+            let (messages, cont) = AsyncStream.makeStream(of: ServerMessage.self)
+            let session = OppiDictationSession(
+                transport: transport, readinessTask: Task { nil }, messages: messages
+            )
+            let errorTask = Task { await consumeStreamError(from: session.events) }
+            session._startMessageListenerForTesting()
+            cont.finish()
+            let error = try #require(await errorTask.value)
+            #expect(TelemetryErrorKind.classify(error) == .notConnected)
+        }
+
+        // 2. Fatal dictation_error -> .remoteError
+        do {
+            let transport = TestDictationTransport()
+            let (messages, cont) = AsyncStream.makeStream(of: ServerMessage.self)
+            let session = OppiDictationSession(
+                transport: transport, readinessTask: Task { nil }, messages: messages
+            )
+            let errorTask = Task { await consumeStreamError(from: session.events) }
+            session._startMessageListenerForTesting()
+            cont.yield(.dictationError(error: "STT unavailable", fatal: true))
+            let error = try #require(await errorTask.value)
+            #expect(TelemetryErrorKind.classify(error) == .remoteError)
+        }
     }
 
     private func consumeStreamError(

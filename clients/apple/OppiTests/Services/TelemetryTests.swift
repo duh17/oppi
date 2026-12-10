@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 @testable import Oppi
@@ -247,7 +248,18 @@ struct TelemetryTests {
             (VoiceInputError.remoteDecodeFailed, .decode),
             (VoiceInputError.remoteBadResponseStatus(500), .httpStatus),
             (VoiceInputError.serverAsrUnavailable, .misconfigured),
+            (VoiceInputError.localeNotSupported("zz"), .misconfigured),
+            (VoiceInputError.microphonePermissionDenied, .auth),
+            (VoiceInputError.audioCaptureUnavailable, .engineStopped),
             (VoiceInputError.captureBufferOverflow, .captureBufferOverflow),
+            (VoiceInputError.invalidAudioFormat("bad format"), .invalidFormat),
+            (VoiceInputError.audioConverterFailed("convert failed"), .converterFailed),
+            (VoiceInputError.dictationConnectionLost, .notConnected),
+            (VoiceInputError.dictationRoutingStopped, .notConnected),
+            (VoiceInputError.remoteServerError("Server error: boom"), .remoteError),
+            (NSError(domain: AVFoundationErrorDomain, code: -11800), .avfoundation),
+            (NSError(domain: "com.apple.coreaudio.avfaudio", code: 1936094051), .avfoundation),
+            (NSError(domain: NSOSStatusErrorDomain, code: -50), .other),
             (QuickSessionError.noConnection, .noConnection),
             (QuickSessionError.noWorkspace, .noWorkspace),
             (QuickSessionError.agentLaunchFailed("x"), .agentLaunchFailed),

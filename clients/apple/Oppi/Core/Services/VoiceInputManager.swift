@@ -694,6 +694,9 @@ final class VoiceInputManager {
     private var activeStartRequestID: Int?
     /// Composer generation that owned the take when `activeStartRequestID` was assigned.
     private var activeStartComposerGeneration: Int?
+    /// Fatal session error received while still `.preparingModel`, surfaced through
+    /// `startRecording`'s setup-error path instead of mid-take `backend_drop`.
+    private var pendingStartupSessionError: (requestID: Int, error: Error)?
     private var dictionaryFetchTask: Task<AuthorizedTakeSnapshot, Never>?
 
     // MARK: - Session Attribution
@@ -810,8 +813,9 @@ final class VoiceInputManager {
     /// Update server credentials for the dictation provider.
     /// Called by ChatViewController when the server connection state changes.
     func setServerCredentials(_ credentials: ServerCredentials?) {
+        let changed = serverCredentials != credentials
         serverCredentials = credentials
-        if credentials != nil {
+        if changed {
             // Server readiness is credential-bound; Apple model/format readiness
             // is not. Composer reactivation must not erase on-device prewarming.
             providerRegistry.provider(for: .serverDictation)?.invalidateCache()
@@ -1055,7 +1059,7 @@ final class VoiceInputManager {
                 take.prewarmEvent(
                     durationMs: prewarmStart.elapsedMs(),
                     status: .error,
-                    errorKind: TelemetryErrorKind.classify(error)
+                    errorKind: VoiceInputTelemetry.classifyCaptureError(error)
                 ),
                 sessionId: activeSessionId
             )
@@ -1124,6 +1128,7 @@ final class VoiceInputManager {
 
         finalizedTranscript = ""
         volatileTranscript = ""
+        pendingStartupSessionError = nil
         captureStallRebuildsThisTake = 0
         captureRecoveryAudioBeganAt = nil
         pendingCaptureRebuild = false
@@ -1314,7 +1319,7 @@ final class VoiceInputManager {
         } catch {
             let totalMs = startTime.elapsedMs()
             let userFacingMessage = userFacingErrorMessage(for: error)
-            let errorKind = TelemetryErrorKind.classify(error)
+            let errorKind = VoiceInputTelemetry.classifyCaptureError(error)
             let failure = error as NSError
             ClientLog.error("VoiceInput", "Dictation start failed", metadata: [
                 "phase": "setup",
@@ -1555,8 +1560,11 @@ final class VoiceInputManager {
         do {
             sessionTimings = try await session.start()
         } catch {
-            if error is CancellationError { throw error }
             try ensureStartRequestActive(requestID)
+            if let startupError = consumePendingStartupSessionError(for: requestID) {
+                throw startupError
+            }
+            if error is CancellationError { throw error }
             let failure = error as NSError
             // Remote ASR still captures locally. Its AVAudioEngine can fail
             // after activation succeeded, so activation-only fallback misses it.
@@ -1597,12 +1605,25 @@ final class VoiceInputManager {
             timings.route.builtInFallback = true
             session = try provider.makeSession(context: context, preparation: preparation)
             bindSessionMonitor(session)
-            sessionTimings = try await session.start()
+            do {
+                sessionTimings = try await session.start()
+            } catch {
+                try ensureStartRequestActive(requestID)
+                if let startupError = consumePendingStartupSessionError(for: requestID) {
+                    throw startupError
+                }
+                throw error
+            }
         }
         try ensureStartRequestActive(requestID)
+        if let startupError = consumePendingStartupSessionError(for: requestID) {
+            throw startupError
+        }
 
         timings.phases.analyzerStartMs = sessionTimings.analyzerStartMs
         timings.phases.audioStartMs = sessionTimings.audioStartMs
+        timings.phases.routeSettleMs = sessionTimings.routeSettleMs
+        timings.phases.retryMs = sessionTimings.retryMs
         timings.phases.engineStartMs = sessionTimings.engineStartMs
         timings.phases.firstAudioWaitMs = sessionTimings.firstAudioWaitMs
         timings.phases.totalMs = startTime.elapsedMs()
@@ -1845,7 +1866,9 @@ final class VoiceInputManager {
             await failActiveCaptureForDeadPipeline(
                 previousHadBluetooth: previousHadBluetooth,
                 reason: reason,
-                errorKind: trigger == "stall" ? .capturePipelineDead : .bluetoothRouteLost
+                errorKind: trigger == "stall"
+                    ? .capturePipelineDead
+                    : (previousHadBluetooth ? .bluetoothRouteLost : .routeLost)
             )
         }
     }
@@ -2049,6 +2072,7 @@ final class VoiceInputManager {
         activeEngine = nil
         activeRecordingSource = nil
         clearActiveStartIdentity()
+        pendingStartupSessionError = nil
         activeTake = nil
         dictationSessionStart = nil
         recordingStart = nil
@@ -2068,14 +2092,35 @@ final class VoiceInputManager {
         return true
     }
 
+    private func consumePendingStartupSessionError(for requestID: Int) -> Error? {
+        guard let pending = pendingStartupSessionError, pending.requestID == requestID else {
+            return nil
+        }
+        pendingStartupSessionError = nil
+        return pending.error
+    }
+
     private func failCaptureForSessionError(_ error: Error) {
         // The public dismiss identity intentionally excludes `.processing`;
         // fatal errors must still identify the take while Stop is finalizing it.
         guard let requestID = activeStartRequestID, let generation = activeStartComposerGeneration,
               let source = activeRecordingSource, captureFailure == nil else { return }
+
+        // A fatal session error before recording begins is a setup failure, not a
+        // mid-take backend_drop interruption. Latch it so startProviderRecording
+        // surfaces it through startRecording's app.dictation_setup(status: .error) path.
+        if state == .preparingModel {
+            if pendingStartupSessionError?.requestID != requestID {
+                pendingStartupSessionError = (requestID: requestID, error: error)
+            }
+            if let activeEngine {
+                try? provider(for: activeEngine).cancelPreparation()
+            }
+            return
+        }
+
         let take = VoiceCaptureTakeIdentity(requestID: requestID, composerGeneration: generation)
         let stopOwnsDrain = state == .processing
-        let wasPreparing = state == .preparingModel
         // Converter, analyzer and transport details belong in diagnostics, not
         // the composer's retry notice. Every failed take keeps the text it had.
         let message = "Dictation couldn’t continue. What you said so far was kept."
@@ -2097,10 +2142,7 @@ final class VoiceInputManager {
                 kept: keep != nil ? heard : ""
             )
         }
-        if wasPreparing, let activeEngine {
-            try? provider(for: activeEngine).cancelPreparation()
-        }
-        let errorKind = TelemetryErrorKind.classify(error)
+        let errorKind = VoiceInputTelemetry.classifyCaptureError(error)
         if let take = activeTake {
             Telemetry.record(take.captureErrorEvent(errorKind: errorKind), sessionId: activeSessionId)
         }
@@ -2484,6 +2526,10 @@ extension VoiceInputManager {
 
     var _testComposerOwner: VoiceComposerOwner? {
         composerOwner
+    }
+
+    var _testHasPendingStartupSessionError: Bool {
+        pendingStartupSessionError != nil
     }
 
     func _testRestoreCaptureReleaseObservers() -> Bool {
