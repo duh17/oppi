@@ -38,6 +38,32 @@ extension ComposerBarController {
         textView.tintColor = accent
         textView.accessibilityIdentifier = content.inputAccessibilityIdentifier
         applyComposerInputTraits(to: textView, autocorrectionEnabled: content.autocorrectionEnabled)
+
+        let finalPass = transcript == nil
+            ? ComposerShared.finalPass(
+                content.voiceInputManager,
+                owner: .inlineComposer,
+                currentText: composerDisplayText
+            )
+            : nil
+        let finalPassStyling = finalPass.map {
+            DictationFinalPassStyling.resolve(
+                phase: $0.phase,
+                colors: colors,
+                traitCollection: traitCollection
+            )
+        }
+        let correctionRanges: [NSRange] = if transcript == nil {
+            ComposerShared.correctionRanges(
+                manager: content.voiceInputManager,
+                textBeforeRecording: content.textBeforeRecording,
+                owner: .inlineComposer
+            ) + ComposerShared.finalPassReduceMotionRanges(finalPass)
+        } else {
+            []
+        }
+        let insertionRanges = ComposerShared.finalPassInsertionRanges(finalPass)
+
         textView.applyStyledText(
             visible,
             font: UIFont.preferredFont(forTextStyle: .body),
@@ -50,15 +76,25 @@ extension ComposerBarController {
                 ),
             volatileColor: transcript == nil ? accent : colors.blue,
             volatileBackgroundColor: (transcript == nil ? accent : colors.blue).withAlphaComponent(0.20),
-            correctionRanges: transcript == nil
-                ? ComposerShared.correctionRanges(
-                    manager: content.voiceInputManager,
-                    textBeforeRecording: content.textBeforeRecording,
-                    owner: .inlineComposer
-                )
-                : [],
+            correctionRanges: correctionRanges,
             correctionUnderlineColor: colors.orange,
+            insertionHighlightRanges: insertionRanges,
+            insertionTintColor: finalPassStyling?.insertionTintColor ?? .clear,
+            insertionUnderlineColor: finalPassStyling?.insertionUnderlineColor ?? .clear,
+            insertionHighContrast: finalPassStyling?.isHighContrast ?? false,
             scrollCaretToVisible: true
+        )
+        finalPassUndoController.registerIfNeeded(
+            state: finalPass,
+            textView: textView,
+            manager: content.voiceInputManager,
+            currentText: { [weak self] in self?.composerDisplayText ?? "" },
+            applyText: { [weak self] restoredText in
+                guard let self else { return }
+                self.host?.setText(restoredText)
+                self.host?.notifyFileSuggestionContext(for: restoredText)
+                self.applyChrome()
+            }
         )
         let allowRestore = ComposerPolicy.allowKeyboardRestoreOnTap(
             voiceState: content.voiceInputManager?.state ?? .idle
@@ -71,6 +107,47 @@ extension ComposerBarController {
         }
         attemptFocusIfRequested()
         applyTextLayout(proposedWidth: view.bounds.width)
+        let exclusionsChanged = finalPassOverlay.apply(
+            take: finalPass?.take,
+            phase: finalPass?.phase,
+            items: ComposerShared.finalPassRemovedOverlays(finalPass),
+            colors: colors
+        )
+        if exclusionsChanged {
+            applyTextLayout(proposedWidth: view.bounds.width)
+            finalPassOverlay.repositionChips()
+        }
+    }
+
+    func presentFinalPassChanges(from sourceView: UIView) {
+        guard let host,
+              let finalPass = ComposerShared.finalPass(
+                  host.content.voiceInputManager,
+                  owner: .inlineComposer,
+                  currentText: composerDisplayText
+              ) else { return }
+        ComposerFinalPassChangesViewController.present(
+            diff: finalPass.diff,
+            colors: host.content.colors,
+            onUndo: { [weak self] in self?.performFinalPassUndo() },
+            from: self,
+            sourceView: sourceView
+        )
+    }
+
+    func performFinalPassUndo() {
+        guard let host else { return }
+        finalPassUndoController.performUndoButton(
+            textView: textView,
+            manager: host.content.voiceInputManager,
+            currentText: { [weak self] in self?.composerDisplayText ?? "" },
+            applyText: { [weak self] restoredText in
+                guard let self else { return }
+                self.host?.setText(restoredText)
+                self.host?.notifyFileSuggestionContext(for: restoredText)
+                self.applyChrome()
+            }
+        )
     }
 
     /// The call's transcript just went out as the user's message: its words rise and fade

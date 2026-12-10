@@ -25,6 +25,7 @@ struct SettingsVoicePageTests {
         let replyMode = AppPreferences.Voice.replyMode
         let engine = AppPreferences.Voice.engineMode
         let style = AppPreferences.Appearance.dictationIndicatorStyle
+        let showFinalPass = AppPreferences.Voice.showFinalPassChanges
         let serverStore = ServerStore()
         let credentials = ServerCredentials(
             host: "mac-studio.test", port: 7749, token: "sk_test", name: "mac-studio", serverFingerprint: "sha256:voice-test"
@@ -51,6 +52,7 @@ struct SettingsVoicePageTests {
             AppPreferences.Voice.setReplyMode(replyMode)
             AppPreferences.Voice.setEngineMode(engine)
             AppPreferences.Appearance.setDictationIndicatorStyle(style)
+            AppPreferences.Voice.setShowFinalPassChanges(showFinalPass)
             window.isHidden = true
             window.rootViewController = nil
         }
@@ -168,11 +170,13 @@ struct SettingsVoicePageTests {
     func footersFollowTheChoices() {
         #expect(SettingsVoiceViewController.dictationFooter(engine: .remote).contains("configured on your paired server"))
         #expect(SettingsVoiceViewController.dictationFooter(engine: .onDevice).contains("Apple's local dictation"))
+        #expect(SettingsVoiceViewController.dictationFooter(engine: .onDevice).contains("Show Final-Pass Changes marks words the final pass changed, with Undo."))
         #expect(SettingsVoiceViewController.dictationFooter(engine: .onDevice).contains("does not use the microphone"))
         // A server with no dictation says so and names Apple's local dictation, whatever is stored.
         let without = SettingsVoiceViewController.dictationFooter(engine: .remote, serverDictation: false)
         #expect(without.contains("no dictation set up"))
         #expect(without.contains("Apple's local dictation"))
+        #expect(without.contains("Show Final-Pass Changes marks words the final pass changed, with Undo."))
         #expect(!without.contains("configured on your paired server"))
     }
 
@@ -302,5 +306,41 @@ struct SettingsVoicePageTests {
             footers(h.page).contains { $0.contains("configured on your paired server") }
         })
         #expect(AppPreferences.Voice.engineMode == .remote)
+    }
+
+    @Test("Show Final-Pass Changes sits before Dictation Animation, defaults to on, and toggles its preference")
+    func showFinalPassChangesToggleWritesPreference() async throws {
+        let h = try makeHarness(withServer: true, dictation: true)
+        defer { h.restore() }
+        UserDefaults.standard.removeObject(forKey: AppPreferenceStore.Voice.showFinalPassChangesKey)
+        h.page.setNeedsUpdateProperties()
+
+        let toggle = { () -> UISwitch? in
+            h.page.view.layoutIfNeeded()
+            return h.page.indexPath(for: .finalPassChanges)
+                .flatMap { h.page.collectionView.cellForItem(at: $0) }
+                .flatMap { cell in Self.descendants(of: cell).compactMap { $0 as? UISwitch }.first }
+        }
+        #expect(await waitForMainActorCondition { toggle() != nil })
+        let finalPassPath = try #require(h.page.indexPath(for: .finalPassChanges))
+        let animationPath = try #require(h.page.indexPath(for: .animation))
+        #expect(finalPassPath.section == animationPath.section)
+        #expect(finalPassPath.item < animationPath.item)
+        #expect(footers(h.page).contains {
+            $0.contains("Show Final-Pass Changes marks words the final pass changed, with Undo.")
+        })
+
+        let control = try #require(toggle())
+        #expect(control.accessibilityIdentifier == "settings.voice.finalPassChanges")
+        #expect(control.isOn, "Show Final-Pass Changes defaults to on")
+        #expect(AppPreferences.Voice.showFinalPassChanges)
+
+        control.setOn(false, animated: false)
+        control.sendActions(for: .valueChanged)
+        #expect(!AppPreferences.Voice.showFinalPassChanges)
+
+        control.setOn(true, animated: false)
+        control.sendActions(for: .valueChanged)
+        #expect(AppPreferences.Voice.showFinalPassChanges)
     }
 }

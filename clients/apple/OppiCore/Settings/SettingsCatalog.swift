@@ -188,6 +188,20 @@ enum SettingsCatalog {
         copy: SettingCopy(title: String(localized: "Open Links"))
     )
 
+    // MARK: - Voice & Dictation (this device)
+
+    /// Whether a completed dictation take animates its final-pass changes inline
+    /// and shows the post-settle Show / Undo notice when words changed.
+    static let showFinalPassChanges = SettingDeclaration<Bool>(
+        id: "settings.voice.finalPassChanges",
+        key: AppPreferenceStore.Voice.showFinalPassChangesKey,
+        storage: .device(perServer: false),
+        default: AppPreferenceStore.Voice.showFinalPassChangesDefault,
+        copy: SettingCopy(
+            title: String(localized: "Show Final-Pass Changes")
+        )
+    )
+
     // MARK: - Chat (this device)
 
     /// How much of the app moves: every animation, only the icon moments, or
@@ -478,6 +492,7 @@ enum SettingsCatalog {
         hapticFeedback.descriptor,
         keepAwakeAfterActivity.descriptor,
         openLinks.descriptor,
+        showFinalPassChanges.descriptor,
         motion.descriptor,
         sessionIconSize.descriptor,
         piIcon.descriptor,

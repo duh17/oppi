@@ -185,6 +185,16 @@ extension ComposerBarController {
             minWidth,
         ])
 
+        finalPassOverlay.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(finalPassOverlay)
+        NSLayoutConstraint.activate([
+            finalPassOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            finalPassOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            finalPassOverlay.topAnchor.constraint(equalTo: view.topAnchor),
+            finalPassOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        finalPassOverlay.attach(to: textView)
+
         slashPanel.onSelectSlash = { [weak self] command in
             self?.host?.insertSlashCommand(command)
             self?.applyChrome()
@@ -213,7 +223,9 @@ extension ComposerBarController {
         }
         failureView.connect(
             manager: { [weak self] in self?.host?.content.voiceInputManager },
-            retry: { [weak self] in self?.handleMicTap() }
+            retry: { [weak self] in self?.handleMicTap() },
+            showFinalPass: { [weak self] source in self?.presentFinalPassChanges(from: source) },
+            undoFinalPass: { [weak self] in self?.performFinalPassUndo() }
         )
     }
 
@@ -255,8 +267,12 @@ extension ComposerBarController {
         textView.onCommandEnter = { [weak self] in self?.handleSend() }
         textView.onAlternateEnter = { [weak self] in self?.handleAlternateSend() }
         textView.onKeyboardRestoreRequest = { [weak self] in
+            self?.host?.content.voiceInputManager?.snapFinalPass()
             self?.host?.restoreKeyboardFromSuppression()
             self?.applyChrome()
+        }
+        textView.onUserTouchBegan = { [weak self] in
+            self?.host?.content.voiceInputManager?.snapFinalPass()
         }
     }
 

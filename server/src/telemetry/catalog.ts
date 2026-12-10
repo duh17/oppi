@@ -1382,6 +1382,15 @@ const EVENTS = {
     // Background audio keeps a take recording with the phone locked, where calls interrupt it.
     spansBackground: true,
   },
+  "app.dictation_final_pass_undone": {
+    description:
+      "Did the user undo a dictation final pass back to the live text, and how many words had the final pass changed?",
+    group: "dictation_ux",
+    fields: {
+      changed_words: "count",
+    },
+    tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS },
+  },
   "app.live_voice_call_playback": {
     description: "How smoothly did Live Voice call audio play?",
     group: "media",

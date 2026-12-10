@@ -117,6 +117,14 @@ enum AppPreferences {
             AppPreferenceStore.Voice.replyMode
         }
 
+        static var showFinalPassChanges: Bool {
+            AppPreferenceStore.Voice.showFinalPassChanges
+        }
+
+        static func setShowFinalPassChanges(_ enabled: Bool) {
+            AppPreferenceStore.Voice.setShowFinalPassChanges(enabled)
+        }
+
         static func setEngineMode(_ mode: EngineMode) {
             AppPreferenceStore.Voice.setEngineMode(mode)
         }

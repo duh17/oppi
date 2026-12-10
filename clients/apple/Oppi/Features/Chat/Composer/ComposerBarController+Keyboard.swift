@@ -35,6 +35,8 @@ extension ComposerBarController {
         if host?.content.text.hasPrefix("$ ") == true {
             next = incoming.isEmpty ? "" : "$ " + incoming
         }
+        host?.content.voiceInputManager?.clearFinalPass()
+        finalPassUndoController.clear()
         askClearing.textRevision &+= 1
         host?.setText(next)
         if let host {

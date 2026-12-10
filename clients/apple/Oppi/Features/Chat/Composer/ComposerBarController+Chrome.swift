@@ -39,6 +39,13 @@ extension ComposerBarController {
         if let failure = ComposerShared.captureFailure(content.voiceInputManager, owner: .inlineComposer) {
             failureView.apply(message: failure.message, colors: colors)
             failureView.setHiddenIfChanged(false)
+        } else if let finalPass = ComposerShared.finalPass(
+            content.voiceInputManager,
+            owner: .inlineComposer,
+            currentText: composerDisplayText
+        ), finalPass.showsNotice {
+            failureView.applyFinalPassNotice(summary: finalPass.diff.noticeSummary, colors: colors)
+            failureView.setHiddenIfChanged(false)
         } else {
             failureView.setHiddenIfChanged(true)
         }

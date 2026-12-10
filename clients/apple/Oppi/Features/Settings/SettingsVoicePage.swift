@@ -10,7 +10,7 @@ import UIKit
 final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewController.Section, SettingsVoiceViewController.Item> {
     enum Section: Hashable, Sendable { case replies, dictation, server, sendHints }
     enum Item: Hashable, Sendable {
-        case replies, engine, animation, micPreview, sendHints
+        case replies, engine, animation, micPreview, finalPassChanges, sendHints
         /// A server plugin's page on this topic (`ServerConnection.settingsEntries(topic:)`), by entry id.
         case plugin(String)
     }
@@ -26,6 +26,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             title: String(localized: "Voice & Dictation"),
             listIdentifier: "settings.voice.list",
             scope: .device,
+            settings: root.settings,
             footers: true
         )
     }
@@ -99,11 +100,11 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                 footer: String(localized: "\(replyMode.detail) Session-specific changes still happen in chat."),
                 items: [.replies]
             ),
-            // One footer for the engine, the animation, and its preview.
+            // One footer for the engine, final-pass diff visibility, the animation, and its preview.
             ListSection(
                 .dictation,
                 footer: dictationFooter,
-                items: [.engine, .animation, .micPreview]
+                items: [.engine, .finalPassChanges, .animation, .micPreview]
             ),
         ]
         guard let server else { return sections }
@@ -135,7 +136,9 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                 String(localized: "On-device dictation uses Apple's local dictation.")
             }
         }
-        return engineText + " " + String(localized: "The preview shows the animation only; it does not use the microphone.")
+        return engineText
+            + " " + String(localized: "Show Final-Pass Changes marks words the final pass changed, with Undo.")
+            + " " + String(localized: "The preview shows the animation only; it does not use the microphone.")
     }
 
     /// What Send Selected Phrases means. Never names a local ASR implementation.
@@ -150,6 +153,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         case .engine: AnyHashable([AnyHashable(AppPreferences.Voice.engineMode), AnyHashable(engineModes)])
         case .animation: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .micPreview: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
+        case .finalPassChanges: settingInputs(SettingsCatalog.showFinalPassChanges)
         case .plugin(let id): AnyHashable([AnyHashable(entries.first { $0.id == id }), AnyHashable(server?.id)])
         case .sendHints:
             AnyHashable(server.flatMap { server in
@@ -247,21 +251,27 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         case .replies, .engine, .animation: collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
         case .micPreview: collectionView.dequeueConfiguredReusableCell(using: previewRow, for: indexPath, item: item)
         case .plugin: collectionView.dequeueConfiguredReusableCell(using: pluginRow, for: indexPath, item: item)
-        case .sendHints: super.dequeue(item, at: indexPath)
+        case .finalPassChanges, .sendHints: super.dequeue(item, at: indexPath)
         }
     }
 
-    /// Send Selected Phrases: a grant on this device, for this server and its provider only.
     override func configure(_ cell: UICollectionViewListCell, item: Item) {
-        guard item == .sendHints, let server, let provider else { return }
-        toggleRow(
-            cell,
-            title: String(localized: "Send Selected Phrases to Server Dictation"),
-            isOn: DictationDictionaryConsent.isEnabled(serverId: server.id, provider: provider),
-            identifier: "settings.voice.sendHints"
-        ) { [weak self] enabled in
-            DictationDictionaryConsent.setEnabled(enabled, serverId: server.id, provider: provider)
-            self?.setNeedsUpdateProperties()
+        switch item {
+        case .finalPassChanges:
+            settingToggleRow(cell, SettingsCatalog.showFinalPassChanges)
+        case .sendHints:
+            guard let server, let provider else { return }
+            toggleRow(
+                cell,
+                title: String(localized: "Send Selected Phrases to Server Dictation"),
+                isOn: DictationDictionaryConsent.isEnabled(serverId: server.id, provider: provider),
+                identifier: "settings.voice.sendHints"
+            ) { [weak self] enabled in
+                DictationDictionaryConsent.setEnabled(enabled, serverId: server.id, provider: provider)
+                self?.setNeedsUpdateProperties()
+            }
+        default:
+            break
         }
     }
 }

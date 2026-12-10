@@ -52,6 +52,20 @@ enum AppPreferenceStore {
         static let engineModeKey = "\(AppIdentifiers.subsystem).voice.engineMode"
         static let replyModeKey = "\(AppIdentifiers.subsystem).voice.replyMode"
         static let sessionReplyModeOverridesKey = "\(AppIdentifiers.subsystem).voice.sessionReplyModeOverrides"
+        static let showFinalPassChangesKey = "\(AppIdentifiers.subsystem).voice.showFinalPassChanges"
+        static let showFinalPassChangesDefault = true
+
+        static var showFinalPassChanges: Bool {
+            showFinalPassChanges(in: .standard)
+        }
+
+        static func showFinalPassChanges(in defaults: UserDefaults) -> Bool {
+            defaults.object(forKey: showFinalPassChangesKey) as? Bool ?? showFinalPassChangesDefault
+        }
+
+        static func setShowFinalPassChanges(_ enabled: Bool, in defaults: UserDefaults = .standard) {
+            defaults.set(enabled, forKey: showFinalPassChangesKey)
+        }
 
         /// Unset (new install) is On-device, so audio leaves the phone only after the
         /// user picks Server. A stored `auto` was only ever written by an explicit

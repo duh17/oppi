@@ -489,9 +489,17 @@ final class VoiceInputManager {
         guard captureFailure?.take.composerGeneration == composerGeneration else { return nil }
         return captureFailure
     }
+    /// Final-pass inline diff & post-settle notice for the most recent completed take.
+    var finalPass: VoiceFinalPassState?
+    var currentComposerFinalPass: VoiceFinalPassState? {
+        guard finalPass?.take.composerGeneration == composerGeneration else { return nil }
+        return finalPass
+    }
+    @ObservationIgnored var finalPassTask: Task<Void, Never>?
+    @ObservationIgnored private let showsFinalPassChanges: () -> Bool
     @ObservationIgnored private var captureFailureTimer: NoticeDismissTimer<VoiceCaptureTakeIdentity>!
     /// The clock behind notice auto-dismissal and the correction underline fade.
-    @ObservationIgnored private let noticeEnvironment: NoticeTimerEnvironment
+    @ObservationIgnored let noticeEnvironment: NoticeTimerEnvironment
 
     #if DEBUG
     /// Publishes a failed take for the owner, as the capture pipeline would, so a
@@ -502,6 +510,22 @@ final class VoiceInputManager {
             source: owner,
             message: message
         )
+    }
+
+    /// Publishes a live recording preview with committed + active volatile tail for screenshots.
+    func debugPublishLivePreview(owner: String, committedText: String, activeText: String) {
+        clearFinalPass()
+        activeRecordingSource = owner
+        activeEngine = .serverDictation
+        let fullText = [committedText, activeText].filter { !$0.isEmpty }.joined(separator: " ")
+        replaceTranscriptState.applyReplacement(
+            fullText: fullText, snap: false,
+            explicitCommittedText: committedText, explicitActiveText: activeText
+        )
+        finalizedTranscript = fullText
+        volatileTranscript = ""
+        state = .recording
+        markTranscriptPresentationChanged()
     }
     #endif
 
@@ -690,7 +714,7 @@ final class VoiceInputManager {
     private var operationInFlight = false
 
     /// Request ID for start operations, used to cancel stale in-flight starts.
-    private var nextStartRequestID = 0
+    private(set) var nextStartRequestID = 0
     private var activeStartRequestID: Int?
     /// Composer generation that owned the take when `activeStartRequestID` was assigned.
     private var activeStartComposerGeneration: Int?
@@ -728,6 +752,8 @@ final class VoiceInputManager {
     var dictionaryFetchTimeout: Duration = .milliseconds(350)
     private var lastCaptureAudioAt: ContinuousClock.Instant?
     private var captureHealthTask: Task<Void, Never>?
+    /// Text that was already in the composer before the active take began.
+    private var activeTakeTextPrefix = ""
     private var activeCaptureRebuildID: UUID?
     private var pendingCaptureRebuild = false
     private var captureStallRebuildsThisTake = 0
@@ -748,7 +774,7 @@ final class VoiceInputManager {
     private(set) var engineMode: EngineMode = .onDevice
 
     private var composerOwner: VoiceComposerOwner?
-    private var composerGeneration = 0
+    private(set) var composerGeneration = 0
     #if os(iOS)
     @ObservationIgnored nonisolated(unsafe) private var systemEventObservers: [any NSObjectProtocol] = []
     #endif
@@ -778,7 +804,8 @@ final class VoiceInputManager {
         systemAccess: any VoiceInputSystemAccessing = VoiceInputSystemAccess.live,
         screenAwakeController: ScreenAwakeController? = nil,
         systemEvents: NotificationCenter? = nil,
-        noticeEnvironment: NoticeTimerEnvironment = NoticeTimerEnvironment()
+        noticeEnvironment: NoticeTimerEnvironment = NoticeTimerEnvironment(),
+        showsFinalPassChanges: @escaping () -> Bool = { AppPreferences.Voice.showFinalPassChanges }
     ) {
         self.providerRegistry = providerRegistry
         self.routeResolver = routeResolver
@@ -787,6 +814,7 @@ final class VoiceInputManager {
         self.screenAwakeController = screenAwakeController
         self.systemEvents = systemEvents
         self.noticeEnvironment = noticeEnvironment
+        self.showsFinalPassChanges = showsFinalPassChanges
         captureFailureTimer = NoticeDismissTimer(environment: noticeEnvironment) { [weak self] take in
             guard self?.captureFailure?.take == take else { return }
             self?.dismissCaptureFailure()
@@ -1101,10 +1129,13 @@ final class VoiceInputManager {
     /// it recording with the phone locked or another app in front.
     func startRecording(
         keyboardLanguage: String? = nil, source: String = "unknown",
+        textPrefix: String = "",
         onInterrupted: (@MainActor (String) -> Void)? = nil
     ) async throws {
         try validateStartAdmission()
         captureFailure = nil
+        clearFinalPass()
+        activeTakeTextPrefix = textPrefix
         interruptionHandler = onInterrupted
         nextStartRequestID += 1
         let requestID = nextStartRequestID
@@ -1413,9 +1444,13 @@ final class VoiceInputManager {
         )
 
         let result = currentTranscript
+        let completedSource = activeRecordingSource
+        let completedTakeTelemetry = activeTake
+        let completedPrefix = activeTakeTextPrefix
+        let wasIncomplete = takeTranscriptIncomplete
 
         // The text stays in the draft; the dictation notice says it may be short.
-        if takeTranscriptIncomplete, let stoppingTake, let source = activeRecordingSource {
+        if wasIncomplete, let stoppingTake, let source = completedSource {
             captureFailure = VoiceCaptureFailure(
                 take: stoppingTake,
                 source: source,
@@ -1426,6 +1461,21 @@ final class VoiceInputManager {
         teardownSession()
         releaseAudioSessionAfterCapture()
         state = .idle
+
+        if !wasIncomplete,
+           showsFinalPassChanges(),
+           let stoppingTake,
+           let completedSource,
+           let diff = DictationFinalPassDiff.compute(live: previewTranscript, final: result) {
+            publishFinalPass(
+                take: stoppingTake,
+                source: completedSource,
+                textPrefix: completedPrefix,
+                diff: diff,
+                takeTelemetry: completedTakeTelemetry
+            )
+        }
+
         logger.info("Stopped. Transcript length: \(result.count) chars")
         return result
     }
@@ -2033,7 +2083,7 @@ final class VoiceInputManager {
                 new: text,
                 committedPrefixLength: newCommittedPrefixLength
             )
-            if settledPrefixAdvanced, !correctionRanges.isEmpty {
+            if state == .recording, settledPrefixAdvanced, !correctionRanges.isEmpty {
                 setCorrectionHighlight(text: text, ranges: correctionRanges)
             } else if correctionHighlightText != text {
                 _ = clearCorrectionHighlight()
@@ -2071,6 +2121,7 @@ final class VoiceInputManager {
         activeLanguageLabel = nil
         activeEngine = nil
         activeRecordingSource = nil
+        activeTakeTextPrefix = ""
         clearActiveStartIdentity()
         pendingStartupSessionError = nil
         activeTake = nil
@@ -2293,7 +2344,7 @@ final class VoiceInputManager {
         onDevicePauseSettleGeneration &+= 1
     }
 
-    private func markTranscriptPresentationChanged() {
+    func markTranscriptPresentationChanged() {
         transcriptPresentationRevision &+= 1
     }
 

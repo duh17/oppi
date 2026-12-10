@@ -145,6 +145,8 @@ enum DebugHarnessLaunch {
         // The transient notices that share NoticeDismissTimer, over their real views.
         case "notice-dismiss-dictation": return NoticeDismissDictationPreviewController()
         case "notice-dismiss-queue": return NoticeDismissQueuePreviewController()
+        // Dictation final-pass inline diff UX (slice 1) and Settings row.
+        case "dictation-final-pass": return DictationFinalPassPreviewController(root: root)
         case "ssh-terminal": return SSHTerminalPreviewController()
         case "ssh-terminal-status-blocked": return SSHTerminalPreviewController(status: .blocked)
         case "ssh-terminal-status-working": return SSHTerminalPreviewController(status: .working)

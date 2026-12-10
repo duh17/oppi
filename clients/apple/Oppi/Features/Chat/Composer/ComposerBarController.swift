@@ -699,6 +699,8 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     let micButton = MicButtonChromeView()
     let placeholderLabel = UILabel()
     let textView = PastableUITextView()
+    let finalPassOverlay = DictationFinalPassRemovalOverlayView()
+    let finalPassUndoController = DictationFinalPassUndoController()
     var textHeightConstraint: NSLayoutConstraint?
     let primaryButton = ComposerCircleActionButton()
     let endCallButton = ComposerCircleActionButton()
@@ -772,8 +774,26 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
             _ = manager.transcriptPresentationRevision
             _ = manager.currentTranscript
             _ = manager.currentComposerCaptureFailure
+            _ = manager.currentComposerFinalPass
         }
         applyMicChrome()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        if finalPassOverlay.repositionChips() {
+            let previousHeight = textHeightConstraint?.constant
+            applyTextLayout(proposedWidth: view.bounds.width)
+            if textHeightConstraint?.constant != previousHeight {
+                host?.barHeightDidChange()
+            }
+        }
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === textView {
+            finalPassOverlay.repositionChips()
+        }
     }
 
     func sizeThatFits(width: CGFloat) -> CGSize {

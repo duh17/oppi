@@ -117,6 +117,7 @@ class PastableUITextView: UITextView {
     var onCommandEnter: (() -> Void)?
     var onAlternateEnter: (() -> Void)?
     var onKeyboardRestoreRequest: (() -> Void)?
+    var onUserTouchBegan: (() -> Void)?
 
     #if DEBUG
     enum SelectionProbePhase: Equatable {
@@ -135,11 +136,15 @@ class PastableUITextView: UITextView {
     private var renderedTextCache = ""
     private var renderedVolatileSuffixLengthCache = -1
     private var renderedCorrectionRangesCache: [NSRange] = []
+    private var renderedInsertionRangesCache: [NSRange] = []
     private var renderedFontCache: UIFont?
     private var renderedBaseColorCache: UIColor?
     private var renderedVolatileColorCache: UIColor?
     private var renderedVolatileBackgroundColorCache: UIColor?
     private var renderedCorrectionUnderlineColorCache: UIColor?
+    private var renderedInsertionTintColorCache: UIColor?
+    private var renderedInsertionUnderlineColorCache: UIColor?
+    private var renderedInsertionHighContrastCache = false
     private var programmaticTextDepth = 0
     private var isApplyingProgrammaticText: Bool { programmaticTextDepth > 0 }
     private var programmaticClearEcho: String?
@@ -174,6 +179,10 @@ class PastableUITextView: UITextView {
         volatileBackgroundColor: UIColor = .clear,
         correctionRanges: [NSRange] = [],
         correctionUnderlineColor: UIColor = .clear,
+        insertionHighlightRanges: [NSRange] = [],
+        insertionTintColor: UIColor = .clear,
+        insertionUnderlineColor: UIColor = .clear,
+        insertionHighContrast: Bool = false,
         scrollCaretToVisible: Bool = false
     ) {
         let clampedVolatileSuffixLength = max(0, min(volatileSuffixLength, text.count))
@@ -182,14 +191,22 @@ class PastableUITextView: UITextView {
             let clampedRange = NSIntersectionRange(range, NSRange(location: 0, length: totalLength))
             return clampedRange.length > 0 ? clampedRange : nil
         }
+        let clampedInsertionRanges = insertionHighlightRanges.compactMap { range in
+            let clampedRange = NSIntersectionRange(range, NSRange(location: 0, length: totalLength))
+            return clampedRange.length > 0 ? clampedRange : nil
+        }
         let styleUnchanged = Self.hasExactUTF16Representation(renderedTextCache, text)
             && renderedVolatileSuffixLengthCache == clampedVolatileSuffixLength
             && renderedCorrectionRangesCache == clampedCorrectionRanges
+            && renderedInsertionRangesCache == clampedInsertionRanges
             && (renderedFontCache?.isEqual(font) ?? false)
             && (renderedBaseColorCache?.isEqual(baseColor) ?? false)
             && (renderedVolatileColorCache?.isEqual(volatileColor) ?? false)
             && (renderedVolatileBackgroundColorCache?.isEqual(volatileBackgroundColor) ?? false)
             && (renderedCorrectionUnderlineColorCache?.isEqual(correctionUnderlineColor) ?? false)
+            && (renderedInsertionTintColorCache?.isEqual(insertionTintColor) ?? false)
+            && (renderedInsertionUnderlineColorCache?.isEqual(insertionUnderlineColor) ?? false)
+            && renderedInsertionHighContrastCache == insertionHighContrast
 
         guard !styleUnchanged else { return }
 
@@ -206,9 +223,12 @@ class PastableUITextView: UITextView {
             return
         }
 
-        let incomingTextHasInlineStyling = clampedVolatileSuffixLength > 0 || !clampedCorrectionRanges.isEmpty
+        let incomingTextHasInlineStyling = clampedVolatileSuffixLength > 0
+            || !clampedCorrectionRanges.isEmpty
+            || !clampedInsertionRanges.isEmpty
         let renderedPlainBaseStyleMatches = renderedVolatileSuffixLengthCache == 0
             && renderedCorrectionRangesCache.isEmpty
+            && renderedInsertionRangesCache.isEmpty
             && (renderedFontCache?.isEqual(font) ?? false)
             && (renderedBaseColorCache?.isEqual(baseColor) ?? false)
 
@@ -222,11 +242,15 @@ class PastableUITextView: UITextView {
             renderedTextCache = text
             renderedVolatileSuffixLengthCache = 0
             renderedCorrectionRangesCache = []
+            renderedInsertionRangesCache = []
             renderedFontCache = font
             renderedBaseColorCache = baseColor
             renderedVolatileColorCache = volatileColor
             renderedVolatileBackgroundColorCache = volatileBackgroundColor
             renderedCorrectionUnderlineColorCache = correctionUnderlineColor
+            renderedInsertionTintColorCache = insertionTintColor
+            renderedInsertionUnderlineColorCache = insertionUnderlineColor
+            renderedInsertionHighContrastCache = insertionHighContrast
             return
         }
 
@@ -308,6 +332,18 @@ class PastableUITextView: UITextView {
                     range: range
                 )
             }
+
+            let insertionUnderlineStyle: NSUnderlineStyle = insertionHighContrast ? .thick : .single
+            for range in clampedInsertionRanges {
+                var attrs: [NSAttributedString.Key: Any] = [
+                    .underlineStyle: insertionUnderlineStyle.rawValue,
+                    .underlineColor: insertionUnderlineColor,
+                ]
+                if insertionTintColor != .clear {
+                    attrs[.backgroundColor] = insertionTintColor
+                }
+                textStorage.addAttributes(attrs, range: range)
+            }
         }
         textStorage.endEditing()
         typingAttributes = baseAttributes
@@ -365,11 +401,15 @@ class PastableUITextView: UITextView {
         renderedTextCache = text
         renderedVolatileSuffixLengthCache = clampedVolatileSuffixLength
         renderedCorrectionRangesCache = clampedCorrectionRanges
+        renderedInsertionRangesCache = clampedInsertionRanges
         renderedFontCache = font
         renderedBaseColorCache = baseColor
         renderedVolatileColorCache = volatileColor
         renderedVolatileBackgroundColorCache = volatileBackgroundColor
         renderedCorrectionUnderlineColorCache = correctionUnderlineColor
+        renderedInsertionTintColorCache = insertionTintColor
+        renderedInsertionUnderlineColorCache = insertionUnderlineColor
+        renderedInsertionHighContrastCache = insertionHighContrast
     }
 
     /// False while a programmatic replace is in flight, and false when `incoming`
@@ -421,6 +461,7 @@ class PastableUITextView: UITextView {
         renderedTextCache = ""
         renderedVolatileSuffixLengthCache = 0
         renderedCorrectionRangesCache = []
+        renderedInsertionRangesCache = []
     }
 
     static func minimalTextReplacement(
@@ -553,6 +594,11 @@ class PastableUITextView: UITextView {
 
         // Normal text paste
         super.paste(sender)
+    }
+
+    override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent?) {
+        onUserTouchBegan?()
+        super.touchesBegan(touches, with: event)
     }
 
     // MARK: - Keyboard Suppression

@@ -104,6 +104,8 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
     private let failureWrap = UIView()
     private let failureView = ComposerDictationFailureView()
     private let textView = PastableUITextView()
+    private let finalPassOverlay = DictationFinalPassRemovalOverlayView()
+    private let finalPassUndoController = DictationFinalPassUndoController()
     private let suggestionStack = UIStackView()
     private let slashPanel = ComposerSuggestionPanelView()
     private let filePanel = ComposerSuggestionPanelView()
@@ -197,6 +199,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             _ = manager.voiceSpectrum
             _ = manager.transcriptPresentationRevision
             _ = manager.currentComposerCaptureFailure
+            _ = manager.currentComposerFinalPass
             if let prefix = live.textBeforeRecording,
                ComposerShared.ownsVoiceInput(manager, owner: .expandedComposer) {
                 let next = prefix + manager.currentTranscript
@@ -204,6 +207,17 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             }
         }
         applyChrome()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        finalPassOverlay.repositionChips()
+    }
+
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === textView {
+            finalPassOverlay.repositionChips()
+        }
     }
 
     // MARK: - Build
@@ -226,9 +240,12 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         headerLabel.numberOfLines = 0
         pin(headerLabel, in: headerWrap, insets: UIEdgeInsets(top: 12, left: 16, bottom: 12, right: 16))
 
+        failureView.finalPassHorizontalInset = 0
         failureView.connect(
             manager: { [weak self] in self?.configuration.voiceInputManager },
-            retry: { [weak self] in self?.handleMicTap() }
+            retry: { [weak self] in self?.handleMicTap() },
+            showFinalPass: { [weak self] source in self?.presentFinalPassChanges(from: source) },
+            undoFinalPass: { [weak self] in self?.performFinalPassUndo() }
         )
         pin(failureView, in: failureWrap, insets: UIEdgeInsets(top: 8, left: 16, bottom: 0, right: 16))
 
@@ -260,6 +277,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         textView.onAlternateEnter = { [weak self] in self?.handleSend() }
         textView.onKeyboardRestoreRequest = { [weak self] in
             guard let self else { return }
+            self.voiceInputManager?.snapFinalPass()
             ComposerShared.handleKeyboardRestore(
                 setSuppressKeyboard: { self.suppressKeyboard = $0 },
                 setTextBeforeRecording: { self.setPrefix($0) },
@@ -267,6 +285,9 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                 expectedOwner: .expandedComposer
             )
             self.applyChrome()
+        }
+        textView.onUserTouchBegan = { [weak self] in
+            self?.voiceInputManager?.snapFinalPass()
         }
         applyComposerInputTraits(to: textView, autocorrectionEnabled: true)
 
@@ -380,6 +401,16 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         for view in [headerWrap, failureWrap, textView, suggestionStack, bottomBar] as [UIView] {
             root.addArrangedSubview(view)
         }
+
+        finalPassOverlay.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(finalPassOverlay)
+        NSLayoutConstraint.activate([
+            finalPassOverlay.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            finalPassOverlay.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            finalPassOverlay.topAnchor.constraint(equalTo: view.topAnchor),
+            finalPassOverlay.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        finalPassOverlay.attach(to: textView)
     }
 
     private func pin(_ child: UIView, in container: UIView, insets: UIEdgeInsets) {
@@ -471,8 +502,16 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         headerLabel.text = trimmedHeaderMessage
         headerLabel.textColor = colors.fg
 
+        let finalPass = ComposerShared.finalPass(
+            voiceInputManager,
+            owner: .expandedComposer,
+            currentText: composerDisplayText
+        )
         if let failure = ComposerShared.captureFailure(voiceInputManager, owner: .expandedComposer) {
             failureView.apply(message: failure.message, colors: colors)
+            failureWrap.isHidden = false
+        } else if let finalPass, finalPass.showsNotice {
+            failureView.applyFinalPassNotice(summary: finalPass.diff.noticeSummary, colors: colors)
             failureWrap.isHidden = false
         } else {
             failureWrap.isHidden = true
@@ -482,6 +521,26 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             ? ComposerShared.visibleComposerText(composerDisplayText)
             : composerDisplayText
         let font = UIFont.preferredFont(forTextStyle: .body)
+        let finalPassStyling = finalPass.map {
+            DictationFinalPassStyling.resolve(
+                phase: $0.phase,
+                colors: colors,
+                traitCollection: traitCollection
+            )
+        }
+        let correctionRanges = ComposerShared.correctionRanges(
+            manager: voiceInputManager,
+            textBeforeRecording: live.textBeforeRecording,
+            owner: .expandedComposer
+        ) + ComposerShared.finalPassReduceMotionRanges(
+            finalPass,
+            usesCommandPrefixMode: configuration.usesCommandPrefixMode
+        )
+        let insertionRanges = ComposerShared.finalPassInsertionRanges(
+            finalPass,
+            usesCommandPrefixMode: configuration.usesCommandPrefixMode
+        )
+
         textView.font = font
         textView.tintColor = colors.blue
         textView.applyStyledText(
@@ -494,13 +553,33 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             ),
             volatileColor: colors.blue,
             volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
-            correctionRanges: ComposerShared.correctionRanges(
-                manager: voiceInputManager,
-                textBeforeRecording: live.textBeforeRecording,
-                owner: .expandedComposer
-            ),
+            correctionRanges: correctionRanges,
             correctionUnderlineColor: colors.orange,
+            insertionHighlightRanges: insertionRanges,
+            insertionTintColor: finalPassStyling?.insertionTintColor ?? .clear,
+            insertionUnderlineColor: finalPassStyling?.insertionUnderlineColor ?? .clear,
+            insertionHighContrast: finalPassStyling?.isHighContrast ?? false,
             scrollCaretToVisible: true
+        )
+        finalPassUndoController.registerIfNeeded(
+            state: finalPass,
+            textView: textView,
+            manager: voiceInputManager,
+            currentText: { [weak self] in self?.composerDisplayText ?? "" },
+            applyText: { [weak self] restoredText in
+                guard let self else { return }
+                self.setComposerText(restoredText)
+                self.applyChrome()
+            }
+        )
+        finalPassOverlay.apply(
+            take: finalPass?.take,
+            phase: finalPass?.phase,
+            items: ComposerShared.finalPassRemovedOverlays(
+                finalPass,
+                usesCommandPrefixMode: configuration.usesCommandPrefixMode
+            ),
+            colors: colors
         )
         if textView.isKeyboardSuppressed != suppressKeyboard {
             textView.setKeyboardSuppressed(suppressKeyboard)
@@ -624,6 +703,8 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
 
     private func handleSend() {
         guard canSubmit else { return }
+        voiceInputManager?.clearFinalPass()
+        finalPassUndoController.clear()
         isHandlingVoiceLifecycle = true
         applyChrome()
         Task { @MainActor [self] in
@@ -730,6 +811,35 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             }
             applyChrome()
         }
+    }
+
+    private func presentFinalPassChanges(from sourceView: UIView) {
+        guard let finalPass = ComposerShared.finalPass(
+            voiceInputManager,
+            owner: .expandedComposer,
+            currentText: composerDisplayText
+        ) else { return }
+        ComposerFinalPassChangesViewController.present(
+            diff: finalPass.diff,
+            colors: live.colors,
+            arrowDirections: .up,
+            onUndo: { [weak self] in self?.performFinalPassUndo() },
+            from: self,
+            sourceView: sourceView
+        )
+    }
+
+    private func performFinalPassUndo() {
+        finalPassUndoController.performUndoButton(
+            textView: textView,
+            manager: voiceInputManager,
+            currentText: { [weak self] in self?.composerDisplayText ?? "" },
+            applyText: { [weak self] restoredText in
+                guard let self else { return }
+                self.setComposerText(restoredText)
+                self.applyChrome()
+            }
+        )
     }
 
     private func presentThinkingPicker() {
@@ -863,6 +973,8 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         if configuration.usesCommandPrefixMode, live.text.hasPrefix("$ ") {
             next = incoming.isEmpty ? "" : "$ " + incoming
         }
+        voiceInputManager?.clearFinalPass()
+        finalPassUndoController.clear()
         setComposerText(next)
     }
 

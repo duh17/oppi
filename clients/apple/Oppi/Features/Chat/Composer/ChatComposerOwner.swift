@@ -106,6 +106,13 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
             manager: { [weak self] in self?.current?.voiceInputManager },
             retry: { [weak self] in
                 Task { await self?.startOwnedVoiceInput(owner: .inlineComposer) }
+            },
+            showFinalPass: { [weak self] source in
+                self?.bar.presentFinalPassChanges(from: source)
+            },
+            undoFinalPass: { [weak self] in
+                self?.bar.performFinalPassUndo()
+                self?.setNeedsUpdateProperties()
             }
         )
         stack.addArrangedSubview(failureView)
@@ -224,6 +231,14 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
         if let failure = ComposerShared.captureFailure(content.voiceInputManager, owner: .inlineComposer) {
             failureView.apply(message: failure.message, colors: content.colors)
             failureView.isHidden = false
+        } else if let finalPass = ComposerShared.finalPass(
+            content.voiceInputManager,
+            owner: .inlineComposer,
+            currentText: bar.composerDisplayText
+        ), finalPass.showsNotice {
+            failureView.finalPassHorizontalInset = content.appliesOuterPadding ? 22 : 6
+            failureView.applyFinalPassNotice(summary: finalPass.diff.noticeSummary, colors: content.colors)
+            failureView.isHidden = false
         } else {
             failureView.isHidden = true
         }
@@ -255,6 +270,8 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
     /// live transcript follows the text typed before recording.
     private func observeVoice(_ manager: VoiceInputManager?) {
         guard let manager else { return }
+        _ = manager.currentComposerCaptureFailure
+        _ = manager.currentComposerFinalPass
         let state = manager.state
         if state != lastVoiceState {
             lastVoiceState = state

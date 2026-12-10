@@ -36,6 +36,16 @@ struct NoticeTimerEnvironment {
         UIAccessibility.post(notification: .announcement, argument: message)
         #endif
     }
+    /// Whether short motion moments (such as the final-pass settle transition) may play.
+    /// Defaults to `MotionPolicy.playsMoments`, which respects Animations = Off, Reduce Motion,
+    /// Low Power Mode, and Auto-Play Animated Images.
+    var playsMotionMoments: () -> Bool = {
+        #if canImport(UIKit)
+        MotionPolicy.playsMoments
+        #else
+        true
+        #endif
+    }
 }
 
 enum NoticeDismiss {

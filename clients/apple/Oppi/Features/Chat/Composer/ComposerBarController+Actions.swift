@@ -58,6 +58,8 @@ extension ComposerBarController {
     func handleSend() {
         // While the user talks the field shows their words, not the draft Send would send.
         guard !isSendInFlight, callTranscript == nil else { return }
+        host?.content.voiceInputManager?.clearFinalPass()
+        finalPassUndoController.clear()
         if let manager = host?.content.voiceInputManager,
            ComposerShared.ownsVoiceInput(manager, owner: .inlineComposer),
            manager.isRecording || manager.isPreparing {

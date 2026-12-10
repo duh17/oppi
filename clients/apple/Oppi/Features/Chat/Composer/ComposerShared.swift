@@ -108,6 +108,59 @@ enum ComposerShared {
         return failure
     }
 
+    static func finalPass(
+        _ manager: VoiceInputManager?,
+        owner: VoiceInputOwner,
+        currentText: String
+    ) -> VoiceFinalPassState? {
+        guard let state = manager?.currentComposerFinalPass else { return nil }
+        let source = VoiceInputOwner(rawValue: state.source)
+        guard state.source == owner.rawValue || (owner.isMessageComposer && source?.isMessageComposer == true) else {
+            return nil
+        }
+        guard currentText == state.finalFullText else { return nil }
+        return state
+    }
+
+    static func finalPassInsertionRanges(
+        _ state: VoiceFinalPassState?,
+        usesCommandPrefixMode: Bool = true
+    ) -> [NSRange] {
+        guard let state, state.phase == .landing || state.phase == .settling else { return [] }
+        let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
+        let offset = (prefix as NSString).length
+        return state.diff.insertedHighlightRanges.map { range in
+            NSRange(location: range.location + offset, length: range.length)
+        }
+    }
+
+    static func finalPassReduceMotionRanges(
+        _ state: VoiceFinalPassState?,
+        usesCommandPrefixMode: Bool = true
+    ) -> [NSRange] {
+        guard let state, state.phase == .reduceMotionHighlight else { return [] }
+        let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
+        let offset = (prefix as NSString).length
+        return state.diff.insertedHighlightRanges.map { range in
+            NSRange(location: range.location + offset, length: range.length)
+        }
+    }
+
+    static func finalPassRemovedOverlays(
+        _ state: VoiceFinalPassState?,
+        usesCommandPrefixMode: Bool = true
+    ) -> [DictationFinalPassDiff.RemovedOverlayItem] {
+        guard let state, state.phase == .landing || state.phase == .settling else { return [] }
+        let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
+        let offset = (prefix as NSString).length
+        return state.diff.removedOverlays.map { item in
+            DictationFinalPassDiff.RemovedOverlayItem(
+                text: item.text,
+                anchorOffset: item.anchorOffset + offset
+            )
+        }
+    }
+
     static func micTapAction(for state: VoiceInputManager.State) -> VoiceMicTapAction {
         switch state {
         case .idle, .error:
@@ -591,6 +644,7 @@ enum ComposerShared {
             try await manager.startRecording(
                 keyboardLanguage: keyboardLanguage,
                 source: owner.rawValue,
+                textPrefix: prefix,
                 onInterrupted: { [weak manager] heard in
                     // A call, Siri or a failure ended the take: its words stay, as
                     // Stop keeps them, and the next take appends.
@@ -746,6 +800,8 @@ enum ComposerShared {
                 getTextBeforeRecording: getTextBeforeRecording,
                 setTextBeforeRecording: setTextBeforeRecording
             )
+            // Sending immediately snaps/clears any final-pass animation or notice.
+            manager.clearFinalPass()
         } else {
             await manager.cancelRecording()
             setTextBeforeRecording(nil)

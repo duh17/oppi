@@ -3239,6 +3239,86 @@ struct AppDictationInterrupted: TelemetryEvent {
     }
 }
 
+/// Did the user undo a dictation final pass back to the live text, and how many words had the final pass changed?
+struct AppDictationFinalPassUndone: TelemetryEvent {
+    static let name = "app.dictation_final_pass_undone"
+
+    let changedWords: Int
+    let voiceEngine: TelemetryTag.VoiceEngine
+    let locale: String?
+    let trigger: String?
+    let modelPath: TelemetryTag.ModelPath?
+    let sttProvider: String?
+    let sttProviderKind: TelemetryTag.SttProviderKind?
+    let sttBackend: String?
+    let sttModel: String?
+    let audioCategory: String?
+    let audioMode: String?
+    let audioInputs: String?
+    let audioOutputs: String?
+    let audioRoute: TelemetryTag.AudioRoute?
+
+    init(
+        changedWords: Int,
+        voiceEngine: TelemetryTag.VoiceEngine,
+        locale: String? = nil,
+        trigger: String? = nil,
+        modelPath: TelemetryTag.ModelPath? = nil,
+        sttProvider: String? = nil,
+        sttProviderKind: TelemetryTag.SttProviderKind? = nil,
+        sttBackend: String? = nil,
+        sttModel: String? = nil,
+        audioCategory: String? = nil,
+        audioMode: String? = nil,
+        audioInputs: String? = nil,
+        audioOutputs: String? = nil,
+        audioRoute: TelemetryTag.AudioRoute? = nil
+    ) {
+        self.changedWords = changedWords
+        self.voiceEngine = voiceEngine
+        self.locale = locale
+        self.trigger = trigger
+        self.modelPath = modelPath
+        self.sttProvider = sttProvider
+        self.sttProviderKind = sttProviderKind
+        self.sttBackend = sttBackend
+        self.sttModel = sttModel
+        self.audioCategory = audioCategory
+        self.audioMode = audioMode
+        self.audioInputs = audioInputs
+        self.audioOutputs = audioOutputs
+        self.audioRoute = audioRoute
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        values["changed_words"] = Double(changedWords)
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["voice_engine"] = voiceEngine.rawValue
+        if let locale { values["locale"] = TelemetryName.sanitize(locale) }
+        if let trigger { values["trigger"] = TelemetryName.sanitize(trigger) }
+        if let modelPath { values["model_path"] = modelPath.rawValue }
+        if let sttProvider { values["stt_provider"] = TelemetryName.sanitize(sttProvider) }
+        if let sttProviderKind { values["stt_provider_kind"] = sttProviderKind.rawValue }
+        if let sttBackend { values["stt_backend"] = TelemetryName.sanitize(sttBackend) }
+        if let sttModel { values["stt_model"] = TelemetryName.sanitize(sttModel) }
+        if let audioCategory { values["audio_category"] = TelemetryName.sanitize(audioCategory) }
+        if let audioMode { values["audio_mode"] = TelemetryName.sanitize(audioMode) }
+        if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
+        if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
+        if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        return values
+    }
+}
+
 /// How smoothly did Live Voice call audio play?
 struct AppLiveVoiceCallPlayback: TelemetryEvent {
     static let name = "app.live_voice_call_playback"

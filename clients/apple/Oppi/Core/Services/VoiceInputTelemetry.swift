@@ -245,6 +245,25 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioRoute: route.builtInFallback ? .builtInFallback : nil
         )
     }
+
+    func finalPassUndoneEvent(changedWords: Int) -> AppDictationFinalPassUndone {
+        AppDictationFinalPassUndone(
+            changedWords: max(0, changedWords),
+            voiceEngine: voiceEngine,
+            locale: locale,
+            trigger: trigger,
+            modelPath: modelPath,
+            sttProvider: provider.sttProvider,
+            sttProviderKind: provider.sttProviderKind,
+            sttBackend: provider.sttBackend,
+            sttModel: provider.sttModel,
+            audioCategory: route.category,
+            audioMode: route.mode,
+            audioInputs: route.inputs,
+            audioOutputs: route.outputs,
+            audioRoute: route.builtInFallback ? .builtInFallback : nil
+        )
+    }
 }
 
 enum VoiceInputTelemetry {

@@ -22,6 +22,7 @@ final class ManualNoticeClock {
     var voiceOverRunning = false {
         didSet { for handler in assistiveHandlers { handler() } }
     }
+    var playsMotionMoments = true
     private var assistiveHandlers: [@MainActor () -> Void] = []
     private(set) var announcements: [String] = []
 
@@ -36,7 +37,8 @@ final class ManualNoticeClock {
                 assistiveHandlers.append(handler)
                 return []
             },
-            announce: { [self] in announcements.append($0) }
+            announce: { [self] in announcements.append($0) },
+            playsMotionMoments: { [self] in playsMotionMoments }
         )
     }
 
