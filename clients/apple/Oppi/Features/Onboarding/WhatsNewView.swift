@@ -114,50 +114,22 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             iconColor: \.purple,
             title: String(localized: "Dictation"),
             description: PlatformCapabilities.cohereDictation
-                ? String(localized: "On an iPhone or iPad with enough memory, Cohere Nano (8-bit) dictates on the device with live text and detects the language you speak, also when one take mixes languages such as English and Chinese (916 MB download, 548 MB on the device). Settings → Voice & Dictation chooses On-device (Apple or Cohere Nano) or Server. Final-pass changes show as a word diff with Show and Undo. In the terminal, dictation fills a growing bubble: Insert by default, with Send and Copy one tap away.")
-                : String(localized: "Final-pass changes show as a word diff with Show and Undo. Settings → Voice & Dictation chooses On-device or Server. In the terminal, dictation fills a growing bubble: Insert by default, with Send and Copy one tap away.")
-        ),
-        WhatsNewFeature(
-            id: "run-failed",
-            icon: .symbol("arrow.triangle.2.circlepath.circle"),
-            iconColor: \.red,
-            title: String(localized: "When a Run Fails"),
-            description: String(localized: "Switch model… answers a failed message on another model, and an Agent’s Fallback Models take over on their own after a quota or rate limit. A session that stopped on an error waits in Your Turn until you dismiss it.")
+                ? String(localized: "Cohere Nano dictates on your iPhone or iPad with live text and detects the language you speak, even when you mix languages. Final-pass changes show as a word diff, and in the terminal dictation fills a growing bubble.")
+                : String(localized: "Final-pass changes show as a word diff, and in the terminal dictation fills a growing bubble.")
         ),
         !(PlatformCapabilities.inAppTailnet && PlatformCapabilities.inAppWireGuard) ? nil : WhatsNewFeature(
             id: "reach-server",
             icon: .symbol("point.3.connected.trianglepath.dotted"),
             iconColor: \.blue,
-            title: String(localized: "More Ways to Reach Your Server"),
-            description: String(localized: "For self-hosters, Oppi’s built-in Tailscale can sign in to a control server you host, such as Headscale (Settings → Tailscale → Control Server), or you can add a WireGuard configuration (paste it, scan its QR code, or choose its file) and reach your server through Oppi’s own tunnel, with no VPN profile.")
-        ),
-        WhatsNewFeature(
-            id: "faster",
-            icon: .symbol("bolt.horizontal.circle"),
-            iconColor: \.orange,
-            title: String(localized: "Faster Reconnects, Lighter Chats"),
-            description: String(localized: "After a drop, Oppi picks up the updates it missed instead of reloading. Chats open with short previews of tool output, and the server compresses its replies.")
-        ),
-        WhatsNewFeature(
-            id: "google-ai-ultra",
-            icon: .symbol("sparkles"),
-            iconColor: \.purple,
-            title: String(localized: "Google AI Ultra"),
-            description: String(localized: "Sign in with your Google AI Ultra plan in Model Providers to use its models, such as Gemini 4 Neon.")
-        ),
-        WhatsNewFeature(
-            id: "plugin-views",
-            icon: .symbol("puzzlepiece.extension"),
-            iconColor: \.cyan,
-            title: String(localized: "Plugin Views"),
-            description: String(localized: "Buttons in a plugin’s panel can send messages to the chat’s agent, and a plugin can appear only in the chats of the Agent it’s made for.")
+            title: String(localized: "Headscale and WireGuard"),
+            description: String(localized: "Reach your server through your own Headscale control server or a WireGuard configuration.")
         ),
         WhatsNewFeature(
             id: "fixes",
             icon: .symbol("checkmark.shield"),
             iconColor: \.green,
-            title: String(localized: "Fixes and Stability"),
-            description: String(localized: "Oppi connects on its own when a sleeping server wakes, says when a server no longer accepts this device, pairs on a device with no passcode, and starts dictation more reliably. Most of this release needs oppi-server 0.59.0.")
+            title: String(localized: "Improvements and Fixes"),
+            description: String(localized: "Switch model after a failed run, Agent fallback models, faster reconnects, lighter chats, Google AI Ultra sign-in and plugin views, plus fixes for waking servers, revoked devices and pairing. Most of this needs oppi-server 0.59.0.")
         ),
     ] as [WhatsNewFeature?]).compactMap { $0 }
 
