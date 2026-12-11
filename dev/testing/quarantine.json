@@ -14,13 +14,5 @@
     "addedAt": "2026-12-10",
     "expires": "2026-12-24",
     "backlog": "file-browser/full-screen-code-mount-flake"
-  },
-  {
-    "id": "OppiTests/ChatFilePanelFolderNavigationTests/backAndForwardRetraceTheFolderTrailUntilANewFolderOpens()",
-    "owner": "lead",
-    "reason": "Repeat flake (2 gates on 2026-12-10, 'Folder row src never showed'), passes on rerun; blocks the build-63 Worked-row fix.",
-    "addedAt": "2026-12-10",
-    "expires": "2026-12-24",
-    "backlog": "files/folder-trail-flake"
   }
 ]

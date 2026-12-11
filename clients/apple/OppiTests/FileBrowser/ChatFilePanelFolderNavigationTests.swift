@@ -1,4 +1,5 @@
 import Foundation
+import os
 import Testing
 import UIKit
 @testable import Oppi
@@ -8,16 +9,19 @@ import UIKit
 @Suite("Chat file panel folder Back and Forward")
 @MainActor
 struct ChatFilePanelFolderNavigationTests {
-    @Test func backAndForwardRetraceTheFolderTrailUntilANewFolderOpens() async throws {
-        defer { FolderListingURLProtocol.handler = nil }
-        FolderListingURLProtocol.handler = Self.listing(for:)
-        let configuration = URLSessionConfiguration.ephemeral
-        configuration.protocolClasses = [FolderListingURLProtocol.self]
-        let api = APIClient(
-            baseURL: try #require(URL(string: "http://folders.test:7749")),
-            token: "sk_test",
-            configuration: configuration
-        )
+    @Test(.timeLimit(.minutes(1)))
+    func backAndForwardRetraceTheFolderTrailUntilANewFolderOpens() async throws {
+        let listings = ListingCounter()
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            guard let path = request.url?.path(percentEncoded: false),
+                  path.hasPrefix("/workspaces/ws-1/contents/") else { return nil }
+            let answer = try Self.listing(for: request)
+            listings.record(folder: String(path.dropFirst("/workspaces/ws-1/contents/".count)))
+            return answer
+        })
+        defer { routes.end() }
+
+        let api = makeTestURLProtocolClient(host: "folders.test", scheme: "http")
         let inputs = ChatFilePanelInputs(
             sessionId: "session-1",
             workspaceId: "ws-1",
@@ -38,7 +42,7 @@ struct ChatFilePanelFolderNavigationTests {
         window.rootViewController = UINavigationController(rootViewController: panel)
         window.makeKeyAndVisible()
         defer {
-            window.isHidden = true
+            hideTestWindow(window)
             window.rootViewController = nil
         }
 
@@ -53,8 +57,8 @@ struct ChatFilePanelFolderNavigationTests {
             == ["fileBrowser.viewOptions", Self.forwardID, Self.backID])
         #expect(try enabled(in: panel) == [false, false])
 
-        try await openFolder("src", in: panel)
-        try await openFolder("lib", in: panel)
+        try await openFolder("src", after: listings, answersFolder: "", count: 1, in: panel)
+        try await openFolder("lib", after: listings, answersFolder: "src/", count: 1, in: panel)
         #expect(try enabled(in: panel) == [true, false])
 
         // Back climbs one folder at a time; Forward comes back down the same trail.
@@ -67,8 +71,9 @@ struct ChatFilePanelFolderNavigationTests {
 
         // A folder off the trail starts a new one: nothing ahead of it.
         try await tap(Self.backID, in: panel, expecting: "src")
+        let rootLoadsBeforeReturn = listings.count(for: "")
         try await tap(Self.backID, in: panel, expecting: "Files")
-        try await openFolder("docs", in: panel)
+        try await openFolder("docs", after: listings, answersFolder: "", count: rootLoadsBeforeReturn + 1, in: panel)
         #expect(try enabled(in: panel) == [true, false])
     }
 
@@ -92,8 +97,21 @@ struct ChatFilePanelFolderNavigationTests {
         try await waitForTitle(title, in: panel)
     }
 
-    /// Selects the folder row named `name` once its listing shows.
-    private func openFolder(_ name: String, in panel: UIViewController) async throws {
+    /// Selects the folder row named `name` once its listing has been answered
+    /// and shown. Waiting for the handler's answer first keeps URLSession's
+    /// off-main-actor queue delay from spending the UI condition's turn budget.
+    private func openFolder(
+        _ name: String,
+        after listings: ListingCounter,
+        answersFolder folder: String,
+        count expectedCount: Int,
+        in panel: UIViewController
+    ) async throws {
+        while listings.count(for: folder) < expectedCount {
+            panel.view.layoutIfNeeded()
+            await Task.yield()
+            try await Task.sleep(for: .milliseconds(20))
+        }
         var indexPath: IndexPath?
         var list: UICollectionView?
         _ = await waitForMainActorCondition(timeout: .seconds(2)) {
@@ -153,38 +171,19 @@ struct ChatFilePanelFolderNavigationTests {
             #"{"name":"\#($0)","type":"directory","size":0,"modifiedAt":0,"path":"\#(folder)\#($0)/"}"#
         }
         let body = #"{"path":"\#(folder)","entries":[\#(entries.joined(separator: ","))],"truncated":false}"#
-        let response = try #require(HTTPURLResponse(
-            url: url,
-            statusCode: 200,
-            httpVersion: "HTTP/1.1",
-            headerFields: ["Content-Type": "application/json"]
-        ))
-        return (Data(body.utf8), response)
+        return try mockJSONResponse(json: body, for: request)
     }
 }
 
-/// This suite's own stub, so a parallel suite's `TestURLProtocol` handler
-/// never answers these listings.
-private final class FolderListingURLProtocol: URLProtocol, @unchecked Sendable {
-    nonisolated(unsafe) static var handler: ((URLRequest) throws -> (Data, HTTPURLResponse))?
+/// Counts folder listings answered by `TestURLProtocol` off the main actor.
+private final class ListingCounter: Sendable {
+    private let counts = OSAllocatedUnfairLock(uncheckedState: [String: Int]())
 
-    override class func canInit(with request: URLRequest) -> Bool { true }
-    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-
-    override func startLoading() {
-        guard let handler = Self.handler else {
-            client?.urlProtocol(self, didFailWithError: URLError(.badServerResponse))
-            return
-        }
-        do {
-            let (data, response) = try handler(request)
-            client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
-            client?.urlProtocol(self, didLoad: data)
-            client?.urlProtocolDidFinishLoading(self)
-        } catch {
-            client?.urlProtocol(self, didFailWithError: error)
-        }
+    func record(folder: String) {
+        counts.withLockUnchecked { $0[folder, default: 0] += 1 }
     }
 
-    override func stopLoading() {}
+    func count(for folder: String) -> Int {
+        counts.withLockUnchecked { $0[folder, default: 0] }
+    }
 }

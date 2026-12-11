@@ -7,10 +7,18 @@ import Foundation
 struct ChatActionHandlerRecoveryTests {
 
     @Test func slowHealthyModelMutationDoesNotResubmitPrompt() async {
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { _ in nil })
+        defer { routes.end() }
+
         let sessionId = "slow-model-send"
         let handler = ChatActionHandler()
         let connection = ServerConnection()
-        _ = await configureTestConnection(connection, credentials: makeTestCredentials())
+        defer { connection.chatState.modelPrefetchTask?.cancel() }
+        _ = await configureTestConnection(
+            connection,
+            credentials: makeTestCredentials(),
+            apiClient: makeTestURLProtocolClient(host: "localhost")
+        )
         let pipe = TestEventPipeline(sessionId: sessionId, connection: connection)
         connection._sendAckTimeoutForTesting = .milliseconds(25)
         connection._turnSendRetryDelayForTesting = .milliseconds(1)
