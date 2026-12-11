@@ -50,6 +50,8 @@ import os
 /// `chatRoutes.narrowWindow` control makes the window compact, as Split View does.
 /// `CHAT_ROUTES_CHART=1` adds a reply drawing a Mermaid xychart with a legend.
 /// `chatRoutes.createdSessions` counts the new sessions the stub received.
+/// `CHAT_ROUTES_CHAT_VIEW=jobs-finished`: serves a durable chat view (`Jobs · 20 finished`)
+/// over an in-process `PluginScreenStream`; `chatRoutes.refreshCount` counts its `"refresh"` acts.
 /// Leading controls open the timeline's commit and file viewers through the
 /// production presenter (a test tap on a timeline pill did not reach the pill
 /// control).
@@ -69,6 +71,7 @@ final class ChatRoutesPreviewController: PreviewRootController {
     private let scrollController: ChatScrollController
     private let landingProbe = ChatRoutesPreviewController.probeLabel("chatRoutes.landing")
     private let createdSessionsProbe = ChatRoutesPreviewController.probeLabel("chatRoutes.createdSessions")
+    private let refreshCountProbe = ChatRoutesPreviewController.probeLabel("chatRoutes.refreshCount")
     private var loops: [Task<Void, Never>] = []
     /// The reader last pushed for app navigation, so each new one pushes once.
     private var pushedReader: ChatReaderNavTarget?
@@ -197,7 +200,7 @@ final class ChatRoutesPreviewController: PreviewRootController {
         controls.axis = .vertical
         controls.spacing = 2
         paneResizeReadout?.install(in: view)
-        for subview in [controls, landingProbe, createdSessionsProbe] {
+        for subview in [controls, landingProbe, createdSessionsProbe, refreshCountProbe] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
@@ -216,6 +219,8 @@ final class ChatRoutesPreviewController: PreviewRootController {
             landingProbe.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
             createdSessionsProbe.trailingAnchor.constraint(equalTo: safeArea.trailingAnchor),
             createdSessionsProbe.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
+            refreshCountProbe.centerXAnchor.constraint(equalTo: safeArea.centerXAnchor),
+            refreshCountProbe.bottomAnchor.constraint(equalTo: safeArea.bottomAnchor),
         ])
     }
 
@@ -277,6 +282,7 @@ final class ChatRoutesPreviewController: PreviewRootController {
     override func updateProperties() {
         super.updateProperties()
         setProbe(createdSessionsProbe, "\(ChatRoutesStubRecord.shared.createdSessions)")
+        setProbe(refreshCountProbe, "\(ChatRoutesStubRecord.shared.refreshCount)")
         let target = openedChatReader
         guard target != pushedReader else { return }
         pushedReader = target
@@ -335,6 +341,7 @@ final class ChatRoutesPreviewController: PreviewRootController {
 private final class ChatRoutesStubRecord {
     static let shared = ChatRoutesStubRecord()
     var createdSessions = 0
+    var refreshCount = 0
 }
 
 enum ChatRoutesFixture {
@@ -451,6 +458,8 @@ enum ChatRoutesFixture {
         stubQueue = .empty
         lastArrival = ""
         ChatRoutesStubRecord.shared.createdSessions = 0
+        ChatRoutesStubRecord.shared.refreshCount = 0
+        ChatRoutesChatView.resetForTesting()
         landedFirstMessage = false
     }
 
@@ -487,6 +496,9 @@ enum ChatRoutesFixture {
                     error: nil
                 )
             }
+        }
+        if environment["CHAT_ROUTES_CHAT_VIEW"] == "jobs-finished" {
+            ChatRoutesChatView.install(on: connection, sessionId: sessionId)
         }
         connection.workspaceStore.workspacesByServer[serverId] = [workspace]
         connection.sessionStore.switchServer(to: serverId)
@@ -1463,6 +1475,161 @@ enum ChatRoutesPins {
             data.append(buffer, count: count)
         }
         return data
+    }
+}
+
+/// In-process `PluginScreenStream` serving a durable chat's Jobs view (`20 finished`)
+/// for `CHAT_ROUTES_CHAT_VIEW=jobs-finished`, answering `refresh` acts like the server's
+/// `plugin-views.ts` (`draw()` + `{ ok: true }`) and counting each `"refresh"` act in
+/// `ChatRoutesStubRecord.shared.refreshCount`.
+@MainActor
+private enum ChatRoutesChatView {
+    private static var stream: PluginScreenStream?
+    private static var socket: Socket?
+
+    static func resetForTesting() {
+        stream = nil
+        socket = nil
+    }
+
+    static func install(on connection: ServerConnection, sessionId: String) {
+        connection.setSplitStreamCapabilitiesForTesting(
+            durableSessions: true,
+            pins: true,
+            pluginSidebar: [],
+            pluginChat: [PluginScreenSidebarEntry(
+                id: "background-jobs", title: "Jobs", icon: "terminal", order: 1, scopes: ["session"],
+                at: "chat", opens: "drawer", size: "wide"
+            )]
+        )
+        guard let url = URL(string: "wss://chat-routes.invalid/screens/stream") else { return }
+        let endpoint = PluginScreenStream.Endpoint(
+            url: url, token: { "preview" }, renewer: nil, tlsCertFingerprint: nil, tlsServerName: nil,
+            tunnelRoute: .direct
+        )
+        let stream = PluginScreenStream(
+            endpoint: { endpoint },
+            webSocketFactory: { _ in
+                let socket = Socket(sessionId: sessionId)
+                Self.socket = socket
+                return socket.transport
+            }
+        )
+        Self.stream = stream
+        PluginScreenStream._installForTesting(stream, for: connection)
+    }
+
+    @MainActor
+    private final class Socket {
+        typealias Message = URLSessionWebSocketTask.Message
+
+        private let sessionId: String
+        private var queued: [Message] = []
+        private var waiting: CheckedContinuation<Message, Error>?
+        private var closed = false
+        private var watches: [String: String] = [:]
+
+        init(sessionId: String) {
+            self.sessionId = sessionId
+        }
+
+        lazy var transport = PersistentWebSocketTransport(
+            identity: self,
+            resume: {},
+            receive: { [weak self] in
+                guard let self else { throw CancellationError() }
+                return try await self.next()
+            },
+            send: { @MainActor [weak self] message in self?.answer(message) },
+            sendPing: { handler in handler(nil) },
+            cancel: { [weak self] _, _ in self?.close() },
+            response: { nil },
+            closeCode: { [weak self] in self?.closed == true ? .normalClosure : .invalid }
+        )
+
+        private func answer(_ message: Message) {
+            guard case .string(let text) = message,
+                  let frame = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+                  let type = frame["type"] as? String else { return }
+            if type == "watch", let watch = frame["watch"] as? String, let entry = frame["entry"] as? String {
+                watches[watch] = entry
+                let page = entry == ChatViews.indexEntry ? indexPage() : jobsPage()
+                enqueue(["type": "value", "watch": watch, "value": page])
+            } else if type == "act", let call = frame["call"] as? String, let watch = frame["watch"] as? String,
+                      let action = frame["action"] as? String {
+                if action == "refresh" {
+                    ChatRoutesStubRecord.shared.refreshCount += 1
+                    enqueue(["type": "value", "watch": watch, "value": jobsPage()])
+                }
+                enqueue(["type": "result", "call": call, "ok": true])
+            }
+        }
+
+        private func indexPage() -> [String: Any] {
+            let link = "oppi://panel?session=\(sessionId)&id=background-jobs"
+            return [
+                "title": "Chat",
+                "sections": [[
+                    "id": "views",
+                    "rows": [[
+                        "kind": "item",
+                        "id": "background-jobs",
+                        "title": "Jobs",
+                        "symbol": "terminal",
+                        "status": ["text": "20 finished", "tone": "neutral"],
+                        "link": link,
+                    ]],
+                ]],
+            ]
+        }
+
+        private func jobsPage() -> [String: Any] {
+            let titles = ["git show", "while true", "bun test", "xcodebuild", "swiftlint"]
+            let durations = ["1m 21s", "9m 1s", "9m 0s", "4m 0s", "26m 2s", "12m 0s"]
+            let rows: [[String: Any]] = (1...20).map { index in
+                [
+                    "kind": "item",
+                    "id": "job-\(index)",
+                    "title": titles[(index - 1) % titles.count],
+                    "symbol": "terminal",
+                    "status": ["text": "exit 0 · \(durations[(index - 1) % durations.count])", "tone": "success"],
+                    "link": "oppi://read?session=\(sessionId)&url=proc%3A%2F%2Fjob-\(index)",
+                ]
+            }
+            return [
+                "title": "Jobs",
+                "sections": [[
+                    "id": "finished",
+                    "header": "Finished",
+                    "collapsed": false,
+                    "rows": rows,
+                ]],
+            ]
+        }
+
+        private func enqueue(_ object: [String: Any]) {
+            guard let data = try? JSONSerialization.data(withJSONObject: object) else { return }
+            let reply = Message.string(String(decoding: data, as: UTF8.self))
+            if let waiting {
+                self.waiting = nil
+                waiting.resume(returning: reply)
+            } else {
+                queued.append(reply)
+            }
+        }
+
+        private func next() async throws -> Message {
+            if closed { throw CancellationError() }
+            if !queued.isEmpty { return queued.removeFirst() }
+            return try await withCheckedThrowingContinuation { waiting = $0 }
+        }
+
+        private func close() {
+            guard !closed else { return }
+            closed = true
+            waiting?.resume(throwing: CancellationError())
+            waiting = nil
+        }
     }
 }
 #endif

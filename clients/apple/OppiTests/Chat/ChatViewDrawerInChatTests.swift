@@ -120,6 +120,25 @@ struct ChatViewDrawerInChatTests {
         #expect(items == (pinnable ? ["chatView.menu.pin"] : []))
     }
 
+    @Test("a chat view in its drawer has no pull to refresh, while its own screen keeps it")
+    func drawerHasNoPullToRefreshWhileOwnScreenKeepsIt() async throws {
+        let host = try await Host.open()
+        defer { host.hide() }
+        try await host.openDrawer(page: Self.finishedOnly()) { page in page.collectionView.contentSize.height > 0 }
+        let drawerPage = try #require(host.page, "the drawer did not mount the view's page")
+        #expect(
+            drawerPage.collectionView.refreshControl == nil,
+            "a live chat-view drawer must not install a pull-to-refresh control"
+        )
+
+        let fullScreenPage = try #require(host.chat.makeChatViewScreen(Self.view, page: nil, closes: false))
+        fullScreenPage.loadViewIfNeeded()
+        #expect(
+            fullScreenPage.collectionView.refreshControl != nil,
+            "the chat view's own full-screen page keeps pull-to-refresh"
+        )
+    }
+
     // MARK: - Pages
 
     /// The jobs view's page with nothing running: Finished alone, folded.

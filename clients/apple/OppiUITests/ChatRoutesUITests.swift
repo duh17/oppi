@@ -1930,6 +1930,64 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(waitFor(window.frame.width > window.frame.height), "The iPad turned to landscape")
     }
 
+    /// Pulling down inside an expanded chat-view drawer (Jobs · 20 finished) must not
+    /// re-fire pull-to-refresh; pulling down on the full-screen plugin page must fire at most once.
+    func testChatViewDrawerPullDownDoesNotRefireRefresh() {
+        launch(environment: [
+            "CHAT_ROUTES_DURABLE": "1",
+            "CHAT_ROUTES_CHAT_VIEW": "jobs-finished",
+            "CHAT_ROUTES_REVIEW_COMMENT": "none",
+            "SCREENSHOT_COLOR_SCHEME": "dark",
+        ])
+        let pill = app.descendants(matching: .any)["extension-strip-aboveEditor-pill-view-background-jobs"]
+        XCTAssertTrue(pill.waitUntilExists(timeout: 15), "Jobs pill did not appear")
+        pill.tap()
+
+        let drawer = app.descendants(matching: .any)["extension-strip-aboveEditor-drawer-view-background-jobs"]
+        XCTAssertTrue(drawer.waitUntilExists(timeout: 10), "Jobs drawer did not open")
+        let firstJob = app.buttons["screen.background-jobs.list.finished.job-1"]
+        XCTAssertTrue(firstJob.waitUntilExists(timeout: 10), "Finished jobs rows did not load")
+        let list = app.collectionViews["screen.background-jobs.list.list"].firstMatch
+        XCTAssertTrue(list.waitUntilExists(timeout: 5), "Drawer list missing")
+        let probe = app.descendants(matching: .any)["chatRoutes.refreshCount"]
+        XCTAssertTrue(probe.waitUntilExists(timeout: 5), "Refresh count probe missing")
+        attachScreenshot("drawer-before-pull")
+
+        // Single slow downward pull past the refresh threshold on the Finished list.
+        let top = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25))
+        let low = list.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.90))
+        top.press(forDuration: 0.05, thenDragTo: low, withVelocity: .slow, thenHoldForDuration: 0.8)
+        hold()
+        let drawerRefreshes = Int(probe.value as? String ?? probe.label) ?? -1
+        attachScreenshot("drawer-after-pull")
+
+        // Also open full-screen Jobs page and pull down once slowly to check full-screen behavior.
+        let openFull = app.buttons["chatView.menu.fullScreen"]
+        var fullScreenDelta = -1
+        if openFull.waitUntilExists(timeout: 5) {
+            openFull.tap()
+            let fullList = app.collectionViews["screen.background-jobs.list.list"].firstMatch
+            XCTAssertTrue(fullList.waitUntilExists(timeout: 10), "Full-screen list did not open")
+            let beforeFull = Int(probe.value as? String ?? probe.label) ?? -1
+            let fullTop = fullList.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.18))
+            let fullLow = fullList.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.88))
+            fullTop.press(forDuration: 0.05, thenDragTo: fullLow, withVelocity: .slow, thenHoldForDuration: 0.8)
+            hold()
+            let afterFull = Int(probe.value as? String ?? probe.label) ?? -1
+            fullScreenDelta = afterFull - beforeFull
+            attachScreenshot("fullscreen-after-pull")
+        }
+
+        XCTAssertEqual(
+            drawerRefreshes, 0,
+            "Pulling down in the live chat-view drawer fired refresh \(drawerRefreshes) time(s) (fullScreenDelta=\(fullScreenDelta))"
+        )
+        XCTAssertEqual(
+            fullScreenDelta, 1,
+            "One pull on the full-screen plugin page must fire refresh exactly once, got \(fullScreenDelta)"
+        )
+    }
+
     private func launch(environment: [String: String] = [:]) {
         launchScreen("chat-routes", environment: environment)
         XCTAssertTrue(app.buttons["chat.toolbar.context"].waitUntilExists(timeout: 15), "Chat routes harness did not appear")

@@ -78,6 +78,9 @@ final class ChatViewDrawerBody: UIView {
         // keyboard would make the page's own keyboard guide, which follows the window's bottom and
         // pulls the drawer down to it, squeezing the composer off the screen.
         page.endsAtKeyboard = false
+        // The drawer updates live on its watch; a pull-to-refresh control inside the floating
+        // drawer is redundant and fights the scroll view during a downward pull.
+        page.allowsPullToRefresh = false
         parent.addChild(page)
         page.view.translatesAutoresizingMaskIntoConstraints = false
         addSubview(page.view)

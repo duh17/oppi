@@ -443,6 +443,9 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// The list's pull to refresh, for a page that loads. Only the base touches
     /// it: it starts the page's load and ends when that load settles.
     private lazy var pullToRefreshControl = UIRefreshControl()
+    /// A load finished while the person's finger was still dragging the list: end the
+    /// spinner when they lift, so UIRefreshControl does not reset mid-drag and re-fire.
+    private var pendingEndRefreshing = false
     /// Where the page's settings are kept; `nil` for a page that has none.
     let pageScope: SettingsScope?
     /// The store behind the page's declared settings (`SettingsCatalog`).
@@ -462,6 +465,10 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     /// Whether the page paints the theme's background behind its cards. A page another surface
     /// holds (a chat view in its chat's drawer) leaves that surface showing. Set before it loads.
     var paintsBackground = true
+    /// Whether the surface holding the page allows pull to refresh. A chat view in its chat's
+    /// drawer turns it off: the drawer updates live on its watch, and a refresh control in a
+    /// compact floating drawer fights the scroll view. Set before it loads.
+    var allowsPullToRefresh = true
     /// Controls of the surface that holds the page (a chat view's drawer: its open button), drawn
     /// at the trailing end of the first section's header line, right after its fold's chevron.
     /// They are part of the page, so they scroll away with its rows and never cover one. The
@@ -617,6 +624,7 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             subjectDidChange()
         }
         loadTask?.cancel()
+        pendingEndRefreshing = false
         loadedSubject = subject
         hasLoadedSubject = true
         loadTrigger = trigger
@@ -637,7 +645,23 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
                 isLoading = false
                 if !error.isLoadCancellation { loadFailure = failureReport(for: error) }
             }
-            if pullToRefreshControl.isRefreshing { pullToRefreshControl.endRefreshing() }
+            finishPullToRefresh()
+        }
+    }
+
+    /// Ends pull to refresh once its load settles. When the load finishes while the person is
+    /// still dragging, waits until they lift so `UIRefreshControl` does not exit `.refreshing`
+    /// while pulled past its threshold and fire again on the next touch move.
+    private func finishPullToRefresh() {
+        guard collectionView.refreshControl != nil, pullToRefreshControl.isRefreshing else {
+            pendingEndRefreshing = false
+            return
+        }
+        if collectionView.isDragging {
+            pendingEndRefreshing = true
+        } else {
+            pendingEndRefreshing = false
+            pullToRefreshControl.endRefreshing()
         }
     }
 
@@ -899,8 +923,9 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
             collectionView.keyboardDismissMode = .interactive
             collectionView.alwaysBounceVertical = true
         }
-        collectionView.refreshControl = loadPolicy == .none || !offersPullToRefresh ? nil : pullToRefreshControl
-        if loadPolicy != .none, offersPullToRefresh {
+        let installsRefreshControl = loadPolicy != .none && offersPullToRefresh && allowsPullToRefresh
+        collectionView.refreshControl = installsRefreshControl ? pullToRefreshControl : nil
+        if installsRefreshControl {
             pullToRefreshControl.addAction(UIAction { [weak self] _ in
                 self?.startLoad(.ask)
             }, for: .valueChanged)
@@ -984,7 +1009,8 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
         loadTask?.cancel()
         loadTask = nil
         isLoading = false
-        if loadPolicy != .none { pullToRefreshControl.endRefreshing() }
+        pendingEndRefreshing = false
+        if collectionView.refreshControl != nil { pullToRefreshControl.endRefreshing() }
     }
 
     /// A theme change repaints the rows, and so does artwork arriving: a row that
@@ -1365,6 +1391,14 @@ class ListScreenController<Section: Hashable & Sendable, Item: Hashable & Sendab
     }
 
     // MARK: - UICollectionViewDelegate
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        guard pendingEndRefreshing else { return }
+        pendingEndRefreshing = false
+        if collectionView.refreshControl != nil, pullToRefreshControl.isRefreshing {
+            pullToRefreshControl.endRefreshing()
+        }
+    }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         pageItem(at: indexPath).map(isSelectable) ?? false

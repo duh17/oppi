@@ -99,6 +99,18 @@ struct ListScreenLoadTests {
         #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(300)) { page.loads == 0 })
     }
 
+    @Test("A hosting surface that disables pull to refresh installs no refresh control while keeping appearance loads")
+    func hostDisablingPullToRefreshRemovesControl() async throws {
+        let page = LoadPage(policy: .eachAppearance)
+        page.allowsPullToRefresh = false
+        let window = try show(page)
+        defer { hide(window) }
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { page.rows == ["First"] })
+        #expect(page.collectionView.refreshControl == nil, "a host-disabled page installs no refresh control")
+        #expect(page.loads == 1)
+    }
+
     @Test("A subject change cancels the running load, drops what it showed, and starts the new one")
     func subjectChangeCancelsAndRestarts() async throws {
         let page = LoadPage(policy: .eachAppearance)
