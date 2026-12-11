@@ -9,6 +9,10 @@
   <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight</a> · <a href="docs/demo/#demos">See it</a> · <a href="docs/demo/#screenshots">Screenshots</a>
 </p>
 
+<p align="center">
+  <a href="docs/demo/oppi-tour.mp4"><img src="docs/demo/oppi-tour.webp" width="720" alt="On-device dictation in English and Chinese with the final pass's corrections, then a diff, chart, math, map, 3D model and video drawn natively, split panes with live status pills, Claude Code, agy, Codex and pi in Rex panes, and a terminal pi session mirrored as a native chat." /></a>
+</p>
+
 There are many clankers, and this one is mine. Oppi pairs an iPhone and iPad client with a server you run yourself for [Pi](https://github.com/earendil-works/pi) coding sessions.
 
 Oppi keeps Pi's messages, tool calls, and extension UI visible on iOS. You can review and steer sessions from native iPhone and iPad views.

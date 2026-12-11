@@ -2,6 +2,8 @@
 
 Each clip is one completed action. Mirror clips put the terminal on the left and the iPhone on the right.
 
+[![Dictate on device, see it drawn natively, work in panes, and run other agents in Rex.](oppi-tour.webp)](oppi-tour.mp4)
+
 ![Tap the spec link in the reply and the markdown viewer opens.](document.webp)
 
 ![Queue a steer on the phone while the terminal is still running.](mirror-queue.webp)
