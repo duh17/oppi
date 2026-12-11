@@ -9,6 +9,7 @@ import { SettingValidationError, validateSetting, type SettingKey } from "../set
 import type { RouteContext, RouteDispatcher, RouteHelpers } from "./types.js";
 import { isRecord } from "../json-shape.js";
 import { decodePathSegment } from "../path-utils.js";
+import { clearStaleOwnerPluginOff, findTrackedOwnerPluginOff } from "../plugin-crashes.js";
 import {
   isOppiPromptTextName,
   OPPI_PROMPT_TEXT_NAMES,
@@ -431,6 +432,95 @@ export function createServerResourceRoutes(
     }
   }
 
+  /**
+   * Whether an owner plugin named `target` (or matched via extension name `key`) is still installed
+   * in the plugin catalog or extension list. Throws when installed plugins cannot be verified.
+   */
+  async function isOwnerPluginInstalled(target: string, key: string): Promise<boolean> {
+    if (typeof ctx.sessions.listPlugins === "function") {
+      const catalog = await ctx.sessions.listPlugins();
+      if (
+        catalog.plugins.some(
+          (plugin) =>
+            plugin.source === "owner" &&
+            (plugin.name === target || plugin.extension === key || plugin.knownExtension === key),
+        )
+      ) {
+        return true;
+      }
+    }
+    if (typeof ctx.serverResources.listExtensions === "function") {
+      const listed = await ctx.serverResources.listExtensions({ plugins: true });
+      if (listed.pluginsUnavailable !== undefined) {
+        throw new Error(listed.pluginsUnavailable);
+      }
+      return listed.extensions.some(
+        (row) =>
+          row.source === "owner" &&
+          (row.name === target ||
+            row.plugin?.extension === key ||
+            row.plugin?.knownExtension === key),
+      );
+    }
+    return false;
+  }
+
+  /**
+   * Clear a persisted `ownerOff` / `crashDisabled` entry for an owner plugin whose files are gone
+   * from disk (used by `oppi extensions enable <name>` when no installed row matches). Refuses
+   * with 409 when the plugin is still installed so callers enable it from its row instead.
+   */
+  async function clearOffPlugin(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    let body: Record<string, unknown> | undefined;
+    try {
+      body = await parseJsonObject(req, helpers, ["name"]);
+    } catch {
+      logRouteRejected("mutation", "extension", "validation");
+      error(res, helpers, "Request body must be valid JSON within 16 KiB");
+      return;
+    }
+    const name = typeof body?.name === "string" ? body.name.trim() : "";
+    if (!name) {
+      logRouteRejected("mutation", "extension", "validation");
+      error(res, helpers, "Request body must be exactly { name: string }");
+      return;
+    }
+    const target = findTrackedOwnerPluginOff(
+      ctx.storage.getConfig().experimental?.durableExtensions,
+      name,
+    );
+    if (!target) {
+      helpers.error(res, 404, "Extension not found");
+      return;
+    }
+    try {
+      if (await isOwnerPluginInstalled(target, name)) {
+        helpers.error(res, 409, `${target} is installed; enable it from its row`);
+        return;
+      }
+    } catch (cause: unknown) {
+      logRouteFailure("mutation", "extension", cause);
+      helpers.error(res, 500, `Unable to check installed plugins: ${safeErrorMessage(cause)}`);
+      return;
+    }
+    const cleared = clearStaleOwnerPluginOff(ctx.storage, target);
+    if (!cleared) {
+      helpers.error(res, 404, "Extension not found");
+      return;
+    }
+    if (ctx.sessions.durableSessionsAvailable()) {
+      try {
+        await ctx.sessions.reloadDurableExtensions();
+      } catch (reloadError: unknown) {
+        log.warn("server_resources.durable_extensions_reload_failed", {
+          extensionId: cleared,
+          error: reloadError instanceof Error ? reloadError.message : String(reloadError),
+        });
+      }
+    }
+    helpers.json(res, { cleared: true, name: cleared });
+  }
+
   async function getPiSystemPrompt(url: URL, res: ServerResponse): Promise<void> {
     if (!hasNoQuery(url)) {
       error(res, helpers, "This server-global route does not accept query parameters");
@@ -571,6 +661,10 @@ export function createServerResourceRoutes(
     }
     if (path === "/server/resources/extensions/reload" && method === "POST") {
       await reloadPlugins(res);
+      return true;
+    }
+    if (path === "/server/resources/extensions/clear-off" && method === "POST") {
+      await clearOffPlugin(req, res);
       return true;
     }
     if (path === "/server/resources/pi/system-prompt" && method === "GET") {

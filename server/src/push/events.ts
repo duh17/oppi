@@ -8,6 +8,7 @@ const PUSH_EVENTS: ReadonlySet<string> = new Set<PushEvent>([
   "live_stream_started",
   "pairing_approval",
   "device_enrolled",
+  "plugin_disabled",
 ]);
 
 /**

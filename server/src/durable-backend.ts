@@ -140,7 +140,11 @@ import {
   type AgentBuiltinPluginFact,
   type CompiledAgentCapabilities,
 } from "./agent-capabilities.js";
-import { durableAgentWarnings, durableLoadablePlugins } from "./durable-agent-warnings.js";
+import {
+  assertDurableAgentPluginsAvailable,
+  durableAgentWarnings,
+  durableLoadablePlugins,
+} from "./durable-agent-warnings.js";
 import { mcpServerFacts } from "./durable-mcp.js";
 import { BasePromptDoc } from "../plugins/project-context/contract.js";
 import { createLogger } from "./logger.js";
@@ -516,6 +520,13 @@ export class DurableBackend implements AgentBackend {
         sandbox,
         tools: resolvedPiTools,
       });
+    // Refuse to start a saved Agent if any plugin it names is held back (off, auto-disabled after
+    // a crash, removed, or held by safe mode) rather than silently running unguarded.
+    assertDurableAgentPluginsAvailable({
+      compiled,
+      heldBackPlugins: (named) => options.host.runtime.heldBackPlugins(named),
+      ...(options.agentDefinition?.name ? { agentName: options.agentDefinition.name } : {}),
+    });
     // A plugin or Skill the Agent names that this engine cannot load is skipped: say so, rather
     // than start a session that quietly does less than its definition says.
     const warnings = durableAgentWarnings({

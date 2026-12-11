@@ -752,6 +752,7 @@ describe("ServerResourceService mutations and skill details", () => {
           },
           setPluginEnabled: async () => undefined,
           setPluginRemoved: async () => undefined,
+          setOwnerPluginOff: async () => undefined,
         },
       });
       const rows = (await service.listExtensions({ plugins: true })).extensions;

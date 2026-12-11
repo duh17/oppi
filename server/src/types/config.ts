@@ -26,16 +26,44 @@ export interface UploadStoreConfig {
   allowedMimeTypes?: string[];
 }
 
+/** Why an owner plugin was auto-disabled after crashing the server. */
+export interface CrashDisabledPluginRecord {
+  crashedAt: string;
+  message: string;
+  path?: string;
+  extension?: string;
+}
+
 /**
  * Which durable extensions (built-in and owner plugins) workspace sessions select, by extension
- * name. `disabled` turns a plugin off. `enabled` turns on a built-in that ships off (`ask`,
+ * name. `disabled` turns a built-in off. `enabled` turns on a built-in that ships off (`ask`,
  * background jobs, `subagent`, the examples). `removed` names built-in plugins, by plugin name,
- * that do not load at all. A core built-in stays on whatever the lists say.
+ * that do not load at all. `ownerOff` names owner plugins, by plugin name, that do not load at
+ * all. A core built-in stays on whatever the lists say.
  */
 export interface DurableExtensionSwitches {
   disabled?: string[];
   enabled?: string[];
+  /** Built-in plugins whose code does not load, by plugin name (`oppi extensions remove`). */
   removed?: string[];
+  /**
+   * Owner plugins whose code does not load, by plugin name: turned off (`oppi extensions disable`)
+   * or auto-disabled after crashing the server. Kept separate from `removed` so owner plugins and
+   * built-ins never collide by name.
+   */
+  ownerOff?: string[];
+  /**
+   * Crash reasons for owner plugins in `ownerOff` that were auto-disabled after crashing the
+   * server, keyed by plugin name. Persisted across restarts so `/server/info` keeps warning until
+   * the owner re-enables the plugin (`oppi extensions enable <name>`).
+   */
+  crashDisabled?: Record<string, CrashDisabledPluginRecord>;
+  /**
+   * Known extension names for plugins whose extension name differs from their plugin name, keyed
+   * by plugin name (e.g. `{ "live-browser": "browser_live_view" }`). Used to refuse saved Agents
+   * naming a held-back plugin by its extension name even when its code is not loaded.
+   */
+  pluginExtensions?: Record<string, string>;
 }
 
 /** Coarse capability scope for an authenticated credential. */

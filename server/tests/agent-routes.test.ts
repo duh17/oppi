@@ -1333,6 +1333,49 @@ describe("agent routes", () => {
         },
       });
       expect(JSON.parse(configurationRes.body).sessionId).toEqual(expect.any(String));
+
+      // A held-back (off or crash-disabled) plugin tells the owner to re-enable it rather than
+      // advising them to remove the plugin from the Agent.
+      startSession.mockRejectedValueOnce(
+        new AgentConfigurationError("agent_plugins_unavailable", {
+          unavailablePlugins: ["agent-guard"],
+          heldBack: true,
+        }),
+      );
+      const heldBackRes = makeResponse();
+      await dispatch({
+        method: "POST",
+        path: `/agents/${agent.id}/sessions`,
+        url: new URL(`http://localhost/agents/${agent.id}/sessions`),
+        req: makeRequest({
+          prompt: { text: "Run guarded check" },
+          target: { workspaceId: "ws-1", worktreeId: "main" },
+        }) as never,
+        res: heldBackRes as never,
+      });
+
+      expect(heldBackRes.statusCode).toBe(422);
+      const heldBackBody = JSON.parse(heldBackRes.body);
+      expect(heldBackBody).toMatchObject({
+        code: "agent_plugins_unavailable",
+        error:
+          "Reviewer can’t start in Oppi because required plugin agent-guard is off or disabled. Turn agent-guard back on in Extensions (`oppi extensions enable agent-guard`), then start again.",
+        receipt: {
+          accepted: false,
+          retryable: false,
+          reason: "agent_plugins_unavailable",
+          promptDispatch: "not_sent",
+        },
+        recovery: {
+          actions: [],
+          agentId: agent.id,
+          workspaceId: "ws-1",
+          unavailablePlugins: ["agent-guard"],
+          heldBack: true,
+        },
+      });
+      expect(heldBackBody.error).not.toContain("replace or remove");
+      expect(heldBackBody.error).not.toContain("Edit Reviewer");
       // A failure after runtime start keeps the row so lifecycle cleanup can
       // account for any trace or attachment metadata it materialized.
       expect(
@@ -1381,7 +1424,7 @@ describe("agent routes", () => {
       });
       expect(workspaceConstraintBody.sessionId).toBeUndefined();
       expect(workspaceConstraintBody.receipt.sessionId).toBeUndefined();
-      expect(startSession).toHaveBeenCalledTimes(3);
+      expect(startSession).toHaveBeenCalledTimes(4);
     } finally {
       rmSync(dataDir, { recursive: true, force: true });
     }

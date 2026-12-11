@@ -4,6 +4,11 @@ A plugin is an extension for [durable sessions](../sessions.md#durable-sessions)
 
 Plugin code runs in the Oppi server process with your user permissions. It is **not** sandboxed, even when called from a sandbox session.
 
+- **Turning a plugin off stops its code loading.** `oppi extensions disable <name>` on a plugin of yours unloads it and keeps it from loading at the next start, until `oppi extensions enable <name>`. A timer or listener its code already started runs until the server restarts.
+- **A plugin that crashes the server is turned off.** An uncaught exception from one of your plugins stops the server, and the log names the plugin. The next start turns that plugin off, sends a phone notification, and reports a warning in `/server/info`; fix it, then enable it. Crashes inside built-in plugins are logged without auto-disabling anything.
+- **Saved Agents fail closed.** A saved Agent whose listed plugins are held back (off, auto-disabled after a crash, removed, or held by safe mode) refuses to start with an error naming the plugin(s) instead of running unguarded.
+- **Safe mode.** Start with `OPPI_SAFE_MODE=1 oppi serve` to load none of your plugins.
+
 ## Try one
 
 1. Put the plugin folder in `~/.pi/agent/plugins/<name>/` and run `oppi extensions reload`. Check `oppi extensions list` for its tools and any load errors.
@@ -329,5 +334,5 @@ const callId = streams?.showOnRunningCall({ name: "browser", label: "Browser" })
 - **View messages:** when a chat view action calls `conversation.submit({ text, requestId }, context)` ([Chat views](views.md#rules-for-chat-views)), the server stamps a `view` message origin (`{ kind: "view", sessionId, name, intent: "message", view }`) and prefixes a model-only header (`From the <name> view:`) hidden from display by `textOffset`. The app draws it as a message from the view with no session link, never as the person's own bubble.
 - **Allowed imports:** `server.ts` may import only `oppi/v1`, `oppi/v1/schema`, `node:*`, files inside its own folder, and packages listed in its own `dependencies`/`optionalDependencies` (never `@earendil-works/*`). Type-only imports (`import type`) are exempt. Include `server.ts` and all local imports in `package.json` `files`.
 - **Name collisions:** duplicate extension, tool, or view names fail the newcomer—except an owner plugin may override a non-core built-in by reusing its extension or tool name.
-- **Toggle or remove:** `oppi extensions enable|disable <name>`; `oppi extensions remove|restore <name>` unloads or restores a built-in completely.
+- **Toggle or remove:** `oppi extensions enable|disable <name>` turns a plugin on or off (disabling one of your plugins unloads its code completely until enabled again); `oppi extensions remove|restore <name>` unloads or restores a built-in completely.
 - **Prompt preview:** the **Extensions** page displays a prompt section's text only when its `render` is synchronous and ignores `input`/`context`.

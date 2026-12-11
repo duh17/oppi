@@ -366,7 +366,10 @@ export function createAgentRoutes(ctx: RouteContext, helpers: RouteHelpers): Rou
                 result.failure.code === "agent_workspace_incompatible" ||
                 result.failure.code === "agent_workspace_unavailable"
                   ? ["choose_workspace", "edit_agent"]
-                  : ["edit_agent"],
+                  : result.failure.code === "agent_plugins_unavailable" &&
+                      result.failure.details.heldBack
+                    ? []
+                    : ["edit_agent"],
               agentId: agent.id,
               workspaceId: workspace.id,
               ...result.failure.details,

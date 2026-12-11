@@ -39,6 +39,24 @@ struct PushPairingPlaintextTests {
         #expect(plaintext.sessionId == nil)
     }
 
+    @Test func decodesPluginDisabledAndOmitsSessionId() throws {
+        let plaintext = try decode("""
+        {
+          "v": 1,
+          "ts": 1760000000000,
+          "event": "plugin_disabled",
+          "plugin": "flaky-plugin",
+          "title": "Plugin Disabled",
+          "body": "flaky-plugin crashed the server: boom — turned off. Fix it, then run oppi extensions enable flaky-plugin."
+        }
+        """)
+        #expect(plaintext.event == .pluginDisabled)
+        #expect(plaintext.plugin == "flaky-plugin")
+        #expect(plaintext.sessionId == nil)
+        #expect(plaintext.approvalId == nil)
+        #expect(plaintext.deviceId == nil)
+    }
+
     @Test func sessionEventWithoutSessionIdIsRejectedAsPlaintext() throws {
         let json = #"{"v":1,"ts":1,"event":"notify","title":"Report ready","body":"Read it."}"#
         #expect(throws: DecodingError.self) {
@@ -51,6 +69,16 @@ struct PushPairingPlaintextTests {
 
     @Test func pairingApprovalWithoutApprovalIdIsRejectedAsPlaintext() throws {
         let json = #"{"v":1,"ts":1,"event":"pairing_approval","title":"Approve New Device?","body":"Waiting."}"#
+        #expect(throws: DecodingError.self) {
+            try decode(json)
+        }
+        #expect(throws: PushEnvelopeRejection.plaintext) {
+            try PushEnvelopeOpener.decodePadded(padded(json))
+        }
+    }
+
+    @Test func pluginDisabledWithoutPluginIsRejectedAsPlaintext() throws {
+        let json = #"{"v":1,"ts":1,"event":"plugin_disabled","title":"Plugin Disabled","body":"Crashed."}"#
         #expect(throws: DecodingError.self) {
             try decode(json)
         }
@@ -100,6 +128,31 @@ struct PushPairingPlaintextTests {
             "serverId": serverId,
             "deviceId": "dev_new",
         ])
+    }
+
+    @Test func pluginDisabledPresentsActiveSoundAndUserInfo() throws {
+        let plaintext = PushPlaintext(
+            v: 1,
+            ts: 1,
+            event: .pluginDisabled,
+            title: "Plugin Disabled",
+            body: "flaky-plugin crashed the server: boom — turned off. Fix it, then run oppi extensions enable flaky-plugin.",
+            plugin: "flaky-plugin"
+        )
+        let alert = PushAlertPresentation.make(serverId: serverId, plaintext: plaintext, redacted: false, actionTag: nil)
+        #expect(alert.title == "Plugin Disabled")
+        #expect(alert.body == plaintext.body)
+        #expect(alert.categoryIdentifier == SessionNotificationCategory.pluginDisabled)
+        #expect(alert.interruption == .active)
+        #expect(alert.playsSound)
+        #expect(alert.threadIdentifier == "plugin_disabled:flaky-plugin")
+        #expect(alert.targetContentIdentifier == "flaky-plugin")
+        #expect(alert.userInfo == [
+            "event": "plugin_disabled",
+            "serverId": serverId,
+            "plugin": "flaky-plugin",
+        ])
+        #expect(!alert.userInfo.keys.contains("sessionId"))
     }
 
     @Test func appLockAndServerLockRedactPairingEvents() {
@@ -156,6 +209,28 @@ struct PushPairingPlaintextTests {
         let enrolledRedacted = PushAlertPresentation.make(serverId: serverId, plaintext: enrolled, redacted: true, actionTag: nil)
         #expect(enrolledRedacted.title == String(localized: "New Device Paired"))
         #expect(enrolledRedacted.body == String(localized: "A new device was paired with your server."))
+
+        let pluginDisabled = PushPlaintext(
+            v: 1,
+            ts: 1,
+            event: .pluginDisabled,
+            title: "Plugin Disabled",
+            body: "flaky-plugin crashed the server: boom — turned off.",
+            plugin: "flaky-plugin"
+        )
+        #expect(!snapshot.redacts(serverId: serverId, plaintext: pluginDisabled))
+        let appLock = PushRedactionSnapshot(appLockEnabled: true, lockedScopes: [])
+        #expect(appLock.redacts(serverId: serverId, plaintext: pluginDisabled))
+        let serverLock = PushRedactionSnapshot(
+            appLockEnabled: false,
+            lockedScopes: [.init(serverId: serverId, workspaceId: nil, sessionId: nil)]
+        )
+        #expect(serverLock.redacts(serverId: serverId, plaintext: pluginDisabled))
+
+        let pluginRedacted = PushAlertPresentation.make(serverId: serverId, plaintext: pluginDisabled, redacted: true, actionTag: nil)
+        #expect(pluginRedacted.title == String(localized: "Plugin Disabled"))
+        #expect(pluginRedacted.body == String(localized: "A plugin crashed and was turned off."))
+        #expect(pluginRedacted.subtitle.isEmpty)
     }
 
     private func decode(_ json: String) throws -> PushPlaintext {

@@ -677,17 +677,18 @@ struct AppLockRedactionTests {
         let requests = [
             request("pair-a", category: SessionNotificationCategory.pairingApproval, serverId: "sha256:a"),
             request("enroll-a", category: SessionNotificationCategory.deviceEnrolled, serverId: "sha256:a"),
+            request("plugin-a", category: SessionNotificationCategory.pluginDisabled, serverId: "sha256:a"),
             request("pair-b", category: SessionNotificationCategory.pairingApproval, serverId: "sha256:b"),
             request("ask-s1", category: AttentionNotificationPolicy.askCategoryId, serverId: "sha256:a"),
         ]
         #expect(AttentionNotificationService.lockSensitiveIdentifiers(in: requests) == ["ask-s1"])
         #expect(
             AttentionNotificationService.pairingNotificationIdentifiers(in: requests)
-                == ["pair-a", "enroll-a", "pair-b"]
+                == ["pair-a", "enroll-a", "plugin-a", "pair-b"]
         )
         #expect(
             AttentionNotificationService.pairingNotificationIdentifiers(in: requests, serverId: "sha256:a")
-                == ["pair-a", "enroll-a"]
+                == ["pair-a", "enroll-a", "plugin-a"]
         )
     }
 

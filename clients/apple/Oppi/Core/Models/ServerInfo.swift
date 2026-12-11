@@ -21,6 +21,9 @@ struct ServerInfo: Codable, Sendable, Equatable {
     let capabilities: Capabilities?
     let stats: ServerStats
     var update: UpdateInfo? = nil
+    /// Server-level warnings reported by `GET /server/info` (for example, an
+    /// auto-disabled plugin or safe mode). Nil or empty when the server has none.
+    var warnings: [StatusWarning]? = nil
     /// Each voice feature's backend state, for About This Server → Voice. Nil from a
     /// server that does not report it; the section is then hidden.
     var voiceBackends: [VoiceBackend]? = nil
@@ -113,6 +116,16 @@ struct ServerInfo: Codable, Sendable, Equatable {
         var isFailed: Bool { status == "failed" }
         var isRestartNeeded: Bool { status == "restart-needed" }
         var needsManualRestart: Bool { restartMode == "manual" }
+    }
+
+    /// One server-level warning reported by `GET /server/info`. Kept generic so
+    /// any warning kind from a newer server decodes and displays its `message`
+    /// verbatim.
+    struct StatusWarning: Codable, Sendable, Equatable, Hashable {
+        let kind: String
+        var plugin: String? = nil
+        var at: String? = nil
+        let message: String
     }
 
     struct IdentityInfo: Codable, Sendable, Equatable {

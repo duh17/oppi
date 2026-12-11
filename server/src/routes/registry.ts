@@ -260,6 +260,13 @@ const rawApiRouteSpecs = [
   },
   {
     method: "POST",
+    path: "/server/resources/extensions/clear-off",
+    operationId: "clearOffServerExtension",
+    surface: "admin",
+    auth: "owner",
+  },
+  {
+    method: "POST",
     path: "/server/update",
     operationId: "updateServer",
     surface: "admin",

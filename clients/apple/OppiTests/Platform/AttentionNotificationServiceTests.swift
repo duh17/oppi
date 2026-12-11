@@ -156,19 +156,20 @@ struct AttentionNotificationServiceTests {
 
         #expect(options(AttentionNotificationPolicy.agentMessageCategoryId, onScreen: true) == [.banner, .list, .sound])
         #expect(options(AttentionNotificationPolicy.agentMessageCategoryId, onScreen: false) == [.banner, .list, .sound])
+        #expect(options(AttentionNotificationService.pluginDisabledCategoryId, onScreen: false) == [.banner, .list, .sound])
         for category in [
             AttentionNotificationPolicy.sessionFailedCategoryId,
             AttentionNotificationPolicy.liveStreamStartedCategoryId,
         ] {
-            #expect(options(category, onScreen: true) == [])
+            #expect(options(category, onScreen: true).isEmpty)
             #expect(options(category, onScreen: false) == [.banner, .list, .sound])
         }
-        #expect(options(AttentionNotificationPolicy.sessionBlockedCategoryId, onScreen: false) == [])
+        #expect(options(AttentionNotificationPolicy.sessionBlockedCategoryId, onScreen: false).isEmpty)
 
         // A push the extension could not open may be the agent's message to this chat.
         let fallback = PushAlertPresentation.fallback
         #expect(options(fallback.categoryIdentifier, title: fallback.title, body: fallback.body, onScreen: false) == [.banner])
-        #expect(options("", onScreen: false) == [])
+        #expect(options("", onScreen: false).isEmpty)
     }
 
     @Test(.timeLimit(.minutes(1)))

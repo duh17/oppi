@@ -9,9 +9,10 @@ import UIKit
 /// scope is the server: every row is a fact about it, or an action on it.
 @MainActor
 final class ServerAboutViewController: ListScreenController<ServerAboutViewController.Section, ServerAboutViewController.Item> {
-    enum Section: Hashable, Sendable { case status, voice, update }
+    enum Section: Hashable, Sendable { case warnings, status, voice, update }
 
     enum Item: Hashable, Sendable {
+        case warning(Int)
         case connection, uptime, piSDK, piTUI, oppiServer
         case voice(String)
         case updateStartError, updateDidNotReturn, updateProgress, updateRestartNeeded, updateError
@@ -108,7 +109,15 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             if let cli = info.piCliVersion, !cli.isEmpty { statusItems.append(.piTUI) }
             statusItems.append(.oppiServer)
         }
-        var sections = [ListSection<Section, Item>(
+        var sections: [ListSection<Section, Item>] = []
+        if !model.warnings.isEmpty {
+            sections.append(ListSection(
+                .warnings,
+                header: String(localized: "Warnings"),
+                items: model.warnings.indices.map { .warning($0) }
+            ))
+        }
+        sections.append(ListSection<Section, Item>(
             .status,
             header: String(localized: "Status"),
             footer: String(localized: "Pi SDK is the embedded Pi coding-agent package that runs Oppi sessions. Pi TUI is the pi command-line app installed on this server."),
@@ -118,7 +127,7 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
                 isLoading: isLoading,
                 failure: failureReport(reason: model.loadError)
             )
-        )]
+        ))
         if let backends = model.info?.voiceBackends, !backends.isEmpty {
             sections.append(ListSection(
                 .voice,
@@ -166,6 +175,8 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
     override func inputs(of item: Item) -> AnyHashable {
         let info = model.info
         switch item {
+        case .warning(let index):
+            return AnyHashable(model.warnings.indices.contains(index) ? model.warnings[index].message : "")
         case .connection:
             return AnyHashable(ServerSettingsViewController.connectionStatusTitle(for: current, coordinator: coordinator))
         case .uptime: return AnyHashable(info?.uptimeLabel ?? "")
@@ -223,13 +234,18 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
             collectionView.dequeueConfiguredReusableCell(using: noticeRow, for: indexPath, item: item)
         case .updateButton, .manualCopy:
             collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
-        case .connection, .uptime, .piSDK, .piTUI, .oppiServer, .minimumVersion, .updateAvailable, .manualCommand:
+        case .warning, .connection, .uptime, .piSDK, .piTUI, .oppiServer, .minimumVersion, .updateAvailable, .manualCommand:
             super.dequeue(item, at: indexPath)
         }
     }
 
     /// The facts: a title and its value, or a line of text.
     override func configure(_ cell: UICollectionViewListCell, item: Item) {
+        if case .warning(let index) = item {
+            guard model.warnings.indices.contains(index) else { return }
+            ServerWarningRow.configure(cell, warning: model.warnings[index], identifier: "server.about.warning.\(index)")
+            return
+        }
         let info = model.info
         var config = content(.info)
         switch item {
@@ -353,6 +369,8 @@ final class ServerAboutViewController: ListScreenController<ServerAboutViewContr
     /// Long press copies the value a row shows.
     override func copyText(of item: Item) -> String? {
         switch item {
+        case .warning(let index):
+            model.warnings.indices.contains(index) ? model.warnings[index].message : nil
         case .connection: ServerSettingsViewController.connectionStatusTitle(for: current, coordinator: coordinator)
         case .uptime: model.info?.uptimeLabel
         case .piSDK: model.info?.piVersion
@@ -476,5 +494,31 @@ final class ServerAboutVoiceCell: UICollectionViewListCell {
         accessibilityIdentifier = nil
         accessibilityLabel = nil
         accessibilityValue = nil
+    }
+}
+
+/// One verbatim server-level warning from `/server/info`: leading warning symbol
+/// and the server's message, wrapping cleanly at any text size.
+@MainActor
+enum ServerWarningRow {
+    static func configure(
+        _ cell: UICollectionViewListCell,
+        warning: ServerInfo.StatusWarning,
+        identifier: String
+    ) {
+        let style = SettingsStyle.current
+        var config = SettingsStyle.content(.plain)
+        config.text = warning.message
+        config.textProperties.font = .preferredFont(forTextStyle: .subheadline)
+        config.textProperties.color = style.title
+        config.textProperties.numberOfLines = 0
+        config.textProperties.adjustsFontForContentSizeCategory = true
+        config.image = UIImage(systemName: "exclamationmark.triangle.fill")
+        config.imageProperties.tintColor = style.warning
+        cell.contentConfiguration = config
+        cell.isAccessibilityElement = true
+        cell.accessibilityTraits = .staticText
+        cell.accessibilityLabel = warning.message
+        cell.accessibilityIdentifier = identifier
     }
 }

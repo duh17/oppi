@@ -12,7 +12,38 @@ import {
   skippedPluginsWarning,
   type CompiledAgentCapabilities,
 } from "./agent-capabilities.js";
+import { AgentConfigurationError } from "./agent-launch-errors.js";
 import type { PluginRuntime } from "./plugin-runtimes.js";
+
+/**
+ * Refuses to start a saved Agent when any plugin it lists in `capabilities.plugins` is held back
+ * (off, auto-disabled after a crash, removed, or held by `OPPI_SAFE_MODE`). Throws
+ * `AgentConfigurationError` (`agent_plugins_unavailable`) so launches, CLI creates, and schedules
+ * record a typed launch failure rather than "prompt not sent".
+ */
+export function assertDurableAgentPluginsAvailable(input: {
+  readonly compiled: CompiledAgentCapabilities | undefined;
+  readonly heldBackPlugins: (named: readonly string[]) => readonly string[];
+  readonly agentName?: string;
+}): void {
+  const named = input.compiled?.plugins;
+  if (!named?.length) return;
+  const held = input.heldBackPlugins(named);
+  if (held.length > 0) {
+    const noun = held.length === 1 ? "plugin" : "plugins";
+    const verb = held.length === 1 ? "is" : "are";
+    const subject = input.agentName ? `Agent "${input.agentName}"` : "This Agent";
+    const recovery =
+      held.length === 1
+        ? `Enable it with \`oppi extensions enable ${held[0]}\` first.`
+        : "Enable them before starting this Agent.";
+    throw new AgentConfigurationError(
+      "agent_plugins_unavailable",
+      { unavailablePlugins: [...held], heldBack: true },
+      `${subject} cannot start because required ${noun} ${held.join(", ")} ${verb} held back (off or disabled). ${recovery}`,
+    );
+  }
+}
 
 /**
  * The plugin names a durable host can load: its packages, plus Oppi's built-in feature plugins for

@@ -471,6 +471,7 @@ enum TelemetryTag {
         case liveStreamStarted = "live_stream_started"
         case pairingApproval = "pairing_approval"
         case deviceEnrolled = "device_enrolled"
+        case pluginDisabled = "plugin_disabled"
         case liveActivityStart = "live_activity_start"
         case liveActivityUpdate = "live_activity_update"
         case liveActivityEnd = "live_activity_end"

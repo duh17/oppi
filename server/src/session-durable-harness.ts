@@ -43,6 +43,8 @@ export interface DurableHarnessOwner {
   liveVoiceSpeech: () => LiveVoiceSpeech | null;
   /** The server's live streams, what `oppiHost().liveStreams(env)` publishes into. */
   liveStreams: () => ServerLiveStreams | null;
+  /** Optional startup gate awaited before plugins load for the first time. */
+  beforePluginLoad?: () => Promise<void>;
 }
 
 /** What plugins reach of the server's live streams: a publish says who made it. */
@@ -99,6 +101,57 @@ export async function loadDurableHarness(owner: DurableHarnessOwner): Promise<Du
   });
   runtime.bind({
     extensionSwitches: () => storage.getConfig().experimental?.durableExtensions ?? {},
+    beforePluginLoad: () => owner.beforePluginLoad?.() ?? Promise.resolve(),
+    migrateOwnerOff: (name, extension) => {
+      storage.mutateConfig((latest) => {
+        const experimental = latest.experimental ?? {};
+        const switches = experimental.durableExtensions ?? {};
+        const ownerOff = switches.ownerOff ?? [];
+        const hasOff = ownerOff.includes(name);
+        const needsExt =
+          extension !== undefined &&
+          extension !== name &&
+          switches.pluginExtensions?.[name] !== extension;
+        if (hasOff && !needsExt) return {};
+        return {
+          experimental: {
+            ...experimental,
+            durableExtensions: {
+              ...switches,
+              ...(hasOff ? {} : { ownerOff: [...ownerOff, name] }),
+              ...(needsExt
+                ? {
+                    pluginExtensions: {
+                      ...(switches.pluginExtensions ?? {}),
+                      [name]: extension,
+                    },
+                  }
+                : {}),
+            },
+          },
+        };
+      });
+    },
+    rememberPluginExtension: (name, extension) => {
+      if (extension === name) return;
+      const existing =
+        storage.getConfig().experimental?.durableExtensions?.pluginExtensions?.[name];
+      if (existing === extension) return;
+      storage.mutateConfig((latest) => {
+        const experimental = latest.experimental ?? {};
+        const switches = experimental.durableExtensions ?? {};
+        if (switches.pluginExtensions?.[name] === extension) return {};
+        return {
+          experimental: {
+            ...experimental,
+            durableExtensions: {
+              ...switches,
+              pluginExtensions: { ...(switches.pluginExtensions ?? {}), [name]: extension },
+            },
+          },
+        };
+      });
+    },
     pluginImages: (images) => storage.holdPluginIconAssets(images.map((image) => image.bytes)),
     threads: new DurableThreads({ runtime, storage, ...owner.threads }),
     sessions: {

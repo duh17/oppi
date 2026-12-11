@@ -97,7 +97,7 @@ export type PushPlaintext = {
   body: string;
 } & PushSubject;
 
-/** What a push is about. Pairing events carry no `sessionId`. */
+/** What a push is about. Server and pairing events carry no `sessionId`. */
 export type PushSubject =
   | {
       event: SessionPushEvent;
@@ -106,7 +106,8 @@ export type PushSubject =
       workspaceId?: string;
     }
   | { event: "pairing_approval"; approvalId: string }
-  | { event: "device_enrolled"; deviceId: string };
+  | { event: "device_enrolled"; deviceId: string }
+  | { event: "plugin_disabled"; plugin: string };
 
 /** `kid`: the first 16 bytes of SHA-256 of the raw push public key, base64url. */
 export function pushKeyId(publicKey: Uint8Array): string {

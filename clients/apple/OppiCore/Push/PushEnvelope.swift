@@ -162,11 +162,12 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         case liveStreamStarted = "live_stream_started"
         case pairingApproval = "pairing_approval"
         case deviceEnrolled = "device_enrolled"
+        case pluginDisabled = "plugin_disabled"
 
         var isSessionEvent: Bool {
             switch self {
             case .blocked, .error, .notify, .liveStreamStarted: true
-            case .pairingApproval, .deviceEnrolled: false
+            case .pairingApproval, .deviceEnrolled, .pluginDisabled: false
             }
         }
     }
@@ -180,7 +181,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
     let ts: Int64
     let event: Event
     let kind: Kind?
-    /// Required for session events; omitted for pairing events.
+    /// Required for session events; omitted for pairing and server events.
     let sessionId: String?
     let workspaceId: String?
     let title: String
@@ -188,6 +189,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
     let body: String
     let approvalId: String?
     let deviceId: String?
+    let plugin: String?
 
     init(
         v: Int,
@@ -200,7 +202,8 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         subtitle: String? = nil,
         body: String,
         approvalId: String? = nil,
-        deviceId: String? = nil
+        deviceId: String? = nil,
+        plugin: String? = nil
     ) {
         self.v = v
         self.ts = ts
@@ -213,6 +216,7 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
         self.body = body
         self.approvalId = approvalId
         self.deviceId = deviceId
+        self.plugin = plugin
     }
 
     init(from decoder: Decoder) throws {
@@ -239,24 +243,32 @@ struct PushPlaintext: Decodable, Equatable, Sendable {
             self.sessionId = trimmed
             approvalId = try c.decodeIfPresent(String.self, forKey: .approvalId)
             deviceId = try c.decodeIfPresent(String.self, forKey: .deviceId)
+            plugin = try c.decodeIfPresent(String.self, forKey: .plugin)
         } else {
             sessionId = try Self.decodeOptionalNonEmpty(c, key: .sessionId)
             switch event {
             case .pairingApproval:
                 approvalId = try Self.decodeRequiredNonEmpty(c, key: .approvalId)
                 deviceId = try Self.decodeOptionalNonEmpty(c, key: .deviceId)
+                plugin = try Self.decodeOptionalNonEmpty(c, key: .plugin)
             case .deviceEnrolled:
                 deviceId = try Self.decodeRequiredNonEmpty(c, key: .deviceId)
                 approvalId = try Self.decodeOptionalNonEmpty(c, key: .approvalId)
+                plugin = try Self.decodeOptionalNonEmpty(c, key: .plugin)
+            case .pluginDisabled:
+                plugin = try Self.decodeRequiredNonEmpty(c, key: .plugin)
+                approvalId = try Self.decodeOptionalNonEmpty(c, key: .approvalId)
+                deviceId = try Self.decodeOptionalNonEmpty(c, key: .deviceId)
             case .blocked, .error, .notify, .liveStreamStarted:
                 approvalId = nil
                 deviceId = nil
+                plugin = nil
             }
         }
     }
 
     private enum CodingKeys: String, CodingKey {
-        case v, ts, event, kind, sessionId, workspaceId, title, subtitle, body, approvalId, deviceId
+        case v, ts, event, kind, sessionId, workspaceId, title, subtitle, body, approvalId, deviceId, plugin
     }
 
     private static func decodeRequiredNonEmpty(
@@ -354,7 +366,7 @@ struct PushActionTag: Sendable {
         return HMAC<SHA256>.isValidAuthenticationCode(
             tag,
             authenticating: message(serverId, approvalId),
-            using: PushActionTag(keyId: keyId, privateKey: material.privateKey).key
+            using: Self(keyId: keyId, privateKey: material.privateKey).key
         )
     }
 

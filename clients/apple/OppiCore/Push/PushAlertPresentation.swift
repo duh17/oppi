@@ -18,7 +18,7 @@ struct PushRedactionSnapshot: Codable, Equatable, Sendable {
     static let unknown = Self(appLockEnabled: true, lockedScopes: [])
 
     func redacts(serverId: String, plaintext: PushPlaintext) -> Bool {
-        // Pairing events name a device, not a session: workspace and session locks do not apply.
+        // Pairing and server events name no session: workspace and session locks do not apply.
         guard plaintext.event.isSessionEvent else {
             return appLockEnabled
                 || lockedScopes.contains(Scope(serverId: serverId, workspaceId: nil, sessionId: nil))
@@ -93,6 +93,7 @@ struct PushAlertPresentation: Equatable, Sendable {
             }
         }
         if let deviceId = plaintext.deviceId { userInfo["deviceId"] = deviceId }
+        if let plugin = plaintext.plugin { userInfo["plugin"] = plugin }
         let thread = threadIdentifier(for: plaintext)
         return Self(
             title: redacted ? fixed.title : plaintext.title,
@@ -100,7 +101,7 @@ struct PushAlertPresentation: Equatable, Sendable {
             body: redacted ? fixed.body : plaintext.body,
             categoryIdentifier: category(for: plaintext.event),
             threadIdentifier: thread,
-            targetContentIdentifier: plaintext.sessionId ?? plaintext.approvalId ?? plaintext.deviceId,
+            targetContentIdentifier: plaintext.sessionId ?? plaintext.approvalId ?? plaintext.deviceId ?? plaintext.plugin,
             userInfo: userInfo,
             interruption: interruption(for: plaintext.event),
             playsSound: plaintext.event != .deviceEnrolled
@@ -126,6 +127,8 @@ struct PushAlertPresentation: Equatable, Sendable {
             (String(localized: "Approve New Device?"), String(localized: "A new device is waiting for your approval."))
         case .deviceEnrolled:
             (String(localized: "New Device Paired"), String(localized: "A new device was paired with your server."))
+        case .pluginDisabled:
+            (String(localized: "Plugin Disabled"), String(localized: "A plugin crashed and was turned off."))
         }
     }
 
@@ -137,13 +140,14 @@ struct PushAlertPresentation: Equatable, Sendable {
         case .liveStreamStarted: SessionNotificationCategory.liveStreamStarted
         case .pairingApproval: SessionNotificationCategory.pairingApproval
         case .deviceEnrolled: SessionNotificationCategory.deviceEnrolled
+        case .pluginDisabled: SessionNotificationCategory.pluginDisabled
         }
     }
 
     private static func interruption(for event: PushPlaintext.Event) -> Interruption {
         switch event {
         case .blocked, .pairingApproval: .timeSensitive
-        case .deviceEnrolled, .error, .notify, .liveStreamStarted: .active
+        case .deviceEnrolled, .error, .notify, .liveStreamStarted, .pluginDisabled: .active
         }
     }
 
@@ -153,6 +157,8 @@ struct PushAlertPresentation: Equatable, Sendable {
             plaintext.approvalId.map { "pairing:\($0)" } ?? ""
         case .deviceEnrolled:
             plaintext.deviceId.map { "device:\($0)" } ?? ""
+        case .pluginDisabled:
+            plaintext.plugin.map { "plugin_disabled:\($0)" } ?? ""
         case .blocked, .error, .notify, .liveStreamStarted:
             plaintext.sessionId ?? ""
         }

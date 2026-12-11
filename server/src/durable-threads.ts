@@ -29,6 +29,7 @@ import {
   sessionPiTools,
   type SavedAgent,
 } from "./durable-agent.js";
+import { assertDurableAgentPluginsAvailable } from "./durable-agent-warnings.js";
 import {
   compileAgentCapabilities,
   type AgentBuiltinPluginFact,
@@ -368,6 +369,12 @@ export class DurableThreads {
             // also holds plugin tools, and denying those would strip a child's `ask` or `notify`.
             piToolNames: piToolNames(readPiDefaultTools(getAgentDir()).defaultTools),
           });
+    // Refuse to spawn a child running a saved Agent whose listed plugins are held back.
+    assertDurableAgentPluginsAvailable({
+      compiled,
+      heldBackPlugins: (named) => this.deps.runtime.heldBackPlugins(named),
+      ...(saved?.definition.name ? { agentName: saved.definition.name } : {}),
+    });
     // The child's own Pi tools: its saved Agent's (plus codemode when an admitted MCP server needs
     // it), else what its parent offers.
     const piTools = sessionPiTools(compiled, new Set(agent.tools.map((tool) => tool.name)));

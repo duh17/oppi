@@ -17,6 +17,8 @@ enum AppOpenRequest: Equatable, Sendable {
     /// system action already authenticated, and the server forgets the
     /// approval in two minutes.
     case pairing(serverId: String, approvalId: String?, action: PairingNotificationAction)
+    /// Server plugin-disabled alert: switches to the server and opens its Extensions list.
+    case serverExtensions(serverId: String)
     /// Control widget, Action Button, "New Session" Shortcut.
     case quickSession(QuickSessionStart)
     /// `oppi://workspace?path=&name=&server=`: workspace creation, prefilled.
@@ -569,7 +571,7 @@ final class AppOpener {
         switch request {
         case .session(let open), .thread(let open), .sessionPrefix(let open):
             return open.serverId
-        case .pairing(let serverId, _, _):
+        case .pairing(let serverId, _, _), .serverExtensions(let serverId):
             return serverId
         case .resourceReference(let reference), .sessionFile(let reference):
             return reference.sourceServerID
@@ -663,6 +665,8 @@ final class AppOpener {
                 coordinator: coordinator
             )
             outcome = .finished
+        case .serverExtensions(let serverId):
+            outcome = await performServerExtensions(serverId: serverId, generation: generation)
         case .webLink(let url):
             presentWebLink(url)
             outcome = .finished
@@ -711,6 +715,33 @@ final class AppOpener {
             parkedAt = nil
             didToastUnreachable = false
         }
+    }
+
+    private func performServerExtensions(
+        serverId: String,
+        generation: UInt64
+    ) async -> AppOpenOutcome {
+        guard serverStore.server(for: serverId) != nil else {
+            if serverStore.isPaired(serverId) {
+                toastIfFirstAttempt("Can\u{2019}t read this server\u{2019}s saved pairing right now")
+                return .unreachable
+            }
+            toast(String(localized: "Server not found"))
+            return .finished
+        }
+        guard await scopedLock.authorize(.server(serverId)), isCurrent(generation) else {
+            return .finished
+        }
+        let switched = await openServer(serverId, generation: generation)
+        guard isCurrent(generation) else { return .finished }
+        guard switched else {
+            toastUnreachableIfFirstAttempt(serverId)
+            return .unreachable
+        }
+        await dismissCoveringDocumentOverlayThenNavigateIfCurrent(generation: generation) { [self] in
+            navigation.open(.place(.utility(.extensions)), from: .external)
+        }
+        return .finished
     }
 
     // MARK: - Sessions

@@ -498,6 +498,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
       });
     const loaded = loadedViews();
     const views = viewListings(loaded, features);
+    const warnings = await ctx.serverWarnings?.();
     helpers.json(res, {
       name: hostname(),
       version: ctx.serverVersion,
@@ -508,6 +509,7 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         ? { process: { pid: process.pid, ...ctx.networkListener?.() } }
         : {}),
       ...(update ? { update } : {}),
+      ...(warnings && warnings.length > 0 ? { warnings } : {}),
       uptime: uptimeSeconds,
       os: process.platform,
       arch: process.arch,

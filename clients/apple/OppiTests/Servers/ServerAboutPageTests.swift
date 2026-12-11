@@ -164,6 +164,90 @@ struct ServerAboutPageTests {
         #expect(!page.items(in: .update).contains(.updateProgress), "nothing says an update is running")
     }
 
+    @Test("Server Settings and About This Server show /server/info warnings verbatim and hide them when absent")
+    func serverInfoWarningsShowVerbatimOnSettingsAndAbout() async throws {
+        let pluginMessage = "Plugin flaky-plugin crashed the server at 2026-12-10T22:00:00.000Z (boom) and was turned off. Fix it, then run `oppi extensions enable flaky-plugin`."
+        let genericMessage = "Safe mode is on: the server runs in safe mode (OPPI_SAFE_MODE), so owner plugins are not loaded."
+        let warningsJSON = """
+        {
+          "name": "mac-studio",
+          "version": "1.4.2",
+          "uptime": 60,
+          "os": "darwin",
+          "arch": "arm64",
+          "hostname": "mac-studio",
+          "nodeVersion": "v24.1.0",
+          "piVersion": "0.85.1",
+          "configVersion": 1,
+          "warnings": [
+            {
+              "kind": "plugin_disabled",
+              "plugin": "flaky-plugin",
+              "at": "2026-12-10T22:00:00.000Z",
+              "message": "\(pluginMessage)"
+            },
+            {
+              "kind": "safe_mode",
+              "message": "\(genericMessage)"
+            }
+          ],
+          "stats": {
+            "workspaceCount": 1,
+            "activeSessionCount": 0,
+            "totalSessionCount": 1,
+            "skillCount": 0,
+            "modelCount": 1
+          }
+        }
+        """
+        let routes = TestURLProtocol.routeScope(mockPageRoutes { request in
+            if request.url?.path.hasSuffix("/server/info") == true {
+                return try mockJSONResponse(status: 200, json: warningsJSON, for: request)
+            }
+            return nil
+        })
+        defer { routes.end() }
+
+        let serverId = "warnings-server"
+        let root = try await makeTestAppRoot(
+            readyServerId: serverId,
+            apiClient: makeTestURLProtocolClient(host: "warnings.test")
+        )
+        let server = try #require(root.coordinator.serverStore.server(for: serverId))
+        let model = ServerSettingsModel(coordinator: root.coordinator, serverId: serverId)
+        await model.load()
+
+        let settingsPage = ServerSettingsViewController(server: server, root: root, model: model)
+        let settingsWindow = try present(settingsPage)
+        defer { settingsWindow.isHidden = true; settingsWindow.rootViewController = nil }
+
+        #expect(settingsPage.items(in: .warnings) == [.warning(0), .warning(1)])
+        let settingsTexts = Self.texts(in: settingsPage.view)
+        #expect(settingsTexts.contains(pluginMessage))
+        #expect(settingsTexts.contains(genericMessage))
+        #expect(settingsPage.copyText(of: .warning(0)) == pluginMessage)
+
+        let aboutPage = About(model: model, server: server, root: root)
+        let aboutWindow = try present(aboutPage)
+        defer { aboutWindow.isHidden = true; aboutWindow.rootViewController = nil }
+
+        #expect(aboutPage.items(in: .warnings) == [.warning(0), .warning(1)])
+        let aboutTexts = Self.texts(in: aboutPage.view)
+        #expect(aboutTexts.contains(pluginMessage))
+        #expect(aboutTexts.contains(genericMessage))
+        #expect(aboutPage.copyText(of: .warning(1)) == genericMessage)
+
+        // When /server/info reports no warnings, the section is hidden on both screens.
+        let cleanModel = ServerSettingsModel.screenshotFixture(
+            coordinator: root.coordinator, serverId: serverId, currentDeviceId: "dev", updateAvailable: false
+        )
+        let cleanSettings = ServerSettingsViewController(server: server, root: root, model: cleanModel)
+        let cleanWindow = try present(cleanSettings)
+        defer { cleanWindow.isHidden = true; cleanWindow.rootViewController = nil }
+        #expect(!cleanSettings.sections().contains { $0.id == .warnings })
+        #expect(!cleanSettings.shownItems.contains(.warning(0)))
+    }
+
     private static func texts(in view: UIView) -> [String] {
         var found: [String] = []
         func walk(_ view: UIView) {

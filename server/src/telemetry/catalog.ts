@@ -469,6 +469,7 @@ const TAGS = {
       "live_stream_started",
       "pairing_approval",
       "device_enrolled",
+      "plugin_disabled",
       "live_activity_start",
       "live_activity_update",
       "live_activity_end",

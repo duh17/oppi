@@ -492,8 +492,10 @@ describe("ViewConversation.submit (G1/G1b) and selection: 'named' (G2)", () => {
     expect(await app.ended("w-agent")).toMatchObject({ reason: "off" });
     await app.until(() => expect(pills(app.replica("i-agent"))).not.toContain("acme.work"));
     await f.manager.stopSession(agentSession.id);
-    await f.manager.startSession(agentSession.id, f.workspace);
-    expect(await toolsOf(agentSession.id)).not.toContain("work_ping");
+    // A saved Agent whose listed plugin is turned off now refuses to start rather than run without it.
+    await expect(f.manager.startSession(agentSession.id, f.workspace)).rejects.toThrow(
+      /work.*held back/i,
+    );
   });
 
   it("keeps a default (not named) user plugin's chat view visible in a saved-Agent session that does not name it", async () => {

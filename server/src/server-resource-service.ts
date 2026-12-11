@@ -38,6 +38,11 @@ import {
   type ServerToolDefinition,
 } from "./extension-definitions.js";
 import { packageHasPlugin } from "./plugin-discovery.js";
+import {
+  pluginRow as buildPluginRow,
+  pluginSummary as buildPluginSummary,
+  switchOwnerPlugin,
+} from "./plugin-rows.js";
 import type { OppiDictionaryHost } from "./durable-extension-api.js";
 import {
   isShippedAutoNameSource,
@@ -154,6 +159,8 @@ export type ServerExtensionRowKind = "plugin" | "pi-extension";
 export interface ServerPluginSummary {
   /** Its installed extension's name; absent when it never loaded. */
   extension?: string;
+  /** Extension name remembered for an unloaded or failed plugin (from config or built-in metadata). */
+  knownExtension?: string;
   /** A core built-in: it cannot be disabled, removed, or replaced. */
   required: boolean;
   /** Whether workspace sessions select it; false when it has no code installed. */
@@ -178,6 +185,8 @@ export interface ServerPluginCatalog {
   setPluginEnabled(name: string, enabled: boolean): Promise<void>;
   /** Remove the built-in plugin `name` (it no longer loads) or restore it, and reload the plugins. */
   setPluginRemoved(name: string, removed: boolean): Promise<void>;
+  /** Stop loading owner plugin `name` (turned off) or load it again, and reload the plugins. */
+  setOwnerPluginOff(name: string, off: boolean): Promise<void>;
 }
 
 export interface ServerExtensionDetail {
@@ -561,9 +570,10 @@ export class ServerResourceService {
   /**
    * A classic row (a plugin of its package included) is turned on or off in Pi's settings, which
    * a durable session follows after a plugin reload. A plugin's own row is turned on or off in the
-   * server config, which sessions follow without a reload. Turning a classic row on also turns its
-   * loaded plugin on there, so a plugin the config had off (an older `oppi extensions disable`)
-   * does not stay off under a row that shows on.
+   * server config, which sessions follow without a reload; an owner plugin turned off is also not
+   * loaded, so its code stops running (`switchOwnerPlugin`). Turning a classic row on also turns
+   * its loaded plugin on there, so a plugin the config had off (an older `oppi extensions
+   * disable`) does not stay off under a row that shows on.
    */
   async setExtensionEnabled(id: string, enabled: boolean): Promise<ServerExtensionSummary> {
     return this.withMutationLock(async () => {
@@ -592,8 +602,11 @@ export class ServerResourceService {
    */
   async enableAttachedPlugin(id: string): Promise<void> {
     await this.withMutationLock(async () => {
-      const name = (await this.pluginRows(await this.resolveContext())).attached.get(id)?.extension;
-      if (name !== undefined) await this.plugins?.setPluginEnabled(name, true);
+      const plugin = (await this.pluginRows(await this.resolveContext())).attached.get(id);
+      if (!plugin || !this.plugins) return;
+      if (plugin.source === "owner") await switchOwnerPlugin(this.plugins, plugin, true);
+      else if (plugin.extension !== undefined)
+        await this.plugins.setPluginEnabled(plugin.extension, true);
     });
   }
 
@@ -623,15 +636,16 @@ export class ServerResourceService {
     enabled: boolean,
   ): Promise<ServerExtensionSummary> {
     if (!this.plugins) throw new ServerResourceNotFoundError("extension");
-    if (plugin.extension === undefined)
+    if (plugin.source === "owner") await switchOwnerPlugin(this.plugins, plugin, enabled);
+    else if (plugin.extension === undefined)
       throw new ServerResourceConflictError(
         `${plugin.name} has no code loaded to turn on or off: ${plugin.unloaded ?? plugin.loadError ?? "not loaded"}`,
       );
-    if (plugin.required && !enabled)
+    else if (plugin.required && !enabled)
       throw new ServerResourceConflictError(
         `${plugin.name} is required by the server and cannot be disabled`,
       );
-    await this.plugins.setPluginEnabled(plugin.extension, enabled);
+    else await this.plugins.setPluginEnabled(plugin.extension, enabled);
     return this.currentPluginRow(id, plugin.name);
   }
 
@@ -1428,49 +1442,12 @@ function withPlugin(summary: ServerExtensionSummary, rows: PluginRows): ServerEx
   };
 }
 
-/** The row of a plugin with no classic extension to share one with. */
 function pluginRow(id: string, plugin: PluginListing, agentDir: string): ServerExtensionSummary {
-  const loadError = plugin.loadError === undefined ? undefined : boundMessage(plugin.loadError);
-  const singleFile = plugin.facet !== undefined && !basename(plugin.facet).startsWith("server.");
-  return {
-    id,
-    name: boundMessage(plugin.name),
-    kind: plugin.source === "built-in" ? "builtIn" : singleFile ? "file" : "directory",
-    provenance: pluginProvenance(plugin, agentDir),
-    path: canonicalPath(plugin.facet ?? plugin.dir),
-    state: loadError ? "error" : plugin.enabled ? "on" : "off",
-    ...(loadError ? { loadError } : {}),
-    warnings: plugin.unloaded === undefined ? [] : [boundMessage(plugin.unloaded)],
-    isRemovable: false,
-    kinds: ["plugin"],
-    source: plugin.source,
-    plugin: pluginSummary(plugin),
-  };
+  return buildPluginRow(id, plugin, agentDir, boundMessage);
 }
 
 function pluginSummary(plugin: PluginListing): ServerPluginSummary {
-  return {
-    ...(plugin.extension === undefined ? {} : { extension: plugin.extension }),
-    required: plugin.required,
-    enabled: plugin.enabled,
-    runtimes: [...plugin.runtimes],
-    tools: [...plugin.tools],
-    hooks: plugin.hooks.map((hook) => ({ task: hook.task, handlers: [...hook.handlers] })),
-    sections: [...plugin.sections],
-    wraps: plugin.wraps.map((wrap) => ({ ...wrap })),
-    tasks: [...plugin.tasks],
-    ...(plugin.loadError === undefined ? {} : { loadError: boundMessage(plugin.loadError) }),
-    kept: plugin.kept,
-  };
-}
-
-function pluginProvenance(plugin: PluginListing, agentDir: string): ResourceProvenance {
-  if (plugin.source === "built-in") return { kind: "builtIn", label: "Oppi" };
-  if (pathContains(join(agentDir, "plugins"), plugin.dir))
-    return { kind: "piAgent", label: "~/.pi/agent/plugins" };
-  if (pathContains(join(agentDir, "extensions"), plugin.dir))
-    return { kind: "piAgent", label: "~/.pi/agent/extensions" };
-  return { kind: "userSettings", label: "Pi user settings" };
+  return buildPluginSummary(plugin, boundMessage);
 }
 
 /** A deep copy; `agentSelectable` is the caller's (`withAgentChoices`), never re-derived here. */

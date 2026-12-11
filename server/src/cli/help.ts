@@ -2453,7 +2453,7 @@ const HELP_TOPICS: HelpTopic[] = [
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
       "Names a row by its ID, its name, or its plugin's extension name; a name two rows share needs the ID.",
-      "A classic extension (a Pi package with a plugin included) is turned on in Pi's settings, and its plugin reloads. A plugin of its own is turned on in experimental.durableExtensions.disabled in the server config, and a built-in that ships off (ask, background-jobs, subagents, oppi-sql-explorer, the example-* plugins) in experimental.durableExtensions.enabled: new sessions follow at once, an open session at its next attach (open, resume, or server restart) or /reload. No restart needed.",
+      "A classic extension (a Pi package with a plugin included) is turned on in Pi's settings, and its plugin reloads. Your own plugins are tracked in experimental.durableExtensions.ownerOff (unloaded when off, reloaded when turned back on). Built-in plugins that ship off (ask, background-jobs, subagents, oppi-sql-explorer, the example-* plugins) use experimental.durableExtensions.enabled; other built-ins use experimental.durableExtensions.disabled. New sessions follow at once, an open session at its next attach (open, resume, or server restart) or /reload. No restart needed.",
     ],
     examples: [
       { command: "oppi extensions enable sql-explorer" },
@@ -2468,7 +2468,7 @@ const HELP_TOPICS: HelpTopic[] = [
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
       "Names a row as enable does. A classic extension (a Pi package with a plugin included) is turned off in Pi's settings, and its plugin is uninstalled by the reload that follows.",
-      "A plugin of its own stays installed so its pending work can finish; sessions just stop selecting it and its tools. A saved Agent that selects it starts without it and gets a session warning. Writes experimental.durableExtensions.disabled in the server config (for a built-in that ships off, removes it from experimental.durableExtensions.enabled). New sessions follow at once; an open session at its next attach or /reload. No restart needed.",
+      "Turning one of your own plugins off writes experimental.durableExtensions.ownerOff and reloads so its code is unloaded and not imported again until enabled. A built-in plugin stays installed so its pending work can finish; sessions stop selecting it (writes experimental.durableExtensions.disabled, or removes a default-off built-in from enabled). A saved Agent that lists a held-back plugin refuses to start until that plugin is enabled again. No restart needed.",
       "A core built-in (plugin.required in the list) cannot be disabled.",
     ],
     examples: [{ command: "oppi extensions disable sql-explorer" }],
@@ -2480,7 +2480,7 @@ const HELP_TOPICS: HelpTopic[] = [
     usage: "oppi extensions remove <name|id> [--json]",
     flags: [{ name: "--json", summary: "write the standard JSON envelope" }],
     notes: [
-      "Names a row as enable does. Writes the plugin's name to experimental.durableExtensions.removed in the server config and reloads the plugins: its tools, prompt sections, and tasks leave every session, and a saved Agent that names it starts without it. Live Voice calls work without oppi-live-voice but have no speak tool.",
+      "Names a row as enable does. Writes the built-in plugin's name to experimental.durableExtensions.removed in the server config and reloads the plugins: its tools, prompt sections, and tasks leave every session, and a saved Agent that names it refuses to start until restored. Live Voice calls work without oppi-live-voice but have no speak tool.",
       "The core built-ins (plugin.required in the list) and your own plugins cannot be removed; uninstall your own package instead.",
     ],
     examples: [{ command: "oppi extensions remove oppi-sql-explorer" }],

@@ -22,6 +22,7 @@ import { parsePushEvents } from "../push/events.js";
 import { parsePushSuites } from "../push/suites.js";
 import { isRevision } from "../settings/revision.js";
 import { migrateReadAloudConfig, parseReadAloudConfig } from "./read-aloud-config.js";
+import { validateDurableExtensionSwitches } from "./durable-extensions-config.js";
 import { resolveAsrProvider } from "../dictation-types.js";
 import { httpOrigin } from "../http-origin.js";
 import { parseRelayOrigins } from "../push/relay-origin.js";
@@ -30,7 +31,6 @@ import { isServerProfile, SERVER_PROFILES } from "../server-profile.js";
 import type {
   DevicePairingInfo,
   DevicePublicKey,
-  DurableExtensionSwitches,
   PairingCodeSlot,
   PairingTokenOrigin,
   PushConfig,
@@ -516,28 +516,11 @@ function normalizeConfig(
         }
       }
       if ("durableExtensions" in obj.experimental) {
-        const value = obj.experimental.durableExtensions;
-        const names = (list: unknown): list is string[] =>
-          Array.isArray(list) && list.every((name) => typeof name === "string" && name.length > 0);
-        if (
-          !isRecord(value) ||
-          Object.keys(value).some(
-            (key) => key !== "disabled" && key !== "enabled" && key !== "removed",
-          ) ||
-          (value.disabled !== undefined && !names(value.disabled)) ||
-          (value.enabled !== undefined && !names(value.enabled)) ||
-          (value.removed !== undefined && !names(value.removed))
-        ) {
-          errors.push(
-            "config.experimental.durableExtensions: expected { disabled?: non-empty string[], enabled?: non-empty string[], removed?: non-empty string[] }",
-          );
+        const parsed = validateDurableExtensionSwitches(obj.experimental.durableExtensions);
+        if (!parsed.ok) {
+          errors.push(parsed.error);
         } else {
-          const { disabled, enabled, removed } = value as DurableExtensionSwitches;
-          experimental.durableExtensions = {
-            ...(disabled ? { disabled: [...new Set(disabled)] } : {}),
-            ...(enabled ? { enabled: [...new Set(enabled)] } : {}),
-            ...(removed ? { removed: [...new Set(removed)] } : {}),
-          };
+          experimental.durableExtensions = parsed.switches;
         }
       }
       if (Object.keys(experimental).length > 0) {

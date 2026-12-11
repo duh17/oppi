@@ -386,7 +386,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
             coordinator.serverStore.replaceServersForPreview([server])
         }
         if ["model-providers", "model-providers-failed",
-            "server-settings", "paired-devices", "paired-devices-offline", "about", "about-failed"]
+            "server-settings", "server-settings-warnings", "paired-devices", "paired-devices-offline", "about", "about-failed"]
             .contains(page) || page.hasPrefix("server-settings-wireguard") {
             // The provider and server screens wait for `apiClientReady`, so their
             // connection is a ready one whose requests the fixture answers, as
@@ -531,7 +531,7 @@ final class SettingsSweepPreviewController: PreviewRootController {
         case "model-providers", "model-providers-failed":
             // The status request answers 404 (`-failed`).
             return stack { ModelProvidersViewController(target: .init(serverId: server.id), root: root) }
-        case "server-settings", "server-settings-wireguard", "server-settings-wireguard-missing", "server-settings-wireguard-empty":
+        case "server-settings", "server-settings-warnings", "server-settings-wireguard", "server-settings-wireguard-missing", "server-settings-wireguard-empty":
             return stack { ServerSettingsViewController(server: server, root: root) }
         case "wireguard-root":
             return stack { SettingsRootViewController(root: root) }
@@ -1221,6 +1221,10 @@ final class SettingsSweepPreviewController: PreviewRootController {
         // About This Server with a server that cannot be read: its failed row.
         if page == "about-failed" {
             SettingsSweepFixtureURLProtocol.routes["/server/info"] = nil
+        }
+        // Server Settings with an active server-level warning from `/server/info`.
+        if page == "server-settings-warnings" {
+            SettingsSweepFixtureURLProtocol.routes["/server/info"] = Data(#"{"name":"mac-studio","version":"1.4.2","uptime":86400,"os":"darwin","arch":"arm64","hostname":"mac-studio","nodeVersion":"24.1.0","piVersion":"0.85.1","configVersion":1,"warnings":[{"kind":"plugin_disabled","plugin":"flaky-plugin","at":"2026-12-10T22:00:00.000Z","message":"Plugin flaky-plugin crashed the server at 2026-12-10T22:00:00.000Z (TypeError: cannot read properties of undefined) and was turned off. Fix it, then run `oppi extensions enable flaky-plugin`."}],"capabilities":{"currentFiles":{"version":1},"agentCapabilities":{"version":2},"workspaceFileEditing":{"version":1,"maxBytes":1048576},"skillFileEditing":{"version":1,"maxBytes":1048576},"piFileEditing":{"version":1,"maxBytes":1048576},"oppiFileEditing":{"version":1,"maxBytes":1048576}},"stats":{"workspaceCount":3,"activeSessionCount":1,"totalSessionCount":42,"skillCount":12,"modelCount":9}}"#.utf8)
         }
     }
 }

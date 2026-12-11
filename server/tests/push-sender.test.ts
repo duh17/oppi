@@ -756,6 +756,52 @@ describe("PushSender", () => {
       expect(await sendMany(push, 1, agentAlert)).toEqual(["delivered"]);
     });
 
+    it("charges plugin_disabled to the routine budget, keeping approval reserves", async () => {
+      storage.setPushRegistration({
+        deviceId,
+        keyId: vectors.recipient.keyId,
+        publicKey: vectors.recipient.publicKey,
+        sendToken: "osp1.r_a.p_a.secret-a",
+        events: ["blocked", "plugin_disabled"],
+        suites: ["aes-256-gcm"],
+      });
+      const { fetchImpl } = relayFetch({ [PRIMARY]: ok });
+      const push = budgeted(fetchImpl);
+      const [registration] = push.registrations();
+      if (!registration) throw new Error("missing registration");
+      const pluginAlert = {
+        event: "plugin_disabled" as const,
+        plugin: "flaky",
+        title: "Plugin Disabled",
+        body: "flaky crashed the server and was turned off.",
+      };
+
+      // Per-minute routine cap throttles plugin_disabled while preserving reserve for blocked.
+      const minuteResults: string[] = [];
+      for (let i = 0; i < PUSH_DEVICE_BUDGET.routinePerMinute + 1; i += 1) {
+        minuteResults.push((await push.send(registration, pluginAlert))?.status ?? "none");
+      }
+      expect(minuteResults.at(-1)).toBe("throttled");
+      const minuteReserve = PUSH_DEVICE_BUDGET.perMinute - PUSH_DEVICE_BUDGET.routinePerMinute;
+      for (let i = 0; i < minuteReserve; i += 1) {
+        expect((await push.send(registration, notification))?.status).toBe("delivered");
+      }
+
+      // Daily routine cap throttles plugin_disabled at 90/day while blocked still delivers.
+      const perMinute = PUSH_DEVICE_BUDGET.routinePerMinute;
+      for (let sent = PUSH_DEVICE_BUDGET.perMinute; sent < PUSH_DEVICE_BUDGET.routinePerDay; ) {
+        clock += 60_000;
+        const batch = Math.min(perMinute, PUSH_DEVICE_BUDGET.routinePerDay - sent);
+        for (let i = 0; i < batch; i += 1) {
+          expect((await push.send(registration, pluginAlert))?.status).toBe("delivered");
+        }
+        sent += batch;
+      }
+      clock += 60_000;
+      expect((await push.send(registration, pluginAlert))?.status).toBe("throttled");
+      expect((await push.send(registration, notification))?.status).toBe("delivered");
+    });
+
     it("stops asking the relay until its quota Retry-After passes", async () => {
       let refuse = true;
       const { fetchImpl, calls } = relayFetch({

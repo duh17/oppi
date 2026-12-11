@@ -112,6 +112,16 @@ struct AppOpenerTests {
             actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
             userInfo: ["serverId": "server-a"]
         ) == nil)
+        #expect(AttentionNotificationService.openRequest(
+            categoryIdentifier: AttentionNotificationService.pluginDisabledCategoryId,
+            actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
+            userInfo: ["serverId": "server-a", "plugin": "flaky-plugin"]
+        ) == .serverExtensions(serverId: "server-a"))
+        #expect(AttentionNotificationService.openRequest(
+            categoryIdentifier: AttentionNotificationService.pluginDisabledCategoryId,
+            actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
+            userInfo: ["plugin": "flaky-plugin"]
+        ) == nil)
     }
 
     @Test func urlsMapToTheirOneRequest() throws {
@@ -248,6 +258,20 @@ struct AppOpenerTests {
         #expect(harness.coordinator.activeServerId == "server-a")
         #expect(harness.connection("server-a").focusedSessionId == "child")
         #expect(harness.connection("server-a").askRequestStore.pending(for: "child") != nil)
+    }
+
+    @Test func pluginDisabledPushTapSwitchesServerAndOpensExtensions() async throws {
+        let harness = await OpenerHarness(servers: [makeServer("server-a"), makeServer("server-b")])
+
+        harness.opener.follow(try #require(AttentionNotificationService.openRequest(
+            categoryIdentifier: AttentionNotificationService.pluginDisabledCategoryId,
+            actionIdentifier: "com.apple.UNNotificationDefaultActionIdentifier",
+            userInfo: ["serverId": "server-b", "plugin": "flaky-plugin"]
+        )))
+        await harness.settle()
+
+        #expect(harness.navigation.activeServerId(in: harness.coordinator) == "server-b")
+        #expect(harness.navigation.workspaceStackRouteElements.last == .utility(.extensions))
     }
 
     @Test func coldLaunchParksTheRequestUntilLaunchFinishes() async throws {
@@ -2499,7 +2523,7 @@ private final class OpenerHarness {
             // worktree and the main checkout answer separately.
             let path = request.url?.path ?? ""
             let key = (path.hasSuffix("/") ? String(path.dropLast()) : path)
-                + OpenerHarness.listingKey(request.url)
+                + Self.listingKey(request.url)
             if missingListings.withLock({ $0.contains(key) }) {
                 return try mockJSONResponse(
                     status: 404,

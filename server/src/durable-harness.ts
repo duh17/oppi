@@ -1310,6 +1310,12 @@ export interface DurableLiveStreams {
 export interface DurableHarnessBindings {
   /** The server config's durable extension switches, read at each use. */
   extensionSwitches?: () => DurableExtensionSwitches;
+  /** Persist a migrated owner plugin name (and optional extension name) into `ownerOff`. */
+  migrateOwnerOff?: (name: string, extension?: string) => void;
+  /** Persist an owner plugin's extension name when it differs from its plugin name. */
+  rememberPluginExtension?: (name: string, extension: string) => void;
+  /** Awaited before the first plugin load (e.g. startup crash-note application). */
+  beforePluginLoad?: () => Promise<void>;
   threads?: DurableThreads;
   notify?: SessionNotifyPort;
   /** Live Voice for `speak` and for each attachment's call-state toggle. */
@@ -1399,6 +1405,8 @@ export class DurableHarness {
     () => this.bindings.extensionSwitches?.() ?? {},
     this.codemode,
     (images) => this.bindings.pluginImages?.(images),
+    (name, extension) => this.bindings.migrateOwnerOff?.(name, extension),
+    (name, extension) => this.bindings.rememberPluginExtension?.(name, extension),
   );
 
   /**
@@ -1486,6 +1494,12 @@ export class DurableHarness {
   listPlugins(): PluginCatalog {
     return this.plugins.listPlugins();
   }
+  discoveredOwnerPlugins(): ReadonlySet<string> | undefined | null {
+    return this.plugins.discoveredOwnerPlugins();
+  }
+  heldBackPlugins(named: readonly string[]): string[] {
+    return this.plugins.heldBackPlugins(named);
+  }
   attachedBuiltIns(
     runtime: PluginRuntime,
     spawn: boolean,
@@ -1570,9 +1584,9 @@ export class DurableHarness {
    * owner plugin that is gone is uninstalled, and conversations that selected it stop getting it.
    * One registry serves every session, so the reload reaches all of them.
    */
-  async reloadExtensions(): Promise<DurableExtensionReport> {
+  async reloadExtensions(options?: { enablingOwner?: string }): Promise<DurableExtensionReport> {
     await this.ensureShared();
-    return this.plugins.reload();
+    return this.plugins.reload(options);
   }
 
   /**
@@ -1634,6 +1648,7 @@ export class DurableHarness {
     const settings = SettingsManager.create(homedir(), agentDir, { projectTrusted: false });
     this.runPolicy = settings;
     bindDurableHost();
+    await this.bindings.beforePluginLoad?.();
     const registry = await this.plugins.load(this.builtInDir, agentDir);
     this.runSettings = harnessSettings(settings, () => this.defaultExtensions);
     return { models, registry, settings: this.runSettings };

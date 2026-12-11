@@ -133,7 +133,58 @@ struct ServerInfoDecodingTests {
 
         #expect(info.identity == nil)
         #expect(info.images == nil)
+        #expect(info.warnings == nil)
         #expect(info.stats.totalSessionCount == 0)
+    }
+
+    @Test func decodesServerInfoWarningsGenerically() throws {
+        let json = """
+        {
+          "name": "my-server",
+          "version": "1.2.3",
+          "uptime": 120,
+          "os": "darwin",
+          "arch": "arm64",
+          "hostname": "mac-studio",
+          "nodeVersion": "v24.0.0",
+          "piVersion": "0.9.0",
+          "configVersion": 5,
+          "warnings": [
+            {
+              "kind": "plugin_disabled",
+              "plugin": "flaky-plugin",
+              "at": "2026-12-10T22:00:00.000Z",
+              "message": "Plugin flaky-plugin crashed the server at 2026-12-10T22:00:00.000Z (boom) and was turned off. Fix it, then run `oppi extensions enable flaky-plugin`."
+            },
+            {
+              "kind": "future_warning_kind",
+              "message": "Disk space is nearly full."
+            }
+          ],
+          "stats": {
+            "workspaceCount": 1,
+            "activeSessionCount": 0,
+            "totalSessionCount": 1,
+            "skillCount": 0,
+            "modelCount": 1
+          }
+        }
+        """
+        let info = try decode(json, as: ServerInfo.self)
+        let warnings = try #require(info.warnings)
+        #expect(warnings.count == 2)
+        #expect(warnings[0] == ServerInfo.StatusWarning(
+            kind: "plugin_disabled",
+            plugin: "flaky-plugin",
+            at: "2026-12-10T22:00:00.000Z",
+            message: "Plugin flaky-plugin crashed the server at 2026-12-10T22:00:00.000Z (boom) and was turned off. Fix it, then run `oppi extensions enable flaky-plugin`."
+        ))
+        #expect(warnings[1] == ServerInfo.StatusWarning(
+            kind: "future_warning_kind",
+            plugin: nil,
+            at: nil,
+            message: "Disk space is nearly full."
+        ))
     }
 
     // MARK: - Helpers

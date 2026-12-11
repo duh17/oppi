@@ -59,7 +59,7 @@ Sandbox conversations persist `oppi.execution-runtime` and attach `GondolinExecu
 - Name collisions resolve before Chord: owner plugins may replace non-core built-ins (never core `REQUIRED_PLUGINS`), loaded beats new, and failed reloads keep previous working code.
 - `oppiHost()` (`durable-oppi-host.ts`) binds once in a non-writable `globalThis` slot and scopes answers to the caller's server-created `env`.
 - Internal `read` URLs (`durable-internal-urls.ts`) are read-only and caller-scoped (no sandbox `ssh://`); `SchemeViewer` registrations expose `GET|POST …/sessions/{id}/internal-url[/stop]` and advertise via `/server/info`.
-- Built-in selection roles are pinned by `tests/durable-builtin-selection.test.ts`; reloads replace in place so running calls finish on old code. Disabled plugins stay installed (names reserved) but excluded from selections; `OFF_BY_DEFAULT_PLUGINS` need `durableExtensions.enabled` or an Agent's `builtIns`.
+- Built-in selection roles are pinned by `tests/durable-builtin-selection.test.ts`; reloads replace in place. Disabled built-ins stay installed (excluded from selections); `removed` built-ins and `ownerOff` owner plugins unload; `OFF_BY_DEFAULT_PLUGINS` need `enabled` or Agent `builtIns`; held-back Agent plugins fail (`agent_plugins_unavailable`).
 - `oppi.session` (`durable-session-doc.ts`) maps conversation → Session. `auto-name` is an opt-in Pi package (`offerShippedAutoName`), not a built-in. `piDefaultTools` governs Pi tools (global-only in sandboxes).
 
 ## Subagents

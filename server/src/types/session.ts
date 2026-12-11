@@ -90,6 +90,8 @@ export interface AgentConfigurationFailureDetails {
   workspaceError?: string;
   missingTools?: string[];
   unavailablePlugins?: string[];
+  /** True when the unavailable plugins are installed/configured but held back (off, crash-disabled, removed, or safe mode). */
+  heldBack?: boolean;
   unavailableSkills?: string[];
 }
 

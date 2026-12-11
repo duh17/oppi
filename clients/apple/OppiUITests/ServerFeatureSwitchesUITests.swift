@@ -39,6 +39,25 @@ final class ServerFeatureSwitchesUITests: XCTestCase, PreviewUITestCase {
         XCTAssertTrue(waitFor(streams.isEnabled && streams.value as? String == "0", timeout: 5), "Live Streams reads off")
     }
 
+    /// Server Settings shows active `/server/info` warnings verbatim under the server summary.
+    func testServerSettingsShowsServerInfoWarnings() throws {
+        launchPreview(
+            screen: "settings-sweep",
+            environment: ["SCREENSHOT_SWEEP_PAGE": "server-settings-warnings"],
+            colorScheme: "dark",
+            ready: nil
+        )
+        let list = app.collectionViews["server.details.list"]
+        XCTAssertTrue(list.waitUntilExists(timeout: 10), "Server Settings list did not appear")
+        let warning = app.staticTexts["server.warning.0"]
+        XCTAssertTrue(warning.waitUntilExists(timeout: 10), "Server warning row did not appear")
+        XCTAssertTrue(
+            warning.label.contains("oppi extensions enable flaky-plugin"),
+            "Expected verbatim server warning message, got: \(warning.label)"
+        )
+        attachScreenshot("server-warnings-dark")
+    }
+
     /// A list builds only the rows on screen: swipes until `row` is built and hittable.
     private func scroll(_ list: XCUIElement, to row: XCUIElement) {
         XCTAssertTrue(list.waitUntilExists(timeout: 10), "The list did not appear")

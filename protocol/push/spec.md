@@ -151,12 +151,13 @@ byte before `sig`: `[0, 577)`, or `[0, 1665)` for `0x03`. The signature covers t
 | --- | --- |
 | `v` | `1` |
 | `ts` | Server time in Unix milliseconds when sealed. |
-| `event` | `blocked`, `error`, `notify`, `live_stream_started`, `pairing_approval`, or `device_enrolled` |
+| `event` | `blocked`, `error`, `notify`, `live_stream_started`, `pairing_approval`, `device_enrolled`, or `plugin_disabled` |
 | `kind` | `blocked` only: `permission`, `question`, or `auth` |
-| `sessionId` | Session the push is about; omitted for `pairing_approval` and `device_enrolled` |
+| `sessionId` | Session the push is about; omitted for `pairing_approval`, `device_enrolled`, and `plugin_disabled` |
 | `workspaceId` | Present when the session has a workspace |
 | `approvalId` | `pairing_approval` only: the pending approval (`pa_...`) |
 | `deviceId` | `device_enrolled` only: the newly paired device |
+| `plugin` | `plugin_disabled` only: the owner plugin name that crashed and was auto-disabled |
 | `title`, `body` | Display text. For `blocked`, the title is fixed ("Needs Approval", "Question", "Sign-in Needed") and the body is what the session waits on: the first line of the dialog title (lines below it often carry a command, diff, or tool input and never leave the server) or an `ask`'s first question, else the fixed body in 2.6. For `notify`, the agent's own words (title at most 80 code points, body at most 200). For `live_stream_started`, the title is `Live Stream Started` and the body `<Agent or session name> started streaming <stream>` |
 | `subtitle` | Session name. Session events always keep it: the server caps the name at 40 code points and 96 JSON bytes and shortens the body, ending it in an ellipsis (U+2026), until the JSON fits 510 bytes. Pairing events have none |
 
@@ -180,6 +181,11 @@ paired device with a push registration after any device enrolls: title `New Devi
 body `<name> paired (<method>, <source>).`, and `ts` is the enrollment time. `method` is
 `invite`, `tailscale`, or `custom`; `source` is the client IP, the Tailscale login, or the
 custom approver's source, and the parenthesis holds only the method when there is none.
+`plugin_disabled` goes to every active paired device with a push registration when an owner
+plugin that crashed the server is auto-disabled at the next start: title `Plugin Disabled`,
+body `<name> crashed the server and was turned off. Fix it, then run oppi extensions enable <name>.`
+The plugin's exception message never leaves the server in a push (it stays in server logs and
+`/server/info`).
 A phone receives only the events it listed when it registered (5), so it never gets a push
 it would have to show as the fixed fallback.
 
@@ -244,8 +250,9 @@ plaintext.
 | `live_stream_started` | Live Stream Started | An agent started a live stream. |
 | `pairing_approval` | Approve New Device? | A new device is waiting for your approval. |
 | `device_enrolled` | New Device Paired | A new device was paired with your server. |
+| `plugin_disabled` | Plugin Disabled | A plugin crashed and was turned off. |
 
-The pairing rows apply under App Lock or a server-scope lock; they have no workspace or
+The pairing and server rows apply under App Lock or a server-scope lock; they have no workspace or
 session, so narrower scoped locks do not cover them.
 
 ## 3. Relay API v1
@@ -646,7 +653,7 @@ removes them from Notification Center when it becomes active: they open nothing.
   "pqPublicKey": "<base64url 1,216 bytes>",
   "pqSignature": "<base64url 64-byte P-256 r||s>",
   "liveActivity": true,
-  "events": ["blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled"],
+  "events": ["blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled", "plugin_disabled"],
   "suites": ["chacha20-poly1305", "aes-256-gcm", "xwing-aes-256-gcm"]
 }
 ```
@@ -715,7 +722,7 @@ removes them from Notification Center when it becomes active: they open nothing.
   and 10 alerts per minute for each device, the same numbers as the relay's quota. The relay's quota is per phone and shared by every
   server that phone is paired with, so a server within its own budget can still get a relay
   `429` once other servers have used the phone's quota; the relay's answer decides. Routine events
-  (`error`, `notify`, `live_stream_started`, `device_enrolled`) stop at 90 a day and 8 a minute; the rest
+  (`error`, `notify`, `live_stream_started`, `device_enrolled`, `plugin_disabled`) stop at 90 a day and 8 a minute; the rest
   is kept for `blocked` and `pairing_approval`, which wait on the user. Live Activity
   starts and updates stop at 70 (below). A relay `429` with
   `Retry-After` pauses that device's pushes until it passes; so does a relay `503
@@ -747,8 +754,8 @@ removes them from Notification Center when it becomes active: they open nothing.
   `sessionId` for `blocked` and `error`, `notify:<sessionId>` for `notify` (so a later
   question never replaces a message the user has not read), `live_stream:<sessionId>` for
   `live_stream_started`, `pairing:<approvalId>` for
-  `pairing_approval`, and
-  `device:<deviceId>` for `device_enrolled`: stable per device and subject, unlinkable across
+  `pairing_approval`, `device:<deviceId>` for `device_enrolled`, and `plugin_disabled:<plugin>` for
+  `plugin_disabled`: stable per device and subject, unlinkable across
   devices.
 - Fail closed: the relay client accepts only a sealed-envelope type that only the sealing
   function constructs. No code path builds an APNs payload or a relay body from plaintext.

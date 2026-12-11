@@ -1,4 +1,12 @@
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
@@ -69,7 +77,17 @@ function plugin(dir: string, name: string, source: string, manifest: object = {}
   write(join(dir, "server.ts"), source);
 }
 
-function fixture(options: { required?: string[]; builtIns: string[]; removed?: Set<string> }) {
+function fixture(options: {
+  required?: string[];
+  builtIns: string[];
+  removed?: Set<string>;
+  ownerOff?: Set<string>;
+  legacyDisabled?: Set<string>;
+  onMigrateOwnerOff?: (name: string, extension?: string) => void;
+  knownExtensions?: Record<string, string>;
+  onKnownExtension?: (name: string, extension: string) => void;
+  held?: { reason?: string };
+}) {
   const base = makeTempDir("oppi-plugin-host-");
   const builtInDir = join(base, "built-in");
   const agentDir = join(base, "agent");
@@ -83,6 +101,12 @@ function fixture(options: { required?: string[]; builtIns: string[]; removed?: S
     agentDir,
     required: new Set(options.required ?? []),
     ...(options.removed ? { removed: () => options.removed! } : {}),
+    ...(options.ownerOff ? { ownerOff: () => options.ownerOff! } : {}),
+    ...(options.legacyDisabled ? { legacyDisabled: () => options.legacyDisabled! } : {}),
+    ...(options.onMigrateOwnerOff ? { onMigrateOwnerOff: options.onMigrateOwnerOff } : {}),
+    ...(options.knownExtensions ? { knownExtensions: () => options.knownExtensions! } : {}),
+    ...(options.onKnownExtension ? { onKnownExtension: options.onKnownExtension } : {}),
+    ...(options.held ? { ownerPluginsHeld: () => options.held!.reason } : {}),
     core: { first: [CodingTools], afterBuiltIns: [codemode] },
   });
   hosts.push(host);
@@ -397,6 +421,193 @@ describe("plugin host", () => {
     await f.host.reload();
     expect(f.installed()).toContain("sql");
     expect(f.host.listings(() => true).some((listing) => listing.unloaded)).toBe(false);
+  });
+
+  /** An owner plugin file that leaves `marker` when its code is imported. */
+  function markedFacet(extension: string, tool: string, marker: string): string {
+    return facet(extension, [tool], {
+      extra: `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(marker)}, "imported\\n");`,
+    });
+  }
+
+  it("does not import an owner plugin turned off, and loads it again once on", async () => {
+    const ownerOff = new Set<string>();
+    const f = fixture({ builtIns: ["./core"], required: ["core"], ownerOff });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", []));
+    const marker = join(f.agentDir, "side.marker");
+    write(join(f.agentDir, "plugins/side.server.ts"), markedFacet("side", "side_tool", marker));
+    await f.host.load();
+    expect(f.installed()).toContain("side");
+    expect(readFileSync(marker, "utf8")).toBe("imported\n");
+
+    ownerOff.add("side");
+    rmSync(marker);
+    const report = await f.host.reload();
+    expect(report.removed).toEqual(["side"]);
+    expect(f.installed()).toEqual(["coding-tools", "core", "codemode"]);
+    // Off means its code does not run at all, not only that sessions leave it out.
+    expect(existsSync(marker)).toBe(false);
+    expect(f.host.listings(() => true)).toContainEqual(
+      expect.objectContaining({
+        name: "side",
+        source: "owner",
+        enabled: false,
+        unloaded: expect.stringContaining("oppi extensions enable side"),
+        unloadedKind: "off",
+      }),
+    );
+
+    ownerOff.delete("side");
+    await f.host.reload();
+    expect(f.installed()).toContain("side");
+    expect(readFileSync(marker, "utf8")).toBe("imported\n");
+    expect(f.host.listings(() => true).some((listing) => listing.unloaded)).toBe(false);
+  });
+
+  it("isolates owner plugins and built-ins when they share a name in either direction", async () => {
+    // Direction 1: `ownerOff` containing a built-in's name (`notify`) must not remove the built-in.
+    const ownerOff = new Set<string>(["notify"]);
+    const f1 = fixture({ builtIns: ["./core", "./notify"], required: ["core"], ownerOff });
+    plugin(join(f1.builtInDir, "core"), "core", facet("core", []));
+    plugin(join(f1.builtInDir, "notify"), "notify", facet("built-in-notify", ["bi_notify"]));
+    await f1.host.load();
+    expect(f1.installed()).toContain("built-in-notify");
+    expect(f1.host.listings(() => true).some((listing) => listing.unloaded)).toBe(false);
+
+    // Direction 2: `removed` containing an owner plugin's name (`notify`) must not unload the owner plugin.
+    const removed = new Set<string>(["notify"]);
+    const f2 = fixture({ builtIns: ["./core"], required: ["core"], removed });
+    plugin(join(f2.builtInDir, "core"), "core", facet("core", []));
+    const marker = join(f2.agentDir, "notify.marker");
+    write(
+      join(f2.agentDir, "plugins/notify.server.ts"),
+      markedFacet("owner-notify", "owner_notify", marker),
+    );
+    await f2.host.load();
+    expect(f2.installed()).toContain("owner-notify");
+    expect(readFileSync(marker, "utf8")).toBe("imported\n");
+    expect(f2.host.listings(() => true).some((listing) => listing.unloaded)).toBe(false);
+  });
+
+  it("carries over legacy durableExtensions.disabled entries to hold back owner plugins", async () => {
+    const ownerOff = new Set<string>();
+    const legacyDisabled = new Set<string>(["side", "renamed-ext"]);
+    const migrated: string[] = [];
+    const f = fixture({
+      builtIns: ["./core"],
+      required: ["core"],
+      ownerOff,
+      legacyDisabled,
+      onMigrateOwnerOff: (name) => {
+        migrated.push(name);
+        ownerOff.add(name);
+      },
+    });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", []));
+    const sideMarker = join(f.agentDir, "side.marker");
+    write(join(f.agentDir, "plugins/side.server.ts"), markedFacet("side", "side_tool", sideMarker));
+    const renamedMarker = join(f.agentDir, "renamed.marker");
+    plugin(
+      join(f.agentDir, "plugins/renamed-pkg"),
+      "renamed-pkg",
+      markedFacet("renamed-ext", "renamed_tool", renamedMarker),
+    );
+
+    await f.host.load();
+    // Matching name is held back BEFORE import.
+    expect(existsSync(sideMarker)).toBe(false);
+    // Different extension name is held back too and persisted to ownerOff for future starts.
+    expect(f.installed()).toEqual(["coding-tools", "core", "codemode"]);
+    expect(migrated).toEqual(["renamed-pkg"]);
+    expect(ownerOff.has("renamed-pkg")).toBe(true);
+
+    // Next reload skips `renamed-pkg` BEFORE import too.
+    rmSync(renamedMarker);
+    await f.host.reload();
+    expect(existsSync(renamedMarker)).toBe(false);
+
+    // Re-enabling loads `renamed-pkg` cleanly once `ownerOff` is cleared and `enablingOwner` is set.
+    ownerOff.delete("renamed-pkg");
+    await f.host.reload({ enablingOwner: "renamed-pkg" });
+    expect(f.installed()).toContain("renamed-ext");
+    expect(readFileSync(renamedMarker, "utf8")).toBe("imported\n");
+  });
+
+  it("does not push an owner plugin overriding a disabled built-in into ownerOff", async () => {
+    const ownerOff = new Set<string>();
+    const legacyDisabled = new Set<string>(["working-words"]);
+    const migrated: string[] = [];
+    const f = fixture({
+      builtIns: ["./core", "./working-words"],
+      required: ["core"],
+      ownerOff,
+      legacyDisabled,
+      onMigrateOwnerOff: (name) => {
+        migrated.push(name);
+        ownerOff.add(name);
+      },
+    });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", []));
+    plugin(
+      join(f.builtInDir, "working-words"),
+      "oppi-working-words",
+      facet("working-words", ["bi_words"]),
+    );
+    // Owner plugin overrides the built-in's `working-words` extension. Disabling the built-in
+    // writes `"working-words"` to `disabled`, which must NOT carry over into `ownerOff`.
+    plugin(
+      join(f.agentDir, "plugins/custom-words"),
+      "custom-words",
+      facet("working-words", ["custom_words"]),
+    );
+
+    await f.host.load();
+    expect(migrated).toEqual([]);
+    expect(ownerOff.size).toBe(0);
+    expect(f.installed()).toContain("working-words");
+    expect(f.host.listings(() => true)).toContainEqual(
+      expect.objectContaining({
+        name: "custom-words",
+        source: "owner",
+        extension: "working-words",
+      }),
+    );
+    expect(f.host.listings(() => true)).toContainEqual(
+      expect.objectContaining({
+        name: "oppi-working-words",
+        source: "built-in",
+        unloadedKind: "replaced",
+      }),
+    );
+
+    // Reloading again still keeps the owner override loaded (does not migrate it on later loads).
+    await f.host.reload();
+    expect(migrated).toEqual([]);
+    expect(ownerOff.size).toBe(0);
+    expect(f.installed()).toContain("working-words");
+  });
+
+  it("imports no owner plugin in safe mode, but still loads the built-ins", async () => {
+    const held: { reason?: string } = { reason: "safe mode for the test" };
+    const f = fixture({ builtIns: ["./core", "./sql"], required: ["core"], held });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", []));
+    plugin(join(f.builtInDir, "sql"), "oppi-sql", facet("sql", ["sqlite_query"]));
+    const marker = join(f.agentDir, "side.marker");
+    write(join(f.agentDir, "plugins/side.server.ts"), markedFacet("side", "side_tool", marker));
+    plugin(join(f.agentDir, "plugins/dir-plugin"), "dir-plugin", facet("dir", ["dir_tool"]));
+    const report = await f.host.load();
+
+    expect(f.installed()).toEqual(["coding-tools", "core", "sql", "codemode"]);
+    expect(existsSync(marker)).toBe(false);
+    expect(report.skipped.map((issue) => issue.message).sort()).toEqual([
+      '"dir-plugin" is not loaded: safe mode for the test',
+      '"side" is not loaded: safe mode for the test',
+    ]);
+
+    held.reason = undefined;
+    await f.host.reload();
+    expect(f.installed()).toEqual(expect.arrayContaining(["side", "dir"]));
+    expect(existsSync(marker)).toBe(true);
   });
 
   it("loads an owner plugin's views, and refuses in words one that takes what is Oppi's or imports past oppi/v1", async () => {

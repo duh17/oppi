@@ -114,12 +114,16 @@ import type { ConversationId } from "@earendil-works/pi-durable";
 export class SessionManager extends EventEmitter implements AgentRuntimeTransport {
   private readonly loadDurableHarness: () => Promise<DurableHarness>;
   private durableHarnessLoad?: Promise<DurableHarness>;
+  private loadedDurableHarness?: DurableHarness;
   /**
    * The Harness loads on first use, not at construction: a manager that never needs it (a
    * unit-test Server that is built and dropped) leaves no import running behind it.
    */
   private get durableHarness(): Promise<DurableHarness> {
-    this.durableHarnessLoad ??= this.loadDurableHarness();
+    this.durableHarnessLoad ??= this.loadDurableHarness().then((harness) => {
+      this.loadedDurableHarness = harness;
+      return harness;
+    });
     return this.durableHarnessLoad;
   }
   private storage: Storage;
@@ -187,6 +191,9 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   /** Injected by the server: its live streams, for `oppiHost().liveStreams(env)`. */
   liveStreams: ServerLiveStreams | null = null;
 
+  /** Injected by the server: awaited before the plugin catalog's first load (crash note gate). */
+  beforePluginLoad: (() => Promise<void>) | null = null;
+
   /** The session side of server restarts (session-restart-hold.ts). */
   readonly restartHold = new SessionRestartHold({
     storage: () => this.storage,
@@ -252,6 +259,7 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
         notifyPort: () => this.notifyPort,
         liveVoiceSpeech: () => this.liveVoiceSpeech,
         liveStreams: () => this.liveStreams,
+        beforePluginLoad: () => this.beforePluginLoad?.() ?? Promise.resolve(),
       });
     const runtimeManager = new WorkspaceRuntime(resolveRuntimeLimits(config));
     this.runtimeManager = runtimeManager;
@@ -753,6 +761,16 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   }
 
   /**
+   * Owner plugin names from the catalog's last load or reload (including held-off ones), read
+   * synchronously without starting plugin load or running npm. Returns `null` before the catalog
+   * has loaded, and `undefined` when its last owner discovery failed.
+   */
+  discoveredOwnerPlugins(): ReadonlySet<string> | undefined | null {
+    if (!this.loadedDurableHarness) return null;
+    return this.loadedDurableHarness.discoveredOwnerPlugins();
+  }
+
+  /**
    * Enable or disable the installed durable extension `name` in the server config: in
    * `experimental.durableExtensions.enabled` for a built-in that ships off, else in `disabled`.
    * New sessions follow at once; a bound session at its next attach or `/reload`. A required built-in stays on
@@ -796,18 +814,80 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
    * A session that selected it loses it at its next request, as with an uninstalled package.
    */
   async setPluginRemoved(name: string, removed: boolean): Promise<void> {
+    const knownExtension = removed ? await this.knownExtensionNameFor(name) : undefined;
     this.storage.mutateConfig((latest) => {
       const experimental = latest.experimental ?? {};
       const switches = experimental.durableExtensions ?? {};
       const others = (switches.removed ?? []).filter((other) => other !== name);
+      const pluginExtensions =
+        removed && knownExtension && knownExtension !== name
+          ? { ...(switches.pluginExtensions ?? {}), [name]: knownExtension }
+          : switches.pluginExtensions;
       return {
         experimental: {
           ...experimental,
-          durableExtensions: { ...switches, removed: removed ? [...others, name] : others },
+          durableExtensions: {
+            ...switches,
+            removed: removed ? [...others, name] : others,
+            ...(pluginExtensions ? { pluginExtensions } : {}),
+          },
         },
       };
     });
     await (await this.durableHarness).reloadExtensions();
+    viewSwitchesChanged();
+  }
+
+  /**
+   * Turn owner plugin `name` off (unloaded and not imported) or on again in the server config's
+   * `experimental.durableExtensions.ownerOff`, separate from built-ins' `removed`, then reload the
+   * plugins. Turning it off records its extension name when different so saved Agents naming it by
+   * extension name still fail closed. Turning it back on clears any persisted crash-disabled reason
+   * and any legacy `disabled` entry of the same name, then lets the reload load it once so
+   * `switchOwnerPlugin` can clear a differently named extension entry.
+   */
+  async setOwnerPluginOff(name: string, off: boolean): Promise<void> {
+    const knownExtension = off ? await this.knownExtensionNameFor(name) : undefined;
+    this.storage.mutateConfig((latest) => {
+      const experimental = latest.experimental ?? {};
+      const switches = experimental.durableExtensions ?? {};
+      const others = (switches.ownerOff ?? []).filter((other) => other !== name);
+      const nextSwitches = { ...switches };
+      if (!off) {
+        if (nextSwitches.disabled?.includes(name)) {
+          nextSwitches.disabled = nextSwitches.disabled.filter((other) => other !== name);
+        }
+        if (nextSwitches.crashDisabled && name in nextSwitches.crashDisabled) {
+          const remaining = { ...nextSwitches.crashDisabled };
+          delete remaining[name];
+          if (Object.keys(remaining).length > 0) nextSwitches.crashDisabled = remaining;
+          else delete nextSwitches.crashDisabled;
+        }
+      } else if (knownExtension && knownExtension !== name) {
+        nextSwitches.pluginExtensions = {
+          ...(nextSwitches.pluginExtensions ?? {}),
+          [name]: knownExtension,
+        };
+      }
+      nextSwitches.ownerOff = off ? [...others, name] : others;
+      return {
+        experimental: {
+          ...experimental,
+          durableExtensions: nextSwitches,
+        },
+      };
+    });
+    await (await this.durableHarness).reloadExtensions(off ? undefined : { enablingOwner: name });
+    viewSwitchesChanged();
+  }
+
+  /** Best-known extension name for plugin `name` from the currently loaded catalog, if open. */
+  private async knownExtensionNameFor(name: string): Promise<string | undefined> {
+    if (!this.durableHarnessLoad) return undefined;
+    const listing = (await this.durableHarness)
+      .listPlugins()
+      .plugins.find((entry) => entry.name === name);
+    return listing?.extension ?? listing?.knownExtension;
   }
 
   /**

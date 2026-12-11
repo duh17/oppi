@@ -507,7 +507,7 @@ struct PushSendPermissionTests {
             try await connect()
 
             #expect(backend.sentEvents == [[
-                "blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled",
+                "blocked", "error", "notify", "live_stream_started", "pairing_approval", "device_enrolled", "plugin_disabled",
             ]])
         }
     }

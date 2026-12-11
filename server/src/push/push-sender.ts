@@ -278,6 +278,8 @@ function pushCollapseKey(notification: PushNotification): string {
       return `pairing:${notification.approvalId}`;
     case "device_enrolled":
       return `device:${notification.deviceId}`;
+    case "plugin_disabled":
+      return `plugin_disabled:${notification.plugin}`;
     case "notify":
       return `notify:${notification.sessionId}`;
     case "live_stream_started":
@@ -299,6 +301,8 @@ function pushPlaintext(notification: PushNotification, ts: number): PushPlaintex
       return { v: 1, ts, event: notification.event, approvalId: notification.approvalId, ...text };
     case "device_enrolled":
       return { v: 1, ts, event: notification.event, deviceId: notification.deviceId, ...text };
+    case "plugin_disabled":
+      return { v: 1, ts, event: notification.event, plugin: notification.plugin, ...text };
     default:
       return {
         v: 1,

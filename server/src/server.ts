@@ -50,6 +50,14 @@ import {
   viewListingsMayHaveChanged,
 } from "./plugin-views.js";
 import { serveServerDocs } from "./plugin-server-docs.js";
+import { BUILT_IN_PLUGINS_DIR } from "./durable-plugin-catalog.js";
+import { CORE_PLUGIN, discoveredOwnerPluginNames } from "./owner-plugin-discovery.js";
+import {
+  applyPluginCrashNote,
+  createCrashPluginStatusReader,
+  notifyPluginAutoDisabled,
+  type AutoDisabledPlugin,
+} from "./plugin-crashes.js";
 import { serveServerMetricsToPlugins } from "./server-metrics-history.js";
 import { serveUsageToPlugins } from "./server-stats.js";
 import { serveDeviceHostToPlugins } from "./invite.js";
@@ -417,6 +425,11 @@ export class Server {
   private readonly serverResources: ServerResourceService;
   private skillsInitialized = false;
   private reportedMissingWorkspaceSkills = new Set<string>();
+  private readonly crashPluginStatus = createCrashPluginStatusReader({
+    getSwitches: () => this.storage.getConfig().experimental?.durableExtensions,
+    catalogOwners: () => this.sessions.discoveredOwnerPlugins(),
+    discoverOwners: () => discoveredOwnerPluginNames(getAgentDir(), BUILT_IN_PLUGINS_DIR),
+  });
   private push: PushSender;
   /** Owner `auth.module`; consulted on every network request before device-token auth. */
   private readonly authModule: AuthModule;
@@ -529,6 +542,8 @@ export class Server {
       restartNeededVersion?: string;
       /** Package directory the update service inspects; defaults to the running package. */
       updatePackageDir?: string;
+      /** Custom fetch for push relay delivery (used by tests). */
+      pushFetch?: typeof fetch;
     },
   ) {
     this.storage = storage;
@@ -556,6 +571,7 @@ export class Server {
     this.push = new PushSender(this.storage, {
       signingKey: createPrivateKey(identity.privateKeyPem),
       metrics: this.opsMetrics,
+      ...(options?.pushFetch ? { fetch: options.pushFetch } : {}),
     });
     // Refuses network requests until start() loads a configured module.
     this.authModule = new AuthModule(config.auth?.module);
@@ -1191,6 +1207,7 @@ export class Server {
       liveStreams: this.liveStreams,
       pins: this.pins,
       renderPreview: this.renderPreview,
+      serverWarnings: () => this.crashPluginStatus.warnings(),
       onDeviceRevoked: (deviceId) => this.sockets.closeDevice(deviceId),
       endLiveActivityCard: (deviceId) =>
         this.liveActivityNotifier.endCardOf(deviceId, LIVE_ACTIVITY_REVOKE_END_MS),
@@ -1293,14 +1310,24 @@ export class Server {
       }
     };
 
-    this.localApiBinding = await listenOnLocalApiSocket(this.localApiServer, this.localApiSocket);
-    log.info("server.local_api_listening", { socketPath: this.localApiSocket });
-    // Only the process holding the local API lock owns this data directory.
-    // Healing earlier let a second server that then failed the lock mark the
-    // live server's sessions stopped. This runs before any request is served.
-    queueOrphanedSessionsForRestart(this.storage);
-    // Render preview pages an earlier run kept: their requests ended with it.
-    this.renderPreview.removeLeftovers();
+    // Gate the first plugin load until any crash note is applied so early local requests cannot
+    // import a crashed owner plugin before `ownerOff` is persisted.
+    let releasePluginLoad!: () => void;
+    const pluginLoadGate = new Promise<void>((r) => (releasePluginLoad = r));
+    this.sessions.beforePluginLoad = () => pluginLoadGate;
+    try {
+      this.localApiBinding = await listenOnLocalApiSocket(this.localApiServer, this.localApiSocket);
+      log.info("server.local_api_listening", { socketPath: this.localApiSocket });
+      // Only the process holding the local API lock owns this data directory; run before serving.
+      queueOrphanedSessionsForRestart(this.storage);
+      this.renderPreview.removeLeftovers();
+      const autoDisabled = await applyPluginCrashNote(this.storage, (name) =>
+        this.crashPluginStatus.isInstalledOwner(name, CORE_PLUGIN),
+      );
+      if (autoDisabled) void notifyPluginAutoDisabled(this.push, this.storage, autoDisabled);
+    } finally {
+      releasePluginLoad();
+    }
     // Name the durable stores to restore; they come back in the background once the server
     // listens, and a request for one of their sessions restores its store first.
     await this.sessions.planDurableRestore();
@@ -1367,6 +1394,11 @@ export class Server {
   /** Whether any network listener is up (loopback counts; the Unix socket does not). */
   get remoteAvailable(): boolean {
     return this.networkListeners?.listening === true;
+  }
+
+  /** Owner plugins currently held off in `ownerOff` because they crashed the server. */
+  getAutoDisabledPlugins(): Promise<readonly AutoDisabledPlugin[]> {
+    return this.crashPluginStatus.autoDisabled();
   }
 
   /** Addresses with a network listener, for the startup banner. */

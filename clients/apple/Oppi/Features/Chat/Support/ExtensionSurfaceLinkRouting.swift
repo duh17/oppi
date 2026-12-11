@@ -88,7 +88,7 @@ enum ExtensionSurfaceLinkRouting {
                 return "Opens the link"
             case .invalidLink, .unsupportedLink:
                 return nil
-            case .quickSession, .pairing, .system:
+            case .quickSession, .pairing, .serverExtensions, .system:
                 return nil
             }
         }

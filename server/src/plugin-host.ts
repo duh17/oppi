@@ -1,23 +1,14 @@
-import * as chord from "@earendil-works/chord";
-import * as chordContext from "@earendil-works/chord/context";
+import type * as chord from "@earendil-works/chord";
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import * as chordDelta from "@earendil-works/chord/delta";
-import * as chordJson from "@earendil-works/chord/json";
-import * as chordWatch from "@earendil-works/chord/watch";
 import {
   createHost,
   defineFacet,
   type Facet,
-  type FacetHost,
-  type FacetSelf,
   type Host,
   type HostError,
   type PluginFacet,
   type RegistryTable,
 } from "@earendil-works/chord";
-import * as piAi from "@earendil-works/pi-ai";
-import { DefaultPackageManager, SettingsManager } from "@earendil-works/pi-coding-agent";
-import * as piDurable from "@earendil-works/pi-durable";
 import {
   createRegistry,
   registryReader,
@@ -26,13 +17,6 @@ import {
   type RegistryReader,
   type RegistrySnapshot,
 } from "@earendil-works/pi-durable";
-import * as piDurableEnv from "@earendil-works/pi-durable/env";
-import * as piDurableEnvNode from "@earendil-works/pi-durable/env/node";
-import * as piDurableTools from "@earendil-works/pi-durable/tools";
-import * as piSchema from "@earendil-works/pi-schema";
-import { createJiti } from "jiti";
-import { homedir } from "node:os";
-import { basename, join } from "node:path";
 import {
   pluginToolDefinitions,
   promptSections,
@@ -41,7 +25,6 @@ import {
 } from "./extension-definitions.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
-import * as oppiV1 from "./oppi-v1.js";
 import { Extensions } from "./oppi-v1.js";
 import { viewProblem } from "./plugin-view-validation.js";
 import {
@@ -56,7 +39,9 @@ import {
   type ViewHost,
 } from "./plugin-views.js";
 import { isPathWithinRoot } from "./path-utils.js";
+import { contributionOf, evaluateFacet } from "./plugin-facet-eval.js";
 import { facetImportProblem } from "./plugin-facet-imports.js";
+import { notePluginImport } from "./plugin-crashes.js";
 import { imageProblem, Images, type PluginImage } from "./plugin-images.js";
 import {
   ownServerDoc,
@@ -71,22 +56,13 @@ import {
   type HostedSource,
   type DataSourceDefinition,
 } from "./sources.js";
-import {
-  pluginRuntimes,
-  pluginSelection,
-  type PluginExtensionSelection,
-  type PluginRuntime,
-} from "./plugin-runtimes.js";
-import * as oppiV1Schema from "./oppi-v1-schema.js";
+import type { PluginExtensionSelection, PluginRuntime } from "./plugin-runtimes.js";
 import {
   discoverPackage,
-  discoverPiPackage,
-  discoverRoot,
-  piPackageRoot,
   type DiscoveredPlugin,
   type DiscoveryProblem,
 } from "./plugin-discovery.js";
-import { serverResourceId } from "./server-resource-id.js";
+import { CORE_PLUGIN, discoverOwnerPlugins } from "./owner-plugin-discovery.js";
 
 const log = createLogger({ base: { component: "plugins" } });
 
@@ -174,11 +150,19 @@ export interface PluginContributions {
   readonly tasks: string[];
 }
 
+/** Why a plugin is intentionally not loaded in `PluginHost`. */
+export type PluginUnloadedKind = "removed" | "off" | "safe-mode" | "replaced";
+
 /** A plugin as the extension list shows it: installed, failed, or both (its old code kept). */
 export interface PluginListing extends PluginContributions {
   readonly name: string;
   /** Its installed extension's name, which sessions select it by; absent when it never loaded. */
   readonly extension?: string;
+  /**
+   * Extension name known to belong to an unloaded plugin (recorded while loaded, at disable/crash
+   * time, or from built-in metadata), so saved Agents naming it by extension name still fail closed.
+   */
+  readonly knownExtension?: string;
   readonly source: PluginSource;
   readonly dir: string;
   readonly facet: string | undefined;
@@ -190,8 +174,13 @@ export interface PluginListing extends PluginContributions {
   readonly runtimes: readonly PluginRuntime[];
   /** Why its last load or reload failed. */
   readonly loadError?: string;
-  /** Why a built-in is not loaded on purpose: the owner removed it, or a plugin of theirs replaces it. */
+  /**
+   * Why it is not loaded on purpose: a built-in the owner removed or a plugin of theirs replaces,
+   * or an owner plugin turned off or held by safe mode.
+   */
   readonly unloaded?: string;
+  /** Structured reason accompanying `unloaded`, so callers distinguish replaced from held-back. */
+  readonly unloadedKind?: PluginUnloadedKind;
   /** A failed reload left its previous code installed. */
   readonly kept: boolean;
   /**
@@ -267,9 +256,39 @@ export interface PluginHostOptions {
   readonly required: ReadonlySet<string>;
   /**
    * Names of the built-in plugins the owner removed, read at each load and reload. A required one
-   * loads anyway.
+   * loads anyway. Checked only for built-in plugins.
    */
   readonly removed?: () => ReadonlySet<string>;
+  /**
+   * Names of the owner plugins whose code must not load (turned off or auto-disabled after a
+   * crash), read at each load and reload. Checked only for owner plugins.
+   */
+  readonly ownerOff?: () => ReadonlySet<string>;
+  /**
+   * Legacy `durableExtensions.disabled` entries carried over from before owner plugins unloaded
+   * on disable: an owner plugin matching by plugin name or extension name is held back too.
+   */
+  readonly legacyDisabled?: () => ReadonlySet<string>;
+  /**
+   * Called when an owner plugin whose extension name differed from its plugin name was held back
+   * via `legacyDisabled`, so its plugin name (and extension name) can be persisted for future starts.
+   */
+  readonly onMigrateOwnerOff?: (name: string, extension?: string) => void;
+  /**
+   * Persisted plugin-name → extension-name map so unloaded plugins (off, crash-disabled, safe mode,
+   * removed) keep their extension name across restarts without importing their code.
+   */
+  readonly knownExtensions?: () => Readonly<Record<string, string>>;
+  /**
+   * Called when an owner plugin loads with an extension name differing from its plugin name, so
+   * the mapping can be persisted for future starts (e.g. safe mode).
+   */
+  readonly onKnownExtension?: (name: string, extension: string) => void;
+  /**
+   * Why no owner plugin loads now (explicit `OPPI_SAFE_MODE`), read at each load and reload, or
+   * undefined.
+   */
+  readonly ownerPluginsHeld?: () => string | undefined;
   /**
    * Whether the extension `name` is on, read at each use: its plugin's views follow it. Every
    * extension is on without it.
@@ -304,9 +323,6 @@ export interface PluginCatalog {
   readonly linkedBuiltIns: ReadonlyMap<string, string>;
 }
 
-/** The core facet's plugin name; a plugin of this name is refused. */
-const CORE_PLUGIN = "@oppi/core";
-
 /** A plugin as the host holds it; one without an extension contributes to other registries only. */
 type HostedPlugin = Omit<LoadedPlugin, "extension"> & {
   readonly extension?: Extension;
@@ -331,8 +347,18 @@ export class PluginHost {
   private entries: Entry[] = [];
   /** The plugins the last load or reload failed, by name. */
   private failed: PluginFailure[] = [];
-  /** The built-ins the last load or reload left out on purpose: removed or replaced. */
-  private unloaded: (Found & { readonly reason: string })[] = [];
+  /**
+   * The plugins the last load or reload left out on purpose: built-ins removed or replaced, owner
+   * plugins turned off or held by safe mode.
+   */
+  private unloaded: (Found & { readonly reason: string; readonly kind: PluginUnloadedKind })[] = [];
+  /**
+   * Owner plugin names seen on the last successful discovery (including held-off and failed ones),
+   * or `undefined` when owner discovery failed.
+   */
+  private discoveredOwners?: ReadonlySet<string>;
+  /** Last observed extension name per plugin name, remembered across reloads while unloaded. */
+  private readonly knownExtensions = new Map<string, string>();
   /** What the core facet's `compose` orders by: the plugin set Chord is committing or holds. */
   private composition: Composition = {
     order: new Map(),
@@ -382,6 +408,14 @@ export class PluginHost {
   }
 
   /**
+   * Owner plugin names from the last load or reload (including held-off and failed ones), or
+   * `undefined` when owner discovery failed.
+   */
+  discoveredOwnerPlugins(): ReadonlySet<string> | undefined {
+    return this.discoveredOwners;
+  }
+
+  /**
    * Every plugin: the installed ones in install order (built-ins first), each with why its last
    * load failed if it did, then those that failed and have no code installed. `enabled` says
    * whether sessions select an installed extension, by its name.
@@ -407,9 +441,12 @@ export class PluginHost {
         definitions: () => definitionsOf(plugin.extension),
       };
     });
-    for (const failure of failures.values())
+    const persistedKnown = this.options.knownExtensions?.() ?? {};
+    for (const failure of failures.values()) {
+      const knownExtension = this.knownExtensions.get(failure.name) ?? persistedKnown[failure.name];
       listings.push({
         name: failure.name,
+        ...(knownExtension ? { knownExtension } : {}),
         source: failure.source,
         dir: failure.dir,
         facet: failure.facet,
@@ -422,21 +459,26 @@ export class PluginHost {
         kept: false,
         definitions: () => definitionsOf(undefined),
       });
-    for (const builtIn of this.unloaded)
+    }
+    for (const left of this.unloaded) {
+      const knownExtension = this.knownExtensions.get(left.name) ?? persistedKnown[left.name];
       listings.push({
-        name: builtIn.name,
-        source: builtIn.source,
-        dir: builtIn.dir,
-        facet: builtIn.facet,
-        extensionIds: builtIn.extensionIds,
+        name: left.name,
+        ...(knownExtension ? { knownExtension } : {}),
+        source: left.source,
+        dir: left.dir,
+        facet: left.facet,
+        extensionIds: left.extensionIds,
         required: false,
         enabled: false,
         runtimes: [],
         ...contributionsOf(undefined),
-        unloaded: builtIn.reason,
+        unloaded: left.reason,
+        unloadedKind: left.kind,
         kept: false,
         definitions: () => definitionsOf(undefined),
       });
+    }
     return listings;
   }
 
@@ -455,9 +497,9 @@ export class PluginHost {
    * A plugin whose new code fails keeps its old code; a plugin that is gone is uninstalled, except
    * a required built-in, which keeps its code.
    */
-  reload(): Promise<PluginReport> {
+  reload(options?: { enablingOwner?: string }): Promise<PluginReport> {
     if (!this.host) throw new Error("Plugins are not loaded");
-    return this.serialize(() => this.syncOnce(false));
+    return this.serialize(() => this.syncOnce(false, options));
   }
 
   /** The registry the Harness reads: the composed plugins, then the overlay's extensions. */
@@ -689,7 +731,10 @@ export class PluginHost {
     return registry.snapshot();
   }
 
-  private async syncOnce(first: boolean): Promise<PluginReport> {
+  private async syncOnce(
+    first: boolean,
+    options?: { enablingOwner?: string },
+  ): Promise<PluginReport> {
     const previous = new Map(this.entries.map((entry) => [entry.loaded.name, entry]));
     const errors: PluginIssue[] = [];
     const skipped: PluginIssue[] = [];
@@ -753,21 +798,51 @@ export class PluginHost {
     }
 
     // Evaluation. A plugin whose new code fails keeps its previous code, if any. A built-in the
-    // owner removed is not evaluated, and one loaded before is uninstalled below.
+    // owner removed, an owner plugin turned off (or migrated from `disabled`), and every owner
+    // plugin in safe mode are not evaluated, so none of their code runs; one loaded before is
+    // uninstalled below. Built-ins and owner plugins use separate lists so same-named plugins
+    // never collide.
     const removed = this.options.removed?.() ?? new Set<string>();
-    const unloaded: (Found & { reason: string })[] = [];
+    const ownerOff = this.options.ownerOff?.() ?? new Set<string>();
+    const legacyDisabled = this.options.legacyDisabled?.() ?? new Set<string>();
+    const persistedKnown = this.options.knownExtensions?.() ?? {};
+    const held = this.options.ownerPluginsHeld?.();
+    const enablingOwner = options?.enablingOwner;
+    const unloaded: (Found & { reason: string; kind: PluginUnloadedKind })[] = [];
     const candidates: Candidate[] = [];
     const seen = new Set<string>();
+    // Built-ins are evaluated before owner plugins below. Track every built-in's extension name so
+    // the legacy `disabled` carry-over (which still holds disabled built-ins) never pulls an owner
+    // plugin overriding that built-in into `ownerOff`.
+    const builtInExtensionNames = new Set<string>();
     for (const found of [...(builtIns ?? []), ...(owners ?? [])]) {
       if (!found.facet) continue;
-      if (
-        found.source === "built-in" &&
-        removed.has(found.name) &&
-        !this.options.required.has(found.name)
+      let hold: { reason: string; kind: PluginUnloadedKind } | undefined;
+      if (found.source === "built-in") {
+        if (removed.has(found.name) && !this.options.required.has(found.name)) {
+          const knownExt = this.knownExtensions.get(found.name) ?? persistedKnown[found.name];
+          if (knownExt) builtInExtensionNames.add(knownExt);
+          hold = {
+            kind: "removed",
+            reason: `"${found.name}" is removed; \`oppi extensions restore ${found.name}\` loads it again`,
+          };
+        }
+      } else if (held !== undefined) {
+        hold = { kind: "safe-mode", reason: `"${found.name}" is not loaded: ${held}` };
+      } else if (
+        ownerOff.has(found.name) ||
+        (enablingOwner !== found.name &&
+          legacyDisabled.has(found.name) &&
+          !builtInExtensionNames.has(found.name))
       ) {
-        const reason = `"${found.name}" is removed; \`oppi extensions restore ${found.name}\` loads it again`;
-        skipped.push({ path: found.dir, plugin: found.name, message: reason });
-        unloaded.push({ ...found, reason });
+        hold = {
+          kind: "off",
+          reason: `"${found.name}" is off, so its code is not loaded; \`oppi extensions enable ${found.name}\` loads it again`,
+        };
+      }
+      if (hold !== undefined) {
+        skipped.push({ path: found.dir, plugin: found.name, message: hold.reason });
+        unloaded.push({ ...found, ...hold });
         continue;
       }
       seen.add(found.name);
@@ -777,8 +852,46 @@ export class PluginHost {
           const problem = await facetImportProblem(found.facet, found.dir);
           if (problem) throw new Error(problem);
         }
+        notePluginImport({
+          name: found.name,
+          source: found.source,
+          dir: found.dir,
+          facet: found.facet,
+        });
         const facet = await evaluateFacet(found.facet);
         const { extension, runtimes, selection, views } = contributionOf(facet);
+        if (extension !== undefined) {
+          this.knownExtensions.set(found.name, extension.name);
+          notePluginImport({
+            name: found.name,
+            source: found.source,
+            dir: found.dir,
+            facet: found.facet,
+            extension: extension.name,
+          });
+          if (found.source === "built-in") {
+            builtInExtensionNames.add(extension.name);
+          } else if (extension.name !== found.name) {
+            this.options.onKnownExtension?.(found.name, extension.name);
+          }
+        }
+        // Carry over legacy `durableExtensions.disabled` entries whose extension name differs from
+        // the plugin's own name: hold the plugin back and persist its plugin name to `ownerOff` so
+        // future starts skip it before import. Skip extension names that belong to built-ins since
+        // `disabled` is still written for built-ins.
+        if (
+          found.source === "owner" &&
+          enablingOwner !== found.name &&
+          extension !== undefined &&
+          legacyDisabled.has(extension.name) &&
+          !builtInExtensionNames.has(extension.name)
+        ) {
+          this.options.onMigrateOwnerOff?.(found.name, extension.name);
+          const reason = `"${found.name}" is off, so its code is not loaded; \`oppi extensions enable ${found.name}\` loads it again`;
+          skipped.push({ path: found.dir, plugin: found.name, message: reason });
+          unloaded.push({ ...found, reason, kind: "off" });
+          continue;
+        }
         candidates.push({
           fresh: true,
           facet,
@@ -797,7 +910,12 @@ export class PluginHost {
         });
       } catch (error) {
         errors.push({ path: found.facet, plugin: found.name, message: safeErrorMessage(error) });
-        if (old) candidates.push({ ...old, fresh: false });
+        if (old) {
+          if (found.source === "built-in" && old.loaded.extension !== undefined) {
+            builtInExtensionNames.add(old.loaded.extension.name);
+          }
+          candidates.push({ ...old, fresh: false });
+        }
       }
     }
     // Plugins not found again: a required built-in, any plugin of a root that could not be read,
@@ -897,7 +1015,7 @@ export class PluginHost {
       const reason = `"${name}" is replaced by plugin "${owner.loaded.name}"`;
       skipped.push({ path: dir, plugin: name, message: reason });
       const found = (builtIns ?? []).find((plugin) => plugin.name === name);
-      if (found) unloaded.push({ ...found, reason });
+      if (found) unloaded.push({ ...found, reason, kind: "replaced" });
     }
     if (first) {
       const missing = [...this.options.required].filter(
@@ -982,6 +1100,7 @@ export class PluginHost {
     this.composition = compositionOf(this.entries);
     this.failed = this.failuresOf(errors, [...(builtIns ?? []), ...(owners ?? [])], previous);
     this.unloaded = unloaded;
+    this.discoveredOwners = owners ? new Set(owners.map((plugin) => plugin.name)) : undefined;
     // A reloaded plugin's new documents get their folder before its pages draw again.
     void this.composedServerDocs?.value;
     // Watched pages run their view's new code, or end when it is gone.
@@ -1277,188 +1396,4 @@ function withOverlay(base: RegistryReader, overlay: Registry): RegistryReader {
       };
     },
   };
-}
-
-// ---------------------------------------------------------------------------------------------
-// Evaluation
-// ---------------------------------------------------------------------------------------------
-
-/**
- * The modules plugin code shares with the server, one instance each (upstream's host packages):
- * a second pi-durable would make a plugin's documents and tasks unknown to the Harness.
- */
-const HOST_MODULES: Record<string, unknown> = {
-  "oppi/v1": oppiV1,
-  "oppi/v1/schema": oppiV1Schema,
-  "@earendil-works/pi-durable": piDurable,
-  "@earendil-works/pi-durable/env": piDurableEnv,
-  "@earendil-works/pi-durable/env/node": piDurableEnvNode,
-  "@earendil-works/pi-durable/tools": piDurableTools,
-  "@earendil-works/chord": chord,
-  "@earendil-works/chord/context": chordContext,
-  "@earendil-works/chord/delta": chordDelta,
-  "@earendil-works/chord/json": chordJson,
-  "@earendil-works/chord/watch": chordWatch,
-  "@earendil-works/pi-ai": piAi,
-  "@earendil-works/pi-schema": piSchema,
-};
-
-/**
- * Import a facet with a fresh jiti (no module cache, so a reload re-reads the facet and every file
- * it imports) and check its default export is a facet.
- */
-async function evaluateFacet(file: string): Promise<Facet<chord.Principal>> {
-  const jiti = createJiti(import.meta.url, {
-    moduleCache: false,
-    tryNative: false,
-    virtualModules: HOST_MODULES,
-  });
-  const facet: unknown = await jiti.import(file, { default: true });
-  if (
-    typeof facet !== "object" ||
-    facet === null ||
-    typeof (facet as Facet<chord.Principal>).setup !== "function"
-  )
-    throw new Error("The default export must be definePlugin(…) or defineFacet(…) from oppi/v1");
-  return facet as Facet<chord.Principal>;
-}
-
-/**
- * The extension a facet contributes to `Extensions`, and its views as contributed, from running
- * its setup against a recorder (Chord runs it again when it loads the plugin; a setup only
- * declares). A facet may contribute to other registries only (its views); it then has no
- * extension. Throws when the setup throws, contributes nothing, or contributes an invalid
- * extension.
- */
-function contributionOf(facet: Facet<chord.Principal>): {
-  extension?: Extension;
-  runtimes: readonly PluginRuntime[];
-  selection: PluginExtensionSelection;
-  views: unknown;
-} {
-  let contributed: unknown;
-  let views: unknown;
-  let contributes = false;
-  let contributesSource = false;
-  const host: FacetHost = {
-    serve: () => undefined,
-    references: () => ({
-      value: [],
-      watch: () => Promise.reject(new Error("Not available while recording")),
-    }),
-    principalKey: () => {
-      throw new Error("Not available while recording");
-    },
-  };
-  const self: FacetSelf = {
-    contribute: (registry, value) => {
-      contributes = true;
-      if (registry.name === Extensions.name) contributed = value;
-      if (registry.name === DataSources.name) contributesSource = true;
-      if (registry.name === Views.name) views = value;
-    },
-  };
-  facet.setup(host, self);
-  if (contributed === undefined) {
-    if (!contributes) throw new Error("The facet contributes nothing");
-    // A data source follows its extension's switch: without one it could never be turned off.
-    if (contributesSource)
-      throw new Error(
-        "A plugin that contributes a data source must contribute its extension too (defineExtension), so it can be turned off",
-      );
-    return { runtimes: [], selection: "default", views };
-  }
-  const problem = notAnExtension(contributed);
-  if (problem)
-    throw new Error(`Its contribution is not a durable extension (defineExtension): ${problem}`);
-  const extension = contributed as Extension & { runtimes?: unknown; selection?: unknown };
-  return {
-    extension,
-    runtimes: pluginRuntimes(extension.runtimes),
-    selection: pluginSelection(extension.selection),
-    views,
-  };
-}
-
-function notAnExtension(value: unknown): string | undefined {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return "not an object";
-  const record = value as Record<string, unknown>;
-  if (typeof record.name !== "string" || !record.name.trim()) return "it has no name";
-  for (const key of ["tools", "sections", "hooks", "wraps", "tasks", "surfaces"] as const)
-    if (record[key] !== undefined && !Array.isArray(record[key]))
-      return `its \`${key}\` is not an array`;
-  return undefined;
-}
-
-// ---------------------------------------------------------------------------------------------
-// The owner's plugins
-// ---------------------------------------------------------------------------------------------
-
-/**
- * The owner's plugins: `<agentDir>/plugins/`, then the plugins of each enabled user-scope Pi
- * package, resolved exactly as Pi resolves classic extensions (`<agentDir>/extensions`, packages
- * from settings, the same enable and disable settings). A plugin found in a Pi package carries the
- * IDs of that package's classic extensions.
- */
-async function discoverOwnerPlugins(agentDir: string): Promise<{
-  plugins: Found[];
-  problems: DiscoveryProblem[];
-  /** A readable name per classic extension ID Pi resolved, plugin or not. */
-  names: Map<string, string>;
-}> {
-  const root = await discoverRoot(join(agentDir, "plugins"));
-  const problems = [...root.problems];
-  const plugins: Found[] = root.plugins.map((plugin) => ({
-    ...plugin,
-    source: "owner",
-    extensionIds: [],
-  }));
-  const settingsManager = SettingsManager.create(homedir(), agentDir, { projectTrusted: false });
-  const resolved = await new DefaultPackageManager({
-    cwd: homedir(),
-    agentDir,
-    settingsManager,
-  }).resolve(async () => "skip");
-  for (const entry of settingsManager.drainErrors())
-    problems.push({
-      path: agentDir,
-      error: `Pi settings (${entry.scope}): ${entry.error.message}`,
-    });
-  const names = new Map<string, string>();
-  const packages = new Map<string, string[]>();
-  for (const resource of resolved.extensions) {
-    const id = serverResourceId("extension", resource.path);
-    const packageDir = piPackageRoot(resource.path, resource.metadata);
-    names.set(id, basename(packageDir ?? resource.path).replace(/\.[cm]?[jt]s$/, ""));
-    if (!resource.enabled || !packageDir) continue;
-    const ids = packages.get(packageDir) ?? [];
-    if (!ids.includes(id)) ids.push(id);
-    packages.set(packageDir, ids);
-  }
-  for (const [packageDir, extensionIds] of packages) {
-    let found: Awaited<ReturnType<typeof discoverPiPackage>>;
-    try {
-      found = await discoverPiPackage(packageDir);
-    } catch (error) {
-      problems.push({ path: packageDir, error: safeErrorMessage(error) });
-      continue;
-    }
-    problems.push(...found.problems);
-    for (const plugin of found.plugins) {
-      const other = plugins.find((known) => known.name === plugin.name);
-      if (!other) plugins.push({ ...plugin, source: "owner", extensionIds });
-      else if (other.dir === plugin.dir) {
-        // One plugin linked twice (the plugin root and a Pi package): one plugin, both IDs.
-        plugins[plugins.indexOf(other)] = {
-          ...other,
-          extensionIds: [...new Set([...other.extensionIds, ...extensionIds])],
-        };
-      } else
-        problems.push({
-          path: plugin.dir,
-          error: `plugin "${plugin.name}" is in ${other.dir} already`,
-        });
-    }
-  }
-  return { plugins, problems, names };
 }

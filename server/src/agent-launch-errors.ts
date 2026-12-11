@@ -61,8 +61,23 @@ export function actionableAgentConfigurationMessage(
       return `${prefix} because the selected workspace or worktree is unavailable: ${failure.details.workspaceError ?? "the target could not be resolved"}. Choose another workspace or repair the selected worktree, then start again.`;
     case "agent_tools_unavailable":
       return `${prefix} because these configured tools are unavailable: ${(failure.details.missingTools ?? []).join(", ")}. Edit ${context.agentName} → Tools and select the plugin that provides them, or turn Edit files back on. Then start again.`;
-    case "agent_plugins_unavailable":
-      return `${prefix} because selected plugins are unavailable: ${(failure.details.unavailablePlugins ?? []).join(", ")}. Edit ${context.agentName} → Tools → Plugins and replace or remove the unavailable selections. Then start again.`;
+    case "agent_plugins_unavailable": {
+      const plugins = failure.details.unavailablePlugins ?? [];
+      if (failure.details.heldBack) {
+        const [only] = plugins;
+        if (only && plugins.length === 1) {
+          return `${prefix} because required plugin ${only} is off or disabled. Turn ${only} back on in Extensions (\`oppi extensions enable ${only}\`), then start again.`;
+        }
+        if (plugins.length > 1) {
+          const commands = plugins
+            .map((plugin) => `\`oppi extensions enable ${plugin}\``)
+            .join(", ");
+          return `${prefix} because required plugins are off or disabled: ${plugins.join(", ")}. Turn them back on in Extensions (${commands}), then start again.`;
+        }
+        return `${prefix} because a required plugin is off or disabled. Turn it back on in Extensions, then start again.`;
+      }
+      return `${prefix} because selected plugins are unavailable: ${plugins.join(", ")}. Edit ${context.agentName} → Tools → Plugins and replace or remove the unavailable selections. Then start again.`;
+    }
     case "agent_skills_unavailable":
       return `${prefix} because selected Skills are unavailable: ${(failure.details.unavailableSkills ?? []).join(", ")}. Edit ${context.agentName} → Tools → Skills and replace or remove the unavailable selections. Then start again.`;
     case "agent_definition_v2_required":

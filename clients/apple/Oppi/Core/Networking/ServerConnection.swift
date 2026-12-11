@@ -185,6 +185,8 @@ final class ServerConnection {
     /// Each voice feature's backend from the same snapshot; the AI sharing consent names
     /// where dictation and Live Voice audio goes from it.
     private(set) var voiceBackends: [ServerInfo.VoiceBackend]?
+    /// Server-level warnings from the latest `/server/info` read.
+    private(set) var serverWarnings: [ServerInfo.StatusWarning] = []
     /// Set when the dictation stream endpoint answered 404/405/426/501. Overrides the snapshot's
     /// dictation flag until the next capabilities load or transport reset.
     private(set) var dictationStreamUnsupportedByEndpoint = false
@@ -908,6 +910,7 @@ final class ServerConnection {
             RenderPreviewController.shared.streamConnected(serverId: currentServerId)
         }
         voiceBackends = info.voiceBackends
+        serverWarnings = info.warnings ?? []
         dictationStreamUnsupportedByEndpoint = false
         // Only a server that pushes, and that the user opted in for, gets this device's push
         // key, once per configuration. Otherwise the app never registers with APNs or the

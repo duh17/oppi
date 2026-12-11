@@ -38,19 +38,35 @@ function listingLine(extension: ServerExtensionSummary): string {
 }
 
 /**
- * The one row `key` names: its ID, its name, or its plugin's extension name. A name more than
- * one row has is refused with their IDs.
+ * The one row `key` names: its ID, its name or loaded plugin extension name, or (when no loaded
+ * row matches) an unloaded plugin's remembered `knownExtension` name. Returns undefined when
+ * nothing matches; throws with matching IDs when more than one row matches `key`.
  */
-function rowFor(rows: readonly ServerExtensionSummary[], key: string): ServerExtensionSummary {
+function findRow(
+  rows: readonly ServerExtensionSummary[],
+  key: string,
+): ServerExtensionSummary | undefined {
   const byId = rows.find((row) => row.id === key);
   if (byId) return byId;
   const named = rows.filter((row) => row.name === key || row.plugin?.extension === key);
-  const [only] = named;
-  if (only && named.length === 1) return only;
-  if (!only) throw new Error(`No extension named ${key}`);
+  if (named.length === 1) return named[0];
+  if (named.length > 1) {
+    throw new Error(
+      `${named.length} extensions are named ${key}; name one by ID: ${named.map((row) => row.id).join(", ")}`,
+    );
+  }
+  const byKnown = rows.filter((row) => row.plugin?.knownExtension === key);
+  if (byKnown.length === 0) return undefined;
+  if (byKnown.length === 1) return byKnown[0];
   throw new Error(
-    `${named.length} extensions are named ${key}; name one by ID: ${named.map((row) => row.id).join(", ")}`,
+    `${byKnown.length} extensions are named ${key}; name one by ID: ${byKnown.map((row) => row.id).join(", ")}`,
   );
+}
+
+function rowFor(rows: readonly ServerExtensionSummary[], key: string): ServerExtensionSummary {
+  const found = findRow(rows, key);
+  if (!found) throw new Error(`No extension named ${key}`);
+  return found;
 }
 
 /**
@@ -82,9 +98,24 @@ export async function cmdExtensions(
     const [key] = positional;
     if ((action === "enable" || action === "disable") && key && positional.length === 1) {
       const { extensions } = await call<{ extensions: ServerExtensionSummary[] }>(ALL_EXTENSIONS);
-      const { id } = rowFor(extensions, key);
+      const row = action === "enable" ? findRow(extensions, key) : rowFor(extensions, key);
+      if (!row) {
+        const cleared = await call<{ cleared: boolean; name: string }>(`${EXTENSIONS}/clear-off`, {
+          method: "POST",
+          body: { name: key },
+        }).catch((error: unknown) => {
+          if (apiStatus(error) === 404) throw new Error(`No extension named ${key}`);
+          throw error;
+        });
+        output({ cleared: cleared.cleared, name: cleared.name }, () => {
+          writeHumanLine(
+            `${c.dim("cleared")}  ${cleared.name}  ${c.dim("not installed; removed from off list")}`,
+          );
+        });
+        return;
+      }
       const extension = await call<ServerExtensionSummary>(
-        `${EXTENSIONS}/${encodeURIComponent(id)}/enabled`,
+        `${EXTENSIONS}/${encodeURIComponent(row.id)}/enabled`,
         { method: "PUT", body: { enabled: action === "enable" } },
       );
       output({ extension }, () => {
@@ -93,7 +124,9 @@ export async function cmdExtensions(
           c.dim(
             extension.kinds.includes("pi-extension")
               ? "Classic sessions follow at their next start; durable sessions at their next attach or /reload."
-              : "New sessions follow now; open sessions at their next attach or /reload.",
+              : extension.source === "owner" && action === "disable"
+                ? "Unloaded: its code is not loaded again until it is on, and sessions lose its tools at their next request."
+                : "New sessions follow now; open sessions at their next attach or /reload.",
           ),
         );
       });

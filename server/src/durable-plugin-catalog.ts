@@ -19,6 +19,7 @@ import {
 import { LIVE_VOICE_EXTENSION } from "../plugins/live-voice/contract.js";
 import { NOTIFY_EXTENSION } from "../plugins/notify/contract.js";
 import type { DurableExtensionSwitches } from "./types.js";
+import { safeModeReason } from "./plugin-crashes.js";
 
 /** A plugin's durable extension, by its extension name. */
 export interface DurableExtensionSummary {
@@ -133,6 +134,30 @@ const ASK_EXTENSION = "ask";
  */
 const NEVER_DEFAULT = new Set([LIVE_VOICE_EXTENSION]);
 
+/**
+ * Built-in plugins whose extension name differs from their plugin name. Kept in sync with
+ * `server/plugins` so a removed built-in named by its extension name (e.g. `sql-explorer` for
+ * `oppi-sql-explorer`) is still recognized as held back even before its code is ever evaluated.
+ */
+export const BUILT_IN_EXTENSION_NAMES: Readonly<Record<string, string>> = {
+  "oppi-file-tools": "oppi.file-tools",
+  "oppi-working-words": "working-words",
+  subagents: SESSIONS_EXTENSION,
+  "oppi-live-streams": "live-streams",
+  "oppi-project-context": "project-context",
+  "oppi-sql-explorer": "sql-explorer",
+  "oppi-notify": NOTIFY_EXTENSION,
+  "oppi-live-voice": LIVE_VOICE_EXTENSION,
+  "oppi-server-telemetry": "server-telemetry",
+  "oppi-server-usage": "server-usage",
+  "oppi-cached-compaction": "cached-compaction",
+  "oppi-example-bookmarks": "example-bookmarks",
+  "oppi-example-board": "example-board",
+  "oppi-example-shelf": "example-shelf",
+  "oppi-example-datasource": "example-datasource",
+  "oppi-example-release-notes": "example-release-notes",
+};
+
 export class DurablePluginCatalog {
   /** The plugin host; set when the runtime opens. */
   private host?: PluginHost;
@@ -146,6 +171,8 @@ export class DurablePluginCatalog {
     private readonly switches: () => DurableExtensionSwitches,
     private readonly codemode: Extension,
     private readonly images: (images: readonly PluginImage[]) => void,
+    private readonly onMigrateOwnerOff?: (name: string, extension?: string) => void,
+    private readonly onKnownExtension?: (name: string, extension: string) => void,
   ) {}
 
   /** Load every plugin, built-ins first; the catalog serves them once this resolves. */
@@ -155,6 +182,22 @@ export class DurablePluginCatalog {
       agentDir,
       required: REQUIRED_PLUGINS,
       removed: () => new Set(this.switches().removed ?? []),
+      ownerOff: () => new Set(this.switches().ownerOff ?? []),
+      legacyDisabled: () => new Set(this.switches().disabled ?? []),
+      knownExtensions: () => {
+        const switches = this.switches();
+        const merged: Record<string, string> = {
+          ...BUILT_IN_EXTENSION_NAMES,
+          ...(switches.pluginExtensions ?? {}),
+        };
+        for (const [name, record] of Object.entries(switches.crashDisabled ?? {})) {
+          if (record.extension) merged[name] = record.extension;
+        }
+        return merged;
+      },
+      ...(this.onMigrateOwnerOff ? { onMigrateOwnerOff: this.onMigrateOwnerOff } : {}),
+      ...(this.onKnownExtension ? { onKnownExtension: this.onKnownExtension } : {}),
+      ownerPluginsHeld: safeModeReason,
       // A plugin's views follow its extension's switch, as its data sources do.
       enabled: (name) => this.isExtensionEnabled(name),
       // Built-ins may offer a tool CodingTools has, as background-jobs does with `bash`.
@@ -168,9 +211,9 @@ export class DurablePluginCatalog {
   }
 
   /** `PluginHost.reload`, as the report the extensions route and CLI show. */
-  async reload(): Promise<DurableExtensionReport> {
+  async reload(options?: { enablingOwner?: string }): Promise<DurableExtensionReport> {
     if (!this.host) throw new Error("Server durable runtime is not open");
-    return extensionReport(await this.host.reload());
+    return extensionReport(await this.host.reload(options));
   }
 
   /**
@@ -323,6 +366,64 @@ export class DurablePluginCatalog {
       plugins: this.host?.listings((name) => this.isExtensionEnabled(name)) ?? [],
       linkedBuiltIns: this.host?.classic.linkedBuiltIns ?? new Map(),
     };
+  }
+
+  /**
+   * Owner plugin names from the last load or reload (including held-off and failed ones). Returns
+   * `null` before the catalog has loaded, and `undefined` when the last owner discovery failed.
+   */
+  discoveredOwnerPlugins(): ReadonlySet<string> | undefined | null {
+    if (!this.host) return null;
+    return this.host.discoveredOwnerPlugins();
+  }
+
+  /**
+   * The plugin names from `named` that a saved Agent cannot load because they are held back:
+   * turned off (`ownerOff` / `disabled`), auto-disabled after a crash, removed (`removed`), or
+   * held by `OPPI_SAFE_MODE`. Classic-only extensions with no durable plugin (such as `secret`)
+   * and built-ins replaced by a loaded owner plugin are not held back.
+   */
+  heldBackPlugins(named: readonly string[]): string[] {
+    if (named.length === 0) return [];
+    const switches = this.switches();
+    const ownerOff = new Set(switches.ownerOff ?? []);
+    const removed = new Set(switches.removed ?? []);
+    const offSwitches = new Set([...ownerOff, ...(switches.disabled ?? []), ...removed]);
+    // Extension names known to belong to held-back plugins (ownerOff or removed), even before the
+    // plugin has ever been evaluated in this process.
+    const heldExtensions = new Set<string>();
+    const persistedExtensions = switches.pluginExtensions ?? {};
+    for (const pluginName of ownerOff) {
+      const ext =
+        switches.crashDisabled?.[pluginName]?.extension ?? persistedExtensions[pluginName];
+      if (ext) heldExtensions.add(ext);
+    }
+    for (const pluginName of removed) {
+      const ext = persistedExtensions[pluginName] ?? BUILT_IN_EXTENSION_NAMES[pluginName];
+      if (ext) heldExtensions.add(ext);
+    }
+    const listings = this.listPlugins().plugins;
+    const held: string[] = [];
+    for (const name of named) {
+      const loaded = listings.find(
+        (listing) =>
+          listing.extension !== undefined && (listing.name === name || listing.extension === name),
+      );
+      if (loaded?.extension !== undefined) {
+        if (!this.isExtensionAllowed(loaded.extension)) held.push(name);
+        continue;
+      }
+      const unloaded = listings.find(
+        (listing) =>
+          listing.unloaded !== undefined &&
+          listing.unloadedKind !== "replaced" &&
+          (listing.name === name || listing.knownExtension === name),
+      );
+      if (unloaded || offSwitches.has(name) || heldExtensions.has(name)) {
+        held.push(name);
+      }
+    }
+    return held;
   }
 
   /**

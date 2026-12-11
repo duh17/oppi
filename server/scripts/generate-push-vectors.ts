@@ -193,7 +193,7 @@ await addValid(
   "blocked-auth",
   base({ kind: "auth", title: "Sign-in Needed", body: "Waiting for you to sign in." }),
 );
-// Pairing events carry no sessionId.
+// Non-session events carry no sessionId.
 await addValid("pairing-approval", pairingApproval);
 await addValid("device-enrolled", {
   v: 1,
@@ -202,6 +202,14 @@ await addValid("device-enrolled", {
   deviceId: "dev_vector",
   title: "New Device Paired",
   body: "iPad paired (tailscale, alex@example.com).",
+});
+await addValid("plugin-disabled", {
+  v: 1,
+  ts: NOW - 5_000,
+  event: "plugin_disabled",
+  plugin: "flaky-plugin",
+  title: "Plugin Disabled",
+  body: "flaky-plugin crashed the server: boom — turned off. Fix it, then run oppi extensions enable flaky-plugin.",
 });
 
 const x25519Layout = PUSH_ENVELOPE_LAYOUTS["aes-256-gcm"];

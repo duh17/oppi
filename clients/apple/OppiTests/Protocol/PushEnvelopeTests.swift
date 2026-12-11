@@ -107,6 +107,18 @@ struct PushEnvelopeTests {
             #expect(opened.plaintext == (try Self.expectedPlaintext(vector.name)), "\(vector.name)")
             #expect(opened.serverId == Self.serverId)
         }
+        // The server's sealed plugin_disabled vector opens and presents through the extension path.
+        let pluginVector = try #require(vectors.valid.first { $0.name == "plugin-disabled" })
+        let openedPlugin = try PushEnvelopeOpener.open(base64url: pluginVector.envelope, now: Self.now(vectors), key: key)
+        #expect(openedPlugin.plaintext.event == .pluginDisabled)
+        #expect(openedPlugin.plaintext.plugin == "flaky-plugin")
+        let pluginPresentation = PushNotificationOpening.presentation(
+            for: .success(openedPlugin),
+            redaction: { PushRedactionSnapshot(appLockEnabled: false, lockedScopes: []) }
+        )
+        #expect(pluginPresentation.categoryIdentifier == SessionNotificationCategory.pluginDisabled)
+        #expect(pluginPresentation.userInfo["plugin"] == "flaky-plugin")
+        #expect(pluginPresentation.userInfo["serverId"] == Self.serverId)
     }
 
     /// App and server versions drift: envelopes sealed before the server moved to AES-256-GCM

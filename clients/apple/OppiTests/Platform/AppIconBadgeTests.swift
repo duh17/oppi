@@ -118,5 +118,6 @@ struct AppIconBadgeTests {
         #expect(key(.notify) == nil)
         #expect(key(.pairingApproval) == nil)
         #expect(key(.deviceEnrolled) == nil)
+        #expect(key(.pluginDisabled) == nil)
     }
 }

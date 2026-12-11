@@ -17,7 +17,7 @@ import UIKit
 @MainActor
 final class ServerSettingsViewController: ListScreenController<ServerSettingsViewController.Section, ServerSettingsViewController.Item> {
     enum Section: Hashable, Sendable {
-        case summary, pages, badge, wireGuard, mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
+        case summary, warnings, pages, badge, wireGuard, mobileOutputGuide, oppiDocsPrompt, oppiCliPrompt
         case serverMetrics, durableSessions, startDurable
         case feature(ServerFeature)
         case notifications, lock, remove
@@ -25,6 +25,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
 
     enum Item: Hashable, Sendable {
         case summary
+        case warning(Int)
         case modelProviders, workspaces, promptTexts, pairedDevices, about
         /// A server plugin's page listed in Settings (`ServerConnection.settingsEntries`), by entry id.
         case plugin(String)
@@ -208,8 +209,17 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             }
         }
 
+        let warningsSection: [ListSection<Section, Item>] = model.warnings.isEmpty ? [] : [
+            ListSection(
+                .warnings,
+                header: String(localized: "Warnings"),
+                items: model.warnings.indices.map { .warning($0) }
+            ),
+        ]
+
         let serverSections: [ListSection<Section, Item>] = [
             ListSection(.summary, items: summary, state: summaryState),
+        ] + warningsSection + [
             ListSection(.pages, items: [.modelProviders, .workspaces]
                 + settingsEntries.map { .plugin($0.id) }
                 // Only a server that edits Oppi's prompt texts (`origin=oppi`) has the page.
@@ -373,6 +383,8 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
                 AnyHashable(String(describing: locks.badge(.server(server.id)))),
                 AnyHashable(ThemeRuntimeState.currentThemeID()),
             ])
+        case .warning(let index):
+            return AnyHashable(model.warnings.indices.contains(index) ? model.warnings[index].message : "")
         case .modelProviders:
             return AnyHashable([model.providerSummary, String(describing: model.providerSetupState)])
         case .workspaces:
@@ -494,7 +506,7 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             collectionView.dequeueConfiguredReusableCell(using: noticeRow, for: indexPath, item: item)
         case .remove:
             collectionView.dequeueConfiguredReusableCell(using: actionRow, for: indexPath, item: item)
-        case .mobileOutputGuide, .oppiDocsPrompt, .oppiCliPrompt, .serverMetrics, .durableSessions, .startDurable,
+        case .warning, .mobileOutputGuide, .oppiDocsPrompt, .oppiCliPrompt, .serverMetrics, .durableSessions, .startDurable,
              .feature, .pushSwitch, .liveActivitySwitch, .lock:
             super.dequeue(item, at: indexPath)
         }
@@ -503,6 +515,9 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
     /// Switch rows and the loading row, which are plain list cells.
     override func configure(_ cell: UICollectionViewListCell, item: Item) {
         switch item {
+        case .warning(let index):
+            guard model.warnings.indices.contains(index) else { return }
+            ServerWarningRow.configure(cell, warning: model.warnings[index], identifier: "server.warning.\(index)")
         case .mobileOutputGuide:
             settingToggleRow(cell, SettingsCatalog.mobileOutputGuideEnabled)
         case .oppiDocsPrompt:
@@ -679,6 +694,11 @@ final class ServerSettingsViewController: ListScreenController<ServerSettingsVie
             style: .actionSheet,
             actionIdentifier: "server.remove.confirm"
         )
+    }
+
+    override func copyText(of item: Item) -> String? {
+        guard case .warning(let index) = item, model.warnings.indices.contains(index) else { return nil }
+        return model.warnings[index].message
     }
 
     // MARK: - Selection

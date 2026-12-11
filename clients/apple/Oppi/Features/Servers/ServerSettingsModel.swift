@@ -65,6 +65,12 @@ final class ServerSettingsModel {
             .summary(connectedCount: connectedProviderCount)
     }
 
+    /// Active server-level warnings from `/server/info`, in the order the server reports them.
+    var warnings: [ServerInfo.StatusWarning] {
+        if let info { return info.warnings ?? [] }
+        return connection()?.serverWarnings ?? []
+    }
+
     /// Whether About This Server has an update to offer or a notice to show.
     var hasUpdateNotice: Bool {
         guard let info else { return false }
@@ -335,7 +341,8 @@ extension ServerSettingsModel {
         coordinator: ConnectionCoordinator,
         serverId: String,
         currentDeviceId: String,
-        updateAvailable: Bool
+        updateAvailable: Bool,
+        warnings: [ServerInfo.StatusWarning]? = nil
     ) -> ServerSettingsModel {
         let model = ServerSettingsModel(coordinator: coordinator, serverId: serverId)
         model.isFixture = true
@@ -365,6 +372,7 @@ extension ServerSettingsModel {
                     restartMode: "automatic"
                 )
                 : nil,
+            warnings: warnings,
             voiceBackends: [
                 .init(feature: "dictation", label: "Dictation", state: "ready", target: "http://127.0.0.1:7936"),
                 .init(

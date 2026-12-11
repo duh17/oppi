@@ -1,5 +1,13 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -17,8 +25,25 @@ import {
 import { GenerationTask, type ConversationId, type Harness } from "@earendil-works/pi-durable";
 import { WordsOwner } from "../plugins/working-words/contract.js";
 import { ConfigStore } from "../src/storage/config-store.js";
+import {
+  actionableAgentConfigurationMessage,
+  AgentConfigurationError,
+} from "../src/agent-launch-errors.js";
+import { AgentLaunchService } from "../src/agent-launch-service.js";
+import { createAgentScheduleDispatchHooks } from "../src/agent-schedule-dispatch.js";
+import { ScheduleDispatchError } from "../src/schedule-run-metrics.js";
 import { DurableHarness, SessionHost } from "../src/durable-harness.js";
-import type { DurableExtensionReport } from "../src/durable-plugin-catalog.js";
+import {
+  BUILT_IN_EXTENSION_NAMES,
+  type DurableExtensionReport,
+} from "../src/durable-plugin-catalog.js";
+import { cmdExtensions } from "../src/cli/commands/extensions.js";
+import { captureCliOutput } from "../src/cli/output.js";
+import {
+  applyPluginCrashNote,
+  leaveCrashNote,
+  serverPluginStatusWarnings,
+} from "../src/plugin-crashes.js";
 import {
   ServerResourceService,
   type ServerExtensionSummary,
@@ -185,6 +210,7 @@ async function fixture(responses: FauxResponseStep[]) {
   const serverResources = new ServerResourceService({ dataDir: dir, agentDir, plugins: manager });
   const routes = createServerResourceRoutes(
     {
+      storage,
       sessions: manager,
       serverResources,
       refreshModelCatalog: async () => undefined,
@@ -297,8 +323,9 @@ describe("plugins from Pi packages", () => {
       status: 200,
       body: { name: "oppi-sql-explorer", state: "on", plugin: { enabled: true } },
     });
+    // An owner plugin turned off is unloaded via `ownerOff`, separate from built-ins' `removed` / `disabled`.
     expect(f.storage.getConfig().experimental?.durableExtensions).toEqual({
-      disabled: ["probe"],
+      ownerOff: ["probe"],
       enabled: ["sql-explorer"],
     });
     const listed = await f.rows();
@@ -322,8 +349,9 @@ describe("plugins from Pi packages", () => {
       "subagents",
     ]);
 
-    // An open session keeps what it has until it attaches again.
-    expect(await offered()).toEqual(["probe_version"]);
+    // The owner plugin's code is unloaded at once, so an open session loses its tool now; the
+    // built-in turned on reaches it when it attaches again.
+    expect(await offered()).toEqual([]);
     await reattach();
     expect(await offered()).toEqual(["sqlite_schema", "sqlite_query"]);
     await prompt(f.manager, f.session.id, "Which version?");
@@ -360,7 +388,7 @@ describe("plugins from Pi packages", () => {
     });
     expect(f.storage.getConfig().experimental).toEqual({
       serverDurable: true,
-      durableExtensions: { disabled: [], enabled: [] },
+      durableExtensions: { ownerOff: [], enabled: [] },
     });
     // A new session starts without what is off.
     const freshSession = async () => {
@@ -1311,6 +1339,368 @@ describe("plugins on the extension list", () => {
     ]);
   });
 
+  it("turns an owner plugin off so its code is not imported, and on again with its row", async () => {
+    const marker = join(agentDir, "probe.marker");
+    writePlugin("probe", [
+      'import { appendFileSync } from "node:fs";',
+      ...probeFacet("probe"),
+      `appendFileSync(${JSON.stringify(marker)}, "imported\\n");`,
+    ]);
+    const f = await fixture(callsTool("unused"));
+    const row = rowNamed(await f.rows(), "probe");
+    expect(row).toMatchObject({ source: "owner", kinds: ["plugin"], state: "on" });
+    expect(readFileSync(marker, "utf8")).toContain("imported");
+
+    rmSync(marker);
+    const off = await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, {
+      enabled: false,
+    });
+    expect(off).toMatchObject({ status: 200, body: { id: row.id, state: "off" } });
+    expect(f.storage.getConfig().experimental?.durableExtensions).toEqual({ ownerOff: ["probe"] });
+    // Off means its code stays out of the server: a reload does not import it either.
+    const report = await f.reload();
+    expect(fromPackages(report).loaded).not.toContain("probe");
+    expect(existsSync(marker)).toBe(false);
+    expect(rowNamed(await f.rows(), "probe")).toMatchObject({
+      id: row.id,
+      state: "off",
+      plugin: { enabled: false },
+      warnings: [expect.stringContaining("oppi extensions enable probe")],
+    });
+
+    const on = await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, {
+      enabled: true,
+    });
+    expect(on).toMatchObject({ status: 200, body: { state: "on", plugin: { enabled: true } } });
+    expect(f.storage.getConfig().experimental?.durableExtensions?.ownerOff ?? []).toEqual([]);
+    expect(readFileSync(marker, "utf8")).toContain("imported");
+  });
+
+  it("carries over an owner plugin already in durableExtensions.disabled before startup", async () => {
+    const marker = join(agentDir, "legacy.marker");
+    writePlugin("legacy-probe", [
+      'import { appendFileSync } from "node:fs";',
+      ...probeFacet("legacy-probe"),
+      `appendFileSync(${JSON.stringify(marker)}, "imported\\n");`,
+    ]);
+    const f = await fixture(callsTool("unused"));
+    // Simulate a pre-update config that only had `disabled: ["legacy-probe"]` (no `ownerOff`)
+    // before the server loads plugins for the first time.
+    f.storage.mutateConfig((latest) => ({
+      experimental: {
+        ...latest.experimental,
+        durableExtensions: { disabled: ["legacy-probe"] },
+      },
+    }));
+    const row = rowNamed(await f.rows(), "legacy-probe");
+    expect(existsSync(marker)).toBe(false);
+    expect(row).toMatchObject({
+      source: "owner",
+      state: "off",
+      plugin: { enabled: false },
+      warnings: [expect.stringContaining("oppi extensions enable legacy-probe")],
+    });
+
+    // Turning it back on clears the legacy `disabled` entry and imports it again.
+    const on = await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, {
+      enabled: true,
+    });
+    expect(on).toMatchObject({ status: 200, body: { state: "on", plugin: { enabled: true } } });
+    expect(f.storage.getConfig().experimental?.durableExtensions?.disabled ?? []).toEqual([]);
+    expect(f.storage.getConfig().experimental?.durableExtensions?.ownerOff ?? []).toEqual([]);
+    expect(readFileSync(marker, "utf8")).toContain("imported");
+  });
+
+  it("refuses to start a saved Agent whose listed plugins are held back", async () => {
+    writePlugin("agent-guard", probeFacet("agent-guard"));
+    const f = await fixture(callsTool("unused"));
+    const agent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Guarded Worker",
+      capabilities: { plugins: ["agent-guard"] },
+    });
+    const startWithAgent = async (agentId: string) => {
+      const session = f.storage.createSession("Guarded", "faux/faux-1");
+      session.serverDurable = { storeId: session.id };
+      session.workspaceId = f.workspace.id;
+      session.launch = {
+        status: "launching",
+        requestedAt: Date.now(),
+        agentId,
+        agentVersion: 1,
+      };
+      f.storage.saveSession(session);
+      await f.manager.startSession(session.id, f.workspace);
+      return session;
+    };
+
+    // Turning off `agent-guard` makes the Agent refuse to start with AgentConfigurationError
+    // (`agent_plugins_unavailable`), rather than silently running unguarded.
+    const row = rowNamed(await f.rows(), "agent-guard");
+    await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: false });
+    await expect(startWithAgent(agent.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof AgentConfigurationError &&
+        err.code === "agent_plugins_unavailable" &&
+        err.details.unavailablePlugins?.includes("agent-guard") === true &&
+        err.message.includes("oppi extensions enable agent-guard"),
+    );
+
+    // Turning it back on allows the Agent to start cleanly.
+    await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: true });
+    const started = await startWithAgent(agent.id);
+    await f.manager.stopSession(started.id);
+
+    // Explicit OPPI_SAFE_MODE=1 holds back `agent-guard`, so the Agent refuses to start again.
+    vi.stubEnv("OPPI_SAFE_MODE", "1");
+    await f.reload();
+    await expect(startWithAgent(agent.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof AgentConfigurationError && err.code === "agent_plugins_unavailable",
+    );
+    vi.unstubAllEnvs();
+    await f.reload();
+
+    // A classic-only plugin (no durable version on disk, not held back) still warns instead of refusing.
+    const classicOnlyAgent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Classic Named",
+      capabilities: { plugins: ["secret"] },
+    });
+    const warned = await startWithAgent(classicOnlyAgent.id);
+    expect(f.storage.getSession(warned.id)?.warnings).toEqual([
+      expect.stringContaining("with no durable version: secret"),
+    ]);
+    await f.manager.stopSession(warned.id);
+  });
+
+  it("refuses an Agent naming a held-back plugin by its extension name (off, safe mode, removed built-in)", async () => {
+    writePlugin("live-browser", probeFacet("browser_live_view"));
+    const f = await fixture(callsTool("unused"));
+    const ownerExtAgent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Browser Worker",
+      capabilities: { plugins: ["browser_live_view"] },
+    });
+    const builtInExtAgent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "SQL Worker",
+      capabilities: { plugins: ["sql-explorer"] },
+    });
+    const startWithAgent = async (agentId: string, mgr: SessionManager = f.manager) => {
+      const session = f.storage.createSession("ExtNamed", "faux/faux-1");
+      session.serverDurable = { storeId: session.id };
+      session.workspaceId = f.workspace.id;
+      session.launch = {
+        status: "launching",
+        requestedAt: Date.now(),
+        agentId,
+        agentVersion: 1,
+      };
+      f.storage.saveSession(session);
+      await mgr.startSession(session.id, f.workspace);
+      return session;
+    };
+
+    // 1. Turning off owner plugin `live-browser` refuses an Agent naming `browser_live_view`.
+    const row = rowNamed(await f.rows(), "live-browser");
+    await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: false });
+    expect(f.storage.getConfig().experimental?.durableExtensions?.pluginExtensions).toMatchObject({
+      "live-browser": "browser_live_view",
+    });
+    await expect(startWithAgent(ownerExtAgent.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof AgentConfigurationError &&
+        err.code === "agent_plugins_unavailable" &&
+        err.details.unavailablePlugins?.includes("browser_live_view") === true,
+    );
+
+    // 2. Across a fresh restart (new SessionManager reading persisted config, never importing
+    // `live-browser`), naming `browser_live_view` is STILL refused.
+    const freshManager = new SessionManager(f.storage);
+    managers.push(freshManager);
+    await expect(startWithAgent(ownerExtAgent.id, freshManager)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof AgentConfigurationError &&
+        err.code === "agent_plugins_unavailable" &&
+        err.details.unavailablePlugins?.includes("browser_live_view") === true,
+    );
+
+    // 3. Re-enable `live-browser`, then enter OPPI_SAFE_MODE=1: naming `browser_live_view` is refused.
+    await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: true });
+    vi.stubEnv("OPPI_SAFE_MODE", "1");
+    await f.reload();
+    await expect(startWithAgent(ownerExtAgent.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof AgentConfigurationError &&
+        err.code === "agent_plugins_unavailable" &&
+        err.details.unavailablePlugins?.includes("browser_live_view") === true,
+    );
+    vi.unstubAllEnvs();
+    await f.reload();
+
+    // 4. Removing built-in `oppi-sql-explorer` refuses an Agent naming `sql-explorer` (even on a
+    // fresh SessionManager before the built-in was ever evaluated).
+    const sqlRow = rowNamed(await f.rows(), "oppi-sql-explorer");
+    await f.route("PUT", `/server/resources/extensions/${sqlRow.id}/removed`, { removed: true });
+    await expect(startWithAgent(builtInExtAgent.id)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof AgentConfigurationError &&
+        err.code === "agent_plugins_unavailable" &&
+        err.details.unavailablePlugins?.includes("sql-explorer") === true,
+    );
+    const coldBuiltInManager = new SessionManager(f.storage);
+    managers.push(coldBuiltInManager);
+    // Strip pluginExtensions to prove BUILT_IN_EXTENSION_NAMES covers cold removed built-ins too.
+    f.storage.mutateConfig((latest) => ({
+      experimental: {
+        ...latest.experimental,
+        durableExtensions: { removed: ["oppi-sql-explorer"] },
+      },
+    }));
+    await expect(startWithAgent(builtInExtAgent.id, coldBuiltInManager)).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof AgentConfigurationError &&
+        err.code === "agent_plugins_unavailable" &&
+        err.details.unavailablePlugins?.includes("sql-explorer") === true,
+    );
+
+    // 5. Pin BUILT_IN_EXTENSION_NAMES against all actual built-in plugins whose extension differs.
+    await f.route("PUT", `/server/resources/extensions/${sqlRow.id}/removed`, { removed: false });
+    const builtInActual = Object.fromEntries(
+      (await f.manager.listPlugins()).plugins
+        .filter(
+          (listing) =>
+            listing.source === "built-in" &&
+            listing.extension !== undefined &&
+            listing.extension !== listing.name,
+        )
+        .map((listing) => [listing.name, listing.extension!]),
+    );
+    expect(BUILT_IN_EXTENSION_NAMES).toEqual(builtInActual);
+  });
+
+  it("records typed agent_plugins_unavailable failure for Agent launches and schedules when a plugin is held back", async () => {
+    writePlugin("agent-guard", probeFacet("agent-guard"));
+    const f = await fixture(callsTool("unused"));
+    const agent = f.storage.getAgentDefinitionStore().createAgent({
+      name: "Scheduled Guarded",
+      capabilities: { plugins: ["agent-guard"] },
+    });
+    const row = rowNamed(await f.rows(), "agent-guard");
+    await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, { enabled: false });
+
+    const launchService = new AgentLaunchService({
+      storage: f.storage,
+      sessions: f.manager,
+      ensureSessionContextWindow: (s) => s,
+    });
+
+    // Direct Agent launch records a typed launch failure (NOT "prompt not sent" without failure).
+    const launchResult = await launchService.launch({
+      agent: agent.definition,
+      agentId: agent.id,
+      agentVersion: agent.version,
+      target: { workspace: f.workspace },
+      prompt: "Run check",
+      engine: "durable",
+    });
+    expect(launchResult).toMatchObject({
+      kind: "created",
+      promptDispatch: "not_sent",
+      failure: {
+        code: "agent_plugins_unavailable",
+        retryable: false,
+        details: { unavailablePlugins: ["agent-guard"], heldBack: true },
+      },
+    });
+    if (launchResult.kind === "created") {
+      expect(launchResult.session.launch?.status).toBe("failed");
+      expect(launchResult.session.launch?.failure?.code).toBe("agent_plugins_unavailable");
+      const mobileMessage = actionableAgentConfigurationMessage(launchResult.failure!, {
+        agentName: agent.name,
+        workspaceName: f.workspace.name,
+      });
+      expect(mobileMessage).toContain(
+        "Turn agent-guard back on in Extensions (`oppi extensions enable agent-guard`), then start again.",
+      );
+      expect(mobileMessage).not.toContain("replace or remove");
+    }
+
+    // Schedule dispatch propagates `agent_plugins_unavailable: agent-guard` (NOT `prompt_not_sent`).
+    const scheduleHooks = createAgentScheduleDispatchHooks(
+      {
+        storage: f.storage,
+        sessions: f.manager,
+        ensureSessionContextWindow: (s) => s,
+      },
+      "test-runner",
+    );
+    await expect(
+      scheduleHooks.launchNewSession({
+        schedule: { id: "sched-1" } as never,
+        run: { id: "run-1", idempotencyKey: "sched-idem-1", slotKey: "slot-1" } as never,
+        action: {
+          kind: "new_session",
+          agentId: agent.id,
+          workspaceId: f.workspace.id,
+          prompt: "Scheduled check",
+          engine: "durable",
+        },
+      }),
+    ).rejects.toSatisfy(
+      (err: unknown) =>
+        err instanceof ScheduleDispatchError &&
+        err.message === "agent_plugins_unavailable: agent-guard",
+    );
+  });
+
+  it("gates first plugin load behind beforePluginLoad so a crash note applies before any plugin imports", async () => {
+    const marker = join(agentDir, "crasher.marker");
+    writePlugin("crasher", [
+      'import { appendFileSync } from "node:fs";',
+      ...probeFacet("crasher"),
+      `appendFileSync(${JSON.stringify(marker)}, "imported\\n");`,
+    ]);
+    const dataDir = makeTempDir("oppi-crash-gate-data-");
+    const storage = new Storage(dataDir);
+    storage.mutateConfig(() => ({ experimental: { serverDurable: true } }));
+    leaveCrashNote(dataDir, {
+      at: "2026-12-11T05:00:00.000Z",
+      message: "uncaught boom",
+      plugin: { name: "crasher", path: join(agentDir, "plugins/crasher/server.ts") },
+    });
+
+    const manager = new SessionManager(storage);
+    managers.push(manager);
+    let releaseGate!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseGate = resolve;
+    });
+    manager.beforePluginLoad = () => gate;
+
+    // Simulate a local /server/info request triggering plugin load before applyPluginCrashNote ends.
+    const earlyLoad = manager.listPlugins();
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    expect(existsSync(marker)).toBe(false);
+
+    // Apply the crash note, then release the startup gate.
+    const disabled = await applyPluginCrashNote(storage, async (name) => name === "crasher");
+    expect(disabled?.name).toBe("crasher");
+    releaseGate();
+
+    const catalog = await earlyLoad;
+    expect(existsSync(marker)).toBe(false);
+    expect(catalog.plugins).toContainEqual(
+      expect.objectContaining({ name: "crasher", unloadedKind: "off" }),
+    );
+    expect(
+      storage.getConfig().experimental?.durableExtensions?.crashDisabled?.crasher,
+    ).toBeDefined();
+
+    // Re-enabling clears both `ownerOff` and persisted `crashDisabled`.
+    await manager.setOwnerPluginOff("crasher", false);
+    expect(storage.getConfig().experimental?.durableExtensions?.ownerOff).toEqual([]);
+    expect(storage.getConfig().experimental?.durableExtensions?.crashDisabled).toBeUndefined();
+    expect(readFileSync(marker, "utf8")).toContain("imported");
+  });
+
   it("turns a package's plugin back on with its row when the server config had it off", async () => {
     const probe = writePackage("probe");
     const f = await fixture(callsTool("unused"));
@@ -1466,5 +1856,119 @@ describe("plugins on the extension list", () => {
     } finally {
       await new Promise<void>((resolve) => api.close(() => resolve()));
     }
+  }, 60_000);
+
+  it("re-enables an off owner plugin by extension name via its row, refuses clear-off with 409, and serves cached owner plugin names for /server/info", async () => {
+    const pluginDir = writePlugin("live-browser", probeFacet("browser_live_view"));
+    const f = await fixture(callsTool("unused"));
+
+    // Before the plugin catalog loads, discoveredOwnerPlugins() is null (synchronous, no npm).
+    expect(f.manager.discoveredOwnerPlugins()).toBeNull();
+
+    // Load plugins and turn `live-browser` off; its unloaded row carries `knownExtension`.
+    const initialRow = rowNamed(await f.rows(), "live-browser");
+    expect(f.manager.discoveredOwnerPlugins()?.has("live-browser")).toBe(true);
+    await f.route("PUT", `/server/resources/extensions/${initialRow.id}/enabled`, {
+      enabled: false,
+    });
+    const offRow = rowNamed(await f.rows(), "live-browser");
+    expect(offRow.state).toBe("off");
+    expect(offRow.plugin?.extension).toBeUndefined();
+    expect(offRow.plugin?.knownExtension).toBe("browser_live_view");
+
+    // Held-off owner plugins stay in the catalog's discovered owner list (used synchronously by /server/info).
+    expect(f.manager.discoveredOwnerPlugins()?.has("live-browser")).toBe(true);
+    f.storage.mutateConfig((latest) => ({
+      experimental: {
+        ...latest.experimental,
+        durableExtensions: {
+          ...latest.experimental?.durableExtensions,
+          crashDisabled: {
+            "live-browser": {
+              crashedAt: "2026-12-11T05:00:00.000Z",
+              message: "boom",
+              path: join(pluginDir, "server.ts"),
+              extension: "browser_live_view",
+            },
+          },
+        },
+      },
+    }));
+    expect(
+      serverPluginStatusWarnings(
+        f.storage.getConfig().experimental?.durableExtensions,
+        f.manager.discoveredOwnerPlugins() ?? undefined,
+      ),
+    ).toEqual([expect.objectContaining({ kind: "plugin_disabled", plugin: "live-browser" })]);
+
+    // Direct POST /clear-off refuses installed plugins with 409 for both plugin and extension names.
+    for (const candidate of ["live-browser", "browser_live_view"]) {
+      const response = await f.route("POST", "/server/resources/extensions/clear-off", {
+        name: candidate,
+      });
+      expect(response.status).toBe(409);
+      expect(response.body).toEqual({
+        error: "live-browser is installed; enable it from its row",
+      });
+    }
+    expect(f.storage.getConfig().experimental?.durableExtensions?.ownerOff).toEqual([
+      "live-browser",
+    ]);
+
+    // CLI `oppi extensions enable browser_live_view` finds the unloaded row via `knownExtension`
+    // and goes through the normal enable route instead of clear-off.
+    f.storage.ensurePaired();
+    const api = createServer((req, res) => {
+      const url = new URL(req.url ?? "/", "http://127.0.0.1");
+      void f.routes({ method: req.method ?? "GET", path: url.pathname, url, req, res });
+    });
+    await listenOnLocalApiFixture(api, f.storage.getDataDir());
+    try {
+      const enabled = await captureCliOutput(
+        () => cmdExtensions(f.storage, "enable", ["browser_live_view"], {}),
+        { includeHuman: true },
+      );
+      expect(enabled.exitCode).toBe(0);
+      expect(enabled.humanStdout).toContain("live-browser");
+      expect(enabled.humanStdout).not.toContain("not installed");
+      const reloadedRow = rowNamed(await f.rows(), "live-browser");
+      expect(reloadedRow.state).toBe("on");
+      expect(reloadedRow.plugin?.extension).toBe("browser_live_view");
+      expect(f.storage.getConfig().experimental?.durableExtensions?.ownerOff).toEqual([]);
+      expect(f.storage.getConfig().experimental?.durableExtensions?.crashDisabled).toBeUndefined();
+    } finally {
+      await new Promise<void>((resolve) => api.close(() => resolve()));
+    }
+
+    // Turn off again, record a crash, uninstall from disk, and reload: catalog drops it and
+    // `/server/info` warnings clear without any discovery on `/server/info`.
+    await f.route("PUT", `/server/resources/extensions/${initialRow.id}/enabled`, {
+      enabled: false,
+    });
+    f.storage.mutateConfig((latest) => ({
+      experimental: {
+        ...latest.experimental,
+        durableExtensions: {
+          ...latest.experimental?.durableExtensions,
+          crashDisabled: {
+            "live-browser": {
+              crashedAt: "2026-12-11T05:10:00.000Z",
+              message: "boom",
+              path: join(pluginDir, "server.ts"),
+              extension: "browser_live_view",
+            },
+          },
+        },
+      },
+    }));
+    rmSync(pluginDir, { recursive: true, force: true });
+    await f.reload();
+    expect(f.manager.discoveredOwnerPlugins()?.has("live-browser")).toBe(false);
+    expect(
+      serverPluginStatusWarnings(
+        f.storage.getConfig().experimental?.durableExtensions,
+        f.manager.discoveredOwnerPlugins() ?? undefined,
+      ),
+    ).toEqual([]);
   }, 60_000);
 });

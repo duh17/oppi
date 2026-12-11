@@ -8,4 +8,5 @@ enum SessionNotificationCategory {
     static let liveStreamStarted = "LIVE_STREAM_STARTED"
     static let pairingApproval = "PAIRING_APPROVAL"
     static let deviceEnrolled = "DEVICE_ENROLLED"
+    static let pluginDisabled = "PLUGIN_DISABLED"
 }

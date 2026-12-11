@@ -246,6 +246,75 @@ describe("Storage config validation", () => {
     });
   });
 
+  it("validates durableExtensions crashDisabled and pluginExtensions records", () => {
+    const valid = Storage.validateConfig(
+      {
+        ...Storage.getDefaultConfig(dir),
+        experimental: {
+          durableExtensions: {
+            ownerOff: ["live-browser"],
+            crashDisabled: {
+              "live-browser": {
+                crashedAt: "2026-12-11T05:00:00.000Z",
+                message: "boom",
+                path: "/agent/plugins/live-browser/server.ts",
+                extension: "browser_live_view",
+              },
+            },
+            pluginExtensions: {
+              "live-browser": "browser_live_view",
+            },
+          },
+        },
+      },
+      dir,
+      true,
+    );
+    expect(valid.valid).toBe(true);
+    expect(valid.config?.experimental?.durableExtensions).toEqual({
+      ownerOff: ["live-browser"],
+      crashDisabled: {
+        "live-browser": {
+          crashedAt: "2026-12-11T05:00:00.000Z",
+          message: "boom",
+          path: "/agent/plugins/live-browser/server.ts",
+          extension: "browser_live_view",
+        },
+      },
+      pluginExtensions: {
+        "live-browser": "browser_live_view",
+      },
+    });
+
+    const invalidCrash = Storage.validateConfig(
+      {
+        ...Storage.getDefaultConfig(dir),
+        experimental: {
+          durableExtensions: {
+            crashDisabled: { "live-browser": { crashedAt: 123, message: "boom" } },
+          },
+        },
+      },
+      dir,
+      true,
+    );
+    expect(invalidCrash.valid).toBe(false);
+
+    const invalidMap = Storage.validateConfig(
+      {
+        ...Storage.getDefaultConfig(dir),
+        experimental: {
+          durableExtensions: {
+            pluginExtensions: { "live-browser": "" },
+          },
+        },
+      },
+      dir,
+      true,
+    );
+    expect(invalidMap.valid).toBe(false);
+  });
+
   it("starts every config classic until it sets durable on", () => {
     const durableOn = (config: unknown) =>
       readConfigSetting(Storage.validateConfig(config, dir, true).config!, "durableSessions")

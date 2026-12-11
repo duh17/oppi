@@ -19,6 +19,7 @@ import type { ServerDrainStatus } from "../server-drain.js";
 import type { McpService } from "../mcp-service.js";
 import type { ServerTelemetry } from "../telemetry/server-telemetry.js";
 import type { PushSender } from "../push/push-sender.js";
+import type { ServerStatusWarning } from "../plugin-crashes.js";
 import type { DevicePairing } from "../device-pairing.js";
 import type { ServerResourceRecord } from "../server-metrics-history.js";
 import type { SttGetAuth } from "../create-stt-provider.js";
@@ -136,6 +137,8 @@ export interface RouteContext {
   pins?: PinsService;
   /** Render preview's broker (`/render/requests`). Optional so route tests can omit it. */
   renderPreview?: RenderPreviewBroker;
+  /** Server-level warnings for `/server/info` (auto-disabled crashed plugins, safe mode). */
+  serverWarnings?: () => readonly ServerStatusWarning[] | Promise<readonly ServerStatusWarning[]>;
 }
 
 export interface RouteHelpers {
