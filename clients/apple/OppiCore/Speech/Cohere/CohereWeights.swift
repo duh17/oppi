@@ -1,6 +1,33 @@
 // Cohere Transcribe 2 — safetensors header reader, bfloat16 and per-row int8
-// quantization math, and packed model manifest types.
+// quantization math, packed model manifest types, and memory-mapped weight store.
+//
+// The memory-mapped `makeBuffer(bytesNoCopy:...)` weight-loading approach in
+// `CohereWeightStore` is adapted from cohere-metal
+// (https://github.com/BradleyFarquharson/cohere-metal, commit 03ee5b8):
+//
+//   MIT License
+//
+//   Copyright (c) 2026 Bradley Farquharson
+//
+//   Permission is hereby granted, free of charge, to any person obtaining a copy
+//   of this software and associated documentation files (the "Software"), to deal
+//   in the Software without restriction, including without limitation the rights
+//   to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+//   copies of the Software, and to permit persons to whom the Software is
+//   furnished to do so, subject to the following conditions:
+//
+//   The above copyright notice and this permission notice shall be included in all
+//   copies or substantial portions of the Software.
+//
+//   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+//   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+//   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+//   AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+//   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+//   OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+//   SOFTWARE.
 
+import Darwin
 import Foundation
 import Metal
 
@@ -453,77 +480,129 @@ struct CohereQuantizedMatrix: @unchecked Sendable {
     let scales: CohereBufferSlice
 }
 
-/// Loads `weights.bin` into one or more shared `MTLBuffer`s (<= 256 MB each) via `pread`,
-/// keeping every tensor contiguous inside a single `MTLBuffer`.
+/// Owns a read-only `mmap` of `weights.bin` and its open file descriptor, calling
+/// `munmap` and then `close` only once every `MTLBuffer` wrapping a subrange of the
+/// mapping has been released by CPU and GPU. Keeping the descriptor open preserves
+/// paging access under iOS Class B data protection (`NSFileProtectionCompleteUnlessOpen`).
+private final class CohereMappedWeightsRegion: @unchecked Sendable {
+    let fileDescriptor: Int32
+    let baseAddress: UnsafeMutableRawPointer
+    let mappedLength: Int
+
+    init(fileDescriptor: Int32, baseAddress: UnsafeMutableRawPointer, mappedLength: Int) {
+        self.fileDescriptor = fileDescriptor
+        self.baseAddress = baseAddress
+        self.mappedLength = mappedLength
+    }
+
+    deinit {
+        munmap(baseAddress, mappedLength)
+        close(fileDescriptor)
+    }
+}
+
+/// Memory-maps `weights.bin` read-only and wraps the mapping in one or more page-aligned
+/// shared `MTLBuffer`s (`bytesNoCopy`) up to `device.maxBufferLength` each, keeping every
+/// tensor contiguous inside a single `MTLBuffer` with its file alignment preserved.
 final class CohereWeightStore: @unchecked Sendable {
+    struct BufferPlan: Sendable {
+        var fileStart: UInt64
+        var fileEnd: UInt64
+        var entries: [CoherePackedManifest.TensorEntry]
+
+        var byteLength: Int {
+            Int(fileEnd - fileStart)
+        }
+    }
+
     let buffers: [MTLBuffer]
     let slices: [String: CohereBufferSlice]
+    /// Total mapped weight size (`weights.bin` rounded up to system page size),
+    /// not anonymous dirty memory billed to the app's `phys_footprint`.
     let residentBytes: Int
 
-    private static let maxChunkBytes = 256 * 1024 * 1024
-
-    init(directory: URL, manifest: CoherePackedManifest, device: MTLDevice) throws {
+    init(
+        directory: URL,
+        manifest: CoherePackedManifest,
+        device: MTLDevice,
+        maxBufferLength: Int? = nil
+    ) throws {
         let weightsURL = directory.appendingPathComponent("weights.bin")
         let fd = open(weightsURL.path, O_RDONLY)
         guard fd >= 0 else {
             throw CohereError.missingFile(weightsURL.path)
         }
-        defer { close(fd) }
+        var ownsFD = true
+        defer {
+            if ownsFD {
+                close(fd)
+            }
+        }
 
         var st = stat()
         guard fstat(fd, &st) == 0 else {
             throw CohereError.invalidManifest("failed to stat weights.bin")
         }
         let fileSize = UInt64(st.st_size)
+        let pageSize = Int(getpagesize())
+        let effectiveMaxBuffer = maxBufferLength ?? device.maxBufferLength
 
-        // Sort tensors by file offset and group contiguous runs into <= 256 MB Metal buffers.
-        let sorted = manifest.tensors.sorted { $0.offset < $1.offset }
-        struct ChunkPlan {
-            var fileStart: UInt64
-            var fileEnd: UInt64
-            var entries: [CoherePackedManifest.TensorEntry]
+        let (mappedLength, plans) = try Self.planBuffers(
+            tensors: manifest.tensors,
+            fileSize: fileSize,
+            pageSize: pageSize,
+            maxBufferLength: effectiveMaxBuffer
+        )
+
+        let rawPtr = mmap(nil, mappedLength, PROT_READ, MAP_PRIVATE, fd, 0)
+        guard let baseAddress = rawPtr, baseAddress != MAP_FAILED else {
+            let reason = String(cString: strerror(errno))
+            throw CohereError.invalidManifest("mmap failed for weights.bin (\(mappedLength) bytes): \(reason)")
         }
 
-        var plans: [ChunkPlan] = []
-        for entry in sorted {
-            guard entry.offset + UInt64(entry.length) <= fileSize else {
-                throw CohereError.invalidManifest("tensor \(entry.name) extends past weights.bin EOF")
-            }
-            let entryEnd = entry.offset + UInt64(entry.length)
-            if var last = plans.last {
-                let proposedSpan = entryEnd - last.fileStart
-                if proposedSpan <= UInt64(Self.maxChunkBytes) {
-                    last.fileEnd = max(last.fileEnd, entryEnd)
-                    last.entries.append(entry)
-                    plans[plans.count - 1] = last
-                    continue
-                }
-            }
-            plans.append(ChunkPlan(fileStart: entry.offset, fileEnd: entryEnd, entries: [entry]))
+        // Transfer fd ownership to the mapped region so munmap and close run only after
+        // all CPU references and in-flight GPU command buffers release every buffer.
+        ownsFD = false
+        let region = CohereMappedWeightsRegion(
+            fileDescriptor: fd,
+            baseAddress: baseAddress,
+            mappedLength: mappedLength
+        )
+
+        // Prefetch clean file-backed pages into the unified buffer cache during load
+        // without populating CPU PTEs or dirtying memory, avoiding cold page-fault
+        // stalls on the first GPU transcription.
+        let maxAdviseChunk = Int64(Int32.max & ~Int32(pageSize - 1))
+        var adviseOffset: off_t = 0
+        var remaining = Int64(fileSize)
+        while remaining > 0 {
+            let chunk = Int32(min(remaining, maxAdviseChunk))
+            var ra = radvisory(ra_offset: adviseOffset, ra_count: chunk)
+            _ = fcntl(fd, F_RDADVISE, &ra)
+            adviseOffset += off_t(chunk)
+            remaining -= Int64(chunk)
         }
 
         var buffers: [MTLBuffer] = []
+        buffers.reserveCapacity(plans.count)
         var slices: [String: CohereBufferSlice] = [:]
-        slices.reserveCapacity(sorted.count)
-        var totalBytes = 0
+        slices.reserveCapacity(manifest.tensors.count)
 
         for plan in plans {
-            let span = Int(plan.fileEnd - plan.fileStart)
-            let allocLength = max(span, 256)
-            guard let buffer = device.makeBuffer(length: allocLength, options: .storageModeShared) else {
-                throw CohereError.bufferAllocationFailed(allocLength)
-            }
-            let ok = SafetensorsReader.preadExact(
-                fd: fd,
-                buffer: buffer.contents(),
-                count: span,
-                offset: off_t(plan.fileStart)
-            )
-            guard ok else {
-                throw CohereError.invalidManifest("short read loading weights.bin chunk at \(plan.fileStart)")
+            let chunkOffset = Int(plan.fileStart)
+            let chunkLength = plan.byteLength
+            let chunkPointer = region.baseAddress.advanced(by: chunkOffset)
+            guard let buffer = device.makeBuffer(
+                bytesNoCopy: chunkPointer,
+                length: chunkLength,
+                options: .storageModeShared,
+                deallocator: { _, _ in
+                    withExtendedLifetime(region) {}
+                }
+            ) else {
+                throw CohereError.bufferAllocationFailed(chunkLength)
             }
             buffers.append(buffer)
-            totalBytes += buffer.length
             for entry in plan.entries {
                 slices[entry.name] = CohereBufferSlice(
                     buffer: buffer,
@@ -536,7 +615,86 @@ final class CohereWeightStore: @unchecked Sendable {
 
         self.buffers = buffers
         self.slices = slices
-        self.residentBytes = totalBytes
+        self.residentBytes = mappedLength
+    }
+
+    /// Computes page-aligned `MTLBuffer` ranges within a single `mmap` of `weights.bin`.
+    ///
+    /// - Every buffer starts and ends on a `pageSize` boundary and has length `<= maxBufferLength`.
+    /// - Because `fileStart` is a multiple of `pageSize`, every tensor's relative offset
+    ///   `entry.offset - plan.fileStart` preserves `entry.offset % K` for every `K` dividing `pageSize`
+    ///   (including the converter's 256-byte tensor alignment).
+    /// - `mappedLength` rounds `fileSize` up to `pageSize` so the tail page is valid inside the
+    ///   single VM region when `fileSize` is not a page multiple.
+    static func planBuffers(
+        tensors: [CoherePackedManifest.TensorEntry],
+        fileSize: UInt64,
+        pageSize: Int,
+        maxBufferLength: Int
+    ) throws -> (mappedLength: Int, plans: [BufferPlan]) {
+        let pageSizeU64 = UInt64(pageSize)
+        let alignedMaxBuffer = (maxBufferLength / pageSize) * pageSize
+        guard alignedMaxBuffer >= pageSize else {
+            throw CohereError.bufferAllocationFailed(maxBufferLength)
+        }
+        let maxBufferU64 = UInt64(alignedMaxBuffer)
+
+        guard fileSize > 0 else {
+            throw CohereError.invalidManifest("weights.bin is empty")
+        }
+
+        let mappedLengthU64 = alignUp(fileSize, to: pageSizeU64)
+        guard let mappedLength = Int(exactly: mappedLengthU64) else {
+            throw CohereError.bufferAllocationFailed(Int.max)
+        }
+
+        let sorted = tensors.sorted {
+            if $0.offset != $1.offset { return $0.offset < $1.offset }
+            return $0.name < $1.name
+        }
+
+        var plans: [BufferPlan] = []
+        for entry in sorted {
+            guard entry.length > 0 else {
+                throw CohereError.invalidManifest("non-positive length \(entry.length) for tensor \(entry.name)")
+            }
+            let lengthU64 = UInt64(entry.length)
+            guard lengthU64 <= fileSize, entry.offset <= fileSize - lengthU64 else {
+                throw CohereError.invalidManifest("tensor \(entry.name) extends past weights.bin EOF")
+            }
+            let entryEnd = entry.offset + lengthU64
+            let entryPageStart = (entry.offset / pageSizeU64) * pageSizeU64
+            let entryPageEnd = alignUp(entryEnd, to: pageSizeU64)
+
+            let minSpan = entryPageEnd - entryPageStart
+            guard minSpan <= maxBufferU64 else {
+                let needed = Int(exactly: minSpan) ?? Int.max
+                throw CohereError.bufferAllocationFailed(needed)
+            }
+
+            if var last = plans.last {
+                let proposedEnd = max(last.fileEnd, entryPageEnd)
+                if proposedEnd - last.fileStart <= maxBufferU64 {
+                    last.fileEnd = proposedEnd
+                    last.entries.append(entry)
+                    plans[plans.count - 1] = last
+                    continue
+                }
+            }
+
+            plans.append(BufferPlan(
+                fileStart: entryPageStart,
+                fileEnd: entryPageEnd,
+                entries: [entry]
+            ))
+        }
+
+        return (mappedLength: mappedLength, plans: plans)
+    }
+
+    private static func alignUp(_ value: UInt64, to alignment: UInt64) -> UInt64 {
+        let rem = value % alignment
+        return rem == 0 ? value : value + (alignment - rem)
     }
 
     func slice(_ name: String) throws -> CohereBufferSlice {

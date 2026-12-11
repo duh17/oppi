@@ -1,4 +1,5 @@
 import Foundation
+import Metal
 import Testing
 @testable import Oppi
 
@@ -1460,5 +1461,191 @@ struct CohereWordTimingTests {
                 parameters: CohereWordTimer.Parameters()
             )
         }
+    }
+}
+
+@Suite("Cohere mmap weight store")
+struct CohereWeightStoreTests {
+    @Test func planBuffersHandlesOddFileSizeNonPageOffsetsAndMultiBufferSplits() throws {
+        let pageSize = 16_384
+        // Odd file size: 3 full pages + 1,337 trailing bytes (not a multiple of pageSize).
+        let fileSize = UInt64(3 * pageSize + 1_337)
+        // Cap each buffer to 2 pages (+ an unaligned extra 500 bytes that must round down to 2 pages).
+        let maxBuffer = 2 * pageSize + 500
+
+        let tensors: [CoherePackedManifest.TensorEntry] = [
+            // Starts at 0, stays in page 0.
+            .init(name: "t0", dtype: "bf16", shape: [64], offset: 0, length: 128),
+            // Non-page offset inside page 0.
+            .init(name: "t1", dtype: "bf16", shape: [128], offset: 256, length: 256),
+            // Straddles the page 0 -> page 1 boundary.
+            .init(name: "t2", dtype: "f32", shape: [256], offset: UInt64(pageSize - 256), length: 1_024),
+            // Starts mid-page 1 and extends into page 2: cannot fit in buffer 0 (which already starts at 0
+            // and would need 3 pages > 2-page cap), so forces a second page-aligned buffer starting at page 1.
+            .init(name: "t3", dtype: "u8", shape: [1, 20_000], offset: UInt64(pageSize + 1_024), length: 20_000),
+            // Non-page offset inside the partial tail page (page 3), reaching exact EOF.
+            .init(name: "t4", dtype: "bf16", shape: [256], offset: UInt64(3 * pageSize + 512), length: 825),
+        ]
+
+        let (mappedLength, plans) = try CohereWeightStore.planBuffers(
+            tensors: tensors,
+            fileSize: fileSize,
+            pageSize: pageSize,
+            maxBufferLength: maxBuffer
+        )
+
+        #expect(mappedLength == 4 * pageSize)
+        #expect(plans.count == 3)
+
+        // Buffer 0: pages [0, 2) holding t0, t1, t2.
+        #expect(plans[0].fileStart == 0)
+        #expect(plans[0].fileEnd == UInt64(2 * pageSize))
+        #expect(plans[0].entries.map(\.name) == ["t0", "t1", "t2"])
+
+        // Buffer 1: pages [1, 3) holding t3 (shares boundary page 1 with buffer 0).
+        #expect(plans[1].fileStart == UInt64(pageSize))
+        #expect(plans[1].fileEnd == UInt64(3 * pageSize))
+        #expect(plans[1].entries.map(\.name) == ["t3"])
+
+        // Buffer 2: pages [3, 4) holding t4 in the rounded-up tail page.
+        #expect(plans[2].fileStart == UInt64(3 * pageSize))
+        #expect(plans[2].fileEnd == UInt64(4 * pageSize))
+        #expect(plans[2].entries.map(\.name) == ["t4"])
+
+        // Verify page alignment of every buffer and preservation of 256-byte tensor alignment.
+        for plan in plans {
+            #expect(plan.fileStart % UInt64(pageSize) == 0)
+            #expect(plan.fileEnd % UInt64(pageSize) == 0)
+            #expect(plan.byteLength > 0)
+            #expect(plan.byteLength % pageSize == 0)
+            #expect(plan.byteLength <= 2 * pageSize)
+            for entry in plan.entries {
+                let relOffset = entry.offset - plan.fileStart
+                #expect(relOffset + UInt64(entry.length) <= UInt64(plan.byteLength))
+                #expect(relOffset % 256 == entry.offset % 256)
+            }
+        }
+    }
+
+    @Test func planBuffersRejectsOutOfBoundsAndOversizedSingleTensor() throws {
+        let pageSize = 16_384
+        let fileSize = UInt64(2 * pageSize + 512)
+
+        // Past EOF.
+        #expect(throws: CohereError.self) {
+            _ = try CohereWeightStore.planBuffers(
+                tensors: [.init(name: "bad", dtype: "u8", shape: [1024], offset: UInt64(2 * pageSize), length: 1_024)],
+                fileSize: fileSize,
+                pageSize: pageSize,
+                maxBufferLength: 4 * pageSize
+            )
+        }
+
+        // Single tensor spans 2 pages (straddling boundary) when maxBufferLength is 1 page.
+        #expect(throws: CohereError.bufferAllocationFailed(2 * pageSize)) {
+            _ = try CohereWeightStore.planBuffers(
+                tensors: [.init(name: "wide", dtype: "u8", shape: [512], offset: UInt64(pageSize - 256), length: 512)],
+                fileSize: fileSize,
+                pageSize: pageSize,
+                maxBufferLength: pageSize
+            )
+        }
+
+        // Zero-length tensor is rejected.
+        #expect(throws: CohereError.self) {
+            _ = try CohereWeightStore.planBuffers(
+                tensors: [.init(name: "zero", dtype: "u8", shape: [0], offset: 256, length: 0)],
+                fileSize: fileSize,
+                pageSize: pageSize,
+                maxBufferLength: 4 * pageSize
+            )
+        }
+
+        // Negative-length tensor is rejected.
+        #expect(throws: CohereError.self) {
+            _ = try CohereWeightStore.planBuffers(
+                tensors: [.init(name: "neg", dtype: "u8", shape: [1], offset: 256, length: -1)],
+                fileSize: fileSize,
+                pageSize: pageSize,
+                maxBufferLength: 4 * pageSize
+            )
+        }
+    }
+
+    @Test func weightStoreMmapsOddFileAcrossMultipleNoCopyBuffersAndKeepsMappingAlivePerBuffer() throws {
+        let device = try #require(MTLCreateSystemDefaultDevice())
+        let pageSize = Int(getpagesize())
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("cohere-mmap-\(UUID().uuidString)", isDirectory: true)
+        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        // Odd file size: 3 pages + 1,337 bytes.
+        let fileLength = 3 * pageSize + 1_337
+        var payload = Data(count: fileLength)
+        payload.withUnsafeMutableBytes { raw in
+            guard let ptr = raw.baseAddress?.assumingMemoryBound(to: UInt8.self) else { return }
+            for i in 0 ..< fileLength {
+                ptr[i] = UInt8((i &* 31 &+ 17) & 0xFF)
+            }
+        }
+        try payload.write(to: tempDir.appendingPathComponent("weights.bin"))
+
+        let entries: [CoherePackedManifest.TensorEntry] = [
+            .init(name: "a", dtype: "u8", shape: [512], offset: 256, length: 512),
+            .init(name: "b", dtype: "u8", shape: [1_024], offset: UInt64(pageSize - 256), length: 1_024),
+            .init(name: "c", dtype: "u8", shape: [2_048], offset: UInt64(2 * pageSize + 512), length: 2_048),
+            .init(name: "d", dtype: "u8", shape: [777], offset: UInt64(3 * pageSize + 512), length: 777),
+        ]
+        let manifest = CoherePackedManifest(
+            version: CoherePackedManifest.currentVersion,
+            format: .nano8,
+            totalWeightBytes: UInt64(fileLength),
+            tensors: entries,
+            timingTensors: nil
+        )
+
+        // Force > 1 buffer with a 2-page maxBufferLength cap.
+        let retainedTailSlice: CohereBufferSlice
+        do {
+            let store = try CohereWeightStore(
+                directory: tempDir,
+                manifest: manifest,
+                device: device,
+                maxBufferLength: 2 * pageSize
+            )
+            #expect(store.buffers.count == 2)
+            #expect(store.residentBytes == 4 * pageSize)
+
+            for buffer in store.buffers {
+                #expect(buffer.length % pageSize == 0)
+                #expect(buffer.length <= 2 * pageSize)
+                #expect(buffer.storageMode == .shared)
+            }
+
+            for entry in entries {
+                let slice = try store.slice(entry.name)
+                #expect(slice.length == entry.length)
+                #expect(slice.shape == entry.shape)
+                #expect(slice.offset % 256 == Int(entry.offset % 256))
+                let actual = Data(
+                    bytes: slice.buffer.contents().advanced(by: slice.offset),
+                    count: slice.length
+                )
+                let expected = payload.subdata(in: Int(entry.offset) ..< Int(entry.offset) + entry.length)
+                #expect(actual == expected)
+            }
+
+            retainedTailSlice = try store.slice("d")
+        }
+
+        // After `store` is deallocated, `retainedTailSlice.buffer` must keep the underlying mmap valid.
+        let entryD = try #require(entries.last)
+        let afterRelease = Data(
+            bytes: retainedTailSlice.buffer.contents().advanced(by: retainedTailSlice.offset),
+            count: retainedTailSlice.length
+        )
+        let expectedD = payload.subdata(in: Int(entryD.offset) ..< Int(entryD.offset) + entryD.length)
+        #expect(afterRelease == expectedD)
     }
 }
