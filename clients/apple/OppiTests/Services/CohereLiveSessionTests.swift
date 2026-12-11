@@ -194,6 +194,33 @@ struct CohereTextAgreementTests {
         #expect(comma.committedText == "你好，世界")
     }
 
+    @Test func aChineseRunInAnEnglishTakeAnchorsPerCharacterAndIsNotCommittedTwice() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        agreement.apply("adult pornography. 很多人认为它们", forced: true, releasingHeld: true)
+        // The window slid into the Chinese run: its decode starts mid-run.
+        agreement.apply("认为它们并非恐龙", forced: true, releasingHeld: true)
+        #expect(agreement.committedText == "adult pornography. 很多人认为它们并非恐龙")
+    }
+
+    @Test func mixedScriptUnitsKeepTheDecodersSpacing() {
+        #expect(
+            CohereTextAgreement.units("我用ChatGPT写代码。", characterMode: false)
+                == ["我", "用", "ChatGPT", "写", "代", "码。"]
+        )
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("我用ChatGPT写代码", forced: true) == "我用ChatGPT写代")
+        #expect(agreement.activeTail == "码")
+        #expect(agreement.settledText == "我用ChatGPT写代码")
+        #expect(agreement.apply("写代码 and ship it", commits: false).isEmpty)
+        #expect(agreement.shownText == "我用ChatGPT写代码 and ship it")
+
+        var spaced = CohereTextAgreement(holdback: 0, characterMode: false)
+        #expect(spaced.apply("我用 ChatGPT 写代码", forced: true) == "我用 ChatGPT 写代码")
+        // Two decodes meet without a gap the decoder wrote: Chinese joins Chinese unspaced.
+        #expect(spaced.apply("测试", forced: true, spokenBefore: 0) == "测试")
+        #expect(spaced.committedText == "我用 ChatGPT 写代码测试")
+    }
+
     @Test func anExplicitLanguageDecidesTheScript() {
         #expect(CohereTextAgreement.charactersForLanguage(nil) == nil)
         #expect(CohereTextAgreement.charactersForLanguage("ja-JP") == true)

@@ -17,6 +17,12 @@
 // the uncommitted units agreement works on: a step that commits nothing and
 // leaves no new tail (an unanchored decode, a silent window) keeps the tail
 // already shown rather than blanking it. Agreement never reads it.
+//
+// Units follow the script, not only the session language: in a word-unit
+// session a Han, kana or Hangul character is a unit of its own, so a Chinese
+// run inside English speech anchors and agrees per character like a Chinese
+// session does, instead of as one long "word" that a sliding window never
+// decodes whole twice.
 
 import Foundation
 
@@ -26,12 +32,12 @@ public struct CohereTextAgreement: Sendable {
     /// Chinese and Japanese transcripts have no word separators: their units are characters.
     public let characterMode: Bool
 
-    private var committed: [String] = []
+    private var committed: [Unit] = []
     /// This step's uncommitted units after committing what agreement allowed:
     /// what the next step must agree with.
-    private var uncommitted: [String] = []
+    private var uncommitted: [Unit] = []
     /// The tentative units shown after the committed text.
-    private var shown: [String] = []
+    private var shown: [Unit] = []
     /// Tentative units shown and then withdrawn without being committed: replaced by
     /// different units. A tail that grows or commits withdraws nothing.
     public private(set) var retractedUnits = 0
@@ -48,15 +54,21 @@ public struct CohereTextAgreement: Sendable {
         self.characterMode = characterMode
     }
 
-    public var committedText: String { committed.joined(separator: characterMode ? "" : " ") }
+    public var committedText: String { Self.text(committed) }
 
     /// The uncommitted tail that follows the committed text: what stop settles.
-    public var activeTail: String { uncommitted.joined(separator: characterMode ? "" : " ") }
+    public var activeTail: String { Self.text(uncommitted) }
 
     /// The tentative tail shown after the committed text. It follows `activeTail`,
     /// except that a step which commits nothing and brings no new units keeps the
     /// last tail shown until a later step replaces or commits it.
-    public var shownTail: String { shown.joined(separator: characterMode ? "" : " ") }
+    public var shownTail: String { Self.text(shown) }
+
+    /// Committed text and the active tail: what a stop now would settle.
+    public var settledText: String { Self.text(committed + uncommitted) }
+
+    /// Committed text and the shown tail: what the person sees.
+    public var shownText: String { Self.text(committed + shown) }
 
     public var committedUnitCount: Int { committed.count }
 
@@ -86,14 +98,14 @@ public struct CohereTextAgreement: Sendable {
         spokenBefore: Int = 0,
         releasingHeld: Bool = false
     ) -> String {
-        let shownBefore = shown
+        let shownBefore = shown.map(\.text)
         let committedBefore = committed.count
         defer {
-            let shownNow = Array(committed[committedBefore...]) + shown
+            let shownNow = (Array(committed[committedBefore...]) + shown).map(\.text)
             retractedUnits += shownBefore.count - Self.commonPrefix(shownBefore, shownNow)
         }
-        let units = Self.units(hypothesis, characterMode: characterMode)
-        let overlap = Self.anchor(committed: committed, hypothesis: units)
+        let units = Self.pieces(hypothesis, characterMode: characterMode)
+        let overlap = Self.anchor(committed: committed.map(\.text), hypothesis: units.map(\.text))
         let skipped = min(spokenBefore, units.count)
         lastOverlap = overlap ?? (forced ? skipped : 0)
         let anchored = overlap.map { Array(units.dropFirst($0)) }
@@ -105,7 +117,7 @@ public struct CohereTextAgreement: Sendable {
             show(committedNow: false, anchored: overlap != nil)
             return ""
         }
-        let candidate: [String]
+        let candidate: [Unit]
         if forced {
             candidate = Array(tail.dropLast(releasingHeld ? 0 : min(holdback, tail.count)))
             // The held-back units stay active: the next decode confirms them, and
@@ -114,14 +126,14 @@ public struct CohereTextAgreement: Sendable {
         } else {
             let agreed = max(
                 0,
-                Self.commonPrefix(Self.normalized(uncommitted), Self.normalized(tail)) - holdback
+                Self.commonPrefix(uncommitted.map(\.text), tail.map(\.text)) - holdback
             )
             candidate = Array(tail.prefix(agreed))
             uncommitted = Array(tail.dropFirst(candidate.count))
         }
         committed.append(contentsOf: candidate)
         show(committedNow: !candidate.isEmpty, anchored: overlap != nil)
-        return candidate.joined(separator: characterMode ? "" : " ")
+        return Self.text(candidate)
     }
 
     /// Shows this step's tail. A step that commits shows exactly what follows the
@@ -141,9 +153,9 @@ public struct CohereTextAgreement: Sendable {
     }
 
     /// How many leading units of `tail` repeat the last units of `committed`.
-    private static func repeatedLead(_ tail: [String], committed: [String]) -> Int {
-        let lhs = normalized(committed)
-        let rhs = normalized(tail)
+    private static func repeatedLead(_ tail: [Unit], committed: [Unit]) -> Int {
+        let lhs = normalized(committed.map(\.text))
+        let rhs = normalized(tail.map(\.text))
         for count in stride(from: min(lhs.count, rhs.count), to: 0, by: -1)
             where lhs.suffix(count).elementsEqual(rhs.prefix(count)) {
             return count
@@ -153,33 +165,116 @@ public struct CohereTextAgreement: Sendable {
 
     // MARK: - Units
 
-    /// Word units, or characters for Chinese and Japanese. A character unit
-    /// carries its trailing punctuation, so a mark is never a unit of its own:
-    /// its normalized form would be empty and it would match any other mark.
+    /// A unit and the gap the decoder wrote before it: true for whitespace,
+    /// false for none, nil for the first unit of a decode, whose left side came
+    /// from another decode.
+    struct Unit: Sendable {
+        let text: String
+        let spaced: Bool?
+    }
+
+    /// Word units, or characters for Chinese and Japanese. A Han, kana or Hangul
+    /// character is a unit in a word session too. A character unit carries its
+    /// trailing punctuation, so a mark is never a unit of its own: its normalized
+    /// form would be empty and it would match any other mark.
     static func units(_ text: String, characterMode: Bool) -> [String] {
-        guard characterMode else {
-            return text.split(whereSeparator: \.isWhitespace).map(String.init)
+        pieces(text, characterMode: characterMode).map(\.text)
+    }
+
+    private static func pieces(_ text: String, characterMode: Bool) -> [Unit] {
+        var units: [Unit] = []
+        if characterMode {
+            appendUnits(of: Substring(text), spaced: false, characterMode: true, to: &units)
+            return units
         }
-        var units: [String] = []
+        for (index, word) in text.split(whereSeparator: \.isWhitespace).enumerated() {
+            appendUnits(of: word, spaced: index == 0 ? nil : true, characterMode: false, to: &units)
+        }
+        return units
+    }
+
+    /// Splits one run into units: every character in character mode, otherwise
+    /// each Han, kana or Hangul character and each run of other letters and digits.
+    /// Only the first unit can follow a space; in character mode none does.
+    private static func appendUnits(
+        of text: Substring,
+        spaced: Bool?,
+        characterMode: Bool,
+        to units: inout [Unit]
+    ) {
+        let first = units.count
         var leading = ""
+        var inWord = false
         for character in text where !character.isWhitespace {
-            if startsUnit(character) {
-                units.append(leading + String(character))
+            let isCharacterUnit = startsUnit(character) && (characterMode || isCharacterScript(character))
+            if isCharacterUnit || (startsUnit(character) && !inWord) {
+                units.append(Unit(text: leading + String(character), spaced: units.count == first ? spaced : false))
                 leading = ""
-            } else if units.isEmpty {
+                inWord = !isCharacterUnit
+            } else if units.count == first {
                 leading.append(character)
             } else {
-                units[units.count - 1].append(character)
+                let last = units.count - 1
+                units[last] = Unit(text: units[last].text + String(character), spaced: units[last].spaced)
             }
         }
-        // A transcript of nothing but marks still needs one unit to display.
-        if !leading.isEmpty { units.append(leading) }
-        return units
+        // A run of nothing but marks still needs one unit to display.
+        if !leading.isEmpty {
+            units.append(Unit(text: leading, spaced: units.count == first ? spaced : false))
+        }
+    }
+
+    /// The units as text: each gap the decoder wrote, so never a space in character
+    /// mode. Between two decodes, a space unless the letters on both sides are Han,
+    /// kana or Hangul.
+    private static func text(_ units: [Unit]) -> String {
+        var text = ""
+        var previous: Unit?
+        for unit in units {
+            if let previous, unit.spaced ?? !(endsInCharacterScript(previous) && startsInCharacterScript(unit)) {
+                text.append(" ")
+            }
+            text += unit.text
+            previous = unit
+        }
+        return text
+    }
+
+    private static func startsInCharacterScript(_ unit: Unit) -> Bool {
+        unit.text.first(where: startsUnit).map(isCharacterScript) ?? false
+    }
+
+    private static func endsInCharacterScript(_ unit: Unit) -> Bool {
+        unit.text.last(where: startsUnit).map(isCharacterScript) ?? false
     }
 
     private static func startsUnit(_ character: Character) -> Bool {
         guard let scalar = character.unicodeScalars.first else { return false }
         return CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    /// Han, kana or Hangul: scripts whose characters are units in any session.
+    static func isCharacterScript(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        return scalar.properties.isIdeographic || isKana(character) || isHangul(character)
+    }
+
+    static func isKana(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        switch scalar.value {
+        case 0x3040 ... 0x30FF, 0x31F0 ... 0x31FF, 0xFF66 ... 0xFF9F: return true
+        default: return false
+        }
+    }
+
+    static func isHangul(_ character: Character) -> Bool {
+        guard let scalar = character.unicodeScalars.first else { return false }
+        switch scalar.value {
+        case 0x1100 ... 0x11FF, 0x3130 ... 0x318F, 0xA960 ... 0xA97F, 0xAC00 ... 0xD7AF, 0xD7B0 ... 0xD7FF:
+            return true
+        default:
+            return false
+        }
     }
 
     /// The script an explicit language names, or nil when the request leaves it

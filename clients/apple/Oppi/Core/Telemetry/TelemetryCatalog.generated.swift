@@ -2968,6 +2968,8 @@ struct AppDictationEnd: TelemetryEvent {
     let batchRetried: Bool?
     let liveRetractedWords: Int?
     let speechRatio: Double?
+    let finalSegments: Int?
+    let finalSegmentsScored: Int?
     let voiceEngine: TelemetryTag.VoiceEngine
     let locale: String?
     let trigger: String?
@@ -2982,6 +2984,7 @@ struct AppDictationEnd: TelemetryEvent {
     let audioOutputs: String?
     let audioRoute: TelemetryTag.AudioRoute?
     let liveFinalPass: TelemetryTag.LiveFinalPass?
+    let finalSegmentLanguages: String?
 
     init(
         finalizeMs: Double,
@@ -3007,6 +3010,8 @@ struct AppDictationEnd: TelemetryEvent {
         batchRetried: Bool? = nil,
         liveRetractedWords: Int? = nil,
         speechRatio: Double? = nil,
+        finalSegments: Int? = nil,
+        finalSegmentsScored: Int? = nil,
         voiceEngine: TelemetryTag.VoiceEngine,
         locale: String? = nil,
         trigger: String? = nil,
@@ -3020,7 +3025,8 @@ struct AppDictationEnd: TelemetryEvent {
         audioInputs: String? = nil,
         audioOutputs: String? = nil,
         audioRoute: TelemetryTag.AudioRoute? = nil,
-        liveFinalPass: TelemetryTag.LiveFinalPass? = nil
+        liveFinalPass: TelemetryTag.LiveFinalPass? = nil,
+        finalSegmentLanguages: String? = nil
     ) {
         self.finalizeMs = finalizeMs
         self.sessionMs = sessionMs
@@ -3045,6 +3051,8 @@ struct AppDictationEnd: TelemetryEvent {
         self.batchRetried = batchRetried
         self.liveRetractedWords = liveRetractedWords
         self.speechRatio = speechRatio
+        self.finalSegments = finalSegments
+        self.finalSegmentsScored = finalSegmentsScored
         self.voiceEngine = voiceEngine
         self.locale = locale
         self.trigger = trigger
@@ -3059,6 +3067,7 @@ struct AppDictationEnd: TelemetryEvent {
         self.audioOutputs = audioOutputs
         self.audioRoute = audioRoute
         self.liveFinalPass = liveFinalPass
+        self.finalSegmentLanguages = finalSegmentLanguages
     }
 
     var fieldValues: [String: Double] {
@@ -3086,6 +3095,8 @@ struct AppDictationEnd: TelemetryEvent {
         if let batchRetried { values["batch_retried"] = batchRetried ? 1 : 0 }
         if let liveRetractedWords { values["live_retracted_words"] = Double(liveRetractedWords) }
         if let speechRatio { values["speech_ratio"] = speechRatio }
+        if let finalSegments { values["final_segments"] = Double(finalSegments) }
+        if let finalSegmentsScored { values["final_segments_scored"] = Double(finalSegmentsScored) }
         return values
     }
 
@@ -3109,6 +3120,7 @@ struct AppDictationEnd: TelemetryEvent {
         if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
         if let audioRoute { values["audio_route"] = audioRoute.rawValue }
         if let liveFinalPass { values["live_final_pass"] = liveFinalPass.rawValue }
+        if let finalSegmentLanguages { values["final_segment_languages"] = TelemetryName.sanitize(finalSegmentLanguages) }
         return values
     }
 }

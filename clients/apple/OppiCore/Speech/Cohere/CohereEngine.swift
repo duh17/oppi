@@ -169,6 +169,25 @@ public actor CohereEngine: CohereLiveEngine {
     ///   - language: One of `ar de el en es fr it ja ko nl pl pt vi zh`, or `nil` (auto).
     ///   - mode: `"clean"` or `"verbatim"` prompt slot.
     public func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
+        try transcription(samples: samples, language: language, mode: mode, scoring: false).text
+    }
+
+    /// `transcribe`, plus how confident the model was: the mean log-probability of the
+    /// tokens it chose, the end-of-text token included (`CohereScoredTranscript`).
+    public func transcribeScored(samples: [Float], language: String?, mode: String) async throws -> CohereScoredTranscript {
+        let result = try transcription(samples: samples, language: language, mode: mode, scoring: true)
+        let score = result.logProbs.isEmpty
+            ? -Double.infinity
+            : result.logProbs.reduce(0) { $0 + Double($1) } / Double(result.logProbs.count)
+        return CohereScoredTranscript(text: result.text, meanLogProb: score)
+    }
+
+    private func transcription(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        scoring: Bool
+    ) throws -> (text: String, logProbs: [Float]) {
         try Task.checkCancellation()
         let totalStart = CFAbsoluteTimeGetCurrent()
         let normalizedLang = try tokenizer.normalizedLanguage(language)
@@ -177,7 +196,7 @@ public actor CohereEngine: CohereLiveEngine {
         guard samples.count >= CohereAudioFrontEnd.hopLength else {
             lastTimings = CohereStageTimings(totalSeconds: CFAbsoluteTimeGetCurrent() - totalStart)
             lastTokenIDs = []
-            return ""
+            return ("", [])
         }
 
         let ranges = CohereAudioFrontEnd.chunkRanges(samples)
@@ -185,6 +204,7 @@ public actor CohereEngine: CohereLiveEngine {
         texts.reserveCapacity(ranges.count)
         var chunkTokens: [[Int]] = []
         chunkTokens.reserveCapacity(ranges.count)
+        var logProbs: [Float] = []
 
         var frontEndSec = 0.0
         var encoderSec = 0.0
@@ -195,11 +215,16 @@ public actor CohereEngine: CohereLiveEngine {
         for range in ranges {
             try Task.checkCancellation()
             let chunk = Array(samples[range])
-            let decoded = try await decodeWindow(
+            let decoded = try decodeChunk(
                 samples: chunk,
                 language: normalizedLang,
-                mode: mode
+                mode: mode,
+                maxNewTokens: nil,
+                stopOnRepetition: true,
+                captureActivations: false,
+                scoring: scoring
             )
+            logProbs += decoded.tokenLogProbs
             frontEndSec += decoded.timings.frontEndSeconds
             encoderSec += decoded.timings.encoderSeconds
             crossKVSec += decoded.timings.crossKVSeconds
@@ -223,7 +248,7 @@ public actor CohereEngine: CohereLiveEngine {
             chunks: ranges.count
         )
 
-        return CohereTokenizer.joinChunks(texts, language: normalizedLang)
+        return (CohereTokenizer.joinChunks(texts, language: normalizedLang), logProbs)
     }
 
     /// Runs a single bounded-window encode + greedy decode pass for live dictation.
@@ -244,6 +269,26 @@ public actor CohereEngine: CohereLiveEngine {
         stopOnRepetition: Bool = true,
         captureActivations: Bool = false
     ) async throws -> CohereWindowResult {
+        try decodeChunk(
+            samples: samples,
+            language: language,
+            mode: mode,
+            maxNewTokens: maxNewTokens,
+            stopOnRepetition: stopOnRepetition,
+            captureActivations: captureActivations,
+            scoring: false
+        )
+    }
+
+    private func decodeChunk(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        maxNewTokens: Int?,
+        stopOnRepetition: Bool,
+        captureActivations: Bool,
+        scoring: Bool
+    ) throws -> CohereWindowResult {
         try Task.checkCancellation()
         let totalStart = CFAbsoluteTimeGetCurrent()
         let normalizedLang = try tokenizer.normalizedLanguage(language)
@@ -290,7 +335,8 @@ public actor CohereEngine: CohereLiveEngine {
                 encodedFrames: encoded.encodedFrames,
                 commandQueue: commandQueue,
                 maxNewTokens: maxNewTokens,
-                stopOnRepetition: stopOnRepetition
+                stopOnRepetition: stopOnRepetition,
+                scoring: scoring
             )
 
             let text = tokenizer.decode(tokens: decoded.tokens, skipSpecialTokens: true)
@@ -309,7 +355,8 @@ public actor CohereEngine: CohereLiveEngine {
                 text: text,
                 tokens: decoded.tokens,
                 activations: encoded.timingActivations,
-                timings: timings
+                timings: timings,
+                tokenLogProbs: decoded.logProbs
             )
         }
     }

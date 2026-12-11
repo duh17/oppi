@@ -53,6 +53,11 @@ constant int FC_D [[function_constant(6)]];
 constant int FC_L [[function_constant(7)]];
 constant float FC_EPS [[function_constant(8)]];
 constant float FC_LOG2_BASE [[function_constant(9)]];
+// The scoring variant of the argmax kernel also writes each threadgroup's
+// `(logit max, sum of exp(logit - max), RMS factor)`, the logits with the RMS factor
+// applied, from which the host reads the chosen token's log-probability.
+constant bool FC_SCORE [[function_constant(10)]];
+constant bool COHERE_SCORE = is_function_constant_defined(FC_SCORE) && FC_SCORE;
 
 constant float COHERE_LOG2E = 1.4426950408889634f;
 constant int COHERE_ATTN_NSG = 32;
@@ -213,6 +218,7 @@ kernel void cohere_dec_norm_matvec_argmax_q8(
     const device bfloat* x [[buffer(2)]],
     const device bfloat* norm_w [[buffer(3)]],
     device atomic_uint* y [[buffer(4)]],
+    device float4* score_partials [[buffer(5), function_constant(COHERE_SCORE)]],
     uint lane [[thread_index_in_simdgroup]],
     uint sgitg [[simdgroup_index_in_threadgroup]],
     uint sgs [[simdgroups_per_threadgroup]],
@@ -221,22 +227,46 @@ kernel void cohere_dec_norm_matvec_argmax_q8(
     const int row = int(tgid * sgs + sgitg);
 
     uint best = 0;
+    float logit = -INFINITY;
+    float inv = 0.0f;
     if (row < FC_N) {
         float acc = 0.0f, acc2 = 0.0f, ss = 0.0f;
-        dec_q8_rows<true, false, false>(w, x, norm_w, row, lane, acc, acc2, ss);
+        if (COHERE_SCORE) {
+            dec_q8_rows<true, true, false>(w, x, norm_w, row, lane, acc, acc2, ss);
+            inv = dec_rms_inv(ss);
+        } else {
+            dec_q8_rows<true, false, false>(w, x, norm_w, row, lane, acc, acc2, ss);
+        }
         acc = simd_sum(acc) * scales[row];
-        const uint rounded = as_type<ushort>(static_cast<bfloat>(acc));
+        const bfloat rounded_logit = static_cast<bfloat>(acc);
+        const uint rounded = as_type<ushort>(rounded_logit);
         const uint ordered = (rounded & 0x8000u) ? (~rounded & 0xFFFFu) : (rounded | 0x8000u);
         best = (ordered << 16) | (0xFFFFu - uint(row));
+        logit = float(rounded_logit) * inv;
     }
 
     threadgroup uint group_best[32];
-    if (lane == 0) group_best[sgitg] = best;
+    threadgroup float group_logit[32];
+    threadgroup float group_inv[32];
+    if (lane == 0) {
+        group_best[sgitg] = best;
+        if (COHERE_SCORE) {
+            group_logit[sgitg] = logit;
+            group_inv[sgitg] = inv;
+        }
+    }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     if (sgitg == 0) {
         uint value = lane < sgs ? group_best[lane] : 0u;
         value = simd_max(value);
         if (lane == 0) atomic_fetch_max_explicit(&y[0], value, memory_order_relaxed);
+        if (COHERE_SCORE) {
+            const float l = lane < sgs ? group_logit[lane] : -INFINITY;
+            const float m = simd_max(l);
+            const float s = simd_sum(isinf(l) ? 0.0f : metal::exp(l - m));
+            const float factor = simd_max(lane < sgs ? group_inv[lane] : 0.0f);
+            if (lane == 0) score_partials[tgid] = float4(m, s, factor, 0.0f);
+        }
     }
 }
 

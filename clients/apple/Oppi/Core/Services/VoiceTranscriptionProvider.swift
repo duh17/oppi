@@ -154,6 +154,14 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let liveRetractedWords: Int?
     /// Share of the audio live dictation took in that the speech gate judged as speech.
     let speechRatio: Double?
+    struct FinalSplit: Sendable, Equatable {
+        let languages: [String]
+        let scoredCount: Int
+    }
+
+    /// The final pass's stretches (their languages, how many the model's score decided), when
+    /// it split the take by language.
+    let finalSplit: FinalSplit?
 }
 
 @MainActor

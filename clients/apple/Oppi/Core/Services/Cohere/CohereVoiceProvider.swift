@@ -130,6 +130,8 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private let appleOfflineFallback: CohereAppleOfflineFallback
     private let idleUnloadTimeout: Duration
     private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any CohereAudioCapturing
+    /// The device's preferred languages: what a mixed take's final pass may try for CJK speech.
+    private let preferredLanguages: @Sendable () -> [String]
 
     private var loadedEngine: (any CohereTranscribing)?
     private var loadedModelDirectory: URL?
@@ -158,7 +160,8 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
         captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any CohereAudioCapturing = { buffer, events in
             try CohereAudioEngineHelper.startEngine(sampleBuffer: buffer, events: events)
-        }
+        },
+        preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages }
     ) {
         self.modelStore = modelStore
         self.factory = factory
@@ -170,6 +173,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         self.appleOfflineFallback = appleOfflineFallback
         self.idleUnloadTimeout = idleUnloadTimeout
         self.captureFactory = captureFactory
+        self.preferredLanguages = preferredLanguages
 
         modelStore.onWillDeleteModel = { [weak self] in
             self?.unloadEngine(reason: "model_deleted")
@@ -242,7 +246,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
 
         let session = CohereSession(
             locale: locale,
-            languageCode: language,
+            languageSplit: CohereLanguageSplit(sessionLanguage: language, preferredLanguages: preferredLanguages()),
             contextualStrings: context.contextualStrings,
             lateContextualStrings: context.lateContextualStrings,
             liveConfig: liveConfig,
@@ -536,7 +540,7 @@ final class CohereSession: VoiceTranscriptionSession {
     private(set) var liveMetrics: VoiceSessionLiveMetrics?
 
     private let locale: Locale
-    private let languageCode: String?
+    private let languageSplit: CohereLanguageSplit
     private let contextualStrings: [String]
     /// Dictionary hints the take did not wait for, for the Apple fallback if they came in time.
     private let lateContextualStrings: DictationLateHints?
@@ -605,7 +609,7 @@ final class CohereSession: VoiceTranscriptionSession {
 
     init(
         locale: Locale,
-        languageCode: String?,
+        languageSplit: CohereLanguageSplit,
         contextualStrings: [String],
         lateContextualStrings: DictationLateHints? = nil,
         liveConfig: CohereLiveConfig = CohereLiveConfig(),
@@ -618,7 +622,7 @@ final class CohereSession: VoiceTranscriptionSession {
         onSessionEnded: @escaping @MainActor () -> Void
     ) {
         self.locale = locale
-        self.languageCode = languageCode
+        self.languageSplit = languageSplit
         self.contextualStrings = contextualStrings
         self.lateContextualStrings = lateContextualStrings
         self.liveConfig = liveConfig
@@ -724,7 +728,8 @@ final class CohereSession: VoiceTranscriptionSession {
                 liveRetention: liveRetention,
                 batchRetried: batchRetried,
                 liveRetractedWords: liveSnapshot?.retractedWords,
-                speechRatio: liveSnapshot?.speechRatio
+                speechRatio: liveSnapshot?.speechRatio,
+                finalSplit: languageSplit.result
             )
         }
 
@@ -791,14 +796,11 @@ final class CohereSession: VoiceTranscriptionSession {
         }
     }
 
+    /// The Cohere final pass: per language stretch when the take changed language, else one pass.
     private func transcribeWithCohere(samples: [Float]) async throws {
         let engine = try await engineProvider()
-        let transcript = try await engine.transcribe(
-            samples: samples,
-            language: languageCode,
-            mode: Self.transcriptMode
-        )
-        finishWithFinalText(transcript)
+        let liveHeardTake = liveEnd == nil && (liveCatchupMs ?? 0) <= liveConfig.windowSec * 1_000
+        finishWithFinalText(try await languageSplit.transcribe(samples: samples, liveHeardTake: liveHeardTake, engine: engine, mode: Self.transcriptMode))
     }
 
     /// Yields the final pass's text, or what live text settled when the pass heard nothing,
@@ -862,7 +864,7 @@ final class CohereSession: VoiceTranscriptionSession {
         let live = CohereLiveSession(
             engine: engine,
             config: liveConfig,
-            language: languageCode,
+            language: languageSplit.sessionLanguage,
             mode: Self.transcriptMode,
             wordTimer: wordTimer
         )
@@ -908,6 +910,7 @@ final class CohereSession: VoiceTranscriptionSession {
                 if !appActive {
                     // No GPU work in the background: take in the audio without stepping, and
                     // without counting it as coalesced steps.
+                    await MainActor.run { self?.languageSplit.recordSkippedAudio() }
                     await live.skipBacklog()
                     continue
                 }
@@ -981,6 +984,7 @@ final class CohereSession: VoiceTranscriptionSession {
 
     private func publishLiveStep(_ step: CohereLiveStepResult) {
         guard !stopped else { return }
+        languageSplit.record(step)
         lastSettledLiveText = Self.withoutUnfinishedEllipses(step.settledText)
         let committed = Self.withoutUnfinishedEllipses(step.committedText)
         let active = Self.withoutUnfinishedEllipses(step.activeText)

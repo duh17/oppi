@@ -20,6 +20,28 @@ private struct NoopWordTimer: CohereLiveWordTiming {
     }
 }
 
+/// Times a window's words evenly across the window's audio.
+private struct SpreadWordTimer: CohereLiveWordTiming {
+    func targets(_ text: String, language: String?, endingAt count: (String) -> Int) -> (targets: CohereWordTargets, ends: [Int]) {
+        var targets: CohereWordTargets = []
+        var ends: [Int] = []
+        for (index, word) in text.split(whereSeparator: \.isWhitespace).enumerated() {
+            targets.append((word: String(word), labels: count(String(word)) > 0 ? [index + 1] : []))
+            ends.append((ends.last ?? 0) + count(String(word)))
+        }
+        return (targets, ends)
+    }
+
+    func time(_ targets: CohereWordTargets, window: CohereWindowActivations) -> CohereWordTimingResult {
+        let labeled = targets.filter { !$0.labels.isEmpty }
+        let step = Double(window.validFrames) / 100 / Double(max(1, labeled.count))
+        let words = labeled.enumerated().map { index, target in
+            CohereTimedWord(text: target.word, start: Double(index) * step, end: Double(index + 1) * step)
+        }
+        return CohereWordTimingResult(words: words, ctcWords: words, error: nil)
+    }
+}
+
 private actor FakeCohereEngine: CohereTranscribing {
     struct WindowCall {
         let sampleCount: Int
@@ -36,18 +58,22 @@ private actor FakeCohereEngine: CohereTranscribing {
     var windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)?
     /// Answers batch call N (0-based) instead of `result` when set.
     var batchHandler: (@Sendable (Int) throws -> String)?
+    /// Answers scored call `(index, language)` instead of `transcribe` with score 0 when set.
+    var scoredHandler: (@Sendable (Int, String?) throws -> CohereScoredTranscript)?
 
     init(
         residentBytes: Int = 540 * 1024 * 1024,
         result: Result<String, Error> = .success("hello from cohere"),
         liveWordTimer: (any CohereLiveWordTiming)? = NoopWordTimer(),
         windowHandler: (@Sendable (Int, [Float]) throws -> CohereWindowResult)? = nil,
-        batchHandler: (@Sendable (Int) throws -> String)? = nil
+        batchHandler: (@Sendable (Int) throws -> String)? = nil,
+        scoredHandler: (@Sendable (Int, String?) throws -> CohereScoredTranscript)? = nil
     ) {
         self.residentBytes = residentBytes
         self.liveWordTimer = liveWordTimer
         self.result = result
         self.batchHandler = batchHandler
+        self.scoredHandler = scoredHandler
         self.windowHandler = windowHandler
     }
 
@@ -56,6 +82,15 @@ private actor FakeCohereEngine: CohereTranscribing {
         recordedCalls.append((samples, language, mode))
         if let batchHandler { return try batchHandler(index) }
         return try result.get()
+    }
+
+    func transcribeScored(samples: [Float], language: String?, mode: String) async throws -> CohereScoredTranscript {
+        if let scoredHandler {
+            let index = recordedCalls.count
+            recordedCalls.append((samples, language, mode))
+            return try scoredHandler(index, language)
+        }
+        return CohereScoredTranscript(text: try await transcribe(samples: samples, language: language, mode: mode), meanLogProb: 0)
     }
 
     func decodeWindow(
@@ -2015,7 +2050,8 @@ struct CohereSessionTests {
         isAppActive: @escaping @MainActor () -> Bool = { true },
         waitUntilAppActive: @escaping @MainActor () async -> Void = {},
         apple: @escaping @Sendable ([Float]) -> Void,
-        capture: @escaping (FakeCohereCapture) -> Void
+        capture: @escaping (FakeCohereCapture) -> Void,
+        preferredLanguages: [String] = []
     ) -> CohereVoiceProvider {
         CohereVoiceProvider(
             modelStore: store,
@@ -2036,7 +2072,8 @@ struct CohereSessionTests {
                 let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
                 capture(cap)
                 return cap
-            }
+            },
+            preferredLanguages: { preferredLanguages }
         )
     }
 
@@ -2992,6 +3029,134 @@ struct CohereSessionTests {
         #expect(retention.committedWords == 4)
         #expect(retention.missingRunMax == 3)
         #expect(session.liveMetrics?.finalPass == .stop)
+    }
+
+    @Test("A take that switches from English to Chinese gets its final pass per language stretch")
+    func mixedLanguageTakeSplitsItsFinalPass() async throws {
+        let dir = try makeTempDir(prefix: "cohere-segmented")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        // Live windows hear English, then Chinese; the timer spreads each window's words over it.
+        let engine = FakeCohereEngine(
+            liveWordTimer: SpreadWordTimer(),
+            windowHandler: { index, samples in
+                CohereWindowResult(
+                    text: index < 28 ? "we ship the fix today" : "很多人认为它们并非恐龙",
+                    tokens: [1],
+                    activations: CohereWindowActivations(
+                        timingHidden: [], boundaryHidden: [], encoderFrames: 1, hiddenSize: 1,
+                        features: [], melFrames: samples.count / 160, melBins: 1, validFrames: samples.count / 160
+                    )
+                )
+            },
+            batchHandler: { _ in "We ship the fix today." },
+            scoredHandler: { _, language in
+                // Give ja the higher score without kana so the test proves the no-kana rule keeps zh.
+                language == "ja"
+                    ? CohereScoredTranscript(text: "很多人认为它们并非恐龙。", meanLogProb: -0.1)
+                    : CohereScoredTranscript(text: "很多人认为它们并非恐龙。", meanLogProb: -0.5)
+            }
+        )
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            apple: { _ in Issue.record("Apple's pass should not run") },
+            capture: { activeCapture = $0 }
+        )
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        _ = try await session.start()
+        let events = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events { events.withLock { $0.append(event) } }
+        }
+        try await push(activeCapture, chunks: 60)
+        #expect(await waitForTestCondition(timeout: .seconds(5)) {
+            await engine.recordedWindowCalls.count >= 50
+        })
+        await session.stop()
+        try await collectTask.value
+
+        if case .replaceFinalTranscript(let text, true, _, _) = events.withLock({ $0 }).last {
+            #expect(text == "We ship the fix today. 很多人认为它们并非恐龙。")
+        } else {
+            Issue.record("Expected stop to settle the take")
+        }
+        // Two stretches, no whole-take pass: English unscored, then Han scored between zh and ja.
+        let calls = await engine.recordedCalls
+        #expect(calls.map(\.language) == ["en", "zh", "ja"])
+        #expect(calls[0].samples.count + calls[1].samples.count == 60 * 2_560)
+        #expect(calls[1].samples.count == calls[2].samples.count)
+        // No CJK preferred language: Han scores [zh, ja], and zh wins despite ja's higher score because ja wrote no kana.
+        #expect(session.liveMetrics?.finalSplit?.languages == ["en", "zh"])
+        #expect(session.liveMetrics?.finalSplit?.scoredCount == 1)
+    }
+
+    @Test("A mixed take that skipped audio while inactive falls back to one whole-take pass in the session language")
+    func mixedLanguageTakeSkippingAudioFallsBackToWholeTakePass() async throws {
+        let dir = try makeTempDir(prefix: "cohere-segmented-skipped")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(
+            result: .success("Whole take fallback."),
+            liveWordTimer: SpreadWordTimer(),
+            windowHandler: { index, samples in
+                CohereWindowResult(
+                    text: index < 26 ? "we ship the fix today" : "很多人认为它们并非恐龙",
+                    tokens: [1],
+                    activations: CohereWindowActivations(
+                        timingHidden: [], boundaryHidden: [], encoderFrames: 1, hiddenSize: 1,
+                        features: [], melFrames: samples.count / 160, melBins: 1, validFrames: samples.count / 160
+                    )
+                )
+            }
+        )
+        var active = true
+        var observedInactive = false
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            isAppActive: {
+                if !active { observedInactive = true }
+                return active
+            },
+            apple: { _ in Issue.record("Apple's pass should not run") },
+            capture: { activeCapture = $0 }
+        )
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        _ = try await session.start()
+        let events = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events { events.withLock { $0.append(event) } }
+        }
+        try await push(activeCapture, chunks: 30)
+        #expect(await waitForTestCondition(timeout: .seconds(5)) {
+            await engine.recordedWindowCalls.count >= 25
+        })
+        active = false
+        try await push(activeCapture, chunks: 4)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { observedInactive })
+        active = true
+        try await push(activeCapture, chunks: 30)
+        #expect(await waitForTestCondition(timeout: .seconds(5)) {
+            await engine.recordedWindowCalls.count >= 50
+        })
+        await session.stop()
+        try await collectTask.value
+
+        if case .replaceFinalTranscript(let text, true, _, _) = events.withLock({ $0 }).last {
+            #expect(text == "Whole take fallback.")
+        } else {
+            Issue.record("Expected stop to settle the take")
+        }
+        let calls = await engine.recordedCalls
+        #expect(calls.count == 1)
+        #expect(calls.first?.language == "en")
+        #expect(calls.first?.samples.count == 64 * 2_560)
+        #expect(session.liveMetrics?.finalSplit == nil)
     }
 
     @Test("A take's memory peak is the process's lifetime peak at stop when the take raised it")

@@ -8,8 +8,9 @@
 //   CohereBench --word-times <manifest.jsonl> --model <model> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]
 //   CohereBench encode-tokens <model-or-snapshot> <input.jsonl>
 //   CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>
-//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]
-//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]
+//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]
+//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]
+//     --preferred: comma-separated device languages (`ja,zh`) a mixed take's final pass may try.
 //   CohereBench dump-mel <audio> <out.bin>
 //   CohereBench test-q8-kernel [--metallib <path>]
 
@@ -87,10 +88,18 @@ struct LiveSummaryOutputRow: Encodable {
     let finalize_text: String
     /// Committed words on the session clock (Yuwp's `committed_words`).
     let committed_words: [LiveTimedWordRow]
+    /// One batch pass over the whole clip with the manifest language.
     let final_batch_text: String
+    /// What the app's final pass delivers: per language stretch when live text changed
+    /// script (`CohereStretchPlanner`, `CohereSegmentedFinalPass`), otherwise `final_batch_text`.
+    let final_text: String
+    let final_segment_languages: [String]?
+    let final_segments_scored: Int?
     let step_p50_ms: Double?
     let step_p99_ms: Double?
     let batch_proc_s: Double
+    /// Wall time of the final pass that made `final_text`.
+    let final_proc_s: Double
 }
 
 func currentMemoryFootprint() -> (current: UInt64, peak: UInt64) {
@@ -640,7 +649,8 @@ func runLive(
     defaultMode: String,
     metallibPath: String?,
     limit: Int?,
-    speechRMSThreshold: Float
+    speechRMSThreshold: Float,
+    preferredLanguages: [String]
 ) async throws {
     let support = CohereDeviceSupport.current()
     fputs(
@@ -726,6 +736,7 @@ func runLive(
         var firstCommittedStep: Int?
         var firstCommittedSample: Int?
         var lastSessionStepIndex = 0
+        var liveTimedWords: [CohereTimedWord] = []
         var stepCounter = 0
         var offset = 0
 
@@ -737,6 +748,7 @@ func runLive(
             let didRunStep = stepResult.stepIndex != lastSessionStepIndex
             if didRunStep {
                 lastSessionStepIndex = stepResult.stepIndex
+                liveTimedWords += stepResult.timedWords
             }
             let stepMs = didRunStep ? stepResult.stepWallSeconds * 1_000.0 : 0.0
             let stepDecoded = didRunStep && stepResult.didDecode
@@ -788,6 +800,25 @@ func runLive(
         let batchProcSec = CFAbsoluteTimeGetCurrent() - batchStart
         allDecodeLatenciesMs.append(contentsOf: stopResult.metrics.decodeStepLatenciesMs)
 
+        // The app's final pass: split by language when live text changed script.
+        let segmentedStart = CFAbsoluteTimeGetCurrent()
+        var segmented: CohereSegmentedTranscript?
+        let sessionLanguage = CohereTokenizer.promptLanguage(row.language)
+        if let stretches = CohereStretchPlanner.plan(
+            words: liveTimedWords,
+            samples: samples,
+            sessionLanguage: sessionLanguage,
+            candidates: CohereStretchPlanner.candidates(session: sessionLanguage, preferred: preferredLanguages)
+        ) {
+            segmented = try await CohereSegmentedFinalPass.transcribe(
+                samples: samples,
+                stretches: stretches,
+                transcribe: { try await engine.transcribe(samples: $0, language: $1, mode: mode) },
+                transcribeScored: { try await engine.transcribeScored(samples: $0, language: $1, mode: mode) }
+            )
+        }
+        let segmentedProcSec = CFAbsoluteTimeGetCurrent() - segmentedStart
+
         let summaryRow = LiveSummaryOutputRow(
             type: "summary",
             id: row.id,
@@ -809,9 +840,13 @@ func runLive(
                 LiveTimedWordRow(text: $0.text, start: $0.start, end: $0.end)
             },
             final_batch_text: batchText,
+            final_text: segmented?.text ?? batchText,
+            final_segment_languages: segmented?.languages,
+            final_segments_scored: segmented?.scoredCount,
             step_p50_ms: stopResult.metrics.stepP50Ms,
             step_p99_ms: stopResult.metrics.stepP99Ms,
-            batch_proc_s: batchProcSec
+            batch_proc_s: batchProcSec,
+            final_proc_s: segmented == nil ? batchProcSec : segmentedProcSec
         )
         let summaryJSON = String(decoding: try encoder.encode(summaryRow), as: UTF8.self)
         summaryLines.append(summaryJSON)
@@ -1036,7 +1071,7 @@ func runTestQ8Kernel(metallibPath: String?) throws {
 
 let args = Array(CommandLine.arguments.dropFirst())
 if args.isEmpty {
-    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n  CohereBench test-q8-kernel [--metallib <path>]\n", stderr)
+    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n  CohereBench test-q8-kernel [--metallib <path>]\n", stderr)
     exit(2)
 }
 
@@ -1165,14 +1200,14 @@ do {
         var argIndex: Int
         if args[0] == "--live" {
             guard args.count >= 2 else {
-                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n", stderr)
+                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]\n", stderr)
                 exit(2)
             }
             manifestPath = args[1]
             argIndex = 2
         } else {
             guard args.count >= 3 else {
-                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n", stderr)
+                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]\n", stderr)
                 exit(2)
             }
             modelPath = args[1]
@@ -1184,8 +1219,13 @@ do {
         var metallibPath: String?
         var limit: Int?
         var speechRMS = CohereLiveConfig.defaultSpeechRMSThreshold
+        var preferred: [String] = []
         while argIndex < args.count {
             switch args[argIndex] {
+            case "--preferred":
+                guard argIndex + 1 < args.count else { exit(2) }
+                preferred = args[argIndex + 1].split(separator: ",").map(String.init)
+                argIndex += 2
             case "--model":
                 guard argIndex + 1 < args.count else { exit(2) }
                 modelPath = args[argIndex + 1]
@@ -1222,7 +1262,8 @@ do {
             defaultMode: mode,
             metallibPath: metallibPath,
             limit: limit,
-            speechRMSThreshold: speechRMS
+            speechRMSThreshold: speechRMS,
+            preferredLanguages: preferred
         )
     case "dump-mel":
         guard args.count == 3 else {

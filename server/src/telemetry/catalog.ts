@@ -701,6 +701,11 @@ const TAGS = {
     description:
       "Which final pass produced an on-device live dictation take's text, and why: stop (the Cohere batch pass after live text, or after live paused when the app unloaded the model or went inactive), thermal (live partials stopped at serious or critical heat, then the Cohere batch pass), thermal_critical (still critical at stop: Apple's offline pass), engine_error (the Cohere engine failed or could not load: Apple's offline pass), memory (the model could not load under the 1.5x memory gate, at take start or at stop: Apple's offline pass), batch_error (the Cohere batch pass failed: Apple's offline pass).",
   },
+  final_segment_languages: {
+    kind: "name",
+    description:
+      "Language codes of an on-device dictation take's final-pass stretches, in order and joined by `-` (`en-zh-en`; `auto` for the auto language token), at most 8. Absent when the take was one stretch.",
+  },
   interruption: {
     kind: "enum",
     values: ["audio_session", "route_lost", "backend_drop"],
@@ -1420,8 +1425,19 @@ const EVENTS = {
       // the share of the audio live dictation took in that the speech gate judged as speech.
       live_retracted_words: OPT_COUNT,
       speech_ratio: { unit: "ratio", optional: true },
+      // A take whose live text changed script (Latin words, Han/kana/Hangul characters) gets
+      // its final pass per stretch: final_segments is the stretch count, absent for one;
+      // final_segments_scored is how many character stretches the model's score decided
+      // between candidate languages.
+      final_segments: OPT_COUNT,
+      final_segments_scored: OPT_COUNT,
     },
-    tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS, live_final_pass: {} },
+    tags: {
+      ...DICTATION_TAGS,
+      ...DICTATION_PROVIDER_TAGS,
+      live_final_pass: {},
+      final_segment_languages: {},
+    },
     slo: [
       { field: "finalize_ms", tm99: 500, label: "Dictation finalize" },
       { field: "preview_final_delta_ratio", tm99: 0.15, label: "Preview/final delta" },

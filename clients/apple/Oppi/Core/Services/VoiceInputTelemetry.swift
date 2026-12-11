@@ -196,6 +196,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             batchRetried: liveMetrics?.batchRetried,
             liveRetractedWords: liveMetrics?.liveRetractedWords,
             speechRatio: liveMetrics?.speechRatio,
+            finalSegments: liveMetrics?.finalSplit?.languages.count,
+            finalSegmentsScored: liveMetrics?.finalSplit?.scoredCount,
             voiceEngine: voiceEngine,
             locale: locale,
             trigger: trigger,
@@ -209,7 +211,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioInputs: route.inputs,
             audioOutputs: route.outputs,
             audioRoute: route.builtInFallback ? .builtInFallback : nil,
-            liveFinalPass: liveMetrics?.finalPass
+            liveFinalPass: liveMetrics?.finalPass,
+            finalSegmentLanguages: liveMetrics?.finalSplit?.languages.prefix(8).joined(separator: "-")
         )
     }
 

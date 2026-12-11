@@ -6,6 +6,9 @@ import Foundation
 /// `CohereEngineFactory`.
 protocol CohereTranscribing: CohereLiveEngine {
     var residentBytes: Int { get }
+
+    /// `transcribe`, plus the mean log-probability of the tokens the model chose.
+    func transcribeScored(samples: [Float], language: String?, mode: String) async throws -> CohereScoredTranscript
 }
 
 extension CohereEngine: CohereTranscribing {}

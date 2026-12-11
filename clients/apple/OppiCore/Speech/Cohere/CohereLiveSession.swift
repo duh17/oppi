@@ -26,17 +26,21 @@ public struct CohereWindowResult: Sendable {
     public var tokens: [Int]
     public var activations: CohereWindowActivations?
     public var timings: CohereStageTimings
+    /// Each chosen token's log-probability, for a scored decode; empty otherwise.
+    public var tokenLogProbs: [Float]
 
     public init(
         text: String,
         tokens: [Int] = [],
         activations: CohereWindowActivations? = nil,
-        timings: CohereStageTimings = CohereStageTimings()
+        timings: CohereStageTimings = CohereStageTimings(),
+        tokenLogProbs: [Float] = []
     ) {
         self.text = text
         self.tokens = tokens
         self.activations = activations
         self.timings = timings
+        self.tokenLogProbs = tokenLogProbs
     }
 }
 
@@ -494,18 +498,12 @@ public actor CohereLiveSession {
 
     /// The text shown: committed plus the shown tail, or the settled text after stop.
     public func finalText() -> String {
-        finalizedText ?? joined(agreement.committedText, agreement.shownTail)
+        finalizedText ?? agreement.shownText
     }
 
     /// What stop settles: what agreement holds; a tail kept only on screen does not carry over.
     private func settledText() -> String {
-        joined(agreement.committedText, agreement.activeTail)
-    }
-
-    private func joined(_ committed: String, _ active: String) -> String {
-        if active.isEmpty { return committed }
-        if committed.isEmpty { return active }
-        return committed + (agreement.characterMode ? "" : " ") + active
+        agreement.settledText
     }
 
     public func metricsSnapshot() -> CohereLiveMetrics {
