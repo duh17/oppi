@@ -6,12 +6,17 @@
 
 <p align="center">
   Use <a href="https://github.com/earendil-works/pi">pi</a> from iPhone and iPad.<br />
-  <a href="https://testflight.apple.com/join/yaRP9aed">TestFlight</a> · <a href="docs/demo/#demos">See it</a> · <a href="docs/demo/#screenshots">Screenshots</a>
+  <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight</a> · <a href="docs/demo/#demos">See it</a> · <a href="docs/demo/#screenshots">Screenshots</a>
 </p>
 
 There are many clankers, and this one is mine. Oppi pairs an iPhone and iPad client with a server you run yourself for [Pi](https://github.com/earendil-works/pi) coding sessions.
 
 Oppi keeps Pi's messages, tool calls, and extension UI visible on iOS. You can review and steer sessions from native iPhone and iPad views.
+
+## Get the app
+
+- [App Store](https://apps.apple.com/app/id6759307154): the stable release.
+- [TestFlight](https://testflight.apple.com/join/Sqvvyhwk): beta builds ahead of the App Store release.
 
 ## How it works
 
