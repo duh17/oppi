@@ -7,6 +7,9 @@ import Foundation
 /// (`CohereSegmentedFinalPass`).
 @MainActor
 final class CohereLanguageSplit {
+    /// Placeholder language code for a candidate stretch whose scoring has not finished.
+    static let pendingLanguage = "pending"
+
     let sessionLanguage: String?
     private let candidates: [String]
     private var timedWords: [CohereTimedWord] = []
@@ -47,16 +50,37 @@ final class CohereLanguageSplit {
         else {
             return try await engine.transcribe(samples: samples, language: sessionLanguage, mode: mode)
         }
+        self.result = VoiceSessionLiveMetrics.FinalSplit(
+            languages: stretches.map(Self.plannedLanguage(for:)),
+            scoredCount: 0
+        )
         let result = try await CohereSegmentedFinalPass.transcribe(
             samples: samples,
             stretches: stretches,
             transcribe: { try await engine.transcribe(samples: $0, language: $1, mode: mode) },
-            transcribeScored: { try await engine.transcribeScored(samples: $0, language: $1, mode: mode) }
+            transcribeScored: { try await engine.transcribeScored(samples: $0, language: $1, mode: mode) },
+            onStretch: { @MainActor index, decoded in
+                self.recordDecoded(decoded, at: index)
+            }
         )
         self.result = VoiceSessionLiveMetrics.FinalSplit(
             languages: result.languages,
             scoredCount: result.scoredCount
         )
         return result.text
+    }
+
+    private func recordDecoded(_ decoded: CohereDecodedStretch, at index: Int) {
+        guard !Task.isCancelled, var languages = result?.languages, languages.indices.contains(index) else { return }
+        languages[index] = decoded.language ?? "auto"
+        let scoredCount = (result?.scoredCount ?? 0) + (decoded.scored ? 1 : 0)
+        result = VoiceSessionLiveMetrics.FinalSplit(languages: languages, scoredCount: scoredCount)
+    }
+
+    private static func plannedLanguage(for stretch: CohereStretch) -> String {
+        switch stretch.language {
+        case .decided(let language): language ?? "auto"
+        case .candidates: pendingLanguage
+        }
     }
 }

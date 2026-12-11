@@ -707,7 +707,7 @@ const TAGS = {
   final_segment_languages: {
     kind: "name",
     description:
-      "Language codes of an on-device dictation take's final-pass stretches, in order and joined by `-` (`en-zh-en`; `auto` for the auto language token), at most 8. Absent when the take was one stretch.",
+      "Language codes of an on-device dictation take's final-pass stretches, in order and joined by `-` (`en-zh-en`; `auto` for the auto language token; `pending` for a stretch whose scoring did not finish), at most 8. Absent when the take was one stretch.",
   },
   fallback: {
     kind: "enum",

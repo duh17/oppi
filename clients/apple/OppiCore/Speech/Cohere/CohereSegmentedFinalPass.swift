@@ -48,10 +48,12 @@ public enum CohereSegmentedFinalPass {
         let audio = Array(samples[stretch.range])
         switch stretch.language {
         case .decided(let language):
+            try Task.checkCancellation()
             return CohereDecodedStretch(text: try await transcribe(audio, language), language: language, scored: false)
         case .candidates(let candidates):
             var best: (language: String, transcript: CohereScoredTranscript)?
             for candidate in candidates {
+                try Task.checkCancellation()
                 let scored = try await transcribeScored(audio, candidate)
                 // Japanese is written with kana: a Japanese decode without any is Chinese
                 // speech in Japanese characters, however confident.
@@ -66,16 +68,28 @@ public enum CohereSegmentedFinalPass {
         }
     }
 
-    /// Decodes each stretch in order and joins their texts.
+    /// Decodes each stretch in order and joins their texts, notifying `onStretch` after each
+    /// stretch finishes.
     public static func transcribe(
         samples: [Float],
         stretches: [CohereStretch],
         transcribe: @Sendable ([Float], String?) async throws -> String,
-        transcribeScored: @Sendable ([Float], String) async throws -> CohereScoredTranscript
+        transcribeScored: @Sendable ([Float], String) async throws -> CohereScoredTranscript,
+        onStretch: (@Sendable (Int, CohereDecodedStretch) async -> Void)? = nil
     ) async throws -> CohereSegmentedTranscript {
         var decoded: [CohereDecodedStretch] = []
-        for stretch in stretches {
-            decoded.append(try await decode(stretch, samples: samples, transcribe: transcribe, transcribeScored: transcribeScored))
+        decoded.reserveCapacity(stretches.count)
+        for (index, stretch) in stretches.enumerated() {
+            try Task.checkCancellation()
+            let stretchResult = try await decode(
+                stretch,
+                samples: samples,
+                transcribe: transcribe,
+                transcribeScored: transcribeScored
+            )
+            try Task.checkCancellation()
+            decoded.append(stretchResult)
+            await onStretch?(index, stretchResult)
         }
         return CohereSegmentedTranscript(
             text: joined(decoded.map(\.text)),

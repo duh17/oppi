@@ -42,6 +42,19 @@ private struct SpreadWordTimer: CohereLiveWordTiming {
     }
 }
 
+/// Returns fixed timed words for each live step, so a short take can carry multi-stretch timings.
+private struct FixedWordTimer: CohereLiveWordTiming {
+    let words: [CohereTimedWord]
+
+    func targets(_ text: String, language: String?, endingAt count: (String) -> Int) -> (targets: CohereWordTargets, ends: [Int]) {
+        SpreadWordTimer().targets(text, language: language, endingAt: count)
+    }
+
+    func time(_ targets: CohereWordTargets, window: CohereWindowActivations) -> CohereWordTimingResult {
+        CohereWordTimingResult(words: words, ctcWords: words, error: nil)
+    }
+}
+
 private actor FakeCohereEngine: CohereTranscribing {
     struct WindowCall {
         let sampleCount: Int
@@ -2051,6 +2064,7 @@ struct CohereSessionTests {
         isAppActive: @escaping @MainActor () -> Bool = { true },
         waitUntilAppActive: @escaping @MainActor () async -> Void = {},
         apple: @escaping @Sendable ([Float]) -> Void,
+        stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         capture: @escaping (FakeCohereCapture) -> Void,
         preferredLanguages: [String] = []
     ) -> CohereVoiceProvider {
@@ -2069,6 +2083,7 @@ struct CohereSessionTests {
                 apple(samples)
                 return "apple final pass"
             },
+            stopLimits: stopLimits,
             captureFactory: { buffer, _ in
                 let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
                 capture(cap)
@@ -3092,6 +3107,82 @@ struct CohereSessionTests {
         // No CJK preferred language: Han scores [zh, ja], and zh wins despite ja's higher score because ja wrote no kana.
         #expect(session.liveMetrics?.finalSplit?.languages == ["en", "zh"])
         #expect(session.liveMetrics?.finalSplit?.scoredCount == 1)
+    }
+
+    @Test("A mixed take whose segmented final pass times out still reports its planned stretches")
+    func timedOutMixedLanguageTakeReportsPlannedSplit() async throws {
+        let dir = try makeTempDir(prefix: "cohere-segmented-timeout")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let hang = DispatchSemaphore(value: 0)
+        defer { hang.signal() }
+        let timer = FixedWordTimer(words: [
+            CohereTimedWord(text: "we", start: 0.2, end: 1.0),
+            CohereTimedWord(text: "ship", start: 1.1, end: 2.0),
+            CohereTimedWord(text: "the", start: 2.1, end: 3.0),
+            CohereTimedWord(text: "fix", start: 3.1, end: 4.0),
+            CohereTimedWord(text: "很多人认为它们并非恐龙", start: 4.5, end: 8.5),
+        ])
+        let engine = FakeCohereEngine(
+            liveWordTimer: timer,
+            windowHandler: { _, samples in
+                CohereWindowResult(
+                    text: "we ship the fix 很多人认为它们并非恐龙",
+                    tokens: [1],
+                    activations: CohereWindowActivations(
+                        timingHidden: [], boundaryHidden: [], encoderFrames: 1, hiddenSize: 1,
+                        features: [], melFrames: samples.count / 160, melBins: 1, validFrames: samples.count / 160
+                    )
+                )
+            },
+            batchHandler: { _ in
+                _ = hang.wait(timeout: .now() + 30)
+                return "too late"
+            }
+        )
+        var activeCapture: FakeCohereCapture?
+        let applePasses = ApplePassCount()
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            apple: { _ in applePasses.count() },
+            stopLimits: CohereSession.StopLimits(minimumPass: .milliseconds(200)),
+            capture: { activeCapture = $0 }
+        )
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        _ = try await session.start()
+        let events = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events { events.withLock { $0.append(event) } }
+        }
+        try await push(activeCapture, chunks: 4)
+        #expect(await waitForTestCondition(timeout: .seconds(5)) {
+            events.withLock { collected in
+                collected.contains {
+                    if case .replaceFinalTranscript(_, false, let committed?, _) = $0 {
+                        return !committed.isEmpty
+                    }
+                    return false
+                }
+            }
+        })
+
+        await session.stop()
+        try await collectTask.value
+
+        #expect(session.finalPassReport.result == .timedOut)
+        #expect(session.finalPassReport.fallback == .appleOffline)
+        #expect(applePasses.value == 1)
+        if case .replaceFinalTranscript(let text, true, _, _) = events.withLock({ $0 }).last {
+            #expect(text == "apple final pass")
+        } else {
+            Issue.record("Expected Apple fallback to settle the take")
+        }
+        #expect(session.liveMetrics?.finalSplit == VoiceSessionLiveMetrics.FinalSplit(
+            languages: ["en", CohereLanguageSplit.pendingLanguage],
+            scoredCount: 0
+        ))
     }
 
     @Test("A mixed take that skipped audio while inactive falls back to one whole-take pass in the session language")
