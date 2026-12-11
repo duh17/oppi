@@ -370,23 +370,11 @@ final class ComposerFinalPassChangesViewController: UIViewController, RouterModa
         from current: UITextRange?,
         direction: UIAccessibilityCustomRotor.Direction
     ) -> UIAccessibilityCustomRotorItemResult? {
-        let offset = current.map { textView.offset(from: textView.beginningOfDocument, to: $0.start) }
-        let target = switch direction {
-        case .previous: marks.wordRanges.last { range in offset.map { range.location < $0 } ?? true }
-        default: marks.wordRanges.first { range in offset.map { range.location > $0 } ?? true }
-        }
-        guard let target, let range = textRange(of: target) else { return nil }
-        return UIAccessibilityCustomRotorItemResult(targetElement: textView, targetRange: range)
+        textView.finalPassChangeRotorResult(for: marks, from: current, direction: direction)
     }
 
     private func rect(of range: NSRange) -> CGRect {
-        textRange(of: range).map { textView.firstRect(for: $0) } ?? .null
-    }
-
-    private func textRange(of range: NSRange) -> UITextRange? {
-        guard let start = textView.position(from: textView.beginningOfDocument, offset: range.location),
-              let end = textView.position(from: start, offset: range.length) else { return nil }
-        return textView.textRange(from: start, to: end)
+        textView.textRange(forUTF16Range: range).map { textView.firstRect(for: $0) } ?? .null
     }
 
     static func present(
@@ -413,12 +401,36 @@ final class ComposerFinalPassChangesViewController: UIViewController, RouterModa
     }
 }
 
-/// Show's text: the composer's text view, read once, as the diff. VoiceOver takes its label
-/// (`Marks.spokenText`); UIKit would read the plain text again as the value.
+/// Show and terminal bubble diff text: the composer's text view, read once, as the diff.
+/// VoiceOver takes its label (`Marks.spokenText`); UIKit would read the plain text again
+/// as the value.
 final class FinalPassDiffTextView: PastableUITextView {
     override var accessibilityValue: String? {
         get { nil }
         set {}
+    }
+
+    /// Converts a UTF-16 `NSRange` into a `UITextRange` in this text view.
+    func textRange(forUTF16Range range: NSRange) -> UITextRange? {
+        guard let start = position(from: beginningOfDocument, offset: range.location),
+              let end = position(from: start, offset: range.length) else { return nil }
+        return textRange(from: start, to: end)
+    }
+
+    /// Shared "Changes" VoiceOver rotor step over `marks.wordRanges`, used by both
+    /// composer Show and the terminal dictation bubble.
+    func finalPassChangeRotorResult(
+        for marks: DictationFinalPassDiff.Marks,
+        from current: UITextRange?,
+        direction: UIAccessibilityCustomRotor.Direction
+    ) -> UIAccessibilityCustomRotorItemResult? {
+        let offset = current.map { self.offset(from: beginningOfDocument, to: $0.start) }
+        let target = switch direction {
+        case .previous: marks.wordRanges.last { range in offset.map { range.location < $0 } ?? true }
+        default: marks.wordRanges.first { range in offset.map { range.location > $0 } ?? true }
+        }
+        guard let target, let range = textRange(forUTF16Range: target) else { return nil }
+        return UIAccessibilityCustomRotorItemResult(targetElement: self, targetRange: range)
     }
 }
 

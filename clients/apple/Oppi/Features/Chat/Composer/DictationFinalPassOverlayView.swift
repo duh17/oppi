@@ -554,5 +554,150 @@ final class DictationFinalPassRemovalOverlayView: UIView {
         let word = string.substring(with: NSRange(location: start, length: (end == NSNotFound ? string.length : end) - start))
         return ceil((word as NSString).size(withAttributes: [.font: font]).width)
     }
+}
 
+/// Shared post-settle final-pass notice row ("Final pass changed N words  Show  Undo")
+/// used by both the chat composer and the terminal dictation bubble.
+///
+/// Adapts from a single horizontal row to a vertical stack (wrapping summary above
+/// Show/Undo) at accessibility Dynamic Type sizes; both buttons keep 44 × 44 pt minimum
+/// hit areas.
+@MainActor
+final class DictationFinalPassNoticeRowView: UIView {
+    var onShow: ((UIView) -> Void)?
+    var onUndo: (() -> Void)?
+
+    let summaryLabel = UILabel()
+    let showButton = UIButton(type: .system)
+    let undoButton = UIButton(type: .system)
+
+    private let stack = UIStackView()
+    private let buttonsRow = UIStackView()
+    private let trailingSpacer = UIView()
+    private let adaptsForAccessibilityWidth: Bool
+
+    init(
+        identifierPrefix: String,
+        adaptsForAccessibilityWidth: Bool = true
+    ) {
+        self.adaptsForAccessibilityWidth = adaptsForAccessibilityWidth
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+
+        summaryLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
+        summaryLabel.adjustsFontForContentSizeCategory = true
+        summaryLabel.numberOfLines = 1
+        summaryLabel.lineBreakMode = .byTruncatingTail
+        summaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        summaryLabel.setContentHuggingPriority(.required, for: .horizontal)
+
+        configureButton(
+            showButton,
+            title: String(localized: "Show"),
+            identifier: "\(identifierPrefix).show",
+            accessibilityLabel: String(localized: "Show final pass changes")
+        ) { [weak self] in
+            guard let self else { return }
+            self.onShow?(self.showButton)
+        }
+        configureButton(
+            undoButton,
+            title: String(localized: "Undo"),
+            identifier: "\(identifierPrefix).undo",
+            accessibilityLabel: String(localized: "Undo final pass changes")
+        ) { [weak self] in
+            self?.onUndo?()
+        }
+
+        buttonsRow.axis = .horizontal
+        buttonsRow.alignment = .center
+        buttonsRow.spacing = 6
+        buttonsRow.addArrangedSubview(showButton)
+        buttonsRow.addArrangedSubview(undoButton)
+        buttonsRow.setContentHuggingPriority(.required, for: .horizontal)
+        buttonsRow.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        trailingSpacer.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        trailingSpacer.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 6
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(summaryLabel)
+        stack.addArrangedSubview(buttonsRow)
+        stack.addArrangedSubview(trailingSpacer)
+        addSubview(stack)
+
+        let showWidth = showButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        let showHeight = showButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        let undoWidth = undoButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        let undoHeight = undoButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44)
+        for constraint in [showWidth, showHeight, undoWidth, undoHeight] {
+            constraint.priority = .required - 1
+        }
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            showWidth,
+            showHeight,
+            undoWidth,
+            undoHeight,
+        ])
+
+        updateDynamicTypeLayout()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (self: Self, _) in
+            self.updateDynamicTypeLayout()
+        }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    func apply(summary: String, colors: ComposerThemeColors) {
+        summaryLabel.text = summary
+        summaryLabel.textColor = colors.comment
+        showButton.configuration?.baseForegroundColor = colors.blue
+        undoButton.configuration?.baseForegroundColor = colors.blue
+    }
+
+    private func updateDynamicTypeLayout() {
+        let stackVertically = adaptsForAccessibilityWidth
+            && traitCollection.preferredContentSizeCategory.isAccessibilityCategory
+        stack.axis = stackVertically ? .vertical : .horizontal
+        stack.alignment = stackVertically ? .leading : .center
+        stack.spacing = stackVertically ? 2 : 6
+        summaryLabel.numberOfLines = stackVertically ? 0 : 1
+        trailingSpacer.isHidden = stackVertically
+    }
+
+    private func configureButton(
+        _ button: UIButton,
+        title: String,
+        identifier: String,
+        accessibilityLabel: String,
+        action: @escaping () -> Void
+    ) {
+        button.drawsComposerChrome()
+        var config = UIButton.Configuration.plain()
+        config.title = title
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 6)
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            let descriptor = UIFont.preferredFont(forTextStyle: .footnote).fontDescriptor.addingAttributes([
+                .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold],
+            ])
+            outgoing.font = UIFont(descriptor: descriptor, size: 0)
+            return outgoing
+        }
+        button.configuration = config
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.accessibilityIdentifier = identifier
+        button.accessibilityLabel = accessibilityLabel
+        button.setContentHuggingPriority(.required, for: .horizontal)
+        button.setContentCompressionResistancePriority(.required, for: .horizontal)
+        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
+    }
 }

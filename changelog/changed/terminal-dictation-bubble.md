@@ -1,0 +1,1 @@
+- **Client:** Terminal **Dictate** now collects speech in a growing bubble above the bar with final-pass highlights, **Show**, and **Undo**, instead of typing into the shell while you speak. After stopping, tap **Insert** (no Return), **Send**, **Copy**, or dismiss with **Undo** ([Terminal](docs/terminal.md#type-and-touch)).

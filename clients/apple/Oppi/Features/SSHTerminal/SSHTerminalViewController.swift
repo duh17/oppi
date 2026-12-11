@@ -1,9 +1,10 @@
 import UIKit
 
 /// Live SSH terminal: UIKit owns the screen, floating controls, grid,
-/// notices, and lists. Dictation (`SSHTerminalDictation`) and attachments
-/// (`SSHTerminalAttachPicker`) type straight into the shell from the bottom
-/// bar. The navigation bar stays hidden while this screen is on
+/// notices, and lists. Dictation (`SSHTerminalDictation`) collects into a
+/// growing bubble above the bar before pasting once; attachments
+/// (`SSHTerminalAttachPicker`) paste paths from the bottom bar. The navigation
+/// bar stays hidden while this screen is on
 /// top; Back, status, Herdr or Rex, and the … menu sit in a glass bar at the bottom
 /// edge, below the grid, so they never cover a terminal row.
 @MainActor
@@ -26,7 +27,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     var presentsStatusDetailOnAppear = false
 
     private(set) var gridView: SSHTerminalGridView?
-    private let overlay = SSHTerminalPassthroughView()
+    let overlay = SSHTerminalPassthroughView()
     /// The bottom bar's container: Back at the leading edge, the one centred
     /// pill of buttons, and a Rex session's pane switcher at the trailing one.
     /// It ends at the keyboard layout guide, as the grid does, so with a docked
@@ -40,14 +41,14 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var bottomBarHeld = false
     /// A Rex session's window minimap at the grid's top right. Its pane
     /// switcher is the bar's trailing pill (`rexPill`).
-    private let rexMinimap = SSHTerminalRexMinimapView()
+    let rexMinimap = SSHTerminalRexMinimapView()
     /// The terminal shows a Rex session: the grid swipes (past the last pane
     /// that opens a new one) and takes VoiceOver's pane actions. The Rex
     /// control (`rexPill`) shows for every such session.
     private var rexSwipes = false
     /// The pane being opened (`createPane`), while one is. One at a time.
     private var newPaneTask: Task<Void, Never>?
-    private let topStack = UIStackView()
+    let topStack = UIStackView()
     private let backPill = SSHTerminalBackPill()
     private let connectionBanner = SSHTerminalConnectionBannerView()
     /// A Rex pane whose program ended and whose pane stayed (`--keep-open`).
@@ -57,12 +58,14 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private let openBanner = SSHTerminalTextBannerView(identifier: "sshTerminal.openNotice")
     private let noticeCard = SSHTerminalNoticeCardView()
     private let copyNotice = SSHTerminalCopyNoticeView()
-    /// A take's words not typed yet, at the grid's bottom (or top, when the
-    /// cursor's row is down there).
-    private let dictationTail = SSHTerminalDictationTailView()
-    private var dictationTailAtBottom: NSLayoutConstraint?
-    private var dictationTailAtTop: NSLayoutConstraint?
-    private let backToLive = JumpToBottomButton()
+    /// The growing dictation bubble over the grid (bottom, or top when the cursor sits under it).
+    let dictationTail = SSHTerminalDictationTailView()
+    var dictationPlacement = DictationPlacementState()
+    let ephemeralDictationTerminalID = UUID()
+    let terminalIdentityOverride: SSHTerminalIdentity?
+    let backToLive = JumpToBottomButton()
+    var backToLiveAtBottom: NSLayoutConstraint?
+    var backToLiveAboveBubble: NSLayoutConstraint?
     private var backToLiveThemeID: ThemeID?
     private let statusGlyph = SSHTerminalStatusGlyphButton()
     /// The bottom bar's one centred pill (Settings > Terminal > Bottom
@@ -141,7 +144,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var controlsVisible = true
     /// Popped, swiped back, or covered by a push: the navigation bar belongs
     /// to the incoming screen and this screen's layout no longer sizes the shell.
-    private var isLeaving = false
+    var isLeaving = false
     private var keyboardTransition = 0
     private var resizeHoldTask: Task<Void, Never>?
     private var backSwipe: SSHTerminalBackSwipe?
@@ -227,7 +230,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         dictationConnection: ServerConnection? = nil,
         rexPaneOpener: ((RexPaneTarget) -> Void)? = nil,
         barStore: SSHTerminalBarStore = SSHTerminalBarStore(),
-        dictation: SSHTerminalDictation = SSHTerminalDictation(),
+        dictation: SSHTerminalDictation = SSHTerminalDictation(draftStore: .shared),
+        terminalIdentity: SSHTerminalIdentity? = nil,
         comments: ChatReviewCommentsController = ChatReviewCommentsController(),
         rexSeenStore: RexPaneSeenStore = .shared,
         keyboardNotificationCenter: NotificationCenter = .default
@@ -237,6 +241,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         self.rexSeen = RexPaneSeenViewer(store: rexSeenStore)
         self.rexPaneOpener = rexPaneOpener
         self.dictation = dictation
+        self.terminalIdentityOverride = terminalIdentity
         self.barStore = barStore
         self.channel = channel
         self.reconnect = reconnect
@@ -255,6 +260,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         super.init(nibName: nil, bundle: nil)
         attention.glyphFrame.rect = .zero
         statusGlyph.glyphFrame.rect = .zero
+        syncDictationPane()
     }
 
     @available(*, unavailable)
@@ -325,6 +331,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         backSwipe?.uninstall()
         backSwipe = SSHTerminalBackSwipe(navigation: navigationController)
         // Remote clipboard writes apply only while this screen is in front.
+        channel.hasScreen = true
         channel.isViewed = paneShown && AppScenePhase.shared.phase == .active
         // The panes beside the shown one stream while the screen shows them, so
         // a swipe slides in a pane that is already live.
@@ -349,6 +356,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         let insets = gridSideInsets()
         if gridClipLeft?.constant != insets.left { gridClipLeft?.constant = insets.left }
         if gridClipRight?.constant != -insets.right { gridClipRight?.constant = -insets.right }
+        if overlay.bounds.height > 0 {
+            updateDictationTailPlacement()
+        }
     }
 
     /// What app chrome covers at each side: the safe area beyond the
@@ -418,7 +428,9 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         // Leaving the screen does not close the terminal: `SSHTerminalRegistry`
         // owns the channel, and Disconnect or the host's lifecycle ends it.
         guard leaving else { return }
+        channel.hasScreen = false
         dictation.release()
+        clearDictationDraftsOnLeave()
         session?.showsTerminal = false
         removeNotificationObservers()
     }
@@ -475,7 +487,12 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         _ = keymap.profile
         _ = keymap.userFile
         _ = colorLoader.resolution
+        if channel.ended {
+            clearDictationDraftsForEndedTerminal()
+        }
+        syncDictationPane()
         let dictationShown = dictation.presentation
+        let dictationBubble = dictation.bubbleState
         noticeDictationFailure(dictation.captureFailure)
         let locked = AppLockService.shared.isLocked
         let phase = AppScenePhase.shared.phase
@@ -543,11 +560,15 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         updateEndedBar(ended, themeID: chromeID)
         updateNotice(themeID: chromeID)
         updateCopyAndLive(themeID: chromeID)
-        updateDictationTail(themeID: chromeID)
+        let dictationColors = ComposerThemeColors(palette: chromeID.palette, terminal: terminalColors)
+        updateDictationTail(
+            state: dictationBubble,
+            colors: dictationColors
+        )
         for buttons in [barPill.buttons, keyboardBarButtons] {
             buttons.dictate.apply(
                 presentation: dictationShown,
-                colors: ComposerThemeColors(palette: chromeID.palette, terminal: terminalColors)
+                colors: dictationColors
             )
         }
         takeTerminalKeyboard()
@@ -585,10 +606,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             control.send = { [weak self] in self?.sendComments() }
         }
         barPill.deliverPaste = { [weak self] items in self?.gridView?.paste(itemProviders: items) }
-        dictation.type = { [weak self] text in self?.gridView?.typeDictation(text) }
-        dictation.startFailed = { [weak self] message in
-            self?.errorAlerts.show(title: "Couldn't Start Dictation", message: message)
-        }
+        wireDictationTail()
         attachPicker.presenter = self
         attachPicker.draftStore = { [weak self] in self.flatMap { AppRootEnvironment.near($0)?.composerDraftStore } }
         attachPicker.deliver = { [weak self] attachments in self?.attach(attachments) }
@@ -643,21 +661,12 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         overlay.addSubview(rexMinimap)
         overlay.addSubview(topStack)
         overlay.addSubview(copyNotice)
-        overlay.addSubview(dictationTail)
         overlay.addSubview(backToLive)
+        overlay.addSubview(dictationTail)
         copyNotice.translatesAutoresizingMaskIntoConstraints = false
         backToLive.translatesAutoresizingMaskIntoConstraints = false
         dictationTail.isHidden = true
-        let tailAtBottom = dictationTail.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -8)
-        dictationTailAtBottom = tailAtBottom
-        dictationTailAtTop = dictationTail.topAnchor.constraint(equalTo: overlay.topAnchor, constant: 8)
-        NSLayoutConstraint.activate([
-            dictationTail.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
-            // Clear of Back to Live at the bottom trailing corner, on both sides.
-            dictationTail.widthAnchor.constraint(lessThanOrEqualTo: overlay.widthAnchor, constant: -120),
-            dictationTail.widthAnchor.constraint(lessThanOrEqualToConstant: 560),
-            tailAtBottom,
-        ])
+        installDictationTailConstraints()
         NSLayoutConstraint.activate([
             // Notices float at the grid's top edge and keep the bar's place
             // out of the way: they never change the grid's size.
@@ -668,7 +677,6 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             copyNotice.centerXAnchor.constraint(equalTo: overlay.centerXAnchor),
             copyNotice.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -8),
             backToLive.trailingAnchor.constraint(equalTo: overlay.trailingAnchor, constant: -8),
-            backToLive.bottomAnchor.constraint(equalTo: overlay.bottomAnchor, constant: -8),
         ])
 
         bottomBar.translatesAutoresizingMaskIntoConstraints = false
@@ -805,12 +813,14 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         grid.commentDraftChanged = { [weak self] open in self?.holdGridForComment(open) }
         grid.paneStepping = paneStepping
         grid.paneTransition.onSwitching = { [weak self] in self?.rexMinimap.setSwitching($0) }
+        grid.onPictureChange = { [weak self] in self?.updateDictationTailPlacement() }
         return grid
     }
 
-    private func replaceChannel(_ next: SSHTerminalChannel) {
+    func replaceChannel(_ next: SSHTerminalChannel) {
         // A terminal switched away from stays open in the registry; it is no
         // longer in front, so its remote clipboard writes are dropped.
+        channel.hasScreen = false
         channel.isViewed = false
         channel.rex?.isWarming = false
         syncRexPaneSeen(active: false)
@@ -850,6 +860,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         sawClosedForBackground = false
         reconnectOnReturn = false
         channel = next
+        channel.hasScreen = true
         channel.isViewed = isSeen && AppScenePhase.shared.phase == .active
         // Not this terminal's copies: a swap shows no notice for the last one's.
         lastCopies = next.copies
@@ -863,6 +874,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         rexMinimap.reset()
         // A take belongs to the terminal it started in.
         dictation.release()
+        syncDictationPane()
         gridView?.removeFromSuperview()
         installGrid(makeGrid())
     }
@@ -893,8 +905,12 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     }
 
     /// The theme for chrome over the grid; see `updateProperties`.
-    private var chromeTheme: ThemeID {
+    var chromeTheme: ThemeID {
         lastChromeID ?? ThemeRuntimeState.currentThemeID()
+    }
+
+    var dictationThemeColors: ComposerThemeColors {
+        ComposerThemeColors(palette: chromeTheme.palette, terminal: lastTerminalColors)
     }
 
     private func colorChoiceChanged() {
@@ -1652,24 +1668,6 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 self.noticeCard.transform = .identity
             }
         }
-    }
-
-    /// Shows the take's untyped words above the bar while there are any. When
-    /// the live cursor's row would sit under them, they move to the grid's top,
-    /// so the words being typed stay in sight.
-    private func updateDictationTail(themeID: ThemeID) {
-        let text = dictation.provisional
-        dictationTail.isHidden = text.isEmpty
-        guard !text.isEmpty else { return }
-        dictationTail.apply(text: text, themeID: themeID)
-        let covered = max(dictationTail.bounds.height, 44) + 16
-        // The cursor's row, in the grid's points, while the grid shows live output.
-        let cursorRowBottom = gridView.flatMap { grid in
-            channel.engine.following ? CGFloat(channel.engine.cursorCell.row + 1) * grid.cellSize.height : nil
-        }
-        let atTop = cursorRowBottom.map { $0 > overlay.bounds.height - covered } ?? false
-        dictationTailAtBottom?.isActive = !atTop
-        dictationTailAtTop?.isActive = atTop
     }
 
     private func updateCopyAndLive(themeID: ThemeID) {
@@ -2453,7 +2451,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         }
     }
 
-    private func presentPasteFailure(_ message: String) {
+    func presentPasteFailure(_ message: String) {
         errorAlerts.show(title: "Paste Not Sent", message: message)
     }
 
@@ -2478,6 +2476,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         Task { @MainActor [weak self] in
             do {
                 try await rex.closePane(block)
+                self?.clearDictationDraft(forRexBlock: block)
             } catch {
                 self?.errorAlerts.show(
                     title: String(localized: "Could Not Close the Pane"), message: error.localizedDescription
@@ -2498,8 +2497,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
         setNeedsUpdateProperties()
     }
 
-    private func showCopyNotice() {
-        let count = channel.lastCopyLength
+    func showCopyNotice(length: Int? = nil) {
+        let count = length ?? channel.lastCopyLength
         copyNoticeText = "Copied \(count) \(count == 1 ? "character" : "characters")"
         copyNoticeTask?.cancel()
         copyNoticeTask = Task { [weak self] in

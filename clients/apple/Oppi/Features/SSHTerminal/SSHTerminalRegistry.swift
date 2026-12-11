@@ -39,7 +39,7 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "SSHT
 /// Which terminal a saved host holds: its plain one, one that started in a
 /// folder ("Open Terminal here"), or a Rex session on that host. Nil `folder`
 /// and `rexSession` is the host's own terminal.
-struct SSHTerminalIdentity: Hashable {
+struct SSHTerminalIdentity: Hashable, Sendable {
     let profileID: UUID
     let folder: String?
     /// The Rex session (its ID) the terminal shows instead of a shell. A
@@ -98,13 +98,16 @@ final class SSHTerminalRegistry {
     @ObservationIgnored private let window: BackgroundTaskWindow
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private let sleep: @Sendable (Duration) async throws -> Void
+    @ObservationIgnored private let dictationDraftStore: SSHTerminalDictationDraftStore
 
     init(
         backgroundTasks: any AppBackgroundTasks = UIApplicationBackgroundTasks(name: "oppi.ssh.terminal.grace"),
-        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        dictationDraftStore: SSHTerminalDictationDraftStore = .shared
     ) {
         self.window = BackgroundTaskWindow(backgroundTasks: backgroundTasks)
         self.sleep = sleep
+        self.dictationDraftStore = dictationDraftStore
     }
 
     /// Registers a connect in flight under `id`. Oppi entering the background
@@ -168,6 +171,18 @@ final class SSHTerminalRegistry {
 
     func isLive(_ profileID: UUID) -> Bool { terminal(for: profileID) != nil }
 
+    /// Whether the registry currently holds a live terminal for `identity`.
+    func hasTerminal(for identity: SSHTerminalIdentity) -> Bool {
+        terminals[identity] != nil
+    }
+
+    /// Drops dictation drafts for `identity` when the registry no longer holds
+    /// a terminal for `identity` (e.g. leaving after Disconnect or a drop).
+    func clearDictationDraftsIfUnheld(for identity: SSHTerminalIdentity) {
+        guard terminals[identity] == nil else { return }
+        dictationDraftStore.clearTerminal(identity)
+    }
+
     /// Whether the registry holds this channel, connected or not yet dropped.
     func holds(_ channel: SSHTerminalChannel) -> Bool {
         terminals.values.contains { $0.channel === channel }
@@ -194,7 +209,8 @@ final class SSHTerminalRegistry {
             return false
         }
         let identity = SSHTerminalIdentity(profileID: profile.id, folder: folder, rexSession: rexPane?.sessionID)
-        close(identity, reason: "Replaced by a new connection.")
+        // Reconnecting replaces the channel under the same identity: keep any waiting dictation draft.
+        close(identity, reason: "Replaced by a new connection.", clearDrafts: false)
         let consumer = Task { [weak self] in
             await channel.consume(queue)
             self?.release(channel)
@@ -221,10 +237,18 @@ final class SSHTerminalRegistry {
         close(SSHTerminalIdentity(profileID: profileID, folder: folder), reason: reason)
     }
 
-    private func close(_ identity: SSHTerminalIdentity, reason: String) {
-        guard let terminal = terminals.removeValue(forKey: identity) else { return }
+    private func close(_ identity: SSHTerminalIdentity, reason: String, clearDrafts: Bool = true) {
+        guard let terminal = terminals.removeValue(forKey: identity) else {
+            if clearDrafts {
+                dictationDraftStore.clearTerminal(identity)
+            }
+            return
+        }
         terminal.tasks.forEach { $0.cancel() }
         terminal.channel.close(reason: reason)
+        if clearDrafts {
+            dictationDraftStore.clearTerminal(identity)
+        }
         logger.notice("Terminal closed: \(reason, privacy: .public); \(self.terminals.count, privacy: .public) live")
     }
 
@@ -266,6 +290,9 @@ final class SSHTerminalRegistry {
         guard let identity = terminals.first(where: { $0.value.channel === channel })?.key,
               let terminal = terminals.removeValue(forKey: identity) else { return }
         terminal.tasks.forEach { $0.cancel() }
+        if channel.ended || !channel.hasScreen {
+            dictationDraftStore.clearTerminal(identity)
+        }
         logger.notice("Terminal ended: \(channel.reason); \(self.terminals.count, privacy: .public) live")
     }
 
@@ -324,6 +351,9 @@ final class SSHTerminalRegistry {
             terminals[identity] = nil
             terminal.tasks.forEach { $0.cancel() }
             terminal.channel.closeForBackground()
+            if !terminal.channel.hasScreen {
+                dictationDraftStore.clearTerminal(identity)
+            }
             if let teardown = terminal.channel.teardown { teardowns.append(teardown) }
         }
         return teardowns

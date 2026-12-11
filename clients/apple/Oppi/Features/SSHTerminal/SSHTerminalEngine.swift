@@ -530,10 +530,10 @@ final class SSHTerminalEngine {
 
     func receive(_ bytes: Data) {
         guard live else { return }
-        notePictureChange(output: true)
         bytes.withUnsafeBytes { buffer in
             ghostty_terminal_vt_write(terminal, buffer.bindMemory(to: UInt8.self).baseAddress, bytes.count)
         }
+        notePictureChange(output: true)
         readTitleAndFolder()
         // Callbacks copy only. No channel write, await, blocking or vt reentry
         // occurs until the triggering vt_write has returned.
@@ -577,9 +577,9 @@ final class SSHTerminalEngine {
 
     func resize(_ value: SSHTerminalGeometry) {
         geometry = value
-        notePictureChange()
         forceFullRebuild = true
         applyTerminalSize()
+        notePictureChange()
         flushReplies()
     }
 

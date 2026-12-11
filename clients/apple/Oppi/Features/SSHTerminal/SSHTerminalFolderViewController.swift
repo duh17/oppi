@@ -100,7 +100,10 @@ final class SSHTerminalFolderViewController: UIViewController, SSHTerminalOpener
         let closesPane = navigationController?.viewControllers.first === self
             && navigationController?.presentingViewController == nil
         if closesPane, let channel = session.channel {
-            SSHTerminalRegistry.shared.close(channel, reason: "Closed by you.")
+            session.registry.close(channel, reason: "Closed by you.")
+        }
+        if let channel = session.channel, let identity = session.terminalIdentity(for: channel) {
+            session.registry.clearDictationDraftsIfUnheld(for: identity)
         }
         Router.finish(self)
     }

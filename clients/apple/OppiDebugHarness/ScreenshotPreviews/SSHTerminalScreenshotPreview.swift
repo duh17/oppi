@@ -20,7 +20,7 @@ enum SSHTerminalScreenshotStatus: String {
     case rexReconnect
     /// A shell that asked for bracketed paste and echoes what it gets, under a
     /// Dictate whose recogniser plays a script (`PreviewScriptedVoiceSession`):
-    /// the live take's words reaching the shell as the person speaks.
+    /// words accumulate in the growing bubble and paste once on Insert or Send.
     case dictation
     /// A Rex pane whose Rex streams a dark theme (Tokyo Night), with pi drawn
     /// for it full screen and taking the mouse: what the pane looks like on
@@ -48,9 +48,40 @@ enum SSHTerminalScreenshotStatus: String {
 /// Back pill's attention dot counts it. `status: .blocked`
 /// also feeds real OSC 7501 bytes through libghostty.
 final class SSHTerminalPreviewController: PreviewRootController {
+    private enum DictationStage: String {
+        case empty
+        case oneLine = "1line"
+        case threeLines = "3lines"
+        case max
+        case finishing
+        case highlight
+        case notice
+        case show
+        case busyLive
+        case busyReview
+        case backToLive
+        case paneSwitchAway
+        case paneSwitchReturn
+        case topWithMinimap
+        case reconnectKeepsTake
+
+        var usesBusyBottomCursorScreen: Bool {
+            self == .busyLive || self == .busyReview
+        }
+
+        var usesRexPanes: Bool {
+            self == .paneSwitchAway || self == .paneSwitchReturn || self == .topWithMinimap
+        }
+    }
+
     private let status: SSHTerminalScreenshotStatus
+    private let dictationStage: DictationStage?
     private let channel: SSHTerminalChannel?
+    private let dictation: SSHTerminalDictation
+    private let previewConnection: ServerConnection
     private let readout: SSHTerminalPreviewReadout
+    private weak var terminalController: SSHTerminalViewController?
+    private var didPresentDictationShow = false
     /// The fixture bytes the terminal plays, and the Rex session's event
     /// stream: tasks this controller owns, so a re-used launch leaves nothing
     /// running behind the preview it dropped.
@@ -59,6 +90,10 @@ final class SSHTerminalPreviewController: PreviewRootController {
 
     init(status: SSHTerminalScreenshotStatus = .none, hostLabel: String = "alex@mac-studio") {
         self.status = status
+        let rawStage = ProcessInfo.processInfo.environment["SCREENSHOT_STAGE"]?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let dictationStage = status == .dictation ? rawStage.flatMap(DictationStage.init(rawValue:)) : nil
+        self.dictationStage = dictationStage
         // `SCREENSHOT_COLOR_SCHEME` picks the side; a fresh `ThemeStore` reads it
         // and puts it in `ThemeRuntimeState`, which the terminal's chrome reads.
         if ProcessInfo.processInfo.environment["SCREENSHOT_COLOR_SCHEME"] == "light" {
@@ -79,13 +114,34 @@ final class SSHTerminalPreviewController: PreviewRootController {
             coordinator: ConnectionCoordinator(serverStore: ServerStore()),
             themeStore: themeStore
         )
+        let dictation: SSHTerminalDictation
+        if status == .dictation {
+            if dictationStage != nil {
+                dictation = SSHTerminalDictation(
+                    manager: VoiceInputManager(
+                        noticeEnvironment: .neverExpiring,
+                        showsFinalPassChanges: { true }
+                    )
+                )
+            } else {
+                dictation = PreviewScriptedVoiceSession.dictation()
+            }
+        } else {
+            dictation = SSHTerminalDictation()
+        }
+        self.dictation = dictation
+        self.previewConnection = connection
+        let previewIdentity: SSHTerminalIdentity? = dictationStage == .reconnectKeepsTake
+            ? SSHTerminalIdentity(profileID: UUID(), folder: nil)
+            : nil
+        var madeTerminal: SSHTerminalViewController?
         super.init(
             root: root,
             themeStore: themeStore,
             content: PreviewHost.screenStack(root: root) {
                 // A channel that will not open leaves an empty window.
                 guard let channel else { return UIViewController() }
-                return SSHTerminalViewController(
+                let controller = SSHTerminalViewController(
                     channel: channel,
                     reconnect: {},
                     editHost: {},
@@ -93,10 +149,17 @@ final class SSHTerminalPreviewController: PreviewRootController {
                     dictationConnection: connection,
                     // No host to dial: a pane of another session is recorded, not opened.
                     rexPaneOpener: { readout.opened($0.blockID) },
-                    dictation: status == .dictation ? PreviewScriptedVoiceSession.dictation() : SSHTerminalDictation()
+                    dictation: dictation,
+                    terminalIdentity: previewIdentity
                 )
+                madeTerminal = controller
+                return controller
             }
         )
+        self.terminalController = madeTerminal
+        if let dictationStage, !dictationStage.usesRexPanes {
+            Self.applyDictationStage(dictationStage, to: dictation, connection: connection)
+        }
     }
 
     @available(*, unavailable)
@@ -129,15 +192,146 @@ final class SSHTerminalPreviewController: PreviewRootController {
         default: nil
         }
         playback = Task { @MainActor [weak self, drops] in
-            if status.isRex {
-                self?.consumption = await Self.playRexSession(
+            guard let self else { return }
+            if status.isRex || self.dictationStage?.usesRexPanes == true {
+                self.consumption = await Self.playRexSession(
                     on: channel, workload: status.measuresScroll ? Self.scrollWorkload(status) : nil, drops: drops,
                     panes: panes
                 )
+                if let stage = self.dictationStage, stage.usesRexPanes {
+                    await self.driveRexDictationPaneStage(stage, on: channel)
+                }
             } else {
-                self?.play(on: channel)
+                self.play(on: channel)
             }
         }
+        if dictationStage != nil, dictationStage != .show, dictationStage?.usesRexPanes != true {
+            view.accessibilityIdentifier = "screenshot.ready"
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard dictationStage == .show, !didPresentDictationShow else { return }
+        didPresentDictationShow = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self, let terminal = self.terminalController else { return }
+            terminal.updatePropertiesIfNeeded()
+            terminal.view.layoutIfNeeded()
+            terminal.presentDictationFinalPassChanges(from: terminal.dictationTail.finalPassShowButton)
+            self.view.accessibilityIdentifier = "screenshot.ready"
+        }
+    }
+
+    private static let dictationLongLiveCommitted = "okay so the nightly build broke again on the release branch. i looked at the logs this morning and the blinker is complaining about a duplicate symbol in the networking module. did someone merge the retreat patch twice. it looks like the same file got added to both targets which would explain it. can you check the project file and remove the extra reference. after that run the unit tests locally before you push because the cache on the build machine is stable and it will hide the problem. I would also bump the version number since the last tag was already uploaded to the store last week. if the tests pass open a pull request against main and tag me as a reviewer. Let's not touch the database migration today, that one needs a proper review from Prius. thanks and ping me in the channel"
+    private static let dictationLongLiveActive = "when it's green"
+    private static let dictationLongLiveFull = "\(dictationLongLiveCommitted) \(dictationLongLiveActive)"
+    private static let dictationLongFinal = "Okay, so the nightly build broke again on the release branch. I looked at the logs this morning and the linker is complaining about a duplicate symbol in the networking module. Did someone merge the retry patch twice? It looks like the same file got added to both targets, which would explain it. Can you check the project file and remove the extra reference? After that, run the unit tests locally before you push, because the cache on the build machine is stale and it will hide the problem. I would also bump the version number since the last tag was already uploaded to the store last week. If the tests pass, open a pull request against main and tag me as a reviewer. Let's not touch the database migration today; that one needs a proper review from Priya. Thanks, and ping me in the channel when it's green."
+
+    private static func applyDictationStage(
+        _ stage: DictationStage,
+        to dictation: SSHTerminalDictation,
+        connection: ServerConnection
+    ) {
+        let owner = SSHTerminalDictation.owner.rawValue
+        dictation.claim(connection: connection)
+        switch stage {
+        case .empty:
+            dictation.debugPublishLivePreview(committedText: "", activeText: "")
+        case .oneLine:
+            dictation.debugPublishLivePreview(
+                committedText: "Check the logs on the",
+                activeText: "build host"
+            )
+        case .threeLines:
+            dictation.debugPublishLivePreview(
+                committedText: "Check the logs on the build host and compare the networking module symbols against the last release tag",
+                activeText: "before we merge"
+            )
+        case .max:
+            dictation.debugPublishLivePreview(
+                committedText: dictationLongLiveCommitted,
+                activeText: dictationLongLiveActive
+            )
+        case .finishing:
+            dictation.debugPublishProcessingPreview(
+                text: "Check the logs on the build host and compare the networking module symbols against the last release tag before we merge"
+            )
+        case .busyLive:
+            dictation.debugPublishLivePreview(
+                committedText: "Run the unit tests locally before pushing and check the",
+                activeText: "linker warnings"
+            )
+        case .busyReview:
+            dictation.debugSetDraftText(dictationLongFinal)
+            dictation.manager.debugPublishFinalPass(
+                owner: owner,
+                liveText: dictationLongLiveFull,
+                finalText: dictationLongFinal,
+                phase: .settled
+            )
+        case .highlight:
+            dictation.debugSetDraftText(dictationLongFinal)
+            dictation.manager.debugPublishFinalPass(
+                owner: owner,
+                liveText: dictationLongLiveFull,
+                finalText: dictationLongFinal,
+                phase: .landing
+            )
+        case .notice, .show, .backToLive, .paneSwitchAway, .paneSwitchReturn, .topWithMinimap, .reconnectKeepsTake:
+            dictation.debugSetDraftText(dictationLongFinal)
+            dictation.manager.debugPublishFinalPass(
+                owner: owner,
+                liveText: dictationLongLiveFull,
+                finalText: dictationLongFinal,
+                phase: .settled
+            )
+        }
+    }
+
+    private func driveRexDictationPaneStage(
+        _ stage: DictationStage,
+        on channel: SSHTerminalChannel
+    ) async {
+        // Wait briefly for the first Rex pane ("block:preview-pi") to settle.
+        for _ in 0..<40 where channel.rex?.state.shown != "block:preview-pi" {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        terminalController?.syncDictationPane()
+        Self.applyDictationStage(stage, to: dictation, connection: previewConnection)
+        terminalController?.setNeedsUpdateProperties()
+        terminalController?.updatePropertiesIfNeeded()
+
+        if stage == .topWithMinimap {
+            try? await Task.sleep(for: .milliseconds(150))
+            terminalController?.rexMinimap.isAvailable = true
+            terminalController?.rexMinimap.setSwitching(true)
+            terminalController?.updateDictationTailPlacement()
+            terminalController?.view.layoutIfNeeded()
+            view.accessibilityIdentifier = "screenshot.ready"
+            return
+        }
+
+        // Switch away to pane 2 ("block:preview-logs"): bubble must hide while draft stays on pane 1.
+        _ = channel.rex?.show("block:preview-logs")
+        for _ in 0..<40 where channel.rex?.state.shown != "block:preview-logs" {
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        terminalController?.setNeedsUpdateProperties()
+        terminalController?.updatePropertiesIfNeeded()
+
+        if stage == .paneSwitchReturn {
+            // Switch back to pane 1 ("block:preview-pi"): bubble must reappear with pane 1's draft.
+            _ = channel.rex?.show("block:preview-pi")
+            for _ in 0..<40 where channel.rex?.state.shown != "block:preview-pi" {
+                try? await Task.sleep(for: .milliseconds(25))
+            }
+            terminalController?.setNeedsUpdateProperties()
+            terminalController?.updatePropertiesIfNeeded()
+        }
+        try? await Task.sleep(for: .milliseconds(150))
+        terminalController?.updateDictationTailPlacement()
+        view.accessibilityIdentifier = "screenshot.ready"
     }
 
     private func play(on channel: SSHTerminalChannel) {
@@ -158,7 +352,40 @@ final class SSHTerminalPreviewController: PreviewRootController {
                     .replacingOccurrences(of: "\u{1b}[201~", with: "")
                 channel?.event(.data(Data(text.utf8)))
             }, command: nil)
-            channel.event(.data(Data(dictationScreen("\u{1b}[").utf8)))
+            if let grid = terminalController?.gridView,
+               let geometry = grid.geometry(for: grid.bounds.size) {
+                channel.engine.resize(geometry)
+            }
+            let initialScreen: String
+            if dictationStage == .backToLive {
+                initialScreen = scrollbackScreen("\u{1b}[", lines: 120)
+            } else if dictationStage?.usesBusyBottomCursorScreen == true {
+                initialScreen = busyDictationScreen("\u{1b}[")
+            } else {
+                initialScreen = dictationScreen("\u{1b}[")
+            }
+            channel.event(.data(Data(initialScreen.utf8)))
+            if dictationStage == .backToLive {
+                channel.engine.scroll(rows: -30)
+                terminalController?.gridView?.drawFrame()
+            } else if dictationStage == .reconnectKeepsTake, let reconnected = try? SSHTerminalChannel() {
+                reconnected.opened(PreviewConnection { _ in }, command: nil)
+                if let grid = terminalController?.gridView,
+                   let geometry = grid.geometry(for: grid.bounds.size) {
+                    reconnected.engine.resize(geometry)
+                }
+                let esc = "\u{1b}["
+                reconnected.event(.data(Data(
+                    "\(esc)2J\(esc)H\(esc)2mReconnected to alex@mac-studio (new SSH channel)\(esc)0m\r\n\(esc)32malex@mac-studio\(esc)0m \(esc)34m~/oppi\(esc)0m\r\n\(esc)?2004h\(esc)1m\u{276F}\(esc)0m ".utf8
+                )))
+                terminalController?.replaceChannel(reconnected)
+            }
+            terminalController?.dictationBubblePlacedAtTop = nil
+            terminalController?.dictationBubbleHasMoved = false
+            terminalController?.lastAppliedDictationPlacement = nil
+            terminalController?.setNeedsUpdateProperties()
+            terminalController?.updatePropertiesIfNeeded()
+            terminalController?.updateDictationTailPlacement()
             return
         }
         channel.opened(PreviewConnection { [weak channel] bytes in
@@ -401,6 +628,29 @@ final class SSHTerminalPreviewController: PreviewRootController {
         ].joined()
     }
 
+    /// A busy terminal session (build output + Claude Code prompt on the last
+    /// row) so the cursor sits at the bottom and the dictation bubble lifts to
+    /// the top instead of hiding where Insert will paste.
+    private func busyDictationScreen(_ esc: String) -> String {
+        let logLines = (1...38).map { line in
+            let step = switch line % 4 {
+            case 0: "\(esc)32m\u{2713}\(esc)0m Suite \"NetworkingTests\" case \(line) passed (0.0\(line % 9)s)"
+            case 1: "\(esc)2m[build]\(esc)0m Compiling Oppi/Features/SSHTerminal/File\(line).swift"
+            case 2: "\(esc)33m[warn]\(esc)0m Checking symbol table in module group \(line)"
+            default: "\(esc)34m[git]\(esc)0m  comparing release-63 against main (chunk \(line))"
+            }
+            return "\(step)\r\n"
+        }.joined()
+        let rule = "\(esc)2m" + String(repeating: "\u{2500}", count: 44) + "\(esc)0m\r\n"
+        return [
+            "\(esc)2J\(esc)H",
+            logLines,
+            "\(esc)1m\u{25CF}\(esc)0m Ready to patch the linker target and rerun.\r\n",
+            rule,
+            "\(esc)?2004h\(esc)1m\u{276F}\(esc)0m ",
+        ].joined()
+    }
+
     private func statusScreen(_ esc: String) -> String {
         "\(esc)2J\(esc)H Allow running rg?  Yes  No  Always\r\n"
     }
@@ -437,11 +687,13 @@ final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
         .partialTranscript("Find"), .partialTranscript("Find the"), .partialTranscript("Find the flaky"),
         .partialTranscript("Find the flaky test"), .partialTranscript("Find the flaky test in the"),
         .partialTranscript("Find the flaky test in the terminal"),
-        .appendFinalTranscript("Find the flaky test in the terminal suite"),
+        .appendFinalTranscript("Find the flaky test in the terminal sweet"),
         .partialTranscript(" and"), .partialTranscript(" and fix it"), .partialTranscript(" and fix it with"),
         .partialTranscript(" and fix it with out"), .partialTranscript(" and fix it without adding"),
         .partialTranscript(" and fix it without adding retries"),
     ]
+
+    static let finalText = "Find the flaky test in the terminal suite and fix it without adding retries."
 
     /// The terminal's Dictate on a manager whose only recogniser is this one.
     static func dictation() -> SSHTerminalDictation {
@@ -450,7 +702,8 @@ final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
                 PreviewScriptedVoiceProvider(engine: .classicDictation),
                 PreviewScriptedVoiceProvider(engine: .modernSpeech),
             ]),
-            systemAccess: PreviewVoiceSystemAccess()
+            systemAccess: PreviewVoiceSystemAccess(),
+            showsFinalPassChanges: { true }
         ))
     }
 
@@ -478,7 +731,12 @@ final class PreviewScriptedVoiceSession: VoiceTranscriptionSession {
 
     func rebuildAudioCapture() async throws {}
 
-    func stop() async { end() }
+    func stop() async {
+        playback?.cancel()
+        eventSink.yield(.replaceFinalTranscript(Self.finalText, snap: true, committedText: Self.finalText, activeText: ""))
+        eventSink.finish()
+        levelSink.finish()
+    }
 
     func cancel() async { end() }
 

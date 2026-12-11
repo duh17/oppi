@@ -597,7 +597,6 @@
  "SSHTerminalBarPillTests": 0.021,
  "SSHTerminalBarPlacementTests": 0.005,
  "SSHTerminalCustomKeyTests": 0.009,
- "SSHTerminalDictationCommitterTests": 0,
  "SSHTerminalDictationTests": 0.148,
  "SSHTerminalDisplayLinkTests": 0.033,
  "SSHTerminalEngineRenderTests": 0.001,

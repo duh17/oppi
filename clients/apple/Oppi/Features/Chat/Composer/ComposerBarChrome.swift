@@ -788,10 +788,12 @@ final class ComposerDictationFailureView: UIView {
     private lazy var dismissButton = NoticeChrome.dismissButton(identifier: "composer.dictationFailure.dismiss") { [weak self] in
         self?.onDismiss?()
     }
-    private let finalPassRow = UIStackView()
-    private let finalPassLabel = UILabel()
-    let finalPassShowButton = UIButton(type: .system)
-    let finalPassUndoButton = UIButton(type: .system)
+    private let finalPassNotice = DictationFinalPassNoticeRowView(
+        identifierPrefix: "composer.dictation.finalPass",
+        adaptsForAccessibilityWidth: false
+    )
+    var finalPassShowButton: UIButton { finalPassNotice.showButton }
+    var finalPassUndoButton: UIButton { finalPassNotice.undoButton }
     private var finalPassLeadingConstraint: NSLayoutConstraint?
     private var finalPassTrailingConstraint: NSLayoutConstraint?
     private var failureConstraints: [NSLayoutConstraint] = []
@@ -886,52 +888,20 @@ final class ComposerDictationFailureView: UIView {
         ]
 
         // Final-pass inline notice row: "Final pass changed N word(s)  Show  Undo"
-        finalPassLabel.font = UIFont.preferredFont(forTextStyle: .footnote)
-        finalPassLabel.adjustsFontForContentSizeCategory = true
-        finalPassLabel.numberOfLines = 1
-        finalPassLabel.lineBreakMode = .byTruncatingTail
-        finalPassLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
-        finalPassLabel.setContentHuggingPriority(.required, for: .horizontal)
+        finalPassNotice.onShow = { [weak self] source in self?.onShowFinalPass?(source) }
+        finalPassNotice.onUndo = { [weak self] in self?.onUndoFinalPass?() }
+        finalPassNotice.isHidden = true
+        addSubview(finalPassNotice)
 
-        configureFinalPassButton(
-            finalPassShowButton,
-            title: "Show",
-            identifier: "composer.dictation.finalPass.show",
-            accessibilityLabel: "Show final pass changes"
-        ) { [weak self] in
-            guard let self else { return }
-            self.onShowFinalPass?(self.finalPassShowButton)
-        }
-        configureFinalPassButton(
-            finalPassUndoButton,
-            title: "Undo",
-            identifier: "composer.dictation.finalPass.undo",
-            accessibilityLabel: "Undo final pass changes"
-        ) { [weak self] in
-            self?.onUndoFinalPass?()
-        }
-
-        finalPassRow.axis = .horizontal
-        finalPassRow.alignment = .center
-        finalPassRow.spacing = 10
-        finalPassRow.translatesAutoresizingMaskIntoConstraints = false
-        for arranged in [finalPassLabel, finalPassShowButton, finalPassUndoButton] as [UIView] {
-            finalPassRow.addArrangedSubview(arranged)
-        }
-        finalPassRow.isHidden = true
-        addSubview(finalPassRow)
-
-        let leading = finalPassRow.leadingAnchor.constraint(equalTo: leadingAnchor, constant: finalPassHorizontalInset)
-        let trailing = finalPassRow.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -finalPassHorizontalInset)
+        let leading = finalPassNotice.leadingAnchor.constraint(equalTo: leadingAnchor, constant: finalPassHorizontalInset)
+        let trailing = finalPassNotice.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -finalPassHorizontalInset)
         finalPassLeadingConstraint = leading
         finalPassTrailingConstraint = trailing
         finalPassConstraints = [
             leading,
             trailing,
-            finalPassRow.topAnchor.constraint(equalTo: topAnchor),
-            finalPassRow.bottomAnchor.constraint(equalTo: bottomAnchor),
-            finalPassShowButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            finalPassUndoButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
+            finalPassNotice.topAnchor.constraint(equalTo: topAnchor),
+            finalPassNotice.bottomAnchor.constraint(equalTo: bottomAnchor),
         ]
 
         NSLayoutConstraint.activate(failureConstraints)
@@ -943,30 +913,6 @@ final class ComposerDictationFailureView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
-
-    private func configureFinalPassButton(
-        _ button: UIButton,
-        title: String,
-        identifier: String,
-        accessibilityLabel: String,
-        action: @escaping () -> Void
-    ) {
-        button.drawsComposerChrome()
-        var config = UIButton.Configuration.plain()
-        config.title = title
-        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 2, bottom: 6, trailing: 2)
-        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-            var outgoing = incoming
-            outgoing.font = UIFont.preferredFont(forTextStyle: .footnote).withWeight(.semibold)
-            return outgoing
-        }
-        button.configuration = config
-        button.accessibilityIdentifier = identifier
-        button.accessibilityLabel = accessibilityLabel
-        button.setContentHuggingPriority(.required, for: .horizontal)
-        button.setContentCompressionResistancePriority(.required, for: .horizontal)
-        button.addAction(UIAction { _ in action() }, for: .touchUpInside)
-    }
 
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -983,12 +929,12 @@ final class ComposerDictationFailureView: UIView {
         if finalPass {
             NSLayoutConstraint.deactivate(failureConstraints)
             failureStack.isHidden = true
-            finalPassRow.isHidden = false
+            finalPassNotice.isHidden = false
             NSLayoutConstraint.activate(finalPassConstraints)
             accessibilityIdentifier = "composer.dictation.finalPass"
         } else {
             NSLayoutConstraint.deactivate(finalPassConstraints)
-            finalPassRow.isHidden = true
+            finalPassNotice.isHidden = true
             failureStack.isHidden = false
             NSLayoutConstraint.activate(failureConstraints)
             accessibilityIdentifier = "composer.dictationFailure"
@@ -1012,10 +958,7 @@ final class ComposerDictationFailureView: UIView {
 
     func applyFinalPassNotice(summary: String, colors: ComposerThemeColors) {
         setMode(finalPass: true)
-        finalPassLabel.text = summary
-        finalPassLabel.textColor = colors.comment
-        finalPassShowButton.configuration?.baseForegroundColor = colors.blue
-        finalPassUndoButton.configuration?.baseForegroundColor = colors.blue
+        finalPassNotice.apply(summary: summary, colors: colors)
         backgroundColor = .clear
         isHidden = false
         invalidateIntrinsicContentSize()

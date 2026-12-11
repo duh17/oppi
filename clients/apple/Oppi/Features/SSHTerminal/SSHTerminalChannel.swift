@@ -420,6 +420,9 @@ final class SSHTerminalChannel {
     /// This terminal's screen is showing and the scene is active. The view
     /// reports it. A remote clipboard write is applied only then.
     @ObservationIgnored var isViewed = false
+    /// A terminal screen currently hosts this channel, independent of scene
+    /// phase (stays true while the device is locked on this terminal).
+    @ObservationIgnored var hasScreen = false
     /// The connection's cancellation, so a caller that must finish before the
     /// process suspends can wait for it.
     @ObservationIgnored private(set) var teardown: Task<Void, Never>?
@@ -546,10 +549,10 @@ final class SSHTerminalChannel {
             guard let self, self.presented == block else { return }
             self.copyToClipboard(text)
         }
-        made.onPictureChange = { [weak self] in self?.pictureChanged?(block) }
+        engines[block] = made
         if let colors { made.setColors(colors) }
         if let geometry = appliedGeometry { made.resize(geometry) }
-        engines[block] = made
+        made.onPictureChange = { [weak self] in self?.pictureChanged?(block) }
         return made
     }
 

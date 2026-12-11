@@ -532,6 +532,13 @@ final class VoiceInputManager {
         state = .recording
         markTranscriptPresentationChanged()
     }
+
+    /// Publishes a stopping/finishing preview with visible text for screenshots.
+    func debugPublishProcessingPreview(owner: String, text: String) {
+        debugPublishLivePreview(owner: owner, committedText: text, activeText: "")
+        state = .processing
+        markTranscriptPresentationChanged()
+    }
     #endif
 
     /// The person dismissed the failure notice (or its timer ran out).
@@ -633,28 +640,9 @@ final class VoiceInputManager {
         return base.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// The take as the recogniser last reported it, for a consumer that types it as it
-    /// comes (the terminal's Dictate): the text without the typewriter reveal, and how
-    /// many leading characters the recogniser has settled (on-device final results, or
-    /// the server's committed segments, which a server batch pass or the final
-    /// transcript can still correct).
-    struct RecognizedTranscript: Equatable {
-        let text: String
-        let settledCount: Int
-    }
-
-    var recognizedTranscript: RecognizedTranscript {
-        let raw = finalizedTranscript + volatileTranscript
-        let text = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        // Server and Cohere live updates replace the whole take; only their committed split is settled.
-        let settled = if replaceTranscriptState.isTracking {
-            replaceTranscriptState.committedVisiblePrefixLength(in: text)
-        } else if activeEngine == .serverDictation || activeEngine == .cohere {
-            0
-        } else {
-            finalizedTranscript.count - raw.prefix { $0.isWhitespace }.count
-        }
-        return RecognizedTranscript(text: text, settledCount: min(text.count, max(0, settled)))
+    /// The take as the recogniser last reported it, without the typewriter reveal.
+    var recognizedTranscriptText: String {
+        (finalizedTranscript + volatileTranscript).trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
     /// Visible volatile suffix in the current transcript preview.
@@ -1452,7 +1440,7 @@ final class VoiceInputManager {
         // the final text lands.
         let previewTranscript = currentTranscript
         // Telemetry measures the engine's live text, not the reveal lag.
-        let recognizedPreview = recognizedTranscript.text
+        let recognizedPreview = recognizedTranscriptText
         stoppingPresentation = (previewTranscript, currentTranscriptVolatileSuffixLength)
         typewriterAnimator.commitCurrentAnimation()
         logger.info("Stopping recording")
@@ -1468,7 +1456,7 @@ final class VoiceInputManager {
         // converter flush failure inside stop(). Stop alone owns this drain: it keeps
         // the text the take had and never overwrites the failed take with success.
         if let failure = captureFailure, failure.take == stoppingTake {
-            let heard = recognizedTranscript.text
+            let heard = recognizedTranscriptText
             recordFinalPass(
                 VoiceSessionFinalPass(result: .failed, fallback: .liveText),
                 durationMs: finalizeStart.elapsedMs(), stopPath: stopPath
@@ -2070,7 +2058,7 @@ final class VoiceInputManager {
         let failedTake = currentCaptureTakeIdentity()
         let failedSource = activeRecordingSource
         let failureGeneration = nextStartRequestID
-        let heard = recognizedTranscript.text
+        let heard = recognizedTranscriptText
         state = .processing
         clearActiveStartIdentity()
         if let failedTake, let failedSource {

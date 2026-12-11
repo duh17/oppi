@@ -613,6 +613,10 @@ final class SSHTerminalRexMinimapView: UIView {
     var isAvailable = false { didSet { if isAvailable != oldValue { updateVisibility(animated: true) } } }
     /// A switch is under way, whether or not there is a map to draw for it.
     private var isRevealed = false
+    /// Whether the minimap is currently showing over the top-right corner of the grid.
+    var isShown: Bool { isAvailable && isRevealed }
+    /// Runs whenever `isShown` changes, so top-anchored overlays stay below the minimap.
+    var onVisibilityChange: () -> Void = {}
     /// Counts reveals and hides, so a late fade completion or hide timer cannot act on a newer one.
     private var visibilityToken = 0
     private var hideTask: Task<Void, Never>?
@@ -692,6 +696,7 @@ final class SSHTerminalRexMinimapView: UIView {
             isHidden = false
             isUserInteractionEnabled = true
             accessibilityElementsHidden = false
+            onVisibilityChange()
             guard fades else {
                 layer.removeAllAnimations()
                 alpha = 1
@@ -705,6 +710,7 @@ final class SSHTerminalRexMinimapView: UIView {
         // A fading map is already gone for touches and VoiceOver.
         isUserInteractionEnabled = false
         accessibilityElementsHidden = true
+        onVisibilityChange()
         guard fades, !isHidden else {
             layer.removeAllAnimations()
             conceal()

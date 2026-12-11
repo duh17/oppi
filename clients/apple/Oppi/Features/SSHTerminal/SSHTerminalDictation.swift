@@ -1,51 +1,228 @@
 import UIKit
 
+/// Stable identity of a terminal pane for dictation draft storage: the
+/// registry's `SSHTerminalIdentity` (`profileID`, `folder`, `rexSession`)
+/// plus the optional Rex pane `blockID`. Drafts live while the registry holds
+/// the terminal or a screen shows it, and are cleared when the terminal closes,
+/// ends, or its screen leaves after Disconnect/drop.
+struct SSHTerminalDictationPaneKey: Hashable, Sendable {
+    enum Terminal: Hashable, Sendable {
+        case registered(SSHTerminalIdentity)
+        /// Fallback for standalone preview/test terminals without a saved host profile.
+        case ephemeral(UUID)
+    }
+
+    let terminal: Terminal
+    let blockID: String?
+
+    init(identity: SSHTerminalIdentity, blockID: String? = nil) {
+        self.terminal = .registered(identity)
+        self.blockID = blockID
+    }
+
+    init(terminal: Terminal, blockID: String? = nil) {
+        self.terminal = terminal
+        self.blockID = blockID
+    }
+}
+
+/// Shared session-scoped store for all terminal dictation drafts, per-pane
+/// discard buffers, and the single active take across terminal windows (iPad
+/// split view / Mac Catalyst). One `VoiceInputManager` runs at most one take at
+/// a time; keeping `activeTake` here ensures a live/finishing take renders only
+/// in its own pane and Stop always files into that pane whichever screen taps it.
+@MainActor @Observable
+final class SSHTerminalDictationDraftStore {
+    struct ActiveTake {
+        let token: Int
+        let paneKey: SSHTerminalDictationPaneKey
+        var textBeforeRecording: String?
+        /// Set when the screen that started this take left via Back while
+        /// `.processing` was still running, so `endComposer(generation:)` runs
+        /// as soon as the take finishes (leaving no stale owner).
+        var pendingEndGeneration: Int?
+        /// Take identity already dropped while async cancel drains.
+        var releasedTake: VoiceCaptureTakeIdentity?
+        /// Returns whether the terminal for `paneKey` is still held by the
+        /// registry or shown by a screen (`hasScreen`). Checked on settlement
+        /// so a final pass finishing after Disconnect + Back drops its draft.
+        var isTerminalAlive: (@MainActor () -> Bool)? = nil
+    }
+
+    static let shared = SSHTerminalDictationDraftStore()
+
+    var draftsByPane: [SSHTerminalDictationPaneKey: String] = [:]
+    var discardedByPane: [SSHTerminalDictationPaneKey: String] = [:]
+    @ObservationIgnored var discardTimeoutTasks: [SSHTerminalDictationPaneKey: Task<Void, Never>] = [:]
+    @ObservationIgnored var nextTakeToken = 0
+    /// The single active listening/processing take across all terminal screens.
+    var activeTake: ActiveTake?
+
+    func draft(for paneKey: SSHTerminalDictationPaneKey) -> String {
+        draftsByPane[paneKey] ?? ""
+    }
+
+    func setDraft(_ text: String, for paneKey: SSHTerminalDictationPaneKey) {
+        if text.isEmpty {
+            draftsByPane.removeValue(forKey: paneKey)
+        } else {
+            draftsByPane[paneKey] = text
+        }
+    }
+
+    func discarded(for paneKey: SSHTerminalDictationPaneKey) -> String? {
+        discardedByPane[paneKey]
+    }
+
+    /// Removes a single pane's waiting draft and its discard buffer.
+    func clearPane(_ paneKey: SSHTerminalDictationPaneKey) {
+        draftsByPane.removeValue(forKey: paneKey)
+        clearDiscarded(for: paneKey)
+    }
+
+    /// Clears a single pane's discard buffer and cancels its expiry timer.
+    func clearDiscarded(for paneKey: SSHTerminalDictationPaneKey) {
+        discardTimeoutTasks.removeValue(forKey: paneKey)?.cancel()
+        discardedByPane.removeValue(forKey: paneKey)
+    }
+
+    /// Removes every pane draft and discard buffer belonging to `identity`.
+    func clearTerminal(_ identity: SSHTerminalIdentity) {
+        clearTerminal(.registered(identity))
+    }
+
+    /// Removes every pane draft and discard buffer belonging to `terminal`.
+    func clearTerminal(_ terminal: SSHTerminalDictationPaneKey.Terminal) {
+        draftsByPane = draftsByPane.filter { $0.key.terminal != terminal }
+        for key in Array(discardedByPane.keys) where key.terminal == terminal {
+            clearDiscarded(for: key)
+        }
+    }
+
+    /// Observes `manager.state` while `activeTake?.token == token` and settles
+    /// `activeTake` (running any deferred `pendingEndGeneration`) as soon as
+    /// `manager.state` returns to `.idle` or `.error` — covering Stop,
+    /// auto-finished takes (length limit, interruption, engine loss), and async
+    /// cancel drains.
+    func watchActiveTakeSettlement(token: Int, manager: VoiceInputManager) {
+        guard activeTake?.token == token else { return }
+        if !manager.isPreparing, !manager.isRecording, !manager.isProcessing {
+            settleActiveTake(token: token, manager: manager)
+            return
+        }
+        withObservationTracking {
+            _ = manager.state
+        } onChange: { [weak self, weak manager] in
+            Task { @MainActor [weak self, weak manager] in
+                guard let self, let manager else { return }
+                self.watchActiveTakeSettlement(token: token, manager: manager)
+            }
+        }
+    }
+
+    func settleActiveTake(token: Int, manager: VoiceInputManager) {
+        guard let active = activeTake, active.token == token else { return }
+        activeTake = nil
+        if let isTerminalAlive = active.isTerminalAlive, !isTerminalAlive() {
+            clearTerminal(active.paneKey.terminal)
+        }
+        if let pendingGen = active.pendingEndGeneration {
+            manager.endComposer(generation: pendingGen)
+        }
+    }
+}
+
 /// The bottom bar's Dictate button: the composer's dictation pipeline
-/// (`ComposerShared`, `VoiceInputManager.shared`) with the terminal's shell as
-/// the text it fills. The engine is the person's Voice preference (on-device or
-/// server), read again at every start, and the microphone permission prompts
-/// are the manager's own.
+/// (`ComposerShared`, `VoiceInputManager.shared`) feeding a growing bubble
+/// over the terminal grid, rather than typing into the shell while speaking.
+/// The engine is the person's Voice preference (on-device or server), read
+/// again at every start, and the microphone permission prompts are the
+/// manager's own.
 ///
-/// Words reach the shell while the person speaks, but only once they are
-/// stable (`SSHTerminalDictationCommitter`): `type` gets each stable stretch,
-/// sent like the keyboard's own dictation (no Return), and the words still
-/// changing show in `provisional` above the bar, untyped. Stop types the rest
-/// of the final transcript. Nothing typed is ever taken back: a shell line
-/// cannot be edited like a text field, since backspacing over a guess would
-/// also erase what a program drew there (a suggestion, an agent's redrawn
-/// input box), so a later revision of typed words is not applied.
+/// Nothing reaches the PTY while a take runs: live words and the tentative tail
+/// accumulate in the bubble. At Stop, `VoiceInputManager` runs the same final
+/// pass as the chat composer and publishes `DictationFinalPassDiff`; the bubble
+/// displays the shared highlight and notice (Show / Undo) along with Insert,
+/// Send, Copy, and Dismiss (collapsing the bubble in place to
+/// `"Dictation discarded · Undo"`). Starting a new take while text waits in
+/// review appends to the waiting text, like the chat composer.
 ///
-/// A take belongs to the terminal on screen: switching terminals or leaving the
-/// screen drops it (`release`), so no more of its words land in a shell the
-/// person no longer sees.
+/// Drafts, per-pane discard buffers, and the single active take live in
+/// `draftStore`, keyed by `SSHTerminalDictationPaneKey`. Across multiple
+/// terminal windows (iPad/Mac), a live or finishing take renders only in the
+/// pane that started it, and Stop files into that pane whichever screen taps it.
 @MainActor @Observable
 final class SSHTerminalDictation {
     static let owner = ComposerShared.VoiceInputOwner.terminal
 
+    /// The bubble's current presentation, derived from the active take, the
+    /// active pane's unsent draft, or its short-lived discarded undo row. Nil
+    /// when the bubble should stay collapsed.
+    struct BubbleState: Equatable {
+        enum Mode: Equatable {
+            case listening
+            case processing
+            case review
+            case discarded
+        }
+
+        let mode: Mode
+        let text: String
+        let volatileSuffixLength: Int
+        let finalPass: VoiceFinalPassState?
+
+        var showsActions: Bool {
+            mode == .review && !text.isEmpty
+        }
+
+        var showsFinalPassNotice: Bool {
+            mode == .review && finalPass?.showsNotice == true
+        }
+    }
+
     @ObservationIgnored let manager: VoiceInputManager
-    /// Types the take's text into the terminal.
-    @ObservationIgnored var type: (String) -> Void = { _ in }
+    @ObservationIgnored let draftStore: SSHTerminalDictationDraftStore
     /// A take that could not start, with the reason.
     @ObservationIgnored var startFailed: (String) -> Void = { _ in }
-    /// The words of the running take not typed yet, which the recogniser may
-    /// still change. Empty between takes.
-    private(set) var provisional = ""
+    /// Builds a liveness predicate captured at take start to check on settle
+    /// whether the terminal is still held by the registry or a screen.
+    @ObservationIgnored var makeTerminalAliveCheck: () -> (@MainActor () -> Bool) = { { true } }
+    /// The currently shown terminal pane key (`SSHTerminalIdentity` + Rex `blockID`).
+    private(set) var activePaneKey = SSHTerminalDictationPaneKey(terminal: .ephemeral(UUID()), blockID: nil)
+    /// How long a dismissed draft stays restorable before expiring (nil never expires).
+    @ObservationIgnored var discardNoticeDuration: Duration? = .seconds(6)
     @ObservationIgnored private var generation: Int?
-    /// The running take's typing, from its start until Stop types the rest or the take ends.
-    @ObservationIgnored private var live: SSHTerminalDictationCommitter?
-    /// The last report `live` heard, so a refresh that changes nothing is not
-    /// counted as the recogniser repeating itself.
-    @ObservationIgnored private var lastHeard: VoiceInputManager.RecognizedTranscript?
-    /// The manager has run this terminal's take since `live` began.
-    @ObservationIgnored private var heldTake = false
-    /// Which take `follow` follows, so one take's late change cannot start a
-    /// second loop beside the next take's.
-    @ObservationIgnored private var followedTake = 0
-    /// Stop is waiting for the final transcript; the take's end is Stop's to handle.
-    @ObservationIgnored private var stopping = false
 
-    init(manager: VoiceInputManager = .shared) {
+    init(
+        manager: VoiceInputManager = .shared,
+        draftStore: SSHTerminalDictationDraftStore = SSHTerminalDictationDraftStore()
+    ) {
         self.manager = manager
+        self.draftStore = draftStore
+    }
+
+    /// The active pane's stopped take text held in review until Insert, Send,
+    /// Copy, or Dismiss clears it.
+    var draftText: String {
+        draftStore.draft(for: activePaneKey)
+    }
+
+    /// The active pane's dismissed draft held briefly behind
+    /// `"Dictation discarded · Undo"`, or nil for other panes / after expiry.
+    var discardedDraft: String? {
+        draftStore.discarded(for: activePaneKey)
+    }
+
+    /// Switches the active terminal pane. Cancels a still-listening/preparing
+    /// take belonging to the previous pane, lets a finishing take (`.processing`)
+    /// complete into its original pane's draft, hides the previous pane's review
+    /// bubble while preserving its draft, and reveals any waiting draft for `paneKey`.
+    func setActivePane(_ paneKey: SSHTerminalDictationPaneKey) {
+        guard paneKey != activePaneKey else { return }
+        if draftStore.activeTake?.paneKey == activePaneKey {
+            cancelRunningCaptureIfNeeded()
+        }
+        activePaneKey = paneKey
     }
 
     /// What the button draws. Read in `updateProperties`, so Observation
@@ -59,25 +236,123 @@ final class SSHTerminalDictation {
         ComposerShared.captureFailure(manager, owner: Self.owner)
     }
 
-    /// The button's one action: start a take, stop the one running (typing its
-    /// words), or cancel one still starting. Another owner's take blocks it.
+    /// The active final-pass state for this pane's current `draftText`, if any.
+    var finalPass: VoiceFinalPassState? {
+        let current = draftText
+        guard !current.isEmpty else { return nil }
+        return ComposerShared.finalPass(manager, owner: Self.owner, currentText: current)
+    }
+
+    /// Current bubble state for `activePaneKey`. Reads `manager` and
+    /// `draftStore` unconditionally so Observation tracks live transcript ticks,
+    /// stop processing, pane switches, discard timeouts, and every final-pass
+    /// phase transition inside `updateProperties()`.
+    var bubbleState: BubbleState? {
+        _ = manager.transcriptPresentationRevision
+        let currentDraft = draftStore.draft(for: activePaneKey)
+        let currentDiscarded = draftStore.discarded(for: activePaneKey)
+        let activeTake = draftStore.activeTake
+        let owns = ComposerShared.ownsVoiceInput(manager, owner: Self.owner)
+            && (activeTake?.releasedTake == nil || manager.currentCaptureTakeIdentity() != activeTake?.releasedTake)
+        // Strict match: a live or finishing take shows ONLY in the pane that started it,
+        // never on nil or in a second terminal window on iPad/Mac.
+        let takeMatchesPane = activeTake?.paneKey == activePaneKey
+        let isPreparing = manager.isPreparing
+        let isRecording = manager.isRecording
+        let isProcessing = manager.isProcessing
+        let liveText = manager.currentTranscript
+        let liveVolatile = ComposerShared.volatileSuffixLength(manager: manager, owner: Self.owner)
+        let prefix = activeTake?.textBeforeRecording ?? ""
+        let activeFinalPass = ComposerShared.finalPass(manager, owner: Self.owner, currentText: currentDraft)
+
+        if owns && takeMatchesPane && (isPreparing || isRecording) {
+            let shownText = liveText.isEmpty ? currentDraft : prefix + liveText
+            return BubbleState(
+                mode: .listening,
+                text: shownText,
+                volatileSuffixLength: liveText.isEmpty ? 0 : liveVolatile,
+                finalPass: nil
+            )
+        }
+        if owns && takeMatchesPane && isProcessing {
+            let shownText = liveText.isEmpty ? currentDraft : prefix + liveText
+            return BubbleState(
+                mode: .processing,
+                text: shownText,
+                volatileSuffixLength: liveText.isEmpty ? 0 : liveVolatile,
+                finalPass: nil
+            )
+        }
+        if !currentDraft.isEmpty {
+            return BubbleState(
+                mode: .review,
+                text: currentDraft,
+                volatileSuffixLength: 0,
+                finalPass: activeFinalPass
+            )
+        }
+        if currentDiscarded != nil {
+            return BubbleState(
+                mode: .discarded,
+                text: "",
+                volatileSuffixLength: 0,
+                finalPass: nil
+            )
+        }
+        return nil
+    }
+
+    /// Text ready for Insert, Send, Copy, or Dismiss on `activePaneKey`: only
+    /// when a stopped take has text waiting in review (never while listening,
+    /// finishing, or viewing another pane).
+    var pendingActionText: String? {
+        guard let state = bubbleState, state.showsActions else { return nil }
+        return state.text
+    }
+
+    /// The button's one action: start a take (appending to any waiting text on
+    /// the current pane), stop the one running (filing it under the pane that
+    /// started it, whichever terminal window tapped Stop), or cancel one still
+    /// starting. Another owner's take blocks it.
     func toggle(connection: ServerConnection?, responder: UIResponder? = nil) async {
         guard ComposerShared.canControlVoiceInput(manager, owner: Self.owner) else { return }
         switch ComposerShared.micTapAction(for: manager.state) {
         case .start:
             await start(connection: connection, responder: responder)
         case .stop:
-            stopping = true
-            var final = ""
+            let store = draftStore
+            let manager = manager
+            let token = store.activeTake?.token
+            let paneKey = store.activeTake?.paneKey ?? activePaneKey
             await ComposerShared.stopVoiceInput(
-                manager: manager, setText: { final = $0 }, getTextBeforeRecording: { nil }, setTextBeforeRecording: { _ in }
+                manager: manager,
+                setText: { final in
+                    Self.acceptFinishedTake(final, token: token, paneKey: paneKey, in: store)
+                },
+                getTextBeforeRecording: { store.activeTake?.textBeforeRecording },
+                setTextBeforeRecording: { value in
+                    if let token, store.activeTake?.token == token {
+                        store.activeTake?.textBeforeRecording = value
+                    }
+                }
             )
-            stopping = false
-            finish(final)
+            // Settle immediately if Stop already returned `manager.state` to idle;
+            // otherwise `watchActiveTakeSettlement` settles when `.processing` ends.
+            if let token {
+                store.watchActiveTakeSettlement(token: token, manager: manager)
+            }
         case .cancelPreparing:
-            endLive()
+            let store = draftStore
+            let token = store.activeTake?.token
+            if let token, store.activeTake?.token == token {
+                let pendingGen = store.activeTake?.pendingEndGeneration
+                store.activeTake = nil
+                if let pendingGen { manager.endComposer(generation: pendingGen) }
+            }
             await ComposerShared.cancelVoiceInput(
-                manager: manager, setTextBeforeRecording: { _ in }, setSuppressKeyboard: { _ in }
+                manager: manager,
+                setTextBeforeRecording: { _ in },
+                setSuppressKeyboard: { _ in }
             )
         case .ignore:
             break
@@ -85,68 +360,173 @@ final class SSHTerminalDictation {
     }
 
     private func start(connection: ServerConnection?, responder: UIResponder?) async {
-        live = SSHTerminalDictationCommitter()
-        followedTake += 1
-        follow(take: followedTake)
+        // Starting a new take ends Undo for this pane's dismissed draft immediately
+        // so tapping Undo while the take starts cannot restore text that Stop overwrites.
+        clearDiscardedDraft()
+        let paneKey = activePaneKey
+        let store = draftStore
+        let manager = manager
+        let baseText = store.draft(for: paneKey)
+        store.nextTakeToken += 1
+        let token = store.nextTakeToken
+        store.activeTake = .init(
+            token: token,
+            paneKey: paneKey,
+            textBeforeRecording: nil,
+            pendingEndGeneration: nil,
+            releasedTake: nil,
+            isTerminalAlive: makeTerminalAliveCheck()
+        )
         let keyboardLanguage = KeyboardLanguageResolver.shared.resolveForTake(responder: responder)
         do {
             try await ComposerShared.startVoiceInput(
                 manager: manager,
                 keyboardLanguage: keyboardLanguage,
                 owner: Self.owner,
-                baseText: "",
-                setTextBeforeRecording: { _ in },
+                baseText: baseText,
+                getText: { store.draft(for: paneKey) },
+                setText: { text in
+                    Self.acceptFinishedTake(text, token: token, paneKey: paneKey, in: store)
+                },
+                setTextBeforeRecording: { value in
+                    if store.activeTake?.token == token {
+                        store.activeTake?.textBeforeRecording = value
+                    }
+                },
                 setSuppressKeyboard: { _ in },
                 getFocusRequestID: { 0 },
                 setFocusRequestID: { _ in },
                 prepare: { [weak self] in self?.claim(connection: connection) }
             )
+            // Observe `manager.state` returning to idle/error so Stop AND
+            // auto-finished takes (length limit, interruption, engine loss)
+            // always settle `activeTake` and any deferred `pendingEndGeneration`.
+            store.watchActiveTakeSettlement(token: token, manager: manager)
         } catch is CancellationError {
-            endLive()
+            store.watchActiveTakeSettlement(token: token, manager: manager)
         } catch {
-            endLive()
+            store.watchActiveTakeSettlement(token: token, manager: manager)
             startFailed(error.localizedDescription)
         }
     }
 
-    /// Feeds each new report of this terminal's take to `live` and types what
-    /// became stable, until the take ends.
-    private func follow(take: Int) {
-        guard live != nil, take == followedTake else { return }
-        let heard = withObservationTracking {
-            ComposerShared.ownsVoiceInput(manager, owner: Self.owner) ? manager.recognizedTranscript : nil
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.follow(take: take) }
+    private static func acceptFinishedTake(
+        _ text: String,
+        token: Int?,
+        paneKey: SSHTerminalDictationPaneKey,
+        in store: SSHTerminalDictationDraftStore
+    ) {
+        if let token, store.activeTake?.token != token { return }
+        store.setDraft(text.trimmingCharacters(in: .whitespacesAndNewlines), for: paneKey)
+    }
+
+    /// Copies the active pane's bubble text to the pasteboard without writing to
+    /// the PTY, then collapses the bubble.
+    @discardableResult
+    func copy(writePasteboard: (String) -> Void = { UIPasteboard.general.string = $0 }) -> Bool {
+        guard let text = pendingActionText else { return false }
+        writePasteboard(text)
+        clearDiscardedDraft()
+        clearDraft()
+        return true
+    }
+
+    /// Discards the active pane's unsent review draft while holding it briefly
+    /// in place behind `"Dictation discarded · Undo"` until timeout.
+    @discardableResult
+    func discardDraft() -> Bool {
+        guard let text = pendingActionText else { return false }
+        let paneKey = activePaneKey
+        let store = draftStore
+        store.discardTimeoutTasks.removeValue(forKey: paneKey)?.cancel()
+        store.setDraft("", for: paneKey)
+        store.discardedByPane[paneKey] = text
+        guard let duration = discardNoticeDuration else { return true }
+        store.discardTimeoutTasks[paneKey] = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: duration)
+            guard !Task.isCancelled else { return }
+            if let self, self.activePaneKey == paneKey {
+                self.clearDiscardedDraft()
+            } else {
+                store.clearDiscarded(for: paneKey)
+            }
         }
-        if let heard {
-            heldTake = true
-            guard heard != lastHeard, var committer = live else { return }
-            lastHeard = heard
-            let chunk = committer.hear(heard.text, settled: heard.settledCount)
-            live = committer
-            provisional = committer.provisional
-            if !chunk.isEmpty { type(chunk) }
-        } else if heldTake, !stopping {
-            // The take ended without Stop (it failed, or another screen took the
-            // microphone): what was typed stays, and nothing more is.
-            endLive()
+        return true
+    }
+
+    /// Restores the active pane's dismissed draft back into the review bubble.
+    @discardableResult
+    func restoreDiscardedDraft() -> Bool {
+        guard let text = draftStore.discarded(for: activePaneKey) else { return false }
+        draftStore.clearDiscarded(for: activePaneKey)
+        draftStore.setDraft(text, for: activePaneKey)
+        return true
+    }
+
+    /// Drops the active pane's pending discarded-draft undo buffer immediately.
+    func clearDiscardedDraft() {
+        draftStore.clearDiscarded(for: activePaneKey)
+        if draftText.isEmpty, manager.currentComposerFinalPass?.source == Self.owner.rawValue {
+            manager.clearFinalPass()
         }
     }
 
-    /// Stop's end of the take: types what of `final` is not in the shell yet.
-    private func finish(_ final: String) {
-        guard var committer = live else { return }
-        endLive()
-        let tail = committer.finish(final)
-        if !tail.isEmpty { type(tail) }
+    /// Undoes the active final pass, restoring the live transcript in the active pane's bubble.
+    @discardableResult
+    func undoFinalPass() -> Bool {
+        guard finalPass != nil, let restored = manager.undoFinalPass() else { return false }
+        draftStore.setDraft(restored, for: activePaneKey)
+        return true
     }
 
-    private func endLive() {
-        live = nil
-        lastHeard = nil
-        heldTake = false
-        if !provisional.isEmpty { provisional = "" }
+    /// Clears the active pane's draft text and any matching final-pass state,
+    /// collapsing the bubble without disturbing other panes' drafts.
+    func clearDraft() {
+        if draftStore.activeTake?.paneKey == activePaneKey {
+            draftStore.activeTake?.textBeforeRecording = nil
+        }
+        draftStore.setDraft("", for: activePaneKey)
+        if manager.currentComposerFinalPass?.source == Self.owner.rawValue {
+            manager.clearFinalPass()
+        }
     }
+
+    #if DEBUG
+    /// Sets a pane's stopped bubble draft text directly for screenshot previews.
+    func debugSetDraftText(_ text: String, forPane paneKey: SSHTerminalDictationPaneKey? = nil) {
+        draftStore.setDraft(text, for: paneKey ?? activePaneKey)
+    }
+
+    /// Publishes a live (`.recording`) preview owned by the active pane for screenshot previews.
+    func debugPublishLivePreview(committedText: String, activeText: String) {
+        draftStore.nextTakeToken += 1
+        draftStore.activeTake = .init(
+            token: draftStore.nextTakeToken,
+            paneKey: activePaneKey,
+            textBeforeRecording: nil,
+            pendingEndGeneration: nil,
+            releasedTake: nil
+        )
+        manager.debugPublishLivePreview(
+            owner: Self.owner.rawValue,
+            committedText: committedText,
+            activeText: activeText
+        )
+    }
+
+    /// Publishes a finishing (`.processing`) live preview owned by the active pane for screenshot previews.
+    func debugPublishProcessingPreview(text: String) {
+        draftStore.nextTakeToken += 1
+        draftStore.activeTake = .init(
+            token: draftStore.nextTakeToken,
+            paneKey: activePaneKey,
+            textBeforeRecording: nil,
+            pendingEndGeneration: nil,
+            releasedTake: nil
+        )
+        manager.debugPublishProcessingPreview(owner: Self.owner.rawValue, text: text)
+    }
+    #endif
 
     /// Points the shared manager at this server (the server engine's
     /// credentials and dictionary) and at the current engine preference. A
@@ -164,172 +544,48 @@ final class SSHTerminalDictation {
         )
     }
 
-    /// Drops this terminal's take, if one runs, and gives the manager back.
-    func release() {
-        endLive()
+    private func cancelRunningCaptureIfNeeded() {
+        guard ComposerShared.ownsVoiceInput(manager, owner: Self.owner),
+              manager.isPreparing || manager.isRecording else { return }
         let take = ComposerShared.takeIdentityForDismissedComposer(manager: manager, generation: generation)
-        if let generation {
-            manager.endComposer(generation: generation)
-            self.generation = nil
+        draftStore.nextTakeToken += 1
+        let pendingGen = draftStore.activeTake?.pendingEndGeneration
+        draftStore.activeTake = take.map {
+            .init(
+                token: draftStore.nextTakeToken,
+                paneKey: activePaneKey,
+                textBeforeRecording: nil,
+                pendingEndGeneration: pendingGen,
+                releasedTake: $0
+            )
         }
         let manager = manager
-        Task { await ComposerShared.cancelVoiceInputOnDismiss(manager: manager, matching: take) }
-    }
-}
-
-/// What of a running take reaches the shell, and when. A recogniser revises
-/// the end of what it heard, and a shell line cannot take typed words back, so
-/// a word is typed only once it is stable:
-///
-/// - the recogniser settled it (`settled`: on-device final results, the
-///   server's committed segments), or
-/// - it was the same, with the same words before it and another after it, in
-///   the last `agreement` reports.
-///
-/// Each `hear` returns the text between the last typed word and the newest
-/// stable one, spaces and punctuation as the recogniser wrote them, and
-/// `provisional` keeps the words after it. Words stay as typed: when the
-/// recogniser later revises one, typing goes on after the part of the new text
-/// that lines up with what was typed (`resume`), so a corrected, merged, or
-/// split word is neither typed twice nor skipped past its neighbours. Text that
-/// only grew onto the last typed word (a comma, a full stop, a changed
-/// capital) is added to it. A line break or control character stops live
-/// typing there; `finish` types the rest of the final transcript, which goes
-/// through the paste confirmation.
-///
-/// Chinese and Japanese write no spaces, so each of their characters is a word
-/// of its own.
-struct SSHTerminalDictationCommitter {
-    /// Reports a word must survive, unchanged and followed by another, to be
-    /// typed before the recogniser settles it.
-    static let agreement = 3
-
-    /// The stable start of the take that the shell has, as the recogniser
-    /// spelled it when it last moved. After a revision of typed words it is
-    /// spelled as the recogniser revised it, not as the shell shows it.
-    private(set) var typed = ""
-    /// The take's words that are not typed yet, as last heard.
-    private(set) var provisional = ""
-    private var recent: [[Substring]] = []
-
-    /// A report of the whole take so far, whose first `settled` characters the
-    /// recogniser will not revise. Returns the text to type now.
-    mutating func hear(_ text: String, settled: Int) -> String {
-        let words = Self.words(in: text)
-        recent.append(words.map { text[$0] })
-        if recent.count > Self.agreement { recent.removeFirst() }
-        let settledEnd = text.index(text.startIndex, offsetBy: max(0, min(settled, text.count)))
-        var stable = max(words.prefix { $0.upperBound <= settledEnd }.count, Self.agreedWords(recent))
-        let typable = text.firstIndex(where: Self.isControl) ?? text.endIndex
-        while stable > 0, words[stable - 1].upperBound > typable { stable -= 1 }
-        var untyped = Self.resume(after: typed, in: text, words: words)
-        var chunk = ""
-        if stable > 0, untyped < words[stable - 1].upperBound {
-            let end = words[stable - 1].upperBound
-            chunk = String(text[untyped..<end])
-            typed = String(text[..<end])
-            untyped = end
+        let store = draftStore
+        let cancelToken = draftStore.nextTakeToken
+        store.watchActiveTakeSettlement(token: cancelToken, manager: manager)
+        Task {
+            await ComposerShared.cancelVoiceInputOnDismiss(manager: manager, matching: take)
+            store.watchActiveTakeSettlement(token: cancelToken, manager: manager)
         }
-        provisional = text[untyped...].trimmingCharacters(in: .whitespacesAndNewlines)
-        return chunk
     }
 
-    /// The final transcript: returns the rest of it to type.
-    mutating func finish(_ text: String) -> String {
-        let words = Self.words(in: text)
-        provisional = ""
-        guard let end = words.last?.upperBound else { return "" }
-        let resume = Self.resume(after: typed, in: text, words: words)
-        guard resume < end else { return "" }
-        typed = String(text[..<end])
-        return String(text[resume..<end])
-    }
-
-    /// Where the text not typed yet starts in `text`: just past the stretch
-    /// that lines up with `typed`. A word revised after it was typed stays as
-    /// typed, so the rest of that word is skipped and typing resumes at the
-    /// space after it.
-    static func resume(after typed: String, in text: String, words: [Range<String.Index>]) -> String.Index {
-        if text.hasPrefix(typed) { return text.index(text.startIndex, offsetBy: typed.count) }
-        let (end, exact) = alignedEnd(of: typed, in: text)
-        // Same letters (only the case changed): what follows grew onto the typed word.
-        if exact { return end }
-        if let word = words.first(where: { $0.lowerBound < end && end < $0.upperBound }) { return word.upperBound }
-        // Back to the end of the last word before it, so the space before the next word is typed.
-        return words.last { $0.upperBound <= end }?.upperBound ?? text.startIndex
-    }
-
-    /// The end of the start of `text` closest to `typed`, letters compared
-    /// without case, and whether they match exactly. Past their shared start,
-    /// an edit distance in which `text` may end anywhere: revisions are near
-    /// the end of what was typed, so the table stays small.
-    private static func alignedEnd(of typed: String, in text: String) -> (String.Index, exact: Bool) {
-        let a = typed.map { $0.lowercased() }
-        let b = text.map { $0.lowercased() }
-        var shared = 0
-        while shared < a.count, shared < b.count, a[shared] == b[shared] { shared += 1 }
-        guard shared < a.count else { return (text.index(text.startIndex, offsetBy: shared), true) }
-        var previous = Array(0...(b.count - shared))
-        var current = previous
-        for i in shared..<a.count {
-            current[0] = i - shared + 1
-            for j in shared..<b.count {
-                let column = j - shared + 1
-                current[column] = min(
-                    previous[column - 1] + (a[i] == b[j] ? 0 : 1),
-                    previous[column] + 1,
-                    current[column - 1] + 1
-                )
+    /// Cancels a still-starting or listening take owned by this terminal when
+    /// leaving, lets a finishing take (`.processing`) complete into its pane's
+    /// draft (ending `composerGeneration` as soon as processing settles so no
+    /// stale owner lingers), and keeps finished drafts in `draftStore`.
+    func release() {
+        if draftStore.activeTake?.paneKey == activePaneKey {
+            cancelRunningCaptureIfNeeded()
+        }
+        if let generation {
+            if manager.isProcessing, draftStore.activeTake?.paneKey == activePaneKey {
+                draftStore.activeTake?.pendingEndGeneration = generation
+                self.generation = nil
+            } else {
+                manager.endComposer(generation: generation)
+                self.generation = nil
             }
-            swap(&previous, &current)
         }
-        let best = previous.indices.min { previous[$0] < previous[$1] } ?? 0
-        return (text.index(text.startIndex, offsetBy: shared + best), false)
-    }
-
-    /// Leading words every one of the last `agreement` reports has, each
-    /// followed by another word in all of them.
-    private static func agreedWords(_ recent: [[Substring]]) -> Int {
-        guard recent.count == agreement, let shortest = recent.map(\.count).min() else { return 0 }
-        var count = 0
-        while count < shortest - 1, recent.allSatisfy({ $0[count] == recent[0][count] }) { count += 1 }
-        return count
-    }
-
-    /// The words of `text`: runs between spaces, with each Chinese or Japanese
-    /// character a word of its own.
-    static func words(in text: String) -> [Range<String.Index>] {
-        var words: [Range<String.Index>] = []
-        var start: String.Index?
-        var index = text.startIndex
-        while index < text.endIndex {
-            let next = text.index(after: index)
-            let character = text[index]
-            if character.isWhitespace || isUnspaced(character) {
-                if let open = start { words.append(open..<index) }
-                start = nil
-                if !character.isWhitespace { words.append(index..<next) }
-            } else if start == nil {
-                start = index
-            }
-            index = next
-        }
-        if let open = start { words.append(open..<text.endIndex) }
-        return words
-    }
-
-    /// Han, kana, CJK punctuation, and full-width forms.
-    private static func isUnspaced(_ character: Character) -> Bool {
-        guard let scalar = character.unicodeScalars.first else { return false }
-        if scalar.properties.isIdeographic { return true }
-        return switch scalar.value {
-        case 0x3000...0x30FF, 0x31F0...0x31FF, 0xFF00...0xFFEF: true
-        default: false
-        }
-    }
-
-    private static func isControl(_ character: Character) -> Bool {
-        character.unicodeScalars.contains { $0.value < 0x20 || $0.value == 0x7F }
     }
 }
 

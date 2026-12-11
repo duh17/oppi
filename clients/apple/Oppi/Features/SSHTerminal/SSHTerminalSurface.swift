@@ -243,6 +243,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// placement, so it goes where a tapped chat link's would), or one of
     /// the hold menu's pane items.
     var open: (SSHTerminalOpenTarget, PaneOpenPlacement?) -> Void = { _, _ in }
+    /// Runs when output arrives for the shown pane or a new frame draws, so
+    /// overlays anchored clear of the cursor can re-check their placement.
+    var onPictureChange: () -> Void = {}
     private var highlightClear: Task<Void, Never>?
     private var highlightGeneration = 0
     private var isSyncingHistoryScroll = false
@@ -650,24 +653,6 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
 
     func deleteBackward() {
         applyTextInput(textInputStorage.deleteBackward(hardwareKeysDown: ignoresSoftwareKeyEcho))
-    }
-
-    /// Types dictated words into the shell: one write, no Return, no one-shot
-    /// modifier, and the paste confirmation for text that could run a command.
-    /// A program that asked for bracketed paste gets them bracketed, so it
-    /// inserts them as text instead of reading keys; otherwise, and for text
-    /// that starts with punctuation (it grows the word before the cursor, and a
-    /// program may set a paste apart: pi spaces off a pasted path), they are
-    /// typed as keys. The keyboard's document then starts over.
-    func typeDictation(_ text: String) {
-        resetTextInput()
-        let attaches = text.first.map { $0.isPunctuation || $0.isSymbol } ?? false
-        if channel.engine.bracketedPaste, !attaches, !SSHTerminalEngine.pasteNeedsConfirmation(text) {
-            try? channel.paste(text)
-        } else {
-            applyTextInput([.edit(deleting: 0, text: text)])
-        }
-        resetTextInput()
     }
 
     /// Writes what the keyboard's document produced. Whenever the shell's
@@ -1521,6 +1506,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         guard block == channel.presented || (block != nil && block == panePreview.block) else { return }
         needsPaint = true
         requestDisplayLink()
+        if block == channel.presented {
+            onPictureChange()
+        }
     }
 
     private func updatePaneStepping() {
@@ -2070,6 +2058,7 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
                 paintedChangeCount = changes
                 // Only a frame that was drawn can be the new pane's screen.
                 paneTransition.frameDrawn()
+                onPictureChange()
             }
         }
         // The incoming side of a swipe is a pane of its own, on its own engine:

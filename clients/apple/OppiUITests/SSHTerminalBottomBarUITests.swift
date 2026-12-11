@@ -138,13 +138,14 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
     }
 
     /// Dictate over a scripted recogniser (`ssh-terminal-dictation`, a shell
-    /// that asked for bracketed paste): stable words reach the host while the
-    /// take still listens, the words still changing show above the bar, and
-    /// Stop types the rest. Nothing sent is a backspace or a Return.
+    /// that asked for bracketed paste): nothing reaches the host while the take
+    /// listens, the bubble grows with live words, Stop shows the final text and
+    /// Insert / Send / Copy actions, and Insert pastes once bracketed with no
+    /// Return and collapses the bubble.
     ///
     /// With `OPPI_DICTATION_SHOTS` set (pass `TEST_RUNNER_OPPI_DICTATION_SHOTS=<dir>`),
     /// a frame every half second of the take is written there as a PNG.
-    func testDictateTypesStableWordsWhileTheTakeListens() {
+    func testDictateGrowsBubbleThenPastesOnceOnInsert() {
         launch(screen: "ssh-terminal-dictation")
         let dictate = element("sshTerminal.bar.dictate")
         XCTAssertTrue(dictate.waitUntilExists(timeout: 10))
@@ -163,30 +164,40 @@ final class SSHTerminalBottomBarUITests: XCTestCase, PreviewUITestCase {
         dictate.tap()
 
         let tail = element("sshTerminal.dictationTail")
-        XCTAssertTrue(tail.waitUntilExists(timeout: 5), "the words being heard show above the bar")
-        let bracketed = "1B 5B 32 30 30 7E"
-        var typedWhileListening = false
+        XCTAssertTrue(tail.waitUntilExists(timeout: 5), "the dictation bubble appears at take start")
+        let bubbleText = element("sshTerminal.dictation.text")
+        XCTAssertTrue(bubbleText.waitUntilExists(timeout: 5), "the bubble text element appears")
         let deadline = Date().addingTimeInterval(14)
-        while Date() < deadline, !(tail.exists && tail.label.hasSuffix("adding retries")) {
+        while Date() < deadline, !(bubbleText.exists && bubbleText.label.hasSuffix("adding retries")) {
             shoot()
-            if sent.label.contains(bracketed), dictate.label == "Stop dictation" { typedWhileListening = true }
+            XCTAssertEqual(sent.label, "none", "nothing reaches the PTY while dictating: \(sent.label)")
             RunLoop.current.run(until: Date().addingTimeInterval(0.5))
         }
-        XCTAssertTrue(typedWhileListening, "stable words reach the shell, bracketed, while the take listens: \(sent.label)")
-        XCTAssertTrue(tail.label.hasSuffix("adding retries"), "the last phrase is still a guess: \(tail.label)")
+        XCTAssertTrue(bubbleText.label.hasSuffix("adding retries"), "the whole live take stays in the bubble: \(bubbleText.label)")
+        XCTAssertEqual(sent.label, "none", "still nothing sent to PTY before Stop")
         attachScreenshot("dictation-listening")
 
         dictate.tap()
-        XCTAssertTrue(tail.waitUntilGone(timeout: 5))
+        let insert = app.buttons["sshTerminal.dictation.insert"]
+        let send = app.buttons["sshTerminal.dictation.send"]
+        let copy = app.buttons["sshTerminal.dictation.copy"]
+        XCTAssertTrue(insert.waitUntilExists(timeout: 5), "Insert appears after Stop")
+        XCTAssertTrue(send.exists, "Send appears after Stop")
+        XCTAssertTrue(copy.exists, "Copy appears after Stop")
         XCTAssertTrue(waitFor(dictate.label == "Dictate"))
+        XCTAssertEqual(sent.label, "none", "Stop alone sends nothing to the PTY")
         shoot()
         attachScreenshot("dictation-stopped")
+
+        insert.tap()
+        XCTAssertTrue(tail.waitUntilGone(timeout: 5), "bubble collapses after Insert")
+        let bracketedStart = "1B 5B 32 30 30 7E"
+        let bracketedEnd = "1B 5B 32 30 31 7E"
+        XCTAssertTrue(waitFor(sent.label.hasPrefix(bracketedStart) && sent.label.hasSuffix(bracketedEnd)),
+                      "Insert sends one bracketed paste: \(sent.label)")
         let bytes = sent.label.split(separator: " ")
         XCTAssertFalse(bytes.contains("7F") || bytes.contains("08") || bytes.contains("0D") || bytes.contains("0A"),
                        "no backspace and no Return: \(sent.label)")
-        // "with", a guess the recogniser replaced by "without", is never sent as a word of its own.
-        let withAlone = "20 77 69 74 68 1B"
-        XCTAssertFalse(sent.label.contains(withAlone), "a dropped guess was typed: \(sent.label)")
         assertRunning()
     }
 

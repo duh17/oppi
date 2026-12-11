@@ -73,6 +73,17 @@ final class SSHTerminalConnectSession {
     private var task: Task<Void, Never>?
     private var runID = UUID()
     @ObservationIgnored let registry: SSHTerminalRegistry
+
+    /// Registry identity for `channel` (`profileID`, `folder`, `rexSession`),
+    /// or nil before a host profile is known.
+    func terminalIdentity(for channel: SSHTerminalChannel) -> SSHTerminalIdentity? {
+        guard let profileID = connectedProfile?.id else { return nil }
+        return SSHTerminalIdentity(
+            profileID: profileID,
+            folder: folder,
+            rexSession: channel.rex?.sessionID ?? rexPane?.sessionID
+        )
+    }
     /// Where profiles and saved passwords live. Tests pass a store over their
     /// own defaults and an in-memory keychain.
     @ObservationIgnored private let profileStore: @Sendable () -> SSHTerminalProfileStore

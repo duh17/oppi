@@ -344,7 +344,14 @@ final class SSHTerminalTextBannerView: UIView {
     /// retry where it shows instead of hunting for the action elsewhere.
     struct Action {
         let title: String
+        let color: UIColor?
         let handler: () -> Void
+
+        init(title: String, color: UIColor? = nil, handler: @escaping () -> Void) {
+            self.title = title
+            self.color = color
+            self.handler = handler
+        }
     }
 
     private let material = UIVisualEffectView(effect: UIBlurEffect(style: .systemMaterial))
@@ -367,16 +374,27 @@ final class SSHTerminalTextBannerView: UIView {
         label.font = .preferredFont(forTextStyle: .footnote)
         label.adjustsFontForContentSizeCategory = true
         label.numberOfLines = 2
+        label.setContentHuggingPriority(.defaultLow, for: .horizontal)
 
         var configuration = UIButton.Configuration.plain()
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 8, bottom: 0, trailing: 8)
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            let descriptor = UIFont.preferredFont(forTextStyle: .footnote).fontDescriptor.addingAttributes([
+                .traits: [UIFontDescriptor.TraitKey.weight: UIFont.Weight.semibold],
+            ])
+            outgoing.font = UIFont(descriptor: descriptor, size: 0)
+            return outgoing
+        }
         actionButton.configuration = configuration
         actionButton.titleLabel?.adjustsFontForContentSizeCategory = true
         actionButton.accessibilityIdentifier = "\(identifier).action"
         // A notice can be missed at a glance, so its one control is a full touch
         // target and never squeezed by a long message.
+        actionButton.setContentHuggingPriority(.required, for: .horizontal)
         actionButton.setContentCompressionResistancePriority(.required, for: .horizontal)
         actionButton.setContentCompressionResistancePriority(.required, for: .vertical)
+        actionButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         actionButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
         actionButton.addAction(UIAction { [weak self] _ in self?.actionHandler?() }, for: .touchUpInside)
 
@@ -412,7 +430,7 @@ final class SSHTerminalTextBannerView: UIView {
         actionButton.isHidden = action == nil
         if let action {
             actionButton.setTitle(action.title, for: .normal)
-            actionButton.tintColor = color
+            actionButton.tintColor = action.color ?? color
             actionButton.accessibilityLabel = action.title
         }
         // With a button, the pieces are the elements: VoiceOver reads the text
@@ -521,70 +539,6 @@ final class SSHTerminalPaneEndedBar: UIView {
         for button in [closePane, back] {
             button.configuration?.baseForegroundColor = themeID.palette.ui.blue
         }
-    }
-}
-
-/// The running take's words that are not typed yet (`SSHTerminalDictation.provisional`).
-/// The recogniser may still change them, so they show over the grid instead
-/// of in the shell, newest words kept when they do not fit.
-final class SSHTerminalDictationTailView: UIView {
-    private let glass = UIVisualEffectView(effect: UIGlassEffect(style: .regular))
-    private let label = UILabel()
-    private let icon = UIImageView()
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        translatesAutoresizingMaskIntoConstraints = false
-        isUserInteractionEnabled = false
-        accessibilityIdentifier = "sshTerminal.dictationTail"
-
-        glass.translatesAutoresizingMaskIntoConstraints = false
-        glass.cornerConfiguration = .corners(radius: 16)
-        glass.layer.cornerRadius = 16
-        glass.clipsToBounds = true
-        addSubview(glass)
-
-        icon.translatesAutoresizingMaskIntoConstraints = false
-        icon.image = UIImage(systemName: "waveform")
-        icon.preferredSymbolConfiguration = UIImage.SymbolConfiguration(textStyle: .footnote)
-        icon.setContentHuggingPriority(.required, for: .horizontal)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.font = .preferredFont(forTextStyle: .footnote)
-        label.adjustsFontForContentSizeCategory = true
-        label.numberOfLines = 2
-        label.lineBreakMode = .byTruncatingHead
-
-        let row = UIStackView(arrangedSubviews: [icon, label])
-        row.axis = .horizontal
-        row.spacing = 6
-        row.alignment = .center
-        row.translatesAutoresizingMaskIntoConstraints = false
-        row.isLayoutMarginsRelativeArrangement = true
-        row.layoutMargins = UIEdgeInsets(top: 6, left: 12, bottom: 6, right: 12)
-        glass.contentView.addSubview(row)
-
-        NSLayoutConstraint.activate([
-            glass.topAnchor.constraint(equalTo: topAnchor),
-            glass.bottomAnchor.constraint(equalTo: bottomAnchor),
-            glass.leadingAnchor.constraint(equalTo: leadingAnchor),
-            glass.trailingAnchor.constraint(equalTo: trailingAnchor),
-            row.topAnchor.constraint(equalTo: glass.contentView.topAnchor),
-            row.bottomAnchor.constraint(equalTo: glass.contentView.bottomAnchor),
-            row.leadingAnchor.constraint(equalTo: glass.contentView.leadingAnchor),
-            row.trailingAnchor.constraint(equalTo: glass.contentView.trailingAnchor),
-        ])
-        isAccessibilityElement = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    func apply(text: String, themeID: ThemeID) {
-        label.text = text
-        // Dimmer than typed text: these words are a guess until typed.
-        label.textColor = themeID.palette.ui.fg.withAlphaComponent(0.72)
-        icon.tintColor = themeID.palette.ui.blue
-        accessibilityLabel = text
     }
 }
 

@@ -27,7 +27,7 @@ enum ComposerShared {
         case reviewCommentMenu = "review_comment_menu_mic_tap"
         case askCard = "ask_card_mic_tap"
         case reviewCommentInline = "review_comment_inline_mic_tap"
-        /// The SSH terminal's Dictate button, which types the take into the shell.
+        /// The SSH terminal's Dictate button, which collects the take in a bubble and pastes once.
         case terminal = "terminal_mic_tap"
 
         var isMessageComposer: Bool {

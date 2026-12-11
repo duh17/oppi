@@ -2953,7 +2953,6 @@ struct CohereSessionTests {
                 try await push(activeCapture, chunks: 4)
                 #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
                     manager.currentTranscript == "ship it tonight"
-                        && manager.recognizedTranscript.settledCount == "ship it ".count
                 })
                 #expect(loads.lock.withLock { loads.first } != nil)
 
@@ -3908,7 +3907,6 @@ struct CohereSessionTests {
 
                 #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
                     manager.currentTranscript == "ship it tonight"
-                        && manager.recognizedTranscript.settledCount == "ship it ".count
                 })
                 #expect(manager.currentTranscriptVolatileSuffixLength == "tonight".count)
 

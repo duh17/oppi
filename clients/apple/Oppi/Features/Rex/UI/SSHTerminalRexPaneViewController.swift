@@ -128,6 +128,9 @@ final class SSHTerminalRexPaneViewController: UIViewController, SSHTerminalOpene
         if closesPane, showedHere, let channel = session.channel {
             session.registry.close(channel, reason: "Closed by you.")
         }
+        if let channel = session.channel, let identity = session.terminalIdentity(for: channel) {
+            session.registry.clearDictationDraftsIfUnheld(for: identity)
+        }
         Router.finish(self)
     }
 
