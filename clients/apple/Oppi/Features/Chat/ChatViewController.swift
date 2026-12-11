@@ -124,7 +124,7 @@ final class ChatViewController: UIViewController {
     private let sessionRuntimeLease: ChatSessionManagerLease
     let scrollController = ChatScrollController()
     let actionHandler = ChatActionHandler()
-    let voiceInputManager = VoiceInputManager.shared
+    let voiceInputManager: VoiceInputManager
     let composerDraftController: ChatComposerDraftController
     let reviewComments = ChatReviewCommentsController()
     let outlineAvailability = ChatTimelineOutlineAvailability()
@@ -224,9 +224,11 @@ final class ChatViewController: UIViewController {
         routeScope: SessionRouteScope? = nil,
         initialInputText: String = "",
         initialPendingFiles: [PendingFileReference] = [],
-        historyPort: (any ChatSessionHistoryPort)? = nil
+        historyPort: (any ChatSessionHistoryPort)? = nil,
+        voiceInputManager: VoiceInputManager = .shared
     ) {
         self.sessionId = sessionId
+        self.voiceInputManager = voiceInputManager
         self.connection = connection
         self.apiClient = apiClient ?? connection.apiClient
         self.appNavigation = navigation

@@ -19,7 +19,8 @@ struct DictationFinalPassStyling {
             || UIAccessibility.isDarkerSystemColorsEnabled
 
         switch phase {
-        case .landing:
+        // Motion off holds the landing's colours still (no overlay draws in `.still`).
+        case .landing, .still:
             return Self(
                 insertionTintColor: colors.green.withAlphaComponent(highContrast ? 0.42 : 0.28),
                 insertionUnderlineColor: colors.green,
@@ -35,7 +36,7 @@ struct DictationFinalPassStyling {
                 removedTextColor: colors.red,
                 overlayAlpha: highContrast ? 0.40 : 0.30
             )
-        case .reduceMotionHighlight, .settled:
+        case .settled:
             return Self(
                 insertionTintColor: .clear,
                 insertionUnderlineColor: .clear,
@@ -47,10 +48,11 @@ struct DictationFinalPassStyling {
     }
 }
 
-/// Overlay that draws removed dictation words (red, struck through) inline in
-/// place by reserving layout slots with `NSTextContainer.exclusionPaths` and
-/// anchoring overlay labels to the text layout — never inserting removed words
-/// into `UITextView.textStorage`.
+/// Draws removed dictation words (red, struck through) inline in place by
+/// reserving layout slots with `NSTextContainer.exclusionPaths` and placing labels
+/// in those slots — never inserting removed words into `UITextView.textStorage`.
+/// The labels are subviews of the text view in its content coordinates, so they
+/// scroll with the text whatever moves its offset.
 ///
 /// Selection, undo, draft saving, and send only ever see the clean final text.
 @MainActor
@@ -68,7 +70,16 @@ final class DictationFinalPassRemovalOverlayView: UIView {
     private var currentPhase: DictationFinalPassPhase?
     private var currentItems: [DictationFinalPassDiff.RemovedOverlayItem] = []
     private var lastMeasuredContainerWidth: CGFloat = 0
-    private var lastMeasuredTextLength: Int = -1
+    private var lastMeasuredText: String?
+    /// The width measured before the last one: a re-measure back at it is a reversal.
+    private var previousMeasuredContainerWidth: CGFloat = 0
+    private var widthReversals = 0
+    /// A take whose slots kept re-measuring: its struck words stay off, the text plain.
+    private var droppedTake: VoiceCaptureTakeIdentity?
+    private var hasLoggedLayoutLoop = false
+
+    /// Width reversals (A → B → A) a take may make before its struck words are dropped.
+    static let maximumWidthReversals = 3
 
     /// Visible chip count for layout & unit tests.
     var visibleChipCount: Int {
@@ -94,6 +105,7 @@ final class DictationFinalPassRemovalOverlayView: UIView {
 
     isolated deinit {
         textView?.textContainer.exclusionPaths = []
+        for entry in entries { entry.label.removeFromSuperview() }
     }
 
     func attach(to textView: UITextView) {
@@ -121,11 +133,11 @@ final class DictationFinalPassRemovalOverlayView: UIView {
             colors: colors,
             traitCollection: traitCollection
         )
-        let shouldAnimateSettle = currentTake == take
-            && currentPhase == .landing
-            && phase == .settling
-            && currentItems == items
-            && !entries.isEmpty
+        let sameTake = currentTake == take && currentItems == items && !entries.isEmpty
+        let shouldAnimateSettle = sameTake && currentPhase == .landing && phase == .settling
+        // Another pass in the same phase (a layout, a notice, a scroll) leaves the
+        // chips' alpha alone, so it cannot cut the settle fade short.
+        let samePhase = sameTake && currentPhase == phase
 
         currentTake = take
         currentPhase = phase
@@ -142,7 +154,7 @@ final class DictationFinalPassRemovalOverlayView: UIView {
             let layoutChanged = layoutExclusionSlotsAndChips(forceRecompute: false)
             if shouldAnimateSettle {
                 animateToSettling(styling: styling)
-            } else {
+            } else if !samePhase {
                 applyStaticPhaseAppearance(styling: styling)
             }
             return layoutChanged
@@ -164,138 +176,203 @@ final class DictationFinalPassRemovalOverlayView: UIView {
         currentTake = nil
         currentPhase = nil
         currentItems = []
-        lastMeasuredContainerWidth = 0
-        lastMeasuredTextLength = -1
+        resetMeasurement()
+        droppedTake = nil
         return hadExclusions
     }
 
-    /// Repositions overlay chips to track layout or scroll changes. Returns `true`
-    /// when `textView.textContainer.exclusionPaths` changed so callers can re-measure
-    /// auto-sizing composer height.
+    /// Re-measures the slots after a layout change (the width or the text). Returns `true`
+    /// only when `textView.textContainer.exclusionPaths` changed, so the caller measures the
+    /// composer's height again once, and a layout pass that changes nothing ends there.
     @discardableResult
     func repositionChips() -> Bool {
         layoutExclusionSlotsAndChips(forceRecompute: false)
     }
 
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        _ = layoutExclusionSlotsAndChips(forceRecompute: false)
+    /// The text view's width as the host's text layout settles it. A host's layout pass
+    /// runs before UIKit hands a nested text view its new frame, so its bounds can still
+    /// be the last pass's; the slots measure at this width when the host sets it.
+    var textViewWidth: CGFloat?
+
+    /// The struck words' slots are in the text: a host keeps its text width steady while
+    /// they show (the inline bar's expand gutter), since they were measured at that width.
+    var reservesSlots: Bool {
+        textView?.textContainer.exclusionPaths.isEmpty == false
+    }
+
+    private func resetMeasurement() {
+        lastMeasuredContainerWidth = 0
+        previousMeasuredContainerWidth = 0
+        lastMeasuredText = nil
+        widthReversals = 0
     }
 
     // MARK: - Inline Exclusion Slots & Positioning
 
     @discardableResult
     private func layoutExclusionSlotsAndChips(forceRecompute: Bool) -> Bool {
-        guard let textView, !entries.isEmpty else { return false }
-        let containerWidth = textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right
-        guard containerWidth > 20, bounds.width > 0 else { return false }
-
-        let font = textView.font ?? UIFont.preferredFont(forTextStyle: .body)
-        let textLength = textView.textStorage.length
-        let needsRecompute = forceRecompute
-            || abs(containerWidth - lastMeasuredContainerWidth) > 0.5
-            || textLength != lastMeasuredTextLength
-            || entries.contains { $0.slotInContainer == nil }
-
-        var exclusionsChanged = false
-        if needsRecompute {
-            lastMeasuredContainerWidth = containerWidth
-            lastMeasuredTextLength = textLength
-
-            // Keep the removed words' full-width slot through settling (fade the label only)
-            // so the composer text reflows once, at settle.
-            let trailingGap: CGFloat = 6
-            let lineHeight = ceil(font.lineHeight)
-
-            // Clear exclusions first so each removed item measures its true anchor
-            // incrementally in document order.
-            textView.textContainer.exclusionPaths = []
-            textView.layoutIfNeeded()
-
-            var paths: [UIBezierPath] = []
-            for index in entries.indices {
-                let item = entries[index].item
-                guard let anchorInTextView = Self.anchorRect(
-                    forUTF16Offset: item.anchorOffset,
-                    in: textView,
-                    fallbackLineHeight: lineHeight
-                ) else {
-                    entries[index].slotInContainer = nil
-                    continue
-                }
-
-                let inset = textView.textContainerInset
-                let anchorX = max(0, anchorInTextView.minX - inset.left)
-                let anchorY = max(0, anchorInTextView.minY - inset.top)
-                let naturalSize = entries[index].label.sizeThatFits(
-                    CGSize(width: containerWidth, height: lineHeight * 1.5)
-                )
-                let textWidth = min(ceil(naturalSize.width), containerWidth)
-                let reservedWidth = min(textWidth + trailingGap, containerWidth)
-                let slotHeight = max(ceil(anchorInTextView.height), lineHeight)
-
-                // If the removed span wouldn't fit on the remainder of the line,
-                // start it at the leading edge of the next line.
-                let slotX: CGFloat
-                let slotY: CGFloat
-                if anchorX > 1, anchorX + reservedWidth > containerWidth {
-                    slotX = 0
-                    slotY = anchorY + slotHeight
-                } else {
-                    slotX = anchorX
-                    slotY = anchorY
-                }
-
-                // Keep the exclusion band strictly inside this single line's middle vertical
-                // band so it never pokes into the line above or below.
-                let exclusionHeight = max(2, font.lineHeight * 0.55)
-                let exclusionY = slotY + (slotHeight - exclusionHeight) * 0.5
-                let exclusionRect = CGRect(
-                    x: slotX,
-                    y: exclusionY,
-                    width: reservedWidth,
-                    height: exclusionHeight
-                )
-                paths.append(UIBezierPath(rect: exclusionRect))
-                entries[index].slotInContainer = CGRect(
-                    x: slotX,
-                    y: slotY,
-                    width: textWidth,
-                    height: slotHeight
-                )
-
-                // Apply immediately so any subsequent removed span sees the updated layout.
-                textView.textContainer.exclusionPaths = paths
-                textView.layoutIfNeeded()
-            }
-            exclusionsChanged = true
-        }
-
-        // Convert each container slot into overlay coordinates (automatically accounts for contentOffset).
+        guard let textView, !entries.isEmpty, droppedTake != currentTake else { return false }
         let inset = textView.textContainerInset
-        let visibleBounds = textView.bounds.insetBy(dx: -8, dy: -font.lineHeight)
+        let containerWidth = (textViewWidth ?? textView.bounds.width) - inset.left - inset.right
+        guard containerWidth > 20 else { return false }
+        let text = textView.textStorage.string
+        let widthChanged = abs(containerWidth - lastMeasuredContainerWidth) > 0.5
+        // Only a new take, text or width re-measures: a layout pass that brings none
+        // of them changes nothing here, so it cannot feed another pass.
+        guard forceRecompute || widthChanged || text != lastMeasuredText else { return false }
 
-        for entry in entries {
-            guard let slot = entry.slotInContainer else {
-                entry.label.isHidden = true
-                continue
+        // A width that keeps coming back (A → B → A) is a layout loop the slots feed:
+        // drop them and show the final text plain rather than spin.
+        if widthChanged, abs(containerWidth - previousMeasuredContainerWidth) <= 0.5 {
+            widthReversals += 1
+            if widthReversals >= Self.maximumWidthReversals {
+                return dropSlotsForLayoutLoop(textView, width: containerWidth)
             }
-            let rectInTextView = CGRect(
-                x: slot.minX + inset.left,
-                y: slot.minY + inset.top,
-                width: slot.width,
-                height: slot.height
-            )
-            if !visibleBounds.intersects(rectInTextView) {
-                entry.label.isHidden = true
-                continue
-            }
-            entry.label.isHidden = false
-            let frameInOverlay = textView.convert(rectInTextView, to: self)
-            entry.label.frame = frameInOverlay
         }
+        previousMeasuredContainerWidth = lastMeasuredContainerWidth
+        lastMeasuredContainerWidth = containerWidth
+        lastMeasuredText = text
 
-        return exclusionsChanged
+        let measured = measureSlots(in: textView, containerWidth: containerWidth)
+        for (index, slot) in measured.slots.enumerated() {
+            entries[index].slotInContainer = slot
+            entries[index].label.isHidden = slot == nil
+            // Container slot → the text view's content coordinates; the text view clips.
+            if let slot { entries[index].label.frame = slot.offsetBy(dx: inset.left, dy: inset.top) }
+        }
+        guard measured.paths != textView.textContainer.exclusionPaths.map(\.bounds) else { return false }
+        textView.textContainer.exclusionPaths = measured.paths.map { UIBezierPath(rect: $0) }
+        return true
+    }
+
+    private func dropSlotsForLayoutLoop(_ textView: UITextView, width: CGFloat) -> Bool {
+        droppedTake = currentTake
+        for entry in entries { entry.label.isHidden = true }
+        if !hasLoggedLayoutLoop {
+            hasLoggedLayoutLoop = true
+            ClientLog.error("DictationFinalPass", "Removed-word slots kept re-measuring; showing the final text plain", metadata: [
+                "removedWords": String(entries.count),
+                "width": String(Int(width)),
+            ])
+        }
+        guard !textView.textContainer.exclusionPaths.isEmpty else { return false }
+        textView.textContainer.exclusionPaths = []
+        return true
+    }
+
+    /// Measures every slot in one private TextKit 1 layout of the text. Each slot moves
+    /// the text after it, so each is measured with the ones before it in place; none of
+    /// that lays out the text view, which takes the finished paths once.
+    private func measureSlots(
+        in textView: UITextView,
+        containerWidth: CGFloat
+    ) -> (paths: [CGRect], slots: [CGRect?]) {
+        let font = textView.font ?? UIFont.preferredFont(forTextStyle: .body)
+        // Keep the removed words' full-width slot through settling (fade the label only)
+        // so the composer text reflows once, at settle.
+        let lineHeight = ceil(font.lineHeight)
+        // TextKit insets every line fragment by this on both sides, including the
+        // fragment that resumes right of a slot.
+        let padding = textView.textContainer.lineFragmentPadding
+        // The removed word sits after the space the final text already has and takes
+        // exactly one more before the next word, as if it were still in the text.
+        let spaceWidth = (" " as NSString).size(withAttributes: [.font: font]).width
+        let text = textView.textStorage.string
+
+        let storage = NSTextStorage(attributedString: textView.textStorage)
+        let manager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: containerWidth, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = padding
+        manager.addTextContainer(container)
+        storage.addLayoutManager(manager)
+
+        var paths: [CGRect] = []
+        var slots: [CGRect?] = []
+        for entry in entries {
+            let item = entry.item
+            guard let anchor = Self.insertionPoint(at: item.anchorOffset, in: manager, container: container) else {
+                slots.append(nil)
+                continue
+            }
+            let anchorX = max(0, anchor.x)
+            let anchorY = max(0, anchor.line.minY)
+            let naturalSize = entry.label.sizeThatFits(
+                CGSize(width: containerWidth, height: lineHeight * 1.5)
+            )
+            let textWidth = min(ceil(naturalSize.width), containerWidth - 2 * padding)
+            let slotHeight = max(ceil(anchor.line.height), lineHeight)
+            let lineEnd = containerWidth - padding
+
+            // The removed word sits one space after the text before it: the final text's
+            // own space when it has one, else (a word dropped at the end, CJK) one more.
+            let leadingSpace = anchorX <= padding + 1 || Self.isPrecededBySpace(item.anchorOffset, in: text)
+                ? 0
+                : spaceWidth
+
+            // If the removed span wouldn't fit on the remainder of the line,
+            // start it where the next line's text starts.
+            let slotX: CGFloat
+            let slotY: CGFloat
+            if anchorX > padding + 1, anchorX + leadingSpace + textWidth + spaceWidth > lineEnd {
+                slotX = padding
+                slotY = anchorY + slotHeight
+            } else {
+                slotX = anchorX
+                slotY = anchorY
+            }
+            let atLineStart = slotX <= padding + 1
+            let labelX = atLineStart ? slotX : slotX + leadingSpace
+            // Each fragment beside the slot keeps a padding inset: the slot starts a
+            // padding past where the text before it ends (so that text still fits its
+            // fragment) and ends a padding before the next word's start.
+            let nextWordX = labelX + textWidth + spaceWidth
+            let exclusionX = atLineStart ? 0 : labelX - spaceWidth + padding + 1
+
+            // Keep the exclusion band strictly inside this single line's middle vertical
+            // band so it never pokes into the line above or below.
+            let exclusionHeight = max(2, font.lineHeight * 0.55)
+            let exclusionY = slotY + (slotHeight - exclusionHeight) * 0.5
+            // TextKit breaks a word mid-way when it is the first thing in a line
+            // fragment too narrow for it: a sliver right of the slot would split the
+            // next word. Reserve the rest of the line instead, so it wraps whole.
+            let sliver = lineEnd - nextWordX
+            let nextWordWidth = Self.wordWidth(at: item.anchorOffset, in: text, font: font)
+            let exclusionEnd = sliver > 0 && sliver < max(nextWordWidth, Self.minimumLineRemainder)
+                ? containerWidth
+                : nextWordX - padding
+            paths.append(CGRect(
+                x: exclusionX,
+                y: exclusionY,
+                width: max(1, exclusionEnd - exclusionX),
+                height: exclusionHeight
+            ))
+            slots.append(CGRect(x: labelX, y: slotY, width: textWidth, height: slotHeight))
+            // The next removed word measures with this one's slot in place.
+            container.exclusionPaths = paths.map { UIBezierPath(rect: $0) }
+        }
+        return (paths, slots)
+    }
+
+    /// The insertion point at a UTF-16 offset and its line fragment, in container
+    /// coordinates, in a private TextKit 1 layout.
+    private static func insertionPoint(
+        at offset: Int,
+        in manager: NSLayoutManager,
+        container: NSTextContainer
+    ) -> (x: CGFloat, line: CGRect)? {
+        guard let length = manager.textStorage?.length, length > 0, offset >= 0, offset <= length else { return nil }
+        if offset < length {
+            let glyph = manager.glyphIndexForCharacter(at: offset)
+            let line = manager.lineFragmentRect(forGlyphAt: glyph, effectiveRange: nil)
+            return (line.minX + manager.location(forGlyphAt: glyph).x, line)
+        }
+        // After the last character: where its glyph ends, or a new line after a newline.
+        let lastGlyph = manager.glyphIndexForCharacter(at: length - 1)
+        let line = manager.lineFragmentRect(forGlyphAt: lastGlyph, effectiveRange: nil)
+        let extra = manager.extraLineFragmentRect
+        if !extra.isEmpty { return (extra.minX + container.lineFragmentPadding, extra) }
+        let glyphBounds = manager.boundingRect(forGlyphRange: NSRange(location: lastGlyph, length: 1), in: container)
+        return (glyphBounds.maxX, line)
     }
 
     // MARK: - Chip Building & Animation
@@ -304,6 +381,7 @@ final class DictationFinalPassRemovalOverlayView: UIView {
         items: [DictationFinalPassDiff.RemovedOverlayItem],
         styling: DictationFinalPassStyling
     ) {
+        resetMeasurement()
         for entry in entries {
             entry.label.layer.removeAllAnimations()
             entry.label.removeFromSuperview()
@@ -314,7 +392,9 @@ final class DictationFinalPassRemovalOverlayView: UIView {
             label.numberOfLines = 1
             label.lineBreakMode = .byTruncatingTail
             label.adjustsFontForContentSizeCategory = true
-            addSubview(label)
+            // Hidden until measured into a slot.
+            label.isHidden = true
+            textView?.addSubview(label)
 
             let entry = ChipEntry(item: item, label: label, slotInContainer: nil)
             styleChip(entry, styling: styling)
@@ -361,59 +441,33 @@ final class DictationFinalPassRemovalOverlayView: UIView {
         }
     }
 
-    // MARK: - Layout Anchoring
-
-    /// Resolves the anchor frame for a UTF-16 offset in `textView`, preferring
-    /// TextKit 2's `NSTextLayoutManager` fragment geometry and falling back to
-    /// `caretRect(for:)` when the text view uses TextKit 1.
-    static func anchorRect(
-        forUTF16Offset offset: Int,
-        in textView: UITextView,
-        fallbackLineHeight: CGFloat
-    ) -> CGRect? {
-        let clampedOffset = max(0, min(offset, textView.textStorage.length))
-
-        if let textLayoutManager = textView.textLayoutManager,
-           let contentManager = textLayoutManager.textContentManager,
-           let location = contentManager.location(
-               contentManager.documentRange.location,
-               offsetBy: clampedOffset
-           ) {
-            let range = NSTextRange(location: location)
-            textLayoutManager.ensureLayout(for: range)
-            var found: CGRect?
-            textLayoutManager.enumerateTextSegments(
-                in: range,
-                type: .standard,
-                options: []
-            ) { _, segmentFrame, _, _ in
-                guard segmentFrame.origin.x.isFinite, segmentFrame.origin.y.isFinite else { return false }
-                found = segmentFrame
-                return false
-            }
-            if let fragment = found {
-                let inset = textView.textContainerInset
-                return CGRect(
-                    x: fragment.origin.x + inset.left,
-                    y: fragment.origin.y + inset.top,
-                    width: max(fragment.width, 1),
-                    height: max(fragment.height, fallbackLineHeight)
-                )
-            }
-        }
-
-        guard let position = textView.position(from: textView.beginningOfDocument, offset: clampedOffset) else {
-            return nil
-        }
-        let caret = textView.caretRect(for: position)
-        guard !caret.isNull, !caret.isInfinite, caret.origin.x.isFinite, caret.origin.y.isFinite else {
-            return nil
-        }
-        return CGRect(
-            x: caret.origin.x,
-            y: caret.origin.y,
-            width: max(caret.width, 1),
-            height: max(caret.height, fallbackLineHeight)
-        )
+    /// Whether whitespace comes right before `offset` in `text`.
+    static func isPrecededBySpace(_ offset: Int, in text: String) -> Bool {
+        let string = text as NSString
+        guard offset > 0, offset <= string.length else { return false }
+        let previous = string.substring(with: NSRange(location: offset - 1, length: 1))
+        return previous.rangeOfCharacter(from: .whitespacesAndNewlines) != nil
     }
+
+    /// Narrowest line remainder left beside a removed-word slot; anything narrower goes to the slot.
+    static let minimumLineRemainder: CGFloat = 44
+
+    /// Width of the word starting at (or first after) `offset` in `text`, in `font`.
+    static func wordWidth(at offset: Int, in text: String, font: UIFont) -> CGFloat {
+        let string = text as NSString
+        let separators = CharacterSet.whitespacesAndNewlines
+        let from = min(max(0, offset), string.length)
+        let start = string.rangeOfCharacter(
+            from: separators.inverted,
+            range: NSRange(location: from, length: string.length - from)
+        ).location
+        guard start != NSNotFound else { return 0 }
+        let end = string.rangeOfCharacter(
+            from: separators,
+            range: NSRange(location: start, length: string.length - start)
+        ).location
+        let word = string.substring(with: NSRange(location: start, length: (end == NSNotFound ? string.length : end) - start))
+        return ceil((word as NSString).size(withAttributes: [.font: font]).width)
+    }
+
 }

@@ -103,6 +103,9 @@ enum VoiceSessionEvent: Sendable {
     case sttResolved(backend: String, model: String)
     /// The take's final text may miss part of what was said; the text is kept.
     case transcriptIncomplete
+    /// The take reached its length limit: the audio so far is kept, and the take
+    /// ends as Stop would end it, final pass included.
+    case captureLimitReached
 }
 
 /// Optional live-streaming metrics reported by a session at stop (no transcript text).

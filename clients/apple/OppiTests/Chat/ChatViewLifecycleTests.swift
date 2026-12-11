@@ -666,6 +666,53 @@ struct ChatViewLifecycleTests {
         connection.disconnectStream()
     }
 
+    /// Switching chats mid-take: the take ends as Stop would end it, and its final text
+    /// lands in the draft of the chat it was spoken into, not the next chat's.
+    @Test func leavingAChatFinishesItsDictationIntoItsOwnDraft() async throws {
+        AppPreferences.Voice.setEngineMode(.onDevice)
+        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        let sessionId = "session-\(UUID().uuidString)"
+        let (connection, _) = await makeTestConnection(sessionId: sessionId)
+        connection.sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))
+        let voiceSession = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in voiceSession }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring,
+            showsFinalPassChanges: { true }
+        )
+        let chat = ChatViewController(
+            sessionId: sessionId,
+            connection: connection,
+            navigation: SceneNavigation(),
+            voiceInputManager: manager
+        )
+        let host = show(chat, in: chat)
+
+        try await chat.composer.startVoice(keyboardLanguage: "en-US", owner: .inlineComposer, baseText: "")
+        try #require(manager.isRecording)
+        voiceSession.yieldEvent(.replaceFinalTranscript("check Tintarat", committedText: "check Tintarat", activeText: ""))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "check Tintarat" })
+        voiceSession.stopHandler = { @MainActor [weak voiceSession] in
+            voiceSession?.yieldEvent(.replaceFinalTranscript(
+                "check Tintoret", snap: true, committedText: "check Tintoret", activeText: ""
+            ))
+            voiceSession?.finishEvents()
+        }
+
+        host.hide()
+
+        #expect(await waitForMainActorCondition { chat.composerDraftController.text == "check Tintoret" })
+        #expect(voiceSession.stopCallCount == 1)
+        #expect(voiceSession.cancelCallCount == 0)
+        #expect(manager._testState == .idle)
+        #expect(chat.model.composerTextBeforeRecording == nil)
+        host.teardown()
+        connection.disconnectStream()
+    }
+
     /// Closing a chat for good empties the shared media caches it filled. They
     /// outlive the screen and `NSCache` returns their memory only under a
     /// warning, so a media-heavy chat kept the footprint it raised until relaunch.

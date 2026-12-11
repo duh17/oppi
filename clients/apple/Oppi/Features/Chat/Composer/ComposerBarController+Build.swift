@@ -221,12 +221,6 @@ extension ComposerBarController {
             self?.host?.removeRepoPointer(id: id)
             self?.applyChrome()
         }
-        failureView.connect(
-            manager: { [weak self] in self?.host?.content.voiceInputManager },
-            retry: { [weak self] in self?.handleMicTap() },
-            showFinalPass: { [weak self] source in self?.presentFinalPassChanges(from: source) },
-            undoFinalPass: { [weak self] in self?.performFinalPassUndo() }
-        )
     }
 
     private func embedStrip(_ view: UIView, in wrapper: UIView, top: CGFloat, bottom: CGFloat) {

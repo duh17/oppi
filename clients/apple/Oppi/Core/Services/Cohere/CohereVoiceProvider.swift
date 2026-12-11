@@ -21,6 +21,7 @@ final class CohereTakeSampleBuffer: Sendable {
     private struct Storage {
         var samples: [Float] = []
         var onAppend: (@Sendable ([Float]) -> Void)?
+        var reportedFull = false
     }
 
     private let storage = Mutex<Storage>(Storage())
@@ -59,6 +60,15 @@ final class CohereTakeSampleBuffer: Sendable {
             callback(appendedSlice)
         }
         return acceptedAll
+    }
+
+    /// True once, on the first call after the cap was reached, so a full take is reported once.
+    func claimFullReport() -> Bool {
+        storage.withLock { state in
+            guard !state.reportedFull, state.samples.count >= Self.maxSampleCount else { return false }
+            state.reportedFull = true
+            return true
+        }
     }
 
     @discardableResult
@@ -1251,7 +1261,8 @@ enum CohereAudioEngineHelper {
                 let frameLength = Int(outputBuffer.frameLength)
                 let slice = UnsafeBufferPointer(start: floatData, count: frameLength)
                 guard sampleBuffer.append(slice) else {
-                    events.finish(throwing: AudioEngineHelper.captureOverflowError)
+                    // Full: the audio so far stays, and the take ends as Stop would end it.
+                    if sampleBuffer.claimFullReport() { events.yield(.captureLimitReached) }
                     return
                 }
 

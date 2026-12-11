@@ -303,8 +303,8 @@ struct KeyboardSuppressionTests {
             volatileSuffixLength: 4,
             volatileColor: .systemBlue,
             volatileBackgroundColor: .systemBlue.withAlphaComponent(0.2),
-            correctionRanges: [NSRange(location: 1, length: 3)],
-            correctionUnderlineColor: .systemOrange
+            insertionHighlightRanges: [NSRange(location: 1, length: 3)],
+            insertionUnderlineColor: .systemGreen
         )
 
         let attributed = try #require(textView.attributedText)
@@ -315,7 +315,7 @@ struct KeyboardSuppressionTests {
         #expect(attributed.string == incoming)
         #expect(foreground?.isEqual(UIColor.systemRed) == true, "Deferred update must not repaint active preedit text")
         #expect(background == nil, "Deferred update must not add volatile background during composition")
-        #expect(underline == nil, "Deferred update must not add correction underlines during composition")
+        #expect(underline == nil, "Deferred update must not add final-pass underlines during composition")
         #expect(textView.selectedRange == NSRange(location: 3, length: 0), "Deferred update must not move the caret")
         #expect((textView.typingAttributes[.foregroundColor] as? UIColor)?.isEqual(UIColor.systemRed) == true)
     }
@@ -334,8 +334,8 @@ struct KeyboardSuppressionTests {
             volatileSuffixLength: 1,
             volatileColor: .systemBlue,
             volatileBackgroundColor: .systemBlue.withAlphaComponent(0.2),
-            correctionRanges: [NSRange(location: 0, length: 2)],
-            correctionUnderlineColor: .systemOrange
+            insertionHighlightRanges: [NSRange(location: 0, length: 2)],
+            insertionUnderlineColor: .systemGreen
         )
 
         let attributed = try #require(textView.attributedText)

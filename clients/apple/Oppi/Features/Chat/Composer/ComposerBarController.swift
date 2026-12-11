@@ -659,6 +659,8 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
 
     var askClearing = AskComposerClearingState()
     var inlineVisualLineCount = 1
+    /// Whether the expand control shows, as `applyTextLayout` last decided.
+    var showsExpandControl = false
     /// The call transcript and sent turn the text view last showed, to tell a sent turn
     /// (`ComposerPolicy.liftsSentCallTranscript`) from a transcript that only cleared.
     var shownCallTranscript: String?
@@ -681,7 +683,6 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     let slashPanel = ComposerSuggestionPanelView()
     let filePanel = ComposerSuggestionPanelView()
     let sendProgressView = ComposerSendProgressView()
-    let failureView = ComposerDictationFailureView()
     let capsule = ComposerThemedPanelView()
     let capsuleStack = UIStackView()
     /// Ask slot: the UIKit Ask card at its natural height, capped; the card
@@ -787,12 +788,6 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
             if textHeightConstraint?.constant != previousHeight {
                 host?.barHeightDidChange()
             }
-        }
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView === textView {
-            finalPassOverlay.repositionChips()
         }
     }
 

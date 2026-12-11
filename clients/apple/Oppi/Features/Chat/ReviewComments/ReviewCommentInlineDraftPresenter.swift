@@ -544,13 +544,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
                 owner: .reviewCommentInline
             ),
             volatileColor: UIColor.themeBlue,
-            volatileBackgroundColor: composerVolatileTranscriptBackgroundColor(),
-            correctionRanges: ComposerShared.correctionRanges(
-                manager: router.voiceInputManager,
-                textBeforeRecording: textBeforeRecording,
-                owner: .reviewCommentInline
-            ),
-            correctionUnderlineColor: UIColor.themeOrange
+            volatileBackgroundColor: composerVolatileTranscriptBackgroundColor()
         )
         inputTextView.refreshPlaceholder()
     }

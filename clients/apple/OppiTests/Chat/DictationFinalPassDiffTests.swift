@@ -305,8 +305,8 @@ struct VoiceInputFinalPassLifecycleTests {
         #expect(clock.announcements.isEmpty)
     }
 
-    @Test("Motion off (MotionPolicy) uses 600 ms correction underline without tint or removal overlay")
-    func reduceMotionUsesCorrectionUnderline() async throws {
+    @Test("Motion off (MotionPolicy) holds the same green highlight still, with no removal overlay, then the notice")
+    func motionOffHoldsTheGreenHighlightStill() async throws {
         let clock = ManualNoticeClock()
         clock.playsMotionMoments = false
         let manager = try await runScriptedTake(
@@ -316,15 +316,20 @@ struct VoiceInputFinalPassLifecycleTests {
         )
 
         let state = try #require(manager.currentComposerFinalPass)
-        #expect(state.phase == .reduceMotionHighlight)
-        #expect(ComposerShared.finalPassInsertionRanges(state).isEmpty)
+        #expect(state.phase == .still)
+        #expect(!ComposerShared.finalPassInsertionRanges(state).isEmpty)
         #expect(ComposerShared.finalPassRemovedOverlays(state).isEmpty)
-        #expect(!ComposerShared.finalPassReduceMotionRanges(state).isEmpty)
+        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+        let traits = UITraitCollection(accessibilityContrast: .normal)
+        let still = DictationFinalPassStyling.resolve(phase: .still, colors: colors, traitCollection: traits)
+        let landing = DictationFinalPassStyling.resolve(phase: .landing, colors: colors, traitCollection: traits)
+        #expect(still.insertionUnderlineColor == colors.green)
+        #expect(still.insertionTintColor == landing.insertionTintColor)
 
         #expect(await clock.waitForSleepers(1))
-        #expect(clock.requested == [VoiceInputManager.correctionHighlightDuration])
+        #expect(clock.requested == [VoiceInputManager.finalPassStillDuration])
 
-        clock.advance(by: VoiceInputManager.correctionHighlightDuration)
+        clock.advance(by: VoiceInputManager.finalPassStillDuration)
         #expect(await waitForMainActorCondition { manager.currentComposerFinalPass?.phase == .settled })
         #expect(manager.currentComposerFinalPass?.showsNotice == true)
         #expect(clock.announcements == ["Final pass changed 1 word"])
@@ -396,6 +401,90 @@ struct VoiceInputFinalPassLifecycleTests {
         let restored = manager.undoFinalPass()
         #expect(restored == "Note: the sim pool")
         #expect(manager.currentComposerFinalPass == nil)
+    }
+
+    private func startTake(clock: ManualNoticeClock) async throws -> (VoiceInputManager, MockVoiceSession) {
+        AppPreferences.Voice.setEngineMode(.onDevice)
+        let session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: clock.environment,
+            showsFinalPassChanges: { true }
+        )
+        try await manager.startRecording(
+            keyboardLanguage: "en-US",
+            source: ComposerShared.VoiceInputOwner.inlineComposer.rawValue
+        )
+        return (manager, session)
+    }
+
+    @Test("Stop keeps the live words on screen until the final text lands together with its diff")
+    func stopHoldsLiveWordsUntilFinalLandsWithDiff() async throws {
+        let (manager, session) = try await startTake(clock: ManualNoticeClock())
+        let final = "The sim-pool was locked."
+        session.yieldEvent(.replaceFinalTranscript(
+            "the sim pool was locked",
+            committedText: "the sim pool was",
+            activeText: "locked"
+        ))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "the sim pool was locked" })
+        #expect(manager.currentTranscriptVolatileSuffixLength == "locked".count)
+
+        var shownWhileFinishing: (text: String, volatileLength: Int, hasDiff: Bool)?
+        session.stopHandler = { @MainActor [weak session] in
+            session?.yieldEvent(.replaceFinalTranscript(final, snap: true, committedText: final, activeText: ""))
+            _ = await waitForMainActorCondition { manager.finalizedTranscript == final }
+            shownWhileFinishing = (
+                manager.currentTranscript,
+                manager.currentTranscriptVolatileSuffixLength,
+                manager.currentComposerFinalPass != nil
+            )
+            session?.finishEvents()
+        }
+
+        #expect(await manager.stopRecording() == final)
+        let shown = try #require(shownWhileFinishing)
+        #expect(shown.text == "the sim pool was locked", "No frame of plain final text before the diff")
+        #expect(shown.volatileLength == "locked".count)
+        #expect(!shown.hasDiff)
+        #expect(manager.currentComposerFinalPass?.phase == .landing)
+    }
+
+    @Test("The final pass compares the final text with the words on screen at Stop, mid-reveal included")
+    func finalPassComparesWithTheWordsShownAtStop() async throws {
+        let (manager, session) = try await startTake(clock: ManualNoticeClock())
+        let full = "Open the simulator and check Tintarat"
+        session.yieldEvent(.replaceFinalTranscript("Open the"))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "Open the" })
+        session.yieldEvent(.replaceFinalTranscript(full))
+        #expect(await waitForMainActorCondition { manager.finalizedTranscript == full })
+        try #require(manager.typewriterAnimator.isAnimating, "The new words are still being revealed")
+        let shown = manager.currentTranscript
+        session.stopHandler = { @MainActor [weak session] in
+            session?.yieldEvent(.replaceFinalTranscript(full, snap: true))
+            session?.finishEvents()
+        }
+
+        #expect(await manager.stopRecording() == full)
+        let finalPass = try #require(manager.currentComposerFinalPass)
+        #expect(finalPass.diff.liveText == shown)
+        #expect(finalPass.diff.finalText == full)
+    }
+
+    @Test("Motion off shows a long live update at once, with no typewriter reveal")
+    func motionOffSkipsTypewriterReveal() async throws {
+        let clock = ManualNoticeClock()
+        clock.playsMotionMoments = false
+        let (manager, session) = try await startTake(clock: clock)
+        let full = "Open the simulator and check Tintarat"
+        session.yieldEvent(.replaceFinalTranscript(full))
+        #expect(await waitForMainActorCondition { manager.finalizedTranscript == full })
+        #expect(!manager.typewriterAnimator.isAnimating)
+        #expect(manager.currentTranscript == full)
+        await manager.cancelRecording()
     }
 }
 
@@ -697,6 +786,371 @@ struct ComposerFinalPassRenderingTests {
         #expect(textView.textContainer.exclusionPaths.isEmpty)
     }
 
+    /// A text view and overlay in a visible window, as the composer lays them out.
+    private func makeOverlayHost() throws -> (UIWindow, PastableUITextView, DictationFinalPassRemovalOverlayView) {
+        let textView = PastableUITextView()
+        let overlay = DictationFinalPassRemovalOverlayView()
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 360, height: 300)
+        let host = UIViewController()
+        host.view.frame = window.bounds
+        textView.frame = CGRect(x: 16, y: 40, width: 328, height: 200)
+        textView.font = UIFont.preferredFont(forTextStyle: .body)
+        overlay.frame = host.view.bounds
+        host.view.addSubview(textView)
+        host.view.addSubview(overlay)
+        overlay.attach(to: textView)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        return (window, textView, overlay)
+    }
+
+    @Test("A same-phase redraw during settling leaves the removed words' fade running")
+    func samePhaseRedrawKeepsSettleFade() throws {
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        let (window, textView, overlay) = try makeOverlayHost()
+        defer { hideTestWindow(window) }
+        let final = "The sim-pool was locked."
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            liveText: "the sim pool was locked",
+            finalText: final,
+            phase: .landing
+        )
+        textView.text = final
+        let state = try #require(ComposerShared.finalPass(manager, owner: .inlineComposer, currentText: final))
+        let items = ComposerShared.finalPassRemovedOverlays(state)
+        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+
+        overlay.apply(take: state.take, phase: .landing, items: items, colors: colors)
+        overlay.apply(take: state.take, phase: .settling, items: items, colors: colors)
+        let chips = textView.subviews.compactMap { $0 as? UILabel }
+        try #require(!chips.isEmpty)
+        #expect(chips.allSatisfy { $0.layer.animationKeys()?.isEmpty == false }, "Settling starts the fade")
+
+        overlay.apply(take: state.take, phase: .settling, items: items, colors: colors)
+        #expect(chips.allSatisfy { $0.layer.animationKeys()?.isEmpty == false }, "A redraw must not cut the fade")
+    }
+
+    /// Removals the diff anchors in different places: after a space (a substitution),
+    /// right after the last word (a dropped word at the end of the take), and after a
+    /// CJK character with no space at all.
+    enum RemovedWordSpacingCase: CaseIterable, Sendable {
+        case substitution, trailingDeletion, cjkSubstitution
+
+        var live: String {
+            switch self {
+            case .substitution: "Open the simulator and check Tintarat, then push."
+            case .trailingDeletion: "push it now"
+            case .cjkSubstitution: "我们去测试这个功能"
+            }
+        }
+
+        var final: String {
+            switch self {
+            case .substitution: "Open the sim-pool and check Tintoret, then push."
+            case .trailingDeletion: "push it"
+            case .cjkSubstitution: "我们去调试这个功能"
+            }
+        }
+    }
+
+    /// TextKit 1 is the inline composer's (it reads `layoutManager`), TextKit 2 the expanded one's.
+    @Test(
+        "A removed word sits one space after the word before it and one space before its replacement",
+        arguments: [true, false], RemovedWordSpacingCase.allCases
+    )
+    func removedWordIsOneSpaceFromItsNeighbours(textKit1: Bool, spacing: RemovedWordSpacingCase) throws {
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        let (window, textView, overlay) = try makeOverlayHost()
+        defer { hideTestWindow(window) }
+        if textKit1 { _ = textView.layoutManager }
+        let final = spacing.final
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            liveText: spacing.live,
+            finalText: final,
+            phase: .landing
+        )
+        textView.text = final
+        let state = try #require(ComposerShared.finalPass(manager, owner: .inlineComposer, currentText: final))
+        let items = ComposerShared.finalPassRemovedOverlays(state)
+        try #require(!items.isEmpty)
+        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+        let font = try #require(textView.font)
+        let space = (" " as NSString).size(withAttributes: [.font: font]).width
+        let lineHeight = ceil(font.lineHeight)
+        let text = final as NSString
+        let sameLine = { (a: CGRect, b: CGRect) in abs(a.midY - b.midY) < lineHeight / 2 }
+        let isSpace = { (offset: Int) in
+            text.substring(with: NSRange(location: offset, length: 1)).rangeOfCharacter(from: .whitespaces) != nil
+        }
+
+        var measuredBefore = 0
+        for phase in [DictationFinalPassPhase.landing, .settling] {
+            overlay.apply(take: state.take, phase: phase, items: items, colors: colors)
+            textView.layoutIfNeeded()
+            let chips = textView.subviews.compactMap { $0 as? UILabel }.filter { !$0.isHidden }
+            try #require(chips.count == items.count)
+            for (item, chip) in zip(items, chips) {
+                let textWidth = (item.text as NSString).size(withAttributes: [.font: font]).width
+                // The end of the text before the removed word, its spaces left out.
+                var end = item.anchorOffset
+                while end > 0, isSpace(end - 1) { end -= 1 }
+                if end > 0 {
+                    // The last character before it, and where that character ends: the caret
+                    // at `end` itself can sit past the slot, where the line resumes.
+                    let last = try #require(DictationFinalPassRemovalOverlayView.anchorRect(
+                        forUTF16Offset: end - 1, in: textView, fallbackLineHeight: lineHeight
+                    ))
+                    let lastWidth = (text.substring(with: NSRange(location: end - 1, length: 1)) as NSString)
+                        .size(withAttributes: [.font: font]).width
+                    // A removed word that starts a line has no word before it on that line.
+                    if sameLine(last, chip.frame) {
+                        measuredBefore += 1
+                        let gapBefore = chip.frame.minX - (last.minX + lastWidth)
+                        #expect(
+                            abs(gapBefore - space) <= 1,
+                            "\(phase) \(item.text): the text before ends \(gapBefore) pt left of it, one space is \(space)"
+                        )
+                    }
+                }
+                // The replacement, or the next word; none after a word dropped at the end.
+                var next = item.anchorOffset
+                while next < text.length, isSpace(next) { next += 1 }
+                guard next < text.length else { continue }
+                let replacement = try #require(DictationFinalPassRemovalOverlayView.anchorRect(
+                    forUTF16Offset: next, in: textView, fallbackLineHeight: lineHeight
+                ))
+                let gapAfter = replacement.minX - (chip.frame.minX + textWidth)
+                #expect(abs(gapAfter - space) <= 1, "\(phase) \(item.text): \(gapAfter) pt after, one space is \(space)")
+                #expect(
+                    sameLine(chip.frame, replacement),
+                    "\(item.text) at \(chip.frame) sits on its replacement's line, at \(replacement)"
+                )
+            }
+        }
+        #expect(measuredBefore > 0, "At least one removed word has text before it on its line")
+    }
+
+    /// `count` substitutions, English and CJK, each its own hunk, with steady words between
+    /// them; 32 is as many struck words as a long mixed-language take gives.
+    private static func removedWordsTake(_ count: Int) -> (live: String, final: String) {
+        let pairs = [
+            ("tea", "tee"), ("map", "mop"), ("pin", "pen"), ("cup", "cap"), ("bed", "bad"),
+            ("测试", "调试"), ("北京", "南京"), ("今天", "明天"), ("功能", "性能"),
+        ]
+        let steady = ["so the build", "x", "and then we", "x", "check it"]
+        var live: [String] = []
+        var final: [String] = []
+        for index in 0..<count {
+            let pair = pairs[index % pairs.count]
+            live.append(pair.0)
+            final.append(pair.1)
+            if index < count - 1 {
+                let between = steady[index % steady.count]
+                live.append(between)
+                final.append(between)
+            }
+        }
+        return (live.joined(separator: " "), final.joined(separator: " "))
+    }
+
+    private static let manyRemovedWords = removedWordsTake(32)
+
+    /// Runs `body` on the main thread and aborts the test process if it has not returned
+    /// after `seconds`: a layout loop never returns, and a crash names it where a hang would
+    /// stall the whole run.
+    private func abortingOnHang(_ what: String, seconds: Double = 20, _ body: () throws -> Void) rethrows {
+        let flag = HangFlag()
+        Thread.detachNewThread {
+            Thread.sleep(forTimeInterval: seconds)
+            if !flag.isDone {
+                print("Layout did not return within \(seconds) s: \(what)")
+                abort()
+            }
+        }
+        defer { flag.finish() }
+        try body()
+    }
+
+    @Test(
+        "Removed words around the expand threshold settle in one layout pass and stay put on the next",
+        arguments: [3, 6, 12, 32]
+    )
+    func manyRemovedWordsSettleInOneLayoutPass(removedCount: Int) throws {
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        let (live, final) = Self.removedWordsTake(removedCount)
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            liveText: live,
+            finalText: final,
+            phase: .landing
+        )
+        let state = try #require(ComposerShared.finalPass(manager, owner: .inlineComposer, currentText: final))
+        try #require(ComposerShared.finalPassRemovedOverlays(state).count >= removedCount * 9 / 10)
+
+        var content = ComposerBarContent.testDefault()
+        content.text = final
+        content.voiceInputManager = manager
+        // The chat's own bar: outer padding, as in a conversation.
+        content.appliesOuterPadding = true
+        let screen = ComposerOwnerTestScreen(content: content)
+        let window = makeSceneWindow()
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+        let textView = screen.composer.bar.textView
+
+        // Every width from a phone to a narrow iPad column: each take crosses the expand
+        // threshold (four lines) somewhere in here.
+        for width in stride(from: 300.0, through: 560.0, by: 2.0) {
+            try abortingOnHang("inline composer at \(width) pt") {
+                window.frame.size.width = width
+                screen.composer.setNeedsUpdateProperties()
+                screen.composer.updatePropertiesIfNeeded()
+                window.layoutIfNeeded()
+            }
+            let paths = textView.textContainer.exclusionPaths.map(\.bounds)
+            let height = screen.composer.view.bounds.height
+            let firstGeometry = "text view \(textView.bounds.size) inset \(textView.textContainerInset)"
+            #expect(!paths.isEmpty, "The struck words show at \(width) pt")
+
+            try abortingOnHang("second pass at \(width) pt") {
+                screen.composer.view.setNeedsLayout()
+                screen.composer.bar.view.setNeedsLayout()
+                window.layoutIfNeeded()
+            }
+            #expect(
+                textView.textContainer.exclusionPaths.map(\.bounds) == paths,
+                "A second pass moves no slot at \(width) pt: \(firstGeometry) → text view \(textView.bounds.size) inset \(textView.textContainerInset); \(paths.count) → \(textView.textContainer.exclusionPaths.count) paths, first \(paths.first.map { "\($0)" } ?? "-") → \(textView.textContainer.exclusionPaths.first.map { "\($0.bounds)" } ?? "-")"
+            )
+            #expect(screen.composer.view.bounds.height == height, "A second pass leaves the bar's height at \(width) pt")
+        }
+    }
+
+    @Test("Many removed words settle in one layout pass in the expanded composer")
+    func manyRemovedWordsSettleInTheExpandedComposer() throws {
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        let (live, final) = Self.manyRemovedWords
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.expandedComposer.rawValue,
+            liveText: live,
+            finalText: final,
+            phase: .landing
+        )
+        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+        let controller = ExpandedComposerViewController(
+            configuration: ExpandedComposerConfiguration(voiceInputManager: manager, onSend: {}, onTextChange: { _ in }),
+            live: ExpandedComposerLiveState(text: final, colors: colors, thinkingTint: colors.blue)
+        )
+        let window = makeSceneWindow()
+        window.rootViewController = UINavigationController(rootViewController: controller)
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+
+        try abortingOnHang("expanded composer") { window.layoutIfNeeded() }
+        let textView = try #require(allSubviews(of: controller.view).compactMap { $0 as? PastableUITextView }.first)
+        let paths = textView.textContainer.exclusionPaths.map(\.bounds)
+        #expect(!paths.isEmpty)
+        try abortingOnHang("expanded composer, second pass") {
+            controller.view.setNeedsLayout()
+            window.layoutIfNeeded()
+        }
+        #expect(textView.textContainer.exclusionPaths.map(\.bounds) == paths)
+    }
+
+    @Test("Removed words stay in their slots when the text view scrolls")
+    func removedWordsScrollWithTheText() throws {
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        let (window, textView, overlay) = try makeOverlayHost()
+        defer { hideTestWindow(window) }
+        textView.frame.size.height = 60
+        let filler = String(repeating: "and then some more words ", count: 8)
+        let live = "\(filler)the sim pool was locked"
+        let final = "\(filler)The sim-pool was locked."
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            liveText: live,
+            finalText: final,
+            phase: .landing
+        )
+        textView.text = final
+        let state = try #require(ComposerShared.finalPass(manager, owner: .inlineComposer, currentText: final))
+        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+        overlay.apply(take: state.take, phase: .landing, items: ComposerShared.finalPassRemovedOverlays(state), colors: colors)
+        let slot = try #require(textView.textContainer.exclusionPaths.first?.bounds)
+        let chip = try #require(textView.subviews.compactMap { $0 as? UILabel }.first { !$0.isHidden })
+
+        // Scroll so the slot's line is in view, as layout or the caret would.
+        textView.contentOffset = CGPoint(x: 0, y: max(0, slot.minY - 10))
+        window.layoutIfNeeded()
+
+        let inset = textView.textContainerInset
+        let slotOnScreen = textView.convert(slot.offsetBy(dx: inset.left, dy: inset.top), to: nil)
+        let chipOnScreen = chip.convert(chip.bounds, to: nil)
+        #expect(chipOnScreen.midY >= slotOnScreen.minY - 1 && chipOnScreen.midY <= slotOnScreen.maxY + 1)
+    }
+
+    @Test("A removed word's slot never splits the next word across lines")
+    func removedWordSlotNeverSplitsTheNextWord() throws {
+        let (window, textView, overlay) = try makeOverlayHost()
+        defer { hideTestWindow(window) }
+        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+        let lineHeight = ceil(textView.font!.lineHeight)
+        var reservedRestOfLine = 0
+
+        // Slide the removed word across every position on a line.
+        for padding in 0..<36 {
+            let filler = String(repeating: "a ", count: padding)
+            let live = "\(filler)Holbein, and Tintarat, in almost the same terms."
+            let final = "\(filler)Holbein, and Tintoret, in almost the same terms."
+            let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+            manager.debugPublishFinalPass(
+                owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+                liveText: live,
+                finalText: final,
+                phase: .landing
+            )
+            textView.text = final
+            let state = try #require(ComposerShared.finalPass(manager, owner: .inlineComposer, currentText: final))
+            let items = ComposerShared.finalPassRemovedOverlays(state)
+            try #require(items.map(\.text) == ["Tintarat,"])
+            overlay.clear()
+            overlay.apply(take: state.take, phase: .landing, items: items, colors: colors)
+            textView.layoutIfNeeded()
+
+            // The word right after the removed word's slot.
+            let text = final as NSString
+            let start = text.rangeOfCharacter(
+                from: .whitespaces.inverted,
+                range: NSRange(location: items[0].anchorOffset, length: text.length - items[0].anchorOffset)
+            ).location
+            let end = text.rangeOfCharacter(
+                from: .whitespaces,
+                range: NSRange(location: start, length: text.length - start)
+            ).location
+            let word = NSRange(location: start, length: end - start)
+            let first = try #require(DictationFinalPassRemovalOverlayView.anchorRect(
+                forUTF16Offset: word.location, in: textView, fallbackLineHeight: lineHeight
+            ))
+            let last = try #require(DictationFinalPassRemovalOverlayView.anchorRect(
+                forUTF16Offset: NSMaxRange(word) - 1, in: textView, fallbackLineHeight: lineHeight
+            ))
+            #expect(
+                abs(first.minY - last.minY) < 1,
+                "\"\(text.substring(with: word))\" split across lines with \(padding) filler words"
+            )
+
+            let containerWidth = textView.bounds.width - textView.textContainerInset.left - textView.textContainerInset.right
+            if textView.textContainer.exclusionPaths.contains(where: { abs($0.bounds.maxX - containerWidth) < 0.5 }) {
+                reservedRestOfLine += 1
+            }
+        }
+        #expect(reservedRestOfLine > 0, "Some position must leave a sliver too narrow for the next word")
+    }
+
     @Test("repositionChips reports when exclusions change after the overlay gains a real width")
     func repositionChipsReportsExclusionChangeOnFirstRealWidth() throws {
         let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
@@ -840,5 +1294,31 @@ struct ComposerFinalPassRenderingTests {
 
     private func allSubviews(of root: UIView) -> [UIView] {
         root.subviews.flatMap { [$0] + allSubviews(of: $0) }
+    }
+}
+
+/// Set once the watched work returns; read by the hang watchdog's thread.
+private final class HangFlag: @unchecked Sendable {
+    private let lock = NSLock()
+    private var done = false
+
+    var isDone: Bool { lock.withLock { done } }
+
+    func finish() { lock.withLock { done = true } }
+}
+
+extension DictationFinalPassRemovalOverlayView {
+    /// Where the text view itself draws the insertion point at a UTF-16 offset (a zero-width,
+    /// line-high rect in its content coordinates): what the person sees, to check the
+    /// overlay's own measurement against. The caret follows exclusion paths in TextKit 1 and 2.
+    static func anchorRect(forUTF16Offset offset: Int, in textView: UITextView, fallbackLineHeight: CGFloat) -> CGRect? {
+        let clampedOffset = max(0, min(offset, textView.textStorage.length))
+        guard let position = textView.position(from: textView.beginningOfDocument, offset: clampedOffset) else {
+            return nil
+        }
+        let caret = textView.caretRect(for: position)
+        guard !caret.isNull, !caret.isInfinite, caret.origin.x.isFinite, caret.origin.y.isFinite else { return nil }
+        // The caret straddles the insertion point; the point is its middle.
+        return CGRect(x: caret.midX, y: caret.origin.y, width: 0, height: max(caret.height, fallbackLineHeight))
     }
 }

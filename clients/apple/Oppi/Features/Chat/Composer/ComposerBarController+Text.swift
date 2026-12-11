@@ -38,9 +38,9 @@ extension ComposerBarController {
         placeholderLabel.accessibilityIdentifier = content.liveVoiceCall == nil ? nil : ComposerLiveVoiceCall.stateIdentifier
         placeholderLabel.textColor = colors.comment
         placeholderLabel.isHidden = !visible.isEmpty
-        let accent = content.isBusy ? colors.purple : colors.blue
         textView.font = UIFont.preferredFont(forTextStyle: .body)
-        textView.tintColor = accent
+        // One text colour whatever the agent is doing; Send's fill is the busy cue.
+        textView.tintColor = colors.blue
         textView.accessibilityIdentifier = content.inputAccessibilityIdentifier
         applyComposerInputTraits(to: textView, autocorrectionEnabled: content.autocorrectionEnabled)
 
@@ -58,15 +58,6 @@ extension ComposerBarController {
                 traitCollection: traitCollection
             )
         }
-        let correctionRanges: [NSRange] = if transcript == nil {
-            ComposerShared.correctionRanges(
-                manager: content.voiceInputManager,
-                textBeforeRecording: content.textBeforeRecording,
-                owner: .inlineComposer
-            ) + ComposerShared.finalPassReduceMotionRanges(finalPass)
-        } else {
-            []
-        }
         let insertionRanges = ComposerShared.finalPassInsertionRanges(finalPass)
 
         textView.applyStyledText(
@@ -79,10 +70,8 @@ extension ComposerBarController {
                     manager: content.voiceInputManager,
                     owner: .inlineComposer
                 ),
-            volatileColor: transcript == nil ? accent : colors.blue,
-            volatileBackgroundColor: (transcript == nil ? accent : colors.blue).withAlphaComponent(0.20),
-            correctionRanges: correctionRanges,
-            correctionUnderlineColor: colors.orange,
+            volatileColor: colors.blue,
+            volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
             insertionHighlightRanges: insertionRanges,
             insertionTintColor: finalPassStyling?.insertionTintColor ?? .clear,
             insertionUnderlineColor: finalPassStyling?.insertionUnderlineColor ?? .clear,
@@ -238,12 +227,18 @@ extension ComposerBarController {
         let lineHeight = max(textView.font?.lineHeight ?? 17, 1)
         let lines = (growth.height - textVerticalInset * 2) / lineHeight
         inlineVisualLineCount = max(1, Int(lines + 0.05))
-        let showsExpand = ComposerPolicy.shouldShowExpandButton(
-            allowsExpansion: content.allowsExpansion,
-            visualLineCount: inlineVisualLineCount,
-            threshold: expandVisibilityLineThreshold,
-            maxLines: maxLines
-        )
+        // The final pass's struck words add lines for about a second. They never flip the
+        // expand control: its gutter would change the width their slots were measured at,
+        // and each re-measure would flip it back.
+        let showsExpand = finalPassOverlay.reservesSlots
+            ? showsExpandControl
+            : ComposerPolicy.shouldShowExpandButton(
+                allowsExpansion: content.allowsExpansion,
+                visualLineCount: inlineVisualLineCount,
+                threshold: expandVisibilityLineThreshold,
+                maxLines: maxLines
+            )
+        showsExpandControl = showsExpand
         overlayExpand.isHidden = !(showsExpand && content.askRequest == nil)
         expandInActionRow.setHiddenIfChanged(!(showsExpand && content.askRequest != nil && lastShowActionRow == true))
         if showsExpand {
@@ -259,5 +254,7 @@ extension ComposerBarController {
             textHeightConstraint?.constant = growth.height
         }
         textView.isScrollEnabled = growth.isScrollEnabled
+        // The struck words' slots measure at the width this layout gives the text view.
+        finalPassOverlay.textViewWidth = textWidth
     }
 }

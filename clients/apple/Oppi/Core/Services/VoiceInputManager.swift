@@ -501,7 +501,7 @@ final class VoiceInputManager {
     @ObservationIgnored var finalPassTask: Task<Void, Never>?
     @ObservationIgnored private let showsFinalPassChanges: () -> Bool
     @ObservationIgnored private var captureFailureTimer: NoticeDismissTimer<VoiceCaptureTakeIdentity>!
-    /// The clock behind notice auto-dismissal and the correction underline fade.
+    /// The clock behind notice auto-dismissal and the final-pass phases, and whether motion may play.
     @ObservationIgnored let noticeEnvironment: NoticeTimerEnvironment
 
     #if DEBUG
@@ -588,9 +588,11 @@ final class VoiceInputManager {
     /// while leaving the visible transcript string unchanged. The composer uses
     /// this revision to refresh styling for same-text segment commits.
     private(set) var transcriptPresentationRevision = 0
-    private var correctionHighlightText = ""
-    private var correctionHighlightRanges: [NSRange] = []
-    private var correctionHighlightTask: Task<Void, Never>?
+    /// What the composer keeps showing while a stopping take finishes: the live text
+    /// and its volatile tail as they were at Stop. The final text and its final-pass
+    /// diff replace it together, in one update, so no plain frame of final text shows
+    /// between the live text and the diff.
+    private var stoppingPresentation: (text: String, volatileSuffixLength: Int)?
     private(set) var voiceSpectrum: VoiceSpectrumFrame = .zero
 
     /// Short language code for the active recording session (e.g. "EN", "中").
@@ -611,6 +613,11 @@ final class VoiceInputManager {
     }
 
     var currentTranscript: String {
+        stoppingPresentation?.text ?? liveTranscript
+    }
+
+    /// The take as it stands now, the typewriter's partial reveal included.
+    private var liveTranscript: String {
         let base: String
         if typewriterAnimator.isAnimating {
             // During animation, show the partially revealed text.
@@ -648,6 +655,9 @@ final class VoiceInputManager {
     /// Visible volatile suffix in the current transcript preview.
     /// Used by the composer to tint unstable text without affecting settled text.
     var currentTranscriptVolatileSuffixLength: Int {
+        if let stoppingPresentation {
+            return stoppingPresentation.volatileSuffixLength
+        }
         if replaceTranscriptState.isTracking {
             return replaceTranscriptState.visibleActiveSuffixLength(in: currentTranscript)
         }
@@ -664,14 +674,6 @@ final class VoiceInputManager {
 
         guard !volatileTranscript.isEmpty else { return 0 }
         return min(currentTranscript.count, volatileTranscript.count)
-    }
-
-    /// Word ranges that were corrected during the most recent settle/commit.
-    /// Ranges are relative to the dictated transcript (not any typed prefix).
-    var currentTranscriptCorrectionRanges: [NSRange] {
-        let referenceText = finalizedTranscript + volatileTranscript
-        guard !referenceText.isEmpty, correctionHighlightText == referenceText else { return [] }
-        return correctionHighlightRanges
     }
 
     var isRecording: Bool { state == .recording }
@@ -711,7 +713,7 @@ final class VoiceInputManager {
     private var playbackCaptureInterruptionActive = false
 
     /// Drives character-by-character text reveal for server dictation updates.
-    let typewriterAnimator = TypewriterAnimator()
+    let typewriterAnimator: TypewriterAnimator
 
     /// Operation lock — prevents overlapping async operations.
     private var operationInFlight = false
@@ -762,7 +764,6 @@ final class VoiceInputManager {
     private var captureStallRebuildsThisTake = 0
     private var captureRecoveryAudioBeganAt: ContinuousClock.Instant?
 
-    static let correctionHighlightDuration: Duration = .milliseconds(600)
     private static let captureStallTimeoutMs = 1_500
     private static let maxCaptureRebuildsPerTake = 2
 
@@ -818,6 +819,7 @@ final class VoiceInputManager {
         self.systemEvents = systemEvents
         self.noticeEnvironment = noticeEnvironment
         self.showsFinalPassChanges = showsFinalPassChanges
+        typewriterAnimator = TypewriterAnimator(playsMotion: noticeEnvironment.playsMotionMoments)
         captureFailureTimer = NoticeDismissTimer(environment: noticeEnvironment) { [weak self] take in
             guard self?.captureFailure?.take == take else { return }
             self?.dismissCaptureFailure()
@@ -1417,11 +1419,17 @@ final class VoiceInputManager {
 
         let stoppingTake = currentCaptureTakeIdentity()
         state = .processing
+        // The final pass compares the final text with what the person saw at Stop,
+        // the typewriter's partial reveal included, and that stays on screen until
+        // the final text lands.
+        let previewTranscript = currentTranscript
+        // Telemetry measures the engine's live text, not the reveal lag.
+        let recognizedPreview = recognizedTranscript.text
+        stoppingPresentation = (previewTranscript, currentTranscriptVolatileSuffixLength)
         typewriterAnimator.commitCurrentAnimation()
         logger.info("Stopping recording")
 
         let finalizeStart = ContinuousClock.now
-        let previewTranscript = currentTranscript
         let audioDurationMs = recordingStart?.elapsedMs() ?? 0
 
         await sessionMonitor.stop()
@@ -1443,12 +1451,12 @@ final class VoiceInputManager {
             finalizeMs: finalizeMs,
             sessionMs: sessionMs,
             audioDurationMs: audioDurationMs,
-            previewTranscript: previewTranscript,
-            finalTranscript: currentTranscript,
+            previewTranscript: recognizedPreview,
+            finalTranscript: liveTranscript,
             liveMetrics: sessionMonitor.lastLiveMetrics
         )
 
-        let result = currentTranscript
+        let result = liveTranscript
         let completedSource = activeRecordingSource
         let completedTakeTelemetry = activeTake
         let completedPrefix = activeTakeTextPrefix
@@ -1528,22 +1536,10 @@ final class VoiceInputManager {
             ClientLog.info("VoiceInput", "Dictation interrupted; finishing the take", metadata: [
                 "reason": reason?.rawValue ?? "none",
             ])
-            let keep = interruptionHandler
-            interruptionHandler = nil
             let take = activeTake
-            let identity = currentCaptureTakeIdentity()
-            let source = activeRecordingSource
             let sessionMs = dictationSessionStart?.elapsedMs()
-            let heard = await stopRecording()
-            if let identity, let source, captureFailure?.take != identity {
-                captureFailure = VoiceCaptureFailure(
-                    take: identity,
-                    source: source,
-                    message: Self.interruptedTakeMessage(reason)
-                )
-            }
-            keep?(heard)
-            recordInterruption(.audioSession, audioReason: reason, take: take, sessionMs: sessionMs, kept: keep != nil ? heard : "")
+            let kept = await finishTakeWithoutStop(message: Self.interruptedTakeMessage(reason))
+            recordInterruption(.audioSession, audioReason: reason, take: take, sessionMs: sessionMs, kept: kept)
         case .preparingModel:
             ClientLog.info("VoiceInput", "Dictation interrupted while starting")
             let take = activeTake
@@ -1552,6 +1548,25 @@ final class VoiceInputManager {
         case .idle, .processing, .error:
             break
         }
+    }
+
+    /// The dictation notice for a take that reached its length limit.
+    static let captureLimitMessage = "This take reached its length limit and stopped. What you said was kept."
+
+    /// Ends a recording take as the person's Stop would, without their Stop: the final
+    /// pass runs, the notice says why (unless the take already has one), and the text
+    /// goes to `onInterrupted`. Returns the text handed over, empty when no caller took it.
+    private func finishTakeWithoutStop(message: String) async -> String {
+        let keep = interruptionHandler
+        interruptionHandler = nil
+        let identity = currentCaptureTakeIdentity()
+        let source = activeRecordingSource
+        let heard = await stopRecording()
+        if let identity, let source, captureFailure?.take != identity {
+            captureFailure = VoiceCaptureFailure(take: identity, source: source, message: message)
+        }
+        keep?(heard)
+        return keep != nil ? heard : ""
     }
 
     /// A take that ended without its caller's Stop or Cancel: which kind, and whether words
@@ -2059,7 +2074,6 @@ final class VoiceInputManager {
         case .partialTranscript(let text):
             replaceTranscriptState.reset()
             volatileTranscript = text
-            _ = clearCorrectionHighlight()
             resultUpdateCount += 1
             noteOnDeviceLiveDraft()
             markTranscriptPresentationChanged()
@@ -2068,17 +2082,11 @@ final class VoiceInputManager {
             replaceTranscriptState.reset()
             finalizedTranscript += text
             volatileTranscript = ""
-            _ = clearCorrectionHighlight()
             resultUpdateCount += 1
             noteOnDeviceLiveDraft()
             markTranscriptPresentationChanged()
             logger.debug("Finalized append: \(text.count) chars")
         case .replaceFinalTranscript(let text, let snap, let committedText, let activeText):
-            let previousDisplayText = finalizedTranscript + volatileTranscript
-            let previousCommittedPrefixLength = replaceTranscriptState.committedVisiblePrefixLength(
-                in: previousDisplayText
-            )
-
             replaceTranscriptState.applyReplacement(
                 fullText: text,
                 snap: snap,
@@ -2098,19 +2106,6 @@ final class VoiceInputManager {
                 }
             }
 
-            let newCommittedPrefixLength = replaceTranscriptState.committedVisiblePrefixLength(in: text)
-            let settledPrefixAdvanced = newCommittedPrefixLength > previousCommittedPrefixLength
-            let correctionRanges = correctionWordHighlightRanges(
-                old: previousDisplayText,
-                new: text,
-                committedPrefixLength: newCommittedPrefixLength
-            )
-            if state == .recording, settledPrefixAdvanced, !correctionRanges.isEmpty {
-                setCorrectionHighlight(text: text, ranges: correctionRanges)
-            } else if correctionHighlightText != text {
-                _ = clearCorrectionHighlight()
-            }
-
             markTranscriptPresentationChanged()
             logger.debug("Finalized replace: \(text.count) chars\(snap ? " (snap)" : "")")
 
@@ -2122,6 +2117,13 @@ final class VoiceInputManager {
 
         case .transcriptIncomplete:
             takeTranscriptIncomplete = true
+
+        case .captureLimitReached:
+            Task { @MainActor [weak self] in
+                // A Stop already finishing the take delivers its text itself.
+                guard let self, self.state == .recording, !self.operationInFlight else { return }
+                _ = await self.finishTakeWithoutStop(message: Self.captureLimitMessage)
+            }
         }
     }
 
@@ -2138,7 +2140,7 @@ final class VoiceInputManager {
         finalizedTranscript = ""
         volatileTranscript = ""
         replaceTranscriptState.reset()
-        _ = clearCorrectionHighlight()
+        stoppingPresentation = nil
         voiceSpectrum = .zero
         activeLanguageLabel = nil
         activeEngine = nil
@@ -2368,128 +2370,6 @@ final class VoiceInputManager {
 
     func markTranscriptPresentationChanged() {
         transcriptPresentationRevision &+= 1
-    }
-
-    @discardableResult
-    private func clearCorrectionHighlight(cancelTask: Bool = true) -> Bool {
-        if cancelTask {
-            correctionHighlightTask?.cancel()
-            correctionHighlightTask = nil
-        }
-        guard !correctionHighlightText.isEmpty || !correctionHighlightRanges.isEmpty else {
-            return false
-        }
-        correctionHighlightText = ""
-        correctionHighlightRanges = []
-        return true
-    }
-
-    private func setCorrectionHighlight(text: String, ranges: [NSRange]) {
-        _ = clearCorrectionHighlight()
-        correctionHighlightText = text
-        correctionHighlightRanges = ranges
-        let environment = noticeEnvironment
-        correctionHighlightTask = Task { [weak self] in
-            do {
-                try await environment.sleep(Self.correctionHighlightDuration)
-            } catch {
-                return
-            }
-            guard let self else { return }
-            self.correctionHighlightTask = nil
-            if self.clearCorrectionHighlight(cancelTask: false) {
-                self.markTranscriptPresentationChanged()
-            }
-        }
-    }
-
-    private func correctionWordHighlightRanges(
-        old oldText: String,
-        new newText: String,
-        committedPrefixLength: Int
-    ) -> [NSRange] {
-        guard !oldText.isEmpty, !newText.isEmpty, committedPrefixLength > 0 else { return [] }
-
-        let committedEnd = newText.index(
-            newText.startIndex,
-            offsetBy: min(committedPrefixLength, newText.count)
-        )
-        let committedBounds = NSRange(newText.startIndex..<committedEnd, in: newText)
-
-        return Self.correctionWordRanges(old: oldText, new: newText).compactMap { range in
-            let visibleRange = NSIntersectionRange(range, committedBounds)
-            return visibleRange.length > 0 ? visibleRange : nil
-        }
-    }
-
-    private struct CorrectionWordToken {
-        let text: String
-        let range: NSRange
-    }
-
-    private static func correctionWordRanges(old: String, new: String) -> [NSRange] {
-        guard !old.isEmpty, !new.isEmpty else { return [] }
-
-        let oldTokens = correctionWordTokens(in: old)
-        let newTokens = correctionWordTokens(in: new)
-        guard !oldTokens.isEmpty, !newTokens.isEmpty else { return [] }
-
-        var prefix = 0
-        while prefix < oldTokens.count,
-              prefix < newTokens.count,
-              oldTokens[prefix].text == newTokens[prefix].text {
-            prefix += 1
-        }
-
-        // Pure append should not flash correction underline.
-        if prefix == oldTokens.count, newTokens.count >= oldTokens.count {
-            return []
-        }
-
-        var suffix = 0
-        while oldTokens.count - suffix - 1 >= prefix,
-              newTokens.count - suffix - 1 >= prefix,
-              oldTokens[oldTokens.count - suffix - 1].text
-                == newTokens[newTokens.count - suffix - 1].text {
-            suffix += 1
-        }
-
-        let start = prefix
-        let end = newTokens.count - suffix
-        guard end > start else { return [] }
-
-        return newTokens[start..<end].map(\.range)
-    }
-
-    private static func correctionWordTokens(in text: String) -> [CorrectionWordToken] {
-        let nsText = text as NSString
-        let fullRange = NSRange(location: 0, length: nsText.length)
-        var tokens: [CorrectionWordToken] = []
-
-        text.enumerateSubstrings(
-            in: text.startIndex..<text.endIndex,
-            options: [.byWords, .substringNotRequired]
-        ) { _, substringRange, _, _ in
-            let nsRange = NSRange(substringRange, in: text)
-            let tokenText = nsText.substring(with: nsRange)
-            tokens.append(CorrectionWordToken(text: tokenText, range: nsRange))
-        }
-
-        // Fallback for scripts where .byWords returns nothing.
-        if tokens.isEmpty {
-            nsText.enumerateSubstrings(
-                in: fullRange,
-                options: [.byComposedCharacterSequences]
-            ) { substring, range, _, _ in
-                guard let substring else { return }
-                if substring.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    return
-                }
-                tokens.append(CorrectionWordToken(text: substring, range: range))
-            }
-        }
-
-        return tokens
     }
 
     private func userFacingErrorMessage(for error: Error) -> String {

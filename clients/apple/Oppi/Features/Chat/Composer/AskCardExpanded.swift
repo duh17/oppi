@@ -626,9 +626,7 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
                 ? ComposerShared.volatileSuffixLength(manager: voiceInputManager, owner: .askCard)
                 : 0,
             volatileColor: colors.blue,
-            volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
-            correctionRanges: correctionRangesForDisplay(questionId: question.id),
-            correctionUnderlineColor: colors.orange
+            volatileBackgroundColor: colors.blue.withAlphaComponent(0.20)
         )
         customPlaceholder.isHidden = !text.isEmpty
         customTextView.tintColor = colors.blue
@@ -1046,16 +1044,6 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         suppressKeyboard = false
         guard dictationQuestionId != nil else { return }
         Task { await finalizeDictationIfNeeded() }
-    }
-
-    private func correctionRangesForDisplay(questionId: String) -> [NSRange] {
-        guard dictationQuestionId == questionId,
-              let manager = voiceInputManager,
-              ComposerShared.ownsVoiceInput(manager, owner: .askCard) else { return [] }
-        let offset = (dictationPrefixText as NSString).length
-        return manager.currentTranscriptCorrectionRanges.map { range in
-            NSRange(location: range.location + offset, length: range.length)
-        }
     }
 
     private func updateKeyboardLanguage() {

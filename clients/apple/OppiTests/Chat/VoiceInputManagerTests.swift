@@ -2400,9 +2400,11 @@ struct VoiceInputManagerTests {
         #expect(manager.currentTranscript == (settled ? "hello world" : "hello world this"))
         #expect(manager.currentTranscriptVolatileSuffixLength == 0)
 
-        // A partial delivered during the stop drain must not restart draft tint.
+        // A partial delivered during the stop drain must not restart draft tint; the
+        // words on screen hold until the final text lands with its diff.
         session.yieldEvent(.partialTranscript("hello world this again"))
-        #expect(await waitForMainActorCondition { manager.currentTranscript == "hello world this again" })
+        #expect(await waitForMainActorCondition { manager.volatileTranscript == "hello world this again" })
+        #expect(manager.currentTranscript == (settled ? "hello world" : "hello world this"))
         #expect(manager.currentTranscriptVolatileSuffixLength == 0)
         await finishStop.open()
         #expect(await stop.value == "hello world this again")
@@ -3064,6 +3066,44 @@ struct VoiceInputManagerTests {
 
         // The text binding stays cleared
         #expect(textBinding.isEmpty, "Text must stay cleared after send")
+    }
+
+    /// A take that reaches its length limit (Cohere keeps 30 minutes of audio) ends as
+    /// Stop would: the final pass runs, the caller keeps the final text, the notice says why.
+    @Test func takeAtItsLengthLimitEndsAsStopWould() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        let session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: ManualNoticeClock().environment,
+            showsFinalPassChanges: { true }
+        )
+        var kept: String?
+        try await manager.startRecording(
+            keyboardLanguage: "en-US",
+            source: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            onInterrupted: { kept = $0 }
+        )
+        session.yieldEvent(.replaceFinalTranscript("check Tintarat", committedText: "check Tintarat", activeText: ""))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "check Tintarat" })
+        session.stopHandler = { @MainActor [weak session] in
+            session?.yieldEvent(.replaceFinalTranscript(
+                "check Tintoret", snap: true, committedText: "check Tintoret", activeText: ""
+            ))
+            session?.finishEvents()
+        }
+
+        session.yieldEvent(.captureLimitReached)
+
+        #expect(await waitForMainActorCondition { kept == "check Tintoret" })
+        #expect(session.stopCallCount == 1)
+        #expect(session.cancelCallCount == 0)
+        #expect(manager.currentComposerFinalPass?.diff.finalText == "check Tintoret")
+        #expect(manager.currentComposerCaptureFailure?.message == VoiceInputManager.captureLimitMessage)
     }
 
     /// A final the server marked incomplete keeps its text in the draft and

@@ -6,9 +6,10 @@ enum DictationFinalPassPhase: Equatable, Sendable {
     case landing
     /// 500–1000 ms: tint fading, struck-through overlay shrinking and fading out.
     case settling
-    /// Reduce Motion (0–600 ms): existing correction underline on changed words, no fade/shrink.
-    case reduceMotionHighlight
-    /// >= 1000 ms (or after snap / Reduce Motion 600 ms): clean final text; notice visible if words changed.
+    /// Motion off (`MotionPolicy`), 0–1000 ms: the landing's green tint and underline on
+    /// changed words, held still; no removed-word overlay and no fade.
+    case still
+    /// >= 1000 ms (or after snap): clean final text; notice visible if words changed.
     case settled
 }
 
@@ -32,7 +33,7 @@ struct VoiceFinalPassState: Equatable, Sendable {
 
     var isAnimating: Bool {
         switch phase {
-        case .landing, .settling, .reduceMotionHighlight: true
+        case .landing, .settling, .still: true
         case .settled: false
         }
     }
@@ -41,6 +42,8 @@ struct VoiceFinalPassState: Equatable, Sendable {
 extension VoiceInputManager {
     static let finalPassLandingDuration: Duration = .milliseconds(500)
     static let finalPassSettleDuration: Duration = .milliseconds(500)
+    /// Motion off shows the changed words as long as landing and settling together.
+    static let finalPassStillDuration: Duration = .milliseconds(1000)
 
     /// Immediately snaps any in-flight final-pass settle animation to clean final text.
     /// Keeps the post-settle notice if words changed (until next edit, send, or undo).
@@ -87,8 +90,8 @@ extension VoiceInputManager {
     ) {
         finalPassTask?.cancel()
         finalPassTask = nil
-        let reduceMotion = !noticeEnvironment.playsMotionMoments()
-        let initialPhase: DictationFinalPassPhase = reduceMotion ? .reduceMotionHighlight : .landing
+        let still = !noticeEnvironment.playsMotionMoments()
+        let initialPhase: DictationFinalPassPhase = still ? .still : .landing
         finalPass = VoiceFinalPassState(
             take: take,
             source: source,
@@ -101,9 +104,9 @@ extension VoiceInputManager {
 
         let environment = noticeEnvironment
         finalPassTask = Task { @MainActor [weak self] in
-            if reduceMotion {
+            if still {
                 do {
-                    try await environment.sleep(Self.correctionHighlightDuration)
+                    try await environment.sleep(Self.finalPassStillDuration)
                 } catch {
                     return
                 }

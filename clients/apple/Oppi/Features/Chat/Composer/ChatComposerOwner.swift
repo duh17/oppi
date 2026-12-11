@@ -627,8 +627,11 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
 
     func restoreKeyboardFromSuppression() {
         ComposerShared.handleKeyboardRestore(
-            setSuppressKeyboard: suppressAccess.set,
+            getText: textAccess.get,
+            setText: textAccess.set,
+            getTextBeforeRecording: prefixAccess.get,
             setTextBeforeRecording: prefixAccess.set,
+            setSuppressKeyboard: suppressAccess.set,
             voiceInputManager: current?.voiceInputManager,
             expectedOwner: .inlineComposer
         )

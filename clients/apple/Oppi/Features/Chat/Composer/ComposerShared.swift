@@ -126,19 +126,7 @@ enum ComposerShared {
         _ state: VoiceFinalPassState?,
         usesCommandPrefixMode: Bool = true
     ) -> [NSRange] {
-        guard let state, state.phase == .landing || state.phase == .settling else { return [] }
-        let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
-        let offset = (prefix as NSString).length
-        return state.diff.insertedHighlightRanges.map { range in
-            NSRange(location: range.location + offset, length: range.length)
-        }
-    }
-
-    static func finalPassReduceMotionRanges(
-        _ state: VoiceFinalPassState?,
-        usesCommandPrefixMode: Bool = true
-    ) -> [NSRange] {
-        guard let state, state.phase == .reduceMotionHighlight else { return [] }
+        guard let state, state.isAnimating else { return [] }
         let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
         let offset = (prefix as NSString).length
         return state.diff.insertedHighlightRanges.map { range in
@@ -581,27 +569,6 @@ enum ComposerShared {
         return text
     }
 
-    static func correctionRanges(
-        manager: VoiceInputManager?,
-        textBeforeRecording: String?
-    ) -> [NSRange] {
-        guard let manager,
-              let prefix = textBeforeRecording else { return [] }
-        let offset = (visibleComposerText(prefix) as NSString).length
-        return manager.currentTranscriptCorrectionRanges.map { range in
-            NSRange(location: range.location + offset, length: range.length)
-        }
-    }
-
-    static func correctionRanges(
-        manager: VoiceInputManager?,
-        textBeforeRecording: String?,
-        owner: VoiceInputOwner
-    ) -> [NSRange] {
-        guard ownsVoiceInput(manager, owner: owner) else { return [] }
-        return correctionRanges(manager: manager, textBeforeRecording: textBeforeRecording)
-    }
-
     static func volatileSuffixLength(manager: VoiceInputManager?, owner: VoiceInputOwner) -> Int {
         guard ownsVoiceInput(manager, owner: owner) else { return 0 }
         return manager?.currentTranscriptVolatileSuffixLength ?? 0
@@ -872,24 +839,39 @@ enum ComposerShared {
         return manager.isRecording || manager.isPreparing
     }
 
+    /// A tap on the field while dictating brings the keyboard back and ends the take.
+    /// The live words become the draft at once, so typing can start; when the take ends,
+    /// its final text (and the final-pass diff) replaces them, unless the draft was
+    /// edited meanwhile. A take still starting is cancelled.
     static func handleKeyboardRestore(
-        setSuppressKeyboard: @escaping (Bool) -> Void,
+        getText: @escaping () -> String,
+        setText: @escaping (String) -> Void,
+        getTextBeforeRecording: @escaping () -> String?,
         setTextBeforeRecording: @escaping (String?) -> Void,
+        setSuppressKeyboard: @escaping (Bool) -> Void,
         voiceInputManager: VoiceInputManager?,
         expectedOwner: VoiceInputOwner?
     ) {
         setSuppressKeyboard(false)
+        let prefix = getTextBeforeRecording()
+        guard let manager = voiceInputManager,
+              expectedOwner.map({ ownsVoiceInput(manager, owner: $0) }) ?? true,
+              manager.isRecording || manager.isPreparing else {
+            setTextBeforeRecording(nil)
+            return
+        }
+        guard manager.isRecording else {
+            setTextBeforeRecording(nil)
+            Task { await manager.cancelRecording() }
+            return
+        }
+        let live = prefix.map { $0 + manager.currentTranscript }
+        if let live { setText(live) }
         setTextBeforeRecording(nil)
-        if let manager = voiceInputManager,
-           expectedOwner.map({ ownsVoiceInput(manager, owner: $0) }) ?? true,
-           manager.isRecording || manager.isPreparing {
-            Task {
-                if manager.isRecording {
-                    await manager.stopRecording()
-                } else {
-                    await manager.cancelRecording()
-                }
-            }
+        Task {
+            let transcript = await manager.stopRecording()
+            guard let prefix, let live, !transcript.isEmpty, getText() == live else { return }
+            setText(prefix + transcript)
         }
     }
 }

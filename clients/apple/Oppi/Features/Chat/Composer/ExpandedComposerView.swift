@@ -211,13 +211,11 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        // The text view sits in a stack: give it this pass's frame before the struck
+        // words' slots measure at its width. Lays out that subtree only; nothing here
+        // feeds this screen's size back, so it cannot come round again.
+        textView.superview?.layoutIfNeeded()
         finalPassOverlay.repositionChips()
-    }
-
-    func scrollViewDidScroll(_ scrollView: UIScrollView) {
-        if scrollView === textView {
-            finalPassOverlay.repositionChips()
-        }
     }
 
     // MARK: - Build
@@ -279,8 +277,11 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             guard let self else { return }
             self.voiceInputManager?.snapFinalPass()
             ComposerShared.handleKeyboardRestore(
-                setSuppressKeyboard: { self.suppressKeyboard = $0 },
+                getText: { [weak self] in self?.live.text ?? "" },
+                setText: { [weak self] in self?.setComposerText($0) },
+                getTextBeforeRecording: { self.live.textBeforeRecording },
                 setTextBeforeRecording: { self.setPrefix($0) },
+                setSuppressKeyboard: { self.suppressKeyboard = $0 },
                 voiceInputManager: self.configuration.voiceInputManager,
                 expectedOwner: .expandedComposer
             )
@@ -528,14 +529,6 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                 traitCollection: traitCollection
             )
         }
-        let correctionRanges = ComposerShared.correctionRanges(
-            manager: voiceInputManager,
-            textBeforeRecording: live.textBeforeRecording,
-            owner: .expandedComposer
-        ) + ComposerShared.finalPassReduceMotionRanges(
-            finalPass,
-            usesCommandPrefixMode: configuration.usesCommandPrefixMode
-        )
         let insertionRanges = ComposerShared.finalPassInsertionRanges(
             finalPass,
             usesCommandPrefixMode: configuration.usesCommandPrefixMode
@@ -553,8 +546,6 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             ),
             volatileColor: colors.blue,
             volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
-            correctionRanges: correctionRanges,
-            correctionUnderlineColor: colors.orange,
             insertionHighlightRanges: insertionRanges,
             insertionTintColor: finalPassStyling?.insertionTintColor ?? .clear,
             insertionUnderlineColor: finalPassStyling?.insertionUnderlineColor ?? .clear,

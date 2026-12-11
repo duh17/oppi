@@ -5,7 +5,12 @@ import UIKit
 /// Settings > Voice & Dictation "Show Final-Pass Changes" row.
 ///
 /// Driven via `--screenshot-preview` with `SCREENSHOT_SCREEN=dictation-final-pass`
-/// and `SCREENSHOT_STAGE=live|0ms|500ms|settled|show|settings`.
+/// and `SCREENSHOT_STAGE=live|0ms|500ms|settled|show|settings|take`.
+///
+/// `take` runs a scripted take through the real `VoiceInputManager` and composer:
+/// live words, then Stop on the mic, then the final pass held `SCREENSHOT_TAKE_MS`
+/// (default 0) after Stop. `SCREENSHOT_TAKE_MOTION=off` plays it with motion off;
+/// `SCREENSHOT_TAKE_STOP=tap` leaves the take live for the dump to tap `chat.input`.
 @MainActor
 final class DictationFinalPassPreviewController: UIViewController {
     private enum Stage: String {
@@ -15,6 +20,18 @@ final class DictationFinalPassPreviewController: UIViewController {
         case settled
         case show
         case settings
+        case take
+    }
+
+    @MainActor
+    private struct Take {
+        let session = ScriptedTakeSession()
+        let frame: Duration
+        let stopsByTap: Bool
+
+        static let committed = "You will find me continually speaking of four man, Titian, Holbein, Turnor, and Tintarat,"
+        static let active = "in almost the same terms."
+        static let finalText = "You will find me continually speaking of four men, Titian, Holbein, Turner, and Tintoret, in almost the same terms."
     }
 
     private static let liveCommitted = "so the build failed because the sim pool was locked and i think we should retry it"
@@ -24,15 +41,39 @@ final class DictationFinalPassPreviewController: UIViewController {
 
     private let root: AppRootEnvironment
     private let stage: Stage
-    private let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+    private let manager: VoiceInputManager
+    private let take: Take?
     private var composer: PreviewComposerController?
     private var didPresentShowPopover = false
 
     init(root: AppRootEnvironment) {
         self.root = root
-        let rawStage = ProcessInfo.processInfo.environment["SCREENSHOT_STAGE"]?
+        let environment = ProcessInfo.processInfo.environment
+        let rawStage = environment["SCREENSHOT_STAGE"]?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0ms"
         self.stage = Stage(rawValue: rawStage) ?? .landing
+        if stage == .take {
+            let take = Take(
+                frame: .milliseconds(Int(environment["SCREENSHOT_TAKE_MS"] ?? "") ?? 0),
+                stopsByTap: environment["SCREENSHOT_TAKE_STOP"] == "tap"
+            )
+            let clock = HeldFrameClock(frame: take.frame)
+            var notices = NoticeTimerEnvironment()
+            notices.sleep = { try await clock.sleep($0) }
+            let motionOff = environment["SCREENSHOT_TAKE_MOTION"] == "off"
+            notices.playsMotionMoments = { !motionOff && MotionPolicy.playsMoments }
+            manager = VoiceInputManager(
+                providerRegistry: VoiceProviderRegistry(providers: [ScriptedTakeProvider(session: take.session)]),
+                systemAccess: ScriptedTakeSystemAccess(),
+                noticeEnvironment: notices,
+                showsFinalPassChanges: { true }
+            )
+            manager.setEngineMode(.onDevice)
+            self.take = take
+        } else {
+            manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+            take = nil
+        }
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -79,7 +120,8 @@ final class DictationFinalPassPreviewController: UIViewController {
     private func buildComposerPreview() {
         let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
         view.backgroundColor = colors.bg
-        view.accessibilityIdentifier = "screenshot.ready"
+        // A take marks itself ready once its frame is on screen.
+        if take == nil { view.accessibilityIdentifier = "screenshot.ready" }
         FeatureEducationTips.markPromptAnswered()
 
         let header = makeChatHeader(colors: colors)
@@ -87,7 +129,11 @@ final class DictationFinalPassPreviewController: UIViewController {
         view.addSubview(header)
         view.addSubview(thread)
 
-        let initialText = stage == .live ? Self.liveFull : Self.finalFull
+        let initialText = switch stage {
+        case .live: Self.liveFull
+        case .take: ""
+        default: Self.finalFull
+        }
         let previewComposer = PreviewComposerController(values: .init(
             text: initialText,
             voiceInputManager: manager,
@@ -112,7 +158,8 @@ final class DictationFinalPassPreviewController: UIViewController {
 
             previewComposer.view.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: horizontalPad),
             previewComposer.view.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -horizontalPad),
-            previewComposer.view.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+            // Above the keyboard once a tap brings it back (`SCREENSHOT_TAKE_STOP=tap`).
+            previewComposer.view.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
             previewComposer.view.topAnchor.constraint(greaterThanOrEqualTo: thread.bottomAnchor, constant: 16),
         ])
         previewComposer.didMove(toParent: self)
@@ -151,12 +198,37 @@ final class DictationFinalPassPreviewController: UIViewController {
                 finalText: Self.finalFull,
                 phase: .settled
             )
+        case .take:
+            if let take { run(take, in: previewComposer.composer) }
         case .settings:
             break
         }
         previewComposer.composer.setNeedsUpdateProperties()
         previewComposer.composer.updatePropertiesIfNeeded()
         view.layoutIfNeeded()
+    }
+
+    private func run(_ take: Take, in composer: ChatComposerOwner) {
+        Task { @MainActor [weak self] in
+            try? await composer.startVoice(keyboardLanguage: "en-US", owner: .inlineComposer, baseText: "")
+            take.session.yield(.replaceFinalTranscript(
+                "\(Take.committed) \(Take.active)",
+                committedText: Take.committed,
+                activeText: Take.active
+            ))
+            take.session.finalText = Take.finalText
+            // Stop once the live words are fully shown, as a person reading them would.
+            try? await Task.sleep(for: .milliseconds(700))
+            while self?.manager.typewriterAnimator.isAnimating == true {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            if !take.stopsByTap {
+                await composer.stopVoice()
+                // The clock holds the final pass at the frame; leave time for the settle fade.
+                try? await Task.sleep(for: take.frame + .milliseconds(700))
+            }
+            self?.view.accessibilityIdentifier = "screenshot.ready"
+        }
     }
 
     private func openShowPopover() {
@@ -234,5 +306,101 @@ final class DictationFinalPassPreviewController: UIViewController {
         container.addArrangedSubview(assistantLabel)
         return container
     }
+}
+
+/// Runs the final pass's timers in real time up to `frame` after Stop, then holds
+/// that frame for the capture.
+private final class HeldFrameClock: @unchecked Sendable {
+    private let frame: Duration
+    private var elapsed: Duration = .zero
+
+    init(frame: Duration) {
+        self.frame = frame
+    }
+
+    func sleep(_ duration: Duration) async throws {
+        if elapsed + duration > frame {
+            try await Task.sleep(for: .seconds(3_600))
+        }
+        elapsed += duration
+        try await Task.sleep(for: duration)
+    }
+}
+
+/// The take's words: whatever the preview yields, then the final text at Stop.
+@MainActor
+private final class ScriptedTakeSession: VoiceTranscriptionSession {
+    let events: AsyncThrowingStream<VoiceSessionEvent, Error>
+    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    var finalText = ""
+    private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+
+    init() {
+        let eventPair = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self, throwing: Error.self)
+        events = eventPair.stream
+        eventContinuation = eventPair.continuation
+        let audioPair = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
+        audioLevels = audioPair.stream
+        audioLevelContinuation = audioPair.continuation
+    }
+
+    func yield(_ event: VoiceSessionEvent) {
+        eventContinuation.yield(event)
+    }
+
+    func start() async throws -> VoiceSessionStartTimings {
+        VoiceSessionStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+    }
+
+    func rebuildAudioCapture() async throws {}
+
+    func stop() async {
+        eventContinuation.yield(.replaceFinalTranscript(finalText, snap: true, committedText: finalText, activeText: ""))
+        eventContinuation.finish()
+        audioLevelContinuation.finish()
+    }
+
+    func cancel() async {
+        eventContinuation.finish()
+        audioLevelContinuation.finish()
+    }
+}
+
+@MainActor
+private final class ScriptedTakeProvider: VoiceTranscriptionProvider {
+    let id = VoiceProviderID.appleClassicDictation
+    let engine = VoiceInputManager.TranscriptionEngine.classicDictation
+    private let session: ScriptedTakeSession
+
+    init(session: ScriptedTakeSession) {
+        self.session = session
+    }
+
+    func invalidateCache() {}
+    func cancelPreparation() {}
+    func prewarm(context _: VoiceProviderContext) async throws {}
+
+    func prepareSession(context _: VoiceProviderContext) async throws -> VoiceProviderPreparation {
+        VoiceProviderPreparation(audioFormat: nil, modelPath: .cold)
+    }
+
+    func makeSession(
+        context _: VoiceProviderContext,
+        preparation _: VoiceProviderPreparation
+    ) throws -> any VoiceTranscriptionSession {
+        session
+    }
+}
+
+/// No microphone or audio session: the scripted take hears nothing.
+@MainActor
+private struct ScriptedTakeSystemAccess: VoiceInputSystemAccessing {
+    var hasMicPermission: Bool { true }
+    func requestMicPermission() async -> Bool { true }
+    func activateAudioSession(inAppPlaybackActive _: Bool) throws {}
+    func activateBuiltInAudioSession(inAppPlaybackActive _: Bool) throws {}
+    func deactivateAudioSession() {}
+    func allowServerDictation(to _: AISharingConsent.Recipient, serverId _: String?) async -> Bool { false }
 }
 #endif

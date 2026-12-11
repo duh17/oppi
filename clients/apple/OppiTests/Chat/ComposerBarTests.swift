@@ -485,9 +485,14 @@ struct ComposerBarTests {
         var textBeforeRecording: String? = "typed "
         var suppressKeyboard = true
 
+        var text = "typed "
+
         ComposerShared.handleKeyboardRestore(
-            setSuppressKeyboard: { suppressKeyboard = $0 },
+            getText: { text },
+            setText: { text = $0 },
+            getTextBeforeRecording: { textBeforeRecording },
             setTextBeforeRecording: { textBeforeRecording = $0 },
+            setSuppressKeyboard: { suppressKeyboard = $0 },
             voiceInputManager: manager,
             expectedOwner: .expandedComposer
         )
@@ -496,6 +501,98 @@ struct ComposerBarTests {
         #expect(textBeforeRecording == nil)
         #expect(await waitForMainActorCondition { manager._testState == .idle })
         #expect(session.stopCallCount == 1)
+    }
+
+    @Test("Tapping the field mid-take keeps the final text and runs the final-pass diff")
+    func tapToStopKeepsFinalTextAndDiff() async throws {
+        let take = try await startTapToStopTake()
+        take.session.stopHandler = { @MainActor [weak session = take.session] in
+            session?.yieldEvent(.replaceFinalTranscript(take.final, snap: true, committedText: take.final, activeText: ""))
+            session?.finishEvents()
+        }
+        var text = take.prefix
+        var textBeforeRecording: String? = take.prefix
+        var suppressKeyboard = true
+
+        ComposerShared.handleKeyboardRestore(
+            getText: { text },
+            setText: { text = $0 },
+            getTextBeforeRecording: { textBeforeRecording },
+            setTextBeforeRecording: { textBeforeRecording = $0 },
+            setSuppressKeyboard: { suppressKeyboard = $0 },
+            voiceInputManager: take.manager,
+            expectedOwner: .inlineComposer
+        )
+
+        #expect(!suppressKeyboard)
+        #expect(textBeforeRecording == nil)
+        #expect(text == take.prefix + take.live, "The live words stay in the draft while the take finishes")
+        #expect(await waitForMainActorCondition { text == take.prefix + take.final })
+        let finalPass = try #require(ComposerShared.finalPass(take.manager, owner: .inlineComposer, currentText: text))
+        #expect(finalPass.phase == .landing)
+        #expect(finalPass.diff.changedWordCount == 1)
+    }
+
+    @Test("An edit made while a tapped take finishes keeps the edit")
+    func tapToStopKeepsAnEditMadeWhileFinishing() async throws {
+        let take = try await startTapToStopTake()
+        let release = AsyncGate()
+        take.session.stopHandler = { @MainActor [weak session = take.session] in
+            await release.wait()
+            session?.yieldEvent(.replaceFinalTranscript(take.final, snap: true, committedText: take.final, activeText: ""))
+            session?.finishEvents()
+        }
+        var text = take.prefix
+        var textBeforeRecording: String? = take.prefix
+
+        ComposerShared.handleKeyboardRestore(
+            getText: { text },
+            setText: { text = $0 },
+            getTextBeforeRecording: { textBeforeRecording },
+            setTextBeforeRecording: { textBeforeRecording = $0 },
+            setSuppressKeyboard: { _ in },
+            voiceInputManager: take.manager,
+            expectedOwner: .inlineComposer
+        )
+        #expect(await waitForMainActorCondition { take.session.stopCallCount == 1 })
+        text += " and ship"
+        await release.open()
+
+        #expect(await waitForMainActorCondition { take.manager._testState == .idle })
+        #expect(text == take.prefix + take.live + " and ship")
+    }
+
+    private struct TapToStopTake {
+        let manager: VoiceInputManager
+        let session: MockVoiceSession
+        let clock: ManualNoticeClock
+        let prefix = "Note: "
+        let live = "check Tintarat then push"
+        let final = "check Tintoret then push"
+    }
+
+    /// A take with live words on screen, its final pass shown, the final words one change apart.
+    private func startTapToStopTake() async throws -> TapToStopTake {
+        let session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let clock = ManualNoticeClock()
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: clock.environment,
+            showsFinalPassChanges: { true }
+        )
+        manager.setEngineMode(.onDevice)
+        let take = TapToStopTake(manager: manager, session: session, clock: clock)
+        try await manager.startRecording(
+            keyboardLanguage: "en-US",
+            source: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            textPrefix: take.prefix
+        )
+        session.yieldEvent(.replaceFinalTranscript(take.live, committedText: take.live, activeText: ""))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == take.live })
+        return take
     }
 
     @Test("ComposerShared prefers live transcript over stale stored text during dictation")

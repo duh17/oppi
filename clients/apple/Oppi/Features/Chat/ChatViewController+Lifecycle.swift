@@ -677,6 +677,7 @@ extension ChatViewController {
         let composerDraftStore = root?.composerDraftStore
         let sessionManager = sessionManager
         let connection = connection
+        let finishDictation = dictationTakeToFinishOnLeave()
         Task {
             // Runs once this navigation change settles: a pop reaches
             // SceneNavigation in the stack's `didShow`, after this disappearance.
@@ -687,11 +688,34 @@ extension ChatViewController {
             if endedIncognito == nil, let incognitoEnd, let incognitoRouteWatch {
                 incognitoEnd.endWhenRouteDrops(incognitoRouteWatch)
             }
+            // A take this chat started ends apart from the leave work, which must not wait
+            // for a final pass; its text lands in this chat's draft, saved again once it has
+            // (an ended incognito chat's draft is gone, so nothing is saved for it).
+            if let finishDictation {
+                let saveDraft = endedIncognito == nil ? composerDraftStore : nil
+                Task {
+                    await finishDictation()
+                    await saveDraft?.flush()
+                }
+            }
             if let composerDraftStore {
                 await composerDraftStore.flush()
             }
             await sessionManager.flushSnapshotIfNeeded(connection: connection, force: true)
             await endedIncognito?.deleteSession()
+        }
+    }
+
+    /// Leaving the chat ends a dictation take it started, as Stop would: the final text
+    /// lands in this chat's draft. Every chat's composer is the same inline owner to the
+    /// shared manager, so a take left running would show in, and stop into, the next chat.
+    private func dictationTakeToFinishOnLeave() -> (@MainActor () async -> Void)? {
+        let manager = voiceInputManager
+        guard model.composerTextBeforeRecording != nil,
+              ComposerShared.ownsVoiceInput(manager, owner: .inlineComposer),
+              manager.isRecording || manager.isPreparing else { return nil }
+        return { [self] in
+            await composer.finishVoiceBeforeSubmit()
         }
     }
 

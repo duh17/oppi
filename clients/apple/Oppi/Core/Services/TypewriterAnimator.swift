@@ -1,6 +1,5 @@
 import Foundation
 import OSLog
-import UIKit
 
 private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Typewriter")
 
@@ -45,6 +44,13 @@ final class TypewriterAnimator {
 
     /// The async task driving the character reveal loop.
     private var animationTask: Task<Void, Never>?
+
+    /// Whether a reveal may play (`MotionPolicy`); with motion off every delta snaps.
+    @ObservationIgnored private let playsMotion: () -> Bool
+
+    init(playsMotion: @escaping () -> Bool = { MotionPolicy.playsMoments }) {
+        self.playsMotion = playsMotion
+    }
 
     // MARK: - Animation tuning
 
@@ -116,7 +122,7 @@ final class TypewriterAnimator {
         let animateFrom = fullText.index(fullText.startIndex, offsetBy: displayText.count)
         let deltaCount = fullText.count - displayText.count
 
-        guard Self.shouldAnimate(deltaCount: deltaCount) else {
+        guard deltaCount > Self.instantDeltaThreshold, playsMotion() else {
             displayText = fullText
             stablePrefixCount = displayText.count
             isAnimating = false
@@ -222,16 +228,6 @@ final class TypewriterAnimator {
             bi = b.index(after: bi)
         }
         return count
-    }
-
-    private static func shouldAnimate(deltaCount: Int) -> Bool {
-        guard deltaCount > instantDeltaThreshold else { return false }
-        guard !isReduceMotionEnabled else { return false }
-        return true
-    }
-
-    private static var isReduceMotionEnabled: Bool {
-        UIAccessibility.isReduceMotionEnabled
     }
 }
 

@@ -199,8 +199,8 @@ struct PastableUITextViewStyledTextTests {
             baseColor: .label,
             volatileSuffixLength: 0,
             volatileColor: .systemBlue,
-            correctionRanges: [NSRange(location: 0, length: 1)],
-            correctionUnderlineColor: .systemOrange
+            insertionHighlightRanges: [NSRange(location: 0, length: 1)],
+            insertionUnderlineColor: .systemGreen
         )
         #expect(Array(textView.textStorage.string.utf16) == Array(precomposed.utf16))
         #expect(textView.textStorage.length == 1)
