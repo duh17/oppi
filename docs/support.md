@@ -18,7 +18,7 @@ Include:
 - what you did, what you expected, and what happened;
 - the app version (**Settings → Storage & About**) and the server version (**Server Settings → About This Server**, or `oppi version`);
 - whether the phone reaches the server over the local network, Tailscale, or a public URL;
-- for dictation problems, whether **Settings → Voice & Dictation → Dictation Engine** is **On-device** or **Server**.
+- for dictation problems, whether **Settings → Voice & Dictation → Dictation Engine** is **On-device** or **Server**, and which **On-Device Model** (**Apple** or **Cohere Nano**) is chosen.
 
 Remove:
 
@@ -29,5 +29,5 @@ Remove:
 ## Common problems
 
 - **Pairing or connection:** make a new invite with `oppi pair`, and run `oppi status` and `oppi doctor` on the host. See [Get started](onboarding.md#troubleshooting).
-- **Dictation:** switch to **On-device** to tell a microphone problem from a server or speech-backend problem. See [Voice](server-admin.md#voice).
+- **Dictation:** switch to **On-device** with the **Apple** model to tell a microphone problem from a server or speech-backend problem. See [Voice](server-admin.md#voice).
 - **Data and deletion:** removing a server from the app removes this device's pairing, not the server or its data. Deleting a session removes it from the server; it does not undo changes to workspace files or remove a provider's copies. The person who runs the server controls its data. See [Privacy](privacy.md).

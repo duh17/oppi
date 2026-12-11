@@ -12,7 +12,7 @@ ASR is configured globally in Oppi server through `~/.config/oppi/config.json`, 
 In **Settings → Voice & Dictation → Dictation Engine**:
 
 - **Server** — route dictation through Oppi server and the configured STT backend.
-- **On-device** — use Apple local dictation.
+- **On-device** — dictate on the device with the chosen **On-Device Model**: **Apple**, or on iPhone and iPad **Cohere Nano** once downloaded ([Voice & Dictation](../../docs/settings.md#voice--dictation)). The on-device model also dictates when the server has no dictation.
 
 Older installs with a saved Automatic preference migrate to Server.
 
@@ -216,7 +216,7 @@ Oppi server does not persist dictation audio locally. Configure archival or repl
 
 ## Troubleshooting
 
-- If server dictation is unavailable, switch the iOS Dictation Engine to **On-device** to verify the microphone and permissions.
+- If server dictation is unavailable, switch the iOS Dictation Engine to **On-device**, with the **Apple** model, to verify the microphone and permissions.
 - For Yuwp, run `curl -sf <sttEndpoint>/v1/info` from the Mac that runs Oppi server.
 - For xAI, confirm Pi/Oppi provider auth for `xai`, or `XAI_API_KEY` on the Oppi server host.
 - For an OpenAI-compatible host, confirm Pi/Oppi provider auth for `asr.modelProvider` (or its environment variable), and that `asr.sttEndpoint` includes `/v1` when you use one.

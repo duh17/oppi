@@ -1,2 +1,0 @@
-- **Server:** A durable run that fails on its model offers **Switch model…**: the session switches to the model you pick, says so in a **Switched to** row, and answers the failed message. An Agent's new **Fallback Models** switch automatically after a quota or 429, each once per request. See [Sessions](docs/sessions.md#when-a-model-fails).
-- **Client:** Cards show the actions the server offers; **Switch model…** opens the model picker. **Edit Agent** edits the **Fallback Models** list on servers that keep it.

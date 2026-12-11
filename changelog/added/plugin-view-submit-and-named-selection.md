@@ -1,3 +1,0 @@
-- **Server:** Chat view actions can now send messages to their session's agent with `conversation.submit({ text, requestId }, context)`, waking stopped sessions, queuing follow-ups when busy, and stamping a `view` message origin with a model-only header.
-- **Server:** `defineExtension({ selection: "named" })` scopes a plugin's tools and chat views to sessions whose saved Agent names it, excluding plain sessions and copied children while still honoring server-wide disable.
-- **Client:** Messages with a `view` origin render as messages from the view with no session link instead of as user bubbles.

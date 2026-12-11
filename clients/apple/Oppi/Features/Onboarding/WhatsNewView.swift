@@ -104,22 +104,32 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 63 · Changes since Build 62. The control server and WireGuard rows
-    /// show only where their settings do (not on the Mac).
+    /// Build 63 · Changes since Build 62. The server row shows only where both
+    /// Oppi’s own Tailscale and WireGuard run (not on the Mac), and the dictation
+    /// row names Cohere Nano only where it can dictate.
     private static let features: [WhatsNewFeature] = ([
-        !PlatformCapabilities.inAppTailnet ? nil : WhatsNewFeature(
-            id: "control-server",
+        WhatsNewFeature(
+            id: "dictation",
+            icon: .symbol("waveform.circle"),
+            iconColor: \.purple,
+            title: String(localized: "Dictation"),
+            description: PlatformCapabilities.cohereDictation
+                ? String(localized: "On an iPhone or iPad with enough memory, Cohere Nano (8-bit) dictates on the device with live text and detects the language you speak, also when one take mixes languages such as English and Chinese (916 MB download, 548 MB on the device). Settings → Voice & Dictation chooses On-device (Apple or Cohere Nano) or Server. Final-pass changes show as a word diff with Show and Undo. In the terminal, dictation fills a growing bubble: Insert by default, with Send and Copy one tap away.")
+                : String(localized: "Final-pass changes show as a word diff with Show and Undo. Settings → Voice & Dictation chooses On-device or Server. In the terminal, dictation fills a growing bubble: Insert by default, with Send and Copy one tap away.")
+        ),
+        WhatsNewFeature(
+            id: "run-failed",
+            icon: .symbol("arrow.triangle.2.circlepath.circle"),
+            iconColor: \.red,
+            title: String(localized: "When a Run Fails"),
+            description: String(localized: "Switch model… answers a failed message on another model, and an Agent’s Fallback Models take over on their own after a quota or rate limit. A session that stopped on an error waits in Your Turn until you dismiss it.")
+        ),
+        !(PlatformCapabilities.inAppTailnet && PlatformCapabilities.inAppWireGuard) ? nil : WhatsNewFeature(
+            id: "reach-server",
             icon: .symbol("point.3.connected.trianglepath.dotted"),
             iconColor: \.blue,
-            title: String(localized: "Your Own Control Server"),
-            description: String(localized: "Settings → Tailscale → Control Server connects Oppi’s in-app Tailscale to a control server you host, such as Headscale.")
-        ),
-        !PlatformCapabilities.inAppWireGuard ? nil : WhatsNewFeature(
-            id: "wireguard",
-            icon: .symbol("lock.shield"),
-            iconColor: \.cyan,
-            title: String(localized: "WireGuard"),
-            description: String(localized: "Add a WireGuard configuration in Settings → WireGuard and reach a server through it. The tunnel runs while Oppi is open and reconnects when you return.")
+            title: String(localized: "More Ways to Reach Your Server"),
+            description: String(localized: "For self-hosters, Oppi’s built-in Tailscale can sign in to a control server you host, such as Headscale (Settings → Tailscale → Control Server), or you can add a WireGuard configuration (paste it, scan its QR code, or choose its file) and reach your server through Oppi’s own tunnel, with no VPN profile.")
         ),
         WhatsNewFeature(
             id: "faster",
@@ -136,18 +146,18 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
             description: String(localized: "Sign in with your Google AI Ultra plan in Model Providers to use its models, such as Gemini 4 Neon.")
         ),
         WhatsNewFeature(
-            id: "quotas",
-            icon: .symbol("gauge.with.dots.needle.50percent"),
-            iconColor: \.yellow,
-            title: String(localized: "Clearer Quotas"),
-            description: String(localized: "Model Providers shows usage for every connected provider, how fresh it is, and whether you are ahead of or behind pace. Model Picker headers are larger and easier to tap.")
+            id: "plugin-views",
+            icon: .symbol("puzzlepiece.extension"),
+            iconColor: \.cyan,
+            title: String(localized: "Plugin Views"),
+            description: String(localized: "Buttons in a plugin’s panel can send messages to the chat’s agent, and a plugin can appear only in the chats of the Agent it’s made for.")
         ),
         WhatsNewFeature(
             id: "fixes",
             icon: .symbol("checkmark.shield"),
             iconColor: \.green,
             title: String(localized: "Fixes and Stability"),
-            description: String(localized: "Oppi connects on its own when a sleeping server wakes, says when a server no longer accepts this device, and starts dictation more reliably. Most of this release needs oppi-server 0.59.0.")
+            description: String(localized: "Oppi connects on its own when a sleeping server wakes, says when a server no longer accepts this device, pairs on a device with no passcode, and starts dictation more reliably. Most of this release needs oppi-server 0.59.0.")
         ),
     ] as [WhatsNewFeature?]).compactMap { $0 }
 

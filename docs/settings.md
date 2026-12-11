@@ -26,7 +26,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Chat** | **Style**, **Animations**, **Busy Animation**, **Top Bar**, **Quick Comments** ([below](#chat)) |
 | **Session Rows** | Row details, icon size, and **Agent Summary** thread strip |
 | **Panes** | Default placement for new [panes](panes.md) (wide windows only) |
-| **Voice & Dictation** | **Dictation Engine** (**On-device** or **Server**), **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded), animation, **Voice Replies**, server **Dictation Dictionary**, and sending phrases to server dictation |
+| **Voice & Dictation** | **Voice Replies**, **Dictation Engine** (**On-device** or **Server**), **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded; iPhone and iPad), **Show Final-Pass Changes**, animation, server **Dictation Dictionary**, and sending phrases to server dictation ([below](#voice--dictation)) |
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |
@@ -41,6 +41,22 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 - **Chat**: bubbles for your messages, plain text replies, and collapsed `"Worked"` summaries you tap to expand. A subagent's report, a compaction, a fresh start, and a background job's result are each one line you tap to open in place.
 
 **Animations** is **On**, **Short**, or **Off** (Reduce Motion and Low Power Mode always hold animations still). **Busy Animation** picks what a running turn shows, with a live preview: **Orbiting**, **Searching**, **Solving**, **Pi** (braille dots), **GoL** (Game of Life), or **Elves** (the sidebar's π, two elves in the model's color moving its blocks around). **Top Bar** chooses and orders **Files**, **Git**, **Outline**, **Context**, and **Terminal** on the chat bar; the rest stay in **…**.
+
+### Voice & Dictation
+
+**Dictation Engine** decides where your speech goes when you tap the composer mic:
+
+- **On-device** (default): the **On-Device Model** turns it into text on this device, and the audio never leaves it.
+- **Server**: your paired server's speech service ([Voice](server-admin.md#voice)), offered only when the server has one. On a server without one, the on-device model dictates.
+
+**On-Device Model** (iPhone and iPad; the Mac always uses Apple) picks that model:
+
+- **Apple** (default): built in. It starts fastest and knows more languages, but is less accurate.
+- **Cohere Nano · 8-bit**: more accurate, in 14 languages: Arabic, Chinese, Dutch, English, French, German, Greek, Italian, Japanese, Korean, Polish, Portuguese, Spanish, and Vietnamese. Text appears while you speak. It detects the language you speak, and when a take mixes Chinese, Japanese, or Korean with another language, the final pass reads each stretch in its own language. It needs an iPhone or iPad with enough memory; on another device its row is dimmed and says so.
+
+**Download** on the Cohere Nano row fetches the model from Cohere Labs on Hugging Face, a 916 MB download that takes about 548 MB once the app prepares it for this device, and chooses it. It asks first on cellular data and keeps going while Oppi is in the background; if it fails, **Resume** continues it (or **Retry** tries again). Until the model is ready, Apple dictates. A take also uses Apple when the device is short on memory or too hot, or when your keyboard is in a language Cohere Nano does not know, and if Cohere Nano fails during a take, Apple transcribes the recorded audio, so the take is kept. **Delete Model**, in the ready row's menu, removes the model. [Privacy](privacy.md#dictation-and-voice) says what the download sends and what stays on this device.
+
+**Show Final-Pass Changes** (on by default) applies when the final pass changes words you saw while speaking. The composer marks the changes in the text (new words in green, removed words struck through) and says how many words changed, with **Show** and **Undo**. **Show** opens the final text as a word diff: removed words struck through, new words in green, and unchanged stretches folded into "…" that open when you tap them; case and punctuation changes stay behind their own toggle. **Undo** goes back to the text you saw. The notice stays until you edit, send, or dictate again.
 
 ## Server Settings
 

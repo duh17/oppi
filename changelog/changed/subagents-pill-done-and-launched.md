@@ -1,1 +1,0 @@
-- **Server:** The **Subagents** pill stays after every child finishes, as a quiet grey `N done`, so finished children stay one tap away. It also lists sessions launched with the chat as their parent (`oppi agent launch`, `oppi session create` from inside a chat), not only children of the `subagent` tool.

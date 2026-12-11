@@ -1,6 +1,6 @@
 # Privacy Policy
 
-_Last updated: 2026-12-09_
+_Last updated: 2026-12-10_
 
 This policy describes the current Oppi Apple client and the Oppi server that you run yourself. Oppi is a native client for a paired, self-hosted Oppi server. That server runs Pi through its SDK; Pi does not ship a server mode. Oppi provides no hosted account service, central session store, or Oppi-operated external analytics service. Its only hosted service is the optional push relay described under [Push notifications](#push-notifications). Pi may collect its own install or update telemetry outside this policy; see Pi's documentation.
 
@@ -11,7 +11,7 @@ You choose the server, workspace, model providers, speech-to-text service, and t
 - Pairing credentials and connection preferences stay on your Apple device. Server credentials are in the iOS Keychain.
 - Prompts, session history, workspace metadata, tool results, and attachments can be stored by the paired server and by Pi in the server's data and workspace locations.
 - A selected photo or file is read by the app and uploaded to the paired server with the session turn. The app does not collect photos or files in the background.
-- Dictation uses Apple's on-device speech by default. If you choose **Server** in Settings, dictation audio goes through the paired server to its configured speech-to-text backend.
+- Dictation uses Apple's on-device speech by default. On iPhone and iPad you can instead download Cohere's speech model from Hugging Face and dictate with it on the device; with either, the audio and transcript stay on the device until you send the prompt. If you choose **Server** in Settings, dictation audio goes through the paired server to its configured speech-to-text backend. See [Dictation and voice](#dictation-and-voice).
 - Calendar Events (an experiment, off by default) reads this device's calendar to show events in Schedules. Events stay on the device; an event's details go to your server only when you schedule an agent for it. See [Calendar](#calendar).
 - Web pages you open in a pane load in a web view of their own, with one persistent website data store shared by those panes and kept apart from Safari's and from Oppi's other web views. Their cookies and site data are kept on this device, the sites you visit apply their own privacy policies, and the page gets none of Oppi's pairing credentials: Oppi adds no script and no bridge to the app.
 - Live Voice (an experiment, off by default) streams your voice during a call through the paired server to the voice backend the server sets: speech services the server operator chooses, or xAI's Grok Voice, which also receives the text of what the agent says aloud. See [Live Voice](#live-voice).
@@ -121,9 +121,13 @@ Server-side Skills, Extensions, tools, and voice features run on the paired serv
 
 ## Dictation and voice
 
-**Settings → Voice & Dictation → Dictation Engine** is **On-device** (the default) or **Server**. Audio goes to the paired server only after you choose **Server**, and while the server offers no speech-to-text backend, the mic uses your chosen **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded) instead.
+**Settings → Voice & Dictation → Dictation Engine** is **On-device** (the default) or **Server**. Audio goes to the paired server only after you choose **Server**, and while the server offers no speech-to-text backend, the mic uses your chosen **On-Device Model** (**Apple**, or on iPhone and iPad **Cohere Nano** once downloaded) instead.
 
-**On-device dictation** captures microphone audio for Apple's on-device Speech or Dictation transcriber, and the transcript stays local until you submit the prompt, which follows the normal server and provider flow. Apple can manage installation of the speech assets, and Apple's terms apply to those system services.
+**On-device dictation with Apple** captures microphone audio for Apple's on-device Speech or Dictation transcriber, and the transcript stays local until you submit the prompt, which follows the normal server and provider flow. Apple can manage installation of the speech assets, and Apple's terms apply to those system services.
+
+**On-device dictation with Cohere Nano** (iPhone and iPad) needs a model that you choose to download: **Download** on its row under **Settings → Voice & Dictation → On-Device Model** fetches Cohere Transcribe 2 Nano, a 916 MB download, from Cohere Labs' repository on Hugging Face (`huggingface.co/CohereLabs/cohere-transcribe-2.0-nano`) at one fixed revision. The download holds model weights under the Apache License 2.0 and their JSON configuration and tokenizer files, and no code: the app runs the model with code built into the app. The app checks each file against its expected hash before using it, converts the weights once for this device into an 8-bit model of about 548 MB, and keeps that model in its own storage, excluded from device backups, until you tap **Delete Model**. Hugging Face, and any download host it redirects to, receives the requests as it would any web request, with this device's IP address and the standard request headers iOS adds, and receives no account, token, audio, or text.
+
+While you dictate with Cohere Nano, the audio and transcript stay on this device until you submit the prompt, as with Apple's on-device dictation. A take Cohere Nano cannot run goes to Apple's on-device transcriber, also on this device. With **Send Diagnostics** on, the app reports to your paired server the model's download, preparation, load, unload, and delete steps, why a take went to Apple's transcriber, and each take's timing, memory use, and device heat, never audio or transcript text.
 
 **Server dictation** streams 16 kHz, 16-bit mono PCM audio from the iPhone to the paired server, which sends it to the configured speech-to-text backend and returns incremental and final transcripts. `asr.provider: xai` sends audio to `asr.sttEndpoint` if set, otherwise `https://api.x.ai`. `asr.provider: http` sends it to the Yuwp-compatible `asr.sttEndpoint`. `asr.provider: openai` sends each paused segment to the Pi model provider named by `asr.modelProvider` (for example OpenRouter) using that provider's key and base URL, or, without one, to the OpenAI-compatible `asr.sttEndpoint`. With no provider, an `api.x.ai` endpoint uses xAI and any other endpoint uses the HTTP/Yuwp path. With neither a provider nor an endpoint, or with an unknown provider, server dictation stays off and no audio is sent. The endpoint and model provider host can be local to the server or remote ([Server configuration](server-admin.md#voice)). The Oppi server does not persist dictation audio locally. The backend can receive the audio and transcript and controls its own retention. For a remote endpoint, the operator is responsible for transport security, credentials, processing, and retention.
 
@@ -234,7 +238,7 @@ The server operator can change these values, stop accepting uploads through tele
 You control whether to:
 
 - Pair a server and keep or remove its device credential.
-- Choose on-device or server dictation.
+- Choose on-device (Apple or Cohere) or server dictation, and download or delete the Cohere model.
 - Allow, or withdraw, sending your content to each model provider and speech or voice service, per server.
 - Select, send, or cancel a prompt attachment.
 - Connect or disconnect a model-provider credential on the paired server.

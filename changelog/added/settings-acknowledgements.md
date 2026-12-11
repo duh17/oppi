@@ -1,1 +1,0 @@
-- **Client:** **Settings → Storage & About → Acknowledgements** lists the third-party notices the app carries, for its dictation engine, terminal, Tailscale, charts, fonts, orbs, and logos, and opens each one.
