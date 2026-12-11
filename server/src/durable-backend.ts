@@ -146,9 +146,14 @@ import { BasePromptDoc } from "../plugins/project-context/contract.js";
 import { createLogger } from "./logger.js";
 import { safeErrorMessage } from "./log-utils.js";
 import { noticeSettings, type NoticeSettings } from "./notices.js";
-import { managedProjectTrustContext, resolveManagedProjectTrust } from "./project-trust.js";
+import {
+  managedProjectTrustContext,
+  resolveManagedProjectTrust,
+  syncUntrustedProjectWarning,
+  untrustedProjectResourcesWarning,
+} from "./project-trust.js";
 import { SdkUiBridge } from "./sdk-ui-bridge.js";
-import { MAIN_WORKTREE_ID } from "./worktrees.js";
+import { MAIN_WORKTREE_ID, managedWorktreeMainCheckout } from "./worktrees.js";
 
 const log = createLogger({ base: { component: "durable-backend" } });
 
@@ -238,6 +243,7 @@ async function resolveProjectTrust(
   cwd: string,
   agentDir: string,
   options: DurableBackendOptions,
+  inheritedTrustCwd?: string,
 ): Promise<boolean> {
   if (!hasTrustRequiringProjectResources(cwd)) return true;
   const bridge = new SdkUiBridge(options.onEvent, () => false);
@@ -255,6 +261,8 @@ async function resolveProjectTrust(
           event: "project_trust",
           error: safeErrorMessage(error),
         }),
+      undefined,
+      inheritedTrustCwd,
     );
   } finally {
     options.onUIBridgeReady?.(undefined);
@@ -430,7 +438,21 @@ export class DurableBackend implements AgentBackend {
     const host = options.host;
     const agentDir = getAgentDir();
     // Sandboxes see only the workspace, as SDK sandbox sessions: trusted.
-    const projectTrusted = sandbox || (await resolveProjectTrust(hostCwd, agentDir, options));
+    const inheritedTrustCwd = await managedWorktreeMainCheckout(
+      workspace,
+      hostCwd,
+      options.dataDir,
+    );
+    const projectTrusted =
+      sandbox || (await resolveProjectTrust(hostCwd, agentDir, options, inheritedTrustCwd));
+    const trustWarning = projectTrusted ? undefined : untrustedProjectResourcesWarning(hostCwd);
+    if (syncUntrustedProjectWarning(session, trustWarning) && trustWarning) {
+      log.warn("durable.project_untrusted", {
+        sessionId: session.id,
+        cwd: hostCwd,
+        warning: trustWarning,
+      });
+    }
     // The Pi Tools setting, as a classic session reads it. A sandbox reads only the global one:
     // the project's `.pi/settings.json` is in the guest-writable workspace. The attach holds this
     // manager for its other settings too, which are read live where they apply.

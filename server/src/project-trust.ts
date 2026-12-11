@@ -7,8 +7,9 @@ import {
   type ProjectTrustEventResult,
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
-import { realpathSync } from "node:fs";
-import { resolve as resolvePath } from "node:path";
+import { existsSync, realpathSync } from "node:fs";
+import { homedir } from "node:os";
+import { dirname, join, resolve as resolvePath } from "node:path";
 import { BUILTIN_EXTENSION_PATH_PREFIX } from "./host-mcp-extensions.js";
 import type { ProjectTrustState } from "./types.js";
 
@@ -25,15 +26,108 @@ function canonicalPath(path: string): string {
 }
 
 /**
- * The decision `resolveManagedProjectTrust` would reach for `cwd` without asking: Pi's saved
- * decision, else the global `defaultProjectTrust`, else `ask`. The one trust answer every
- * workspace resource list shows. A project_trust extension handler can still decide first
- * when a session starts; that is runtime code this read cannot predict.
+ * Saved trust lookup for `cwd`. For an Oppi-managed worktree (`inheritedTrustCwd` set to its
+ * workspace's main checkout), an explicit entry saved for the worktree itself still wins;
+ * otherwise the main checkout's saved decision (or its ancestor's) applies before any ancestor
+ * of the worktree path (such as `~` above `~/.config/oppi/worktrees`).
  */
-export function projectTrustState(cwd: string, agentDir: string): ProjectTrustState {
+function savedProjectTrust(
+  store: Pick<ProjectTrustStore, "get" | "getEntry">,
+  cwd: string,
+  inheritedTrustCwd?: string,
+): boolean | null {
+  if (inheritedTrustCwd === undefined) return store.get(cwd);
+  const direct = store.getEntry(cwd);
+  if (direct && canonicalPath(direct.path) === canonicalPath(cwd)) {
+    return direct.decision;
+  }
+  return store.get(inheritedTrustCwd) ?? direct?.decision ?? null;
+}
+
+function hasProjectAgentsSkills(cwd: string): boolean {
+  const homeDir = canonicalPath(process.env.HOME || homedir());
+  const userAgentsSkillsDir = canonicalPath(join(homeDir, ".agents", "skills"));
+  let currentDir = canonicalPath(cwd);
+  for (;;) {
+    const agentsSkillsDir = join(currentDir, ".agents", "skills");
+    if (existsSync(agentsSkillsDir) && canonicalPath(agentsSkillsDir) !== userAgentsSkillsDir) {
+      return true;
+    }
+    const parentDir = dirname(currentDir);
+    if (parentDir === currentDir) return false;
+    currentDir = parentDir;
+  }
+}
+
+/**
+ * Project-local resources present for `cwd` that Pi skips when the project is not trusted,
+ * matching Pi's `hasTrustRequiringProjectResources` gate.
+ */
+export function untrustedProjectSkippedResources(cwd: string): string[] {
+  const currentDir = canonicalPath(cwd);
+  const configDir = join(currentDir, ".pi");
+  const skipped: string[] = [];
+  if (existsSync(join(configDir, "settings.json"))) skipped.push("project settings");
+  if (existsSync(join(configDir, "mcp.json"))) skipped.push("MCP servers");
+  if (existsSync(join(configDir, "extensions"))) skipped.push("extensions");
+  if (existsSync(join(configDir, "skills")) || hasProjectAgentsSkills(currentDir)) {
+    skipped.push("skills");
+  }
+  if (existsSync(join(configDir, "prompts"))) skipped.push("prompts");
+  if (existsSync(join(configDir, "themes"))) skipped.push("themes");
+  if (existsSync(join(configDir, "SYSTEM.md")) || existsSync(join(configDir, "APPEND_SYSTEM.md"))) {
+    skipped.push("system prompt");
+  }
+  return skipped;
+}
+
+const UNTRUSTED_PROJECT_WARNING_PREFIX = "This project is not trusted; did not load ";
+
+/**
+ * Session warning naming the project resources not loaded when project trust resolves to "no".
+ */
+export function untrustedProjectResourcesWarning(cwd: string): string | undefined {
+  const skipped = untrustedProjectSkippedResources(cwd);
+  if (skipped.length === 0) return undefined;
+  return `${UNTRUSTED_PROJECT_WARNING_PREFIX}${skipped.join(", ")}.`;
+}
+
+export function isUntrustedProjectResourcesWarning(warning: string): boolean {
+  return warning.startsWith(UNTRUSTED_PROJECT_WARNING_PREFIX);
+}
+
+/**
+ * Replace any earlier untrusted-project warning on `session` with `warning`, or drop it when
+ * `warning` is undefined (trust resolved to yes, or no trust-requiring resources remain).
+ * Returns true when `warning` is newly recorded.
+ */
+export function syncUntrustedProjectWarning(
+  session: { warnings?: string[] },
+  warning: string | undefined,
+): boolean {
+  const previous = session.warnings ?? [];
+  const hadExact = warning !== undefined && previous.includes(warning);
+  const kept = previous.filter((entry) => !isUntrustedProjectResourcesWarning(entry));
+  const next = warning ? [...kept, warning] : kept;
+  session.warnings = next.length > 0 ? next : undefined;
+  return warning !== undefined && !hadExact;
+}
+
+/**
+ * The decision `resolveManagedProjectTrust` would reach for `cwd` without asking: Pi's saved
+ * decision (inheriting the workspace's main checkout for an Oppi-managed worktree), else the
+ * global `defaultProjectTrust`, else `ask`. The one trust answer every workspace resource list
+ * shows. A project_trust extension handler can still decide first when a session starts; that
+ * is runtime code this read cannot predict.
+ */
+export function projectTrustState(
+  cwd: string,
+  agentDir: string,
+  inheritedTrustCwd?: string,
+): ProjectTrustState {
   // defaultProjectTrust is a global setting; never read the untrusted project's settings.
   return decidedTrust(
-    new ProjectTrustStore(agentDir).get(cwd),
+    savedProjectTrust(new ProjectTrustStore(agentDir), cwd, inheritedTrustCwd),
     SettingsManager.create(cwd, agentDir, { projectTrusted: false }).getDefaultProjectTrust(),
   );
 }
@@ -103,6 +197,11 @@ export async function resolveManagedProjectTrust(
   onError: (extensionPath: string, error: unknown) => void,
   /** The Agent's resolved plugin paths: a project-trust handler of a user plugin runs first. */
   selectedExtensionPaths?: readonly string[],
+  /**
+   * For an Oppi-managed worktree, its workspace's main checkout path: its saved trust decision
+   * applies to the worktree unless the worktree itself has an explicit saved decision.
+   */
+  inheritedTrustCwd?: string,
 ): Promise<boolean> {
   // Resolve exact selections while untrusted: selected project extensions cannot
   // participate before trust, and excluded user factories must not execute.
@@ -160,7 +259,10 @@ export async function resolveManagedProjectTrust(
       return trusted;
     }
   }
-  const decided = decidedTrust(store.get(cwd), settingsManager.getDefaultProjectTrust());
+  const decided = decidedTrust(
+    savedProjectTrust(store, cwd, inheritedTrustCwd),
+    settingsManager.getDefaultProjectTrust(),
+  );
   if (decided !== "ask") return decided === "trusted";
   if (!context.hasUI) return true;
   const selected = await context.ui.select(

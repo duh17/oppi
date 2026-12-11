@@ -88,7 +88,13 @@ import {
 } from "./model-resolution.js";
 import { isThinkingLevel, type ThinkingLevel } from "./thinking-levels.js";
 import { applyPendingProviderRegistrations } from "./extension-model-discovery.js";
-import { managedProjectTrustContext, resolveManagedProjectTrust } from "./project-trust.js";
+import {
+  managedProjectTrustContext,
+  resolveManagedProjectTrust,
+  syncUntrustedProjectWarning,
+  untrustedProjectResourcesWarning,
+} from "./project-trust.js";
+import { managedWorktreeMainCheckout } from "./worktrees.js";
 import {
   availableMcpBuiltinNames,
   BUILTIN_EXTENSION_PATH_PREFIX,
@@ -1239,17 +1245,26 @@ export class SdkBackend implements AgentBackend {
               settingsManager,
             });
       const resolveTrust = async (): Promise<void> => {
-        if (!trustManagedProject) return;
+        if (!trustManagedProject) {
+          syncUntrustedProjectWarning(session, undefined);
+          return;
+        }
         // Nothing to gate is not a decision: do not cache it. Protected files
         // added mid-session (an agent can write `.pi/mcp.json`) must reach a real
         // trust decision on the next /reload, as in Pi's own per-call check.
         if (!hasTrustRequiringProjectResources(hostCwd)) {
+          syncUntrustedProjectWarning(session, undefined);
           settingsManager.setProjectTrusted(true);
           await settingsManager.reload();
           return;
         }
         // Remember a session-only/default-allow decision across /reload. A runtime
         // replacement gets a new cwd-bound decision through this factory.
+        const inheritedTrustCwd = await managedWorktreeMainCheckout(
+          workspace,
+          hostCwd,
+          config.dataDir,
+        );
         sessionTrust ??= await resolveManagedProjectTrust(
           hostCwd,
           runtimeAgentDir,
@@ -1263,7 +1278,16 @@ export class SdkBackend implements AgentBackend {
               error: safeErrorMessage(error),
             }),
           selectedAgentExtensionPaths,
+          inheritedTrustCwd,
         );
+        const trustWarning = sessionTrust ? undefined : untrustedProjectResourcesWarning(hostCwd);
+        if (syncUntrustedProjectWarning(session, trustWarning) && trustWarning) {
+          log.warn("sdk.project_untrusted", {
+            sessionId: session.id,
+            cwd: hostCwd,
+            warning: trustWarning,
+          });
+        }
         settingsManager.setProjectTrusted(sessionTrust);
         await settingsManager.reload();
       };

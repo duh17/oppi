@@ -69,5 +69,7 @@ Trust protects `.pi/settings.json`, `.pi/mcp.json`, `.pi/extensions`, `.pi/skill
 
 - When Pi would ask, the phone shows **Trust (remember)**, **Trust this session**, or **Don't trust (remember)**. Remembered choices are saved in Pi's store, shared with the terminal. No answer within 15 seconds allows that session without remembering a decision.
 - Only a session you open from the phone can ask. A scheduled start, a resume, or `oppi session create` uses a remembered decision, or allows without remembering when there is none.
+- An Oppi-managed worktree inherits the saved trust decision of its workspace's main checkout (trusted or untrusted), so it does not ask again once the main checkout has a decision.
+- When a session starts untrusted and skips protected project resources, the session shows a warning listing what was not loaded.
 - **Workspace Settings → Project Trust** shows the current answer. To change a remembered **Don't trust**, use Pi on the host.
 - Sign-in and live status for a workspace server need a remembered **Trust**. Without one the server shows **Needs remembered trust**.

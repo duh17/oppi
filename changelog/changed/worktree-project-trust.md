@@ -1,0 +1,1 @@
+- **Server:** Oppi-managed worktrees now inherit the saved project trust decision of their workspace's main checkout instead of asking again. When a session starts untrusted and skips protected project resources, it shows a session warning listing what was not loaded. See [Project trust](docs/mcp.md#project-trust).

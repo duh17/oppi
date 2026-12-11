@@ -278,6 +278,44 @@ export function managedWorktreesRoot(dataDir: string, workspaceId: string): stri
   return resolve(dataDir, DATA_DIR_WORKTREES_DIR, workspacePathSegment(workspaceId));
 }
 
+/**
+ * The corresponding path in the main checkout's git repository when `cwd` is inside an
+ * Oppi-managed worktree of `workspace`, so project trust inherits from the repo root (or
+ * matching subfolder inside it) rather than the workspace's host mount.
+ */
+export async function managedWorktreeMainCheckout(
+  workspace: Workspace | undefined,
+  cwd: string,
+  dataDir?: string,
+): Promise<string | undefined> {
+  if (!workspace || workspace.runtime === "sandbox" || !workspace.hostMount?.trim()) {
+    return undefined;
+  }
+  const effectiveDataDir = dataDir ?? defaultDataDir();
+  const root = safeRealpath(managedWorktreesRoot(effectiveDataDir, workspace.id));
+  const resolved = safeRealpath(cwd);
+  if (resolved === root || !isPathWithinRoot(resolved, root)) return undefined;
+
+  const worktrees = await listWorkspaceWorktrees(workspace, { dataDir: effectiveDataDir });
+  const main = worktrees.find((worktree) => worktree.isMain && worktree.isGitRepo);
+  if (!main) return undefined;
+
+  let matchedWorktree: WorkspaceWorktree | undefined;
+  for (const worktree of worktrees) {
+    if (!worktree.managedByOppi) continue;
+    const worktreeRoot = safeRealpath(worktree.path);
+    if (!isPathWithinRoot(resolved, worktreeRoot)) continue;
+    if (!matchedWorktree || worktreeRoot.length > safeRealpath(matchedWorktree.path).length) {
+      matchedWorktree = worktree;
+    }
+  }
+  if (!matchedWorktree) return undefined;
+
+  const gitRoot = safeRealpath(main.path);
+  const rel = relative(safeRealpath(matchedWorktree.path), resolved);
+  return rel ? join(gitRoot, rel) : gitRoot;
+}
+
 export function hasManagedWorkspaceWorktreeDirectory(
   dataDir: string,
   workspaceId: string,
