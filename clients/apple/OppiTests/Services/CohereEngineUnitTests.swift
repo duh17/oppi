@@ -417,6 +417,23 @@ struct CohereConverterHeaderTests {
         #expect(!CohereDecoderRunner.isRepeating([Int](repeating: 7, count: 15)))
     }
 
+    @Test func repetitionDetectorCatches3TokenCycles() {
+        let cycle = [1, 2, 3]
+        let fiveCycles = Array(Array(repeating: cycle, count: 5).joined())
+        #expect(!CohereDecoderRunner.isRepeating([99] + fiveCycles))
+        #expect(CohereDecoderRunner.isRepeating([99] + fiveCycles + [1]))
+        #expect(!CohereDecoderRunner.isRepeating([99] + fiveCycles + [4]))
+    }
+
+    /// The greedy tokens of the live window that put "what's" 21 times into the live text of
+    /// mix-en_us-1852+ja_jp-1961 (HFP, dictated as en): "What", then "'s what" as a 3-token cycle
+    /// up to the live window's 64-token cap. The decode stops on the first prefix that repeats.
+    @Test func repetitionDetectorStopsLiveWindowWhatsLoop() {
+        let window = [1669] + Array(Array(repeating: [13789, 13771, 761], count: 21).joined())
+        let stop = (1 ... window.count).first { CohereDecoderRunner.isRepeating(Array(window.prefix($0))) }
+        #expect(stop == 17)
+    }
+
     @Test func locateMetallibReadsOnlyFromBundleAndIgnoresCurrentWorkingDirectory() throws {
         let fm = FileManager.default
         let tempDir = fm.temporaryDirectory.appendingPathComponent("cohere-metallib-\(UUID().uuidString)", isDirectory: true)

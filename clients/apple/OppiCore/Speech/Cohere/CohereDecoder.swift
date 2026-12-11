@@ -372,18 +372,15 @@ final class CohereDecoderRunner: @unchecked Sendable {
         return (generated, elapsed)
     }
 
-    /// Detect a repeating N-gram cycle in generated tokens (4-token phrase repeated 4 times).
-    public static func isRepeating(_ tokens: [Int], cycle: Int = 4, repeats: Int = 4) -> Bool {
-        let span = cycle * repeats
+    /// Whether the last `span` generated tokens repeat one cycle of at most `maxCycle` tokens:
+    /// a 4-token phrase 4 times, a 3-token phrase 5⅓ times, a 2-token phrase 8 times, a token 16 times.
+    /// Only cycles above `maxCycle / 2` are tested: a shorter cycle repeats with each of its multiples.
+    public static func isRepeating(_ tokens: [Int], maxCycle: Int = 4, span: Int = 16) -> Bool {
         guard tokens.count >= span else { return false }
-        let startBase = tokens.count - span
-        for rep in 1 ..< repeats {
-            let offset = startBase + rep * cycle
-            for i in 0 ..< cycle where tokens[startBase + i] != tokens[offset + i] {
-                return false
-            }
+        let start = tokens.count - span
+        return (maxCycle / 2 + 1 ... maxCycle).contains { cycle in
+            (start ..< tokens.count - cycle).allSatisfy { tokens[$0] == tokens[$0 + cycle] }
         }
-        return true
     }
 
     // MARK: - Prompt prefill encoding (12 kernels per layer + argmax)

@@ -233,7 +233,7 @@ public actor CohereEngine: CohereLiveEngine {
     ///   - language: One of `ar de el en es fr it ja ko nl pl pt vi zh` (or BCP-47 variant), or `nil` (auto).
     ///   - mode: `"clean"` or `"verbatim"` prompt slot.
     ///   - maxNewTokens: Upper bound on generated tokens per window.
-    ///   - stopOnRepetition: Stop early on 4-gram repetition loops.
+    ///   - stopOnRepetition: Stop early on repetition loops (`CohereDecoderRunner.isRepeating`).
     ///   - captureActivations: When `true` and `config.alignmentHead != nil`, reads back encoder
     ///     blocks `word_timestamp_layer` and `word_boundary_layer` as fp32 alongside the log-mel features.
     public func decodeWindow(
