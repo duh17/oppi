@@ -796,8 +796,10 @@ public struct CohereTokenizer: Sendable {
     /// Decode token IDs to text:
     /// 1. Skip special tokens (when `skipSpecialTokens` is true).
     /// 2. Replace `"▁"` (U+2581) with `" "`.
-    /// 3. ByteFallback: consecutive `<0xNN>` tokens decode as strict UTF-8; if a run is not
-    ///    valid UTF-8, emit one `U+FFFD` per byte token (matching Hugging Face `ByteFallback`).
+    /// 3. ByteFallback: consecutive `<0xNN>` tokens decode together as UTF-8, each ill-formed
+    ///    subsequence becoming one `U+FFFD` (as swift-transformers does). Hugging Face's
+    ///    `ByteFallback` instead turns a whole run with one bad byte into `U+FFFD`s, which
+    ///    erases every valid character of a long byte-fallback run.
     /// 4. Strip at most one leading `" "` (`Strip(content: " ", start: 1, stop: 0)`).
     public func decode(tokens: [Int], skipSpecialTokens: Bool = true) -> String {
         var decoded = ""
@@ -806,11 +808,7 @@ public struct CohereTokenizer: Sendable {
 
         func flushPendingBytes() {
             guard !pendingBytes.isEmpty else { return }
-            if let valid = String(bytes: pendingBytes, encoding: .utf8) {
-                decoded.append(valid)
-            } else {
-                decoded.append(String(repeating: "\u{FFFD}", count: pendingBytes.count))
-            }
+            decoded.append(String(decoding: pendingBytes, as: UTF8.self))
             pendingBytes.removeAll(keepingCapacity: true)
         }
 

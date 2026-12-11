@@ -95,15 +95,17 @@ struct CohereTokenizerTests {
         #expect(text == "你好")
     }
 
-    @Test func decodeEmitsOneReplacementCharPerInvalidByteToken() throws {
+    @Test func decodeKeepsValidCharactersAroundIllFormedBytesInOneRun() throws {
         let tok = try Self.makeFixtureTokenizer()
-        // Truncated 2-byte prefix of "你" (<0xE4>, <0xBD>) -> two U+FFFD chars, matching HF ByteFallback.
-        #expect(tok.decode(tokens: [400, 401]) == "\u{FFFD}\u{FFFD}")
-        #expect(tok.decode(tokens: [400, 401, 303]) == "\u{FFFD}\u{FFFD} world")
-        // Valid char + truncated tail inside a single contiguous byte run -> 5 U+FFFD chars.
-        #expect(tok.decode(tokens: [400, 401, 402, 403, 404]) == "\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}\u{FFFD}")
-        // Valid byte run separated by a normal token from a truncated byte run flushes independently.
-        #expect(tok.decode(tokens: [400, 401, 402, 303, 403, 404]) == "你 world\u{FFFD}\u{FFFD}")
+        // A truncated "你" (<0xE4>, <0xBD>) is one ill-formed subsequence: one U+FFFD.
+        #expect(tok.decode(tokens: [400, 401]) == "\u{FFFD}")
+        #expect(tok.decode(tokens: [400, 401, 303]) == "\u{FFFD} world")
+        // A decoder loop on a byte-fallback character that drops a byte mid-run (你, 你 without
+        // its last byte, 你): the valid characters stay, only the broken one is replaced.
+        #expect(tok.decode(tokens: [400, 401, 402, 400, 401, 400, 401, 402]) == "你\u{FFFD}你")
+        // Valid char + truncated tail in one run, as when a stop cuts a character short.
+        #expect(tok.decode(tokens: [400, 401, 402, 403, 404]) == "你\u{FFFD}")
+        #expect(tok.decode(tokens: [400, 401, 402, 303, 403, 404]) == "你 world\u{FFFD}")
     }
 
     @Test func decodeSkipsSpecialTokensWhenRequested() throws {
