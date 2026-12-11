@@ -293,9 +293,16 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
     private func startOwnedVoiceInput(owner: ComposerShared.VoiceInputOwner) async {
         guard let manager = current?.voiceInputManager else { return }
         guard ComposerShared.canControlVoiceInput(manager, owner: owner) else { return }
+        let resolvedLanguage = KeyboardLanguageResolver.shared.resolveForTake(
+            responder: bar.isViewLoaded ? bar.textView : nil,
+            in: viewIfLoaded?.window
+        )
+        if let resolvedLanguage {
+            setKeyboardLanguage(resolvedLanguage)
+        }
         do {
             try await startVoice(
-                keyboardLanguage: keyboardLanguage,
+                keyboardLanguage: resolvedLanguage,
                 owner: owner,
                 baseText: current?.text ?? ""
             )

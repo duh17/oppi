@@ -147,7 +147,7 @@ extension PaneHostController {
     /// The cell whose leaf holds the first responder (a field in its bar or
     /// content); nil when it is outside the panes (a sheet).
     private func firstResponderCell() -> PaneID? {
-        guard let responder = Self.firstResponder(in: view) else { return nil }
+        guard let responder = view.firstResponderDescendant else { return nil }
         if let (id, _) = splitLeaves.first(where: { responder.isDescendant(of: $0.value.controller.view) }) { return id }
         return responder.isDescendant(of: view) ? panes.mainLeafID : nil
     }

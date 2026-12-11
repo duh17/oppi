@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Oppi
 
 /// Tests for voice input locale stability across recording sessions.
@@ -16,7 +17,7 @@ import Testing
 /// **Fix:** The composers skip `keyboardLanguage` / `AppPreferences.Keyboard`
 /// updates when `PastableUITextView.isKeyboardSuppressed` is true
 /// (`ComposerBarController.updateKeyboardLanguage`, `ExpandedComposerView`).
-@Suite("Voice Locale Stability")
+@Suite("Voice Locale Stability", .serialized)
 @MainActor
 struct VoiceLocaleStabilityTests {
 
@@ -353,9 +354,346 @@ struct VoiceLocaleStabilityTests {
         #expect(sessions.count == languages.count)
     }
 
+    // MARK: - Live Keyboard Language Resolution
+
+    @Test("Live first-responder English keyboard beats stale stored zh-Hans at take start")
+    func liveFirstResponderEnglishBeatsStaleStoredChinese() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        UserDefaults.standard.removeObject(forKey: testKey)
+        defer { UserDefaults.standard.removeObject(forKey: testKey) }
+
+        AppPreferences.Keyboard.save("zh-Hans")
+        #expect(AppPreferences.Keyboard.lastLanguage == "zh-Hans")
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let host = UIViewController()
+        let field = StubKeyboardTextView(language: "en-US")
+        field.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+        host.view.addSubview(field)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            field.resignFirstResponder()
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        #expect(field.becomeFirstResponder())
+        #expect(field.isFirstResponder)
+
+        let resolver = KeyboardLanguageResolver()
+        let resolved = resolver.resolveForTake(responder: field, in: window)
+        #expect(resolved == "en-US")
+        #expect(AppPreferences.Keyboard.lastLanguage == "en-US",
+                "Take-start resolution must refresh stored keyboard language from live first responder")
+
+        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        classicProvider.makeSessionHandler = { _, _ in MockVoiceSession() }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        try await manager.startRecording(keyboardLanguage: resolved, source: "test")
+        #expect(classicProvider.lastContext?.locale.language.languageCode?.identifier == "en")
+        #expect(manager.activeLanguageLabel == "EN")
+        await manager.stopRecording()
+    }
+
+    @Test("Not first responder uses stored language refreshed by observers and ignores unfocused view's textInputMode")
+    func unfocusedTakeUsesStoredLanguageRefreshedByObservers() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        UserDefaults.standard.removeObject(forKey: testKey)
+        defer { UserDefaults.standard.removeObject(forKey: testKey) }
+
+        // Start from stale stored zh-Hans.
+        AppPreferences.Keyboard.save("zh-Hans")
+        #expect(AppPreferences.Keyboard.lastLanguage == "zh-Hans")
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let host = UIViewController()
+        let focusedField = StubKeyboardTextView(language: "en-US")
+        focusedField.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+        let unfocusedTarget = StubKeyboardTextView(language: "zh-Hans")
+        unfocusedTarget.frame = CGRect(x: 0, y: 60, width: 300, height: 44)
+        host.view.addSubview(focusedField)
+        host.view.addSubview(unfocusedTarget)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            focusedField.resignFirstResponder()
+            unfocusedTarget.resignFirstResponder()
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        let resolver = KeyboardLanguageResolver()
+        // Focus with English keyboard refreshes stored language; then blur.
+        #expect(focusedField.becomeFirstResponder())
+        #expect(resolver.observe(responder: focusedField) == "en-US")
+        #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
+        focusedField.resignFirstResponder()
+        // Even if the blurred view's textInputMode now reports a stale/default zh-Hans,
+        // an unfocused take must neither read nor save it.
+        focusedField.stubbedMode = StubTextInputMode(language: "zh-Hans")
+        #expect(!focusedField.isFirstResponder)
+        #expect(!unfocusedTarget.isFirstResponder)
+
+        let resolved = resolver.resolveForTake(responder: unfocusedTarget, in: window)
+        #expect(resolved == nil, "Unfocused views must not be read for live keyboard language")
+        #expect(AppPreferences.Keyboard.lastLanguage == "en-US",
+                "Unfocused view's textInputMode must never overwrite stored language")
+
+        let classicProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        classicProvider.makeSessionHandler = { _, _ in MockVoiceSession() }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        try await manager.startRecording(keyboardLanguage: resolved, source: "test")
+        #expect(classicProvider.lastContext?.locale.language.languageCode?.identifier == "en")
+        #expect(manager.activeLanguageLabel == "EN")
+        await manager.stopRecording()
+    }
+
+    @Test("Another focused text input in the window beats stale stored zh-Hans")
+    func anotherFocusedTextInputInWindowBeatsStaleStoredChinese() {
+        UserDefaults.standard.removeObject(forKey: testKey)
+        defer { UserDefaults.standard.removeObject(forKey: testKey) }
+
+        AppPreferences.Keyboard.save("zh-Hans")
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let host = UIViewController()
+        let activeSibling = StubKeyboardTextView(language: "en-US")
+        activeSibling.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+        let unfocusedCaller = StubKeyboardTextView(language: "zh-Hans")
+        unfocusedCaller.frame = CGRect(x: 0, y: 60, width: 300, height: 44)
+        host.view.addSubview(activeSibling)
+        host.view.addSubview(unfocusedCaller)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            activeSibling.resignFirstResponder()
+            unfocusedCaller.resignFirstResponder()
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        #expect(activeSibling.becomeFirstResponder())
+        let resolver = KeyboardLanguageResolver()
+        let resolved = resolver.resolveForTake(responder: unfocusedCaller, in: window)
+        #expect(resolved == "en-US")
+        #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
+    }
+
+    @Test("Focusing composer refreshes stored keyboard language without a change event and mic take reads live keyboard over stale zh-Hans")
+    func composerFocusAndMicTakeUseLiveKeyboardOverStaleStoredChinese() async throws {
+        let originalEngine = AppPreferences.Voice.engineSelection
+        let originalKeyboard = UserDefaults.standard.object(forKey: testKey)
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer {
+            AppPreferences.Voice.setEngineSelection(originalEngine)
+            if let originalKeyboard {
+                UserDefaults.standard.set(originalKeyboard, forKey: testKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: testKey)
+            }
+        }
+
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in MockVoiceSession() }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        var content = ComposerBarContent.testDefault()
+        content.voiceInputManager = manager
+        let screen = ComposerOwnerTestScreen(content: content)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 400))
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer {
+            screen.composer.bar.textView.resignFirstResponder()
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        screen.composer.updatePropertiesIfNeeded()
+
+        // Phase 1: Stale stored zh-Hans; focusing composer with English keyboard refreshes
+        // both stored lastLanguage and composer keyboardLanguage with no change event.
+        AppPreferences.Keyboard.save("zh-Hans")
+        #expect(AppPreferences.Keyboard.lastLanguage == "zh-Hans")
+
+        #expect(screen.composer.bar.textView.becomeFirstResponder())
+        let liveLanguage = try #require(
+            AppPreferences.Keyboard.normalize(screen.composer.bar.textView.textInputMode?.primaryLanguage),
+            "Focused simulator text view should report an active keyboard language"
+        )
+        #expect(liveLanguage.lowercased().hasPrefix("en"))
+        #expect(AppPreferences.Keyboard.lastLanguage == liveLanguage,
+                "Focusing composer must refresh stored lastLanguage without waiting for a change event")
+        #expect(screen.composer.content.keyboardLanguage == liveLanguage,
+                "Focusing composer must refresh composer keyboardLanguage without waiting for a change event")
+
+        // Phase 2: Even if stored and cached values are stale zh-Hans at take start,
+        // live first-responder keyboard wins and refreshes both.
+        AppPreferences.Keyboard.save("zh-Hans")
+        screen.composer.setKeyboardLanguage("zh-Hans")
+
+        await screen.composer.bar.startVoice(owner: .inlineComposer)
+        #expect(provider.lastContext?.locale.language.languageCode?.identifier == "en")
+        #expect(manager.activeLanguageLabel == "EN")
+        #expect(AppPreferences.Keyboard.lastLanguage == liveLanguage)
+        #expect(screen.composer.content.keyboardLanguage == liveLanguage)
+        await screen.composer.stopVoice()
+    }
+
+    @Test("Suppressed first responder does not overwrite stored language and restores cleanly")
+    func suppressedFirstResponderDoesNotOverrideStoredLanguage() {
+        UserDefaults.standard.removeObject(forKey: testKey)
+        defer { UserDefaults.standard.removeObject(forKey: testKey) }
+
+        AppPreferences.Keyboard.save("zh-Hans")
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let host = UIViewController()
+        let field = StubPastableKeyboardTextView(language: "en-US")
+        field.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+        host.view.addSubview(field)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            field.resignFirstResponder()
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        let resolver = KeyboardLanguageResolver()
+        field.setKeyboardSuppressed(true)
+        #expect(field.becomeFirstResponder())
+
+        #expect(resolver.observe(responder: field) == nil)
+        #expect(resolver.resolveForTake(responder: field, in: window) == nil)
+        #expect(AppPreferences.Keyboard.lastLanguage == "zh-Hans")
+        #expect(VoiceInputManager.resolvedLocale(keyboardLanguage: nil).language.languageCode?.identifier == "zh")
+
+        // Restoring the keyboard re-enables live reads.
+        field.setKeyboardSuppressed(false)
+        #expect(resolver.observe(responder: field) == "en-US")
+        #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
+    }
+
+    @Test("keyboardWillShow refreshes stored language with no input-mode change event")
+    func keyboardWillShowRefreshesStoredLanguageWithoutChangeEvent() {
+        UserDefaults.standard.removeObject(forKey: testKey)
+        defer { UserDefaults.standard.removeObject(forKey: testKey) }
+
+        AppPreferences.Keyboard.save("zh-Hans")
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let host = UIViewController()
+        let field = StubKeyboardTextView(language: "en-US")
+        field.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+        host.view.addSubview(field)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            field.resignFirstResponder()
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        #expect(field.becomeFirstResponder())
+        let resolver = KeyboardLanguageResolver()
+        let center = NotificationCenter()
+        var observed: [(String, Bool)] = []
+        let observation = resolver.makeObserver(for: { field }, center: center) { lang, isChange in
+            observed.append((lang, isChange))
+        }
+        defer { observation.invalidate() }
+
+        center.post(name: UIResponder.keyboardWillShowNotification, object: nil)
+        #expect(observed.count == 1)
+        #expect(observed.first?.0 == "en-US")
+        #expect(observed.first?.1 == false)
+        #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
+    }
+
+    @Test("Emoji keyboard on active responder falls back without erasing stored language")
+    func emojiKeyboardFallsBackWithoutErasingStoredLanguage() {
+        UserDefaults.standard.removeObject(forKey: testKey)
+        defer { UserDefaults.standard.removeObject(forKey: testKey) }
+
+        AppPreferences.Keyboard.save("zh-Hans")
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+        let host = UIViewController()
+        let field = StubKeyboardTextView(language: "emoji")
+        field.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+        host.view.addSubview(field)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer {
+            field.resignFirstResponder()
+            hideTestWindow(window)
+            window.rootViewController = nil
+        }
+
+        let resolver = KeyboardLanguageResolver()
+        #expect(field.becomeFirstResponder())
+        #expect(resolver.observe(responder: field) == nil)
+        #expect(resolver.resolveForTake(responder: field, in: window) == nil)
+        #expect(AppPreferences.Keyboard.lastLanguage == "zh-Hans")
+    }
+
     // MARK: - Helpers
 
     private func resetVoicePreferences() {
         AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
     }
+}
+
+private final class StubTextInputMode: UITextInputMode {
+    private let language: String?
+
+    init(language: String?) {
+        self.language = language
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var primaryLanguage: String? { language }
+}
+
+private final class StubKeyboardTextView: UITextView {
+    var stubbedMode: UITextInputMode?
+
+    init(language: String?) {
+        self.stubbedMode = language.map { StubTextInputMode(language: $0) }
+        super.init(frame: .zero, textContainer: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var textInputMode: UITextInputMode? { stubbedMode }
+}
+
+private final class StubPastableKeyboardTextView: PastableUITextView {
+    var stubbedMode: UITextInputMode?
+
+    init(language: String?) {
+        self.stubbedMode = language.map { StubTextInputMode(language: $0) }
+        super.init(frame: .zero, textContainer: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var textInputMode: UITextInputMode? { stubbedMode }
 }

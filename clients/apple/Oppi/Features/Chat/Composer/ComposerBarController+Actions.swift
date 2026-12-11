@@ -133,9 +133,16 @@ extension ComposerBarController {
 
     func startVoice(owner: ComposerShared.VoiceInputOwner) async {
         guard let host else { return }
+        let resolvedLanguage = KeyboardLanguageResolver.shared.resolveForTake(
+            responder: textView,
+            in: view.window
+        )
+        if let resolvedLanguage {
+            host.setKeyboardLanguage(resolvedLanguage)
+        }
         do {
             try await host.startVoice(
-                keyboardLanguage: host.content.keyboardLanguage,
+                keyboardLanguage: resolvedLanguage,
                 owner: owner,
                 baseText: host.content.text
             )

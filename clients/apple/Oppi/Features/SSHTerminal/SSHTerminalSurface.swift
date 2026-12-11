@@ -895,7 +895,10 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
         inputAssistantItem.leadingBarButtonGroups = []
         inputAssistantItem.trailingBarButtonGroups = []
         let became = super.becomeFirstResponder()
-        if became { keyboardOwnershipChanged() }
+        if became {
+            keyboardOwnershipChanged()
+            KeyboardLanguageResolver.shared.observe(responder: self)
+        }
         return became
     }
 

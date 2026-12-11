@@ -177,7 +177,7 @@ struct PaneShortSplitTests {
 
     /// Why a field might not have the keyboard, for a failure message.
     private func focusState(_ field: UITextField, _ host: PaneTestHost) -> String {
-        let holder = PaneHostController.firstResponder(in: host.window).map { String(describing: type(of: $0)) } ?? "none"
+        let holder = host.window.firstResponderDescendant.map { String(describing: type(of: $0)) } ?? "none"
         return "window \(field.window != nil), bounds \(field.bounds), key \(host.window.isKeyWindow), "
             + "presented \(String(describing: host.panes.presentedViewController)), first responder \(holder)"
     }

@@ -61,11 +61,11 @@ final class SSHTerminalDictation {
 
     /// The button's one action: start a take, stop the one running (typing its
     /// words), or cancel one still starting. Another owner's take blocks it.
-    func toggle(connection: ServerConnection?) async {
+    func toggle(connection: ServerConnection?, responder: UIResponder? = nil) async {
         guard ComposerShared.canControlVoiceInput(manager, owner: Self.owner) else { return }
         switch ComposerShared.micTapAction(for: manager.state) {
         case .start:
-            await start(connection: connection)
+            await start(connection: connection, responder: responder)
         case .stop:
             stopping = true
             var final = ""
@@ -84,14 +84,15 @@ final class SSHTerminalDictation {
         }
     }
 
-    private func start(connection: ServerConnection?) async {
+    private func start(connection: ServerConnection?, responder: UIResponder?) async {
         live = SSHTerminalDictationCommitter()
         followedTake += 1
         follow(take: followedTake)
+        let keyboardLanguage = KeyboardLanguageResolver.shared.resolveForTake(responder: responder)
         do {
             try await ComposerShared.startVoiceInput(
                 manager: manager,
-                keyboardLanguage: nil,
+                keyboardLanguage: keyboardLanguage,
                 owner: Self.owner,
                 baseText: "",
                 setTextBeforeRecording: { _ in },

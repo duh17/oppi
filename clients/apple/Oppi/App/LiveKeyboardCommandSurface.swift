@@ -68,15 +68,6 @@ final class LiveKeyboardCommandSurface {
         return nil
     }
 
-    private func firstResponder(in view: UIView?) -> UIView? {
-        guard let view else { return nil }
-        if view.isFirstResponder { return view }
-        for subview in view.subviews {
-            if let found = firstResponder(in: subview) { return found }
-        }
-        return nil
-    }
-
     // MARK: Find
 
     /// The front screen's search: the one that is active, else the first.
@@ -146,7 +137,7 @@ final class LiveKeyboardCommandSurface {
             // editor (vim's Normal Mode), a terminal's program, a chat's keys.
             // Otherwise only while a zoomed grip shows; a compact window's
             // chip shows one pane at a time with no zoom to leave.
-            run = firstResponder(in: window) != nil ? nil : paneAction(
+            run = window.firstResponderDescendant != nil ? nil : paneAction(
                 yieldsToEditor: false,
                 available: { $0.panes.zoomedCell != nil && !$0.showsChip($0.panes.cellLayout) },
                 body: { $0.zoom(nil) }
@@ -261,7 +252,7 @@ final class LiveKeyboardCommandSurface {
         body: @escaping @MainActor (PaneHostController) -> Void
     ) -> (@MainActor () -> Void)? {
         guard isInteractive, topPresented == nil, let host = paneHost, available(host) else { return nil }
-        if yieldsToEditor, firstResponder(in: window) is CodeEditorTextView { return nil }
+        if yieldsToEditor, window.firstResponderDescendant is CodeEditorTextView { return nil }
         let drawer = descendant(of: rootController, as: WorkspaceDrawerController.self)
         return { [weak host, weak drawer] in
             drawer?.closeSidebar()
@@ -309,7 +300,7 @@ final class LiveKeyboardCommandSurface {
     /// Offering Focus Composer then would show a second Cmd-L that cannot fire.
     private func focusComposer() -> (@MainActor () -> Void)? {
         guard let chat = frontChat, chat.canFocusComposer,
-              !(firstResponder(in: window) is CodeEditorTextView) else { return nil }
+              !(window.firstResponderDescendant is CodeEditorTextView) else { return nil }
         return { [weak chat] in chat?.composer.requestFocus() }
     }
 

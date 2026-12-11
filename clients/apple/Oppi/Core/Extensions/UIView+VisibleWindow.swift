@@ -12,4 +12,13 @@ extension UIView {
         guard let window else { return false }
         return !window.isHidden
     }
+
+    /// The first responder within this view's subtree (including `self`), or `nil`.
+    var firstResponderDescendant: UIView? {
+        if isFirstResponder { return self }
+        for subview in subviews {
+            if let found = subview.firstResponderDescendant { return found }
+        }
+        return nil
+    }
 }

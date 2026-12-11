@@ -194,6 +194,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
     private var isTornDown = false
     private var lastAppliedDictationText: String?
     private var lastAppliedDictationRevision = -1
+    private var keyboardLanguageObservation: KeyboardLanguageResolver.Observation?
 
     private let inputMinHeight = ComposerInputMetrics.inlineTextMinHeight
     private let controlDiameter = ComposerInputMetrics.controlDiameter
@@ -299,6 +300,8 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         keyboardGuideHost?.removeFromSuperview()
         keyboardGuideHost = nil
         keyboardTopProbe = nil
+        keyboardLanguageObservation?.invalidate()
+        keyboardLanguageObservation = nil
         // teardown, not deinit: observers must stop while this presenter is still alive
         // swiftlint:disable:next notification_center_detachment
         NotificationCenter.default.removeObserver(self)
@@ -438,6 +441,10 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         }
         inputTextView.setAllowKeyboardRestoreOnTap(true)
         inputTextView.installKeyboardRestoreGesture()
+        keyboardLanguageObservation = KeyboardLanguageResolver.shared.makeObserver(
+            for: { [weak self] in self?.inputTextView },
+            onObserved: { _, _ in }
+        )
         inputTextView.setContentHuggingPriority(.defaultLow, for: .horizontal)
         inputTextView.setContentCompressionResistancePriority(.required, for: .vertical)
         inputRow.addArrangedSubview(inputTextView)
@@ -747,6 +754,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         guard suppressKeyboard else { return }
         suppressKeyboard = false
         focusInputIfLive()
+        KeyboardLanguageResolver.shared.observe(responder: inputTextView)
         guard let manager = router.voiceInputManager,
               ComposerShared.ownsVoiceInput(manager, owner: .reviewCommentInline),
               manager.isRecording || manager.isPreparing else { return }
@@ -851,10 +859,14 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         case .cancelPreparing:
             await cancelVoiceInput(manager)
         case .start:
+            let resolvedLanguage = KeyboardLanguageResolver.shared.resolveForTake(
+                responder: inputTextView,
+                in: window
+            )
             do {
                 try await ComposerShared.startVoiceInput(
                     manager: manager,
-                    keyboardLanguage: inputTextView.textInputMode?.primaryLanguage,
+                    keyboardLanguage: resolvedLanguage,
                     owner: .reviewCommentInline,
                     baseText: inputTextView.text ?? "",
                     getText: { [weak self] in self?.inputTextView.text ?? "" },
@@ -944,6 +956,10 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
         saveButton.configuration = config
         inputTextView.isEditable = !isSaving
         closeButton.isEnabled = !isSaving
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+        KeyboardLanguageResolver.shared.observe(responder: inputTextView)
     }
 
     func textViewDidChange(_ textView: UITextView) {

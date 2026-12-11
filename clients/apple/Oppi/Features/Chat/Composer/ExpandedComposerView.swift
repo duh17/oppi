@@ -130,7 +130,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
     private var canvasReplacingAttachmentID: String?
     private var didAutoFocus = false
     private var didClose = false
-    nonisolated(unsafe) private var inputModeObserver: NSObjectProtocol?
+    private var keyboardLanguageObservation: KeyboardLanguageResolver.Observation?
 
     init(configuration: ExpandedComposerConfiguration, live: ExpandedComposerLiveState) {
         self.configuration = configuration
@@ -141,23 +141,21 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
 
-    deinit {
-        if let inputModeObserver {
-            NotificationCenter.default.removeObserver(inputModeObserver)
-        }
-    }
-
     override func viewDidLoad() {
         super.viewDidLoad()
         buildHierarchy()
         configureNavigation()
-        inputModeObserver = NotificationCenter.default.addObserver(
-            forName: UITextInputMode.currentInputModeDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.updateKeyboardLanguage() }
-        }
+        keyboardLanguageObservation = KeyboardLanguageResolver.shared.makeObserver(
+            for: { [weak self] in self?.textView },
+            onObserved: { [weak self] language, isInputModeChange in
+                guard let self else { return }
+                self.applyObservedKeyboardLanguage(
+                    language,
+                    previous: self.keyboardLanguage,
+                    forcePrewarm: isInputModeChange
+                )
+            }
+        )
         applyChrome()
     }
 
@@ -285,6 +283,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                 voiceInputManager: self.configuration.voiceInputManager,
                 expectedOwner: .expandedComposer
             )
+            self.updateKeyboardLanguage()
             self.applyChrome()
         }
         textView.onUserTouchBegan = { [weak self] in
@@ -768,11 +767,18 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                     setSuppressKeyboard: { [weak self] value in self?.suppressKeyboard = value }
                 )
             case .start:
+                let resolvedLanguage = KeyboardLanguageResolver.shared.resolveForTake(
+                    responder: textView,
+                    in: view.window
+                )
+                if let resolvedLanguage {
+                    keyboardLanguage = resolvedLanguage
+                }
                 // A failed start has already rolled the composer back, and the
                 // manager's state carries the error the mic button shows.
                 _ = try? await ComposerShared.startVoiceInput(
                     manager: manager,
-                    keyboardLanguage: keyboardLanguage,
+                    keyboardLanguage: resolvedLanguage,
                     owner: .expandedComposer,
                     baseText: live.text,
                     getText: { [weak self] in self?.live.text ?? "" },
@@ -932,13 +938,18 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         configuration.onRepoPointersChange(value)
     }
 
-    private func updateKeyboardLanguage() {
-        guard !textView.isKeyboardSuppressed, textView.isFirstResponder else { return }
-        let language = textView.textInputMode?.primaryLanguage
+    private func updateKeyboardLanguage(forcePrewarm: Bool = false) {
+        let previous = keyboardLanguage
+        guard let language = KeyboardLanguageResolver.shared.observe(responder: textView) else {
+            return
+        }
+        applyObservedKeyboardLanguage(language, previous: previous, forcePrewarm: forcePrewarm)
+    }
+
+    private func applyObservedKeyboardLanguage(_ language: String, previous: String?, forcePrewarm: Bool) {
         keyboardLanguage = language
-        AppPreferences.Keyboard.save(language)
-        guard let manager = voiceInputManager,
-              AppPreferences.Keyboard.normalize(language) != nil else { return }
+        guard forcePrewarm || language != previous,
+              let manager = voiceInputManager else { return }
         Task {
             await manager.prewarm(keyboardLanguage: language, source: "expanded_keyboard_change")
         }

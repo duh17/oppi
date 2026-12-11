@@ -241,21 +241,13 @@ final class PaneHostController: UIViewController {
     /// resigns the first responder; the field that had the keyboard (the
     /// composer, mid-sentence) takes it back in the same turn.
     func movesBetweenLayouts(_ body: () -> Void) {
-        let responder = Self.firstResponder(in: view)
+        let responder = view.firstResponderDescendant
         isMovingBetweenLayouts = true
         body()
         if let responder, responder.window != nil, !responder.isFirstResponder {
             responder.becomeFirstResponder()
         }
         DispatchQueue.main.async { [weak self] in self?.isMovingBetweenLayouts = false }
-    }
-
-    static func firstResponder(in view: UIView) -> UIView? {
-        if view.isFirstResponder { return view }
-        for subview in view.subviews {
-            if let found = firstResponder(in: subview) { return found }
-        }
-        return nil
     }
 
     override func didMove(toParent parent: UIViewController?) {

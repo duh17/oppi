@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Oppi
 
 /// The terminal's Dictate button on the composer's pipeline: a take types its
@@ -10,10 +11,12 @@ import Testing
 @MainActor
 struct SSHTerminalDictationTests {
     private let engineKey = AppPreferenceStore.Voice.engineModeKey
+    private let keyboardKey = "\(AppIdentifiers.subsystem).keyboardLanguage"
 
     private struct Rig {
         let dictation: SSHTerminalDictation
         let manager: VoiceInputManager
+        let provider: MockVoiceProvider
         let sessions: () -> [MockVoiceSession]
     }
 
@@ -29,7 +32,7 @@ struct SSHTerminalDictationTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        return Rig(dictation: SSHTerminalDictation(manager: manager), manager: manager, sessions: { made })
+        return Rig(dictation: SSHTerminalDictation(manager: manager), manager: manager, provider: provider, sessions: { made })
     }
 
     private func withStoredEngine(_ value: String, _ body: () async throws -> Void) async rethrows {
@@ -101,6 +104,127 @@ struct SSHTerminalDictationTests {
         }
         rig.dictation.release()
     }
+
+    @Test func terminalMicUsesLiveFirstResponderKeyboardOverStaleStoredChinese() async throws {
+        let originalKeyboard = UserDefaults.standard.object(forKey: keyboardKey)
+        defer {
+            if let originalKeyboard {
+                UserDefaults.standard.set(originalKeyboard, forKey: keyboardKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: keyboardKey)
+            }
+        }
+
+        try await withStoredEngine("onDevice") {
+            AppPreferences.Keyboard.save("zh-Hans")
+            #expect(AppPreferences.Keyboard.lastLanguage == "zh-Hans")
+
+            let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+            let host = UIViewController()
+            let terminalField = StubTerminalKeyboardField(language: "en-US")
+            terminalField.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+            host.view.addSubview(terminalField)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer {
+                terminalField.resignFirstResponder()
+                hideTestWindow(window)
+                window.rootViewController = nil
+            }
+
+            #expect(terminalField.becomeFirstResponder())
+            let rig = rig()
+            await rig.dictation.toggle(connection: nil, responder: terminalField)
+
+            #expect(rig.dictation.presentation.isRecording)
+            #expect(rig.provider.lastContext?.locale.language.languageCode?.identifier == "en")
+            #expect(rig.manager.activeLanguageLabel == "EN")
+            #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
+            await rig.dictation.toggle(connection: nil, responder: terminalField)
+            rig.dictation.release()
+        }
+    }
+
+    @Test func terminalMicWhenUnfocusedUsesStoredLanguageRefreshedByObservers() async throws {
+        let originalKeyboard = UserDefaults.standard.object(forKey: keyboardKey)
+        defer {
+            if let originalKeyboard {
+                UserDefaults.standard.set(originalKeyboard, forKey: keyboardKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: keyboardKey)
+            }
+        }
+
+        try await withStoredEngine("onDevice") {
+            AppPreferences.Keyboard.save("zh-Hans")
+            #expect(AppPreferences.Keyboard.lastLanguage == "zh-Hans")
+
+            let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 240))
+            let host = UIViewController()
+            let focusedEnglish = StubTerminalKeyboardField(language: "en-US")
+            focusedEnglish.frame = CGRect(x: 0, y: 0, width: 300, height: 44)
+            let unfocusedTerminal = StubTerminalKeyboardField(language: "zh-Hans")
+            unfocusedTerminal.frame = CGRect(x: 0, y: 60, width: 300, height: 44)
+            host.view.addSubview(focusedEnglish)
+            host.view.addSubview(unfocusedTerminal)
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            defer {
+                focusedEnglish.resignFirstResponder()
+                unfocusedTerminal.resignFirstResponder()
+                hideTestWindow(window)
+                window.rootViewController = nil
+            }
+
+            // Focus with English keyboard refreshes stored language; then blur.
+            #expect(focusedEnglish.becomeFirstResponder())
+            KeyboardLanguageResolver.shared.observe(responder: focusedEnglish)
+            #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
+            focusedEnglish.resignFirstResponder()
+            #expect(!focusedEnglish.isFirstResponder)
+            #expect(!unfocusedTerminal.isFirstResponder)
+
+            // Even though the unfocused terminal field stubs zh-Hans, the unfocused
+            // terminal mic tap must use the stored en-US and never save the unfocused mode.
+            let rig = rig()
+            await rig.dictation.toggle(connection: nil, responder: unfocusedTerminal)
+
+            #expect(rig.dictation.presentation.isRecording)
+            #expect(rig.provider.lastContext?.locale.language.languageCode?.identifier == "en")
+            #expect(rig.manager.activeLanguageLabel == "EN")
+            #expect(AppPreferences.Keyboard.lastLanguage == "en-US")
+            await rig.dictation.toggle(connection: nil, responder: unfocusedTerminal)
+            rig.dictation.release()
+        }
+    }
+}
+
+private final class StubTerminalInputMode: UITextInputMode {
+    private let language: String?
+
+    init(language: String?) {
+        self.language = language
+        super.init()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var primaryLanguage: String? { language }
+}
+
+private final class StubTerminalKeyboardField: UITextView {
+    private let stubbedMode: UITextInputMode?
+
+    init(language: String?) {
+        self.stubbedMode = language.map { StubTerminalInputMode(language: $0) }
+        super.init(frame: .zero, textContainer: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    override var textInputMode: UITextInputMode? { stubbedMode }
 }
 
 /// What of a take reaches the shell, and when: words once stable, never taken

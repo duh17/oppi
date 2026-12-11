@@ -199,6 +199,7 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
     private var defaultsObserver: NSObjectProtocol?
     private var reduceMotionObserver: NSObjectProtocol?
     private var keyboardObserver: NSObjectProtocol?
+    private var keyboardLanguageObservation: KeyboardLanguageResolver.Observation?
     private let keyboardNotificationCenter: NotificationCenter
     /// Comments on this terminal's output (`SSHTerminalViewController+Comments.swift`):
     /// the stash of this terminal screen, loaded under `commentScope`.
@@ -300,6 +301,11 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
                 self?.keyboardWillChange(endFrame: end, screen: screen, duration: duration, curve: curve)
             }
         }
+        keyboardLanguageObservation = KeyboardLanguageResolver.shared.makeObserver(
+            for: { [weak self] in self?.gridView },
+            center: keyboardNotificationCenter,
+            onObserved: { _, _ in }
+        )
         setNeedsUpdateProperties()
     }
 
@@ -1104,7 +1110,8 @@ final class SSHTerminalViewController: UIViewController, NavigationBarHiding {
             case .keyboard: showTerminalKeyboard()
             case .dictate:
                 let connection = serverConnection()
-                Task { [weak self] in await self?.dictation.toggle(connection: connection) }
+                let responder = gridView
+                Task { [weak self] in await self?.dictation.toggle(connection: connection, responder: responder) }
             case .attach: break // A menu, not an action.
             case .escape, .interrupt, .tab, .up, .down, .enter:
                 channel.keys(slot.strokes)

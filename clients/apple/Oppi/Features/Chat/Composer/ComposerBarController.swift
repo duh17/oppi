@@ -724,7 +724,7 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
     let trailingStack = ComposerPillStackView()
     var pillViews: [String: UIView] = [:]
     let overlayExpand = UIButton(type: .system)
-    nonisolated(unsafe) private var inputModeObserver: NSObjectProtocol?
+    private var keyboardLanguageObservation: KeyboardLanguageResolver.Observation?
     var presentedPicker: UIViewController?
     var presentedActionID: String?
     private var presentedCover: UIViewController?
@@ -735,27 +735,23 @@ final class ComposerBarController: UIViewController, UITextViewDelegate, PHPicke
         buildHierarchy()
         installTextView()
         installActions()
-        inputModeObserver = NotificationCenter.default.addObserver(
-            forName: UITextInputMode.currentInputModeDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.updateKeyboardLanguage()
+        keyboardLanguageObservation = KeyboardLanguageResolver.shared.makeObserver(
+            for: { [weak self] in self?.textView },
+            onObserved: { [weak self] language, isInputModeChange in
+                guard let self else { return }
+                self.applyObservedKeyboardLanguage(
+                    language,
+                    previous: self.host?.content.keyboardLanguage,
+                    forcePrewarm: isInputModeChange
+                )
             }
-        }
+        )
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(themeDidChange),
             name: .oppiThemeDidChange,
             object: nil
         )
-    }
-
-    deinit {
-        if let inputModeObserver {
-            NotificationCenter.default.removeObserver(inputModeObserver)
-        }
     }
 
     override func viewDidAppear(_ animated: Bool) {

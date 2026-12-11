@@ -90,7 +90,11 @@ enum ExtensionEditorComposer {
                 await ComposerShared.cancelVoiceInputOnDismiss(manager: manager)
                 guard let self, !Task.isCancelled, self.isVisible else { return }
                 self.configureEditorVoiceInput(manager)
-                await manager.prewarm(source: "extension_editor_task")
+                let keyboardLanguage = KeyboardLanguageResolver.shared.resolveForTake(
+                    responder: nil,
+                    in: self.composer?.viewIfLoaded?.window
+                )
+                await manager.prewarm(keyboardLanguage: keyboardLanguage, source: "extension_editor_task")
             }
         }
 

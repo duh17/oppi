@@ -127,24 +127,22 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
     /// Pushes Cancel and Confirm trailing in the one-row layout; not in the
     /// stacked layout.
     private let pinnedSpacer = UIView()
-    nonisolated(unsafe) private var inputModeObserver: NSObjectProtocol?
-
-    deinit {
-        if let inputModeObserver {
-            NotificationCenter.default.removeObserver(inputModeObserver)
-        }
-    }
+    private var keyboardLanguageObservation: KeyboardLanguageResolver.Observation?
 
     override func viewDidLoad() {
         super.viewDidLoad()
         buildHierarchy()
-        inputModeObserver = NotificationCenter.default.addObserver(
-            forName: UITextInputMode.currentInputModeDidChangeNotification,
-            object: nil,
-            queue: .main
-        ) { [weak self] _ in
-            Task { @MainActor in self?.updateKeyboardLanguage() }
-        }
+        keyboardLanguageObservation = KeyboardLanguageResolver.shared.makeObserver(
+            for: { [weak self] in self?.customTextView },
+            onObserved: { [weak self] language, isInputModeChange in
+                guard let self else { return }
+                self.applyObservedKeyboardLanguage(
+                    language,
+                    previous: self.keyboardLanguage,
+                    forcePrewarm: isInputModeChange
+                )
+            }
+        )
         loadCustomTextsFromAnswers()
         applyChrome()
     }
@@ -948,10 +946,17 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         dictationQuestionId = question.id
         dictationBaseText = base
         revealCustomAnswerChrome(for: question.id)
+        let resolvedLanguage = KeyboardLanguageResolver.shared.resolveForTake(
+            responder: customTextView,
+            in: view.window
+        )
+        if let resolvedLanguage {
+            keyboardLanguage = resolvedLanguage
+        }
         do {
             try await ComposerShared.startVoiceInput(
                 manager: manager,
-                keyboardLanguage: keyboardLanguage,
+                keyboardLanguage: resolvedLanguage,
                 owner: .askCard,
                 baseText: base,
                 getText: { [weak self] in self?.customTexts[question.id] ?? "" },
@@ -1055,16 +1060,23 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
 
     private func handleKeyboardRestoreRequest() {
         suppressKeyboard = false
+        updateKeyboardLanguage()
         guard dictationQuestionId != nil else { return }
         Task { await finalizeDictationIfNeeded() }
     }
 
-    private func updateKeyboardLanguage() {
-        guard !customTextView.isKeyboardSuppressed, customTextView.isFirstResponder else { return }
-        let language = customTextView.textInputMode?.primaryLanguage
+    private func updateKeyboardLanguage(forcePrewarm: Bool = false) {
+        let previous = keyboardLanguage
+        guard let language = KeyboardLanguageResolver.shared.observe(responder: customTextView) else {
+            return
+        }
+        applyObservedKeyboardLanguage(language, previous: previous, forcePrewarm: forcePrewarm)
+    }
+
+    private func applyObservedKeyboardLanguage(_ language: String, previous: String?, forcePrewarm: Bool) {
         keyboardLanguage = language
-        guard let manager = voiceInputManager,
-              AppPreferences.Keyboard.normalize(language) != nil else { return }
+        guard forcePrewarm || language != previous,
+              let manager = voiceInputManager else { return }
         Task {
             await manager.prewarm(keyboardLanguage: language, source: "ask_card_keyboard_change")
         }

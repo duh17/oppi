@@ -263,6 +263,7 @@ extension ComposerBarController {
         textView.onKeyboardRestoreRequest = { [weak self] in
             self?.host?.content.voiceInputManager?.snapFinalPass()
             self?.host?.restoreKeyboardFromSuppression()
+            self?.updateKeyboardLanguage()
             self?.applyChrome()
         }
         textView.onUserTouchBegan = { [weak self] in

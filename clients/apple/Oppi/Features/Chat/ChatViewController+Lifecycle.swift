@@ -584,9 +584,13 @@ extension ChatViewController {
     }
 
     private func runSessionEntry() async {
+        let keyboardLanguage = KeyboardLanguageResolver.shared.resolveForTake(
+            responder: nil,
+            in: viewIfLoaded?.window
+        )
         Task { [voiceInputManager] in
             // Pre-warm voice input pipeline in background (model check + transcriber creation)
-            await voiceInputManager.prewarm(source: "chat_view_task")
+            await voiceInputManager.prewarm(keyboardLanguage: keyboardLanguage, source: "chat_view_task")
         }
 
         // A quick voice session opens straight into its call. The call takes the

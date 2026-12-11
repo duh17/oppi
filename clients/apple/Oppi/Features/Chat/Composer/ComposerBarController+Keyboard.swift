@@ -4,10 +4,7 @@ import UIKit
 extension ComposerBarController {
     func textViewDidBeginEditing(_ textView: UITextView) {
         isInputFocused = true
-        if let pastable = textView as? PastableUITextView, pastable.isKeyboardSuppressed {
-        } else {
-            updateKeyboardLanguage()
-        }
+        updateKeyboardLanguage()
         applyChrome()
         // After the chrome: the host measures the bar with its new action row.
         host?.setInputFocused(true)
@@ -45,17 +42,20 @@ extension ComposerBarController {
         applyChrome()
     }
 
-    func updateKeyboardLanguage() {
-        if textView.isKeyboardSuppressed { return }
-        guard textView.isFirstResponder else { return }
-        let lang = textView.textInputMode?.primaryLanguage
+    func updateKeyboardLanguage(forcePrewarm: Bool = false) {
+        let previous = host?.content.keyboardLanguage
+        guard let lang = KeyboardLanguageResolver.shared.observe(responder: textView) else {
+            return
+        }
+        applyObservedKeyboardLanguage(lang, previous: previous, forcePrewarm: forcePrewarm)
+    }
+
+    func applyObservedKeyboardLanguage(_ lang: String, previous: String?, forcePrewarm: Bool) {
         host?.setKeyboardLanguage(lang)
-        AppPreferences.Keyboard.save(lang)
-        if let manager = host?.content.voiceInputManager,
-           AppPreferences.Keyboard.normalize(lang) != nil {
-            Task {
-                await manager.prewarm(keyboardLanguage: lang, source: "inline_keyboard_change")
-            }
+        guard forcePrewarm || lang != previous,
+              let manager = host?.content.voiceInputManager else { return }
+        Task {
+            await manager.prewarm(keyboardLanguage: lang, source: "inline_keyboard_change")
         }
     }
 }

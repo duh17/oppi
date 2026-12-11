@@ -122,16 +122,8 @@ extension NativeFullScreenMarkdownBody: UIFindInteractionDelegate {
     }
 
     private var isTypingElsewhere: Bool {
-        guard let window, let current = Self.firstResponder(in: window) else { return false }
+        guard let window, let current = window.firstResponderDescendant else { return false }
         return current is UITextInput && !current.isDescendant(of: self)
-    }
-
-    private static func firstResponder(in view: UIView) -> UIView? {
-        if view.isFirstResponder { return view }
-        for subview in view.subviews {
-            if let found = firstResponder(in: subview) { return found }
-        }
-        return nil
     }
 
     override func find(_ sender: Any?) { presentFind() }
