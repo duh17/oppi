@@ -6,8 +6,8 @@ import Testing
 struct VoiceInputPresentationRevisionTests {
     @Test("Same-text segment commit advances presentation revision")
     func sameTextSegmentCommitAdvancesPresentationRevision() async throws {
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(.onDevice) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple)) }
 
         let systemAccess = MockVoiceInputSystemAccess()
         let session = MockVoiceSession()

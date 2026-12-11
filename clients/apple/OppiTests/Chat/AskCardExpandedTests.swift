@@ -98,9 +98,9 @@ struct AskCardExpandedTests {
 
     @Test("An edit made while a lost take finishes stays in the answer field")
     func editWhileALostTakeFinishesStays() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        let savedEngine = AppPreferences.Voice.engineSelection
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice))
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
         let session = MockVoiceSession()
         let stopEntered = AsyncGate()
         let finishStop = AsyncGate()

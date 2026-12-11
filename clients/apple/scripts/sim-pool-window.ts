@@ -61,15 +61,19 @@ function runSqlite(storePath: string, sql: string, readonly: boolean): string {
   return result.stdout;
 }
 
-function decodePlist(blob: Buffer): unknown {
-  const result = spawnSync(PLUTIL, ["-convert", "json", "-o", "-", "-"], { input: blob });
+/**
+ * One number of the stored window, or null when the plist does not have it. Read key by key:
+ * `plutil -convert json` refuses the whole value, which holds data (`splitIdentifier`) JSON has
+ * no form for.
+ */
+function extractNumber(blob: Buffer, keyPath: string): number | null {
+  const result = spawnSync(PLUTIL, ["-extract", keyPath, "raw", "-o", "-", "-"], { input: blob });
   if (result.status !== 0) {
-    throw new Error(`plutil could not read the stored window: ${result.stderr.toString().trim()}`);
+    return null;
   }
-  return JSON.parse(result.stdout.toString());
+  const value = Number(result.stdout.toString().trim());
+  return Number.isFinite(value) ? value : null;
 }
-
-type Size = { Width: number; Height: number };
 
 const ROW_WHERE = (bundleId: string): string =>
   `key = (SELECT id FROM key_tab WHERE key = ${sqlLiteral(WINDOW_SIZE_KEY)})
@@ -88,16 +92,17 @@ export function readPersistedWindow(storePath: string, bundleId: string): Persis
   if (!hex) {
     return null;
   }
-  const display = (decodePlist(Buffer.from(hex, "hex")) as { first?: { size?: Size; referenceBounds?: Size } }).first;
-  if (!display?.size || !display.referenceBounds) {
+  const blob = Buffer.from(hex, "hex");
+  const [width, height, displayWidth, displayHeight] = [
+    "first.size.Width",
+    "first.size.Height",
+    "first.referenceBounds.Width",
+    "first.referenceBounds.Height",
+  ].map((keyPath) => extractNumber(blob, keyPath));
+  if (width === null || height === null || displayWidth === null || displayHeight === null) {
     return null;
   }
-  return {
-    width: display.size.Width,
-    height: display.size.Height,
-    displayWidth: display.referenceBounds.Width,
-    displayHeight: display.referenceBounds.Height,
-  };
+  return { width, height, displayWidth, displayHeight };
 }
 
 /**

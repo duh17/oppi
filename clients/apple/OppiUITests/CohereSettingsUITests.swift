@@ -1,6 +1,6 @@
 import XCTest
 
-/// Captures every Settings → Voice & Dictation Cohere state (dark theme) on iPhone and iPad.
+/// Captures every Settings → Voice & Dictation On-Device Model state (dark theme) on iPhone and iPad.
 @MainActor
 final class CohereSettingsUITests: XCTestCase, PreviewUITestCase {
     var app: XCUIApplication!
@@ -25,15 +25,16 @@ final class CohereSettingsUITests: XCTestCase, PreviewUITestCase {
             ("voice-cohere-ready", "settings-ready", true),
             ("voice-cohere-error", "settings-error", true),
             ("voice-cohere-unsupported", "settings-unsupported", false),
+            ("voice-cohere-server-nodictation", "settings-server-nodictation", true),
         ]
 
         for entry in states {
             launchSettingsSweep(page: entry.page)
             XCTAssertTrue(
                 app.staticTexts.matching(
-                    NSPredicate(format: "label CONTAINS[c] %@", "On-Device Models")
+                    NSPredicate(format: "label CONTAINS[c] %@", "On-Device Model")
                 ).firstMatch.waitUntilExists(timeout: 8),
-                "On-Device Models section header did not appear for \(entry.page)"
+                "On-Device Model section header did not appear for \(entry.page)"
             )
             XCTAssertTrue(
                 element("settings.voice.models.nano").waitUntilExists(timeout: 8),
@@ -53,13 +54,13 @@ final class CohereSettingsUITests: XCTestCase, PreviewUITestCase {
             attachScreenshot(entry.shot)
 
             if entry.page == "voice-cohere-none" {
-                // Capture open Dictation Engine menu with all three choices
+                // Capture open Dictation Engine menu with both choices
                 app.buttons["settings.voice.engine"].firstMatch.tap()
-                let cohereChoice = app.buttons.matching(
-                    NSPredicate(format: "label CONTAINS %@", "On-device (Cohere)")
+                let serverChoice = app.buttons.matching(
+                    NSPredicate(format: "label CONTAINS %@", "Server")
                 ).firstMatch
                 XCTAssertTrue(
-                    cohereChoice.waitUntilExists(timeout: 5),
+                    serverChoice.waitUntilExists(timeout: 5),
                     "Engine menu did not open"
                 )
                 attachScreenshot("settings-menu")

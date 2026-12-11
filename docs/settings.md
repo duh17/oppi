@@ -26,7 +26,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Chat** | **Style**, **Animations**, **Busy Animation**, **Top Bar**, **Quick Comments** ([below](#chat)) |
 | **Session Rows** | Row details, icon size, and **Agent Summary** thread strip |
 | **Panes** | Default placement for new [panes](panes.md) (wide windows only) |
-| **Voice & Dictation** | **Dictation Engine** (**On-device** or **Server**), animation, **Voice Replies**, server **Dictation Dictionary**, and sending phrases to server dictation |
+| **Voice & Dictation** | **Dictation Engine** (**On-device** or **Server**), **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded), animation, **Voice Replies**, server **Dictation Dictionary**, and sending phrases to server dictation |
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |
 | **Terminal** | Saved hosts, **Rex on Your Tailnet**, **Tap in Terminal**, **Bottom Bar** ([Terminal](terminal.md)) |
 | **Privacy & Security** | **App Lock**, **Confirm New Servers**, **AI Services**, **Load Remote Images**, **Draw Previews for Agents**, **Send Diagnostics** ([Privacy](privacy.md)) |

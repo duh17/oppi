@@ -9,20 +9,33 @@ enum AppPreferenceStore {
 
     /// User-facing preferences for dictation engine selection and voice replies.
     enum Voice {
+        /// Where a take's audio goes: this device, or the paired server's speech service.
         enum EngineMode: String, CaseIterable, Identifiable, Sendable {
             case onDevice
             case remote
-            case cohere
 
             var id: String { rawValue }
 
             var label: String {
                 switch self {
-                case .onDevice: return "On-device (Apple)"
+                case .onDevice: return "On-device"
                 case .remote: return "Server"
-                case .cohere: return "On-device (Cohere)"
                 }
             }
+        }
+
+        /// The model that dictates on this device. A case joins only when its model ships.
+        enum OnDeviceModel: String, CaseIterable, Sendable {
+            case apple
+            case cohereNano
+        }
+
+        /// The one stored dictation choice every reader takes: where audio goes, and the
+        /// model that dictates on this device when Engine is On-device or the server has
+        /// no dictation.
+        struct DictationEngineSelection: Hashable, Sendable {
+            var mode: EngineMode
+            var onDeviceModel: OnDeviceModel = .apple
         }
 
         enum ReplyMode: String, CaseIterable, Identifiable, Sendable {
@@ -49,9 +62,10 @@ enum AppPreferenceStore {
         }
 
         /// User-facing engine choices.
-        static let supportedModes: [EngineMode] = [.remote, .onDevice, .cohere]
+        static let supportedModes: [EngineMode] = [.remote, .onDevice]
 
         static let engineModeKey = "\(AppIdentifiers.subsystem).voice.engineMode"
+        static let onDeviceModelKey = "\(AppIdentifiers.subsystem).voice.onDeviceModel"
         static let replyModeKey = "\(AppIdentifiers.subsystem).voice.replyMode"
         static let sessionReplyModeOverridesKey = "\(AppIdentifiers.subsystem).voice.sessionReplyModeOverrides"
         static let showFinalPassChangesKey = "\(AppIdentifiers.subsystem).voice.showFinalPassChanges"
@@ -69,20 +83,29 @@ enum AppPreferenceStore {
             defaults.set(enabled, forKey: showFinalPassChangesKey)
         }
 
-        /// Unset (new install) is On-device, so audio leaves the phone only after the
-        /// user picks Server. A stored `auto` was only ever written by an explicit
-        /// "Automatic" pick in the old three-way picker (server when connected, else
-        /// on-device), so it keeps the nearest current meaning: Server.
-        static var engineMode: EngineMode {
-            guard let raw = UserDefaults.standard.string(forKey: engineModeKey) else {
-                return .onDevice
+        /// Unset (new install) is On-device with Apple, so audio leaves the phone only
+        /// after the user picks Server. A stored `auto` was only ever written by an
+        /// explicit "Automatic" pick in the old three-way picker (server when connected,
+        /// else on-device), so it keeps the nearest current meaning: Server. A stored
+        /// `cohere` was the old engine "On-device (Cohere)" and reads as On-device with
+        /// Cohere Nano. Only an older build writes `cohere` (the setter below writes both
+        /// keys), so it is the latest choice even beside a stored model. Reading old
+        /// values in place needs no launch migration, and an older build still reads
+        /// what it wrote. An unknown engine or model (from a newer build) reads as the
+        /// default.
+        static var engineSelection: DictationEngineSelection {
+            let defaults = UserDefaults.standard
+            let model = defaults.string(forKey: onDeviceModelKey).flatMap(OnDeviceModel.init(rawValue:)) ?? .apple
+            switch defaults.string(forKey: engineModeKey) {
+            case "cohere": return DictationEngineSelection(mode: .onDevice, onDeviceModel: .cohereNano)
+            case "auto": return DictationEngineSelection(mode: .remote, onDeviceModel: model)
+            case let raw: return DictationEngineSelection(mode: raw.flatMap(EngineMode.init(rawValue:)) ?? .onDevice, onDeviceModel: model)
             }
-            if raw == "auto" { return .remote }
-            return EngineMode(rawValue: raw) ?? .onDevice
         }
 
-        static func setEngineMode(_ mode: EngineMode) {
-            UserDefaults.standard.set(mode.rawValue, forKey: engineModeKey)
+        static func setEngineSelection(_ selection: DictationEngineSelection) {
+            UserDefaults.standard.set(selection.mode.rawValue, forKey: engineModeKey)
+            UserDefaults.standard.set(selection.onDeviceModel.rawValue, forKey: onDeviceModelKey)
         }
 
         static var replyMode: ReplyMode {

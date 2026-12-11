@@ -245,7 +245,7 @@ struct ServerDictationConsentTests {
                 providerRegistry: VoiceProviderRegistry(providers: [provider]),
                 systemAccess: systemAccess
             )
-            manager.setEngineMode(.remote)
+            manager.setEngineSelection(.init(mode: .remote))
             let connection = ServerConnection()
             connection.setSplitStreamCapabilitiesForTesting(dictationStream: true)
             manager.setServerConnection(connection)

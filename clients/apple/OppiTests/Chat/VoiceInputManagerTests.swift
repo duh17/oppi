@@ -76,7 +76,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         var prefix: String?
         var suppressed = false
         var focus = 0
@@ -446,7 +446,7 @@ struct VoiceInputManagerTests {
 
     @Test func prewarmRemoteModeDoesNotCrash() async {
         let manager = VoiceInputManager()
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
 
         await manager.prewarm(source: "test")
         #expect(manager.state == .idle)
@@ -2438,7 +2438,7 @@ struct VoiceInputManagerTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         manager.onDevicePauseSettleDelay = .seconds(60)
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         #expect(manager.state == .recording)
@@ -2491,7 +2491,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         manager.onDevicePauseSettleDelay = settled ? .milliseconds(20) : .seconds(60)
 
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
@@ -2551,7 +2551,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         try await manager.startRecording(source: "test")
 
@@ -2573,7 +2573,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         try? await manager.startRecording(source: "test")
 
@@ -2595,7 +2595,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         let conn = ServerConnection()
         conn.setSplitStreamCapabilitiesForTesting(dictationStream: true)
         manager.setServerConnection(conn)
@@ -2722,7 +2722,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         manager.setServerCredentials(ServerCredentials(
             host: "localhost", port: 7749, token: "test-token", name: "test", scheme: .http
         ))
@@ -2757,7 +2757,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         manager.setServerCredentials(ServerCredentials(
             host: "localhost", port: 7749, token: "test-token", name: "test", scheme: .http
         ))
@@ -2783,7 +2783,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         try await manager.startRecording(source: "test")
         #expect(manager.state == .idle)
         #expect(provider.makeSessionCallCount == 1)
@@ -2810,7 +2810,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [modernProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         try await manager.startRecording(source: "test")
 
@@ -2838,7 +2838,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [onDeviceProvider, serverProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         if connected {
             let credentials = ServerCredentials(
                 host: "localhost", port: 7749, token: "test-token", name: "test-server", scheme: .http
@@ -2872,7 +2872,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [onDeviceProvider, serverProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         let credentials = ServerCredentials(
             host: "localhost", port: 7749,
             token: "test-token",
@@ -2913,7 +2913,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [onDeviceProvider, serverProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         manager.setServerCredentials(ServerCredentials(
             host: "localhost", port: 7749,
             token: "test-token",
@@ -3083,9 +3083,9 @@ struct VoiceInputManagerTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         if engine == .cohere {
-            manager.setEngineMode(.cohere)
+            manager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
         } else {
-            manager.setEngineMode(.remote)
+            manager.setEngineSelection(.init(mode: .remote))
             manager.setServerCredentials(ServerCredentials(
                 host: "localhost", port: 7749, token: "test-token", name: "test", scheme: .http
             ))
@@ -3517,7 +3517,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         let startA = Task { @MainActor in
             try? await manager.startRecording(source: "take-a")
@@ -3595,7 +3595,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         let startA = Task { @MainActor in
             try? await manager.startRecording(source: "take-a")
@@ -3667,7 +3667,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         let startA = Task { @MainActor in
             try? await manager.startRecording(source: "take-a")
@@ -3722,7 +3722,7 @@ struct VoiceInputManagerTests {
             providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
 
         let credA = ServerCredentials(host: "alpha.test", port: 443, token: "tok-a", name: "alpha")
         let credB = ServerCredentials(host: "beta.test", port: 443, token: "tok-b", name: "beta")
@@ -3775,7 +3775,7 @@ struct VoiceInputManagerTests {
                 manager._testHasPendingStartupSessionError || manager.state != .preparingModel
             }
         }
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         let connection = serverDictationConnection()
         manager.setServerCredentials(ServerCredentials(host: "srv.test", port: 443, token: "t", name: "srv"))
         manager.setServerConnection(connection)
@@ -3835,7 +3835,7 @@ struct VoiceInputManagerTests {
                 manager._testHasPendingStartupSessionError || manager.state != .preparingModel
             }
         }
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         manager.setServerCredentials(ServerCredentials(host: "srv.test", port: 443, token: "t", name: "srv"))
         manager.setServerConnection(serverDictationConnection())
 
@@ -3859,7 +3859,7 @@ struct VoiceInputManagerTests {
     }
 
     private func resetVoicePreferences() {
-        AppPreferences.Voice.setEngineMode(.onDevice)
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
     }
 }
 

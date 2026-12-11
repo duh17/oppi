@@ -1,17 +1,20 @@
 import UIKit
 
-/// Settings > Voice & Dictation: how voice replies play, which engine
-/// dictates, the dictation animation (with a live preview of the composer's
-/// mic), and on-device Cohere model downloads (iOS/iPadOS only), all saved on
-/// this device. Below them, for the window's server: the plugin pages the
-/// server lists on this topic (its Dictation Dictionary), and, while that
-/// server dictates through a speech provider, whether this device sends the
+/// Settings > Voice & Dictation: how voice replies play, where dictation runs
+/// (Engine: On-device or Server), which model dictates on this device (iOS and
+/// iPadOS only: Apple or the catalog's Cohere model, with its download), and the dictation
+/// animation (with a live preview of the composer's mic), all saved on this
+/// device. Below them, for the window's server: the plugin pages the server
+/// lists on this topic (its Dictation Dictionary), and, while that server
+/// dictates through a speech provider, whether this device sends the
 /// dictionary's selected phrases there.
 @MainActor
 final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewController.Section, SettingsVoiceViewController.Item> {
-    enum Section: Hashable, Sendable { case replies, dictation, models, server, sendHints }
+    typealias OnDeviceModel = AppPreferences.Voice.OnDeviceModel
+
+    enum Section: Hashable, Sendable { case replies, engine, models, dictation, server, sendHints }
     enum Item: Hashable, Sendable {
-        case replies, engine, animation, micPreview, finalPassChanges, cohereNano, sendHints
+        case replies, engine, model(OnDeviceModel), finalPassChanges, animation, micPreview, sendHints
         /// A server plugin's page on this topic (`ServerConnection.settingsEntries(topic:)`), by entry id.
         case plugin(String)
     }
@@ -51,8 +54,10 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         root.windowConnection?.settingsEntries(topic: "voice") ?? []
     }
 
+    /// The device the copy names ("this iPhone"). Where Cohere is hidden (Mac Catalyst) the
+    /// copy says "this device" rather than the iPad model name UIKit reports there.
     private var deviceName: String {
-        UIDevice.current.model
+        showsCohere ? UIDevice.current.model : String(localized: "device")
     }
 
     /// Whether the window's server can take a recording: `capabilities.dictationStream`, the
@@ -68,71 +73,63 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         Self.serverTakesDictation(root.windowConnection)
     }
 
-    /// The engines this page offers: Server is left out on a server known to lack it;
-    /// Cohere is hidden on Mac Catalyst.
+    private var selection: AppPreferences.Voice.DictationEngineSelection {
+        AppPreferences.Voice.engineSelection
+    }
+
+    /// Where a take goes, as a take routes it. A server whose capabilities are not loaded yet
+    /// counts as dictating, so the stored choice shows until the server says otherwise.
+    private var route: DictationRoute {
+        selection.route(serverDictationAvailable: serverTakesDictation != false)
+    }
+
+    /// Whether this device can run Cohere at all: not on Mac Catalyst, nor on a device the
+    /// probe found too small (an unknown device counts as able until the probe answers).
+    private static func canRunCohere(modelStore: CohereModelStore, showsCohere: Bool) -> Bool {
+        showsCohere && modelStore.deviceSupport != .unsupported
+    }
+
+    private var canRunCohere: Bool {
+        Self.canRunCohere(modelStore: modelStore, showsCohere: showsCohere)
+    }
+
+    /// The engine the menu shows: Server only while a take would go there, so a stored Server
+    /// choice on a server without dictation shows On-device, which is what runs.
+    private var shownMode: AppPreferences.Voice.EngineMode {
+        route == .server ? .remote : .onDevice
+    }
+
+    /// The checked model: the stored one, or Apple when this device cannot run Cohere, since
+    /// Apple is what dictates there.
+    private var shownModel: OnDeviceModel {
+        selection.onDeviceModel == .cohereNano && !canRunCohere ? .apple : selection.onDeviceModel
+    }
+
+    /// The engines this page offers: Server is left out on a server known to lack it.
     private var engineModes: [AppPreferences.Voice.EngineMode] {
         AppPreferences.Voice.supportedModes.filter { mode in
-            if mode == .remote, serverTakesDictation == false { return false }
-            if mode == .cohere, !showsCohere { return false }
-            return true
+            !(mode == .remote && serverTakesDictation == false)
         }
     }
 
-    /// The engine a take uses here: the stored choice, except `.remote` on a server known to
-    /// lack dictation (which dictates on-device instead), or `.cohere` on a platform where
-    /// Cohere is hidden (Mac Catalyst). A stored `.cohere` choice is preserved even when the
-    /// server lacks dictation.
-    static func effectiveEngineMode(
+    /// What dictates, for the Settings main page: "Server", "Apple", or the Cohere model's
+    /// name. Cohere counts once its model is ready on a device that runs it; until then
+    /// Apple dictates. A take can still drop to Apple for memory, heat, or language.
+    static func dictatingEngineName(
         serverDictation: Bool?,
-        cohereAvailable: Bool = PlatformCapabilities.cohereDictation
-    ) -> AppPreferences.Voice.EngineMode {
-        let stored = AppPreferences.Voice.engineMode
-        if stored == .remote, serverDictation == false {
-            return .onDevice
-        }
-        if stored == .cohere, !cohereAvailable {
-            return .onDevice
-        }
-        return stored
-    }
-
-    private var engineMode: AppPreferences.Voice.EngineMode {
-        let effective = Self.effectiveEngineMode(
-            serverDictation: serverTakesDictation,
-            cohereAvailable: showsCohere
-        )
-        if effective == .cohere, modelStore.deviceSupport == .unsupported {
-            return .onDevice
-        }
-        return effective
-    }
-
-    /// The dictation section's one footer: the engine a take uses, why Server is absent when
-    /// the server has no dictation set up, whether Cohere needs its model, and the preview's sentence.
-    private var dictationFooter: String {
-        Self.dictationFooter(
-            engine: engineMode,
-            serverDictation: serverTakesDictation != false,
-            cohereReady: modelStore.isNanoReady,
-            deviceName: deviceName
-        )
-    }
-
-    private var modelsFooter: String {
-        Self.modelsFooter(
-            isSupported: modelStore.deviceSupport != .unsupported,
-            deviceName: deviceName
-        )
-    }
-
-    private var modelsFooterLink: ListFooterLink? {
-        guard modelStore.deviceSupport != .unsupported else { return nil }
-        let url = modelStore.spec.modelCardURL
-        return ListFooterLink(
-            text: String(localized: "Cohere Labs on Hugging Face"),
-            url: url
-        ) { [weak self] in
-            self?.root.opener.follow(.webLink(url))
+        modelStore: CohereModelStore = .shared,
+        showsCohere: Bool = PlatformCapabilities.cohereDictation
+    ) -> String {
+        switch AppPreferences.Voice.engineSelection.route(serverDictationAvailable: serverDictation != false) {
+        case .server:
+            return String(localized: "Server")
+        case .onDevice(.apple):
+            return String(localized: "Apple")
+        case .onDevice(.cohereNano):
+            guard canRunCohere(modelStore: modelStore, showsCohere: showsCohere), modelStore.isNanoReady else {
+                return String(localized: "Apple")
+            }
+            return modelStore.spec.displayName
         }
     }
 
@@ -174,22 +171,25 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                 footer: String(localized: "\(replyMode.detail) Session-specific changes still happen in chat."),
                 items: [.replies]
             ),
-            // One footer for the engine, final-pass diff visibility, the animation, and its preview.
             ListSection(
-                .dictation,
-                footer: dictationFooter,
-                items: [.engine, .finalPassChanges, .animation, .micPreview]
+                .engine,
+                footer: Self.engineFooter(
+                    selection: selection,
+                    serverDictation: serverTakesDictation,
+                    showsModels: showsCohere,
+                    deviceName: deviceName
+                ),
+                items: [.engine]
             ),
         ]
         if showsCohere {
-            sections.append(ListSection(
-                .models,
-                header: String(localized: "On-Device Models"),
-                footer: modelsFooter,
-                footerLink: modelsFooterLink,
-                items: [.cohereNano]
-            ))
+            sections.append(modelsSection())
         }
+        sections.append(ListSection(
+            .dictation,
+            footer: String(localized: "Show Final-Pass Changes marks words the final pass changed, with Undo. The preview shows the animation only; it does not use the microphone."),
+            items: [.finalPassChanges, .animation, .micPreview]
+        ))
         guard let server else { return sections }
         if !entries.isEmpty {
             sections.append(ListSection(.server, scope: .server(server.name), items: entries.map { .plugin($0.id) }))
@@ -205,42 +205,58 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         return sections
     }
 
-    static func dictationFooter(
-        engine: AppPreferences.Voice.EngineMode,
-        serverDictation: Bool = true,
-        cohereReady: Bool = false,
-        deviceName: String = UIDevice.current.model
-    ) -> String {
-        let engineText: String = switch engine {
-        case .remote:
-            if !serverDictation {
-                String(localized: "This server has no dictation set up, so dictation uses Apple's local dictation.")
-            } else {
-                String(localized: "Server dictation sends audio to the speech-to-text service configured on your paired server.")
-            }
-        case .onDevice:
-            if !serverDictation && AppPreferences.Voice.engineMode == .remote {
-                String(localized: "This server has no dictation set up, so dictation uses Apple's local dictation.")
-            } else {
-                String(localized: "On-device dictation uses Apple's local dictation.")
-            }
-        case .cohere:
-            if cohereReady {
-                String(localized: "Cohere runs on this \(deviceName).")
-            } else {
-                String(localized: "Cohere needs its model. Until the download finishes, dictation uses Apple's on-device engine.")
-            }
+    /// On a device that cannot run Cohere the dimmed row gives the reason, so the section
+    /// has no footer. Otherwise the footer names Cohere's source, after the per-take fallback
+    /// while Cohere dictates here.
+    private func modelsSection() -> ListSection<Section, Item> {
+        let items = OnDeviceModel.allCases.map(Item.model)
+        let header = String(localized: "On-Device Model")
+        guard canRunCohere else {
+            return ListSection(.models, header: header, items: items)
         }
-        return engineText
-            + " " + String(localized: "Show Final-Pass Changes marks words the final pass changed, with Undo.")
-            + " " + String(localized: "The preview shows the animation only; it does not use the microphone.")
+        let url = modelStore.spec.modelCardURL
+        return ListSection(
+            .models,
+            header: header,
+            footer: Self.modelsFooter(
+                spec: modelStore.spec,
+                cohereDictates: route == .onDevice(.cohereNano),
+                deviceName: deviceName
+            ),
+            footerLink: ListFooterLink(text: String(localized: "Cohere Labs on Hugging Face"), url: url) { [weak self] in
+                self?.root.opener.follow(.webLink(url))
+            },
+            items: items
+        )
     }
 
-    static func modelsFooter(isSupported: Bool, deviceName: String = UIDevice.current.model) -> String {
-        if !isSupported {
-            return String(localized: "On-device Cohere needs a newer \(deviceName) with more memory. Dictation uses Apple's on-device engine.")
+    /// Where audio goes. Server dictation that the server cannot take runs on this device,
+    /// with the model below.
+    static func engineFooter(
+        selection: AppPreferences.Voice.DictationEngineSelection,
+        serverDictation: Bool?,
+        showsModels: Bool,
+        deviceName: String
+    ) -> String {
+        if selection.route(serverDictationAvailable: serverDictation != false) == .server {
+            let server = String(localized: "Server dictation sends audio to the speech-to-text service on your paired server.")
+            guard showsModels else { return server }
+            return server + " " + String(localized: "The model below is used when Engine is On-device or the server has no dictation.")
         }
-        return String(localized: "Runs on this \(deviceName); audio never leaves it. Downloaded from Cohere Labs on Hugging Face (Apache 2.0).")
+        if selection.mode == .remote {
+            return showsModels
+                ? String(localized: "This server has no dictation, so the model below dictates on this \(deviceName); audio never leaves it.")
+                : String(localized: "This server has no dictation, so dictation runs on this \(deviceName); audio never leaves it.")
+        }
+        return String(localized: "On-device dictation runs on this \(deviceName); audio never leaves it.")
+    }
+
+    /// `cohereDictates`: Cohere is the chosen model and the take runs on this device.
+    static func modelsFooter(spec: CohereModelSpec, cohereDictates: Bool, deviceName: String) -> String {
+        let source = String(localized: "\(spec.familyName) comes from Cohere Labs on Hugging Face (Apache 2.0).")
+        guard cohereDictates else { return source }
+        return String(localized: "A take also uses Apple when the \(deviceName) is short on memory, too hot, or \(spec.familyName) does not know the language.")
+            + " " + source
     }
 
     /// What Send Selected Phrases means. Never names a local ASR implementation.
@@ -252,17 +268,18 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     override func inputs(of item: Item) -> AnyHashable {
         switch item {
         case .replies: AnyHashable(AppPreferences.Voice.replyMode)
-        case .engine:
+        case .engine: AnyHashable([AnyHashable(shownMode), AnyHashable(engineModes)])
+        case .model(let model):
             AnyHashable([
-                AnyHashable(engineMode),
-                AnyHashable(engineModes),
+                AnyHashable(model),
+                AnyHashable(shownModel),
+                AnyHashable(route),
                 AnyHashable(modelStore.state),
-                AnyHashable(modelStore.deviceSupport),
+                AnyHashable(canRunCohere),
             ])
         case .animation: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .micPreview: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .finalPassChanges: settingInputs(SettingsCatalog.showFinalPassChanges)
-        case .cohereNano: AnyHashable(modelStore.state)
         case .plugin(let id): AnyHashable([AnyHashable(entries.first { $0.id == id }), AnyHashable(server?.id)])
         case .sendHints:
             AnyHashable(server.flatMap { server in
@@ -297,7 +314,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             cell.configure(
                 title: String(localized: "Dictation Engine"),
                 identifier: "settings.voice.engine",
-                value: engineMode.label,
+                value: shownMode.label,
                 menu: { [weak self] in
                     guard let self else { return [] }
                     return engineModes.map { mode in
@@ -326,38 +343,21 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     }
 
     private func engineMenuOption(for mode: AppPreferences.Voice.EngineMode) -> SettingsMenuOption {
-        let subtitle: String?
-        let isEnabled: Bool
-        switch mode {
-        case .remote:
-            subtitle = String(localized: "Your paired server's speech service")
-            isEnabled = true
-        case .onDevice:
-            subtitle = nil
-            isEnabled = true
-        case .cohere:
-            if modelStore.deviceSupport == .unsupported {
-                subtitle = String(localized: "Needs a newer \(deviceName) with more memory")
-                isEnabled = false
-            } else if !modelStore.isNanoReady {
-                subtitle = String(localized: "Download a model below first")
-                isEnabled = true
-            } else {
-                subtitle = nil
-                isEnabled = true
-            }
+        let subtitle = switch mode {
+        case .remote: String(localized: "Your paired server's speech service")
+        case .onDevice: String(localized: "Runs on this \(deviceName)")
         }
         return SettingsMenuOption(
             title: mode.label,
             subtitle: subtitle,
-            selected: mode == engineMode,
-            isEnabled: isEnabled
+            selected: mode == shownMode
         ) { [weak self] in
             // The checked item is the one in effect: tapping it again stores nothing,
             // so a stored Server choice survives a server that dictates on-device.
-            guard let self, mode != engineMode else { return }
-            AppPreferences.Voice.setEngineMode(mode)
-            setNeedsUpdateProperties()
+            guard let self, mode != shownMode else { return }
+            var selection = selection
+            selection.mode = mode
+            store(selection)
         }
     }
 
@@ -365,9 +365,12 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         cell.configureMic(labelColor: SettingsStyle.current.value)
     }
 
-    private lazy var cohereModelRow = UICollectionView.CellRegistration<SettingsCohereModelRowCell, Item> { [weak self] cell, _, _ in
-        guard let self else { return }
-        configureCohereNanoRow(cell)
+    private lazy var modelRow = UICollectionView.CellRegistration<SettingsModelRowCell, Item> { [weak self] cell, _, item in
+        guard let self, case .model(let model) = item else { return }
+        switch model {
+        case .apple: configureAppleRow(cell)
+        case .cohereNano: configureCohereNanoRow(cell)
+        }
     }
 
     private lazy var pluginRow = UICollectionView.CellRegistration<SettingsIndexRowCell, Item> { [weak self] cell, _, item in
@@ -384,14 +387,14 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     }
 
     override func prepareRegistrations() {
-        _ = (menuRow, previewRow, cohereModelRow, pluginRow)
+        _ = (menuRow, previewRow, modelRow, pluginRow)
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .replies, .engine, .animation: collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
         case .micPreview: collectionView.dequeueConfiguredReusableCell(using: previewRow, for: indexPath, item: item)
-        case .cohereNano: collectionView.dequeueConfiguredReusableCell(using: cohereModelRow, for: indexPath, item: item)
+        case .model: collectionView.dequeueConfiguredReusableCell(using: modelRow, for: indexPath, item: item)
         case .plugin: collectionView.dequeueConfiguredReusableCell(using: pluginRow, for: indexPath, item: item)
         case .finalPassChanges, .sendHints: super.dequeue(item, at: indexPath)
         }
@@ -417,68 +420,117 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         }
     }
 
-    // MARK: - Cohere Nano Model Row
+    // MARK: - Model Rows
 
-    private func configureCohereNanoRow(_ cell: SettingsCohereModelRowCell) {
+    private func configureAppleRow(_ cell: SettingsModelRowCell) {
+        cell.configure(
+            title: String(localized: "Apple"),
+            spokenTitle: String(localized: "Apple"),
+            detail: String(localized: "Built in. Starts fastest. Less accurate, more languages."),
+            status: nil,
+            isChosen: shownModel == .apple,
+            identifier: "settings.voice.models.apple",
+            actionIdentifier: "settings.voice.models.apple.action",
+            trailingAction: .none
+        ) { [weak self] in
+            self?.choose(.apple)
+        }
+    }
+
+    private func configureCohereNanoRow(_ cell: SettingsModelRowCell) {
         let spec = modelStore.spec
+        let name = spec.spokenName
+        let detail = Self.cohereDetail
+        let isChosen = shownModel == .cohereNano
+        // Cohere is chosen and the take runs here, so Apple stands in until the model is ready.
+        let appleStandsIn = isChosen && route == .onDevice(.cohereNano)
+        let untilReady = appleStandsIn ? " · " + String(localized: "Apple until ready") : ""
         let identifier = "settings.voice.models.nano"
         let actionIdentifier = "settings.voice.models.nano.action"
+        let download: () -> Void = { [weak self, weak cell] in
+            self?.requestDownload(anchor: cell?.actionAnchorView ?? cell)
+        }
+        let choose: () -> Void = { [weak self] in self?.choose(.cohereNano) }
 
-        switch modelStore.state {
-        case .notDownloaded:
-            let downloadSize = CohereModelStore.formattedSize(spec.totalDownloadBytes)
-            let onDiskSize = CohereModelStore.formattedSize(spec.expectedConvertedBytes)
+        let unsupported = {
             cell.configure(
                 title: spec.displayName,
-                subtitle: String(localized: "\(downloadSize) download · \(onDiskSize) on this \(deviceName)"),
+                spokenTitle: name,
+                detail: detail,
+                status: String(localized: "Needs a newer \(self.deviceName) with more memory"),
+                isChosen: false,
+                isEnabled: false,
                 identifier: identifier,
                 actionIdentifier: actionIdentifier,
-                trailingAction: .pill(title: String(localized: "Download")) { [weak self, weak cell] in
-                    self?.requestDownload(anchor: cell?.actionAnchorView ?? cell)
-                }
+                trailingAction: .none
+            ) {}
+        }
+        guard canRunCohere else { return unsupported() }
+
+        switch modelStore.state {
+        case .unsupported:
+            unsupported()
+
+        case .notDownloaded:
+            // The download and what stays on the device after conversion differ, so the row
+            // names both; while the model is chosen, a second line says Apple stands in.
+            let size = CohereModelStore.formattedSize(spec.totalDownloadBytes)
+            let onDisk = CohereModelStore.formattedSize(spec.expectedConvertedBytes)
+            let sizes = String(localized: "\(size) download · \(onDisk) on \(deviceName)")
+            cell.configure(
+                title: spec.displayName,
+                spokenTitle: name,
+                detail: detail,
+                status: appleStandsIn
+                    ? sizes + "\n" + String(localized: "Not downloaded · Apple dictates until ready")
+                    : sizes,
+                isChosen: isChosen,
+                identifier: identifier,
+                actionIdentifier: actionIdentifier,
+                trailingAction: .pill(
+                    title: String(localized: "Download"),
+                    accessibilityLabel: String(localized: "Download \(name), \(size)"),
+                    handler: download
+                ),
+                choose: download
             )
 
         case .downloading(let progress, let downloadedBytes, let totalBytes):
-            let downloaded = CohereModelStore.formattedSize(downloadedBytes)
-            let total = CohereModelStore.formattedSize(totalBytes)
+            let amount = Self.downloadedText(downloadedBytes, of: totalBytes)
             cell.configure(
                 title: spec.displayName,
-                subtitle: String(localized: "Downloading · \(downloaded) of \(total)"),
-                progress: progress,
+                spokenTitle: name,
+                detail: detail,
+                status: String(localized: "Downloading · \(amount)") + untilReady,
+                progress: .init(fraction: progress, label: String(localized: "Download progress")),
+                isChosen: isChosen,
                 identifier: identifier,
                 actionIdentifier: actionIdentifier,
                 trailingAction: .cancel(accessibilityLabel: String(localized: "Cancel download")) { [weak self] in
                     self?.modelStore.cancel()
-                }
+                },
+                choose: choose
             )
 
-        case .downloaded:
-            cell.configure(
-                title: spec.displayName,
-                subtitle: String(localized: "Preparing for this \(deviceName)"),
-                progress: 0,
-                identifier: identifier,
-                actionIdentifier: actionIdentifier,
-                trailingAction: .cancel(accessibilityLabel: String(localized: "Cancel preparation")) { [weak self] in
-                    self?.modelStore.cancel()
-                }
-            )
-
-        case .converting(let progress):
+        case .downloaded, .converting:
+            let progress: Double = if case .converting(let progress) = modelStore.state { progress } else { 0 }
             let percent = Int((progress * 100).rounded())
             cell.configure(
                 title: spec.displayName,
-                subtitle: String(localized: "Preparing for this \(deviceName) · \(percent)%"),
-                progress: progress,
+                spokenTitle: name,
+                detail: detail,
+                status: String(localized: "Preparing · \(percent)%") + untilReady,
+                progress: .init(fraction: progress, label: String(localized: "Preparation progress")),
+                isChosen: isChosen,
                 identifier: identifier,
                 actionIdentifier: actionIdentifier,
                 trailingAction: .cancel(accessibilityLabel: String(localized: "Cancel preparation")) { [weak self] in
                     self?.modelStore.cancel()
-                }
+                },
+                choose: choose
             )
 
         case .ready(let bytes):
-            let sizeText = CohereModelStore.formattedSize(bytes)
             let deleteAction = UIAction(
                 title: String(localized: "Delete Model"),
                 image: UIImage(systemName: "trash"),
@@ -486,43 +538,74 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             ) { [weak self, weak cell] _ in
                 self?.confirmDelete(bytes: bytes, anchor: cell?.actionAnchorView ?? cell)
             }
-            let menu = UIMenu(children: [deleteAction])
             cell.configure(
                 title: spec.displayName,
-                subtitle: String(localized: "Ready · \(sizeText) on this \(deviceName)"),
+                spokenTitle: name,
+                detail: detail,
+                status: String(localized: "Ready · \(CohereModelStore.formattedSize(bytes)) on this \(deviceName)"),
+                isChosen: isChosen,
                 identifier: identifier,
                 actionIdentifier: actionIdentifier,
                 trailingAction: .menu(
-                    accessibilityLabel: String(localized: "Model actions"),
-                    menu: menu
-                )
+                    accessibilityLabel: String(localized: "More actions, \(name)"),
+                    menu: UIMenu(children: [deleteAction])
+                ),
+                choose: choose
             )
 
         case .failed(let reason, let resumable, _):
             let buttonTitle = resumable ? String(localized: "Resume") : String(localized: "Retry")
             cell.configure(
                 title: spec.displayName,
-                subtitle: reason,
-                subtitleIsWarning: true,
+                spokenTitle: name,
+                detail: detail,
+                status: appleStandsIn ? reason + " " + String(localized: "Apple dictates until ready.") : reason,
+                statusIsWarning: true,
+                isChosen: isChosen,
                 identifier: identifier,
                 actionIdentifier: actionIdentifier,
-                trailingAction: .pill(title: buttonTitle) { [weak self, weak cell] in
-                    self?.requestDownload(anchor: cell?.actionAnchorView ?? cell)
-                }
-            )
-
-        case .unsupported:
-            cell.configure(
-                title: spec.displayName,
-                subtitle: String(localized: "Not available on this \(deviceName)"),
-                isDimmed: true,
-                identifier: identifier,
-                actionIdentifier: actionIdentifier,
-                trailingAction: .none
+                trailingAction: .pill(
+                    title: buttonTitle,
+                    accessibilityLabel: String(localized: "\(buttonTitle) \(name) download"),
+                    handler: download
+                ),
+                choose: download
             )
         }
     }
 
+    /// The Cohere row's description. The language count comes from the catalog; no accuracy
+    /// claim beyond "more accurate" (measured against Apple's dictation) until one is measured.
+    static var cohereDetail: String {
+        String(localized: "More accurate. \(CohereModelCatalog.supportedLanguageCodes.count) languages.")
+    }
+
+    /// "312 of 916 MB": the downloaded amount in the total's unit, which is named once.
+    static func downloadedText(_ downloaded: Int64, of total: Int64) -> String {
+        let formatter = ByteCountFormatter()
+        formatter.allowedUnits = total >= 1_000_000_000 ? .useGB : .useMB
+        formatter.countStyle = .file
+        formatter.includesUnit = false
+        formatter.isAdaptive = false
+        let amount = formatter.string(fromByteCount: max(0, downloaded))
+        return String(localized: "\(amount) of \(CohereModelStore.formattedSize(total))")
+    }
+
+    private func choose(_ model: OnDeviceModel) {
+        guard model != selection.onDeviceModel else { return }
+        var selection = selection
+        selection.onDeviceModel = model
+        store(selection)
+    }
+
+    /// The page's one write of the engine selection, from the engine menu and the model list.
+    private func store(_ selection: AppPreferences.Voice.DictationEngineSelection) {
+        AppPreferences.Voice.setEngineSelection(selection)
+        setNeedsUpdateProperties()
+    }
+
+    /// Downloading a model chooses it: people download a model to use it. Apple dictates
+    /// until it is ready, and the row says so.
     private func requestDownload(anchor: UIView?) {
         Task { @MainActor [weak self, weak anchor] in
             guard let self else { return }
@@ -538,12 +621,17 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                     isDestructive: false,
                     prefersAction: true
                 ).present(from: self, anchor: anchor) { [weak self] in
-                    self?.modelStore.startDownload()
+                    self?.startDownload()
                 }
             } else {
-                modelStore.startDownload()
+                startDownload()
             }
         }
+    }
+
+    private func startDownload() {
+        choose(.cohereNano)
+        modelStore.startDownload()
     }
 
     private func confirmDelete(bytes: Int64, anchor: UIView?) {
@@ -555,6 +643,9 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             isDestructive: true
         ).present(from: self, anchor: anchor) { [weak self] in
             self?.modelStore.deleteModel()
+            // The user chose to delete the model, so they no longer want it dictating:
+            // the checkmark moves to Apple.
+            self?.choose(.apple)
         }
     }
 }

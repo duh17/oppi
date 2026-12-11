@@ -684,7 +684,11 @@ final class SettingsSweepPreviewController: PreviewRootController {
              "voice-cohere-preparing",
              "voice-cohere-ready",
              "voice-cohere-error",
-             "voice-cohere-unsupported":
+             "voice-cohere-unsupported",
+             "voice-cohere-apple",
+             "voice-cohere-server",
+             "voice-cohere-server-nodictation",
+             "voice-cohere-root":
             return stack {
                 Self.makeVoiceCoherePreview(page: page, root: root, connection: connection)
             }
@@ -698,21 +702,37 @@ final class SettingsSweepPreviewController: PreviewRootController {
         root: AppRootEnvironment,
         connection: ServerConnection
     ) -> UIViewController {
-        connection.setSplitStreamCapabilitiesForTesting(dictationStream: true, pluginSidebar: [])
-        let engineRaw = page == "voice-cohere-unsupported"
-            ? AppPreferenceStore.Voice.EngineMode.onDevice.rawValue
-            : AppPreferenceStore.Voice.EngineMode.cohere.rawValue
+        // The server's Dictation Dictionary page, as a real server lists it on the voice topic.
+        let dictionary = PluginScreenSidebarEntry(
+            id: "dictionary", title: "Dictation Dictionary", icon: "character.book.closed",
+            order: 0, scopes: ["server"], settings: .init(topic: "voice"), at: "settings"
+        )
+        connection.setSplitStreamCapabilitiesForTesting(
+            dictationStream: page != "voice-cohere-server-nodictation",
+            pluginSidebar: [dictionary]
+        )
+        let mode: AppPreferenceStore.Voice.EngineMode = page.hasPrefix("voice-cohere-server") ? .remote : .onDevice
+        let model: AppPreferenceStore.Voice.OnDeviceModel = switch page {
+        case "voice-cohere-unsupported", "voice-cohere-apple": .apple
+        default: .cohereNano
+        }
         ScreenshotVolatileDefaults.apply([
-            AppPreferenceStore.Voice.engineModeKey: engineRaw,
+            AppPreferenceStore.Voice.engineModeKey: mode.rawValue,
+            AppPreferenceStore.Voice.onDeviceModelKey: model.rawValue,
             AppPreferenceStore.Voice.replyModeKey: AppPreferenceStore.Voice.ReplyMode.manual.rawValue,
             AppPreferenceStore.Appearance.dictationIndicatorStyleKey: DictationIndicatorStyle.ring.rawValue,
         ])
         let storeState: CohereModelStore.State = switch page {
         case "voice-cohere-downloading":
-            .downloading(progress: 0.34, downloadedBytes: 312_000_000, totalBytes: 912_147_414)
+            .downloading(
+                progress: 0.34,
+                downloadedBytes: 312_000_000,
+                totalBytes: CohereModelCatalog.nano.totalDownloadBytes
+            )
         case "voice-cohere-preparing":
             .converting(progress: 0.64)
-        case "voice-cohere-ready":
+        case "voice-cohere-ready", "voice-cohere-apple", "voice-cohere-server", "voice-cohere-server-nodictation",
+             "voice-cohere-root":
             .ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes)
         case "voice-cohere-error":
             .failed(
@@ -725,11 +745,11 @@ final class SettingsSweepPreviewController: PreviewRootController {
         default:
             .notDownloaded
         }
-        return SettingsVoiceViewController(
-            root: root,
-            modelStore: CohereModelStore.preview(state: storeState),
-            showsCohere: true
-        )
+        let store = CohereModelStore.preview(state: storeState)
+        if page == "voice-cohere-root" {
+            return SettingsRootViewController(root: root, cohereModels: store)
+        }
+        return SettingsVoiceViewController(root: root, modelStore: store, showsCohere: true)
     }
 
     /// A login item that stays in the state the page asked for.

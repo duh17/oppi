@@ -356,6 +356,6 @@ struct VoiceLocaleStabilityTests {
     // MARK: - Helpers
 
     private func resetVoicePreferences() {
-        AppPreferences.Voice.setEngineMode(.onDevice)
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
     }
 }

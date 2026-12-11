@@ -253,7 +253,7 @@ struct DictationFailureNoticeTests {
     /// A manager whose take just failed, with the take's words kept in the draft as
     /// the composer keeps them.
     private func failedManager(_ clock: ManualNoticeClock) async throws -> (VoiceInputManager, draft: () -> String) {
-        AppPreferences.Voice.setEngineMode(.onDevice)
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
         let session = MockVoiceSession()
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         provider.makeSessionHandler = { _, _ in session }

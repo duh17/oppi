@@ -47,7 +47,7 @@ struct DictationHintWiringTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         _ = manager.beginStandaloneComposer(
             serverId: "server", credentials: nil, connection: connection
         )
@@ -91,7 +91,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         _ = manager.beginStandaloneComposer(
             serverId: serverId, credentials: testCredentials(host: "remote.example"), connection: connection
         )
@@ -137,7 +137,7 @@ struct DictationHintWiringTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
         _ = manager.beginStandaloneComposer(
             serverId: serverId, credentials: testCredentials(host: "remote.example"), connection: connection
         )
@@ -211,7 +211,7 @@ struct DictationHintWiringTests {
             ) { _, _ in true },
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.cohere)
+        manager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
         _ = manager.beginStandaloneComposer(
             serverId: "server", credentials: nil, connection: connection
         )
@@ -255,7 +255,7 @@ struct DictationHintWiringTests {
             systemAccess: MockVoiceInputSystemAccess()
         )
         manager.dictionaryFetchTimeout = .milliseconds(80)
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         _ = manager.beginStandaloneComposer(
             serverId: "server", credentials: nil, connection: connection
         )
@@ -278,7 +278,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         let chatCreds = testCredentials(host: "chat.example")
         let qsCreds = testCredentials(host: "qs.example")
         manager.activateTestChat(serverId: "chat", sessionId: "s1", credentials: chatCreds)
@@ -309,7 +309,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         manager.activateTestChat(sessionId: "session-a")
 
         var dismissed = false
@@ -345,7 +345,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         manager.activateTestChat(sessionId: "session-a")
         let first = manager.beginStandaloneComposer(serverId: "qs", credentials: nil, connection: nil)
         let second = manager.beginStandaloneComposer(serverId: "qs2", credentials: nil, connection: nil)
@@ -375,7 +375,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         let chat = await testDictationServer(host: "chat.example")
         let editor = await testDictationServer(host: "editor.example")
@@ -448,7 +448,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         let oldGeneration = manager.beginStandaloneComposer(
             serverId: "old",
@@ -530,7 +530,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         let generation = manager.beginStandaloneComposer(serverId: "old", credentials: nil, connection: nil)
         try await manager.startRecording(source: ComposerShared.VoiceInputOwner.inboxComposer.rawValue)
         let identity = ComposerShared.takeIdentityForDismissedComposer(
@@ -558,7 +558,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         let oldGeneration = manager.beginStandaloneComposer(
             serverId: "old",
@@ -633,7 +633,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         let oldGeneration = manager.beginStandaloneComposer(
             serverId: "old",
@@ -728,7 +728,7 @@ struct DictationHintWiringTests {
         )
         // The dismiss must land while the read is held, not after the bound gave up on it.
         manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         let generation = manager.beginStandaloneComposer(
             serverId: "server", credentials: nil, connection: connection
         )
@@ -763,7 +763,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         let previous = await testDictationServer(host: "old.example")
         manager.activateTestChat(
             serverId: "old",
@@ -807,7 +807,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [serverProvider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
 
         let original = await testDictationServer(host: "frozen.example")
         let mutated = await testDictationServer(host: "mutated.example")
@@ -847,7 +847,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         var voiceComposerGeneration: Int? = configureQuickSessionVoiceInput(
             manager: manager,
@@ -899,7 +899,7 @@ struct DictationHintWiringTests {
             providerRegistry: VoiceProviderRegistry(providers: [classicProvider]),
             systemAccess: MockVoiceInputSystemAccess()
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
 
         var voiceComposerGeneration: Int? = configureQuickSessionVoiceInput(
             manager: manager,
@@ -1013,7 +1013,7 @@ private func testDictationServer(host: String) async -> (credentials: ServerCred
 }
 
 private func resetHintPreferences() {
-    AppPreferences.Voice.setEngineMode(.onDevice)
+    AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
 }
 
 private func restorePreference(_ value: Any?, forKey key: String) {

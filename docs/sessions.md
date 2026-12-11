@@ -135,7 +135,7 @@ oppi view show oppi.pinned --page segment/<id>   # one segment; ids from oppi vi
 
 ## Voice
 
-- **Dictation:** Tap the composer mic (**Settings → Voice & Dictation → Dictation Engine**: **On-device** via Apple speech, or **Server** via your [STT backend](server-admin.md#voice)). Calls or interruptions stop recording and keep your text.
+- **Dictation:** Tap the composer mic (**Settings → Voice & Dictation → Dictation Engine**: **On-device** — **On-Device Model** chooses **Apple** or **Cohere Nano** once downloaded — or **Server** via your [STT backend](server-admin.md#voice)). Calls or interruptions stop recording and keep your text.
 - **Read aloud:** Finished replies show a speaker button when a [TTS backend](server-admin.md#voice) is configured.
 - **Live Voice** (**Settings → Experiments → Live Voice**): Starts an in-app voice call (continues locked or in the background; pauses for phone calls or Siri; pauses dictation and read aloud). Launch from Control Center, the Action Button, or Siri.
 

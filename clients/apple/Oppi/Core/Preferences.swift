@@ -12,7 +12,7 @@ import Foundation
 ///
 /// ## Usage
 ///
-///     AppPreferences.Voice.setEngineMode(.remote)
+///     AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple))
 ///
 /// Per-server settings live with their feature: `PushRegistration` and
 /// `LiveActivitySettings`.
@@ -103,14 +103,16 @@ enum AppPreferences {
     /// User-facing preferences for voice input engine selection.
     enum Voice {
         typealias EngineMode = AppPreferenceStore.Voice.EngineMode
+        typealias OnDeviceModel = AppPreferenceStore.Voice.OnDeviceModel
+        typealias DictationEngineSelection = AppPreferenceStore.Voice.DictationEngineSelection
         typealias ReplyMode = AppPreferenceStore.Voice.ReplyMode
 
         /// User-facing engine choices. Auto remains available only as a legacy
         /// stored value so older installs can be migrated safely.
         static let supportedModes: [EngineMode] = AppPreferenceStore.Voice.supportedModes
 
-        static var engineMode: EngineMode {
-            AppPreferenceStore.Voice.engineMode
+        static var engineSelection: DictationEngineSelection {
+            AppPreferenceStore.Voice.engineSelection
         }
 
         static var replyMode: ReplyMode {
@@ -125,8 +127,8 @@ enum AppPreferences {
             AppPreferenceStore.Voice.setShowFinalPassChanges(enabled)
         }
 
-        static func setEngineMode(_ mode: EngineMode) {
-            AppPreferenceStore.Voice.setEngineMode(mode)
+        static func setEngineSelection(_ selection: DictationEngineSelection) {
+            AppPreferenceStore.Voice.setEngineSelection(selection)
         }
 
         static func setReplyMode(_ mode: ReplyMode) {

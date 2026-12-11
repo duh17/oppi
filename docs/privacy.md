@@ -121,7 +121,7 @@ Server-side Skills, Extensions, tools, and voice features run on the paired serv
 
 ## Dictation and voice
 
-**Settings → Voice & Dictation → Dictation Engine** is **On-device** (the default) or **Server**. Audio goes to the paired server only after you choose **Server**, and while the server offers no speech-to-text backend, the mic records on-device instead.
+**Settings → Voice & Dictation → Dictation Engine** is **On-device** (the default) or **Server**. Audio goes to the paired server only after you choose **Server**, and while the server offers no speech-to-text backend, the mic uses your chosen **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded) instead.
 
 **On-device dictation** captures microphone audio for Apple's on-device Speech or Dictation transcriber, and the transcript stays local until you submit the prompt, which follows the normal server and provider flow. Apple can manage installation of the speech assets, and Apple's terms apply to those system services.
 

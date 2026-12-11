@@ -38,7 +38,7 @@ struct AppleOnDeviceCaptureStartupTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         let format = try #require(AVAudioFormat(
             commonFormat: .pcmFormatInt16, sampleRate: 48_000, channels: 1, interleaved: false
@@ -118,7 +118,7 @@ struct AppleOnDeviceCaptureStartupTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         var returned = false
         let stop = Task { let text = await manager.stopRecording(); returned = true; return text }
@@ -253,7 +253,7 @@ struct AppleOnDeviceCaptureStartupTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         inputs.fail(VoiceInputError.captureBufferOverflow)
         if callbackBeforeError {

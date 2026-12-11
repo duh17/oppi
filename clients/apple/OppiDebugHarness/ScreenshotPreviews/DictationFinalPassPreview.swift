@@ -87,7 +87,7 @@ final class DictationFinalPassPreviewController: UIViewController {
                 noticeEnvironment: notices,
                 showsFinalPassChanges: { true }
             )
-            manager.setEngineMode(.onDevice)
+            manager.setEngineSelection(.init(mode: .onDevice))
             self.take = take
         } else {
             manager = VoiceInputManager(noticeEnvironment: .neverExpiring)

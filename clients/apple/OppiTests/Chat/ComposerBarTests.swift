@@ -288,7 +288,7 @@ struct ComposerBarTests {
             providerRegistry: VoiceProviderRegistry(providers: [provider]),
             systemAccess: systemAccess
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         var prefix: String?
         var suppressed = false
         var focus = 0
@@ -329,7 +329,7 @@ struct ComposerBarTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         var suppressed = false
         var focus = 0
         try await ComposerShared.startVoiceInput(
@@ -359,7 +359,7 @@ struct ComposerBarTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         var haptics = 0
         await #expect(throws: CancellationError.self) {
             try await ComposerShared.startVoiceInput(
@@ -375,8 +375,8 @@ struct ComposerBarTests {
 
     @Test("ComposerShared commits final dictation text before submit")
     func finishOwnedVoiceInputBeforeSubmitCommitsFinalTranscript() async throws {
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple)) }
 
         let (manager, session) = try await makeRecordingVoiceInputManager(source: .expandedComposer)
         session.yieldEvent(.replaceFinalTranscript("rough draft"))
@@ -408,8 +408,8 @@ struct ComposerBarTests {
 
     @Test("Send can commit dictation without restoring a suppressed keyboard")
     func finishOwnedVoiceInputBeforeSubmitCanKeepKeyboardSuppressed() async throws {
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple)) }
 
         let (manager, session) = try await makeRecordingVoiceInputManager(source: .inlineComposer)
         session.yieldEvent(.replaceFinalTranscript("rough draft"))
@@ -447,8 +447,8 @@ struct ComposerBarTests {
 
     @Test("ComposerShared cancels owned dictation without committing transcript")
     func cancelOwnedVoiceInputClearsRecordingStateWithoutCommittingTranscript() async throws {
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple)) }
 
         let (manager, session) = try await makeRecordingVoiceInputManager(source: .inlineComposer)
         session.yieldEvent(.replaceFinalTranscript("dictated text"))
@@ -475,8 +475,8 @@ struct ComposerBarTests {
 
     @Test("Expanded tap-to-type stops inline-started dictation")
     func expandedTapToTypeStopsInlineStartedDictation() async throws {
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple)) }
 
         let (manager, session) = try await makeRecordingVoiceInputManager(source: .inlineComposer)
         session.stopHandler = { @MainActor [weak session] in
@@ -583,7 +583,7 @@ struct ComposerBarTests {
             noticeEnvironment: clock.environment,
             showsFinalPassChanges: { true }
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         let take = TapToStopTake(manager: manager, session: session, clock: clock)
         try await manager.startRecording(
             keyboardLanguage: "en-US",
@@ -714,7 +714,7 @@ struct ComposerBarTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         var taps = 0
         var activations = 0
         var tapsBeforeStart = 0
@@ -741,8 +741,8 @@ struct ComposerBarTests {
 
     @Test("Expanded composer mirrors live and settled inline transcript presentation")
     func expandedComposerMirrorsInlineTranscriptPresentation() async throws {
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple)) }
 
         let (manager, session) = try await makeRecordingVoiceInputManager(source: .inlineComposer)
         session.yieldEvent(.replaceFinalTranscript(
@@ -987,8 +987,8 @@ struct ComposerBarTests {
             ) == "Listening"
         )
 
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple)) }
         let (manager, _) = try await makeRecordingVoiceInputManager(source: .inlineComposer)
         let controller = ComposerBarController()
         let host = ComposerBarTestHost()

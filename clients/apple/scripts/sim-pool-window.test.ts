@@ -30,12 +30,20 @@ const IPAD = "com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro";
 const IPHONE = "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro";
 const UDID = "PAD-SLOT";
 
-/** What SpringBoard stores for a window: the remembered size and the display it was sized against. */
+/**
+ * What SpringBoard stores for a window: the remembered size and the display it was sized against,
+ * beside a data value (`splitIdentifier`) that JSON has no form for.
+ */
 function windowBlob(size: { Width: number; Height: number }): Uint8Array {
   const json = JSON.stringify({
     first: { size, referenceBounds: { X: 0, Y: 0, Width: 744, Height: 1133 }, positionIsSystemManaged: size.Width === 744 },
   });
-  const result = Bun.spawnSync(["/usr/bin/plutil", "-convert", "binary1", "-o", "-", "-"], { stdin: Buffer.from(json) });
+  const binary = Bun.spawnSync(["/usr/bin/plutil", "-convert", "binary1", "-o", "-", "-"], { stdin: Buffer.from(json) });
+  if (binary.exitCode !== 0) throw new Error(binary.stderr.toString());
+  const result = Bun.spawnSync(
+    ["/usr/bin/plutil", "-insert", "first.splitIdentifier", "-data", "AAAAAAAAAAAAAAAAAAAAAA==", "-o", "-", "-"],
+    { stdin: binary.stdout },
+  );
   if (result.exitCode !== 0) throw new Error(result.stderr.toString());
   return new Uint8Array(result.stdout);
 }

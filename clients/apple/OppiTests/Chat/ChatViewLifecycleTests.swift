@@ -669,8 +669,8 @@ struct ChatViewLifecycleTests {
     /// Switching chats mid-take: the take ends as Stop would end it, and its final text
     /// lands in the draft of the chat it was spoken into, not the next chat's.
     @Test func leavingAChatFinishesItsDictationIntoItsOwnDraft() async throws {
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(.remote) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple)) }
         let sessionId = "session-\(UUID().uuidString)"
         let (connection, _) = await makeTestConnection(sessionId: sessionId)
         connection.sessionStore.upsert(makeTestSession(id: sessionId, status: .ready))

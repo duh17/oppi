@@ -12,6 +12,8 @@ import UIKit
 @MainActor
 final class SettingsRootViewController: ListScreenController<SettingsRootViewController.Section, SettingsRootViewController.Item> {
     private let root: AppRootEnvironment
+    /// The on-device Cohere models, whose readiness names the model that dictates.
+    private let cohereModels: CohereModelStore
 
     private var coordinator: ConnectionCoordinator { root.coordinator }
     private var navigation: SceneNavigation { root.navigation }
@@ -41,8 +43,9 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             && ($0 != .wireGuard || PlatformCapabilities.inAppWireGuard)
     }
 
-    init(root: AppRootEnvironment) {
+    init(root: AppRootEnvironment, cohereModels: CohereModelStore = .shared) {
         self.root = root
+        self.cohereModels = cohereModels
         // App Settings is the root of its pages, so it keeps the large title
         // the shell used to give it. `applyTitleDisplayMode` drops it where the
         // system puts the bar on a vertical edge.
@@ -141,7 +144,9 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .voice:
             let serverDictation = SettingsVoiceViewController.serverTakesDictation(root.windowConnection)
             return AnyHashable([
-                AnyHashable(SettingsVoiceViewController.effectiveEngineMode(serverDictation: serverDictation).label),
+                AnyHashable(SettingsVoiceViewController.dictatingEngineName(
+                    serverDictation: serverDictation, modelStore: cohereModels
+                )),
                 AnyHashable(serverDictation),
             ])
         case .tailscale:
@@ -278,9 +283,10 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .text: FontPreferences.codeFont.displayName
         case .editor: CodeEditorPreferences.shared.keybindings.label
         case .voice:
-            SettingsVoiceViewController.effectiveEngineMode(
-                serverDictation: SettingsVoiceViewController.serverTakesDictation(root.windowConnection)
-            ).label
+            SettingsVoiceViewController.dictatingEngineName(
+                serverDictation: SettingsVoiceViewController.serverTakesDictation(root.windowConnection),
+                modelStore: cohereModels
+            )
         case .tailscale: tailscaleSummary
         case .wireGuard: wireGuardSummary
         case .macServer: macServerSummary
@@ -373,7 +379,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .panes:
             Router.push(SettingsPanesViewController(settings: root.settings), from: self)
         case .voice:
-            Router.push(SettingsVoiceViewController(root: root), from: self)
+            Router.push(SettingsVoiceViewController(root: root, modelStore: cohereModels), from: self)
         case .tailscale:
             Router.push(TailnetSettingsViewController(coordinator: coordinator), from: self)
         case .wireGuard:

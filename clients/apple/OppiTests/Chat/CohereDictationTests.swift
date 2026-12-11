@@ -255,6 +255,7 @@ private func makeTinySpec(configData: Data, weightsData: Data) -> CohereModelSpe
     CohereModelSpec(
         id: "cohere-transcribe-2.0-nano",
         displayName: "Cohere Transcribe 2 Nano",
+        familyName: "Cohere Nano",
         repository: "CohereLabs/cohere-transcribe-2.0-nano",
         repositorySlug: "cohere-transcribe-2.0-nano",
         revision: "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8",
@@ -313,10 +314,10 @@ struct CohereRoutingTests {
         ]
         for id in supported {
             let route = await resolver.resolveRoute(
-                mode: .cohere,
-                fallback: .classicDictation,
+                selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+                serverDictationAvailable: true,
                 locale: Locale(identifier: id),
-                serverDictationAvailable: true
+                fallback: .classicDictation
             )
             #expect(route.engine == .cohere, "Expected .cohere for \(id)")
             #expect(route.cohereFallbackReason == nil)
@@ -331,10 +332,10 @@ struct CohereRoutingTests {
         let excluded = ["zh-Hant", "zh-Hant-TW", "zh-TW", "zh-HK", "zh-MO", "yue", "yue-HK", "ru-RU", "hi-IN", "sv-SE"]
         for id in excluded {
             let route = await resolver.resolveRoute(
-                mode: .cohere,
-                fallback: .classicDictation,
+                selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+                serverDictationAvailable: true,
                 locale: Locale(identifier: id),
-                serverDictationAvailable: true
+                fallback: .classicDictation
             )
             #expect(route.engine == .classicDictation, "Expected Apple fallback for \(id), never server")
             #expect(route.cohereFallbackReason == .localeUnsupported)
@@ -347,10 +348,10 @@ struct CohereRoutingTests {
             engine == .modernSpeech
         }
         let route = await resolver.resolveRoute(
-            mode: .cohere,
-            fallback: .classicDictation,
+            selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+            serverDictationAvailable: true,
             locale: Locale(identifier: "en-US"),
-            serverDictationAvailable: true
+            fallback: .classicDictation
         )
         #expect(route.engine == .modernSpeech)
         #expect(route.cohereFallbackReason == .deviceUnsupported)
@@ -362,10 +363,10 @@ struct CohereRoutingTests {
             engine == .classicDictation
         }
         let route = await resolver.resolveRoute(
-            mode: .cohere,
-            fallback: .classicDictation,
+            selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+            serverDictationAvailable: true,
             locale: Locale(identifier: "en-US"),
-            serverDictationAvailable: true
+            fallback: .classicDictation
         )
         #expect(route.engine == .classicDictation)
         #expect(route.cohereFallbackReason == .platformDisabled)
@@ -377,10 +378,10 @@ struct CohereRoutingTests {
             engine == .classicDictation
         }
         let route = await resolver.resolveRoute(
-            mode: .cohere,
-            fallback: .classicDictation,
+            selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+            serverDictationAvailable: true,
             locale: Locale(identifier: "en-US"),
-            serverDictationAvailable: true
+            fallback: .classicDictation
         )
         #expect(route.engine == .classicDictation)
         #expect(route.cohereFallbackReason == .modelNotReady)
@@ -397,10 +398,10 @@ struct CohereRoutingTests {
             cohereGates: makeGates(modelLoaded: false, availableMemoryBytes: threshold - 1)
         ) { engine, _ in engine == .classicDictation }
         let belowRoute = await below.resolveRoute(
-            mode: .cohere,
-            fallback: .classicDictation,
+            selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+            serverDictationAvailable: true,
             locale: Locale(identifier: "en-US"),
-            serverDictationAvailable: true
+            fallback: .classicDictation
         )
         #expect(belowRoute.engine == .classicDictation)
         #expect(belowRoute.cohereFallbackReason == .insufficientMemory)
@@ -410,10 +411,10 @@ struct CohereRoutingTests {
             cohereGates: makeGates(modelLoaded: true, availableMemoryBytes: 400_000_000)
         ) { engine, _ in engine == .classicDictation }
         let loadedRoute = await loadedLowMem.resolveRoute(
-            mode: .cohere,
-            fallback: .classicDictation,
+            selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+            serverDictationAvailable: true,
             locale: Locale(identifier: "en-US"),
-            serverDictationAvailable: true
+            fallback: .classicDictation
         )
         #expect(loadedRoute.engine == .cohere)
         #expect(loadedRoute.cohereFallbackReason == nil)
@@ -423,10 +424,10 @@ struct CohereRoutingTests {
             cohereGates: makeGates(modelLoaded: false, availableMemoryBytes: threshold)
         ) { engine, _ in engine == .classicDictation }
         let atThresholdRoute = await atThreshold.resolveRoute(
-            mode: .cohere,
-            fallback: .classicDictation,
+            selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+            serverDictationAvailable: true,
             locale: Locale(identifier: "en-US"),
-            serverDictationAvailable: true
+            fallback: .classicDictation
         )
         #expect(atThresholdRoute.engine == .cohere)
         #expect(atThresholdRoute.cohereFallbackReason == nil)
@@ -449,7 +450,7 @@ struct CohereRoutingTests {
             routeResolver: fallbackResolver,
             systemAccess: MockVoiceInputSystemAccess()
         )
-        fallbackManager.setEngineMode(.cohere)
+        fallbackManager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
 
         let fallbackEvents = Mutex<[TelemetryEventPayload]>([])
         await Telemetry.$_observerForTesting.withValue({ payload in
@@ -472,7 +473,7 @@ struct CohereRoutingTests {
             routeResolver: loadedResolver,
             systemAccess: MockVoiceInputSystemAccess()
         )
-        loadedManager.setEngineMode(.cohere)
+        loadedManager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
 
         let loadedEvents = Mutex<[TelemetryEventPayload]>([])
         await Telemetry.$_observerForTesting.withValue({ payload in
@@ -498,10 +499,10 @@ struct CohereRoutingTests {
                 engine == .classicDictation
             }
             let route = await resolver.resolveRoute(
-                mode: .cohere,
-                fallback: .classicDictation,
+                selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+                serverDictationAvailable: true,
                 locale: Locale(identifier: "en-US"),
-                serverDictationAvailable: true
+                fallback: .classicDictation
             )
             #expect(route.engine == expected, "Thermal \(state.rawValue)")
             if expected == .cohere {
@@ -544,10 +545,10 @@ struct CohereRoutingTests {
 
         let supportedRouteTask = Task {
             await supportedResolver.resolveRoute(
-                mode: .cohere,
-                fallback: .classicDictation,
+                selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+                serverDictationAvailable: true,
                 locale: Locale(identifier: "en-US"),
-                serverDictationAvailable: true
+                fallback: .classicDictation
             )
         }
         try await Task.sleep(for: .milliseconds(30))
@@ -589,10 +590,10 @@ struct CohereRoutingTests {
 
         let unsupportedRouteTask = Task {
             await unsupportedResolver.resolveRoute(
-                mode: .cohere,
-                fallback: .classicDictation,
+                selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
+                serverDictationAvailable: true,
                 locale: Locale(identifier: "en-US"),
-                serverDictationAvailable: true
+                fallback: .classicDictation
             )
         }
         unsupportedSignaled = true
@@ -612,18 +613,30 @@ struct CohereRoutingTests {
     }
 }
 
-// MARK: - 2. effectiveEngineMode & Settings Rows Per State
+// MARK: - 2. Settings On-Device Model List
 
 @Suite("Cohere Settings Voice page", .serialized)
 @MainActor
 struct CohereSettingsVoiceTests {
+    private typealias Selection = AppPreferences.Voice.DictationEngineSelection
+    private static let cohere = Selection(mode: .onDevice, onDeviceModel: .cohereNano)
+    private static let readyState = CohereModelStore.State.ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes)
+    /// The catalog's one Cohere model: Settings names and sizes it from here.
+    private static let spec = CohereModelCatalog.nano
+    private static let downloadSize = CohereModelStore.formattedSize(spec.totalDownloadBytes)
+    private static let onDiskSize = CohereModelStore.formattedSize(spec.expectedConvertedBytes)
+    /// The download and the size kept on the device are named apart: they differ.
+    private static let sizes = "\(downloadSize) download · \(onDiskSize) on \(UIDevice.current.model)"
+
     private func makePage(
         modelStore: CohereModelStore,
+        selection: Selection = cohere,
         showsCohere: Bool = true,
         serverDictation: Bool = true
     ) throws -> (page: SettingsVoiceViewController, window: UIWindow, cleanup: () -> Void) {
-        let savedEngine = AppPreferences.Voice.engineMode
+        let savedEngine = AppPreferences.Voice.engineSelection
         let savedReply = AppPreferences.Voice.replyMode
+        AppPreferences.Voice.setEngineSelection(selection)
         let serverStore = ServerStore()
         let credentials = ServerCredentials(
             host: "mac-studio.test", port: 7749, token: "sk_test", name: "mac-studio", serverFingerprint: "sha256:cohere-settings"
@@ -643,7 +656,7 @@ struct CohereSettingsVoiceTests {
         window.rootViewController = page
         window.makeKeyAndVisible()
         return (page, window, {
-            AppPreferences.Voice.setEngineMode(savedEngine)
+            AppPreferences.Voice.setEngineSelection(savedEngine)
             AppPreferences.Voice.setReplyMode(savedReply)
             window.isHidden = true
             window.rootViewController = nil
@@ -652,14 +665,46 @@ struct CohereSettingsVoiceTests {
 
     private func makePage(
         state: CohereModelStore.State,
+        selection: Selection = cohere,
         showsCohere: Bool = true,
         serverDictation: Bool = true
     ) throws -> (page: SettingsVoiceViewController, window: UIWindow, cleanup: () -> Void) {
         try makePage(
             modelStore: CohereModelStore.preview(state: state),
+            selection: selection,
             showsCohere: showsCohere,
             serverDictation: serverDictation
         )
+    }
+
+    /// A model row's own button: its identifier, label, value and traits are what VoiceOver reads.
+    private func row(
+        _ model: AppPreferences.Voice.OnDeviceModel,
+        in page: SettingsVoiceViewController
+    ) async -> UIButton? {
+        let id = model == .apple ? "settings.voice.models.apple" : "settings.voice.models.nano"
+        _ = await waitForMainActorCondition { accessibilityView(id: id, in: cell(for: .model(model), in: page)) != nil }
+        return accessibilityView(id: id, in: cell(for: .model(model), in: page)) as? UIButton
+    }
+
+    private func action(in page: SettingsVoiceViewController) -> UIButton? {
+        accessibilityView(id: "settings.voice.models.nano.action", in: cell(for: .model(.cohereNano), in: page)) as? UIButton
+    }
+
+    private func engineButton(in page: SettingsVoiceViewController) -> UIButton? {
+        accessibilityView(id: "settings.voice.engine", in: cell(for: .engine, in: page)) as? UIButton
+    }
+
+    /// Calls a UIAlertAction's handler, as a tap on its button would.
+    private func press(_ title: String, in alert: UIAlertController) throws {
+        let action = try #require(alert.actions.first { $0.title == title }, "no \(title) button")
+        typealias Handler = @convention(block) (UIAlertAction) -> Void
+        let block = try #require(action.value(forKey: "handler") as AnyObject?)
+        unsafeBitCast(block, to: Handler.self)(action)
+    }
+
+    private static func labels(in view: UIView) -> [UILabel] {
+        view.subviews.flatMap { ($0 as? UILabel).map { [$0] } ?? labels(in: $0) }
     }
 
     private func footers(in page: SettingsVoiceViewController) -> [String] {
@@ -694,90 +739,204 @@ struct CohereSettingsVoiceTests {
         return elements.first { $0.accessibilityIdentifier == id }
     }
 
-    @Test("effectiveEngineMode overrides only .remote when server lacks dictation, keeping .cohere")
-    func effectiveEngineModePreservesCohere() {
-        let saved = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(saved) }
-
-        AppPreferences.Voice.setEngineMode(.cohere)
-        #expect(SettingsVoiceViewController.effectiveEngineMode(serverDictation: false, cohereAvailable: true) == .cohere)
-        #expect(SettingsVoiceViewController.effectiveEngineMode(serverDictation: true, cohereAvailable: true) == .cohere)
-        #expect(SettingsVoiceViewController.effectiveEngineMode(serverDictation: nil, cohereAvailable: true) == .cohere)
-        #expect(SettingsVoiceViewController.effectiveEngineMode(serverDictation: true, cohereAvailable: false) == .onDevice)
-
-        AppPreferences.Voice.setEngineMode(.remote)
-        #expect(SettingsVoiceViewController.effectiveEngineMode(serverDictation: false, cohereAvailable: true) == .onDevice)
-        #expect(SettingsVoiceViewController.effectiveEngineMode(serverDictation: true, cohereAvailable: true) == .remote)
-
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        #expect(SettingsVoiceViewController.effectiveEngineMode(serverDictation: false, cohereAvailable: true) == .onDevice)
-    }
-
-    @Test("dictationFooter renders Cohere ready and not-ready copy")
-    func dictationFooterCohereStates() {
-        let notReady = SettingsVoiceViewController.dictationFooter(
-            engine: .cohere, serverDictation: false, cohereReady: false, deviceName: "iPhone"
-        )
-        #expect(notReady.contains("Cohere needs its model"))
-        #expect(notReady.contains("Apple's on-device engine"))
-
-        let ready = SettingsVoiceViewController.dictationFooter(
-            engine: .cohere, serverDictation: false, cohereReady: true, deviceName: "iPhone"
-        )
-        #expect(ready.contains("Cohere runs on this iPhone."))
-        #expect(!ready.contains("needs its model"))
-    }
-
-    @Test("Settings Nano row renders every model state with scoped identifiers")
+    @Test("The Cohere row's status line and action say what each store state means while Cohere is chosen")
     func nanoRowAllStates() async throws {
-        let expectedOnDisk = CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes)
         let cases: [(CohereModelStore.State, String, String?)] = [
-            (.notDownloaded, "916 MB download · 548 MB on this", "Download"),
-            (.downloading(progress: 0.34, downloadedBytes: 312_000_000, totalBytes: 912_147_414), "Downloading", "Cancel download"),
-            (.converting(progress: 0.64), "64%", "Cancel preparation"),
-            (.ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes), expectedOnDisk, "Model actions"),
-            (.failed(reason: "Download stopped. Check your connection.", resumable: true, keptBytes: 312_000_000), "Check your connection", "Resume"),
-            (.failed(reason: "Download couldn’t be verified. Try again.", resumable: false, keptBytes: 0), "verified", "Retry"),
-            (.unsupported(reason: CohereModelStore.unsupportedReasonText), "Not available", nil),
+            (.notDownloaded, "\(Self.sizes)\nNot downloaded · Apple dictates until ready", "Download \(Self.spec.spokenName), \(Self.downloadSize)"),
+            (
+                .downloading(progress: 0.34, downloadedBytes: 312_000_000, totalBytes: CohereModelCatalog.nano.totalDownloadBytes),
+                "Downloading · 312 of \(Self.downloadSize) · Apple until ready", "Cancel download"
+            ),
+            (.converting(progress: 0.64), "Preparing · 64% · Apple until ready", "Cancel preparation"),
+            (Self.readyState, "Ready · \(Self.onDiskSize) on this \(UIDevice.current.model)", "More actions, \(Self.spec.spokenName)"),
+            (
+                .failed(reason: "Download stopped. Check your connection.", resumable: true, keptBytes: 312_000_000),
+                "Download stopped. Check your connection. Apple dictates until ready.", "Resume \(Self.spec.spokenName) download"
+            ),
+            (
+                .failed(reason: "Download couldn’t be verified. Try again.", resumable: false, keptBytes: 0),
+                "Download couldn’t be verified. Try again. Apple dictates until ready.", "Retry \(Self.spec.spokenName) download"
+            ),
         ]
 
-        for (state, expectedSubtitlePart, expectedActionLabel) in cases {
+        for (state, expectedStatus, expectedActionLabel) in cases {
             let h = try makePage(state: state)
             defer { h.cleanup() }
-            #expect(await waitForMainActorCondition {
-                cell(for: .cohereNano, in: h.page) != nil
-            })
-            let nanoCell = try #require(cell(for: .cohereNano, in: h.page))
-            nanoCell.layoutIfNeeded()
-            let summary = try #require(accessibilityView(id: "settings.voice.models.nano", in: nanoCell))
-            #expect(summary.accessibilityLabel == "Cohere Nano · 8-bit")
-            #expect(summary.accessibilityValue?.contains(expectedSubtitlePart) == true, "State \(state) value=\(summary.accessibilityValue ?? "nil")")
+            let nano = try #require(await row(.cohereNano, in: h.page), "\(state)")
+            #expect(nano.accessibilityLabel == Self.spec.spokenName)
+            #expect(nano.accessibilityValue == "More accurate. 14 languages., \(expectedStatus)", "\(state)")
+            #expect(nano.accessibilityTraits.contains(.selected))
+            #expect(!nano.accessibilityTraits.contains(.notEnabled))
+            let titles = Self.labels(in: try #require(cell(for: .model(.cohereNano), in: h.page))).compactMap(\.text)
+            #expect(titles.contains(Self.spec.displayName))
 
-            let action = accessibilityView(id: "settings.voice.models.nano.action", in: nanoCell) as? UIButton
-            if let expectedActionLabel {
-                let button = try #require(action, "Expected action button for state \(state)")
-                #expect(button.accessibilityLabel == expectedActionLabel)
-                #expect(button.bounds.width >= 44, "Action button width < 44pt for \(state): \(button.bounds.width)")
-                #expect(button.bounds.height >= 44, "Action button height < 44pt for \(state): \(button.bounds.height)")
-                if case .ready = state {
-                    let menuTitles = button.menu?.children.compactMap { ($0 as? UIAction)?.title } ?? []
-                    #expect(menuTitles == ["Delete Model"])
-                }
-            } else {
-                #expect(action == nil, "Unsupported state should hide action button")
+            let button = try #require(action(in: h.page), "Expected action button for state \(state)")
+            #expect(button.accessibilityLabel == expectedActionLabel)
+            #expect(button.bounds.width >= 44, "Action button width < 44pt for \(state): \(button.bounds.width)")
+            #expect(button.bounds.height >= 44, "Action button height < 44pt for \(state): \(button.bounds.height)")
+            if case .ready = state {
+                let menuTitles = button.menu?.children.compactMap { ($0 as? UIAction)?.title } ?? []
+                #expect(menuTitles == ["Delete Model"])
+            }
+            // While downloading or preparing, VoiceOver reads the bar with its percentage.
+            let progress = cell(for: .model(.cohereNano), in: h.page)?.accessibilityElements?
+                .compactMap { $0 as? UIProgressView }.first
+            switch state {
+            case .downloading:
+                #expect(try #require(progress).accessibilityLabel == "Download progress")
+                #expect(try #require(progress).accessibilityValue?.isEmpty == false)
+            case .converting:
+                #expect(try #require(progress).accessibilityLabel == "Preparation progress")
+                #expect(try #require(progress).accessibilityValue?.isEmpty == false)
+            default:
+                #expect(progress == nil, "\(state)")
             }
         }
     }
 
+    @Test("With Apple chosen, the Cohere row says only its own state: Apple is not standing in for it")
+    func nanoRowWhenAppleIsChosen() async throws {
+        let apple = Selection(mode: .onDevice, onDeviceModel: .apple)
+        for (state, expectedStatus) in [
+            (CohereModelStore.State.notDownloaded, Self.sizes),
+            (.downloading(progress: 0.34, downloadedBytes: 312_000_000, totalBytes: CohereModelCatalog.nano.totalDownloadBytes), "Downloading · 312 of \(Self.downloadSize)"),
+        ] {
+            let h = try makePage(state: state, selection: apple)
+            defer { h.cleanup() }
+            let nano = try #require(await row(.cohereNano, in: h.page))
+            #expect(nano.accessibilityValue == "More accurate. 14 languages., \(expectedStatus)")
+            #expect(!nano.accessibilityTraits.contains(.selected))
+            let appleRow = try #require(await row(.apple, in: h.page))
+            #expect(appleRow.accessibilityTraits.contains(.selected))
+            #expect(appleRow.accessibilityValue == "Built in. Starts fastest. Less accurate, more languages.")
+        }
+        #expect(SettingsVoiceViewController.downloadedText(312_000_000, of: 916_000_000) == "312 of 916 MB")
+    }
+
+    @Test("The checkmark follows the selection, and tapping a ready model chooses it")
+    func checkmarkFollowsTheSelection() async throws {
+        let h = try makePage(state: Self.readyState, selection: .init(mode: .onDevice, onDeviceModel: .apple))
+        defer { h.cleanup() }
+        #expect(try #require(await row(.apple, in: h.page)).accessibilityTraits.contains(.selected))
+        #expect(try #require(await row(.cohereNano, in: h.page)).accessibilityTraits.contains(.selected) == false)
+
+        try #require(await row(.cohereNano, in: h.page)).sendActions(for: .touchUpInside)
+        #expect(AppPreferences.Voice.engineSelection == Self.cohere)
+        #expect(await waitForMainActorCondition {
+            accessibilityView(id: "settings.voice.models.nano", in: cell(for: .model(.cohereNano), in: h.page))?
+                .accessibilityTraits.contains(.selected) == true
+        })
+        #expect(try #require(await row(.apple, in: h.page)).accessibilityTraits.contains(.selected) == false)
+
+        try #require(await row(.apple, in: h.page)).sendActions(for: .touchUpInside)
+        #expect(AppPreferences.Voice.engineSelection == Selection(mode: .onDevice, onDeviceModel: .apple))
+    }
+
+    @Test("Download chooses the model, from the pill and from the row body alike")
+    func downloadChoosesTheModel() async throws {
+        let apple = Selection(mode: .onDevice, onDeviceModel: .apple)
+        for tapsRow in [false, true] {
+            let h = try makePage(state: .notDownloaded, selection: apple)
+            defer { h.cleanup() }
+            let target = tapsRow ? await row(.cohereNano, in: h.page) : action(in: h.page)
+            try #require(target).sendActions(for: .touchUpInside)
+            #expect(
+                await waitForMainActorCondition(timeout: .seconds(3)) { AppPreferences.Voice.engineSelection == Self.cohere },
+                "tapsRow=\(tapsRow)"
+            )
+            #expect(await waitForMainActorCondition {
+                accessibilityView(id: "settings.voice.models.nano", in: cell(for: .model(.cohereNano), in: h.page))?
+                    .accessibilityValue?.hasSuffix("Not downloaded · Apple dictates until ready") == true
+            })
+        }
+    }
+
+    @Test("Deleting the chosen model moves the checkmark to Apple")
+    func deleteMovesTheCheckmarkToApple() async throws {
+        let h = try makePage(state: Self.readyState)
+        defer { h.cleanup() }
+        let menuButton = try #require(action(in: h.page))
+        let deleteAction = try #require(menuButton.menu?.children.compactMap { $0 as? UIAction }.first { $0.title == "Delete Model" })
+        deleteAction.performWithSender(menuButton, target: nil)
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) { h.page.presentedViewController is UIAlertController })
+        let sheet = try #require(h.page.presentedViewController as? UIAlertController)
+        #expect(sheet.title == "Delete \(Self.spec.displayName)? It frees \(Self.onDiskSize). You can download it again.")
+        try press("Delete Model", in: sheet)
+        sheet.dismiss(animated: false)
+        #expect(AppPreferences.Voice.engineSelection == Selection(mode: .onDevice, onDeviceModel: .apple))
+        #expect(await waitForMainActorCondition {
+            accessibilityView(id: "settings.voice.models.apple", in: cell(for: .model(.apple), in: h.page))?
+                .accessibilityTraits.contains(.selected) == true
+        })
+    }
+
+    @Test("Server keeps the model list; its footer says when the model is used, and the Cohere fallback sentence stays off")
+    func serverKeepsTheModelSection() async throws {
+        let h = try makePage(state: Self.readyState, selection: .init(mode: .remote, onDeviceModel: .cohereNano))
+        defer { h.cleanup() }
+        #expect(try #require(await row(.cohereNano, in: h.page)).accessibilityTraits.contains(.selected))
+        #expect(engineButton(in: h.page)?.accessibilityValue == "Server")
+        #expect(await waitForMainActorCondition {
+            footers(in: h.page).contains {
+                $0.contains("The model below is used when Engine is On-device or the server has no dictation.")
+            }
+        })
+        #expect(!footers(in: h.page).contains { $0.contains("A take also uses Apple") })
+        #expect(footers(in: h.page).contains { $0 == "\(Self.spec.familyName) comes from Cohere Labs on Hugging Face (Apache 2.0)." })
+    }
+
+    @Test("Server on a server without dictation shows On-device and the chosen model, which is what dictates")
+    func serverWithoutDictationShowsTheChosenModel() async throws {
+        let h = try makePage(
+            state: Self.readyState,
+            selection: .init(mode: .remote, onDeviceModel: .cohereNano),
+            serverDictation: false
+        )
+        defer { h.cleanup() }
+        #expect(try #require(await row(.cohereNano, in: h.page)).accessibilityTraits.contains(.selected))
+        let engine = try #require(engineButton(in: h.page))
+        #expect(engine.accessibilityValue == "On-device")
+        #expect(KitMenuRow.actions(of: engine).map(\.title) == ["On-device"])
+        #expect(await waitForMainActorCondition {
+            footers(in: h.page).contains { $0.hasPrefix("This server has no dictation, so the model below dictates on this") }
+                && footers(in: h.page).contains { $0.contains("short on memory, too hot, or \(Self.spec.familyName) does not know the language.") }
+        })
+        #expect(AppPreferences.Voice.engineSelection.mode == .remote, "the stored Server choice is kept")
+    }
+
+    @Test("The Cohere fallback sentence shows only while Cohere dictates here")
+    func fallbackSentenceOnlyWhileCohereIsChosen() {
+        let name = Self.spec.familyName
+        #expect(name == "Cohere Nano")
+        #expect(SettingsVoiceViewController.modelsFooter(spec: Self.spec, cohereDictates: true, deviceName: "iPhone") ==
+            "A take also uses Apple when the iPhone is short on memory, too hot, or \(name) does not know the language. \(name) comes from Cohere Labs on Hugging Face (Apache 2.0).")
+        #expect(SettingsVoiceViewController.modelsFooter(spec: Self.spec, cohereDictates: false, deviceName: "iPhone") ==
+            "\(name) comes from Cohere Labs on Hugging Face (Apache 2.0).")
+    }
+
+    @Test("At accessibility text sizes the action drops below the text")
+    func actionDropsBelowTextAtAccessibilitySizes() async throws {
+        let h = try makePage(state: .notDownloaded)
+        defer { h.cleanup() }
+        h.window.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+            if let indexPath = h.page.indexPath(for: .model(.cohereNano)) {
+                h.page.collectionView.scrollToItem(at: indexPath, at: .centeredVertically, animated: false)
+            }
+            guard let nanoCell = cell(for: .model(.cohereNano), in: h.page) else { return false }
+            nanoCell.layoutIfNeeded()
+            guard let button = action(in: h.page),
+                  let status = Self.labels(in: nanoCell).first(where: { $0.text?.hasPrefix(Self.sizes) == true }) else { return false }
+            return button.convert(button.bounds, to: nanoCell).minY >= status.convert(status.bounds, to: nanoCell).maxY
+        })
+    }
+
     @Test("Delete confirmation popover anchors to the ellipsis action button rather than the full cell")
     func deleteConfirmationAnchorsToEllipsisButton() async throws {
-        let h = try makePage(state: .ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes))
+        let h = try makePage(state: Self.readyState)
         defer { h.cleanup() }
-        #expect(await waitForMainActorCondition {
-            cell(for: .cohereNano, in: h.page) != nil
-        })
-        let nanoCell = try #require(cell(for: .cohereNano, in: h.page) as? SettingsCohereModelRowCell)
-        let menuButton = try #require(accessibilityView(id: "settings.voice.models.nano.action", in: nanoCell) as? UIButton)
+        _ = await row(.cohereNano, in: h.page)
+        let menuButton = try #require(action(in: h.page))
         let deleteAction = try #require(menuButton.menu?.children.compactMap { $0 as? UIAction }.first { $0.title == "Delete Model" })
 
         deleteAction.performWithSender(menuButton, target: nil)
@@ -789,27 +948,32 @@ struct CohereSettingsVoiceTests {
         alert.dismiss(animated: false)
     }
 
-    @Test("Unsupported device disables Cohere in engine menu; Catalyst hides section and option")
+    @Test("A device that cannot run Cohere dims its row with the reason once and checks Apple; Catalyst hides the list")
     func unsupportedAndCatalystHiding() async throws {
-        // Unsupported iOS device: Cohere option present but disabled
-        let unsupported = try makePage(state: .unsupported(reason: CohereModelStore.unsupportedReasonText), showsCohere: true)
+        // A stored Cohere choice on a device that cannot run it: Apple is checked, as it dictates.
+        let unsupported = try makePage(state: .unsupported(reason: CohereModelStore.unsupportedReasonText))
         defer { unsupported.cleanup() }
-        #expect(await waitForMainActorCondition {
-            cell(for: .engine, in: unsupported.page) != nil
-        })
-        let engineBtn = try #require(accessibilityView(id: "settings.voice.engine", in: cell(for: .engine, in: unsupported.page)) as? UIButton)
-        let cohereAction = try #require(KitMenuRow.actions(of: engineBtn).first { $0.title == "On-device (Cohere)" })
-        #expect(cohereAction.attributes.contains(.disabled))
+        let nano = try #require(await row(.cohereNano, in: unsupported.page))
+        #expect(nano.accessibilityTraits.contains(.notEnabled))
+        #expect(!nano.accessibilityTraits.contains(.selected))
+        #expect(nano.accessibilityValue == "More accurate. 14 languages., Needs a newer \(UIDevice.current.model) with more memory")
+        #expect(try #require(await row(.apple, in: unsupported.page)).accessibilityTraits.contains(.selected))
+        #expect(action(in: unsupported.page) == nil)
+        // The reason stays readable; only the title and description dim.
+        let labels = Self.labels(in: try #require(cell(for: .model(.cohereNano), in: unsupported.page)))
+        #expect(labels.first { $0.text?.hasPrefix("Needs a newer") == true }?.alpha == 1)
+        #expect(labels.first { $0.text == Self.spec.displayName }.map { $0.alpha < 1 } == true)
+        #expect(!footers(in: unsupported.page).contains { $0.contains("Cohere") }, "the row says the reason once")
 
-        // Catalyst (`showsCohere: false`): option and models section hidden
+        // Catalyst (`showsCohere: false`): no model list; the engine menu keeps On-device and Server.
         let catalyst = try makePage(state: .notDownloaded, showsCohere: false)
         defer { catalyst.cleanup() }
-        #expect(await waitForMainActorCondition {
-            cell(for: .engine, in: catalyst.page) != nil
-        })
-        let macBtn = try #require(accessibilityView(id: "settings.voice.engine", in: cell(for: .engine, in: catalyst.page)) as? UIButton)
-        #expect(!KitMenuRow.actions(of: macBtn).contains { $0.title == "On-device (Cohere)" })
-        #expect(catalyst.page.indexPath(for: .cohereNano) == nil)
+        #expect(await waitForMainActorCondition { engineButton(in: catalyst.page) != nil })
+        let macBtn = try #require(engineButton(in: catalyst.page))
+        #expect(KitMenuRow.actions(of: macBtn).map(\.title) == ["Server", "On-device"])
+        #expect(macBtn.accessibilityValue == "On-device")
+        #expect(catalyst.page.indexPath(for: .model(.apple)) == nil)
+        #expect(catalyst.page.indexPath(for: .model(.cohereNano)) == nil)
     }
 
     @Test("Settings never flashes unsupported copy while the background device probe is still running")
@@ -835,39 +999,27 @@ struct CohereSettingsVoiceTests {
         )
         #expect(store.deviceSupport == .unknown)
 
-        let savedEngine = AppPreferences.Voice.engineMode
-        AppPreferences.Voice.setEngineMode(.cohere)
-        let h = try makePage(modelStore: store, showsCohere: true)
-        defer {
-            h.cleanup()
-            AppPreferences.Voice.setEngineMode(savedEngine)
-        }
+        let h = try makePage(modelStore: store)
+        defer { h.cleanup() }
 
-        #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
-            cell(for: .engine, in: h.page) != nil && !footers(in: h.page).isEmpty
-        })
-        let engineBtn = try #require(accessibilityView(id: "settings.voice.engine", in: cell(for: .engine, in: h.page)) as? UIButton)
+        let whileProbing = try #require(await row(.cohereNano, in: h.page))
         #expect(store.deviceSupport == .unknown)
-        #expect(engineBtn.accessibilityValue == "On-device (Cohere)")
-        let cohereWhileProbing = try #require(KitMenuRow.actions(of: engineBtn).first { $0.title == "On-device (Cohere)" })
-        #expect(!cohereWhileProbing.attributes.contains(.disabled))
-        #expect(!(cohereWhileProbing.subtitle?.contains("Needs a newer") ?? false))
-        #expect(!footers(in: h.page).contains { $0.contains("needs a newer") })
+        #expect(!whileProbing.accessibilityTraits.contains(.notEnabled))
+        #expect(whileProbing.accessibilityTraits.contains(.selected))
+        #expect(!(whileProbing.accessibilityValue?.contains("Needs a newer") ?? false))
 
-        // Once the probe confirms the device is unsupported, Settings updates to disabled/unsupported copy.
+        // Once the probe confirms the device is unsupported, the row dims and gives the reason.
         signaled = true
         gate.signal()
         #expect(await waitForMainActorCondition(timeout: .seconds(5)) {
             store.deviceSupport == .unsupported && store.state.isUnsupported
         })
         #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
-            guard let btn = accessibilityView(id: "settings.voice.engine", in: cell(for: .engine, in: h.page)) as? UIButton,
-                  let action = KitMenuRow.actions(of: btn).first(where: { $0.title == "On-device (Cohere)" }) else {
+            guard let nano = accessibilityView(id: "settings.voice.models.nano", in: cell(for: .model(.cohereNano), in: h.page)) else {
                 return false
             }
-            return action.attributes.contains(.disabled)
-                && (action.subtitle?.contains("Needs a newer") ?? false)
-                && footers(in: h.page).contains { $0.contains("needs a newer") }
+            return nano.accessibilityTraits.contains(.notEnabled)
+                && nano.accessibilityValue?.contains("Needs a newer") == true
         })
     }
 }
@@ -1647,6 +1799,7 @@ struct CohereModelStoreTests {
         let spec = CohereModelSpec(
             id: "cohere-transcribe-2.0-nano",
             displayName: "Cohere Transcribe 2 Nano",
+            familyName: "Cohere Nano",
             repository: "CohereLabs/cohere-transcribe-2.0-nano",
             repositorySlug: "cohere-transcribe-2.0-nano",
             revision: "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8",
@@ -1964,7 +2117,7 @@ struct CohereSessionTests {
         await Telemetry.$_observerForTesting.withValue({ payload in
             events.withLock { $0.append(payload.name) }
         }) {
-            manager.setEngineMode(.cohere)
+            manager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
             await manager.prewarm(keyboardLanguage: "en-US", source: "test")
         }
 
@@ -2744,9 +2897,9 @@ struct CohereSessionTests {
 
     @Test("A memory warning mid-take still reports step p50/p99 and decode_count in app.dictation_end")
     func memoryWarningMidTakeKeepsLiveTelemetry() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
 
         let dir = try makeTempDir(prefix: "cohere-live-unload-telemetry")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -3690,9 +3843,9 @@ struct CohereSessionTests {
 
     @Test("VoiceInputManager hands Cohere live text to slice 1 final-pass diff and emits live telemetry without transcript text")
     func voiceInputManagerFinalPassDiffAndTelemetry() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
 
         let dir = try makeTempDir(prefix: "cohere-vim-diff")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -3802,9 +3955,9 @@ struct CohereSessionTests {
 
     @Test("A cold Cohere take is ready before the model loads, and the audio spoken during the load reaches live text and the batch")
     func coldTakeIsReadyBeforeModelLoads() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
 
         let dir = try makeTempDir(prefix: "cohere-ready-at-mic")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -3894,9 +4047,9 @@ struct CohereSessionTests {
 
     @Test("VoiceInputManager preserves Cohere live text even when both live engine and Apple fallback throw")
     func voiceInputManagerKeepsLiveTextWhenFallbackAlsoThrows() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
 
         let dir = try makeTempDir(prefix: "cohere-vim-keep")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -3962,9 +4115,9 @@ struct CohereSessionTests {
 
     @Test("An audio session interruption on a Cohere take keeps the Cohere final, says why it stopped, and tags iOS's reason")
     func interruptedCohereTakeFinishesThroughCohereWithNotice() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
 
         let dir = try makeTempDir(prefix: "cohere-interrupted")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -4089,9 +4242,9 @@ extension CohereSessionTests {
 
     @Test("AirPods lost mid-take: the Cohere take ends as Stop would, with its batch pass over the kept audio")
     func routeLostMidTakeEndsLikeStopWithTheBatchPass() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
         let dir = try makeTempDir(prefix: "cohere-route-lost")
         defer { try? FileManager.default.removeItem(at: dir) }
         let engine = FakeCohereEngine(result: .success("Ship it tomorrow.")) { _, _ in
@@ -4134,9 +4287,9 @@ extension CohereSessionTests {
 
     @Test("A Cohere engine that fails mid-take ends the take as Stop would, finished by Apple's pass")
     func engineFailureMidTakeEndsLikeStopWithApplesPass() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
         let dir = try makeTempDir(prefix: "cohere-engine-lost")
         defer { try? FileManager.default.removeItem(at: dir) }
         let engine = FakeCohereEngine(result: .success("unused")) { index, _ in
@@ -4167,9 +4320,9 @@ extension CohereSessionTests {
 
     @Test("When Apple's pass fails after a lost Cohere engine, the live text stays")
     func failedApplePassKeepsTheLiveText() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
         let dir = try makeTempDir(prefix: "cohere-apple-failed")
         defer { try? FileManager.default.removeItem(at: dir) }
         let engine = FakeCohereEngine(result: .success("unused")) { index, _ in
@@ -4194,9 +4347,9 @@ extension CohereSessionTests {
 
     @Test("Stop never waits forever for the app to come back: past the limit Apple's pass finishes the take")
     func appThatNeverBecomesActiveIsBounded() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
         let dir = try makeTempDir(prefix: "cohere-never-active")
         defer { try? FileManager.default.removeItem(at: dir) }
         let engine = FakeCohereEngine(result: .success("Ship it tomorrow.")) { _, _ in
@@ -4230,9 +4383,9 @@ extension CohereSessionTests {
 
     @Test("A Cohere batch pass that never returns is given up on, and Apple's pass finishes the take")
     func batchPassThatNeverReturnsIsBounded() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
-        AppPreferences.Voice.setEngineMode(.cohere)
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
         let dir = try makeTempDir(prefix: "cohere-batch-hangs")
         defer { try? FileManager.default.removeItem(at: dir) }
         let hang = DispatchSemaphore(value: 0)

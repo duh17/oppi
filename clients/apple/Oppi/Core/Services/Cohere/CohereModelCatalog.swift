@@ -20,7 +20,10 @@ struct CohereModelFile: Equatable, Sendable {
 /// Static specification of an on-device Cohere dictation model.
 struct CohereModelSpec: Equatable, Sendable {
     let id: String
+    /// The name Settings shows on the row: the model and its weights' bit width ("Cohere Nano · 8-bit").
     let displayName: String
+    /// The family name used in footer prose ("Cohere Nano"), without the bit-width suffix.
+    let familyName: String
     let repository: String
     let repositorySlug: String
     let revision: String
@@ -44,6 +47,11 @@ struct CohereModelSpec: Equatable, Sendable {
 
     var totalDownloadBytes: Int64 {
         files.reduce(0) { $0 + $1.expectedBytes }
+    }
+
+    /// `displayName` as VoiceOver says it ("Cohere Nano 8-bit"), without the separator dot.
+    var spokenName: String {
+        displayName.replacingOccurrences(of: " · ", with: " ")
     }
 
     /// Canonical Hugging Face resolve URL for a pinned snapshot file.
@@ -97,6 +105,7 @@ enum CohereModelCatalog {
         return CohereModelSpec(
             id: "cohere-transcribe-2.0-nano",
             displayName: "Cohere Nano · 8-bit",
+            familyName: "Cohere Nano",
             repository: "CohereLabs/cohere-transcribe-2.0-nano",
             repositorySlug: "cohere-transcribe-2.0-nano",
             revision: "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8",

@@ -91,10 +91,10 @@ struct SSHTerminalDictationTests {
 
     @Test func everyStartFollowsTheEnginePreferenceAsItIsThen() async throws {
         let rig = rig()
-        for (stored, expected) in [("remote", VoiceInputManager.EngineMode.remote), ("onDevice", .onDevice), ("remote", .remote)] {
+        for (stored, expected) in [("remote", AppPreferences.Voice.EngineMode.remote), ("onDevice", .onDevice), ("remote", .remote)] {
             await withStoredEngine(stored) {
                 await rig.dictation.toggle(connection: nil)
-                #expect(rig.manager.engineMode == expected, "a take started with \(stored) stored")
+                #expect(rig.manager.engineSelection.mode == expected, "a take started with \(stored) stored")
                 if rig.manager.isRecording { await rig.dictation.toggle(connection: nil) }
                 #expect(await waitForMainActorCondition { rig.manager.state == .idle || rig.manager.state.isError })
             }

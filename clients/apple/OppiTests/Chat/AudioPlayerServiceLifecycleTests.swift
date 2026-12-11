@@ -465,7 +465,7 @@ struct AudioPlayerServiceLifecycleTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         // Quick Session targets server B while server A still owns playback.
         manager.setPlaybackInterrupter(playerB)
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
@@ -527,7 +527,7 @@ struct AudioPlayerServiceLifecycleTests {
         let manager = VoiceInputManager(
             providerRegistry: VoiceProviderRegistry(providers: [provider]), systemAccess: access
         )
-        manager.setEngineMode(.onDevice)
+        manager.setEngineSelection(.init(mode: .onDevice))
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
         #expect(access.lastInAppPlaybackActive)
         let captureOptions: AVAudioSession.CategoryOptions = [.mixWithOthers, .duckOthers]

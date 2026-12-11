@@ -66,8 +66,7 @@ struct VoiceStartupPerfBench {
     // MARK: - Factory
 
     private static func makeManager(
-        engine: VoiceInputManager.TranscriptionEngine = .classicDictation,
-        mode: VoiceInputManager.EngineMode = .onDevice
+        engine: VoiceInputManager.TranscriptionEngine = .classicDictation
     ) -> (VoiceInputManager, MockVoiceProvider) {
         let provider = MockVoiceProvider(
             id: engine == .classicDictation ? .appleClassicDictation : .appleModernSpeech,
@@ -84,7 +83,7 @@ struct VoiceStartupPerfBench {
             sessionMonitor: sessionMonitor,
             systemAccess: systemAccess
         )
-        manager.setEngineMode(mode)
+        manager.setEngineSelection(.init(mode: .onDevice))
         return (manager, provider)
     }
 
@@ -172,7 +171,7 @@ struct VoiceStartupPerfBench {
 
         let us = await Self.measureMedianUsAsync {
             _ = await resolver.resolveRoute(
-                mode: .onDevice,
+                selection: .init(mode: .onDevice),
                 fallback: .classicDictation
             )
         }

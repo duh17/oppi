@@ -384,7 +384,7 @@ struct VoiceInputFinalPassLifecycleTests {
         clock: ManualNoticeClock,
         showsFinalPassChanges: Bool = true
     ) async throws -> VoiceInputManager {
-        AppPreferences.Voice.setEngineMode(.onDevice)
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
         let systemAccess = MockVoiceInputSystemAccess()
         let session = MockVoiceSession()
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
@@ -569,7 +569,7 @@ struct VoiceInputFinalPassLifecycleTests {
     }
 
     private func startTake(clock: ManualNoticeClock) async throws -> (VoiceInputManager, MockVoiceSession) {
-        AppPreferences.Voice.setEngineMode(.onDevice)
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
         let session = MockVoiceSession()
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         provider.makeSessionHandler = { _, _ in session }

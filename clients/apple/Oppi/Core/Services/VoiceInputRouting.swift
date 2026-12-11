@@ -1,7 +1,21 @@
 import Foundation
 import os
 
-/// Why a `.cohere` routing request fell back to Apple on-device dictation.
+/// Where a dictation selection sends a take before the per-take gates.
+enum DictationRoute: Hashable, Sendable {
+    case server
+    case onDevice(AppPreferences.Voice.OnDeviceModel)
+}
+
+extension AppPreferences.Voice.DictationEngineSelection {
+    /// The server only while Engine is Server and the server dictates
+    /// (`capabilities.dictationStream`); otherwise the chosen on-device model.
+    func route(serverDictationAvailable: Bool) -> DictationRoute {
+        mode == .remote && serverDictationAvailable ? .server : .onDevice(onDeviceModel)
+    }
+}
+
+/// Why a take routed to Cohere fell back to Apple on-device dictation.
 enum CohereFallbackReason: String, Sendable, Equatable {
     case platformDisabled = "platform_disabled"
     case deviceUnsupported = "device_unsupported"
@@ -140,32 +154,29 @@ final class VoiceInputRouteResolver {
     }
 
     /// `serverDictationAvailable` is the server's `capabilities.dictationStream`: its
-    /// dictation backend is configured and answering. Engine Server uses the server only then; otherwise the take
-    /// falls back to on-device dictation, which always works, instead of failing.
+    /// dictation backend is configured and answering. Engine Server uses the server only
+    /// then; otherwise the take goes to the chosen on-device model, which always works
+    /// (through Apple at worst), instead of failing.
     ///
-    /// Engine Cohere uses `.cohere` only when the model is ready, the device supports it,
-    /// the locale is supported (14 languages, excluding `zh-Hant` and `yue`), and memory
-    /// and thermal gates pass. Otherwise it falls back to Apple on-device dictation (never server).
+    /// Cohere Nano dictates only when the model is ready, the device supports it, the
+    /// locale is supported (14 languages, excluding `zh-Hant` and `yue`), and memory and
+    /// thermal gates pass. Otherwise the take falls back to Apple (never the server).
+    /// `fallback` is the Apple engine preferred for `locale`.
     func resolveRoute(
-        mode: VoiceInputManager.EngineMode,
-        fallback: VoiceInputManager.TranscriptionEngine,
+        selection: AppPreferences.Voice.DictationEngineSelection,
+        serverDictationAvailable: Bool = false,
         locale: Locale = .current,
-        serverDictationAvailable: Bool = false
+        fallback: VoiceInputManager.TranscriptionEngine
     ) async -> VoiceRouteResolution {
-        switch mode {
-        case .remote:
-            if serverDictationAvailable {
-                return VoiceRouteResolution(engine: .serverDictation)
-            }
+        switch selection.route(serverDictationAvailable: serverDictationAvailable) {
+        case .server:
+            return VoiceRouteResolution(engine: .serverDictation)
+        case .onDevice(.apple):
             return VoiceRouteResolution(
                 engine: await resolveOnDeviceEngine(preferred: fallback, locale: locale)
             )
-        case .onDevice:
-            return VoiceRouteResolution(
-                engine: await resolveOnDeviceEngine(preferred: fallback, locale: locale)
-            )
-        case .cohere:
-            if let reason = await cohereGates.fallbackReason(for: locale) {
+        case .onDevice(.cohereNano):
+            if let reason = await cohereGates.fallbackReason(for: locale, spec: .nano) {
                 let appleEngine = await resolveOnDeviceEngine(preferred: fallback, locale: locale)
                 return VoiceRouteResolution(engine: appleEngine, cohereFallbackReason: reason)
             }

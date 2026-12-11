@@ -515,7 +515,7 @@ struct DictationCrashRegressionTests {
             providerRegistry: emptyRegistry,
             systemAccess: MockSystemAccess(hasPermissions: true)
         )
-        manager.setEngineMode(.remote)
+        manager.setEngineSelection(.init(mode: .remote))
 
         do {
             try await manager.startRecording(source: "test")
@@ -1644,9 +1644,9 @@ struct ServerTakeLostTests {
 @MainActor
 struct ServerTakeLostManagerTests {
     @Test func routeLostMidTakeEndsLikeStopWithTheServersFinal() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        let savedEngine = AppPreferences.Voice.engineSelection
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
         let offline = TestOfflinePass(answer: .success("offline words"))
         let transport = TestDictationTransport()
         let messages = AsyncStream<ServerMessage>.makeStream()
@@ -1691,9 +1691,9 @@ struct ServerTakeLostManagerTests {
     /// A server final that never comes is a timed-out pass: Apple's offline pass gives the
     /// text, and the take's final-pass event says so.
     @Test func timedOutFinalPassReportsTimedOutWithItsFallback() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        let savedEngine = AppPreferences.Voice.engineSelection
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice))
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
         let offline = TestOfflinePass(answer: .success("offline final words"))
         let transport = TestDictationTransport()
         let messages = AsyncStream<ServerMessage>.makeStream()
@@ -1727,9 +1727,9 @@ struct ServerTakeLostManagerTests {
     }
 
     @Test func connectionDroppedMidTakeEndsLikeStopWithApplesPass() async throws {
-        let savedEngine = AppPreferences.Voice.engineMode
-        AppPreferences.Voice.setEngineMode(.onDevice)
-        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        let savedEngine = AppPreferences.Voice.engineSelection
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
         let offline = TestOfflinePass(answer: .success("offline final words"))
         let transport = TestDictationTransport()
         let messages = AsyncStream<ServerMessage>.makeStream()

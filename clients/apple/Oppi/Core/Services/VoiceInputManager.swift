@@ -122,7 +122,7 @@ final class VoiceInputManager {
         }
     }
 
-    typealias EngineMode = AppPreferences.Voice.EngineMode
+    typealias EngineSelection = AppPreferences.Voice.DictationEngineSelection
 
     enum RouteIndicator: Equatable, Sendable {
         case onDevice
@@ -698,8 +698,8 @@ final class VoiceInputManager {
             }
         }
 
-        switch engineMode {
-        case .onDevice, .cohere:
+        switch engineSelection.mode {
+        case .onDevice:
             return .onDevice
         case .remote:
             return .remote
@@ -779,8 +779,8 @@ final class VoiceInputManager {
     private(set) var serverCredentials: ServerCredentials?
     private(set) var serverConnection: ServerConnection?
 
-    /// User-selected engine routing mode.
-    private(set) var engineMode: EngineMode = .onDevice
+    /// User-selected engine and on-device model.
+    private(set) var engineSelection = EngineSelection(mode: .onDevice)
 
     private var composerOwner: VoiceComposerOwner?
     private(set) var composerGeneration = 0
@@ -847,7 +847,7 @@ final class VoiceInputManager {
 
     /// Reload persisted voice settings.
     func loadPreferences() {
-        setEngineMode(AppPreferences.Voice.engineMode)
+        setEngineSelection(AppPreferences.Voice.engineSelection)
     }
 
     /// Update server credentials for the dictation provider.
@@ -874,13 +874,13 @@ final class VoiceInputManager {
         serverConnection = connection
     }
 
-    /// Set engine mode directly.
-    func setEngineMode(_ mode: EngineMode) {
-        guard engineMode != mode else { return }
-        engineMode = mode
+    /// Set the engine selection directly.
+    func setEngineSelection(_ selection: EngineSelection) {
+        guard engineSelection != selection else { return }
+        engineSelection = selection
         activeEngine = nil
         providerRegistry.provider(for: .serverDictation)?.invalidateCache()
-        logger.info("Engine mode: \(mode.logName)")
+        logger.info("Engine: \(selection.logName)")
     }
 
     /// Visible conversation composer claims the shared manager and restores its server.
@@ -1029,10 +1029,10 @@ final class VoiceInputManager {
     ) async -> VoiceRouteResolution {
         let fallback = Self.preferredEngine(for: locale)
         let resolution = await routeResolver.resolveRoute(
-            mode: engineMode,
-            fallback: fallback,
+            selection: engineSelection,
+            serverDictationAvailable: connection?.dictationStreamAvailable ?? false,
             locale: locale,
-            serverDictationAvailable: connection?.dictationStreamAvailable ?? false
+            fallback: fallback
         )
         return resolution.applyingProviderRegistry(providerRegistry, fallback: fallback)
     }
@@ -2526,14 +2526,8 @@ final class VoiceInputManager {
 }
 
 // MARK: - Log Names
-extension VoiceInputManager.EngineMode {
-    var logName: String {
-        switch self {
-        case .onDevice: return "on_device"
-        case .remote: return "remote"
-        case .cohere: return "cohere"
-        }
-    }
+extension VoiceInputManager.EngineSelection {
+    var logName: String { "\(mode.rawValue)/\(onDeviceModel.rawValue)" }
 }
 
 // MARK: - Testing Support
