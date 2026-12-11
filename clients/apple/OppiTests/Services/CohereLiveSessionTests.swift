@@ -194,6 +194,45 @@ struct CohereTextAgreementTests {
         #expect(comma.committedText == "你好，世界")
     }
 
+    /// A Chinese or Japanese session (the keyboard's language) still gets English speech:
+    /// its words keep the spaces the decoder wrote, in committed, shown and tail text.
+    @Test func englishInACharacterSessionKeepsItsSpaces() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: true)
+        agreement.apply("hello there")
+        agreement.apply("hello there how are")
+        agreement.apply("hello there how are you doing")
+        #expect(agreement.shownText == "hello there how are you doing")
+        #expect(agreement.settledText == "hello there how are you doing")
+        #expect(agreement.committedText + agreement.shownTail == "hello there how are you doing")
+        #expect(agreement.committedText.hasPrefix("hello there how"))
+    }
+
+    @Test func mixedChineseAndEnglishInACharacterSessionKeepsTheLatinSpaces() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: true)
+        agreement.apply("我们 use")
+        agreement.apply("我们 use the new")
+        agreement.apply("我们 use the new build 好吗")
+        #expect(agreement.shownText == "我们 use the new build 好吗")
+        #expect(agreement.committedText == "我们 use the ne")
+        #expect(CohereTextAgreement.units("我们 use", characterMode: true) == ["我", "们", "u", "s", "e"])
+    }
+
+    @Test("A live take in a Chinese session keeps an English phrase's spaces")
+    func liveChineseSessionKeepsEnglishSpaces() async throws {
+        let engine = FakeLiveEngine { _, _ in
+            CohereWindowResult(text: "we ship the fix today", tokens: [1, 2, 3])
+        }
+        let session = CohereLiveSession(engine: engine, language: "zh", mode: "clean")
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+        var last: String?
+        for _ in 0 ..< 6 {
+            session.enqueueAudio(loud)
+            if let step = try await session.stepIfReady() { last = step.fullText }
+        }
+        #expect(last == "we ship the fix today")
+        #expect(await session.finalText() == "we ship the fix today")
+    }
+
     @Test func aChineseRunInAnEnglishTakeAnchorsPerCharacterAndIsNotCommittedTwice() {
         var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
         agreement.apply("adult pornography. 很多人认为它们", forced: true, releasingHeld: true)

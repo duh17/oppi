@@ -174,28 +174,26 @@ public struct CohereTextAgreement: Sendable {
     }
 
     /// Word units, or characters for Chinese and Japanese. A Han, kana or Hangul
-    /// character is a unit in a word session too. A character unit carries its
-    /// trailing punctuation, so a mark is never a unit of its own: its normalized
-    /// form would be empty and it would match any other mark.
+    /// character is a unit in a word session too. A unit carries its trailing
+    /// punctuation, so a mark is a unit of its own only when the decoder wrote a space
+    /// before it; its normalized form is then empty, and it agrees with any other such mark.
     static func units(_ text: String, characterMode: Bool) -> [String] {
         pieces(text, characterMode: characterMode).map(\.text)
     }
 
+    /// Each whitespace-separated run keeps the gap the decoder wrote before it, in either
+    /// mode: an English phrase in a Chinese or Japanese session keeps its spaces.
     private static func pieces(_ text: String, characterMode: Bool) -> [Unit] {
         var units: [Unit] = []
-        if characterMode {
-            appendUnits(of: Substring(text), spaced: false, characterMode: true, to: &units)
-            return units
-        }
         for (index, word) in text.split(whereSeparator: \.isWhitespace).enumerated() {
-            appendUnits(of: word, spaced: index == 0 ? nil : true, characterMode: false, to: &units)
+            appendUnits(of: word, spaced: index == 0 ? nil : true, characterMode: characterMode, to: &units)
         }
         return units
     }
 
-    /// Splits one run into units: every character in character mode, otherwise
-    /// each Han, kana or Hangul character and each run of other letters and digits.
-    /// Only the first unit can follow a space; in character mode none does.
+    /// Splits one whitespace-free run into units: every character in character mode,
+    /// otherwise each Han, kana or Hangul character and each run of other letters and
+    /// digits. Only the run's first unit can follow a space.
     private static func appendUnits(
         of text: Substring,
         spaced: Bool?,
@@ -224,9 +222,8 @@ public struct CohereTextAgreement: Sendable {
         }
     }
 
-    /// The units as text: each gap the decoder wrote, so never a space in character
-    /// mode. Between two decodes, a space unless the letters on both sides are Han,
-    /// kana or Hangul.
+    /// The units as text: each gap the decoder wrote. Between two decodes, a space
+    /// unless the letters on both sides are Han, kana or Hangul.
     private static func text(_ units: [Unit]) -> String {
         var text = ""
         var previous: Unit?
