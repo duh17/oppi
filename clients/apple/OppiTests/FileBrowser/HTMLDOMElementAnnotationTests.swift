@@ -426,10 +426,15 @@ struct HTMLDOMElementAnnotationTests {
         try await assertPickHitsMarker(in: fixture, controller: controller)
 
         let beforeScroll = try await cssRect(id: "marker", in: fixture.view)
-        fixture.view.webViewForTesting.scrollView.setContentOffset(CGPoint(x: 0, y: 36), animated: false)
+        let scrollView = fixture.view.webViewForTesting.scrollView
+        _ = await waitUntil { scrollView.contentSize.height > scrollView.bounds.height }
+        scrollView.setContentOffset(CGPoint(x: 0, y: 36), animated: false)
         try await waitForViewport(in: fixture.view) { ($0["scrollY"] ?? 0) > 4 }
         let scrolled = try await cssRect(id: "marker", in: fixture.view)
-        #expect(scrolled.origin.y < beforeScroll.origin.y - 4, "scroll did not move the marker. before \(beforeScroll) after \(scrolled)")
+        #expect(
+            scrolled.origin.y < beforeScroll.origin.y - 4,
+            "scroll did not move the marker. before \(beforeScroll) after \(scrolled) contentSize \(scrollView.contentSize) contentOffset \(scrollView.contentOffset)"
+        )
         try await assertPickHitsMarker(in: fixture, controller: controller)
 
         let unzoomed = try await resetViewport(in: fixture.view)

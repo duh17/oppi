@@ -24,6 +24,18 @@ enum TestLaunchContract {
     static let animationsKey = "\(AppIdentifiers.subsystem).test.animations"
     static let appliedTokenKey = "\(AppIdentifiers.subsystem).test.appliedResetToken"
 
+    /// Pooled simulators stay booted across runs and keep whatever hardware
+    /// orientation an earlier UI/E2E run left in `backboardd` (even when a
+    /// cancelled gate kills the run before teardown). Hosted unit tests
+    /// (`XCTestConfigurationFilePath` is only set in the app process for unit
+    /// test bundles, never for XCUITest targets) expect a portrait phone scene
+    /// with zero horizontal safe-area insets, so pin the host to portrait.
+    static func supportedInterfaceOrientations(
+        environment: [String: String] = ProcessInfo.processInfo.environment
+    ) -> UIInterfaceOrientationMask {
+        environment["XCTestConfigurationFilePath"] != nil ? .portrait : .all
+    }
+
     /// First thing at launch, before any store reads defaults or any scene mounts.
     @MainActor
     static func applyAtLaunch(defaults: UserDefaults = .standard) {

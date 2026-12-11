@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import UIKit
 @testable import Oppi
 
 @MainActor
@@ -106,5 +107,21 @@ struct TestLaunchContractTests {
 
         #expect(defaults.double(forKey: "reader.speed") == 1.5)
         #expect(FileManager.default.fileExists(atPath: directory.path))
+    }
+
+    @Test func hostedUnitTestsPinHostOrientationToPortrait() throws {
+        #expect(
+            TestLaunchContract.supportedInterfaceOrientations(
+                environment: ["XCTestConfigurationFilePath": "/tmp/run.xctestconfiguration"]
+            ) == .portrait
+        )
+        #expect(TestLaunchContract.supportedInterfaceOrientations(environment: [:]) == .all)
+
+        let delegate = try #require(UIApplication.shared.delegate as? AppDelegate)
+        #expect(delegate.application(UIApplication.shared, supportedInterfaceOrientationsFor: nil) == .portrait)
+        let scene = try #require(
+            UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+        )
+        #expect(scene.effectiveGeometry.interfaceOrientation.isPortrait)
     }
 }

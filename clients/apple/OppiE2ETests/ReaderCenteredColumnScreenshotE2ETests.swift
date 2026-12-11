@@ -37,9 +37,9 @@ final class ReaderCenteredColumnScreenshotE2ETests: E2ETestCase {
     """
 
     func testIPadLandscapeReaderCentersProseAndWidensTheTable() throws {
+        try XCTSkipUnless(min(app.frame.width, app.frame.height) >= 700, "needs the iPad device profile")
         XCUIDevice.shared.orientation = .landscapeLeft
         waitForLandscape()
-        try XCTSkipUnless(min(app.frame.width, app.frame.height) >= 700, "needs the iPad device profile")
         let reader = try openFixtureInFullScreenReader()
         try saveLabScreenshot(name: "reader-centered-column-ipad-landscape")
 

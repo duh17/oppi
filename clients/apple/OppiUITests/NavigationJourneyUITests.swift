@@ -530,6 +530,9 @@ final class NavigationJourneyUITests: XCTestCase, PreviewUITestCase {
 
     private func launchShell(orientation: UIDeviceOrientation) {
         XCUIDevice.shared.orientation = orientation
+        if orientation.isLandscape {
+            addTeardownBlock { @MainActor in XCUIDevice.shared.orientation = .portrait }
+        }
         launchPreview(
             screen: "workspace-shell",
             colorScheme: "dark",

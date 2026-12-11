@@ -149,6 +149,15 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
     ) {
         PushRegistration.shared.didFailToRegisterForRemoteNotifications(error: error)
     }
+
+#if DEBUG
+    func application(
+        _ application: UIApplication,
+        supportedInterfaceOrientationsFor window: UIWindow?
+    ) -> UIInterfaceOrientationMask {
+        TestLaunchContract.supportedInterfaceOrientations()
+    }
+#endif
 }
 
 /// The app's one window. Opens incoming URLs and App Intent targets, and

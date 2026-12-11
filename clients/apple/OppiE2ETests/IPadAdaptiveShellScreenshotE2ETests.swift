@@ -292,6 +292,12 @@ final class IPadAdaptiveShellScreenshotE2ETests: E2ETestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) throws {
+        try XCTSkipUnless(
+            min(app.frame.width, app.frame.height) >= 700,
+            "iPad adaptive shell screenshots require an iPad-sized simulator",
+            file: file,
+            line: line
+        )
         XCUIDevice.shared.orientation = .landscapeLeft
 
         let deadline = Date().addingTimeInterval(5)
