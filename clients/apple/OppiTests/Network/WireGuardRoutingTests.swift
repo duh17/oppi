@@ -944,7 +944,10 @@ struct WireGuardRoutingTests {
     }
 
     private func makeCoordinator(store: WireGuardProfileStore, bridge: FakeWireGuardBridge) -> ConnectionCoordinator {
-        let serverStore = ServerStore()
+        // In memory: every suite in the test process shares the simulator
+        // Keychain and pairing index, and a server another suite left there
+        // would join this coordinator's route-change passes.
+        let serverStore = ServerStore(loadServers: { .init(records: [], unreadableIds: []) }, saveServer: { _, _ in })
         serverStore.load()
         let coordinator = ConnectionCoordinator(
             serverStore: serverStore,
