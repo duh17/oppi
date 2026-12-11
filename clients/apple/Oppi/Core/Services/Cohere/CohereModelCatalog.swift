@@ -77,14 +77,8 @@ struct CohereModelSpec: Equatable, Sendable {
     static var nano: Self { CohereModelCatalog.nano }
 }
 
-/// Pinned Cohere model definitions, hardware/locale eligibility, and memory gates.
+/// Pinned Cohere model definitions, hardware/keyboard eligibility, and memory gates.
 enum CohereModelCatalog {
-    /// Languages supported by Cohere Transcribe 2 Nano.
-    /// Chinese is Simplified only (`zh-Hant` and `yue` are excluded).
-    static let supportedLanguageCodes: Set<String> = [
-        "ar", "de", "el", "en", "es", "fr", "it", "ja", "ko", "nl", "pl", "pt", "vi", "zh",
-    ]
-
     /// Traditional Chinese regions excluded when no explicit `Hans` script is set.
     private static let traditionalChineseRegions: Set<String> = ["TW", "HK", "MO"]
 
@@ -180,50 +174,40 @@ enum CohereModelCatalog {
         support.metal4 && support.physicalMemory >= spec.minimumPhysicalMemoryBytes
     }
 
-    /// Returns the Cohere ISO-639-1 language code for `locale`, or nil if unsupported.
+    /// True when Cohere Transcribe 2 Nano knows the keyboard's language (its 14 languages,
+    /// excluding `yue` and Traditional Chinese `zh-Hant` / `TW` / `HK` / `MO`).
     ///
-    /// Supports `ar de el en es fr it ja ko nl pl pt vi zh`; excludes `yue`
-    /// (Cantonese) and Traditional Chinese (`zh-Hant`, `zh-TW`, `zh-HK`, `zh-MO`).
-    static func cohereLanguageCode(for locale: Locale) -> String? {
+    /// Routing gate only: Cohere itself always decodes in auto (`language: nil`) and never
+    /// reads a decode language from the keyboard.
+    static func supports(keyboard locale: Locale) -> Bool {
         let components = Locale.Components(identifier: locale.identifier)
         let languageCode = (components.languageComponents.languageCode?.identifier
             ?? locale.language.languageCode?.identifier)?
             .lowercased()
-        guard let languageCode, supportedLanguageCodes.contains(languageCode) else {
-            return nil
+        guard let languageCode, CohereTokenizer.supportedLanguages.contains(languageCode) else {
+            return false
         }
 
         if languageCode == "zh" {
             let script = (components.languageComponents.script?.identifier
                 ?? locale.language.script?.identifier)?
                 .lowercased()
-            if script == "hant" {
-                return nil
-            }
-            if script == "hans" {
-                return "zh"
-            }
-            // No explicit script: reject Traditional Chinese regions (TW/HK/MO).
+            if script == "hant" { return false }
+            if script == "hans" { return true }
             let region = (components.languageComponents.region?.identifier
                 ?? locale.region?.identifier)?
                 .uppercased()
             if let region, traditionalChineseRegions.contains(region) {
-                return nil
+                return false
             }
-            // Defensive check on raw BCP-47 tokens in case a caller passed a non-canonical tag.
             let tokens = locale.identifier
                 .lowercased()
                 .split(whereSeparator: { $0 == "-" || $0 == "_" })
             if tokens.contains("hant") {
-                return nil
+                return false
             }
         }
 
-        return languageCode
-    }
-
-    /// True when Cohere Transcribe 2 Nano supports dictating in `locale`.
-    static func supports(locale: Locale) -> Bool {
-        cohereLanguageCode(for: locale) != nil
+        return true
     }
 }

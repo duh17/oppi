@@ -151,9 +151,9 @@ struct CohereTextAgreementTests {
     }
 
     @Test func chineseAgreesOnCharactersAndHoldsOneCharacter() {
-        #expect(CohereTextAgreement.usesCharacters(language: "Chinese", sample: "甚至"))
-        #expect(CohereTextAgreement.usesCharacters(language: "zh", sample: ""))
-        #expect(!CohereTextAgreement.usesCharacters(language: "English", sample: "even so"))
+        #expect(CohereTextAgreement.charactersForLanguage("Chinese") == true)
+        #expect(CohereTextAgreement.charactersForLanguage("zh") == true)
+        #expect(CohereTextAgreement.charactersForLanguage("English") == false)
         var agreement = CohereTextAgreement(holdback: 1, characterMode: true)
         #expect(agreement.apply("甚至").isEmpty)
         #expect(agreement.apply("甚至出") == "甚")
@@ -163,13 +163,12 @@ struct CohereTextAgreementTests {
     }
 
     @Test func unhintedJapaneseAgreesOnKanaCharactersAndHoldsOneCharacter() {
-        #expect(CohereTextAgreement.usesCharacters(language: nil, sample: "おはようございます"))
-        #expect(CohereTextAgreement.usesCharacters(language: nil, sample: "今日は良い天気です。"))
+        #expect(CohereTextAgreement.charactersForLanguage(nil) == nil)
         #expect(
-            CohereTextAgreement.units("今日は良い天気です。", characterMode: true)
+            CohereTextAgreement.units("今日は良い天気です。", characterMode: false)
                 == ["今", "日", "は", "良", "い", "天", "気", "で", "す。"]
         )
-        var agreement = CohereTextAgreement(holdback: 1, characterMode: true)
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
         #expect(agreement.apply("おはよう").isEmpty)
         #expect(agreement.apply("おはようございます") == "おはよ")
         #expect(agreement.committedText == "おはよ")
@@ -233,6 +232,152 @@ struct CohereTextAgreementTests {
         #expect(await session.finalText() == "we ship the fix today")
     }
 
+    @Test("Auto language opening in English then switching to Chinese commits Han per character and keeps Latin spaces")
+    func autoLanguageEnglishThenChineseCommitsHanPerCharacterAndKeepsLatinSpaces() async throws {
+        // Steps 0..1: preview (< 0.5 s speech). Step 2: English decides word mode and commits.
+        // Steps 3..6: switch to Chinese; sliding window overlaps >= 2 committed units and Han agrees per character.
+        let windows = [
+            "we ship",
+            "we ship the fix",
+            "we ship the fix today",
+            "ship the fix today 很多人",
+            "the fix today 很多人认为",
+            "很多人认为它们并非",
+            "人认为它们并非恐龙",
+        ]
+        let engine = FakeLiveEngine { index, _ in
+            let text = windows[min(index, windows.count - 1)]
+            return CohereWindowResult(text: text, tokens: [1, 2])
+        }
+        let session = CohereLiveSession(engine: engine, language: nil, mode: "clean")
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+        // First chunk alone is below the 2-slice opening gate; feed 8 chunks so steps 0..6 decode.
+        for _ in 0 ..< 8 {
+            _ = try await session.processChunk(loud)
+        }
+
+        let calls = await engine.windowCalls
+        #expect(calls.count == 7)
+        #expect(calls.allSatisfy { $0.language == nil })
+        let committed = await session.committedSegmentText()
+        #expect(committed == "we ship the fix today 很多人认为它们并")
+        #expect(await session.finalText() == "we ship the fix today 很多人认为它们并非恐龙")
+    }
+
+    @Test("Auto language opening in Chinese then switching to English keeps Latin spaces and agrees per word")
+    func autoLanguageChineseThenEnglishKeepsLatinSpaces() async throws {
+        // Steps 0..1: preview (< 0.5 s speech). Step 2: Chinese commits per character in word mode.
+        // Steps 3..6: speech switches to English; Latin agrees per whole word with spaces kept.
+        let windows = [
+            "我们今天",
+            "我们今天发布",
+            "我们今天发布新版本",
+            "天发布新版本 we ship",
+            "新版本 we ship the",
+            "本 we ship the fix",
+            "we ship the fix today",
+        ]
+        let engine = FakeLiveEngine { index, _ in
+            let text = windows[min(index, windows.count - 1)]
+            return CohereWindowResult(text: text, tokens: [1, 2])
+        }
+        let session = CohereLiveSession(engine: engine, language: nil, mode: "clean")
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+        var lastFullText = ""
+        for _ in 0 ..< 8 {
+            let step = try await session.processChunk(loud)
+            if step.didDecode { lastFullText = step.fullText }
+        }
+
+        let calls = await engine.windowCalls
+        #expect(calls.count == 7)
+        #expect(calls.allSatisfy { $0.language == nil })
+        #expect(await session.committedSegmentText() == "我们今天发布新版本 we ship the")
+        #expect(lastFullText == "我们今天发布新版本 we ship the fix today")
+        #expect(await session.finalText() == "我们今天发布新版本 we ship the fix today")
+    }
+
+    @Test("Auto language whose first commit-eligible window decodes kana then English keeps every space")
+    func autoLanguageOpeningKanaHallucinationThenEnglishKeepsEverySpace() async throws {
+        // Reproduces the LibriSpeech regression where step 2 (0.64 s) hallucinated "はい。".
+        // Auto stays in word mode, so subsequent English never loses its inter-word spaces.
+        let windows = [
+            "Yeah.",
+            "Yeah.",
+            "はい。",
+            "Hester",
+            "Hester Prynne went",
+            "Hester Prynne went one day",
+            "Hester Prynne went one day to the mansion",
+        ]
+        let engine = FakeLiveEngine { index, _ in
+            let text = windows[min(index, windows.count - 1)]
+            return CohereWindowResult(text: text, tokens: [1, 2])
+        }
+        let session = CohereLiveSession(engine: engine, language: nil, mode: "clean")
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+        var lastFullText = ""
+        for _ in 0 ..< 8 {
+            let step = try await session.processChunk(loud)
+            if step.didDecode { lastFullText = step.fullText }
+        }
+
+        let calls = await engine.windowCalls
+        #expect(calls.count == 7)
+        #expect(calls.allSatisfy { $0.language == nil })
+        #expect(await session.committedSegmentText() == "Hester Prynne went one")
+        #expect(lastFullText == "Hester Prynne went one day to the mansion")
+        #expect(await session.finalText() == "Hester Prynne went one day to the mansion")
+    }
+
+    @Test("Pure Chinese and pure Japanese under auto agree and display identically to explicit character mode")
+    func autoLanguagePureChineseAndJapaneseMatchCharacterMode() async throws {
+        let cases: [(language: String, windows: [String])] = [
+            (
+                "zh",
+                [
+                    "我们今天",
+                    "我们今天发布",
+                    "我们今天发布新版本",
+                    "天发布新版本，准备好了",
+                    "新版本，准备好了吗？",
+                ]
+            ),
+            (
+                "ja",
+                [
+                    "おはよう",
+                    "おはようございます",
+                    "おはようございます。今日は",
+                    "ざいます。今日は良い天気",
+                    "今日は良い天気ですね。",
+                ]
+            ),
+        ]
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+
+        for (explicitLanguage, windows) in cases {
+            let autoEngine = FakeLiveEngine { index, _ in
+                CohereWindowResult(text: windows[min(index, windows.count - 1)], tokens: [1, 2])
+            }
+            let explicitEngine = FakeLiveEngine { index, _ in
+                CohereWindowResult(text: windows[min(index, windows.count - 1)], tokens: [1, 2])
+            }
+            let autoSession = CohereLiveSession(engine: autoEngine, language: nil, mode: "clean")
+            let explicitSession = CohereLiveSession(engine: explicitEngine, language: explicitLanguage, mode: "clean")
+
+            for _ in 0 ..< (windows.count + 1) {
+                let autoStep = try await autoSession.processChunk(loud)
+                let explicitStep = try await explicitSession.processChunk(loud)
+                #expect(autoStep.committedText == explicitStep.committedText, "\(explicitLanguage) step \(autoStep.stepIndex)")
+                #expect(autoStep.activeText == explicitStep.activeText, "\(explicitLanguage) step \(autoStep.stepIndex)")
+                #expect(autoStep.fullText == explicitStep.fullText, "\(explicitLanguage) step \(autoStep.stepIndex)")
+            }
+            #expect(await autoSession.committedSegmentText() == explicitSession.committedSegmentText())
+            #expect(await autoSession.finalText() == explicitSession.finalText())
+        }
+    }
+
     @Test func aChineseRunInAnEnglishTakeAnchorsPerCharacterAndIsNotCommittedTwice() {
         var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
         agreement.apply("adult pornography. 很多人认为它们", forced: true, releasingHeld: true)
@@ -265,10 +410,6 @@ struct CohereTextAgreementTests {
         #expect(CohereTextAgreement.charactersForLanguage("ja-JP") == true)
         #expect(CohereTextAgreement.charactersForLanguage("Chinese") == true)
         #expect(CohereTextAgreement.charactersForLanguage("EN") == false)
-        #expect(CohereTextAgreement.usesCharacters(language: nil, sample: "今日は 良い天気です"))
-        #expect(!CohereTextAgreement.usesCharacters(language: nil, sample: "ChatGPT 的 API"))
-        #expect(!CohereTextAgreement.usesCharacters(language: "en-US", sample: "おはよう"))
-        #expect(CohereTextAgreement.usesCharacters(language: "zh-CN", sample: "hello"))
     }
 
     @Test func aDiscardedPreviewLeavesNoTail() {

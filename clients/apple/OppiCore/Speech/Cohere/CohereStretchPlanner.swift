@@ -11,12 +11,16 @@
 //
 // - a word stretch: the session language (auto in a Chinese, Japanese or Korean
 //   session, where its words are most likely another language);
-// - a character stretch: Korean when it holds Hangul with no kana, Japanese when it holds
-//   kana and Japanese is a candidate, the only candidate when there is one, otherwise the
-//   CJK-capable candidates among the session language and the device's preferred languages
-//   (never a Latin-script session language), falling back to zh/ja for Han, ko for Hangul,
-//   and ja for kana when none are configured. Script alone cannot tell Japanese from
-//   Chinese: live text can write Japanese speech in Han characters with no kana.
+// - a character stretch: Korean when it holds decisive Hangul (>= 4 distinct Hangul
+//   characters and >= 20% of its distinct CJK characters) without decisive kana, Japanese
+//   when it holds decisive kana without decisive Hangul and Japanese is a candidate, the
+//   only candidate when there is one, otherwise the CJK-capable candidates among the session
+//   language and the device's preferred languages (never a Latin-script session language,
+//   adding ja when kana appeared, ko when Hangul appeared, and zh when non-decisive Han
+//   appeared), falling back to zh/ja for Han (plus ko if Hangul appeared), ko for decisive
+//   Hangul, and ja for decisive kana when none are configured. Script alone cannot tell
+//   Japanese from Chinese: live text can write Japanese speech in Han characters with no
+//   kana, and a stray kana or Hangul character in noisy Chinese must not skip scoring.
 //
 // Pure: timed words and audio in, stretches out. `CohereSegmentedFinalPass` decodes
 // and joins them.
@@ -56,6 +60,12 @@ public enum CohereStretchPlanner {
     static let characterSessionLanguages: Set<String> = ["ja", "ko", "zh"]
     /// Frame over which the quietest cut point is measured.
     static let quietFrameSamples = 160
+    /// Minimum distinct kana or Hangul characters in a character stretch to decide Japanese or
+    /// Korean without model scoring, set from the auto-language gate measurement.
+    static let minimumDecisiveScriptCharacters = 4
+    /// Minimum share (1 / 5 = 20%) of a stretch's distinct CJK characters that must be kana or
+    /// Hangul to decide Japanese or Korean without scoring.
+    static let minimumDecisiveScriptDenominator = 5
 
     /// The CJK-capable languages a character stretch may be: the session language, then the
     /// device's preferred languages the model supports in Han, kana or Hangul, without
@@ -96,10 +106,11 @@ public enum CohereStretchPlanner {
             cuts.append(quietestPoint(in: gap, of: samples, after: cuts.last ?? 0))
         }
         let bounds = [0] + cuts + [samples.count]
-        return runs.indices.map { index in
+        let counted = withScriptCounts(runs, bounds: bounds, words: words, sampleRate: sampleRate)
+        return counted.indices.map { index in
             CohereStretch(
                 range: bounds[index] ..< bounds[index + 1],
-                language: language(of: runs[index], session: sessionLanguage, candidates: candidates)
+                language: language(of: counted[index], session: sessionLanguage, candidates: candidates)
             )
         }
     }
@@ -108,7 +119,7 @@ public enum CohereStretchPlanner {
         if !run.characters {
             return .decided(session.flatMap { characterSessionLanguages.contains($0) ? nil : $0 })
         }
-        if run.hasHangul, !run.hasKana { return .decided("ko") }
+        if run.hasDecisiveHangul, !run.hasDecisiveKana { return .decided("ko") }
         var pool: [String] = []
         for candidate in candidates
         where characterSessionLanguages.contains(candidate)
@@ -118,18 +129,103 @@ public enum CohereStretchPlanner {
         }
         if pool.isEmpty {
             pool = fallbackCandidates(for: run)
+        } else {
+            if run.kanaCount > 0, !pool.contains("ja"), pool.count < maximumCandidates {
+                pool.append("ja")
+            }
+            if run.hangulCount > 0, !pool.contains("ko"), pool.count < maximumCandidates {
+                pool.append("ko")
+            }
+            if run.hanCount > 0, !run.hasDecisiveKana, !run.hasDecisiveHangul,
+               !pool.contains("zh"), pool.count < maximumCandidates {
+                pool.append("zh")
+            }
         }
-        if run.hasKana, pool.contains("ja") { return .decided("ja") }
+        if run.hasDecisiveKana, !run.hasDecisiveHangul, pool.contains("ja") { return .decided("ja") }
         return pool.count < 2 ? .decided(pool.first) : .candidates(pool)
     }
 
     private static func fallbackCandidates(for run: Run) -> [String] {
-        switch (run.hasKana, run.hasHangul) {
+        switch (run.hasDecisiveKana, run.hasDecisiveHangul) {
         case (true, true): ["ja", "ko"]
         case (true, false): ["ja"]
         case (false, true): ["ko"]
-        case (false, false): ["zh", "ja"]
+        case (false, false): run.hangulCount > 0 ? ["zh", "ja", "ko"] : ["zh", "ja"]
         }
+    }
+
+    /// Counts distinct Han/kana/Hangul characters from `words` falling within each character
+    /// stretch's audio bounds, deduplicating overlapping time spans from repeated live windows
+    /// so one spoken character seen across multiple steps is counted once. When a later window
+    /// produces a longer timing overlapping an earlier cut-off edge word, the longer timing
+    /// replaces the overlapping earlier entries.
+    private static func withScriptCounts(
+        _ runs: [Run],
+        bounds: [Int],
+        words: [CohereTimedWord],
+        sampleRate: Int
+    ) -> [Run] {
+        struct CountedWord {
+            let span: Range<Double>
+            let cjk: Int
+            let kana: Int
+            let hangul: Int
+            var duration: Double { span.upperBound - span.lowerBound }
+        }
+
+        var entries = [[CountedWord]](repeating: [], count: runs.count)
+        let rate = Double(sampleRate)
+        for word in words {
+            var cjk = 0
+            var kana = 0
+            var hangul = 0
+            for character in word.text where character.isLetter && CohereTextAgreement.isCharacterScript(character) {
+                cjk += 1
+                if CohereTextAgreement.isKana(character) { kana += 1 }
+                if CohereTextAgreement.isHangul(character) { hangul += 1 }
+            }
+            guard cjk > 0 else { continue }
+            let wordEnd = max(word.start, word.end)
+            let midpoint = (word.start + wordEnd) / 2
+            guard let index = runs.indices.first(where: { index in
+                guard runs[index].characters else { return false }
+                let lower = Double(bounds[index]) / rate
+                let upper = Double(bounds[index + 1]) / rate
+                let isLast = index == runs.count - 1
+                return midpoint >= lower && (midpoint < upper || (isLast && midpoint <= upper))
+            }) else { continue }
+
+            let span = word.start ..< max(wordEnd, word.start + 0.001)
+            let candidate = CountedWord(span: span, cjk: cjk, kana: kana, hangul: hangul)
+            let overlappingIndices = entries[index].indices.filter { existingIndex in
+                let existing = entries[index][existingIndex].span
+                return existing.lowerBound < span.upperBound && span.lowerBound < existing.upperBound
+            }
+            if overlappingIndices.isEmpty {
+                entries[index].append(candidate)
+            } else {
+                let coveredDuration = overlappingIndices.reduce(0.0) { $0 + entries[index][$1].duration }
+                let coveredCjk = overlappingIndices.reduce(0) { $0 + entries[index][$1].cjk }
+                let shouldReplace = candidate.duration > coveredDuration
+                    || (candidate.duration == coveredDuration && candidate.cjk > coveredCjk)
+                if shouldReplace {
+                    for existingIndex in overlappingIndices.reversed() {
+                        entries[index].remove(at: existingIndex)
+                    }
+                    entries[index].append(candidate)
+                }
+            }
+        }
+
+        var counted = runs
+        for index in counted.indices {
+            for entry in entries[index] {
+                counted[index].characterCount += entry.cjk
+                counted[index].kanaCount += entry.kana
+                counted[index].hangulCount += entry.hangul
+            }
+        }
+        return counted
     }
 
     // MARK: - Runs
@@ -138,8 +234,23 @@ public enum CohereStretchPlanner {
         var characters: Bool
         var start: Double
         var end: Double
-        var hasKana: Bool
-        var hasHangul: Bool
+        var characterCount = 0
+        var kanaCount = 0
+        var hangulCount = 0
+
+        var hanCount: Int {
+            max(0, characterCount - kanaCount - hangulCount)
+        }
+
+        var hasDecisiveKana: Bool {
+            kanaCount >= CohereStretchPlanner.minimumDecisiveScriptCharacters
+                && kanaCount * CohereStretchPlanner.minimumDecisiveScriptDenominator >= characterCount
+        }
+
+        var hasDecisiveHangul: Bool {
+            hangulCount >= CohereStretchPlanner.minimumDecisiveScriptCharacters
+                && hangulCount * CohereStretchPlanner.minimumDecisiveScriptDenominator >= characterCount
+        }
     }
 
     /// Runs of frames in one script. Each word votes for its script (that of most of its
@@ -150,18 +261,12 @@ public enum CohereStretchPlanner {
         let frames = Int((last / frameSeconds).rounded(.up))
         var characterVotes = [Int](repeating: 0, count: frames)
         var wordVotes = [Int](repeating: 0, count: frames)
-        var kana = [Bool](repeating: false, count: frames)
-        var hangul = [Bool](repeating: false, count: frames)
         for word in words {
             var characters = 0
             var others = 0
-            var hasKana = false
-            var hasHangul = false
             for character in word.text where character.isLetter {
                 if CohereTextAgreement.isCharacterScript(character) {
                     characters += 1
-                    hasKana = hasKana || CohereTextAgreement.isKana(character)
-                    hasHangul = hasHangul || CohereTextAgreement.isHangul(character)
                 } else {
                     others += 1
                 }
@@ -172,8 +277,6 @@ public enum CohereStretchPlanner {
             for frame in first ..< end {
                 if characters > others {
                     characterVotes[frame] += 1
-                    kana[frame] = kana[frame] || hasKana
-                    hangul[frame] = hangul[frame] || hasHangul
                 } else {
                     wordVotes[frame] += 1
                 }
@@ -192,20 +295,14 @@ public enum CohereStretchPlanner {
             guard characterCount != wordCount else { continue }
             let characters = characterCount > wordCount
             let start = Double(frame) * frameSeconds
-            let hasKana = characters && kana[frame]
-            let hasHangul = characters && hangul[frame]
             if var run = runs.last, run.characters == characters, previousFrame == frame - 1 {
                 run.end = start + frameSeconds
-                run.hasKana = run.hasKana || hasKana
-                run.hasHangul = run.hasHangul || hasHangul
                 runs[runs.count - 1] = run
             } else {
                 runs.append(Run(
                     characters: characters,
                     start: start,
-                    end: start + frameSeconds,
-                    hasKana: hasKana,
-                    hasHangul: hasHangul
+                    end: start + frameSeconds
                 ))
             }
             previousFrame = frame
@@ -227,8 +324,6 @@ public enum CohereStretchPlanner {
         for run in runs where run.end - run.start >= minimumStretchSeconds {
             if var last = stretches.last, last.characters == run.characters {
                 last.end = run.end
-                last.hasKana = last.hasKana || run.hasKana
-                last.hasHangul = last.hasHangul || run.hasHangul
                 stretches[stretches.count - 1] = last
             } else {
                 stretches.append(run)

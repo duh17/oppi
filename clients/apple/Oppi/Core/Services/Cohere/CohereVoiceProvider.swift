@@ -219,18 +219,18 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         loadTask = nil
     }
 
-    func prewarm(context: VoiceProviderContext) async throws {
+    func prewarm(context _: VoiceProviderContext) async throws {
         DictationMicWatch.shared.begin(.prewarm)
         defer { DictationMicWatch.shared.end(.prewarm) }
-        let modelDir = try readyModelDirectory(for: context)
+        let modelDir = try readyModelDirectory()
         _ = try await ensureEngineLoaded(from: modelDir)
         scheduleIdleUnloadIfInactive()
     }
 
     /// Returns without loading: the take starts its mic at once, and its live pipeline loads
     /// (or joins the load of) the model while the take buffer keeps the audio.
-    func prepareSession(context: VoiceProviderContext) async throws -> VoiceProviderPreparation {
-        let modelDir = try readyModelDirectory(for: context)
+    func prepareSession(context _: VoiceProviderContext) async throws -> VoiceProviderPreparation {
+        let modelDir = try readyModelDirectory()
         let path: TelemetryTag.ModelPath = if loadedEngine != nil, loadedModelDirectory == modelDir {
             .warmCache
         } else if loadTask != nil {
@@ -240,36 +240,32 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         }
         return VoiceProviderPreparation(
             audioFormat: Self.targetAudioFormat,
-            transcriptionLocale: context.locale,
+            transcriptionLocale: nil,
             modelPath: path,
             provider: Self.providerTelemetry(spec: modelStore.spec)
         )
     }
 
-    private func readyModelDirectory(for context: VoiceProviderContext) throws -> URL {
+    private func readyModelDirectory() throws -> URL {
         guard let modelDir = modelStore.readyModelDirectory else {
             throw CohereEngineError.modelNotReady
-        }
-        guard CohereModelCatalog.supports(locale: context.locale) else {
-            throw VoiceInputError.localeNotSupported(context.locale.identifier(.bcp47))
         }
         return modelDir
     }
 
     func makeSession(
         context: VoiceProviderContext,
-        preparation: VoiceProviderPreparation
+        preparation _: VoiceProviderPreparation
     ) throws -> any VoiceTranscriptionSession {
         activeSessionCount += 1
         idleUnloadTask?.cancel()
         idleUnloadTask = nil
 
-        let locale = preparation.transcriptionLocale ?? context.locale
-        let language = CohereModelCatalog.cohereLanguageCode(for: locale)
-
+        // Cohere auto-detects the spoken language (`language: nil`), ignoring keyboard
+        // and device locale; `context.locale` is kept only for the Apple offline fallback.
         let session = CohereSession(
-            locale: locale,
-            languageSplit: CohereLanguageSplit(sessionLanguage: language, preferredLanguages: preferredLanguages()),
+            locale: context.locale,
+            languageSplit: CohereLanguageSplit(preferredLanguages: preferredLanguages()),
             contextualStrings: context.contextualStrings,
             lateContextualStrings: context.lateContextualStrings,
             liveConfig: liveConfig,
@@ -932,7 +928,7 @@ final class CohereSession: VoiceTranscriptionSession {
         let live = CohereLiveSession(
             engine: engine,
             config: liveConfig,
-            language: languageSplit.sessionLanguage,
+            language: nil,
             mode: Self.transcriptMode,
             wordTimer: wordTimer
         )

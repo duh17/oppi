@@ -281,14 +281,6 @@ public struct CohereTextAgreement: Sendable {
         return CohereTokenizer.noSpaceLanguages.contains(code)
     }
 
-    /// Whether a transcript is written without word separators. An explicit
-    /// language decides; only an unhinted session falls back to what the sample
-    /// looks like, and that decision waits for a commit-eligible window (the
-    /// caller's job), because a short window's decode is a guess.
-    public static func usesCharacters(language: String?, sample: String) -> Bool {
-        charactersForLanguage(language) ?? CohereTokenizer.isMostlyChineseOrJapanese(sample)
-    }
-
     /// Comparison form of a unit: casefolded, without punctuation.
     static func normalized(_ units: [String]) -> [String] {
         units.map { unit in

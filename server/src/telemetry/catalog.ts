@@ -602,7 +602,7 @@ const TAGS = {
     description:
       "Client voice input engine: Apple SpeechTranscriber, Apple DictationTranscriber, server dictation, or on-device Cohere.",
   },
-  locale: { kind: "name", description: "BCP 47 dictation locale." },
+  locale: { kind: "name", description: "BCP 47 keyboard locale (Apple) or auto (Cohere, server)." },
   opener: {
     kind: "enum",
     values: ["prewarm", "model_load", "settings_preview", "ready_at_mic", "unknown"],

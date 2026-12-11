@@ -195,4 +195,23 @@ extension VoiceInputManager {
         default: return langCode.uppercased().prefix(2).description
         }
     }
+
+    /// Language mark shown on the mic button: the keyboard code for Apple on-device takes,
+    /// or nil for engines that detect the spoken language (Cohere, server dictation).
+    static func activeLanguageLabel(for engine: TranscriptionEngine, keyboardLocale: Locale) -> String? {
+        switch engine {
+        case .cohere, .serverDictation: nil
+        case .modernSpeech, .classicDictation: languageLabel(for: keyboardLocale)
+        }
+    }
+
+    /// Value reported in the `locale` telemetry tag: `"auto"` for engines that detect the
+    /// spoken language (Cohere and server dictation), or the resolved keyboard BCP-47 locale
+    /// for Apple on-device dictation.
+    static func telemetryLocale(for engine: TranscriptionEngine, keyboardLocale: Locale) -> String {
+        switch engine {
+        case .cohere, .serverDictation: "auto"
+        case .modernSpeech, .classicDictation: keyboardLocale.identifier(.bcp47)
+        }
+    }
 }

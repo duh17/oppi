@@ -284,7 +284,6 @@ public actor CohereLiveSession {
     private var timedPosition = 0
     private var windowStart = 0
     private var agreement: CohereTextAgreement
-    private var unitsDecided = false
     private var hasSpeech = false
     private var speechLog: [SpeechEntry] = []
     /// Samples the speech gate passed, over the whole session.
@@ -296,8 +295,6 @@ public actor CohereLiveSession {
     /// Session samples the gate never counts as speech: the ready haptic's 250 ms.
     private var gateMuted = 0 ..< 0
     static let readyHapticSamples = CohereAudioFrontEnd.sampleRate / 4
-    /// Units the first agreement withdrew before the session settled on words or characters.
-    private var retractedBeforeUnitsDecided = 0
     private var lastStepResult: CohereLiveStepResult
     /// Whether the last decode had enough speech to commit.
     private var lastStepCommitted = false
@@ -339,12 +336,12 @@ public actor CohereLiveSession {
         self.minimumOpeningSpeechRun = 2 * stepSamples
         self.maxNewTokens = max(32, Int(config.windowSec * 32))
 
-        if let characters = CohereTextAgreement.charactersForLanguage(language) {
-            self.agreement = CohereTextAgreement(holdback: config.holdback, characterMode: characters)
-            self.unitsDecided = true
-        } else {
-            self.agreement = CohereTextAgreement(holdback: config.holdback, characterMode: false)
-        }
+        // Explicit Chinese/Japanese sessions use character mode; auto (nil) and all other
+        // sessions use word mode (Han, kana and Hangul characters are still single units).
+        self.agreement = CohereTextAgreement(
+            holdback: config.holdback,
+            characterMode: CohereTextAgreement.charactersForLanguage(language) == true
+        )
         self.lastStepResult = CohereLiveStepResult(
             stepIndex: 0,
             audioEndSample: 0,
@@ -517,7 +514,7 @@ public actor CohereLiveSession {
             stepsCoalesced: stepsCoalesced,
             firstCommittedAudioSeconds: firstCommittedAudioSeconds,
             firstCommittedWallMs: firstCommittedWallMs,
-            retractedWords: retractedBeforeUnitsDecided + agreement.retractedUnits,
+            retractedWords: agreement.retractedUnits,
             speechRatio: audioEnd > 0 ? Double(speechSampleCount) / Double(audioEnd) : nil
         )
     }
@@ -689,14 +686,6 @@ public actor CohereLiveSession {
         let hypothesis = decoded.text
 
         let enoughSpeech = speech(in: windowStart ..< end) >= minimumCommitSpeechSamples
-        if !unitsDecided, enoughSpeech, !hypothesis.isEmpty {
-            retractedBeforeUnitsDecided = agreement.retractedUnits
-            agreement = CohereTextAgreement(
-                holdback: config.holdback,
-                characterMode: CohereTextAgreement.usesCharacters(language: language, sample: hypothesis)
-            )
-            unitsDecided = true
-        }
 
         let units = CohereTextAgreement.units(hypothesis, characterMode: agreement.characterMode)
         let unitStarts = Self.positions(units.map(Self.comparableCount))

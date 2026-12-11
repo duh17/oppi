@@ -116,7 +116,7 @@ struct CohereRoutingGates {
         guard isPlatformEnabled() else { return .platformDisabled }
         guard await isDeviceSupported() else { return .deviceUnsupported }
         guard isModelReady() else { return .modelNotReady }
-        guard CohereModelCatalog.supports(locale: locale) else { return .localeUnsupported }
+        guard CohereModelCatalog.supports(keyboard: locale) else { return .localeUnsupported }
         if !isModelLoaded() {
             guard availableMemoryBytes() >= CohereModelCatalog.requiredAvailableMemoryBytes(for: spec) else {
                 return .insufficientMemory
@@ -158,10 +158,11 @@ final class VoiceInputRouteResolver {
     /// then; otherwise the take goes to the chosen on-device model, which always works
     /// (through Apple at worst), instead of failing.
     ///
-    /// Cohere Nano dictates only when the model is ready, the device supports it, the
-    /// locale is supported (14 languages, excluding `zh-Hant` and `yue`), and memory and
-    /// thermal gates pass. Otherwise the take falls back to Apple (never the server).
-    /// `fallback` is the Apple engine preferred for `locale`.
+    /// Cohere Nano dictates when the model is ready, the device supports it, the keyboard's
+    /// language is one of the 14 Cohere Nano supports (excluding `zh-Hant` and `yue`), and
+    /// memory and thermal gates pass. Cohere itself decodes in auto (`language: nil`),
+    /// ignoring which supported language the keyboard is. Otherwise the take falls back to
+    /// Apple (never the server). `fallback` is the Apple engine preferred for `locale`.
     func resolveRoute(
         selection: AppPreferences.Voice.DictationEngineSelection,
         serverDictationAvailable: Bool = false,

@@ -600,8 +600,8 @@ final class VoiceInputManager {
     private var stoppingPresentation: (text: String, volatileSuffixLength: Int)?
     private(set) var voiceSpectrum: VoiceSpectrumFrame = .zero
 
-    /// Short language code for the active recording session (e.g. "EN", "中").
-    /// Set at recording start from the resolved locale. Nil when not recording.
+    /// Short language code for the active Apple on-device recording session (e.g. "EN", "中").
+    /// Nil when idle or when the engine detects the spoken language (Cohere, server dictation).
     private(set) var activeLanguageLabel: String?
 
     /// Effective engine selected for the current voice session.
@@ -1063,9 +1063,9 @@ final class VoiceInputManager {
     /// Safe to call multiple times — no-ops after first success for the same locale+engine.
     func prewarm(keyboardLanguage: String? = nil, source: String = "unknown") async {
         let locale = Self.resolvedLocale(keyboardLanguage: keyboardLanguage)
-        let localeID = locale.identifier(.bcp47)
         let route = await effectiveRoute(for: locale, connection: serverConnection)
         let engine = route.engine
+        let localeID = Self.telemetryLocale(for: engine, keyboardLocale: locale)
         if let reason = route.cohereFallbackReason {
             logger.info("Cohere prewarm fell back to \(engine.logName) (reason: \(reason.rawValue), locale: \(localeID))")
         }
@@ -1203,9 +1203,9 @@ final class VoiceInputManager {
         let frozenServerId = composerOwner?.serverId
 
         let locale = Self.resolvedLocale(keyboardLanguage: keyboardLanguage)
-        let localeID = locale.identifier(.bcp47)
         let route = await effectiveRoute(for: locale, connection: frozenConnection)
         let engine = route.engine
+        let localeID = Self.telemetryLocale(for: engine, keyboardLocale: locale)
         if let reason = route.cohereFallbackReason {
             logger.info("Cohere take fell back to \(engine.logName) (reason: \(reason.rawValue), locale: \(localeID))")
         }
@@ -1268,7 +1268,7 @@ final class VoiceInputManager {
             throw CancellationError()
         }
 
-        activeLanguageLabel = Self.languageLabel(for: locale)
+        activeLanguageLabel = Self.activeLanguageLabel(for: engine, keyboardLocale: locale)
         // Server dictation streams the microphone to the server's speech backend: nothing is
         // recorded until this device allows it. Not Now ends the take like a cancel.
         if engine == .serverDictation {
@@ -1720,7 +1720,7 @@ final class VoiceInputManager {
 
         let transcriberStart = ContinuousClock.now
         var session = try provider.makeSession(context: context, preparation: preparation)
-        activeLanguageLabel = Self.languageLabel(for: locale)
+        activeLanguageLabel = Self.activeLanguageLabel(for: provider.engine, keyboardLocale: locale)
         timings.phases.transcriberCreateMs = transcriberStart.elapsedMs()
 
         try ensureStartRequestActive(requestID)

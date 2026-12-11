@@ -2896,6 +2896,73 @@ struct VoiceInputManagerTests {
         #expect(mic.accessibilityValue == "Server")
     }
 
+    /// Server dictation auto-detects the spoken language, so its telemetry `locale` tag reports
+    /// `"auto"` regardless of keyboard; Apple on-device dictation follows the keyboard locale.
+    @Test func serverTelemetryLocaleIsAutoWhileAppleTelemetryLocaleFollowsKeyboard() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+
+        let systemAccess = MockVoiceInputSystemAccess()
+        let appleSession = MockVoiceSession()
+        let appleProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        appleProvider.makeSessionHandler = { _, _ in appleSession }
+        let serverSession = MockVoiceSession()
+        let serverProvider = MockVoiceProvider(id: .oppiServer, engine: .serverDictation)
+        serverProvider.makeSessionHandler = { _, _ in serverSession }
+
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [appleProvider, serverProvider]),
+            routeResolver: VoiceInputRouteResolver(isAvailable: { _, _ in true }),
+            systemAccess: systemAccess
+        )
+        let credentials = ServerCredentials(
+            host: "localhost", port: 7749, token: "test-token", name: "test-server", scheme: .http
+        )
+        manager.setServerCredentials(credentials)
+        let conn = ServerConnection()
+        _ = await configureTestConnection(conn, credentials: credentials)
+        conn.setSplitStreamCapabilitiesForTesting(dictationStream: true)
+        manager.setServerConnection(conn)
+
+        // 1. Server take under a Chinese keyboard -> telemetry locale is "auto".
+        let serverCapture = TelemetryCapture()
+        try await serverCapture.run {
+            manager.setEngineSelection(.init(mode: .remote))
+            try await manager.startRecording(keyboardLanguage: "zh-Hans", source: "composer_mic")
+            serverSession.yieldEvent(.partialTranscript("hello"))
+            #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+                !manager.currentTranscript.isEmpty
+            })
+            _ = await manager.stopRecording()
+        }
+        let serverSetup = try #require(serverCapture.events(named: "app.dictation_setup").last)
+        let serverFirst = try #require(serverCapture.events(named: "app.dictation_first_result").last)
+        let serverEnd = try #require(serverCapture.events(named: "app.dictation_end").last)
+        #expect(serverSetup.tags?["locale"] == "auto")
+        #expect(serverFirst.tags?["locale"] == "auto")
+        #expect(serverEnd.tags?["locale"] == "auto")
+        #expect(serverProvider.lastContext?.locale.identifier(.bcp47) == "zh-Hans")
+
+        // 2. Apple on-device take under a Japanese keyboard -> provider & telemetry keep keyboard locale.
+        let appleCapture = TelemetryCapture()
+        try await appleCapture.run {
+            manager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
+            try await manager.startRecording(keyboardLanguage: "ja-JP", source: "composer_mic")
+            appleSession.yieldEvent(.partialTranscript("こんにちは"))
+            #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
+                !manager.currentTranscript.isEmpty
+            })
+            _ = await manager.stopRecording()
+        }
+        let appleSetup = try #require(appleCapture.events(named: "app.dictation_setup").last)
+        let appleFirst = try #require(appleCapture.events(named: "app.dictation_first_result").last)
+        let appleEnd = try #require(appleCapture.events(named: "app.dictation_end").last)
+        #expect(appleSetup.tags?["locale"] == "ja-JP")
+        #expect(appleFirst.tags?["locale"] == "ja-JP")
+        #expect(appleEnd.tags?["locale"] == "ja-JP")
+        #expect(appleProvider.lastContext?.locale.identifier(.bcp47) == "ja-JP")
+    }
+
     /// server dictation advertised but remote setup fails — remote mode should surface the
     /// server failure instead of silently retrying on-device.
     @Test func remoteModeWithAsrAvailableButServerSetupFailureFailsClearly() async {

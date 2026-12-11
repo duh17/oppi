@@ -255,7 +255,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     static func modelsFooter(spec: CohereModelSpec, cohereDictates: Bool, deviceName: String) -> String {
         let source = String(localized: "\(spec.familyName) comes from Cohere Labs on Hugging Face (Apache 2.0).")
         guard cohereDictates else { return source }
-        return String(localized: "A take also uses Apple when the \(deviceName) is short on memory, too hot, or \(spec.familyName) does not know the language.")
+        return String(localized: "A take also uses Apple when the \(deviceName) is short on memory, too hot, or your keyboard is in a language \(spec.familyName) doesn't know.")
             + " " + source
     }
 
@@ -574,10 +574,10 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         }
     }
 
-    /// The Cohere row's description. The language count comes from the catalog; no accuracy
+    /// The Cohere row's description. The language count comes from the tokenizer; no accuracy
     /// claim beyond "more accurate" (measured against Apple's dictation) until one is measured.
     static var cohereDetail: String {
-        String(localized: "More accurate. \(CohereModelCatalog.supportedLanguageCodes.count) languages.")
+        String(localized: "More accurate. \(CohereTokenizer.supportedLanguages.count) languages.")
     }
 
     /// "312 of 916 MB": the downloaded amount in the total's unit, which is named once.

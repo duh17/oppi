@@ -324,12 +324,12 @@ struct CohereRoutingTests {
         }
     }
 
-    @Test("Traditional Chinese, Cantonese, and unsupported languages fall back to Apple (never server)")
+    @Test("Traditional Chinese, Cantonese, and unsupported keyboard languages fall back to Apple (never server)")
     func unsupportedLocalesFallBackToApple() async {
         let resolver = VoiceInputRouteResolver(cohereGates: makeGates()) { engine, _ in
             engine == .classicDictation
         }
-        let excluded = ["zh-Hant", "zh-Hant-TW", "zh-TW", "zh-HK", "zh-MO", "yue", "yue-HK", "ru-RU", "hi-IN", "sv-SE"]
+        let excluded = ["zh-Hant", "zh-Hant-TW", "zh-TW", "zh-HK", "zh-MO", "yue", "yue-HK", "th-TH", "ru-RU", "hi-IN", "sv-SE"]
         for id in excluded {
             let route = await resolver.resolveRoute(
                 selection: .init(mode: .onDevice, onDeviceModel: .cohereNano),
@@ -899,7 +899,7 @@ struct CohereSettingsVoiceTests {
         #expect(KitMenuRow.actions(of: engine).map(\.title) == ["On-device"])
         #expect(await waitForMainActorCondition {
             footers(in: h.page).contains { $0.hasPrefix("This server has no dictation, so the model below dictates on this") }
-                && footers(in: h.page).contains { $0.contains("short on memory, too hot, or \(Self.spec.familyName) does not know the language.") }
+                && footers(in: h.page).contains { $0.contains("short on memory, too hot, or your keyboard is in a language \(Self.spec.familyName) doesn't know.") }
         })
         #expect(AppPreferences.Voice.engineSelection.mode == .remote, "the stored Server choice is kept")
     }
@@ -909,7 +909,7 @@ struct CohereSettingsVoiceTests {
         let name = Self.spec.familyName
         #expect(name == "Cohere Nano")
         #expect(SettingsVoiceViewController.modelsFooter(spec: Self.spec, cohereDictates: true, deviceName: "iPhone") ==
-            "A take also uses Apple when the iPhone is short on memory, too hot, or \(name) does not know the language. \(name) comes from Cohere Labs on Hugging Face (Apache 2.0).")
+            "A take also uses Apple when the iPhone is short on memory, too hot, or your keyboard is in a language \(name) doesn't know. \(name) comes from Cohere Labs on Hugging Face (Apache 2.0).")
         #expect(SettingsVoiceViewController.modelsFooter(spec: Self.spec, cohereDictates: false, deviceName: "iPhone") ==
             "\(name) comes from Cohere Labs on Hugging Face (Apache 2.0).")
     }
@@ -2062,7 +2062,7 @@ struct CohereSessionTests {
         let calls = await fakeEngine.recordedCalls
         #expect(calls.count == 1)
         #expect(calls.first?.samples == expectedSamples)
-        #expect(calls.first?.language == "en")
+        #expect(calls.first?.language == nil)
         #expect(calls.first?.mode == "clean")
     }
 
@@ -3252,13 +3252,13 @@ struct CohereSessionTests {
         } else {
             Issue.record("Expected stop to settle the take")
         }
-        // Two stretches, no whole-take pass: English unscored, then Han scored between zh and ja.
+        // Two stretches, no whole-take pass: Latin stretch decodes auto (nil), then Han scored between zh and ja.
         let calls = await engine.recordedCalls
-        #expect(calls.map(\.language) == ["en", "zh", "ja"])
+        #expect(calls.map(\.language) == [nil, "zh", "ja"])
         #expect(calls[0].samples.count + calls[1].samples.count == 60 * 2_560)
         #expect(calls[1].samples.count == calls[2].samples.count)
         // No CJK preferred language: Han scores [zh, ja], and zh wins despite ja's higher score because ja wrote no kana.
-        #expect(session.liveMetrics?.finalSplit?.languages == ["en", "zh"])
+        #expect(session.liveMetrics?.finalSplit?.languages == ["auto", "zh"])
         #expect(session.liveMetrics?.finalSplit?.scoredCount == 1)
     }
 
@@ -3333,7 +3333,7 @@ struct CohereSessionTests {
             Issue.record("Expected Apple fallback to settle the take")
         }
         #expect(session.liveMetrics?.finalSplit == VoiceSessionLiveMetrics.FinalSplit(
-            languages: ["en", CohereLanguageSplit.pendingLanguage],
+            languages: ["auto", CohereLanguageSplit.pendingLanguage],
             scoredCount: 0
         ))
     }
@@ -3399,7 +3399,7 @@ struct CohereSessionTests {
         }
         let calls = await engine.recordedCalls
         #expect(calls.count == 1)
-        #expect(calls.first?.language == "en")
+        #expect(calls.first?.language == nil)
         #expect(calls.first?.samples.count == 64 * 2_560)
         #expect(session.liveMetrics?.finalSplit == nil)
     }
@@ -3631,11 +3631,11 @@ struct CohereSessionTests {
             }
         })
 
-        // Both live and batch use the exact same transcript mode ("clean"), and live steps
-        // capture timing activations for the model's word timer.
+        // Both live and batch use the exact same transcript mode ("clean") and auto language (nil),
+        // and live steps capture timing activations for the model's word timer.
         let windowCalls = await fakeEngine.recordedWindowCalls
         #expect(!windowCalls.isEmpty)
-        #expect(windowCalls.allSatisfy { $0.mode == "clean" && $0.language == "en" && $0.captureActivations })
+        #expect(windowCalls.allSatisfy { $0.mode == "clean" && $0.language == nil && $0.captureActivations })
 
         // Stop triggers the full-take batch pass replacing live text with snap = true.
         await session.stop()
@@ -4415,6 +4415,265 @@ extension CohereSessionTests {
         #expect(started.duration(to: .now) < .seconds(5))
         #expect(final == "apple words")
         #expect(applePasses.value == 1)
+    }
+
+    @Test(
+        "Cohere passes language nil (auto) for live, final, and prewarm across supported keyboards regardless of device language",
+        arguments: ["en-US", "zh-Hans", "ja-JP"]
+    )
+    func cohereAlwaysUsesAutoLanguageRegardlessOfKeyboardOrDevice(keyboardID: String) async throws {
+        let dir = try makeTempDir(prefix: "cohere-auto-\(keyboardID)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("Ship it tonight.")) { _, _ in
+            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            apple: { _ in Issue.record("Apple fallback should not run") },
+            capture: { activeCapture = $0 },
+            preferredLanguages: ["fr-FR", "zh-Hans-CN"]
+        )
+
+        let context = VoiceProviderContext(locale: Locale(identifier: keyboardID), source: "test")
+        try await provider.prewarm(context: context)
+        #expect(provider.isEngineLoaded)
+
+        let prep = try await provider.prepareSession(context: context)
+        #expect(prep.transcriptionLocale == nil)
+        let session = try provider.makeSession(context: context, preparation: prep)
+        _ = try await session.start()
+        let collectTask = Task<Void, Error> {
+            for try await _ in session.events {}
+        }
+        try await push(activeCapture, chunks: 4)
+        #expect(await waitForTestCondition(timeout: .seconds(3)) {
+            await !engine.recordedWindowCalls.isEmpty
+        })
+        await session.stop()
+        try await collectTask.value
+
+        let windowCalls = await engine.recordedWindowCalls
+        #expect(!windowCalls.isEmpty)
+        #expect(windowCalls.allSatisfy { $0.language == nil })
+        let batchCalls = await engine.recordedCalls
+        #expect(batchCalls.count == 1)
+        #expect(batchCalls.first?.language == nil)
+    }
+
+    @Test(
+        "Cohere telemetry reports locale auto and hides keyboard label across supported keyboards",
+        arguments: ["en-US", "zh-Hans", "ja-JP"]
+    )
+    func cohereTelemetryReportsAutoLocale(keyboardID: String) async throws {
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
+
+        let dir = try makeTempDir(prefix: "cohere-tel-\(keyboardID)")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("Ship it tonight.")) { _, _ in
+            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            apple: { _ in Issue.record("Apple fallback should not run") },
+            capture: { activeCapture = $0 }
+        )
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring
+        )
+
+        let events = Mutex<[TelemetryEventPayload]>([])
+        try await Telemetry.$_observerForTesting.withValue({ payload in
+            events.withLock { $0.append(payload) }
+        }) {
+            await manager.prewarm(keyboardLanguage: keyboardID, source: "test")
+            try await manager.startRecording(keyboardLanguage: keyboardID, source: "composer_mic")
+            #expect(manager.activeEngine == .cohere)
+            #expect(manager.activeLanguageLabel == nil, "Cohere auto-detect must not show keyboard language")
+            try await push(activeCapture, chunks: 4)
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
+                manager.currentTranscript == "ship it tonight"
+            })
+            _ = await manager.stopRecording()
+        }
+
+        let collected = events.withLock { $0 }
+        for name in ["app.dictation_prewarm", "app.dictation_setup", "app.dictation_first_result", "app.dictation_end"] {
+            let event = try #require(collected.last { $0.name == name }, "Missing \(name)")
+            #expect(event.tags?["voice_engine"] == "cohere", "\(name)")
+            #expect(event.tags?["locale"] == "auto", "\(name) should report auto, not \(keyboardID)")
+        }
+    }
+
+    @Test(
+        "Unsupported keyboard languages route Cohere takes to Apple with locale_unsupported, keyboard telemetry, and keyboard badge",
+        arguments: [("ru-RU", "RU"), ("hi-IN", "HI"), ("th-TH", "TH"), ("zh-Hant-TW", "中")]
+    )
+    func unsupportedKeyboardFallsBackToAppleWithKeyboardTelemetryAndBadge(
+        keyboardID: String,
+        expectedBadge: String
+    ) async throws {
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
+
+        let appleSession = MockVoiceSession()
+        let appleProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        appleProvider.makeSessionHandler = { _, _ in appleSession }
+        let cohereProvider = MockVoiceProvider(id: .cohere, engine: .cohere)
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [appleProvider, cohereProvider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring
+        )
+
+        let events = Mutex<[TelemetryEventPayload]>([])
+        try await Telemetry.$_observerForTesting.withValue({ payload in
+            events.withLock { $0.append(payload) }
+        }) {
+            await manager.prewarm(keyboardLanguage: keyboardID, source: "test")
+            try await manager.startRecording(keyboardLanguage: keyboardID, source: "composer_mic")
+            #expect(manager.activeEngine == .classicDictation)
+            #expect(manager.activeLanguageLabel == expectedBadge)
+            #expect(appleProvider.lastContext?.locale.identifier(.bcp47) == keyboardID)
+            appleSession.yieldEvent(.partialTranscript("test"))
+            #expect(await waitForMainActorCondition(timeout: .seconds(2)) { !manager.currentTranscript.isEmpty })
+            _ = await manager.stopRecording()
+        }
+
+        let collected = events.withLock { $0 }
+        let prewarm = try #require(collected.last { $0.name == "app.dictation_prewarm" })
+        #expect(prewarm.tags?["voice_engine"] == "dictation")
+        #expect(prewarm.tags?["fallback_reason"] == "locale_unsupported")
+        #expect(prewarm.tags?["locale"] == keyboardID)
+        let setup = try #require(collected.last { $0.name == "app.dictation_setup" })
+        #expect(setup.tags?["voice_engine"] == "dictation")
+        #expect(setup.tags?["fallback_reason"] == "locale_unsupported")
+        #expect(setup.tags?["locale"] == keyboardID)
+        let first = try #require(collected.last { $0.name == "app.dictation_first_result" })
+        #expect(first.tags?["locale"] == keyboardID)
+        let end = try #require(collected.last { $0.name == "app.dictation_end" })
+        #expect(end.tags?["locale"] == keyboardID)
+    }
+
+    @Test("Memory gate failure routes Cohere take to Apple with keyboard locale in telemetry and mic badge")
+    func memoryGateFallbackReportsKeyboardLocaleAndBadge() async throws {
+        let savedEngine = AppPreferences.Voice.engineSelection
+        defer { AppPreferences.Voice.setEngineSelection(savedEngine) }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
+
+        let appleSession = MockVoiceSession()
+        let appleProvider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        appleProvider.makeSessionHandler = { _, _ in appleSession }
+        let cohereProvider = MockVoiceProvider(id: .cohere, engine: .cohere)
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 0 },
+            thermalState: { .nominal }
+        )
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [appleProvider, cohereProvider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring
+        )
+
+        let events = Mutex<[TelemetryEventPayload]>([])
+        try await Telemetry.$_observerForTesting.withValue({ payload in
+            events.withLock { $0.append(payload) }
+        }) {
+            try await manager.startRecording(keyboardLanguage: "zh-Hans", source: "composer_mic")
+            #expect(manager.activeEngine == .classicDictation)
+            #expect(manager.activeLanguageLabel == "中")
+            appleSession.yieldEvent(.partialTranscript("你好"))
+            #expect(await waitForMainActorCondition(timeout: .seconds(2)) { !manager.currentTranscript.isEmpty })
+            _ = await manager.stopRecording()
+        }
+
+        let collected = events.withLock { $0 }
+        let setup = try #require(collected.last { $0.name == "app.dictation_setup" })
+        #expect(setup.tags?["voice_engine"] == "dictation")
+        #expect(setup.tags?["fallback_reason"] == "insufficient_memory")
+        #expect(setup.tags?["locale"] == "zh-Hans")
+        let end = try #require(collected.last { $0.name == "app.dictation_end" })
+        #expect(end.tags?["locale"] == "zh-Hans")
+    }
+
+    @Test("Mic button chrome shows a language-neutral symbol for Cohere takes and keeps keyboard mark for Apple takes")
+    func micButtonChromeShowsNeutralSymbolForCohereAndKeyboardMarkForApple() throws {
+        let savedStyle = AppPreferenceStore.Appearance.dictationIndicatorStyle
+        defer { AppPreferenceStore.Appearance.setDictationIndicatorStyle(savedStyle) }
+
+        func findLabel(in view: UIView) -> UILabel? {
+            view.subviews.compactMap { $0 as? UILabel }.first
+        }
+        func findImageView(in view: UIView) -> UIImageView? {
+            view.subviews.compactMap { $0 as? UIImageView }.first
+        }
+
+        // 1. Ring style: Cohere (languageLabel nil) shows "cpu" symbol (never "??" or Live Voice's
+        // "waveform"); Apple shows "中".
+        AppPreferenceStore.Appearance.setDictationIndicatorStyle(.ring)
+        let ringChrome = MicButtonChromeView()
+        let coherePresentation = ComposerShared.MicButtonPresentation(
+            isRecording: true, isPreparing: false, isProcessing: false, isBlockedByOtherOwner: false,
+            voiceSpectrum: .zero, languageLabel: nil, engineBadge: .onDevice, accessibilityValue: "On-device"
+        )
+        ringChrome.apply(presentation: coherePresentation, accentColor: .systemBlue, animated: false)
+        #expect(findLabel(in: ringChrome)?.isHidden == true)
+        #expect(findImageView(in: ringChrome)?.isHidden == false)
+        let rendered = try #require(findImageView(in: ringChrome)?.image)
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 44 * 0.4, weight: .bold)
+        let expectedCpu = try #require(UIImage(systemName: "cpu", withConfiguration: symbolConfig))
+        let liveVoiceWaveform = try #require(UIImage(systemName: "waveform", withConfiguration: symbolConfig))
+        #expect(rendered.pngData() == expectedCpu.pngData())
+        #expect(rendered.pngData() != liveVoiceWaveform.pngData())
+        #expect(ringChrome.accessibilityValue == "On-device")
+
+        let applePresentation = ComposerShared.MicButtonPresentation(
+            isRecording: true, isPreparing: false, isProcessing: false, isBlockedByOtherOwner: false,
+            voiceSpectrum: .zero, languageLabel: "中", engineBadge: .onDevice, accessibilityValue: "On-device"
+        )
+        ringChrome.apply(presentation: applePresentation, accentColor: .systemBlue, animated: false)
+        #expect(findLabel(in: ringChrome)?.isHidden == false)
+        #expect(findLabel(in: ringChrome)?.text == "中")
+        #expect(findImageView(in: ringChrome)?.isHidden == true)
+
+        // 2. Orb style: Apple speaks route + keyboard mark; switching to Cohere drops the keyboard mark.
+        AppPreferenceStore.Appearance.setDictationIndicatorStyle(.composing)
+        let orbChrome = MicButtonChromeView()
+        orbChrome.apply(presentation: applePresentation, accentColor: .systemBlue, animated: false)
+        #expect(orbChrome.accessibilityValue == "On-device, 中")
+
+        orbChrome.apply(presentation: coherePresentation, accentColor: .systemBlue, animated: false)
+        #expect(orbChrome.accessibilityValue == "On-device")
     }
 }
 

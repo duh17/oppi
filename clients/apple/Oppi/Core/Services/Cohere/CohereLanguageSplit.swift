@@ -2,24 +2,22 @@ import Foundation
 
 /// A take's split by language for its final pass: the words live steps timed, whether live
 /// decoding skipped audio, and the CJK-capable languages a Han, kana or Hangul stretch may
-/// be (among the session language and the device's preferred ones). At stop it composes
-/// the plan (`CohereStretchPlanner`) with the per-stretch decode and the join
-/// (`CohereSegmentedFinalPass`).
+/// be (among the device's preferred ones). At stop it composes the plan
+/// (`CohereStretchPlanner`, always with `sessionLanguage: nil` for auto detection) with the
+/// per-stretch decode and the join (`CohereSegmentedFinalPass`).
 @MainActor
 final class CohereLanguageSplit {
     /// Placeholder language code for a candidate stretch whose scoring has not finished.
     static let pendingLanguage = "pending"
 
-    let sessionLanguage: String?
     private let candidates: [String]
     private var timedWords: [CohereTimedWord] = []
     private var skippedAudio = false
     /// The stretches' metadata, when the final pass split the take (never the transcript text).
     private(set) var result: VoiceSessionLiveMetrics.FinalSplit?
 
-    init(sessionLanguage: String?, preferredLanguages: [String]) {
-        self.sessionLanguage = sessionLanguage
-        self.candidates = CohereStretchPlanner.candidates(session: sessionLanguage, preferred: preferredLanguages)
+    init(preferredLanguages: [String]) {
+        self.candidates = CohereStretchPlanner.candidates(session: nil, preferred: preferredLanguages)
     }
 
     func record(_ step: CohereLiveStepResult) {
@@ -33,7 +31,7 @@ final class CohereLanguageSplit {
     }
 
     /// The final text decoded per language stretch when live decoding heard the whole take
-    /// and saw a script change, or one whole-take pass in `sessionLanguage` otherwise.
+    /// and saw a script change, or one whole-take auto pass otherwise.
     func transcribe(
         samples: [Float],
         liveHeardTake: Bool,
@@ -44,11 +42,11 @@ final class CohereLanguageSplit {
               let stretches = CohereStretchPlanner.plan(
                   words: timedWords,
                   samples: samples,
-                  sessionLanguage: sessionLanguage,
+                  sessionLanguage: nil,
                   candidates: candidates
               )
         else {
-            return try await engine.transcribe(samples: samples, language: sessionLanguage, mode: mode)
+            return try await engine.transcribe(samples: samples, language: nil, mode: mode)
         }
         self.result = VoiceSessionLiveMetrics.FinalSplit(
             languages: stretches.map(Self.plannedLanguage(for:)),

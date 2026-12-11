@@ -94,6 +94,7 @@ final class MicButtonChromeView: UIControl {
         diameter: CGFloat = 44,
         animated: Bool = true
     ) {
+        accessibilityValue = presentation.accessibilityValue
         apply(
             isRecording: presentation.isRecording,
             isProcessing: presentation.isProcessing,
@@ -349,12 +350,22 @@ final class MicButtonChromeView: UIControl {
                 )
                 imageView.tintColor = indicator
                 textLabel.isHidden = true
-            } else {
+            } else if let languageLabel, !languageLabel.isEmpty {
                 imageView.isHidden = true
                 textLabel.isHidden = false
-                textLabel.text = languageLabel ?? "??"
+                textLabel.text = languageLabel
                 textLabel.font = Self.languageMarkFont(diameter: diameter, compatibleWith: traitCollection)
                 textLabel.textColor = indicator
+            } else {
+                // On-device auto language detection (Cohere): language-neutral compute symbol
+                // instead of a keyboard mark, "??", or Live Voice's waveform.
+                imageView.isHidden = false
+                imageView.image = UIImage(
+                    systemName: "cpu",
+                    withConfiguration: UIImage.SymbolConfiguration(pointSize: diameter * 0.4, weight: .bold)
+                )
+                imageView.tintColor = indicator
+                textLabel.isHidden = true
             }
         } else {
             imageView.isHidden = false
