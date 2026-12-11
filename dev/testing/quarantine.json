@@ -22,5 +22,21 @@
     "addedAt": "2026-12-10",
     "expires": "2026-12-24",
     "backlog": "files/folder-trail-flake"
+  },
+  {
+    "id": "OppiTests/BookReaderLayoutTests/liveTextSizeChangeKeepsParagraphsOrdered()",
+    "owner": "lead",
+    "reason": "Repeat flake (3 gates; 'standard.count >= 6' on 2026-12-11 under machine load), passes 3/3 alone on main 2390202dc; blocks the build-63 release texts.",
+    "addedAt": "2026-12-11",
+    "expires": "2026-12-25",
+    "backlog": "reader/book-layout-text-size-flake"
+  },
+  {
+    "id": "OppiTests/HTMLDOMElementAnnotationTests/selectionTracksScrollAndPageZoom()",
+    "owner": "lead",
+    "reason": "Failed a gate and its rerun on 2026-12-11 under machine load (5 red gates since 2026-12-10), passes 3/3 alone on main 2390202dc; blocks the build-63 release texts.",
+    "addedAt": "2026-12-11",
+    "expires": "2026-12-25",
+    "backlog": "html/dom-annotation-scroll-zoom-flake"
   }
 ]
