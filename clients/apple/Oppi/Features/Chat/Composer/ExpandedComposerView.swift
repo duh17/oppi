@@ -522,18 +522,6 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             ? ComposerShared.visibleComposerText(composerDisplayText)
             : composerDisplayText
         let font = UIFont.preferredFont(forTextStyle: .body)
-        let finalPassStyling = finalPass.map {
-            DictationFinalPassStyling.resolve(
-                phase: $0.phase,
-                colors: colors,
-                traitCollection: traitCollection
-            )
-        }
-        let insertionRanges = ComposerShared.finalPassInsertionRanges(
-            finalPass,
-            usesCommandPrefixMode: configuration.usesCommandPrefixMode
-        )
-
         textView.font = font
         textView.tintColor = colors.blue
         textView.applyStyledText(
@@ -546,10 +534,12 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             ),
             volatileColor: colors.blue,
             volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
-            insertionHighlightRanges: insertionRanges,
-            insertionTintColor: finalPassStyling?.insertionTintColor ?? .clear,
-            insertionUnderlineColor: finalPassStyling?.insertionUnderlineColor ?? .clear,
-            insertionHighContrast: finalPassStyling?.isHighContrast ?? false,
+            finalPassMarks: ComposerShared.finalPassMarks(
+                finalPass,
+                colors: colors,
+                traitCollection: traitCollection,
+                usesCommandPrefixMode: configuration.usesCommandPrefixMode
+            ),
             scrollCaretToVisible: true
         )
         finalPassUndoController.registerIfNeeded(
@@ -812,7 +802,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             currentText: composerDisplayText
         ) else { return }
         ComposerFinalPassChangesViewController.present(
-            diff: finalPass.diff,
+            finalPass: finalPass,
             colors: live.colors,
             arrowDirections: .up,
             onUndo: { [weak self] in self?.performFinalPassUndo() },

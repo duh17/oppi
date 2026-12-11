@@ -199,12 +199,35 @@ struct PastableUITextViewStyledTextTests {
             baseColor: .label,
             volatileSuffixLength: 0,
             volatileColor: .systemBlue,
-            insertionHighlightRanges: [NSRange(location: 0, length: 1)],
-            insertionUnderlineColor: .systemGreen
+            finalPassMarks: .landing(words: [NSRange(location: 0, length: 1)])
         )
         #expect(Array(textView.textStorage.string.utf16) == Array(precomposed.utf16))
         #expect(textView.textStorage.length == 1)
         #expect(textView.textStorage.attribute(.underlineStyle, at: 0, effectiveRange: nil) != nil)
+    }
+
+    @Test("A case or punctuation mark is a dotted underline with no fill; a changed word is filled")
+    func quietMarkIsDottedWithoutFill() {
+        let textView = PastableUITextView()
+        let text = "Hello, there friend"
+        let comma = (text as NSString).range(of: ",")
+        let friend = (text as NSString).range(of: "friend")
+        textView.applyStyledText(
+            text,
+            font: UIFont.systemFont(ofSize: 17),
+            baseColor: .label,
+            volatileSuffixLength: 0,
+            volatileColor: .systemBlue,
+            finalPassMarks: .landing(words: [friend], quiet: [comma])
+        )
+        let storage = textView.textStorage
+        let quietUnderline = storage.attribute(.underlineStyle, at: comma.location, effectiveRange: nil) as? Int
+        #expect(quietUnderline.map { NSUnderlineStyle(rawValue: $0).contains(.patternDot) } == true)
+        #expect(storage.attribute(.backgroundColor, at: comma.location, effectiveRange: nil) == nil)
+        let wordUnderline = storage.attribute(.underlineStyle, at: friend.location, effectiveRange: nil) as? Int
+        #expect(wordUnderline.map { NSUnderlineStyle(rawValue: $0).contains(.patternDot) } == false)
+        #expect(storage.attribute(.backgroundColor, at: friend.location, effectiveRange: nil) != nil)
+        #expect(storage.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil, "Unchanged text stays plain")
     }
 
     @Test func streamedUpdatesKeepTerminalCaretImmediatelyAndAfterDeferredCorrection() async {

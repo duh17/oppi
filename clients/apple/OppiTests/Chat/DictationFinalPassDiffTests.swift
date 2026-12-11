@@ -20,17 +20,16 @@ struct DictationFinalPassDiffTests {
         #expect(diff.wordChanges[0].insertedText == "sim-pool")
         #expect(diff.wordChanges[0].wordCount == 1)
 
-        #expect(diff.removedOverlays.count == 1)
-        #expect(diff.removedOverlays[0].text == "sim pool")
+        #expect(diff.marks().removed.map(\.text) == ["sim pool"])
 
         let caseFinalTokens = diff.caseOrPunctuationChanges.map(\.finalText)
         #expect(caseFinalTokens == ["So", "locked,", "I", "lunch."])
-        // Non-breaking spaces around the arrow keep each pair on one line.
-        #expect(diff.caseOrPunctuationSummary == "so\u{00A0}→\u{00A0}So · locked\u{00A0}→\u{00A0}locked, · i\u{00A0}→\u{00A0}I · lunch\u{00A0}→\u{00A0}lunch.")
 
+        let marks = diff.marks()
         let nsFinal = final as NSString
-        let highlighted = diff.insertedHighlightRanges.map { nsFinal.substring(with: $0) }
-        #expect(highlighted == ["So", "sim-pool", "locked,", "I", "lunch."])
+        #expect(marks.text == final)
+        #expect(marks.wordRanges.map { nsFinal.substring(with: $0) } == ["sim-pool"])
+        #expect(marks.quietRanges.map { nsFinal.substring(with: $0) } == ["S", ",", "I", "."])
     }
 
     @Test("Case and punctuation alone animate but do not count as changed words")
@@ -43,11 +42,17 @@ struct DictationFinalPassDiffTests {
         #expect(diff.changedWordCount == 0)
         #expect(!diff.showsNotice)
         #expect(diff.wordChanges.isEmpty)
-        #expect(diff.removedOverlays.isEmpty)
+        #expect(diff.marks().removed.isEmpty)
 
+        let marks = diff.marks()
         let nsFinal = final as NSString
-        let highlighted = diff.insertedHighlightRanges.map { nsFinal.substring(with: $0) }
-        #expect(highlighted == ["Hello,", "world!", "How", "you?"])
+        #expect(marks.wordRanges.isEmpty)
+        #expect(marks.quietRanges.map { nsFinal.substring(with: $0) } == ["H", ",", "!", "H", "?"])
+    }
+
+    @Test("Only removed punctuation leaves nothing to mark, so no final pass")
+    func onlyRemovedPunctuationIsNoVisualChange() {
+        #expect(DictationFinalPassDiff.compute(live: "ship it now.", final: "ship it now") == nil)
     }
 
     @Test("Word splits count as 1 word change")
@@ -85,11 +90,11 @@ struct DictationFinalPassDiffTests {
 
         let diff = try #require(DictationFinalPassDiff.compute(live: live, final: final))
         #expect(diff.changedWordCount == 1)
-        #expect(diff.insertedHighlightRanges.isEmpty)
-        #expect(diff.removedOverlays.count == 1)
-        #expect(diff.removedOverlays[0].text == "um")
+        #expect(diff.marks().wordRanges.isEmpty)
+        let removed = diff.marks().removed
+        #expect(removed.map(\.text) == ["um"])
         let expectedOffset = (final as NSString).range(of: "check").location
-        #expect(diff.removedOverlays[0].anchorOffset == expectedOffset)
+        #expect(removed.first?.anchorOffset == expectedOffset)
     }
 
     @Test("Pure insertion highlights inserted words with no removal overlay")
@@ -99,9 +104,9 @@ struct DictationFinalPassDiffTests {
 
         let diff = try #require(DictationFinalPassDiff.compute(live: live, final: final))
         #expect(diff.changedWordCount == 2)
-        #expect(diff.removedOverlays.isEmpty)
+        #expect(diff.marks().removed.isEmpty)
         let nsFinal = final as NSString
-        #expect(diff.insertedHighlightRanges.map { nsFinal.substring(with: $0) } == ["please", "now"])
+        #expect(diff.marks().wordRanges.map { nsFinal.substring(with: $0) } == ["please", "now"])
     }
 
     @Test("CJK without spaces detects word changes and ignores punctuation-only additions")
@@ -114,9 +119,10 @@ struct DictationFinalPassDiffTests {
         #expect(punctOnly.changedWordCount == 0)
         #expect(!punctOnly.showsNotice)
         #expect(punctOnly.hasAnyVisualChange)
-        #expect(punctOnly.removedOverlays.isEmpty)
+        #expect(punctOnly.marks().removed.isEmpty)
         let nsPunctFinal = "今天天气很好。" as NSString
-        #expect(punctOnly.insertedHighlightRanges.map { nsPunctFinal.substring(with: $0) } == ["。"])
+        #expect(punctOnly.marks().wordRanges.isEmpty)
+        #expect(punctOnly.marks().quietRanges.map { nsPunctFinal.substring(with: $0) } == ["。"])
 
         // Real word substitution + punctuation in Chinese: counts changed words, keeps punctuation apart.
         let wordDiff = try #require(DictationFinalPassDiff.compute(
@@ -207,6 +213,164 @@ struct DictationFinalPassDiffTests {
         let final = (0 ... 2_000).map { "final\($0)" }.joined(separator: " ")
         let retention = DictationFinalPassDiff.liveRetention(committed: live, final: final)
         #expect(retention == DictationLiveRetention(committedWords: 2_001, missingRunMax: nil))
+    }
+
+    // MARK: Marks
+
+    @Test("A case or punctuation change marks only the characters that changed", arguments: [
+        ("so i then", "so I then", ["I"]),
+        ("so twice. then", "so twice? then", ["?"]),
+        ("so okay then", "so Okay, then", ["O", ","]),
+        ("wait then", "wait — then", ["—"]),
+    ])
+    func changedCharacterRanges(live: String, final: String, marked: [String]) throws {
+        let diff = try #require(DictationFinalPassDiff.compute(live: live, final: final))
+        let change = try #require(diff.caseOrPunctuationChanges.first)
+        #expect(diff.caseOrPunctuationChanges.count == 1)
+        let text = final as NSString
+        #expect(change.changedCharacterRanges.map { text.substring(with: $0) } == marked)
+    }
+
+    @Test("Removed punctuation has nothing left to mark")
+    func removedPunctuationMarksNothing() {
+        let standalone = DictationFinalPassDiff.CaseOrPunctuationChange(
+            liveText: "—", finalText: "", finalRange: NSRange(location: 5, length: 0)
+        )
+        let trailing = DictationFinalPassDiff.CaseOrPunctuationChange(
+            liveText: "now.", finalText: "now", finalRange: NSRange(location: 7, length: 3)
+        )
+        #expect(standalone.changedCharacterRanges.isEmpty)
+        #expect(trailing.changedCharacterRanges.isEmpty)
+    }
+
+    /// `marks.text` with every "…" put back to the run it stands for.
+    private func unfolded(_ marks: DictationFinalPassDiff.Marks, finalText: String) -> String {
+        let text = NSMutableString(string: marks.text)
+        for elision in marks.elisions.reversed() {
+            text.replaceCharacters(in: elision.range, with: (finalText as NSString).substring(with: elision.hiddenRange))
+        }
+        return text as String
+    }
+
+    @Test("Show's excerpt keeps 6 words around each change, folds the rest, and moves every mark onto it")
+    func excerptFoldsUnchangedRunsAndMovesMarks() throws {
+        let diff = try #require(DictationFinalPassDiff.compute(live: LongTake.live, final: LongTake.final))
+        #expect(diff.changedWordCount == 4)
+        #expect(diff.caseOrPunctuationChanges.count == 16)
+
+        let folded = diff.marks(caseAndPunctuation: false, context: 6)
+        let text = folded.text as NSString
+        #expect(folded.wordRanges.map { text.substring(with: $0) } == ["linker", "retry", "stale", "Priya."])
+        #expect(folded.quietRanges.isEmpty)
+        #expect(folded.removed.map(\.text) == ["blinker", "retreat", "stable", "Prius."])
+        for (item, replacement) in zip(folded.removed, ["linker", "retry", "stale", "Priya."]) {
+            #expect(text.substring(from: item.anchorOffset).hasPrefix(replacement), "\(item.text) sits before \(replacement)")
+        }
+        #expect(folded.text.hasPrefix("… the logs this morning and the linker"))
+        #expect(folded.text.hasSuffix("Thanks, and ping me in the …"))
+        #expect(folded.elisions.allSatisfy { $0.hiddenWordCount >= 4 })
+        #expect(folded.elisions.map(\.hiddenWordCount).first == 14)
+        #expect(unfolded(folded, finalText: diff.finalText) == diff.finalText)
+
+        // Case and punctuation shown: the marks come back inline and fold less away.
+        let expanded = diff.marks(caseAndPunctuation: true, context: 6)
+        let expandedText = expanded.text as NSString
+        #expect(expanded.quietRanges.count >= 16)
+        #expect(expanded.quietRanges.allSatisfy { $0.length == 1 })
+        #expect(expanded.quietRanges.map { expandedText.substring(with: $0) }.contains("?"))
+        #expect(expanded.wordRanges.map { expandedText.substring(with: $0) } == ["linker", "retry", "stale", "Priya."])
+        #expect(expanded.elisions.count < folded.elisions.count)
+        #expect(unfolded(expanded, finalText: diff.finalText) == diff.finalText)
+
+        // Unfolding a run shows its words in place.
+        let first = try #require(folded.elisions.first)
+        let opened = diff.marks(caseAndPunctuation: false, context: 6, unfolded: [first.hiddenRange])
+        #expect(opened.text.hasPrefix("Okay, so the nightly build"))
+        #expect(opened.elisions.count == folded.elisions.count - 1)
+    }
+
+    @Test("A change at either end keeps its context; a run under 4 words stays as text")
+    func excerptAtTheEdgesAndShortRuns() throws {
+        let edges = try #require(DictationFinalPassDiff.compute(
+            live: "red a b c d e f g h i blue",
+            final: "green a b c d e f g h i black"
+        ))
+        let marks = edges.marks(context: 2)
+        #expect(marks.text == "green a b … h i black")
+        let text = marks.text as NSString
+        #expect(marks.wordRanges.map { text.substring(with: $0) } == ["green", "black"])
+        #expect(marks.removed.map { text.substring(from: $0.anchorOffset) } == [marks.text, "black"])
+        #expect(marks.elisions.map(\.hiddenWordCount) == [5])
+        #expect(marks.spokenText == "changed red to green, a b, 5 unchanged words, h i, changed blue to black")
+
+        let short = try #require(DictationFinalPassDiff.compute(
+            live: "red a b c d e f blue",
+            final: "green a b c d e f black"
+        ))
+        #expect(short.marks(context: 2).elisions.isEmpty, "c d: two words stay as text")
+        #expect(short.marks(context: 2).text == short.finalText)
+    }
+
+    @Test("A CJK take folds by the diff's own word segments, with no spaces added")
+    func cjkExcerptFoldsBySegments() throws {
+        let tail = "今天天气很好我们一起去公园散步然后回家吃晚饭"
+        let diff = try #require(DictationFinalPassDiff.compute(
+            live: "我们去测试这个功能" + tail,
+            final: "我们去调试这个功能" + tail
+        ))
+        let marks = diff.marks(context: 2)
+        let text = marks.text as NSString
+        #expect(marks.wordRanges.map { text.substring(with: $0) } == ["调试"])
+        #expect(marks.removed.map(\.text) == ["测试"])
+        #expect(text.substring(from: marks.removed[0].anchorOffset).hasPrefix("调试"))
+        #expect(marks.elisions.count == 1)
+        #expect(marks.text.hasSuffix(DictationFinalPassDiff.elisionMark))
+        #expect(!marks.text.contains(" "))
+        #expect(unfolded(marks, finalText: diff.finalText) == diff.finalText)
+    }
+
+    @Test("A take with no changes marks nothing and folds nothing")
+    func noChangesMarkNothing() {
+        let text = "the build is green and the tests pass on every simulator"
+        let diff = DictationFinalPassDiff(liveText: text, finalText: text, wordChanges: [], caseOrPunctuationChanges: [])
+        for marks in [diff.marks(), diff.marks(context: 2)] {
+            #expect(marks.text == text)
+            #expect(marks.wordRanges.isEmpty && marks.quietRanges.isEmpty && marks.removed.isEmpty && marks.elisions.isEmpty)
+            #expect(marks.spokenText == text)
+        }
+    }
+
+    @Test("VoiceOver reads a change, an insertion and a deletion in place", arguments: [
+        ("please check the blinker now", "please check the linker now", "please check the, changed blinker to linker, now"),
+        ("check this", "please check this", "added please, check this"),
+        ("please um check this", "please check this", "please, removed um, check this"),
+    ])
+    func spokenTextReadsChangesInPlace(live: String, final: String, spoken: String) throws {
+        let diff = try #require(DictationFinalPassDiff.compute(live: live, final: final))
+        #expect(diff.marks().spokenText == spoken)
+    }
+}
+
+/// The long synthetic take Show was designed on: 149 words of developer chat with 4 word
+/// changes and 16 case and punctuation changes (the debug preview's `SCREENSHOT_TAKE_TEXT=long`).
+enum LongTake {
+    static let live = "okay so the nightly build broke again on the release branch. i looked at the logs this morning and the blinker is complaining about a duplicate symbol in the networking module. did someone merge the retreat patch twice. it looks like the same file got added to both targets which would explain it. can you check the project file and remove the extra reference. after that run the unit tests locally before you push because the cache on the build machine is stable and it will hide the problem. I would also bump the version number since the last tag was already uploaded to the store last week. if the tests pass open a pull request against main and tag me as a reviewer. Let's not touch the database migration today, that one needs a proper review from Prius. thanks and ping me in the channel when it's green"
+    static let final = "Okay, so the nightly build broke again on the release branch. I looked at the logs this morning and the linker is complaining about a duplicate symbol in the networking module. Did someone merge the retry patch twice? It looks like the same file got added to both targets, which would explain it. Can you check the project file and remove the extra reference? After that, run the unit tests locally before you push, because the cache on the build machine is stale and it will hide the problem. I would also bump the version number since the last tag was already uploaded to the store last week. If the tests pass, open a pull request against main and tag me as a reviewer. Let's not touch the database migration today; that one needs a proper review from Priya. Thanks, and ping me in the channel when it's green."
+}
+
+extension DictationFinalPassTextMarks {
+    /// Marks at the landing look in the default palette, for renderer tests.
+    @MainActor
+    static func landing(words: [NSRange], quiet: [NSRange] = []) -> Self {
+        Self(
+            wordRanges: words,
+            quietRanges: quiet,
+            styling: .resolve(
+                phase: .landing,
+                colors: ComposerThemeColors(palette: ThemeRuntimeState.currentPalette()),
+                traitCollection: UITraitCollection(accessibilityContrast: .normal)
+            )
+        )
     }
 }
 
@@ -317,10 +481,11 @@ struct VoiceInputFinalPassLifecycleTests {
 
         let state = try #require(manager.currentComposerFinalPass)
         #expect(state.phase == .still)
-        #expect(!ComposerShared.finalPassInsertionRanges(state).isEmpty)
-        #expect(ComposerShared.finalPassRemovedOverlays(state).isEmpty)
         let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
         let traits = UITraitCollection(accessibilityContrast: .normal)
+        let marks = try #require(ComposerShared.finalPassMarks(state, colors: colors, traitCollection: traits))
+        #expect(!marks.wordRanges.isEmpty)
+        #expect(ComposerShared.finalPassRemovedOverlays(state).isEmpty)
         let still = DictationFinalPassStyling.resolve(phase: .still, colors: colors, traitCollection: traits)
         let landing = DictationFinalPassStyling.resolve(phase: .landing, colors: colors, traitCollection: traits)
         #expect(still.insertionUnderlineColor == colors.green)
@@ -523,12 +688,7 @@ struct ComposerFinalPassRenderingTests {
 
         let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
         let state = try #require(ComposerShared.finalPass(manager, owner: .inlineComposer, currentText: final))
-        let styling = DictationFinalPassStyling.resolve(
-            phase: state.phase,
-            colors: colors,
-            traitCollection: host.traitCollection
-        )
-        let insertionRanges = ComposerShared.finalPassInsertionRanges(state)
+        let marks = ComposerShared.finalPassMarks(state, colors: colors, traitCollection: host.traitCollection)
 
         var currentText = final
         func applyDraft(_ text: String) {
@@ -539,10 +699,7 @@ struct ComposerFinalPassRenderingTests {
                 baseColor: colors.fg,
                 volatileSuffixLength: 0,
                 volatileColor: colors.blue,
-                insertionHighlightRanges: text == final ? insertionRanges : [],
-                insertionTintColor: text == final ? styling.insertionTintColor : .clear,
-                insertionUnderlineColor: text == final ? styling.insertionUnderlineColor : .clear,
-                insertionHighContrast: styling.isHighContrast
+                finalPassMarks: text == final ? marks : nil
             )
         }
 
@@ -567,6 +724,11 @@ struct ComposerFinalPassRenderingTests {
         let underline = textView.textStorage.attribute(.underlineStyle, at: simPoolRange.location, effectiveRange: nil) as? Int
         #expect(bgColor != nil)
         #expect(underline == NSUnderlineStyle.single.rawValue || underline == NSUnderlineStyle.thick.rawValue)
+        // Case and punctuation: the quiet mark on the changed character, no fill.
+        let capital = textView.textStorage.attribute(.underlineStyle, at: 0, effectiveRange: nil) as? Int
+        #expect(capital.map { NSUnderlineStyle(rawValue: $0).contains(.patternDot) } == true)
+        #expect(textView.textStorage.attribute(.backgroundColor, at: 0, effectiveRange: nil) == nil)
+        #expect(textView.textStorage.attribute(.underlineStyle, at: 1, effectiveRange: nil) == nil, "Only the capital is marked")
 
         // Register single undo step on textView.undoManager and verify Undo button restores live text.
         undoController.registerIfNeeded(
@@ -959,21 +1121,6 @@ struct ComposerFinalPassRenderingTests {
 
     private static let manyRemovedWords = removedWordsTake(32)
 
-    /// Runs `body` on the main thread and aborts the test process if it has not returned
-    /// after `seconds`: a layout loop never returns, and a crash names it where a hang would
-    /// stall the whole run.
-    private func abortingOnHang(_ what: String, seconds: Double = 20, _ body: () throws -> Void) rethrows {
-        let flag = HangFlag()
-        Thread.detachNewThread {
-            Thread.sleep(forTimeInterval: seconds)
-            if !flag.isDone {
-                print("Layout did not return within \(seconds) s: \(what)")
-                abort()
-            }
-        }
-        defer { flag.finish() }
-        try body()
-    }
 
     @Test(
         "Removed words around the expand threshold settle in one layout pass and stay put on the next",
@@ -1005,8 +1152,10 @@ struct ComposerFinalPassRenderingTests {
 
         // Every width from a phone to a narrow iPad column: each take crosses the expand
         // threshold (four lines) somewhere in here.
+        let watchdog = HangWatchdog()
+        defer { watchdog.stop() }
         for width in stride(from: 300.0, through: 560.0, by: 2.0) {
-            try abortingOnHang("inline composer at \(width) pt") {
+            try watchdog.watch("inline composer at \(width) pt") {
                 window.frame.size.width = width
                 screen.composer.setNeedsUpdateProperties()
                 screen.composer.updatePropertiesIfNeeded()
@@ -1016,8 +1165,9 @@ struct ComposerFinalPassRenderingTests {
             let height = screen.composer.view.bounds.height
             let firstGeometry = "text view \(textView.bounds.size) inset \(textView.textContainerInset)"
             #expect(!paths.isEmpty, "The struck words show at \(width) pt")
+            try expectChipsRightBeforeTheirReplacements(in: textView, items: ComposerShared.finalPassRemovedOverlays(state))
 
-            try abortingOnHang("second pass at \(width) pt") {
+            try watchdog.watch("second pass at \(width) pt") {
                 screen.composer.view.setNeedsLayout()
                 screen.composer.bar.view.setNeedsLayout()
                 window.layoutIfNeeded()
@@ -1050,15 +1200,57 @@ struct ComposerFinalPassRenderingTests {
         window.makeKeyAndVisible()
         defer { hideTestWindow(window) }
 
-        try abortingOnHang("expanded composer") { window.layoutIfNeeded() }
+        let watchdog = HangWatchdog()
+        defer { watchdog.stop() }
+        try watchdog.watch("expanded composer") { window.layoutIfNeeded() }
         let textView = try #require(allSubviews(of: controller.view).compactMap { $0 as? PastableUITextView }.first)
         let paths = textView.textContainer.exclusionPaths.map(\.bounds)
         #expect(!paths.isEmpty)
-        try abortingOnHang("expanded composer, second pass") {
+        try watchdog.watch("expanded composer, second pass") {
             controller.view.setNeedsLayout()
             window.layoutIfNeeded()
         }
         #expect(textView.textContainer.exclusionPaths.map(\.bounds) == paths)
+        // The slots are measured in a private TextKit 1 layout; this text view draws with
+        // TextKit 2. Each struck word must still read right before its replacement.
+        let state = try #require(manager.currentComposerFinalPass)
+        try expectChipsRightBeforeTheirReplacements(
+            in: textView,
+            items: ComposerShared.finalPassRemovedOverlays(state, usesCommandPrefixMode: false)
+        )
+    }
+
+    /// Each struck word reads right before the word the text view draws after its anchor (its
+    /// replacement, or the next word): left of it on its line, or ending the line above it.
+    private func expectChipsRightBeforeTheirReplacements(
+        in textView: UITextView,
+        items: [DictationFinalPassDiff.RemovedOverlayItem]
+    ) throws {
+        let chips = textView.subviews.compactMap { $0 as? UILabel }
+        try #require(chips.count == items.count)
+        try #require(chips.allSatisfy { !$0.isHidden })
+        let text = textView.textStorage.string as NSString
+        let lineHeight = ceil(try #require(textView.font).lineHeight)
+        var checked = 0
+        for (item, chip) in zip(items, chips) {
+            var next = item.anchorOffset
+            while next < text.length,
+                  text.substring(with: NSRange(location: next, length: 1)).rangeOfCharacter(from: .whitespaces) != nil {
+                next += 1
+            }
+            guard next < text.length else { continue }
+            let replacement = try #require(DictationFinalPassRemovalOverlayView.anchorRect(
+                forUTF16Offset: next, in: textView, fallbackLineHeight: lineHeight
+            ))
+            let lines = (replacement.midY - chip.frame.midY) / lineHeight
+            let sameLine = abs(lines) < 0.5
+            #expect(
+                sameLine ? replacement.minX >= chip.frame.maxX - 1 : lines > 0.5 && lines < 1.6,
+                "\(item.text) at \(chip.frame) reads right before its replacement, at \(replacement)"
+            )
+            checked += 1
+        }
+        #expect(checked > 0)
     }
 
     @Test("Removed words stay in their slots when the text view scrolls")
@@ -1232,17 +1424,425 @@ struct ComposerFinalPassRenderingTests {
         #expect(didUndo)
     }
 
-    @Test("Show popover lists case and punctuation changes as old -> new pairs separated by middle dots")
-    func showPopoverListsCasePunctuationAsPairs() throws {
-        let live = "so the build failed because the sim pool was locked and i think we should retry it after lunch"
-        let final = "So the build failed because the sim-pool was locked, and I think we should retry it after lunch."
-        let diff = try #require(DictationFinalPassDiff.compute(live: live, final: final))
-        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
-        let controller = ComposerFinalPassChangesViewController(diff: diff, colors: colors, onUndo: {})
-        controller.loadViewIfNeeded()
+    @Test("The composer's landing highlight fills changed words and marks case and punctuation quietly")
+    func composerLandingMarksCaseAndPunctuationQuietly() throws {
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        let final = "So the build failed because the sim-pool was locked, and I think so."
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            liveText: "so the build failed because the sim pool was locked and i think so",
+            finalText: final,
+            phase: .landing
+        )
+        var content = ComposerBarContent.testDefault()
+        content.text = final
+        content.voiceInputManager = manager
+        let screen = ComposerOwnerTestScreen(content: content)
+        let window = makeSceneWindow()
+        window.rootViewController = screen
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+        screen.composer.setNeedsUpdateProperties()
+        screen.composer.updatePropertiesIfNeeded()
+        window.layoutIfNeeded()
 
-        let texts = allSubviews(of: controller.view).compactMap { ($0 as? UILabel)?.text }
-        #expect(texts.contains("Case and punctuation: so\u{00A0}→\u{00A0}So · locked\u{00A0}→\u{00A0}locked, · i\u{00A0}→\u{00A0}I · lunch\u{00A0}→\u{00A0}lunch."))
+        let storage = screen.composer.bar.textView.textStorage
+        let text = final as NSString
+        func isDotted(_ offset: Int) -> Bool {
+            (storage.attribute(.underlineStyle, at: offset, effectiveRange: nil) as? Int)
+                .map { NSUnderlineStyle(rawValue: $0).contains(.patternDot) } ?? false
+        }
+        func isFilled(_ offset: Int) -> Bool {
+            storage.attribute(.backgroundColor, at: offset, effectiveRange: nil) != nil
+        }
+        try #require(storage.string == final)
+        for quiet in [0, text.range(of: ",").location, text.range(of: " I ").location + 1, text.length - 1] {
+            #expect(isDotted(quiet) && !isFilled(quiet), "\"\(text.substring(with: NSRange(location: quiet, length: 1)))\" is a quiet mark")
+        }
+        let word = text.range(of: "sim-pool").location
+        #expect(isFilled(word) && !isDotted(word), "A changed word keeps the green fill")
+        #expect(!isFilled(1) && !isDotted(1), "The rest of a capitalised word stays plain")
+    }
+
+    @Test("Struck words drop after three width reversals and come back on a new take")
+    func layoutLoopDropsStruckWordsUntilANewTake() throws {
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        let (window, textView, overlay) = try makeOverlayHost()
+        defer { hideTestWindow(window) }
+        let final = "The sim-pool was locked."
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            liveText: "the sim pool was locked",
+            finalText: final,
+            phase: .landing
+        )
+        textView.text = final
+        let state = try #require(ComposerShared.finalPass(manager, owner: .inlineComposer, currentText: final))
+        let items = ComposerShared.finalPassRemovedOverlays(state)
+        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+        overlay.apply(take: state.take, phase: .landing, items: items, colors: colors)
+        try #require(overlay.visibleChipCount == 1)
+
+        // Measured at the text view's 328 pt; then A → B → A until the third reversal.
+        let reversals = DictationFinalPassRemovalOverlayView.maximumWidthReversals
+        for (index, width) in [300.0, 328, 300, 328].enumerated() {
+            overlay.textViewWidth = width
+            overlay.repositionChips()
+            if index < reversals {
+                #expect(overlay.visibleChipCount == 1, "Still shown after \(index) reversals")
+            }
+        }
+        #expect(overlay.visibleChipCount == 0)
+        #expect(textView.textContainer.exclusionPaths.isEmpty, "The text shows plain")
+        overlay.textViewWidth = 300
+        overlay.repositionChips()
+        #expect(overlay.visibleChipCount == 0, "The dropped take stays plain")
+
+        let next = VoiceCaptureTakeIdentity(requestID: state.take.requestID + 1, composerGeneration: state.take.composerGeneration)
+        overlay.apply(take: next, phase: .landing, items: items, colors: colors)
+        #expect(overlay.visibleChipCount == 1)
+        #expect(!textView.textContainer.exclusionPaths.isEmpty)
+    }
+
+    // MARK: Show
+
+    private func showController(
+        live: String = LongTake.live,
+        final: String = LongTake.final,
+        onUndo: @escaping () -> Void = {}
+    ) throws -> (UIWindow, ComposerFinalPassChangesViewController, VoiceFinalPassState) {
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            liveText: live,
+            finalText: final,
+            phase: .settled
+        )
+        let state = try #require(manager.currentComposerFinalPass)
+        let controller = ComposerFinalPassChangesViewController(
+            finalPass: state,
+            colors: ComposerThemeColors(palette: ThemeRuntimeState.currentPalette()),
+            onUndo: onUndo
+        )
+        let window = makeSceneWindow()
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 600)
+        window.rootViewController = controller
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        return (window, controller, state)
+    }
+
+    private func dottedRanges(in textView: UITextView) -> [NSRange] {
+        var ranges: [NSRange] = []
+        let storage = textView.textStorage
+        storage.enumerateAttribute(.underlineStyle, in: NSRange(location: 0, length: storage.length)) { value, range, _ in
+            if let raw = value as? Int, NSUnderlineStyle(rawValue: raw).contains(.patternDot) { ranges.append(range) }
+        }
+        return ranges
+    }
+
+    @Test("Show draws the folded diff with the composer's renderer; the toggle shows and hides case and punctuation")
+    func showDrawsTheFoldedDiff() throws {
+        let (window, controller, state) = try showController()
+        defer { hideTestWindow(window) }
+        let context = ComposerFinalPassChangesViewController.context
+        let folded = state.diff.marks(caseAndPunctuation: false, context: context)
+        let expanded = state.diff.marks(caseAndPunctuation: true, context: context)
+
+        #expect(controller.textView.text == folded.text)
+        #expect(controller.removalOverlay.chipTexts == ["blinker", "retreat", "stable", "Prius."])
+        #expect(controller.removalOverlay.visibleChipCount == 4)
+        #expect(dottedRanges(in: controller.textView).isEmpty, "Case and punctuation start folded")
+        #expect(!controller.showsCaseAndPunctuation)
+        #expect(controller.caseToggle.configuration?.title == "+16 case and punctuation")
+        #expect(controller.caseToggle.accessibilityLabel == "Show 16 case and punctuation changes")
+
+        controller.caseToggle.sendActions(for: .touchUpInside)
+        #expect(controller.showsCaseAndPunctuation)
+        #expect(controller.textView.text == expanded.text)
+        #expect(dottedRanges(in: controller.textView) == expanded.quietRanges)
+        #expect(controller.removalOverlay.visibleChipCount == 4)
+        #expect(controller.caseToggle.configuration?.title == "Hide case and punctuation")
+        #expect(controller.caseToggle.accessibilityLabel == "Hide case and punctuation changes")
+
+        controller.caseToggle.sendActions(for: .touchUpInside)
+        #expect(!controller.showsCaseAndPunctuation)
+        #expect(controller.textView.text == folded.text)
+        #expect(dottedRanges(in: controller.textView).isEmpty)
+    }
+
+    @Test("A … opens its run in place, and Show all text opens every run")
+    func showUnfoldsRuns() throws {
+        let (window, controller, state) = try showController()
+        defer { hideTestWindow(window) }
+        let first = try #require(controller.marks.elisions.first)
+        let hidden = (state.diff.finalText as NSString).substring(with: first.hiddenRange)
+        let folds = controller.marks.elisions.count
+
+        controller.unfold(first)
+        #expect(controller.textView.text.contains(hidden))
+        #expect(controller.marks.elisions.count == folds - 1)
+
+        let showAll = try #require(controller.textView.accessibilityCustomActions?.first { $0.name == "Show all text" })
+        #expect(showAll.actionHandler?(showAll) == true)
+        #expect(controller.textView.text == state.diff.finalText)
+        #expect(controller.removalOverlay.visibleChipCount == 4)
+        #expect(controller.textView.accessibilityCustomActions?.isEmpty ?? true, "Nothing left to show")
+    }
+
+    @Test("A changed word and a dropped full stop give no case and punctuation toggle")
+    func showHidesTheToggleWithNothingToMark() throws {
+        let (window, controller, state) = try showController(live: "ship the blinker now.", final: "ship the linker now")
+        defer { hideTestWindow(window) }
+        try #require(state.diff.caseOrPunctuationChanges.count == 1, "The dropped full stop is a change")
+        #expect(state.diff.markedCaseOrPunctuationCount == 0)
+        var ancestor: UIView? = controller.caseToggle
+        var hidden = false
+        while let view = ancestor {
+            hidden = hidden || view.isHidden
+            ancestor = view.superview
+        }
+        #expect(hidden, "Nothing to show: no toggle")
+    }
+
+    @Test("A text size change while Show is open measures the struck words again")
+    func showRemeasuresOnTextSizeChange() throws {
+        let (window, controller, _) = try showController()
+        defer { hideTestWindow(window) }
+        controller.traitOverrides.preferredContentSizeCategory = .large
+        window.layoutIfNeeded()
+        let textView = controller.textView
+        let before = textView.textContainer.exclusionPaths.map(\.bounds)
+        let fontBefore = try #require(textView.font).pointSize
+        try #require(!before.isEmpty)
+
+        controller.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        window.layoutIfNeeded()
+        #expect(try #require(textView.font).pointSize > fontBefore)
+        let after = textView.textContainer.exclusionPaths.map(\.bounds)
+        #expect(!after.isEmpty)
+        #expect(after != before, "The slots follow the larger text")
+        #expect(controller.removalOverlay.visibleChipCount == controller.marks.removed.count)
+        try expectChipsRightBeforeTheirReplacements(in: textView, items: controller.marks.removed)
+    }
+
+    @Test("The Changes rotor stops at each changed word inside the one text element")
+    func showChangesRotorStopsAtEachChange() throws {
+        let (window, controller, _) = try showController()
+        defer { hideTestWindow(window) }
+        let textView = controller.textView
+        let rotor = try #require(textView.accessibilityCustomRotors?.first { $0.name == "Changes" })
+        let predicate = UIAccessibilityCustomRotorSearchPredicate()
+        predicate.searchDirection = .next
+        predicate.currentItem = UIAccessibilityCustomRotorItemResult(targetElement: textView, targetRange: nil)
+
+        var stops: [String] = []
+        while let result = rotor.itemSearchBlock(predicate) {
+            #expect(result.targetElement === textView)
+            let range = try #require(result.targetRange)
+            stops.append(try #require(textView.text(in: range)))
+            predicate.currentItem = result
+            try #require(stops.count <= 4)
+        }
+        #expect(stops == ["linker", "retry", "stale", "Priya."])
+
+        predicate.searchDirection = .previous
+        let back = try #require(rotor.itemSearchBlock(predicate)?.targetRange)
+        #expect(textView.text(in: back) == "stale")
+        #expect(textView.accessibilityLabel == controller.marks.spokenText, "Still one reading")
+    }
+
+    @Test("A … opens from anywhere in a 44 pt square around it")
+    func showElisionHitAreaIsAtLeast44Points() throws {
+        let (window, controller, _) = try showController()
+        defer { hideTestWindow(window) }
+        let textView = controller.textView
+        let elision = try #require(controller.marks.elisions.last)
+        let start = try #require(textView.position(from: textView.beginningOfDocument, offset: elision.range.location))
+        let end = try #require(textView.position(from: start, offset: elision.range.length))
+        let glyph = textView.firstRect(for: try #require(textView.textRange(from: start, to: end)))
+        try #require(glyph.width < 44 && glyph.height < 44)
+
+        for corner in [CGPoint(x: -21, y: -21), CGPoint(x: 21, y: -21), CGPoint(x: -21, y: 21), CGPoint(x: 21, y: 21)] {
+            let point = CGPoint(x: glyph.midX + corner.x, y: glyph.midY + corner.y)
+            #expect(controller.elision(at: point) == elision, "A tap at \(point) opens the … at \(glyph)")
+        }
+        #expect(controller.elision(at: CGPoint(x: glyph.midX + 40, y: glyph.midY)) == nil)
+    }
+
+    @Test("When two … 44 pt hit squares overlap, a tap picks the one whose glyph centre is nearest")
+    func showOverlappingElisionHitAreasPickNearestCentre() throws {
+        // Short words between two folded runs fit on one wide line; narrowing the window wraps
+        // the trailing "…" onto the start of line 2 directly under the leading "…", so their
+        // 44 pt hit squares overlap vertically.
+        let lead = "a a a a a a a a a a"
+        let tail = "a a a a a a a a a a"
+        let (window, controller, _) = try showController(
+            live: "\(lead) b \(tail)",
+            final: "\(lead) c \(tail)"
+        )
+        defer { hideTestWindow(window) }
+        try #require(controller.marks.elisions.count == 2)
+        let first = controller.marks.elisions[0]
+        let second = controller.marks.elisions[1]
+        let textView = controller.textView
+
+        func glyphRect(for elision: DictationFinalPassDiff.Elision) throws -> CGRect {
+            let start = try #require(textView.position(from: textView.beginningOfDocument, offset: elision.range.location))
+            let end = try #require(textView.position(from: start, offset: elision.range.length))
+            return textView.firstRect(for: try #require(textView.textRange(from: start, to: end)))
+        }
+
+        func hitSquare(for glyph: CGRect) -> CGRect {
+            let minimum: CGFloat = 44
+            return glyph.insetBy(
+                dx: min(0, (glyph.width - minimum) / 2),
+                dy: min(0, (glyph.height - minimum) / 2)
+            )
+        }
+
+        var firstGlyph = try glyphRect(for: first)
+        var secondGlyph = try glyphRect(for: second)
+        var width: CGFloat = 390
+        while !hitSquare(for: firstGlyph).intersects(hitSquare(for: secondGlyph)) && width > 120 {
+            width -= 6
+            window.frame.size.width = width
+            window.layoutIfNeeded()
+            firstGlyph = try glyphRect(for: first)
+            secondGlyph = try glyphRect(for: second)
+        }
+
+        let firstHit = hitSquare(for: firstGlyph)
+        let secondHit = hitSquare(for: secondGlyph)
+        let overlap = firstHit.intersection(secondHit)
+        try #require(!overlap.isNull && !overlap.isEmpty, "The two 44 pt squares must overlap (first=\(firstGlyph), second=\(secondGlyph))")
+
+        // Pick two points inside the overlap: one strictly closer to the first centre, one
+        // strictly closer to the second centre.
+        let midX = overlap.midX
+        let nearFirst = CGPoint(x: midX, y: overlap.minY + 1)
+        let nearSecond = CGPoint(x: midX, y: overlap.maxY - 1)
+        try #require(firstHit.contains(nearFirst) && secondHit.contains(nearFirst))
+        try #require(firstHit.contains(nearSecond) && secondHit.contains(nearSecond))
+
+        let dist1ToFirst = hypot(nearFirst.x - firstGlyph.midX, nearFirst.y - firstGlyph.midY)
+        let dist2ToFirst = hypot(nearFirst.x - secondGlyph.midX, nearFirst.y - secondGlyph.midY)
+        let dist1ToSecond = hypot(nearSecond.x - firstGlyph.midX, nearSecond.y - firstGlyph.midY)
+        let dist2ToSecond = hypot(nearSecond.x - secondGlyph.midX, nearSecond.y - secondGlyph.midY)
+        try #require(dist1ToFirst < dist2ToFirst)
+        try #require(dist2ToSecond < dist1ToSecond)
+
+        #expect(controller.elision(at: nearFirst) == first)
+        #expect(controller.elision(at: nearSecond) == second)
+    }
+
+    @Test("Undo to live text dismisses Show, then restores the live text")
+    func showUndoCallsBack() async throws {
+        var undone = false
+        let manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
+        manager.debugPublishFinalPass(
+            owner: ComposerShared.VoiceInputOwner.inlineComposer.rawValue,
+            liveText: "the sim pool was locked",
+            finalText: "The sim-pool was locked.",
+            phase: .settled
+        )
+        let state = try #require(manager.currentComposerFinalPass)
+        let controller = ComposerFinalPassChangesViewController(
+            finalPass: state,
+            colors: ComposerThemeColors(palette: ThemeRuntimeState.currentPalette()),
+            onUndo: { undone = true }
+        )
+        let window = makeSceneWindow()
+        let host = UIViewController()
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { hideTestWindow(window) }
+        host.present(controller, animated: false)
+
+        controller.undoButton.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { undone })
+        #expect(host.presentedViewController == nil)
+    }
+
+    @Test("VoiceOver reads Show's diff exactly once: changes in place and folds as their size")
+    func showReadsTheDiffOnce() throws {
+        let (window, controller, _) = try showController()
+        defer { hideTestWindow(window) }
+
+        // What VoiceOver visits: elements outside hidden subtrees, never inside another element.
+        func elements(in view: UIView) -> [NSObject] {
+            guard !view.isHidden, !view.accessibilityElementsHidden else { return [] }
+            if view.isAccessibilityElement { return [view] }
+            return view.subviews.flatMap { elements(in: $0) }
+        }
+        let readings = elements(in: controller.view).map { element in
+            [element.accessibilityLabel, element.accessibilityValue].compactMap { $0 }.joined(separator: " ")
+        }
+        #expect(readings.joined(separator: " | ").components(separatedBy: "duplicate symbol").count == 2, "\(readings)")
+
+        let diffText = controller.textView
+        #expect(diffText.accessibilityIdentifier == "composer.dictation.finalPass.diffText")
+        #expect(diffText.accessibilityValue == nil, "The plain text is not read a second time")
+        let spoken = try #require(diffText.accessibilityLabel)
+        #expect(spoken == controller.marks.spokenText)
+        #expect(spoken.hasPrefix("14 unchanged words, the logs this morning and the, changed blinker to linker, is complaining"))
+        #expect(spoken.contains("merge the, changed retreat to retry, patch twice?"))
+        #expect(spoken.hasSuffix("changed Prius. to Priya. Thanks, and ping me in the, 4 unchanged words"))
+        #expect(!spoken.contains(DictationFinalPassDiff.elisionMark))
+    }
+
+    @Test("Show settles in one layout pass with 32 struck words, English and CJK")
+    func showSettlesInOneLayoutPass() throws {
+        let (live, final) = Self.manyRemovedWords
+        let watchdog = HangWatchdog()
+        defer { watchdog.stop() }
+        let (window, controller, state) = try watchdog.watch("Show, first layout") {
+            try showController(live: live, final: final)
+        }
+        defer { hideTestWindow(window) }
+        let items = controller.marks.removed
+        try #require(items.count >= 30)
+
+        for width in stride(from: 300.0, through: 560.0, by: 4.0) {
+            try watchdog.watch("Show at \(width) pt") {
+                window.frame.size.width = width
+                window.layoutIfNeeded()
+            }
+            let textView = controller.textView
+            let paths = textView.textContainer.exclusionPaths.map(\.bounds)
+            let height = textView.bounds.height
+            let preferred = controller.preferredContentSize
+            #expect(!paths.isEmpty, "The struck words show at \(width) pt")
+            #expect(controller.removalOverlay.visibleChipCount == items.count, "Every struck word has a slot at \(width) pt")
+
+            try watchdog.watch("Show, second pass at \(width) pt") {
+                controller.view.setNeedsLayout()
+                window.layoutIfNeeded()
+            }
+            #expect(textView.textContainer.exclusionPaths.map(\.bounds) == paths, "A second pass moves no slot at \(width) pt")
+            #expect(textView.bounds.height == height, "A second pass leaves the text's height at \(width) pt")
+            #expect(controller.preferredContentSize == preferred)
+        }
+        #expect(controller.textView.text == state.diff.marks(caseAndPunctuation: false, context: 6).text)
+        try expectChipsRightBeforeTheirReplacements(in: controller.textView, items: items)
+    }
+
+    @Test("Show's struck words stay in their slots when the sheet scrolls")
+    func showChipsScrollWithTheText() throws {
+        let (window, controller, _) = try showController()
+        defer { hideTestWindow(window) }
+        window.frame.size.height = 260
+        window.layoutIfNeeded()
+        let scrollView = try #require(allSubviews(of: controller.view).compactMap { $0 as? UIScrollView }.first { !($0 is UITextView) })
+        try #require(scrollView.contentSize.height > scrollView.bounds.height, "The diff is taller than the sheet")
+        scrollView.contentOffset = CGPoint(x: 0, y: scrollView.contentSize.height - scrollView.bounds.height)
+        window.layoutIfNeeded()
+
+        // Scrolled, each struck word still reads right before its replacement on screen.
+        try expectChipsRightBeforeTheirReplacements(in: controller.textView, items: controller.marks.removed)
+        let chips = controller.textView.subviews.compactMap { $0 as? UILabel }
+        let visible = scrollView.convert(scrollView.bounds, to: nil)
+        #expect(chips.contains { visible.intersects($0.convert($0.bounds, to: nil)) }, "The last struck word scrolled into view")
     }
 
     @Test("ExpandedComposerViewController displays final-pass notice and restores live text on Undo")
@@ -1297,14 +1897,43 @@ struct ComposerFinalPassRenderingTests {
     }
 }
 
-/// Set once the watched work returns; read by the hang watchdog's thread.
-private final class HangFlag: @unchecked Sendable {
+/// One watchdog thread per test: `watch` runs its body on the main thread and aborts the
+/// test process if the body has not returned in time. A layout loop never returns, and a
+/// crash names it where a hang would stall the whole run.
+private final class HangWatchdog: @unchecked Sendable {
     private let lock = NSLock()
-    private var done = false
+    private var deadline: Date?
+    private var what = ""
+    private var stopped = false
 
-    var isDone: Bool { lock.withLock { done } }
+    init() {
+        Thread.detachNewThread { [self] in
+            while true {
+                Thread.sleep(forTimeInterval: 0.25)
+                let (stopped, expired, what) = lock.withLock {
+                    (self.stopped, deadline.map { Date() > $0 } ?? false, self.what)
+                }
+                if stopped { return }
+                if expired {
+                    print("Layout did not return in time: \(what)")
+                    abort()
+                }
+            }
+        }
+    }
 
-    func finish() { lock.withLock { done = true } }
+    func watch<T>(_ what: String, seconds: Double = 20, _ body: () throws -> T) rethrows -> T {
+        lock.withLock {
+            deadline = Date().addingTimeInterval(seconds)
+            self.what = what
+        }
+        defer { lock.withLock { deadline = nil } }
+        return try body()
+    }
+
+    func stop() {
+        lock.withLock { stopped = true }
+    }
 }
 
 extension DictationFinalPassRemovalOverlayView {

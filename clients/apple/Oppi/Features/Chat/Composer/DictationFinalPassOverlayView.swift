@@ -2,12 +2,18 @@ import UIKit
 
 /// Visual palette and animation values for a dictation final-pass diff phase.
 /// Stronger colours apply when Increase Contrast is enabled.
-struct DictationFinalPassStyling {
+struct DictationFinalPassStyling: Equatable {
     let insertionTintColor: UIColor
     let insertionUnderlineColor: UIColor
     let isHighContrast: Bool
     let removedTextColor: UIColor
     let overlayAlpha: CGFloat
+    /// Case and punctuation: the changed characters take this colour and a dotted
+    /// underline, with no fill, so they read quieter than a changed word.
+    let quietTextColor: UIColor?
+    let quietUnderlineColor: UIColor
+    /// The "…" standing for an unchanged run Show folds away.
+    let elisionColor: UIColor
 
     @MainActor
     static func resolve(
@@ -26,7 +32,10 @@ struct DictationFinalPassStyling {
                 insertionUnderlineColor: colors.green,
                 isHighContrast: highContrast,
                 removedTextColor: colors.red,
-                overlayAlpha: 1.0
+                overlayAlpha: 1.0,
+                quietTextColor: colors.green,
+                quietUnderlineColor: colors.green.withAlphaComponent(highContrast ? 0.9 : 0.6),
+                elisionColor: colors.comment
             )
         case .settling:
             return Self(
@@ -34,7 +43,10 @@ struct DictationFinalPassStyling {
                 insertionUnderlineColor: colors.green.withAlphaComponent(highContrast ? 0.65 : 0.40),
                 isHighContrast: highContrast,
                 removedTextColor: colors.red,
-                overlayAlpha: highContrast ? 0.40 : 0.30
+                overlayAlpha: highContrast ? 0.40 : 0.30,
+                quietTextColor: nil,
+                quietUnderlineColor: colors.green.withAlphaComponent(highContrast ? 0.45 : 0.25),
+                elisionColor: colors.comment
             )
         case .settled:
             return Self(
@@ -42,8 +54,67 @@ struct DictationFinalPassStyling {
                 insertionUnderlineColor: .clear,
                 isHighContrast: highContrast,
                 removedTextColor: .clear,
-                overlayAlpha: 0
+                overlayAlpha: 0,
+                quietTextColor: nil,
+                quietUnderlineColor: .clear,
+                elisionColor: colors.comment
             )
+        }
+    }
+}
+
+/// A final pass as a text view draws it: `DictationFinalPassDiff.Marks` ranges in that
+/// view's own text, and their look. The composer and Show both draw through `add(to:)`.
+struct DictationFinalPassTextMarks: Equatable {
+    var wordRanges: [NSRange]
+    var quietRanges: [NSRange] = []
+    var elisionRanges: [NSRange] = []
+    let styling: DictationFinalPassStyling
+
+    /// These marks inside a text `length` UTF-16 units long, or nil when none are left.
+    func clamped(toLength length: Int) -> Self? {
+        let all = NSRange(location: 0, length: length)
+        func clamp(_ ranges: [NSRange]) -> [NSRange] {
+            ranges.compactMap { range in
+                let clamped = NSIntersectionRange(range, all)
+                return clamped.length > 0 ? clamped : nil
+            }
+        }
+        var copy = self
+        copy.wordRanges = clamp(wordRanges)
+        copy.quietRanges = clamp(quietRanges)
+        copy.elisionRanges = clamp(elisionRanges)
+        let isEmpty = copy.wordRanges.isEmpty && copy.quietRanges.isEmpty && copy.elisionRanges.isEmpty
+        return isEmpty ? nil : copy
+    }
+
+    /// Changed words: a green fill and underline. Case and punctuation: the changed
+    /// characters in green with a dotted underline and no fill. Folds: the comment colour.
+    func add(to text: NSMutableAttributedString) {
+        let underline: NSUnderlineStyle = styling.isHighContrast ? .thick : .single
+        for range in wordRanges {
+            var attributes: [NSAttributedString.Key: Any] = [
+                .underlineStyle: underline.rawValue,
+                .underlineColor: styling.insertionUnderlineColor,
+            ]
+            if styling.insertionTintColor != .clear {
+                attributes[.backgroundColor] = styling.insertionTintColor
+            }
+            text.addAttributes(attributes, range: range)
+        }
+        let dotted: NSUnderlineStyle = [underline, .patternDot]
+        for range in quietRanges {
+            var attributes: [NSAttributedString.Key: Any] = [
+                .underlineStyle: dotted.rawValue,
+                .underlineColor: styling.quietUnderlineColor,
+            ]
+            if let color = styling.quietTextColor {
+                attributes[.foregroundColor] = color
+            }
+            text.addAttributes(attributes, range: range)
+        }
+        for range in elisionRanges {
+            text.addAttribute(.foregroundColor, value: styling.elisionColor, range: range)
         }
     }
 }
@@ -114,7 +185,8 @@ final class DictationFinalPassRemovalOverlayView: UIView {
 
     /// Applies the current final-pass removed overlays. Returns `true` when
     /// `textView.textContainer.exclusionPaths` changed (so callers can re-measure
-    /// auto-sizing composer height).
+    /// auto-sizing composer height). Show holds `.landing`: its chips keep the landing
+    /// look and never fade.
     @discardableResult
     func apply(
         take: VoiceCaptureTakeIdentity?,
@@ -138,11 +210,13 @@ final class DictationFinalPassRemovalOverlayView: UIView {
         // Another pass in the same phase (a layout, a notice, a scroll) leaves the
         // chips' alpha alone, so it cannot cut the settle fade short.
         let samePhase = sameTake && currentPhase == phase
+        // A new take measures afresh, even a take its layout loop dropped before.
+        let newTake = currentTake != take
 
         currentTake = take
         currentPhase = phase
 
-        let itemsChanged = currentItems != items || entries.count != items.count
+        let itemsChanged = newTake || currentItems != items || entries.count != items.count
         if itemsChanged {
             currentItems = items
             rebuildChips(items: items, styling: styling)
@@ -178,6 +252,7 @@ final class DictationFinalPassRemovalOverlayView: UIView {
         currentItems = []
         resetMeasurement()
         droppedTake = nil
+        hasLoggedLayoutLoop = false
         return hadExclusions
     }
 
@@ -313,9 +388,22 @@ final class DictationFinalPassRemovalOverlayView: UIView {
             // start it where the next line's text starts.
             let slotX: CGFloat
             let slotY: CGFloat
+            // The middle band of a line: an exclusion there never pokes into its neighbours.
+            let exclusionHeight = max(2, font.lineHeight * 0.55)
             if anchorX > padding + 1, anchorX + leadingSpace + textWidth + spaceWidth > lineEnd {
                 slotX = padding
                 slotY = anchorY + slotHeight
+                // The replacement goes with it: a replacement narrower than the removed word
+                // could still fit here, and would then read before the word it replaced.
+                let restX = anchorX + leadingSpace - spaceWidth + padding + 1
+                if restX < containerWidth {
+                    paths.append(CGRect(
+                        x: restX,
+                        y: anchorY + (slotHeight - exclusionHeight) * 0.5,
+                        width: containerWidth - restX,
+                        height: exclusionHeight
+                    ))
+                }
             } else {
                 slotX = anchorX
                 slotY = anchorY
@@ -328,9 +416,6 @@ final class DictationFinalPassRemovalOverlayView: UIView {
             let nextWordX = labelX + textWidth + spaceWidth
             let exclusionX = atLineStart ? 0 : labelX - spaceWidth + padding + 1
 
-            // Keep the exclusion band strictly inside this single line's middle vertical
-            // band so it never pokes into the line above or below.
-            let exclusionHeight = max(2, font.lineHeight * 0.55)
             let exclusionY = slotY + (slotHeight - exclusionHeight) * 0.5
             // TextKit breaks a word mid-way when it is the first thing in a line
             // fragment too narrow for it: a sliver right of the slot would split the

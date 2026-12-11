@@ -303,8 +303,7 @@ struct KeyboardSuppressionTests {
             volatileSuffixLength: 4,
             volatileColor: .systemBlue,
             volatileBackgroundColor: .systemBlue.withAlphaComponent(0.2),
-            insertionHighlightRanges: [NSRange(location: 1, length: 3)],
-            insertionUnderlineColor: .systemGreen
+            finalPassMarks: .landing(words: [NSRange(location: 1, length: 3)])
         )
 
         let attributed = try #require(textView.attributedText)
@@ -334,8 +333,7 @@ struct KeyboardSuppressionTests {
             volatileSuffixLength: 1,
             volatileColor: .systemBlue,
             volatileBackgroundColor: .systemBlue.withAlphaComponent(0.2),
-            insertionHighlightRanges: [NSRange(location: 0, length: 2)],
-            insertionUnderlineColor: .systemGreen
+            finalPassMarks: .landing(words: [NSRange(location: 0, length: 2)])
         )
 
         let attributed = try #require(textView.attributedText)

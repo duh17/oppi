@@ -122,16 +122,25 @@ enum ComposerShared {
         return state
     }
 
-    static func finalPassInsertionRanges(
+    /// The landing highlight in the composer's text, while the final pass animates: changed
+    /// words filled green, case and punctuation marked quietly, after the take's text prefix.
+    static func finalPassMarks(
         _ state: VoiceFinalPassState?,
+        colors: ComposerThemeColors,
+        traitCollection: UITraitCollection,
         usesCommandPrefixMode: Bool = true
-    ) -> [NSRange] {
-        guard let state, state.isAnimating else { return [] }
+    ) -> DictationFinalPassTextMarks? {
+        guard let state, state.isAnimating else { return nil }
         let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
         let offset = (prefix as NSString).length
-        return state.diff.insertedHighlightRanges.map { range in
-            NSRange(location: range.location + offset, length: range.length)
+        func shifted(_ ranges: [NSRange]) -> [NSRange] {
+            ranges.map { NSRange(location: $0.location + offset, length: $0.length) }
         }
+        return DictationFinalPassTextMarks(
+            wordRanges: shifted(state.marks.wordRanges),
+            quietRanges: shifted(state.marks.quietRanges),
+            styling: .resolve(phase: state.phase, colors: colors, traitCollection: traitCollection)
+        )
     }
 
     static func finalPassRemovedOverlays(
@@ -141,7 +150,7 @@ enum ComposerShared {
         guard let state, state.phase == .landing || state.phase == .settling else { return [] }
         let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
         let offset = (prefix as NSString).length
-        return state.diff.removedOverlays.map { item in
+        return state.marks.removed.map { item in
             DictationFinalPassDiff.RemovedOverlayItem(
                 text: item.text,
                 anchorOffset: item.anchorOffset + offset

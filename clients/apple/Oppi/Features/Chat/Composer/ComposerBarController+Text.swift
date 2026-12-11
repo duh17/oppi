@@ -51,15 +51,6 @@ extension ComposerBarController {
                 currentText: composerDisplayText
             )
             : nil
-        let finalPassStyling = finalPass.map {
-            DictationFinalPassStyling.resolve(
-                phase: $0.phase,
-                colors: colors,
-                traitCollection: traitCollection
-            )
-        }
-        let insertionRanges = ComposerShared.finalPassInsertionRanges(finalPass)
-
         textView.applyStyledText(
             visible,
             font: UIFont.preferredFont(forTextStyle: .body),
@@ -72,10 +63,11 @@ extension ComposerBarController {
                 ),
             volatileColor: colors.blue,
             volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
-            insertionHighlightRanges: insertionRanges,
-            insertionTintColor: finalPassStyling?.insertionTintColor ?? .clear,
-            insertionUnderlineColor: finalPassStyling?.insertionUnderlineColor ?? .clear,
-            insertionHighContrast: finalPassStyling?.isHighContrast ?? false,
+            finalPassMarks: ComposerShared.finalPassMarks(
+                finalPass,
+                colors: colors,
+                traitCollection: traitCollection
+            ),
             scrollCaretToVisible: true
         )
         finalPassUndoController.registerIfNeeded(
@@ -121,7 +113,7 @@ extension ComposerBarController {
                   currentText: composerDisplayText
               ) else { return }
         ComposerFinalPassChangesViewController.present(
-            diff: finalPass.diff,
+            finalPass: finalPass,
             colors: host.content.colors,
             onUndo: { [weak self] in self?.performFinalPassUndo() },
             from: self,

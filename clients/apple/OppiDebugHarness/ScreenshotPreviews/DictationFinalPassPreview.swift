@@ -11,6 +11,9 @@ import UIKit
 /// live words, then Stop on the mic, then the final pass held `SCREENSHOT_TAKE_MS`
 /// (default 0) after Stop. `SCREENSHOT_TAKE_MOTION=off` plays it with motion off;
 /// `SCREENSHOT_TAKE_STOP=tap` leaves the take live for the dump to tap `chat.input`.
+/// `SCREENSHOT_TAKE_TEXT=long` plays a 149-word developer note with 4 word changes and
+/// 16 case and punctuation changes instead of the short sentence; hold the frame at 1000 ms
+/// or more and tap `composer.dictation.finalPass.show` to review it in Show.
 @MainActor
 final class DictationFinalPassPreviewController: UIViewController {
     private enum Stage: String {
@@ -28,10 +31,25 @@ final class DictationFinalPassPreviewController: UIViewController {
         let session = ScriptedTakeSession()
         let frame: Duration
         let stopsByTap: Bool
+        let script: Script
 
-        static let committed = "You will find me continually speaking of four man, Titian, Holbein, Turnor, and Tintarat,"
-        static let active = "in almost the same terms."
-        static let finalText = "You will find me continually speaking of four men, Titian, Holbein, Turner, and Tintoret, in almost the same terms."
+        struct Script {
+            let committed: String
+            let active: String
+            let finalText: String
+
+            static let short = Self(
+                committed: "You will find me continually speaking of four man, Titian, Holbein, Turnor, and Tintarat,",
+                active: "in almost the same terms.",
+                finalText: "You will find me continually speaking of four men, Titian, Holbein, Turner, and Tintoret, in almost the same terms."
+            )
+
+            static let long = Self(
+                committed: "okay so the nightly build broke again on the release branch. i looked at the logs this morning and the blinker is complaining about a duplicate symbol in the networking module. did someone merge the retreat patch twice. it looks like the same file got added to both targets which would explain it. can you check the project file and remove the extra reference. after that run the unit tests locally before you push because the cache on the build machine is stable and it will hide the problem. I would also bump the version number since the last tag was already uploaded to the store last week. if the tests pass open a pull request against main and tag me as a reviewer. Let's not touch the database migration today, that one needs a proper review from Prius. thanks and ping me in the channel",
+                active: "when it's green",
+                finalText: "Okay, so the nightly build broke again on the release branch. I looked at the logs this morning and the linker is complaining about a duplicate symbol in the networking module. Did someone merge the retry patch twice? It looks like the same file got added to both targets, which would explain it. Can you check the project file and remove the extra reference? After that, run the unit tests locally before you push, because the cache on the build machine is stale and it will hide the problem. I would also bump the version number since the last tag was already uploaded to the store last week. If the tests pass, open a pull request against main and tag me as a reviewer. Let's not touch the database migration today; that one needs a proper review from Priya. Thanks, and ping me in the channel when it's green."
+            )
+        }
     }
 
     private static let liveCommitted = "so the build failed because the sim pool was locked and i think we should retry it"
@@ -55,7 +73,8 @@ final class DictationFinalPassPreviewController: UIViewController {
         if stage == .take {
             let take = Take(
                 frame: .milliseconds(Int(environment["SCREENSHOT_TAKE_MS"] ?? "") ?? 0),
-                stopsByTap: environment["SCREENSHOT_TAKE_STOP"] == "tap"
+                stopsByTap: environment["SCREENSHOT_TAKE_STOP"] == "tap",
+                script: environment["SCREENSHOT_TAKE_TEXT"] == "long" ? .long : .short
             )
             let clock = HeldFrameClock(frame: take.frame)
             var notices = NoticeTimerEnvironment()
@@ -211,12 +230,13 @@ final class DictationFinalPassPreviewController: UIViewController {
     private func run(_ take: Take, in composer: ChatComposerOwner) {
         Task { @MainActor [weak self] in
             try? await composer.startVoice(keyboardLanguage: "en-US", owner: .inlineComposer, baseText: "")
+            let script = take.script
             take.session.yield(.replaceFinalTranscript(
-                "\(Take.committed) \(Take.active)",
-                committedText: Take.committed,
-                activeText: Take.active
+                "\(script.committed) \(script.active)",
+                committedText: script.committed,
+                activeText: script.active
             ))
-            take.session.finalText = Take.finalText
+            take.session.finalText = script.finalText
             // Stop once the live words are fully shown, as a person reading them would.
             try? await Task.sleep(for: .milliseconds(700))
             while self?.manager.typewriterAnimator.isAnimating == true {

@@ -7,8 +7,10 @@ import Foundation
 /// a diff classifying:
 /// - **word changes** (substitutions, insertions, deletions, merges, splits) that
 ///   drive the inline animation AND increment the notice's changed-word count, and
-/// - **case/punctuation changes** that animate inline (green tint + underline) but
-///   do not count toward the notice's changed-word count.
+/// - **case/punctuation changes** that animate inline with a quieter mark on the changed
+///   characters, and do not count toward the notice's changed-word count.
+///
+/// `marks(caseAndPunctuation:context:unfolded:)` turns the diff into what a surface draws.
 struct DictationFinalPassDiff: Equatable, Sendable {
     struct WordChange: Equatable, Sendable {
         let removedText: String
@@ -30,10 +32,17 @@ struct DictationFinalPassDiff: Equatable, Sendable {
         let finalRange: NSRange
     }
 
+    /// A removed word span, drawn in the text-layout overlay and never inserted into the text.
     struct RemovedOverlayItem: Equatable, Sendable {
         let text: String
-        /// UTF-16 offset in `finalText` where this removed span sat.
+        /// UTF-16 offset in the drawn text (`Marks.text`) where this removed span sat.
         let anchorOffset: Int
+    }
+
+    /// Changed case and punctuation the final text can mark: punctuation that was only
+    /// removed leaves nothing to mark, so neither the toggle nor the count includes it.
+    var markedCaseOrPunctuationCount: Int {
+        caseOrPunctuationChanges.filter { !$0.changedCharacterRanges.isEmpty }.count
     }
 
     let liveText: String
@@ -46,9 +55,11 @@ struct DictationFinalPassDiff: Equatable, Sendable {
         wordChanges.reduce(0) { $0 + $1.wordCount }
     }
 
-    /// True when the final pass should animate in the composer (word or case/punct diffs).
+    /// True when `marks()` has something to draw: a changed or removed word, or a changed
+    /// case or punctuation character (punctuation that was only removed draws nothing).
     var hasAnyVisualChange: Bool {
-        !insertedHighlightRanges.isEmpty || !removedOverlays.isEmpty
+        // Every word change inserts or removes words.
+        !wordChanges.isEmpty || markedCaseOrPunctuationCount > 0
     }
 
     /// True when at least one word changed and the post-settle notice should show.
@@ -56,51 +67,10 @@ struct DictationFinalPassDiff: Equatable, Sendable {
         changedWordCount > 0
     }
 
-    /// All UTF-16 ranges in `finalText` that receive green tint + underline.
-    var insertedHighlightRanges: [NSRange] {
-        var ranges: [NSRange] = []
-        ranges.reserveCapacity(wordChanges.count + caseOrPunctuationChanges.count)
-        for change in wordChanges where change.finalRange.length > 0 {
-            ranges.append(change.finalRange)
-        }
-        for change in caseOrPunctuationChanges where change.finalRange.length > 0 {
-            ranges.append(change.finalRange)
-        }
-        return ranges.sorted { lhs, rhs in
-            if lhs.location != rhs.location { return lhs.location < rhs.location }
-            return lhs.length < rhs.length
-        }
-    }
-
-    /// Removed word spans drawn in the text-layout overlay (never inserted into UITextView text).
-    var removedOverlays: [RemovedOverlayItem] {
-        wordChanges.compactMap { change in
-            guard !change.removedText.isEmpty else { return nil }
-            return RemovedOverlayItem(text: change.removedText, anchorOffset: change.removalAnchorOffset)
-        }
-    }
-
     var noticeSummary: String {
         changedWordCount == 1
             ? "Final pass changed 1 word"
             : "Final pass changed \(changedWordCount) words"
-    }
-
-    /// Compact list of case/punctuation changes as `old → new` pairs separated by `" · "`.
-    var caseOrPunctuationSummary: String? {
-        let pairs = caseOrPunctuationChanges.compactMap { change -> String? in
-            if !change.liveText.isEmpty, !change.finalText.isEmpty {
-                return "\(change.liveText)\u{00A0}→\u{00A0}\(change.finalText)"
-            } else if !change.finalText.isEmpty {
-                return "Added \(change.finalText)"
-            } else if !change.liveText.isEmpty {
-                return "Removed \(change.liveText)"
-            } else {
-                return nil
-            }
-        }
-        guard !pairs.isEmpty else { return nil }
-        return pairs.joined(separator: " · ")
     }
 
     // MARK: - Compute
@@ -641,5 +611,235 @@ extension DictationFinalPassDiff {
         case 0x3040 ... 0x30FF, 0x31F0 ... 0x31FF, 0xFF66 ... 0xFF9F: return true
         default: return false
         }
+    }
+}
+
+// MARK: - Marks: the diff as a surface draws it
+
+extension DictationFinalPassDiff.CaseOrPunctuationChange {
+    /// The characters the final pass changed inside this token ("i" → "I" marks "I";
+    /// "twice." → "twice?" marks "?"), in `finalText` UTF-16 offsets. Empty when
+    /// punctuation was only removed: there is nothing left to mark.
+    var changedCharacterRanges: [NSRange] {
+        guard finalRange.length > 0 else { return [] }
+        let live = Array(liveText)
+        let final = Array(finalText)
+        func sameLetter(_ a: Character, _ b: Character) -> Bool { a.lowercased() == b.lowercased() }
+        var prefix = 0
+        while prefix < live.count, prefix < final.count, sameLetter(live[prefix], final[prefix]) {
+            prefix += 1
+        }
+        var suffix = 0
+        while suffix < live.count - prefix, suffix < final.count - prefix,
+              sameLetter(live[live.count - 1 - suffix], final[final.count - 1 - suffix]) {
+            suffix += 1
+        }
+        // A letter whose case changed, and everything between the shared prefix and suffix.
+        var marked = [Bool](repeating: false, count: final.count)
+        for k in 0..<prefix where live[k] != final[k] { marked[k] = true }
+        for k in prefix..<(final.count - suffix) { marked[k] = true }
+        for k in 0..<suffix where live[live.count - 1 - k] != final[final.count - 1 - k] {
+            marked[final.count - 1 - k] = true
+        }
+        var ranges: [NSRange] = []
+        var offset = finalRange.location
+        for (index, character) in final.enumerated() {
+            let length = character.utf16.count
+            if marked[index] {
+                if let last = ranges.last, NSMaxRange(last) == offset {
+                    ranges[ranges.count - 1].length += length
+                } else {
+                    ranges.append(NSRange(location: offset, length: length))
+                }
+            }
+            offset += length
+        }
+        return ranges
+    }
+}
+
+extension DictationFinalPassDiff {
+    /// The diff as one surface draws it. The composer draws the whole final text; Show
+    /// draws an excerpt with long unchanged runs folded into "…". Both hand it to the same
+    /// renderer: `PastableUITextView.applyStyledText` for the marks and
+    /// `DictationFinalPassRemovalOverlayView` for the struck removed words.
+    struct Marks: Equatable, Sendable {
+        /// The final text, with each folded run replaced by "…".
+        let text: String
+        /// Changed words in `text`: a green fill and underline.
+        let wordRanges: [NSRange]
+        /// Changed case and punctuation characters in `text`: a quiet mark, no fill.
+        let quietRanges: [NSRange]
+        /// Removed words, struck in red at their anchor in `text`.
+        let removed: [RemovedOverlayItem]
+        /// The "…" standing for unchanged runs.
+        let elisions: [Elision]
+        /// What VoiceOver reads for `text`: each word change in place ("changed X to Y",
+        /// "added Y", "removed X") and each fold as its size ("N unchanged words").
+        let spokenText: String
+    }
+
+    struct Elision: Equatable, Sendable {
+        /// The "…" in `Marks.text`.
+        let range: NSRange
+        /// The unchanged run it stands for, in `finalText`; `marks(unfolded:)` shows it again.
+        let hiddenRange: NSRange
+        let hiddenWordCount: Int
+    }
+
+    static let elisionMark = "…"
+
+    /// - Parameters:
+    ///   - caseAndPunctuation: Marks case and punctuation changes; folded away when false.
+    ///   - context: Words kept on each side of a marked change; nil keeps the whole text.
+    ///   - unfolded: Ranges of `finalText` that stay shown whatever `context` folds.
+    ///   - minimumElidedWords: A shorter unchanged run stays as text.
+    func marks(
+        caseAndPunctuation: Bool = true,
+        context: Int? = nil,
+        unfolded: [NSRange] = [],
+        minimumElidedWords: Int = 4
+    ) -> Marks {
+        let quiet = caseAndPunctuation ? caseOrPunctuationChanges.flatMap(\.changedCharacterRanges) : []
+        let runs = context.map {
+            foldableRuns(around: quiet, context: $0, unfolded: unfolded, minimumWords: minimumElidedWords)
+        } ?? []
+
+        let source = finalText as NSString
+        let markLength = (Self.elisionMark as NSString).length
+        let shown = NSMutableString()
+        var cursor = 0
+        var shifts: [(from: Int, delta: Int)] = []
+        var elisions: [Elision] = []
+        for run in runs {
+            shown.append(source.substring(with: NSRange(location: cursor, length: run.range.location - cursor)))
+            elisions.append(Elision(
+                range: NSRange(location: shown.length, length: markLength),
+                hiddenRange: run.range,
+                hiddenWordCount: run.words
+            ))
+            shown.append(Self.elisionMark)
+            cursor = NSMaxRange(run.range)
+            shifts.append((cursor, shown.length - cursor))
+        }
+        shown.append(source.substring(from: cursor))
+
+        // A change never sits inside a folded run, so each offset moves by the folds before it.
+        func shifted(_ range: NSRange) -> NSRange {
+            NSRange(location: range.location + (shifts.last { range.location >= $0.from }?.delta ?? 0), length: range.length)
+        }
+        var readings: [(range: NSRange, words: String)] = wordChanges.map { change in
+            let range = change.finalRange.length > 0
+                ? change.finalRange
+                : NSRange(location: change.removalAnchorOffset, length: 0)
+            let words = switch (change.removedText.isEmpty, change.insertedText.isEmpty) {
+            case (false, false): "changed \(change.removedText) to \(change.insertedText)"
+            case (true, _): "added \(change.insertedText)"
+            case (_, true): "removed \(change.removedText)"
+            }
+            return (shifted(range), words)
+        }
+        readings += elisions.map { elision in
+            let words = elision.hiddenWordCount == 1 ? "1 unchanged word" : "\(elision.hiddenWordCount) unchanged words"
+            return (elision.range, words)
+        }
+        readings.sort { $0.range.location < $1.range.location }
+
+        return Marks(
+            text: shown as String,
+            wordRanges: wordChanges.map(\.finalRange).filter { $0.length > 0 }.map(shifted),
+            quietRanges: quiet.map(shifted),
+            removed: wordChanges.compactMap { change in
+                guard !change.removedText.isEmpty else { return nil }
+                return RemovedOverlayItem(
+                    text: change.removedText,
+                    anchorOffset: shifted(NSRange(location: change.removalAnchorOffset, length: 0)).location
+                )
+            },
+            elisions: elisions,
+            spokenText: Self.spokenText(shown, readings: readings)
+        )
+    }
+
+    /// The unchanged runs `marks(context:)` folds: at least `minimumWords` words, more than
+    /// `context` words from every change, and outside every `unfolded` range.
+    private func foldableRuns(
+        around quiet: [NSRange],
+        context: Int,
+        unfolded: [NSRange],
+        minimumWords: Int
+    ) -> [(range: NSRange, words: Int)] {
+        let changes = wordChanges.map {
+            $0.finalRange.length > 0 ? $0.finalRange : NSRange(location: $0.removalAnchorOffset, length: 0)
+        } + quiet
+        // Nothing marked: nothing to fold around, so the whole text shows.
+        guard !changes.isEmpty else { return [] }
+        let tokens = Self.tokenize(finalText)
+        var keep = [Bool](repeating: false, count: tokens.count)
+        // The tokens a range touches; a removal's empty anchor touches the word it sits before.
+        func touching(_ range: NSRange) -> ClosedRange<Int>? {
+            var low = 0
+            var high = tokens.count
+            while low < high {
+                let middle = (low + high) / 2
+                if NSMaxRange(tokens[middle].range) < range.location { low = middle + 1 } else { high = middle }
+            }
+            guard low < tokens.count else { return nil }
+            var last = low
+            while last + 1 < tokens.count, tokens[last + 1].range.location <= NSMaxRange(range) { last += 1 }
+            return low...last
+        }
+        for change in changes {
+            guard let near = touching(change) else { continue }
+            for index in max(0, near.lowerBound - context)...min(tokens.count - 1, near.upperBound + context) {
+                keep[index] = true
+            }
+        }
+        for range in unfolded {
+            guard let near = touching(range) else { continue }
+            for index in near { keep[index] = true }
+        }
+
+        var runs: [(range: NSRange, words: Int)] = []
+        var index = 0
+        while index < tokens.count {
+            guard !keep[index] else { index += 1; continue }
+            var end = index
+            while end + 1 < tokens.count, !keep[end + 1] { end += 1 }
+            let words = tokens[index...end].filter { !$0.isPunctuationOnly }.count
+            if words >= minimumWords {
+                let start = tokens[index].range.location
+                runs.append((NSRange(location: start, length: NSMaxRange(tokens[end].range) - start), words))
+            }
+            index = end + 1
+        }
+        return runs
+    }
+
+    /// `text` with each reading spoken in place of its range, the pieces joined by a pause.
+    private static func spokenText(_ text: NSString, readings: [(range: NSRange, words: String)]) -> String {
+        var pieces: [String] = []
+        var cursor = 0
+        func appendText(upTo end: Int) {
+            let piece = text.substring(with: NSRange(location: cursor, length: end - cursor))
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if !piece.isEmpty { pieces.append(piece) }
+        }
+        for reading in readings {
+            appendText(upTo: reading.range.location)
+            pieces.append(reading.words)
+            cursor = NSMaxRange(reading.range)
+        }
+        appendText(upTo: text.length)
+
+        var spoken = ""
+        for piece in pieces {
+            if let last = spoken.last {
+                // Text that ends a clause already pauses; anything else takes a comma.
+                spoken += last.isPunctuation ? " " : ", "
+            }
+            spoken += piece
+        }
+        return spoken
     }
 }

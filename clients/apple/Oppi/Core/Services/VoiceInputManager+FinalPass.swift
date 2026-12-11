@@ -20,9 +20,30 @@ struct VoiceFinalPassState: Equatable, Sendable {
     /// Text already in the composer before this take started.
     let textPrefix: String
     let diff: DictationFinalPassDiff
+    /// The composer's marks: the whole final text, computed once when the pass is published.
+    let marks: DictationFinalPassDiff.Marks
     var phase: DictationFinalPassPhase
     let takeTelemetry: VoiceTakeTelemetry?
-    var didAnnounce: Bool = false
+    var didAnnounce: Bool
+
+    init(
+        take: VoiceCaptureTakeIdentity,
+        source: String,
+        textPrefix: String,
+        diff: DictationFinalPassDiff,
+        phase: DictationFinalPassPhase,
+        takeTelemetry: VoiceTakeTelemetry?,
+        didAnnounce: Bool = false
+    ) {
+        self.take = take
+        self.source = source
+        self.textPrefix = textPrefix
+        self.diff = diff
+        marks = diff.marks()
+        self.phase = phase
+        self.takeTelemetry = takeTelemetry
+        self.didAnnounce = didAnnounce
+    }
 
     var liveFullText: String { textPrefix + diff.liveText }
     var finalFullText: String { textPrefix + diff.finalText }
