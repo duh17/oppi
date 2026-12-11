@@ -65,6 +65,8 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
     }
 
     func prewarm(context: VoiceProviderContext) async throws {
+        DictationMicWatch.shared.begin(.prewarm)
+        defer { DictationMicWatch.shared.end(.prewarm) }
         _ = try await prepareSession(context: context)
     }
 
@@ -327,6 +329,13 @@ enum TranscriberModule {
             transcriber
         }
     }
+
+    var telemetryEngine: TelemetryTag.VoiceEngine {
+        switch self {
+        case .speech: .speech
+        case .dictation: .dictation
+        }
+    }
 }
 
 @MainActor
@@ -415,6 +424,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
             try AudioEngineHelper.startEngine(
                 inputBuilder: inputBuilder,
                 targetFormat: self.preferredAudioFormat,
+                voiceEngine: self.transcriber.telemetryEngine,
                 events: self.eventContinuation
             )
         }
@@ -442,6 +452,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
             try AudioEngineHelper.startEngine(
                 inputBuilder: inputBuilder,
                 targetFormat: self.preferredAudioFormat,
+                voiceEngine: self.transcriber.telemetryEngine,
                 events: self.eventContinuation
             )
         }

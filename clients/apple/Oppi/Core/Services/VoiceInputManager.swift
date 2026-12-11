@@ -736,7 +736,7 @@ final class VoiceInputManager {
     // MARK: - Dictation Telemetry State
 
     /// What the current take reports about itself; grows as setup learns the model path, STT backend, and route.
-    private var activeTake: VoiceTakeTelemetry?
+    private var activeTake: VoiceTakeTelemetry? { didSet { DictationMicWatch.shared.take(was: oldValue != nil, is: activeTake != nil) } }
     private var dictationSessionStart: ContinuousClock.Instant?
     private var recordingStart: ContinuousClock.Instant?
     private var resultUpdateCount = 0
@@ -961,6 +961,19 @@ final class VoiceInputManager {
             sendToServer: fetched?.sendToServer ?? false,
             provider: fetched?.provider
         )
+    }
+
+    /// Fetches the dictionary without holding the take: the phrases land in the returned hints
+    /// when the fetch finishes, within `dictionaryFetchTimeout`.
+    private func fetchLateHints(connection: ServerConnection?, workspaceId: String?, serverId: String?) -> DictationLateHints? {
+        guard let api = connection?.apiClient else { return nil }
+        let hints = DictationLateHints()
+        let timeout = dictionaryFetchTimeout
+        Task {
+            let fetched = await api.fetchDictationTakeDictionary(workspaceId: workspaceId, serverId: serverId, timeout: timeout)
+            hints.deliver(fetched?.selected ?? [])
+        }
+        return hints
     }
 
     /// Called with the frozen selection only; nil means a dictionary fetch failed.
@@ -1196,10 +1209,14 @@ final class VoiceInputManager {
             throw CancellationError()
         }
 
-        // Skip the HTTP round-trip on server dictation when server-send consent is off.
-        // On-device dictation can still consume phrases locally without server-send consent,
-        // bounded by `dictionaryFetchTimeout`.
-        let shouldFetchDictionary: Bool = if frozenConnection?.apiClient == nil {
+        // Skip the HTTP round-trip on server dictation when server-send consent is off. Cohere
+        // reads no phrases, so it does not wait: its Apple fallback takes them if they come in time.
+        // Apple on-device dictation consumes phrases without server-send consent, bounded by
+        // `dictionaryFetchTimeout`.
+        let lateHints = engine == .cohere
+            ? fetchLateHints(connection: frozenConnection, workspaceId: frozenWorkspaceId, serverId: frozenServerId)
+            : nil
+        let shouldFetchDictionary: Bool = if frozenConnection?.apiClient == nil || engine == .cohere {
             false
         } else if engine == .serverDictation {
             frozenServerId.map { DictationDictionaryConsent.hasAnyEnabled(serverId: $0) } ?? false
@@ -1303,7 +1320,8 @@ final class VoiceInputManager {
             contextualStrings: Self.contextualStringsForTake(
                 selected: frozenTake.selected, engine: engine,
                 sendToServer: frozenTake.sendToServer, provider: frozenTake.provider
-            )
+            ),
+            lateContextualStrings: lateHints
         )
         var modelPath = TelemetryTag.ModelPath.warmCache
 
@@ -2300,6 +2318,8 @@ final class VoiceInputManager {
     }
 
     private func releaseAudioSessionAfterCapture() {
+        // The take's system-alert preference ends with it, also when playback keeps the session.
+        systemAccess.allowSystemAlertInterruptions()
         if !endPlaybackCaptureInterruptionIfNeeded() {
             deactivateAudioSession()
         }

@@ -2184,8 +2184,11 @@ struct VoiceInputManagerTests {
         try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
 
         #expect(systemAccess.lastInAppPlaybackActive)
+        #expect(systemAccess.prefersNoSystemAlertInterruptions)
         await manager.cancelRecording()
         #expect(systemAccess.deactivateAudioSessionCallCount == 0)
+        // Playback keeps the session, but a banner call must ring for it again.
+        #expect(!systemAccess.prefersNoSystemAlertInterruptions)
     }
 
     @Test func activeRecordingSourceTracksCurrentOwner() async throws {

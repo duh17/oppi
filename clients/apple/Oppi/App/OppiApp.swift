@@ -717,6 +717,7 @@ final class OppiApp {
             if PlatformCapabilities.cohereDictation {
                 CohereVoiceProvider.shared.handleDidEnterBackground()
             }
+            DictationMicWatch.shared.reportStillOpen()
             let draftFallbackInterval = lifecycleSignposter.beginInterval("scene.background.draft_fallback")
             composerDraftStore.saveQuickSessionLifecycleFallback()
             composerDraftStore.saveLifecycleFallback(activeComposerDraftRecord())

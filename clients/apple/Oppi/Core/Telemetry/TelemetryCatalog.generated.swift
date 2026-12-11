@@ -619,6 +619,15 @@ enum TelemetryTag {
         case cohere
     }
 
+    /// What was running when a dictation microphone opened outside a take: a voice prewarm, an on-device model load, the Voice settings page, a Cohere take's own capture (ready-at-mic), or nothing reported.
+    enum Opener: String, Sendable, CaseIterable {
+        case prewarm
+        case modelLoad = "model_load"
+        case settingsPreview = "settings_preview"
+        case readyAtMic = "ready_at_mic"
+        case unknown
+    }
+
     /// How the dictation model or stream was obtained at setup.
     enum ModelPath: String, Sendable, CaseIterable {
         case warmCache = "warm_cache"
@@ -2943,7 +2952,9 @@ struct AppDictationEnd: TelemetryEvent {
     let previewFinalDeltaRatio: Double
     let inputLevelPeakRatio: Double
     let stepP50Ms: Double?
+    let stepP95Ms: Double?
     let stepP99Ms: Double?
+    let stepMaxMs: Double?
     let stepsCoalesced: Int?
     let firstCommittedMs: Double?
     let thermalState: Int?
@@ -2955,6 +2966,8 @@ struct AppDictationEnd: TelemetryEvent {
     let liveCommittedWords: Int?
     let liveMissingRunMax: Int?
     let batchRetried: Bool?
+    let liveRetractedWords: Int?
+    let speechRatio: Double?
     let voiceEngine: TelemetryTag.VoiceEngine
     let locale: String?
     let trigger: String?
@@ -2978,7 +2991,9 @@ struct AppDictationEnd: TelemetryEvent {
         previewFinalDeltaRatio: Double,
         inputLevelPeakRatio: Double,
         stepP50Ms: Double? = nil,
+        stepP95Ms: Double? = nil,
         stepP99Ms: Double? = nil,
+        stepMaxMs: Double? = nil,
         stepsCoalesced: Int? = nil,
         firstCommittedMs: Double? = nil,
         thermalState: Int? = nil,
@@ -2990,6 +3005,8 @@ struct AppDictationEnd: TelemetryEvent {
         liveCommittedWords: Int? = nil,
         liveMissingRunMax: Int? = nil,
         batchRetried: Bool? = nil,
+        liveRetractedWords: Int? = nil,
+        speechRatio: Double? = nil,
         voiceEngine: TelemetryTag.VoiceEngine,
         locale: String? = nil,
         trigger: String? = nil,
@@ -3012,7 +3029,9 @@ struct AppDictationEnd: TelemetryEvent {
         self.previewFinalDeltaRatio = previewFinalDeltaRatio
         self.inputLevelPeakRatio = inputLevelPeakRatio
         self.stepP50Ms = stepP50Ms
+        self.stepP95Ms = stepP95Ms
         self.stepP99Ms = stepP99Ms
+        self.stepMaxMs = stepMaxMs
         self.stepsCoalesced = stepsCoalesced
         self.firstCommittedMs = firstCommittedMs
         self.thermalState = thermalState
@@ -3024,6 +3043,8 @@ struct AppDictationEnd: TelemetryEvent {
         self.liveCommittedWords = liveCommittedWords
         self.liveMissingRunMax = liveMissingRunMax
         self.batchRetried = batchRetried
+        self.liveRetractedWords = liveRetractedWords
+        self.speechRatio = speechRatio
         self.voiceEngine = voiceEngine
         self.locale = locale
         self.trigger = trigger
@@ -3049,7 +3070,9 @@ struct AppDictationEnd: TelemetryEvent {
         values["preview_final_delta_ratio"] = previewFinalDeltaRatio
         values["input_level_peak_ratio"] = inputLevelPeakRatio
         if let stepP50Ms { values["step_p50_ms"] = stepP50Ms }
+        if let stepP95Ms { values["step_p95_ms"] = stepP95Ms }
         if let stepP99Ms { values["step_p99_ms"] = stepP99Ms }
+        if let stepMaxMs { values["step_max_ms"] = stepMaxMs }
         if let stepsCoalesced { values["steps_coalesced"] = Double(stepsCoalesced) }
         if let firstCommittedMs { values["first_committed_ms"] = firstCommittedMs }
         if let thermalState { values["thermal_state"] = Double(thermalState) }
@@ -3061,6 +3084,8 @@ struct AppDictationEnd: TelemetryEvent {
         if let liveCommittedWords { values["live_committed_words"] = Double(liveCommittedWords) }
         if let liveMissingRunMax { values["live_missing_run_max"] = Double(liveMissingRunMax) }
         if let batchRetried { values["batch_retried"] = batchRetried ? 1 : 0 }
+        if let liveRetractedWords { values["live_retracted_words"] = Double(liveRetractedWords) }
+        if let speechRatio { values["speech_ratio"] = speechRatio }
         return values
     }
 
@@ -3238,6 +3263,50 @@ struct AppDictationCancel: TelemetryEvent {
         if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
         if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
         if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        return values
+    }
+}
+
+/// Did a dictation microphone open while no take was running, and how long did it stay open? The mic must open only for a take a person started. open_ms is absent when the app left the foreground with the mic still open.
+struct AppDictationMicOutsideTake: TelemetryEvent {
+    static let name = "app.dictation_mic_outside_take"
+
+    let openMs: Double?
+    let voiceEngine: TelemetryTag.VoiceEngine
+    let locale: String?
+    let trigger: String?
+    let opener: TelemetryTag.Opener
+
+    init(
+        openMs: Double? = nil,
+        voiceEngine: TelemetryTag.VoiceEngine,
+        locale: String? = nil,
+        trigger: String? = nil,
+        opener: TelemetryTag.Opener
+    ) {
+        self.openMs = openMs
+        self.voiceEngine = voiceEngine
+        self.locale = locale
+        self.trigger = trigger
+        self.opener = opener
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        if let openMs { values["open_ms"] = openMs }
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["voice_engine"] = voiceEngine.rawValue
+        if let locale { values["locale"] = TelemetryName.sanitize(locale) }
+        if let trigger { values["trigger"] = TelemetryName.sanitize(trigger) }
+        values["opener"] = opener.rawValue
         return values
     }
 }

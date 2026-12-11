@@ -533,6 +533,7 @@ private struct MockSystemAccess: VoiceInputSystemAccessing {
     func activateAudioSession(inAppPlaybackActive _: Bool) throws {}
     func activateBuiltInAudioSession(inAppPlaybackActive _: Bool) throws {}
     func deactivateAudioSession() {}
+    func allowSystemAlertInterruptions() {}
     func allowServerDictation(to _: AISharingConsent.Recipient, serverId _: String?) async -> Bool { true }
 }
 
@@ -1569,7 +1570,8 @@ struct DictationCaptureStartupTests {
                 if starts == 2, polls == 3 { route = .notPreferred }
             }
         )
-        #expect(log == ["start1", "stop", "backoff", "start2", "stop", "backoff", "start3"])
+        // The arrived headset restarts at once; the silent HFP attempt then spends the retry's backoff.
+        #expect(log == ["start1", "stop", "start2", "stop", "backoff", "start3"])
     }
 
     @Test func headsetThatArrivesButStaysSilentStillFallsBackAfterOneRetry() async {
@@ -1738,12 +1740,12 @@ struct DictationCaptureStartupTests {
             now: { clock }
         )
 
-        // Built-in start 15 + 40 until HFP lands + 250 backoff; then HFP.
-        #expect(timings.routeSettleMs == 305)
+        // Built-in start 15 + 40 until HFP lands, no backoff once it has landed; then HFP.
+        #expect(timings.routeSettleMs == 55)
         #expect(timings.retryMs == 0)
         #expect(timings.engineStartMs == 20)
         #expect(timings.firstAudioWaitMs == 100)
-        #expect(timings.audioStartMs == 425)
+        #expect(timings.audioStartMs == 175)
     }
 
     @Test func startWithFirstAudioSplitsRetryOutOfEngineStartAndKeepsAttempt0Timing() async throws {

@@ -267,6 +267,7 @@ enum AudioEngineHelper {
         private let feed: any AnalyzerInputFeeding
         private let inputBuilder: AnalyzerInputBuffer
         private let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+        private let micOpen: DictationMicWatch.Open?
         private var didFinish = false
         private var didStop = false
 
@@ -278,6 +279,7 @@ enum AudioEngineHelper {
             didStop = true
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
+            DictationMicWatch.shared.micClosed(micOpen)
             levelContinuation.finish()
         }
 
@@ -286,13 +288,15 @@ enum AudioEngineHelper {
             audioLevels: AsyncStream<VoiceSpectrumFrame>,
             levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation,
             feed: any AnalyzerInputFeeding,
-            inputBuilder: AnalyzerInputBuffer
+            inputBuilder: AnalyzerInputBuffer,
+            micOpen: DictationMicWatch.Open?
         ) {
             self.engine = engine
             self.audioLevels = audioLevels
             self.levelContinuation = levelContinuation
             self.feed = feed
             self.inputBuilder = inputBuilder
+            self.micOpen = micOpen
         }
 
         /// Stops the mic tap and engine. `flush` drains leftover converter frames
@@ -313,6 +317,7 @@ enum AudioEngineHelper {
             if !didStop {
                 engine.inputNode.removeTap(onBus: 0)
                 engine.stop()
+                DictationMicWatch.shared.micClosed(micOpen)
             }
             levelContinuation.finish()
         }
@@ -321,6 +326,7 @@ enum AudioEngineHelper {
     static func startEngine(
         inputBuilder: AnalyzerInputBuffer,
         targetFormat: AVAudioFormat?,
+        voiceEngine: TelemetryTag.VoiceEngine,
         events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
     ) throws -> RunningCapture {
         let engine = AVAudioEngine()
@@ -378,7 +384,8 @@ enum AudioEngineHelper {
             audioLevels: levelStream,
             levelContinuation: levelContinuation,
             feed: feed,
-            inputBuilder: inputBuilder
+            inputBuilder: inputBuilder,
+            micOpen: DictationMicWatch.shared.micOpened(voiceEngine: voiceEngine, fallback: .unknown)
         )
     }
 

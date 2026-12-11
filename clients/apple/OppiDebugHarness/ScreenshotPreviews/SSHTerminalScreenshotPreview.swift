@@ -520,6 +520,7 @@ private struct PreviewVoiceSystemAccess: VoiceInputSystemAccessing {
     func activateAudioSession(inAppPlaybackActive: Bool) throws {}
     func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws {}
     func deactivateAudioSession() {}
+    func allowSystemAlertInterruptions() {}
     func allowServerDictation(to recipient: AISharingConsent.Recipient, serverId: String?) async -> Bool { true }
 }
 

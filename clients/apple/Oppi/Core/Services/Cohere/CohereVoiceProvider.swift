@@ -1,5 +1,6 @@
 import Accelerate
 @preconcurrency import AVFoundation
+import CoreHaptics
 import Foundation
 import os
 import OSLog
@@ -92,6 +93,9 @@ final class CohereTakeSampleBuffer: Sendable {
 protocol CohereAudioCapturing: AnyObject {
     var audioLevels: AsyncStream<VoiceSpectrumFrame> { get }
     var isRunning: Bool { get }
+    /// The app's ready haptic is on and this capture records through the phone's own mic,
+    /// which picks up the Taptic Engine; a headset mic does not.
+    var hearsReadyHaptic: Bool { get }
     func stop(flush: Bool)
 }
 
@@ -189,6 +193,8 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     }
 
     func prewarm(context: VoiceProviderContext) async throws {
+        DictationMicWatch.shared.begin(.prewarm)
+        defer { DictationMicWatch.shared.end(.prewarm) }
         let modelDir = try readyModelDirectory(for: context)
         _ = try await ensureEngineLoaded(from: modelDir)
         scheduleIdleUnloadIfInactive()
@@ -238,6 +244,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             locale: locale,
             languageCode: language,
             contextualStrings: context.contextualStrings,
+            lateContextualStrings: context.lateContextualStrings,
             liveConfig: liveConfig,
             engineProvider: { [weak self] in
                 guard let self else { throw CohereEngineError.modelNotReady }
@@ -348,7 +355,9 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         let loadStart = ContinuousClock.now
         let modelID = modelStore.spec.id
 
+        DictationMicWatch.shared.begin(.modelLoad)
         let task = Task<any CohereTranscribing, Error> { @MainActor [weak self] in
+            defer { DictationMicWatch.shared.end(.modelLoad) }
             do {
                 let loaded = try await loadClosure(modelDirectory)
                 guard let self, self.loadGeneration == generation else {
@@ -529,6 +538,8 @@ final class CohereSession: VoiceTranscriptionSession {
     private let locale: Locale
     private let languageCode: String?
     private let contextualStrings: [String]
+    /// Dictionary hints the take did not wait for, for the Apple fallback if they came in time.
+    private let lateContextualStrings: DictationLateHints?
     private let liveConfig: CohereLiveConfig
     private let engineProvider: @MainActor () async throws -> any CohereTranscribing
     private let thermalState: @Sendable () -> ProcessInfo.ThermalState
@@ -550,6 +561,8 @@ final class CohereSession: VoiceTranscriptionSession {
     /// Loads the engine and starts live text while capture runs.
     private var livePipelineStartTask: Task<Void, Never>?
     private var recordingStartedAt: ContinuousClock.Instant?
+    /// Take sample where capture went ready and the app's ready haptic plays.
+    private var readySample: Int?
     /// Audio recorded before live text started (the model was loading), in ms.
     private var liveCatchupMs: Double?
     /// Snapshot captured when `liveLoopTask` exits, so `stop()` keeps live telemetry
@@ -594,6 +607,7 @@ final class CohereSession: VoiceTranscriptionSession {
         locale: Locale,
         languageCode: String?,
         contextualStrings: [String],
+        lateContextualStrings: DictationLateHints? = nil,
         liveConfig: CohereLiveConfig = CohereLiveConfig(),
         engineProvider: @escaping @MainActor () async throws -> any CohereTranscribing,
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState,
@@ -606,6 +620,7 @@ final class CohereSession: VoiceTranscriptionSession {
         self.locale = locale
         self.languageCode = languageCode
         self.contextualStrings = contextualStrings
+        self.lateContextualStrings = lateContextualStrings
         self.liveConfig = liveConfig
         self.engineProvider = engineProvider
         self.thermalState = thermalState
@@ -633,8 +648,10 @@ final class CohereSession: VoiceTranscriptionSession {
             let captureTimings = try await startAudioCapture(waitForPreferredRoute: true)
             let recordingStarted = ContinuousClock.now
             recordingStartedAt = recordingStarted
+            // The app plays its ready haptic as this returns.
+            readySample = audioCapture?.hearsReadyHaptic == true ? sampleBuffer.count : nil
             if let liveSession {
-                await liveSession.markRecordingStarted(at: recordingStarted)
+                await liveSession.markRecordingStarted(at: recordingStarted, readySample: readySample)
             }
             return VoiceSessionStartTimings(
                 analyzerStartMs: 0,
@@ -692,7 +709,9 @@ final class CohereSession: VoiceTranscriptionSession {
             }
             liveMetrics = VoiceSessionLiveMetrics(
                 stepP50Ms: liveSnapshot?.stepP50Ms,
+                stepP95Ms: liveSnapshot?.stepP95Ms,
                 stepP99Ms: liveSnapshot?.stepP99Ms,
+                stepMaxMs: liveSnapshot?.stepMaxMs,
                 stepsCoalesced: liveSnapshot?.stepsCoalesced,
                 firstCommittedMs: liveSnapshot?.firstCommittedWallMs,
                 thermalState: DeviceResourceSampler.thermalStateValue(currentThermal),
@@ -703,7 +722,9 @@ final class CohereSession: VoiceTranscriptionSession {
                 liveCatchupMs: liveCatchupMs,
                 finalPass: finalPass,
                 liveRetention: liveRetention,
-                batchRetried: batchRetried
+                batchRetried: batchRetried,
+                liveRetractedWords: liveSnapshot?.retractedWords,
+                speechRatio: liveSnapshot?.speechRatio
             )
         }
 
@@ -858,10 +879,11 @@ final class CohereSession: VoiceTranscriptionSession {
             wakeupContinuation.yield(())
         }
         liveCatchupMs = Double(backlog.count) * 1_000 / Double(CohereAudioFrontEnd.sampleRate)
-        await live.ingestBacklog(backlog)
+        // Before the backlog: it may already hold the ready haptic.
         if let recordingStartedAt {
-            await live.markRecordingStarted(at: recordingStartedAt)
+            await live.markRecordingStarted(at: recordingStartedAt, readySample: readySample)
         }
+        await live.ingestBacklog(backlog)
         // Stop, cancel or an unload (`releaseEngine`) may have come during those awaits.
         guard liveSession === live, !stopped else { return }
         if !backlog.isEmpty {
@@ -1004,7 +1026,8 @@ final class CohereSession: VoiceTranscriptionSession {
 
     private func transcribeWithAppleFallback(samples: [Float]) async {
         do {
-            finishWithFinalText(try await appleOfflineFallback(samples, locale, contextualStrings))
+            let hints = contextualStrings.isEmpty ? lateContextualStrings?.current ?? [] : contextualStrings
+            finishWithFinalText(try await appleOfflineFallback(samples, locale, hints))
         } catch {
             cohereVoiceLogger.error(
                 "Apple offline fallback also failed: \(error.localizedDescription, privacy: .public)"
@@ -1159,7 +1182,9 @@ enum CohereAudioEngineHelper {
         private let targetFormat: AVAudioFormat
         private let sampleBuffer: CohereTakeSampleBuffer
         private let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+        private let micOpen: DictationMicWatch.Open?
         private var didStop = false
+        let hearsReadyHaptic: Bool
 
         var isRunning: Bool { engine.isRunning }
 
@@ -1169,14 +1194,20 @@ enum CohereAudioEngineHelper {
             levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation,
             converter: AVAudioConverter?,
             targetFormat: AVAudioFormat,
-            sampleBuffer: CohereTakeSampleBuffer
+            sampleBuffer: CohereTakeSampleBuffer,
+            micOpen: DictationMicWatch.Open?
         ) {
+            // iPads have no Taptic Engine: nothing to keep out of the gate there.
+            hearsReadyHaptic = AppPreferences.Interaction.isHapticFeedbackEnabled
+                && CHHapticEngine.capabilitiesForHardware().supportsHaptics
+                && AVAudioSession.sharedInstance().currentRoute.inputs.contains { $0.portType == .builtInMic }
             self.engine = engine
             self.audioLevels = audioLevels
             self.levelContinuation = levelContinuation
             self.converter = converter
             self.targetFormat = targetFormat
             self.sampleBuffer = sampleBuffer
+            self.micOpen = micOpen
         }
 
         func stop(flush: Bool) {
@@ -1184,6 +1215,7 @@ enum CohereAudioEngineHelper {
             didStop = true
             engine.inputNode.removeTap(onBus: 0)
             engine.stop()
+            DictationMicWatch.shared.micClosed(micOpen)
             if flush, let converter {
                 CohereAudioEngineHelper.flushConverter(
                     converter,
@@ -1198,6 +1230,7 @@ enum CohereAudioEngineHelper {
             if !didStop {
                 engine.inputNode.removeTap(onBus: 0)
                 engine.stop()
+                DictationMicWatch.shared.micClosed(micOpen)
             }
             levelContinuation.finish()
         }
@@ -1292,7 +1325,8 @@ enum CohereAudioEngineHelper {
             levelContinuation: levelContinuation,
             converter: converter,
             targetFormat: targetFormat,
-            sampleBuffer: sampleBuffer
+            sampleBuffer: sampleBuffer,
+            micOpen: DictationMicWatch.shared.micOpened(voiceEngine: .cohere, fallback: .readyAtMic)
         )
     }
 

@@ -11,6 +11,9 @@ protocol VoiceInputSystemAccessing {
     func activateAudioSession(inAppPlaybackActive: Bool) throws
     func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws
     func deactivateAudioSession()
+    /// Ends the take's preference for no system-alert interruptions, also when in-app playback
+    /// keeps the audio session active after the take.
+    func allowSystemAlertInterruptions()
     /// Whether server dictation may stream the microphone to the server's speech backend:
     /// this device's AI sharing consent for `recipient` on `serverId`, asking in-app when it
     /// has none. Nil `serverId` (no paired server for the take) is refused.
@@ -62,6 +65,14 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
             externalAudioPlaying: session.isOtherAudioPlaying,
             inAppPlaybackActive: inAppPlaybackActive
         )
+        // With banner-style call alerts, an incoming call interrupts the take only once answered
+        // (it then ends as Stop does); full-screen alerts interrupt as before. Optional, like the
+        // recording haptics, and cleared when the take ends so playback keeps the system default.
+        do {
+            try session.setPrefersNoInterruptionsFromSystemAlerts(true)
+        } catch {
+            logger.warning("Could not prefer no system-alert interruptions: \(error.localizedDescription, privacy: .public)")
+        }
         let usedBuiltInFallback = try Self.configureAndActivate(
             preferBuiltIn: preferBuiltIn,
             preserveA2DPOutput: preserveA2DPOutput,
@@ -112,10 +123,13 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
 
     func deactivateAudioSession() {
         #if os(iOS)
-        try? AVAudioSession.sharedInstance().setActive(
-            false,
-            options: .notifyOthersOnDeactivation
-        )
+        try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+        #endif
+    }
+
+    func allowSystemAlertInterruptions() {
+        #if os(iOS)
+        try? AVAudioSession.sharedInstance().setPrefersNoInterruptionsFromSystemAlerts(false)
         #endif
     }
 

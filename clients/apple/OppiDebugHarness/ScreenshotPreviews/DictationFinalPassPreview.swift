@@ -401,6 +401,7 @@ private struct ScriptedTakeSystemAccess: VoiceInputSystemAccessing {
     func activateAudioSession(inAppPlaybackActive _: Bool) throws {}
     func activateBuiltInAudioSession(inAppPlaybackActive _: Bool) throws {}
     func deactivateAudioSession() {}
+    func allowSystemAlertInterruptions() {}
     func allowServerDictation(to _: AISharingConsent.Recipient, serverId _: String?) async -> Bool { false }
 }
 #endif

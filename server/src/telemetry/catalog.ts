@@ -600,6 +600,12 @@ const TAGS = {
       "Client voice input engine: Apple SpeechTranscriber, Apple DictationTranscriber, server dictation, or on-device Cohere.",
   },
   locale: { kind: "name", description: "BCP 47 dictation locale." },
+  opener: {
+    kind: "enum",
+    values: ["prewarm", "model_load", "settings_preview", "ready_at_mic", "unknown"],
+    description:
+      "What was running when a dictation microphone opened outside a take: a voice prewarm, an on-device model load, the Voice settings page, a Cohere take's own capture (ready-at-mic), or nothing reported.",
+  },
   trigger: {
     kind: "name",
     description: "Call site that started the operation (`chat_view_task`, `composer_mic`, …).",
@@ -1382,8 +1388,11 @@ const EVENTS = {
       result_updates: "count",
       preview_final_delta_ratio: "ratio",
       input_level_peak_ratio: "ratio",
+      // On-device live steps only: decode latency per step (p50, p95, p99, max).
       step_p50_ms: OPT_MS,
+      step_p95_ms: OPT_MS,
       step_p99_ms: OPT_MS,
+      step_max_ms: OPT_MS,
       steps_coalesced: OPT_COUNT,
       first_committed_ms: OPT_MS,
       thermal_state: OPT_COUNT,
@@ -1406,6 +1415,11 @@ const EVENTS = {
       live_committed_words: OPT_COUNT,
       live_missing_run_max: OPT_COUNT,
       batch_retried: OPT_BOOL,
+      // On-device live take: live_retracted_words counts tentative words shown and then
+      // withdrawn without being committed (CJK and kana count per character); speech_ratio is
+      // the share of the audio live dictation took in that the speech gate judged as speech.
+      live_retracted_words: OPT_COUNT,
+      speech_ratio: { unit: "ratio", optional: true },
     },
     tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS, live_final_pass: {} },
     slo: [
@@ -1425,6 +1439,13 @@ const EVENTS = {
     group: "dictation_ux",
     fields: {},
     tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS },
+  },
+  "app.dictation_mic_outside_take": {
+    description:
+      "Did a dictation microphone open while no take was running, and how long did it stay open? The mic must open only for a take a person started. open_ms is absent when the app left the foreground with the mic still open.",
+    group: "dictation_ux",
+    fields: { open_ms: OPT_MS },
+    tags: { ...DICTATION_TAGS, opener: { required: true } },
   },
   "app.dictation_interrupted": {
     description:

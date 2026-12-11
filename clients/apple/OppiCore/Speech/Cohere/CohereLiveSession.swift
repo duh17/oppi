@@ -11,7 +11,10 @@
 // timer is attached, the boundary is where the timing heads place the end of
 // the committed text in the window; without a timer, the window drains at the
 // cap. A pause commits nothing, and once the window holds no speech the step
-// decodes nothing at all.
+// decodes nothing at all. Until the take's first commit, a window holds speech
+// only once two steps (320 ms) of contiguous audio are over the gate: a take
+// opens on near-silence (mic warm-up, the headset route switching, the ready
+// haptic), where a loud slice or two apart make the decoder write words nobody said.
 
 import Dispatch
 import Foundation
@@ -167,30 +170,44 @@ public struct CohereLiveStepResult: Sendable {
 public struct CohereLiveMetrics: Sendable, Equatable {
     public var decodeStepLatenciesMs: [Double]
     public var stepP50Ms: Double?
+    public var stepP95Ms: Double?
     public var stepP99Ms: Double?
+    public var stepMaxMs: Double?
     public var decodeCount: Int
     public var stepsCoalesced: Int
     /// Audio position (seconds from take start) at the first step with committed text.
     public var firstCommittedAudioSeconds: Double?
     /// Wall-clock milliseconds from session start until committed text first appeared.
     public var firstCommittedWallMs: Double?
+    /// Tentative words (CJK and kana: characters) shown and then withdrawn uncommitted.
+    public var retractedWords: Int
+    /// Share of the session's audio the speech gate judged as speech, 0–1; nil before any audio.
+    public var speechRatio: Double?
 
     public init(
         decodeStepLatenciesMs: [Double] = [],
         stepP50Ms: Double? = nil,
+        stepP95Ms: Double? = nil,
         stepP99Ms: Double? = nil,
+        stepMaxMs: Double? = nil,
         decodeCount: Int = 0,
         stepsCoalesced: Int = 0,
         firstCommittedAudioSeconds: Double? = nil,
-        firstCommittedWallMs: Double? = nil
+        firstCommittedWallMs: Double? = nil,
+        retractedWords: Int = 0,
+        speechRatio: Double? = nil
     ) {
         self.decodeStepLatenciesMs = decodeStepLatenciesMs
         self.stepP50Ms = stepP50Ms
+        self.stepP95Ms = stepP95Ms
         self.stepP99Ms = stepP99Ms
+        self.stepMaxMs = stepMaxMs
         self.decodeCount = decodeCount
         self.stepsCoalesced = stepsCoalesced
         self.firstCommittedAudioSeconds = firstCommittedAudioSeconds
         self.firstCommittedWallMs = firstCommittedWallMs
+        self.retractedWords = retractedWords
+        self.speechRatio = speechRatio
     }
 
     public static func percentile(_ values: [Double], _ p: Double) -> Double? {
@@ -232,6 +249,9 @@ public actor CohereLiveSession {
     private let windowSamples: Int
     private let contextSamples: Int
     private let minimumCommitSpeechSamples: Int
+    /// Contiguous gate-passing audio a window needs before it decodes, until the first
+    /// commit: two steps.
+    private let minimumOpeningSpeechRun: Int
     /// Generated-token cap for one live decode.
     public let maxNewTokens: Int
 
@@ -263,6 +283,17 @@ public actor CohereLiveSession {
     private var unitsDecided = false
     private var hasSpeech = false
     private var speechLog: [SpeechEntry] = []
+    /// Samples the speech gate passed, over the whole session.
+    private var speechSampleCount = 0
+    /// The slice the gate is filling: where it starts, how much it holds, its sum of squares.
+    private var gateSliceStart = 0
+    private var gateSliceFill = 0
+    private var gateSliceEnergy: Float = 0
+    /// Session samples the gate never counts as speech: the ready haptic's 250 ms.
+    private var gateMuted = 0 ..< 0
+    static let readyHapticSamples = CohereAudioFrontEnd.sampleRate / 4
+    /// Units the first agreement withdrew before the session settled on words or characters.
+    private var retractedBeforeUnitsDecided = 0
     private var lastStepResult: CohereLiveStepResult
     /// Whether the last decode had enough speech to commit.
     private var lastStepCommitted = false
@@ -301,6 +332,7 @@ public actor CohereLiveSession {
         self.windowSamples = max(1, Int((config.windowSec * sampleRate).rounded()))
         self.contextSamples = max(0, Int((config.contextSec * sampleRate).rounded()))
         self.minimumCommitSpeechSamples = max(0, Int((config.minimumCommitSpeechSec * sampleRate).rounded()))
+        self.minimumOpeningSpeechRun = 2 * stepSamples
         self.maxNewTokens = max(32, Int(config.windowSec * 32))
 
         if let characters = CohereTextAgreement.charactersForLanguage(language) {
@@ -325,9 +357,15 @@ public actor CohereLiveSession {
     }
 
     /// Marks the recording start clock used for `firstCommittedWallMs` (ignored if already committed).
-    public func markRecordingStarted(at instant: ContinuousClock.Instant = .now) {
+    /// `readySample` is the session sample where capture went ready: the app plays its ready
+    /// haptic then, and on the built-in mic that buzz clears the gate, so the gate does not count
+    /// the slices it lands in as speech. The audio stays and decodes once real speech opens the gate.
+    public func markRecordingStarted(at instant: ContinuousClock.Instant = .now, readySample: Int? = nil) {
         if firstCommittedWallMs == nil {
             sessionStartTime = instant
+        }
+        if let readySample {
+            gateMuted = readySample ..< readySample + Self.readyHapticSamples
         }
     }
 
@@ -430,6 +468,8 @@ public actor CohereLiveSession {
     /// committed + active text as the session's text.
     public func finishOnStop() async throws -> CohereLiveStopResult {
         drainInbox()
+        // The take ends inside a slice: the gate judges what it holds.
+        judgeGateSlice()
         // A step decodes up to the newest audio, so the samples it left pending were seen.
         let unseen = audioEnd > steppedEnd
         pendingSamples = 0
@@ -472,11 +512,15 @@ public actor CohereLiveSession {
         CohereLiveMetrics(
             decodeStepLatenciesMs: decodeStepLatenciesMs,
             stepP50Ms: CohereLiveMetrics.percentile(decodeStepLatenciesMs, 0.50),
+            stepP95Ms: CohereLiveMetrics.percentile(decodeStepLatenciesMs, 0.95),
             stepP99Ms: CohereLiveMetrics.percentile(decodeStepLatenciesMs, 0.99),
+            stepMaxMs: decodeStepLatenciesMs.max(),
             decodeCount: decodeCount,
             stepsCoalesced: stepsCoalesced,
             firstCommittedAudioSeconds: firstCommittedAudioSeconds,
-            firstCommittedWallMs: firstCommittedWallMs
+            firstCommittedWallMs: firstCommittedWallMs,
+            retractedWords: retractedBeforeUnitsDecided + agreement.retractedUnits,
+            speechRatio: audioEnd > 0 ? Double(speechSampleCount) / Double(audioEnd) : nil
         )
     }
 
@@ -511,33 +555,60 @@ public actor CohereLiveSession {
 
     private func ingestChunk(_ audioChunk: [Float]) {
         guard !audioChunk.isEmpty else { return }
-        let start = audioEnd
         audio.append(contentsOf: audioChunk)
         pendingSamples += audioChunk.count
 
-        // Evaluate RMS in slices no larger than `stepSamples` so a large coalesced
-        // chunk mixing speech and silence still detects the speech sub-slice.
-        if audioChunk.count <= stepSamples {
-            if Self.rms(audioChunk) >= config.speechRMSThreshold {
-                addSpeech(from: start, to: audioEnd, samples: audioChunk.count)
+        // The gate judges fixed step-sized slices of the session, whatever size the tap or a
+        // catch-up backlog delivers audio in, so "two steps of speech" means the same 320 ms
+        // on every device and in the bench, and a backlog mixing speech and silence still
+        // finds the speech slice.
+        var offset = 0
+        while offset < audioChunk.count {
+            let take = min(stepSamples - gateSliceFill, audioChunk.count - offset)
+            for sample in audioChunk[offset ..< offset + take] {
+                gateSliceEnergy += sample * sample
             }
-        } else {
-            var offset = 0
-            while offset < audioChunk.count {
-                let sliceEnd = min(offset + stepSamples, audioChunk.count)
-                let slice = audioChunk[offset ..< sliceEnd]
-                if Self.rms(slice) >= config.speechRMSThreshold {
-                    addSpeech(from: start + offset, to: start + sliceEnd, samples: slice.count)
-                }
-                offset = sliceEnd
+            gateSliceFill += take
+            offset += take
+            if gateSliceFill == stepSamples {
+                judgeGateSlice()
             }
         }
+    }
+
+    /// Passes the slice the gate has filled (a whole step, or what stop has of one) as speech
+    /// when its RMS clears the threshold, and starts the next.
+    private func judgeGateSlice() {
+        guard gateSliceFill > 0 else { return }
+        if !gateMuted.overlaps(gateSliceStart ..< gateSliceStart + gateSliceFill),
+           (gateSliceEnergy / Float(gateSliceFill)).squareRoot() >= config.speechRMSThreshold {
+            addSpeech(from: gateSliceStart, to: gateSliceStart + gateSliceFill, samples: gateSliceFill)
+        }
+        gateSliceStart += gateSliceFill
+        gateSliceFill = 0
+        gateSliceEnergy = 0
     }
 
     private func addSpeech(from start: Int, to end: Int, samples: Int) {
         guard end > start, samples > 0 else { return }
         speechLog.append(SpeechEntry(start: start, end: end, samples: min(samples, end - start)))
+        speechSampleCount += min(samples, end - start)
         hasSpeech = true
+    }
+
+    /// Whether `range` holds `minimumOpeningSpeechRun` samples of contiguous gate-passing audio.
+    private func hasOpeningSpeechRun(in range: Range<Int>) -> Bool {
+        var run = 0
+        var runEnd = Int.min
+        for entry in speechLog {
+            let start = max(entry.start, range.lowerBound)
+            let end = min(entry.end, range.upperBound)
+            guard end > start else { continue }
+            run = start == runEnd ? run + end - start : end - start
+            runEnd = end
+            if run >= minimumOpeningSpeechRun { return true }
+        }
+        return false
     }
 
     /// Speech samples inside `range`, prorating chunks that straddle the edges.
@@ -571,7 +642,10 @@ public actor CohereLiveSession {
             windowStart = end - windowSamples
         }
 
-        guard speech(in: windowStart ..< end) > 0 else {
+        let heardSpeech = agreement.committedUnitCount > 0
+            ? speech(in: windowStart ..< end) > 0
+            : hasOpeningSpeechRun(in: windowStart ..< end)
+        guard heardSpeech else {
             if !lastStepCommitted, !agreement.lastPreviewAnchored {
                 agreement.discardActiveTail()
             }
@@ -618,6 +692,7 @@ public actor CohereLiveSession {
 
         let enoughSpeech = speech(in: windowStart ..< end) >= minimumCommitSpeechSamples
         if !unitsDecided, enoughSpeech, !hypothesis.isEmpty {
+            retractedBeforeUnitsDecided = agreement.retractedUnits
             agreement = CohereTextAgreement(
                 holdback: config.holdback,
                 characterMode: CohereTextAgreement.usesCharacters(language: language, sample: hypothesis)

@@ -277,6 +277,18 @@ struct CohereTextAgreementTests {
         #expect(agreement.committedText == "with real enthusiasm.")
     }
 
+    @Test func retractedUnitsCountShownWordsWithdrawnUncommitted() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        agreement.apply("Francis.", commits: false)
+        agreement.apply("Francis Xavier.", commits: false)
+        #expect(agreement.retractedUnits == 0, "a growing tail withdraws nothing")
+        agreement.apply("Frances savior.", commits: false)
+        #expect(agreement.retractedUnits == 2, "both shown words were replaced")
+        agreement.apply("Frances savior went", commits: true)
+        #expect(agreement.committedText == "Frances")
+        #expect(agreement.retractedUnits == 2, "committing a shown word withdraws nothing")
+    }
+
     @Test func aReleasedForcedCommitKeepsNothingBack() {
         var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
         #expect(
@@ -402,12 +414,12 @@ struct CohereLiveSessionTests {
         #expect(!quietStep.didDecode)
         #expect(await session.decodeCount == 0)
 
-        // Above threshold (RMS ~ 0.14 >= 0.05): first 2 chunks = 0.32 s (< 0.5 s) -> preview only, no commit.
+        // Above threshold (RMS ~ 0.14 >= 0.05): one slice is too little to decode; two
+        // chunks = 0.32 s (< 0.5 s) -> preview only, no commit.
         let loud = makeToneSamples(count: stepSamples, amplitude: 0.20)
         let s1 = try await session.processChunk(loud)
-        #expect(s1.didDecode)
-        #expect(s1.committedText.isEmpty)
-        #expect(s1.activeText == "hello world")
+        #expect(!s1.didDecode)
+        #expect(s1.fullText.isEmpty)
 
         let s2 = try await session.processChunk(loud)
         #expect(s2.didDecode)
@@ -425,7 +437,7 @@ struct CohereLiveSessionTests {
         #expect(s4.fullText == "hello world")
 
         let metrics = await session.metricsSnapshot()
-        #expect(metrics.decodeCount == 4)
+        #expect(metrics.decodeCount == 3)
         #expect(metrics.firstCommittedAudioSeconds != nil)
     }
 
@@ -539,7 +551,8 @@ struct CohereLiveSessionTests {
     @Test("finishOnStop decodes the audio no step has seen and settles the live text")
     func finishOnStopDecodesTheTail() async throws {
         let engine = FakeLiveEngine { index, _ in
-            CohereWindowResult(text: index < 4 ? "hello world" : "hello world again", tokens: [1, 2])
+            // Four chunks decode three times: the first slice alone is too little to decode.
+            CohereWindowResult(text: index < 3 ? "hello world" : "hello world again", tokens: [1, 2])
         }
         let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
         let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
@@ -553,7 +566,7 @@ struct CohereLiveSessionTests {
         // 100 ms more audio is less than a step: only stop decodes it.
         session.enqueueAudio(makeToneSamples(count: 1_600, amplitude: 0.20))
         let stop = try await session.finishOnStop()
-        #expect(await engine.windowCalls.count == 5)
+        #expect(await engine.windowCalls.count == 4)
         #expect(await engine.windowCalls.last?.sampleCount == 2_560 * 4 + 1_600)
         #expect(stop.text == "hello world again")
         #expect(await session.committedSegmentText() == "hello world again")
@@ -575,6 +588,10 @@ struct CohereLiveSessionTests {
             let samples = (0 ..< chunk).map { 0.2 + Float(base + $0) * 1e-6 }
             let result = try await session.processChunk(samples)
             maxHeld = max(maxHeld, await session.heldAudioSampleCount)
+            guard step > 0 else {
+                #expect(!result.didDecode, "one slice of speech is too little to decode")
+                continue
+            }
             let expectedFirst = 0.2 + Float(result.windowStartSample) * 1e-6
             let window = try #require(await engine.windowCalls.last)
             #expect(window.sampleCount == result.audioEndSample - result.windowStartSample)
@@ -606,13 +623,17 @@ struct CohereLiveSessionTests {
         #expect(await engine.windowCalls.isEmpty)
         #expect(maxHeld < 2 * windowSamples)
 
-        // When speech finally arrives after 40 s of silence, the first decode sees
-        // one window ending at the new speech and aligned with the dropped prefix.
+        // When speech finally arrives after 40 s of silence, its first slice is too little to
+        // decode and re-bases the full window to its 0.8 s context; the first decode (on the
+        // second slice) sees that context and both slices, aligned with the dropped prefix.
+        let onset = try await session.processChunk(makeToneSamples(count: chunk, amplitude: 0.20))
+        #expect(!onset.didDecode)
         let speechResult = try await session.processChunk(makeToneSamples(count: chunk, amplitude: 0.20))
         #expect(speechResult.didDecode)
-        #expect(speechResult.windowEndSample - speechResult.windowStartSample == windowSamples)
+        let contextAndSpeech = 12_800 + chunk
+        #expect(speechResult.windowEndSample - speechResult.windowStartSample == contextAndSpeech)
         let window = try #require(await engine.windowCalls.last)
-        #expect(window.sampleCount == windowSamples)
+        #expect(window.sampleCount == contextAndSpeech)
         let expectedStep = speechResult.windowStartSample / chunk
         #expect(abs((window.firstSample ?? -1) - Float(expectedStep) * 1e-5) < 1e-6)
     }
@@ -641,10 +662,11 @@ struct CohereLiveSessionTests {
         let tapSized = try await run(chunk: 4_800)
         #expect(yuwpSized.text == "a b c d e f g h")
         #expect(tapSized.text == yuwpSized.text)
-        // Neither decodes the leading second of room tone; both start within one tap chunk of speech.
+        // Neither decodes the leading second of room tone; both start within one tap chunk of
+        // two slices of speech.
         for first in [yuwpSized.firstDecodeEnd, tapSized.firstDecodeEnd] {
             let end = try #require(first)
-            #expect(end > 16_000 && end <= 16_000 + 4_800 + 2_560)
+            #expect(end > 16_000 && end <= 16_000 + 4_800 + 2 * 2_560)
         }
     }
 
@@ -744,8 +766,8 @@ struct CohereLiveSessionTests {
                 #expect(step.settledText.isEmpty, "a stop at step \(index) would settle a dropped preview")
             }
         }
-        #expect(shownFrom == 0)
-        #expect(await engine.windowCalls.count == 13, "the window should have re-based into silence")
+        #expect(shownFrom == 1, "the words should show once two slices of speech are in")
+        #expect(await engine.windowCalls.count == 12, "the window should have re-based into silence")
         #expect(try await session.finishOnStop().text.isEmpty)
     }
 
@@ -758,7 +780,8 @@ struct CohereLiveSessionTests {
         for _ in 0 ..< buffers {
             _ = try await session.processChunk(loud)
         }
-        #expect(await session.decodeCount == buffers * chunk / 2_560)
+        // Every step decodes except the first, which holds too little speech.
+        #expect(await session.decodeCount == buffers * chunk / 2_560 - 1)
         #expect(await session.stepsCoalesced == 0)
     }
 
@@ -766,20 +789,125 @@ struct CohereLiveSessionTests {
     func stopSkipsAudioTheLastStepDecoded() async throws {
         let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
         let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let onset = makeToneSamples(count: 2_560, amplitude: 0.2) // one slice: steps, too little to decode
         let loud = makeToneSamples(count: 1_600, amplitude: 0.2)
+        _ = try await session.processChunk(onset)
         _ = try await session.processChunk(loud)
-        let step = try await session.processChunk(loud) // 3,200 samples: steps, 640 pending
-        #expect(step.didDecode && step.audioEndSample == 3_200)
+        let step = try await session.processChunk(loud) // 5,760 samples: steps, 640 pending
+        #expect(step.didDecode && step.audioEndSample == 5_760)
         _ = try await session.finishOnStop()
         #expect(await engine.windowCalls.count == 1)
 
         let tail = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        _ = try await tail.processChunk(onset)
         _ = try await tail.processChunk(loud)
         _ = try await tail.processChunk(loud)
         tail.enqueueAudio(loud) // arrives after the step: stop decodes it
         _ = try await tail.finishOnStop()
         #expect(await engine.windowCalls.count == 3)
-        #expect(await engine.windowCalls.last?.sampleCount == 4_800)
+        #expect(await engine.windowCalls.last?.sampleCount == 7_360)
+    }
+
+    @Test("Live metrics report the speech share, step p95 and max, and the shown words withdrawn")
+    func liveMetricsReportSpeechShareStepTailAndRetractions() async throws {
+        let engine = FakeLiveEngine { index, _ in
+            CohereWindowResult(text: index == 0 ? "So I." : "Sew eye.", tokens: [1])
+        }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let silent = [Float](repeating: 0, count: 2_560)
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        for chunk in Array(repeating: silent, count: 6) + Array(repeating: loud, count: 4) {
+            _ = try await session.processChunk(chunk)
+        }
+
+        let metrics = await session.metricsSnapshot()
+        #expect(metrics.speechRatio == 0.4, "4 of 10 slices passed the gate")
+        #expect(metrics.decodeCount == 3)
+        let latencies = metrics.decodeStepLatenciesMs
+        #expect(metrics.stepMaxMs == latencies.max())
+        #expect(metrics.stepP95Ms == CohereLiveMetrics.percentile(latencies, 0.95))
+        let p50 = try #require(metrics.stepP50Ms)
+        let p95 = try #require(metrics.stepP95Ms)
+        let p99 = try #require(metrics.stepP99Ms)
+        let slowest = try #require(metrics.stepMaxMs)
+        #expect(p50 <= p95 && p95 <= p99 && p99 <= slowest)
+        // "So I." showed, then "Sew eye." replaced both words; "Sew" then committed.
+        #expect(await session.committedSegmentText() == "Sew")
+        #expect(metrics.retractedWords == 2)
+
+        let empty = await CohereLiveSession(engine: engine, language: "en", mode: "clean").metricsSnapshot()
+        #expect(empty.speechRatio == nil && empty.stepP95Ms == nil && empty.stepMaxMs == nil)
+    }
+
+    @Test("One slice over the gate on near-silence (a click, the headset route switching) decodes and shows nothing")
+    func oneLoudSliceShowsNothing() async throws {
+        var audio = BandLimitedSpeech.roomTone(seconds: 3.2, rms: 0.0005)
+        // A 3 ms click 40 ms into the take: its slice clears the 0.003 gate, not 0.010.
+        for index in 0 ..< 48 {
+            audio[640 + index] += index.isMultiple(of: 2) ? 0.06 : -0.06
+        }
+        let clickSlice = CohereLiveSession.rms(audio[0 ..< 2_560])
+        #expect(clickSlice > CohereLiveConfig.defaultSpeechRMSThreshold && clickSlice < 0.010)
+
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "Thank you.", tokens: [1]) }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        var offset = 0
+        while offset < audio.count {
+            let step = try await session.processChunk(Array(audio[offset ..< offset + 2_560]))
+            #expect(step.fullText.isEmpty, "words appeared at \(offset) with nobody speaking")
+            offset += 2_560
+        }
+        #expect(try await session.finishOnStop().text.isEmpty)
+        #expect(await engine.windowCalls.isEmpty)
+    }
+
+    @Test("Two loud slices apart on near-silence (a click, then a route-switch burst) decode nothing")
+    func separateLoudSlicesAtTheOpeningDecodeNothing() async throws {
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "Thank you.", tokens: [1]) }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let room = [Float](repeating: 0.0005, count: 2_560)
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.02)
+        for chunk in [loud, room, room, loud] + Array(repeating: room, count: 12) {
+            let step = try await session.processChunk(chunk)
+            #expect(step.fullText.isEmpty)
+        }
+        #expect(await engine.windowCalls.isEmpty)
+    }
+
+    @Test("After the first commit, speech after a long pause decodes on its first slice")
+    func speechAfterAPauseDecodesAtOnce() async throws {
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        for chunk in Array(repeating: loud, count: 6) + Array(repeating: quiet, count: 20) {
+            _ = try await session.processChunk(chunk)
+        }
+        #expect(await !session.committedSegmentText().isEmpty)
+        let decodes = await engine.windowCalls.count
+        let resumed = try await session.processChunk(loud)
+        #expect(resumed.didDecode, "the opening rule held back speech mid-take")
+        #expect(await engine.windowCalls.count == decodes + 1)
+    }
+
+    @Test("Quiet HFP speech over the gate for two slices shows its words, and they stay through the pause")
+    func twoSlicesOfQuietSpeechShowWords() async throws {
+        let room = BandLimitedSpeech.roomTone(seconds: 0.96, rms: 0.0005)
+        let audio = room + BandLimitedSpeech.hfp(seconds: 0.32) + room
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "Testing.", tokens: [1]) }
+        let session = CohereLiveSession(engine: engine, language: "en", mode: "clean")
+        var shownAt: Int?
+        var offset = 0
+        while offset < audio.count {
+            let step = try await session.processChunk(Array(audio[offset ..< offset + 2_560]))
+            offset += 2_560
+            if shownAt == nil, !step.fullText.isEmpty { shownAt = offset }
+            if shownAt != nil {
+                #expect(step.fullText == "Testing.", "the words left the screen at \(offset)")
+            }
+        }
+        let shown = try #require(shownAt, "quiet speech never showed")
+        #expect(shown <= room.count + 5_120, "the words should show by the second slice of speech")
     }
 
     @Test("Quiet Bluetooth HFP speech passes the default speech gate; -66 dBFS room tone never does")
@@ -792,7 +920,8 @@ struct CohereLiveSessionTests {
         var offset = 0
         while offset < hfp.count {
             let step = try await session.processChunk(Array(hfp[offset ..< min(offset + 2_560, hfp.count)]))
-            #expect(step.didDecode, "chunk at \(offset) missed the speech gate")
+            // The first slice alone is too little to decode; every later one decodes.
+            #expect(step.didDecode == (offset > 0), "chunk at \(offset) missed the speech gate")
             offset += 2_560
         }
         #expect(await session.committedSegmentText() == "testing my")

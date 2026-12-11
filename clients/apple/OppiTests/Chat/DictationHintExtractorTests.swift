@@ -166,6 +166,71 @@ struct DictationHintWiringTests {
         #expect(totalMs >= 70, "startTime must be captured before dictionary fetch so total_ms includes it")
     }
 
+    @Test func cohereTakeStartsWithoutWaitingForTheDictionary() async throws {
+        resetHintPreferences()
+        defer {
+            resetHintPreferences()
+            TestURLProtocol.handler = nil
+        }
+
+        let config = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: config)
+        let api = try APIClient(
+            baseURL: #require(URL(string: "http://localhost:7749")),
+            token: "sk_test", configuration: config
+        )
+        let release = AsyncGate()
+        let asks = OSAllocatedUnfairLock(initialState: 0)
+        TestURLProtocol.handler = { request in
+            // Hold the dictionary until the test releases it; the held request asks again then.
+            if asks.withLock({ $0 += 1; return $0 }) == 1 {
+                throw TestURLProtocol.Held { resume in
+                    Task { await release.wait(); resume() }
+                }
+            }
+            let url = testUnwrap(request.url)
+            let response = try #require(HTTPURLResponse(
+                url: url, statusCode: 200, httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            ))
+            return (Data(#"{"phrases":["Yuwp","kypu"],"revision":1}"#.utf8), response)
+        }
+        let connection = ServerConnection()
+        connection.setAPIClientForTesting(api)
+        let cohereProvider = MockVoiceProvider(id: .cohere, engine: .cohere)
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [cohereProvider]),
+            routeResolver: VoiceInputRouteResolver(
+                cohereGates: CohereRoutingGates(
+                    isPlatformEnabled: { true },
+                    isDeviceSupported: { true },
+                    isModelReady: { true },
+                    availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+                    thermalState: { .nominal }
+                )
+            ) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        manager.setEngineMode(.cohere)
+        _ = manager.beginStandaloneComposer(
+            serverId: "server", credentials: nil, connection: connection
+        )
+
+        // The take starts while the dictionary is still held, so it did not wait for it.
+        manager.dictionaryFetchTimeout = fetchBoundOutOfTheWay
+        try await manager.startRecording(source: "test")
+        #expect(manager.activeEngine == .cohere)
+        #expect(cohereProvider.lastContext?.contextualStrings.isEmpty == true)
+        let late = try #require(cohereProvider.lastContext?.lateContextualStrings)
+        #expect(late.current.isEmpty)
+
+        // Its Apple fallback still gets the phrases once the fetch finishes. The answer
+        // arrives on URLSession's queue, which a loaded gate can hold for seconds.
+        await release.open()
+        #expect(await waitForMainActorCondition(timeout: .seconds(15)) { late.current == ["Yuwp", "kypu"] })
+        await manager.cancelRecording()
+    }
+
     @Test func onDeviceStalledDictionaryFetchTimesOutWithinBound() async throws {
         resetHintPreferences()
         defer {

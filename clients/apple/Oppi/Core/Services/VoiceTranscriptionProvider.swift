@@ -1,5 +1,6 @@
 @preconcurrency import AVFoundation
 import Foundation
+import Synchronization
 
 /// Stable identifiers for pluggable voice transcription backends.
 enum VoiceProviderID: String, Sendable {
@@ -17,19 +18,36 @@ struct VoiceProviderContext {
     let serverConnection: ServerConnection?
     /// Selected dictionary hints frozen for this take (not a promise of application).
     let contextualStrings: [String]
+    /// Hints for a take that started without waiting for the dictionary; filled if the fetch
+    /// finishes during the take.
+    let lateContextualStrings: DictationLateHints?
 
     init(
         locale: Locale,
         source: String,
         serverCredentials: ServerCredentials? = nil,
         serverConnection: ServerConnection? = nil,
-        contextualStrings: [String] = []
+        contextualStrings: [String] = [],
+        lateContextualStrings: DictationLateHints? = nil
     ) {
         self.locale = locale
         self.source = source
         self.serverCredentials = serverCredentials
         self.serverConnection = serverConnection
         self.contextualStrings = contextualStrings
+        self.lateContextualStrings = lateContextualStrings
+    }
+}
+
+/// Dictionary hints that arrive after a take has started: Cohere does not wait for them, and
+/// hands them to its Apple fallback if they came before it runs.
+final class DictationLateHints: Sendable {
+    private let phrases = Mutex<[String]>([])
+
+    var current: [String] { phrases.withLock { $0 } }
+
+    func deliver(_ value: [String]) {
+        phrases.withLock { $0 = value }
     }
 }
 
@@ -111,7 +129,9 @@ enum VoiceSessionEvent: Sendable {
 /// Optional live-streaming metrics reported by a session at stop (no transcript text).
 struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let stepP50Ms: Double?
+    let stepP95Ms: Double?
     let stepP99Ms: Double?
+    let stepMaxMs: Double?
     let stepsCoalesced: Int?
     let firstCommittedMs: Double?
     /// Thermal state at stop (0 nominal … 3 critical).
@@ -130,6 +150,10 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let liveRetention: DictationLiveRetention?
     /// The batch pass failed with the app inactive and ran again once it was active.
     let batchRetried: Bool?
+    /// Tentative live words shown and then withdrawn without being committed.
+    let liveRetractedWords: Int?
+    /// Share of the audio live dictation took in that the speech gate judged as speech.
+    let speechRatio: Double?
 }
 
 @MainActor

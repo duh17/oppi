@@ -30,6 +30,8 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
         deactivateAudioSessionCallCount += 1
     }
 
+    func allowSystemAlertInterruptions() {}
+
     func allowServerDictation(to _: AISharingConsent.Recipient, serverId _: String?) async -> Bool { true }
 }
 

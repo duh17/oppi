@@ -32,6 +32,9 @@ public struct CohereTextAgreement: Sendable {
     private var uncommitted: [String] = []
     /// The tentative units shown after the committed text.
     private var shown: [String] = []
+    /// Tentative units shown and then withdrawn without being committed: replaced by
+    /// different units. A tail that grows or commits withdraws nothing.
+    public private(set) var retractedUnits = 0
     /// Units of the last hypothesis before the ones it committed: the committed
     /// text it anchored on, or the context a forced commit skipped.
     public private(set) var lastOverlap = 0
@@ -83,6 +86,12 @@ public struct CohereTextAgreement: Sendable {
         spokenBefore: Int = 0,
         releasingHeld: Bool = false
     ) -> String {
+        let shownBefore = shown
+        let committedBefore = committed.count
+        defer {
+            let shownNow = Array(committed[committedBefore...]) + shown
+            retractedUnits += shownBefore.count - Self.commonPrefix(shownBefore, shownNow)
+        }
         let units = Self.units(hypothesis, characterMode: characterMode)
         let overlap = Self.anchor(committed: committed, hypothesis: units)
         let skipped = min(spokenBefore, units.count)

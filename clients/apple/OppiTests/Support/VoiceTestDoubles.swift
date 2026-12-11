@@ -13,6 +13,8 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
     var activateAudioSessionError: Error?
     var lastInAppPlaybackActive = false
     var onActivateAudioSession: (() -> Void)?
+    /// The session's preference for no system-alert interruptions, as activation sets it.
+    private(set) var prefersNoSystemAlertInterruptions = false
 
     func requestMicPermission() async -> Bool {
         requestMicPermissionCallCount += 1
@@ -25,6 +27,7 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
     func activateAudioSession(inAppPlaybackActive: Bool) throws {
         activateAudioSessionCallCount += 1
         lastInAppPlaybackActive = inAppPlaybackActive
+        prefersNoSystemAlertInterruptions = true
         onActivateAudioSession?()
         if let activateAudioSessionError {
             throw activateAudioSessionError
@@ -38,6 +41,10 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
 
     func deactivateAudioSession() {
         deactivateAudioSessionCallCount += 1
+    }
+
+    func allowSystemAlertInterruptions() {
+        prefersNoSystemAlertInterruptions = false
     }
 
     var allowServerDictationResult = true

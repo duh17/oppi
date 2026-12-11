@@ -50,6 +50,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
     /// plus scheduling slack. Crossing either queue bound fails the whole take.
     nonisolated static let preReadyPCMByteLimit = 512 * 1024
     private var audioEngine: AVAudioEngine?
+    private var micOpen: DictationMicWatch.Open?
     private var audioConverter: AVAudioConverter?
     private var audioTargetFormat: AVAudioFormat?
     private var audioLevelTask: Task<Void, Never>?
@@ -300,6 +301,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
             events: eventContinuation
         )
         self.audioEngine = started.engine
+        micOpen = DictationMicWatch.shared.micOpened(voiceEngine: .server, fallback: .unknown)
         self.audioConverter = started.converter
         self.audioTargetFormat = started.targetFormat
 
@@ -410,6 +412,8 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         audioEngine?.inputNode.removeTap(onBus: 0)
         audioEngine?.stop()
         audioEngine = nil
+        DictationMicWatch.shared.micClosed(micOpen)
+        micOpen = nil
 
         let converter = audioConverter
         let targetFormat = audioTargetFormat
@@ -851,10 +855,13 @@ enum DictationAudioEngineHelper {
                     "error_domain": (error as NSError).domain,
                     "error_code": String((error as NSError).code),
                 ])
-                try await sleep(.milliseconds(250))
                 // The pending headset arrived and ended this attempt: that is the
-                // route switch, not a capture failure, so the retry stays unspent.
-                if awaitsHeadset, hfpRoute() == .active {
+                // route switch, not a capture failure, so the retry stays unspent and
+                // capture restarts on it at once (device logs: HFP had landed ~50 ms
+                // before the attempt ended; the 250 ms backoff only delayed the take).
+                let headsetArrived = awaitsHeadset && hfpRoute() == .active
+                if !headsetArrived { try await sleep(.milliseconds(250)) }
+                if headsetArrived || (awaitsHeadset && hfpRoute() == .active) {
                     mayAwaitHeadset = false
                     routeSettled = now()
                     routeSettleMs = max(0, totalStart.elapsedMs(until: routeSettled))

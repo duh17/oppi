@@ -83,6 +83,8 @@ private final class FakeCohereCapture: CohereAudioCapturing {
     private let sampleBuffer: CohereTakeSampleBuffer
     private let samplesToDeliver: [Float]
     private(set) var isRunning = true
+    /// Records through the phone's own mic with haptics on, so the ready haptic reaches it.
+    var hearsReadyHaptic = false
     private(set) var stopFlushValues: [Bool] = []
 
     init(sampleBuffer: CohereTakeSampleBuffer, samplesToDeliver: [Float]) {
@@ -1862,6 +1864,75 @@ struct CohereSessionTests {
         #expect(calls.first?.mode == "clean")
     }
 
+    @Test("Choosing Cohere, loading its model and prewarming never open the mic or publish text")
+    func enablingCohereOpensNoMic() async throws {
+        let dir = try makeTempDir(prefix: "cohere-no-mic")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let engine = FakeCohereEngine(result: .success("words nobody said"))
+        let captures = Mutex(0)
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in engine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in
+                Issue.record("No take ran, so nothing may transcribe")
+                return ""
+            },
+            captureFactory: { buffer, _ in
+                captures.withLock { $0 += 1 }
+                return FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+            }
+        )
+        let system = MockVoiceInputSystemAccess()
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [
+                provider,
+                MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation),
+            ]),
+            routeResolver: VoiceInputRouteResolver(
+                cohereGates: CohereRoutingGates(
+                    isPlatformEnabled: { true },
+                    isDeviceSupported: { true },
+                    isModelReady: { true },
+                    isModelLoaded: { false },
+                    availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+                    thermalState: { .nominal }
+                ),
+                isAvailable: { _, _ in true }
+            ),
+            systemAccess: system
+        )
+
+        let events = Mutex<[String]>([])
+        await Telemetry.$_observerForTesting.withValue({ payload in
+            events.withLock { $0.append(payload.name) }
+        }) {
+            manager.setEngineMode(.cohere)
+            await manager.prewarm(keyboardLanguage: "en-US", source: "test")
+        }
+
+        #expect(provider.isEngineLoaded, "the prewarm should have loaded the model")
+        #expect(captures.withLock { $0 } == 0)
+        #expect(system.activateAudioSessionCallCount == 0 && system.activateBuiltInAudioSessionCallCount == 0)
+        #expect(manager.state == .idle)
+        #expect(manager.currentTranscript.isEmpty)
+        #expect(await engine.recordedWindowCalls.isEmpty)
+        #expect(await engine.recordedCalls.isEmpty)
+        let names = events.withLock { $0 }
+        #expect(names.contains("app.dictation_prewarm"))
+        for name in ["app.dictation_setup", "app.dictation_first_result", "app.dictation_mic_outside_take"] {
+            #expect(!names.contains(name), "\(name) with no take")
+        }
+    }
+
     @Test("Cohere transcribe error falls back to Apple offline over kept PCM without losing take")
     func sessionErrorFallsBackToAppleOffline() async throws {
         let dir = try makeTempDir(prefix: "cohere-sess-err")
@@ -1870,6 +1941,7 @@ struct CohereSessionTests {
         let fakeEngine = FakeCohereEngine(result: .failure(CohereError.metalCommandFailed("simulated GPU failure")))
         let expectedSamples: [Float] = [0.25, 0.5, -0.5]
         let fallbackSamples = Mutex<[Float]>([])
+        let fallbackHints = Mutex<[String]>([])
 
         let provider = CohereVoiceProvider(
             modelStore: store,
@@ -1882,8 +1954,9 @@ struct CohereSessionTests {
             thermalState: { .nominal },
             isAppActive: { true },
             waitUntilAppActive: {},
-            appleOfflineFallback: { samples, _, _ in
+            appleOfflineFallback: { samples, _, hints in
                 fallbackSamples.withLock { $0 = samples }
+                fallbackHints.withLock { $0 = hints }
                 return "saved by apple fallback"
             },
             captureFactory: { buffer, _ in
@@ -1891,7 +1964,11 @@ struct CohereSessionTests {
             }
         )
 
-        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        // The take started without the dictionary; it arrived during the take.
+        let lateHints = DictationLateHints()
+        let context = VoiceProviderContext(
+            locale: Locale(identifier: "en-US"), source: "test", lateContextualStrings: lateHints
+        )
         let prep = try await provider.prepareSession(context: context)
         let session = try provider.makeSession(context: context, preparation: prep)
         _ = try await session.start()
@@ -1902,9 +1979,11 @@ struct CohereSessionTests {
             return collected
         }
 
+        lateHints.deliver(["Yuwp", "kypu"])
         await session.stop()
         let events = try await collectTask.value
         #expect(fallbackSamples.withLock { $0 } == expectedSamples)
+        #expect(fallbackHints.withLock { $0 } == ["Yuwp", "kypu"])
         if case .replaceFinalTranscript(let text, let snap, _, _) = events.first {
             #expect(text == "saved by apple fallback")
             #expect(snap)
@@ -2448,6 +2527,96 @@ struct CohereSessionTests {
         #expect(await engine.recordedWindowCalls.isEmpty)
     }
 
+    /// A take's opening before anyone speaks, 3 s at 16 kHz in 100 ms tap buffers.
+    private static func silentOpening(_ kind: String) -> [[Float]] {
+        var state: UInt64 = 0x2545_F491_4F6C_DD1D
+        func noise() -> Float {
+            state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
+            return Float(state >> 40) / Float(1 << 24) * 2 - 1
+        }
+        var audio = (0 ..< 48_000).map { _ in kind == "silence" ? 0 : noise() * 0.000_866 } // -66 dBFS
+        if kind == "click" || kind == "all" {
+            // The mic warming up: a 3 ms click 40 ms in, over the 0.003 gate in its buffer.
+            for index in 0 ..< 48 { audio[640 + index] += index.isMultiple(of: 2) ? 0.06 : -0.06 }
+        }
+        if kind == "haptic" || kind == "all" {
+            // The ready haptic on the built-in mic: two 50 ms Taptic pulses at 170 Hz as capture
+            // goes live, one in each of the gate's first two slices.
+            for start in [960, 3_200] {
+                for index in 0 ..< 800 {
+                    audio[start + index] += 0.05 * sin(2 * Float.pi * 170 * Float(index) / 16_000)
+                }
+            }
+        }
+        if kind == "burst" || kind == "all" {
+            // The headset route switching: an 80 ms burst across two tap buffers, inside one
+            // of the gate's 160 ms slices (one straddling two slices is the known residual).
+            for index in 0 ..< 1_280 { audio[5_600 + index] += noise() * 0.02 }
+        }
+        return stride(from: 0, to: audio.count, by: 1_600).map { Array(audio[$0 ..< $0 + 1_600]) }
+    }
+
+    @Test(
+        "A take that opens on silence, room noise, a warm-up click, the ready haptic or a route-switch burst shows and commits no words",
+        arguments: ["silence", "room", "click", "haptic", "burst", "all"], [false, true]
+    )
+    func silentOpeningShowsNoWords(opening: String, coldLoad: Bool) async throws {
+        let dir = try makeTempDir(prefix: "cohere-silent-opening")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        // A decoder that hears words in any audio it is given, as Cohere does on near-silence.
+        let engine = FakeCohereEngine(result: .success("")) { _, _ in
+            CohereWindowResult(text: "Thank you.", tokens: [1, 2])
+        }
+        let held = HeldCohereLoad()
+        if !coldLoad { held.release() }
+        var activeCapture: FakeCohereCapture?
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in await held.load(engine) },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in
+                Issue.record("The Cohere final pass should run")
+                return ""
+            },
+            captureFactory: { buffer, _ in
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                cap.hearsReadyHaptic = true // the built-in mic, where the haptic is loudest
+                activeCapture = cap
+                return cap
+            }
+        )
+        if !coldLoad {
+            try await provider.prewarm(context: VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test"))
+        }
+
+        let (session, events) = try await startTake(provider)
+        let capture = try #require(activeCapture)
+        for (index, buffer) in Self.silentOpening(opening).enumerated() {
+            if coldLoad, index == 8 {
+                // The first 0.8 s was recorded while the model loaded: live text starts from
+                // that backlog, then takes the rest as it comes.
+                held.release()
+                #expect(await waitForMainActorCondition(timeout: .seconds(3)) { provider.isEngineLoaded })
+            }
+            capture.pushSamples(buffer)
+            if !coldLoad || index >= 8 { try await Task.sleep(for: .milliseconds(10)) }
+        }
+        try await Task.sleep(for: .milliseconds(300))
+        await session.stop()
+
+        #expect(try await events.value.isEmpty, "words appeared with nobody speaking")
+        #expect(await engine.recordedWindowCalls.isEmpty, "live text decoded near-silence")
+        #expect(await engine.recordedCalls.count == 1, "the final pass still hears the take")
+    }
+
     /// Starts a provider take and collects its events until the session finishes.
     private func startTake(
         _ provider: CohereVoiceProvider
@@ -2600,7 +2769,8 @@ struct CohereSessionTests {
         #expect(endEvent.tags?["voice_engine"] == "cohere")
         #expect(endEvent.fields["step_p50_ms"] != nil)
         #expect(endEvent.fields["step_p99_ms"] != nil)
-        #expect((endEvent.fields["decode_count"] ?? 0) >= 4)
+        // Four chunks decode three times: one slice of speech is too little to decode.
+        #expect((endEvent.fields["decode_count"] ?? 0) >= 3)
         #expect(endEvent.fields["steps_coalesced"] != nil)
         #expect(endEvent.fields["first_committed_ms"] != nil)
         #expect(endEvent.tags?["live_final_pass"] == "stop")
@@ -3090,8 +3260,9 @@ struct CohereSessionTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try makeReadyStore(dir: dir)
 
+        // Four chunks decode three times (one slice of speech is too little to decode).
         let fakeEngine = FakeCohereEngine(result: .success("should not run batch after live error")) { stepIdx, _ in
-            if stepIdx >= 4 {
+            if stepIdx >= 3 {
                 throw CohereError.metalCommandFailed("mid-take GPU error")
             }
             return CohereWindowResult(text: "keep this live text", tokens: [1, 2, 3, 4])
@@ -3354,8 +3525,13 @@ struct CohereSessionTests {
         #expect(endEvent.fields["thermal_state"] == 0)
         #expect(endEvent.fields["thermal_state_max"] == 0)
         #expect(endEvent.fields["thermal_fallback"] == 0)
-        #expect((endEvent.fields["decode_count"] ?? 0) >= 4)
+        #expect((endEvent.fields["decode_count"] ?? 0) >= 3)
         #expect((endEvent.fields["memory_peak_mb"] ?? 0) > 0)
+        #expect(endEvent.fields["step_p95_ms"] != nil)
+        #expect((endEvent.fields["step_max_ms"] ?? -1) >= (endEvent.fields["step_p99_ms"] ?? 0))
+        // Every pushed chunk was loud, and the live text only grew.
+        #expect(endEvent.fields["speech_ratio"] == 1)
+        #expect(endEvent.fields["live_retracted_words"] == 0)
         #expect(endEvent.tags?["live_final_pass"] == "stop")
         // "ship it" was committed live, and the final pass kept both words.
         #expect(endEvent.fields["live_committed_words"] == 2)

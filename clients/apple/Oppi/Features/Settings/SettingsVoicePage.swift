@@ -144,6 +144,19 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     override func loadConnection() -> ServerConnection? { root.windowConnection }
     override func subjectDidChange() { provider = nil }
 
+    /// While this page shows its mic preview, a dictation mic that opens outside a take is
+    /// reported as the preview's. Will-appear and will-disappear pair up even when a swipe back
+    /// is cancelled.
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        DictationMicWatch.shared.begin(.settingsPreview)
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        DictationMicWatch.shared.end(.settingsPreview)
+    }
+
     /// Reads the provider from the server's dictionary, as a take does. A failed read shows no
     /// switch: the take then sends no phrases either.
     override func load() async throws {
