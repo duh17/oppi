@@ -1,5 +1,5 @@
-// Cohere Transcribe 2 — safetensors header reader, bfloat16/MLX-affine quantization
-// math, and packed model manifest types.
+// Cohere Transcribe 2 — safetensors header reader, bfloat16 and per-row int8
+// quantization math, and packed model manifest types.
 
 import Foundation
 import Metal
@@ -360,96 +360,70 @@ final class SafetensorsReader {
     }
 }
 
-// MARK: - MLX Affine Quantization (8-bit, group 32)
+// MARK: - Per-row symmetric int8 quantization
 
-enum CohereAffineQuantizer {
-    static let groupSize = 32
-    static let bits = 8
-
+/// The decoder's 8-bit weights: per-row symmetric int8 with one float32 scale per
+/// row, as Yuwp's `cohere_quantize_q8` (cohere-metal's `quantize_rows`) computes them
+/// on the GPU: `scale = max|w| / 127`, `q = clamp(rint(w * (127 / max|w|)), -127, 127)`.
+enum CohereInt8RowQuantizer {
     struct QuantizedResult {
-        /// Packed 8-bit weights (`rows * cols` bytes, read on GPU as `uint32` of `rows * (cols / 4)`).
-        let wq: [UInt8]
-        /// Per-group bfloat16 scales (`rows * (cols / 32)` UInt16).
-        let scales: [UInt16]
-        /// Per-group bfloat16 biases (`rows * (cols / 32)` UInt16).
-        let biases: [UInt16]
+        /// Row-major int8 weights (`rows * cols`).
+        let wq: [Int8]
+        /// One float32 scale per row.
+        let scales: [Float]
     }
 
-    /// Reproduce MLX's Metal `affine_quantize` (group_size = 32, bits = 8, T = bfloat16)
-    /// bit-for-bit on CPU.
-    ///
-    /// Reference: `mlx/backend/metal/kernels/quantized.h` (`affine_quantize`).
-    static func quantize8BitGroup32(bf16Weights: [UInt16], rows: Int, cols: Int) -> QuantizedResult {
-        precondition(cols % groupSize == 0, "cols must be divisible by \(groupSize)")
+    /// Quantizes one row of float32 weights into `q`, returning the row's scale.
+    @inline(__always)
+    static func quantizeRow(_ row: UnsafeBufferPointer<Float>, into q: UnsafeMutableBufferPointer<Int8>) -> Float {
+        var maxAbs: Float = 0
+        for v in row {
+            maxAbs = max(maxAbs, abs(v))
+        }
+        let inv: Float = maxAbs > 0 ? 127 / maxAbs : 0
+        for i in 0 ..< row.count {
+            let r = (row[i] * inv).rounded(.toNearestOrEven)
+            q[i] = Int8(min(127, max(-127, r)))
+        }
+        return maxAbs / 127
+    }
+
+    /// Quantizes a row-major `(rows, cols)` bfloat16 matrix.
+    static func quantize(bf16Weights: [UInt16], rows: Int, cols: Int) -> QuantizedResult {
         precondition(bf16Weights.count == rows * cols)
-
-        let groupsPerRow = cols / groupSize
-        let totalGroups = rows * groupsPerRow
-        var wq = [UInt8](repeating: 0, count: rows * cols)
-        var scales = [UInt16](repeating: 0, count: totalGroups)
-        var biases = [UInt16](repeating: 0, count: totalGroups)
-
-        let eps: Float = 1e-7
-        let nBins: Float = 255.0
-        // `Limits<bfloat16_t>::max` in MLX Metal is 3.38953139e38f (0x7F7F << 16).
-        let bf16Max = Float(bitPattern: 0x7F7F_0000)
-
-        bf16Weights.withUnsafeBufferPointer { srcBuf in
-            wq.withUnsafeMutableBufferPointer { wqBuf in
-                scales.withUnsafeMutableBufferPointer { sBuf in
-                    biases.withUnsafeMutableBufferPointer { bBuf in
-                        guard let src = srcBuf.baseAddress,
-                              let dstQ = wqBuf.baseAddress,
-                              let dstS = sBuf.baseAddress,
-                              let dstB = bBuf.baseAddress
-                        else { return }
-
-                        var vals = [Float](repeating: 0, count: groupSize)
-                        for g in 0 ..< totalGroups {
-                            let base = g * groupSize
-                            var wMin = bf16Max
-                            var wMax: Float = 0 // MLX initializes w_max = 0
-                            for i in 0 ..< groupSize {
-                                let v = CohereBFloat16.toFloat(src[base + i])
-                                vals[i] = v
-                                if v < wMin { wMin = v }
-                                if v > wMax { wMax = v }
-                            }
-
-                            var scale = max((wMax - wMin) / nBins, eps)
-                            let side = abs(wMin) > abs(wMax)
-                            scale = side ? scale : -scale
-                            let edge = side ? wMin : wMax
-                            let q0 = Foundation.roundf(edge / scale)
-                            let atZero = (q0 == 0.0)
-                            scale = atZero ? scale : (edge / q0)
-                            let bias: Float = atZero ? 0.0 : edge
-
-                            dstS[g] = CohereBFloat16.fromFloat(scale)
-                            dstB[g] = CohereBFloat16.fromFloat(bias)
-
-                            for i in 0 ..< groupSize {
-                                let qf = min(Foundation.roundf((vals[i] - bias) / scale), nBins)
-                                dstQ[base + i] = UInt8(max(0.0, qf))
-                            }
+        var wq = [Int8](repeating: 0, count: rows * cols)
+        var scales = [Float](repeating: 0, count: rows)
+        var rowValues = [Float](repeating: 0, count: cols)
+        bf16Weights.withUnsafeBufferPointer { src in
+            wq.withUnsafeMutableBufferPointer { dst in
+                rowValues.withUnsafeMutableBufferPointer { values in
+                    for r in 0 ..< rows {
+                        let base = r * cols
+                        for c in 0 ..< cols {
+                            values[c] = CohereBFloat16.toFloat(src[base + c])
                         }
+                        scales[r] = quantizeRow(
+                            UnsafeBufferPointer(values),
+                            into: UnsafeMutableBufferPointer(rebasing: dst[base ..< base + cols])
+                        )
                     }
                 }
             }
         }
-
-        return QuantizedResult(wq: wq, scales: scales, biases: biases)
+        return QuantizedResult(wq: wq, scales: scales)
     }
 }
 
 // MARK: - Packed model manifest
 
 struct CoherePackedManifest: Codable, Sendable {
-    static let currentVersion = 2
+    /// 3: per-row symmetric int8 encoder block and decoder matrices (`.wq` i8 + `.scales` f32)
+    /// and the stacked cross-attention key norm `dec.cross_k_norm`.
+    static let currentVersion = 3
 
     struct TensorEntry: Codable, Sendable {
         let name: String
-        let dtype: String // "bf16", "f32", "u8"
+        let dtype: String // "bf16", "f32", "i8"
         let shape: [Int]
         let offset: UInt64
         let length: Int
@@ -471,14 +445,12 @@ struct CohereBufferSlice: @unchecked Sendable {
     let shape: [Int]
 }
 
+/// A per-row symmetric int8 matrix: `wq` `(rows, cols)` int8 and `scales` `(rows)` float32.
 struct CohereQuantizedMatrix: @unchecked Sendable {
     let rows: Int
     let cols: Int
-    let bits: Int
-    let groupSize: Int
     let wq: CohereBufferSlice
     let scales: CohereBufferSlice
-    let biases: CohereBufferSlice
 }
 
 /// Loads `weights.bin` into one or more shared `MTLBuffer`s (<= 256 MB each) via `pread`,
@@ -581,18 +553,17 @@ final class CohereWeightStore: @unchecked Sendable {
     func quantizedMatrix(_ prefix: String) throws -> CohereQuantizedMatrix {
         let wq = try slice(prefix + ".wq")
         let scales = try slice(prefix + ".scales")
-        let biases = try slice(prefix + ".biases")
-        guard wq.shape.count == 2 else {
-            throw CohereError.invalidManifest("expected 2D shape for \(prefix).wq")
+        guard wq.shape.count == 2, scales.shape == [wq.shape[0]] else {
+            throw CohereError.invalidManifest("expected (rows, cols) int8 and (rows) scales for \(prefix)")
         }
-        return CohereQuantizedMatrix(
-            rows: wq.shape[0],
-            cols: wq.shape[1],
-            bits: CohereAffineQuantizer.bits,
-            groupSize: CohereAffineQuantizer.groupSize,
-            wq: wq,
-            scales: scales,
-            biases: biases
-        )
+        let rows = wq.shape[0]
+        let cols = wq.shape[1]
+        guard wq.length == rows * cols else {
+            throw CohereError.invalidManifest("int8 byte length mismatch for \(prefix).wq: \(wq.length) != \(rows * cols)")
+        }
+        guard scales.length == rows * MemoryLayout<Float>.size else {
+            throw CohereError.invalidManifest("scales byte length mismatch for \(prefix).scales: \(scales.length) != \(rows * 4)")
+        }
+        return CohereQuantizedMatrix(rows: rows, cols: cols, wq: wq, scales: scales)
     }
 }

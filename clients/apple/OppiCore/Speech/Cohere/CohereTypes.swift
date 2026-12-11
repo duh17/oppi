@@ -31,7 +31,7 @@ public struct CohereDeviceSupport: Sendable, Equatable {
 
 /// Packed weight format written by `CohereConverter` and loaded by `CohereEngine`.
 public enum CohereModelFormat: String, Sendable, Codable {
-    /// Encoder dense bf16 + decoder 8-bit MLX affine (group 32).
+    /// Encoder block linears and decoder matrices per-row symmetric int8 (f32 row scale).
     case nano8
 }
 

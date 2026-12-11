@@ -121,12 +121,9 @@ public enum CohereConverter {
 
             func writeQuantized8(name: String, bf16: [UInt16], rows: Int, cols: Int) throws {
                 try Task.checkCancellation()
-                let q = CohereAffineQuantizer.quantize8BitGroup32(bf16Weights: bf16, rows: rows, cols: cols)
-                let groups = cols / CohereAffineQuantizer.groupSize
-                let wqData = q.wq.withUnsafeBytes { Data($0) }
-                try writeData(name: name + ".wq", dtype: "u8", shape: [rows, cols], data: wqData)
-                try writeBF16(name: name + ".scales", shape: [rows, groups], bits: q.scales)
-                try writeBF16(name: name + ".biases", shape: [rows, groups], bits: q.biases)
+                let q = CohereInt8RowQuantizer.quantize(bf16Weights: bf16, rows: rows, cols: cols)
+                try writeData(name: name + ".wq", dtype: "i8", shape: [rows, cols], data: q.wq.withUnsafeBytes { Data($0) })
+                try writeFloat32(name: name + ".scales", shape: [rows], values: q.scales)
             }
 
             // Progress accounting: 1 (subsampler) + encoder.layers + 1 (enc final) + 1 (dec shared) + decoder.layers
@@ -141,14 +138,17 @@ public enum CohereConverter {
             try writeSubsampler(config: config.encoder, reader: reader, writeBF16: writeBF16)
             bumpProgress()
 
-            // MARK: Encoder blocks (dense bf16 for nano8)
+            // MARK: Encoder blocks (per-row int8 linears + bf16 norms, biases and depthwise convs)
             for layer in 0 ..< config.encoder.layers {
                 try writeEncoderBlock(
                     layer: layer,
                     config: config.encoder,
                     reader: reader,
                     writeBF16: writeBF16,
-                    writeFloat32: writeFloat32
+                    writeFloat32: writeFloat32,
+                    writeEncoderLinear: { name, bits, rows, cols in
+                        try writeQuantized8(name: name, bf16: bits, rows: rows, cols: cols)
+                    }
                 )
                 bumpProgress()
             }
@@ -165,10 +165,7 @@ public enum CohereConverter {
                 throw CohereError.invalidSafetensors("token_embedding.weight must be 2D")
             }
             try writeBF16(name: "dec.embed.w", shape: embedShape, bits: embedBits)
-            switch format {
-            case .nano8:
-                try writeQuantized8(name: "dec.head", bf16: embedBits, rows: embedShape[0], cols: embedShape[1])
-            }
+            try writeQuantized8(name: "dec.head", bf16: embedBits, rows: embedShape[0], cols: embedShape[1])
 
             let (bridgeBits, bridgeShape) = try reader.readBF16(decPrefix + ".encoder_bridge.weight")
             try writeBF16(name: "dec.bridge.w", shape: bridgeShape, bits: bridgeBits)
@@ -176,14 +173,21 @@ public enum CohereConverter {
             let (decFinalBits, decFinalShape) = try reader.readBF16(decPrefix + ".final_norm.weight")
             try writeBF16(name: "dec.final_norm", shape: decFinalShape, bits: decFinalBits)
 
-            // Stack all decoder layers' cross_attention k_proj + v_proj along axis 0 (streaming per layer).
+            // Stack all decoder layers' cross_attention k_proj + v_proj along axis 0 (streaming per layer),
+            // and their key norms as `(layers, headDim)`: one kernel builds every layer's keys and values.
             try padToAlignment()
             let crossKVStart = cursor
             var crossKVTotalRows = 0
             var crossKVCols = 0
+            var crossKNorms: [UInt16] = []
             for layer in 0 ..< config.decoder.layers {
                 try Task.checkCancellation()
                 let cross = "\(decPrefix).layers.\(layer).cross_attention"
+                let (kNorm, kNormShape) = try reader.readBF16(cross + ".k_norm.weight")
+                guard kNormShape == [config.decoder.headDim] else {
+                    throw CohereError.invalidSafetensors("unexpected cross_attention k_norm shape \(kNormShape) at layer \(layer)")
+                }
+                crossKNorms.append(contentsOf: kNorm)
                 let (kBits, kShape) = try reader.readBF16(cross + ".k_proj.weight")
                 let (vBits, vShape) = try reader.readBF16(cross + ".v_proj.weight")
                 guard kShape.count == 2, vShape.count == 2, kShape[1] == vShape[1] else {
@@ -202,9 +206,12 @@ public enum CohereConverter {
                 offset: crossKVStart,
                 length: Int(cursor - crossKVStart)
             ))
+            try writeBF16(
+                name: "dec.cross_k_norm", shape: [config.decoder.layers, config.decoder.headDim], bits: crossKNorms
+            )
             bumpProgress()
 
-            // MARK: Decoder layers (8-bit affine quantized matrices + bf16 norms)
+            // MARK: Decoder layers (per-row int8 matrices + bf16 norms)
             for layer in 0 ..< config.decoder.layers {
                 let lp = "\(decPrefix).layers.\(layer)"
                 let outPrefix = "dec.l\(layer)"
@@ -216,7 +223,6 @@ public enum CohereConverter {
                     (".self_attention.q_norm.weight", ".self.q_norm"),
                     (".self_attention.k_norm.weight", ".self.k_norm"),
                     (".cross_attention.q_norm.weight", ".cross.q_norm"),
-                    (".cross_attention.k_norm.weight", ".cross.k_norm"),
                 ] {
                     let (bits, shape) = try reader.readBF16(lp + srcSuffix)
                     try writeBF16(name: outPrefix + dstSuffix, shape: shape, bits: bits)
@@ -359,7 +365,8 @@ public enum CohereConverter {
         config: CohereConfig.Encoder,
         reader: SafetensorsReader,
         writeBF16: (String, [Int], [UInt16]) throws -> Void,
-        writeFloat32: (String, [Int], [Float]) throws -> Void
+        writeFloat32: (String, [Int], [Float]) throws -> Void,
+        writeEncoderLinear: (String, [UInt16], Int, Int) throws -> Void
     ) throws {
         let lp = "encoder.layers.\(layer)"
         let dst = "enc.l\(layer)"
@@ -383,7 +390,7 @@ public enum CohereConverter {
             gateUp.reserveCapacity(gw.count + uw.count)
             gateUp.append(contentsOf: gw)
             gateUp.append(contentsOf: uw)
-            try writeBF16(dst + dstFF + ".gate_up.w", [gShape[0] + uShape[0], gShape[1]], gateUp)
+            try writeEncoderLinear(dst + dstFF + ".gate_up.w", gateUp, gShape[0] + uShape[0], gShape[1])
 
             if config.mlpBias {
                 let (gb, gbShape) = try reader.readBF16(lp + srcFF + ".gate_proj.bias")
@@ -398,7 +405,7 @@ public enum CohereConverter {
             let scale = config.feedForwardResidualScale
             let (dw, dShape) = try reader.readBF16(lp + srcFF + ".down_proj.weight")
             let scaledDW = scale == 1 ? dw : dw.map { CohereBFloat16.fromFloat(CohereBFloat16.toFloat($0) * scale) }
-            try writeBF16(dst + dstFF + ".down.w", dShape, scaledDW)
+            try writeEncoderLinear(dst + dstFF + ".down.w", scaledDW, dShape[0], dShape[1])
 
             if config.mlpBias {
                 let (db, dbShape) = try reader.readBF16(lp + srcFF + ".down_proj.bias")
@@ -416,7 +423,7 @@ public enum CohereConverter {
         qkv.append(contentsOf: qw)
         qkv.append(contentsOf: kw)
         qkv.append(contentsOf: vw)
-        try writeBF16(dst + ".att.qkv.w", [qShape[0] + kShape[0] + vShape[0], qShape[1]], qkv)
+        try writeEncoderLinear(dst + ".att.qkv.w", qkv, qShape[0] + kShape[0] + vShape[0], qShape[1])
 
         let (qn, qnShape) = try reader.readBF16(lp + ".self_attn.q_norm.weight")
         try writeBF16(dst + ".att.q_norm", qnShape, qn)
@@ -424,7 +431,7 @@ public enum CohereConverter {
         try writeBF16(dst + ".att.k_norm", knShape, kn)
 
         let (ow, oShape) = try reader.readBF16(lp + ".self_attn.linear_out.weight")
-        try writeBF16(dst + ".att.out.w", oShape, ow)
+        try writeEncoderLinear(dst + ".att.out.w", ow, oShape[0], oShape[1])
         if config.attentionOutputBias {
             let (ob, obShape) = try reader.readBF16(lp + ".self_attn.linear_out.bias")
             try writeBF16(dst + ".att.out.b", obShape, ob)
@@ -435,7 +442,7 @@ public enum CohereConverter {
         guard pw1Shape.count == 3, pw1Shape[2] == 1 else {
             throw CohereError.invalidSafetensors("unexpected pointwise_conv1 shape \(pw1Shape)")
         }
-        try writeBF16(dst + ".conv.pw1.w", [pw1Shape[0], pw1Shape[1]], pw1)
+        try writeEncoderLinear(dst + ".conv.pw1.w", pw1, pw1Shape[0], pw1Shape[1])
         if config.convolutionBias {
             let (b, bShape) = try reader.readBF16(lp + ".conv.pointwise_conv1.bias")
             try writeBF16(dst + ".conv.pw1.b", bShape, b)
@@ -475,7 +482,7 @@ public enum CohereConverter {
         guard pw2Shape.count == 3, pw2Shape[2] == 1 else {
             throw CohereError.invalidSafetensors("unexpected pointwise_conv2 shape \(pw2Shape)")
         }
-        try writeBF16(dst + ".conv.pw2.w", [pw2Shape[0], pw2Shape[1]], pw2)
+        try writeEncoderLinear(dst + ".conv.pw2.w", pw2, pw2Shape[0], pw2Shape[1])
         if config.convolutionBias {
             let (b, bShape) = try reader.readBF16(lp + ".conv.pointwise_conv2.bias")
             try writeBF16(dst + ".conv.pw2.b", bShape, b)

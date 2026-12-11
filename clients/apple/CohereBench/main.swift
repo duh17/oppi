@@ -3,7 +3,7 @@
 //
 // Usage:
 //   CohereBench convert <snapshot> <out>
-//   CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>]
+//   CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]
 //   CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]
 //   CohereBench --word-times <manifest.jsonl> --model <model> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]
 //   CohereBench encode-tokens <model-or-snapshot> <input.jsonl>
@@ -11,10 +11,12 @@
 //   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]
 //   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]
 //   CohereBench dump-mel <audio> <out.bin>
+//   CohereBench test-q8-kernel [--metallib <path>]
 
 import AVFoundation
 import Darwin
 import Foundation
+import Metal
 import os
 
 struct ManifestRow: Decodable {
@@ -33,6 +35,8 @@ struct EvalOutputRow: Encodable {
     let cross_kv_s: Double
     let decoder_s: Double
     let tokens: Int
+    /// Greedy token ids per 35 s chunk.
+    let token_ids: [[Int]]
     let audio_s: Double
 }
 
@@ -179,6 +183,26 @@ func loadAudio16kMono(url: URL) throws -> [Float] {
     return Array(UnsafeBufferPointer(start: ch, count: Int(outBuffer.frameLength)))
 }
 
+func directoryDiskBytes(at url: URL) -> UInt64 {
+    let fm = FileManager.default
+    guard let enumerator = fm.enumerator(
+        at: url,
+        includingPropertiesForKeys: [.isRegularFileKey, .fileSizeKey],
+        options: [.skipsHiddenFiles]
+    ) else {
+        return 0
+    }
+    var total: UInt64 = 0
+    for case let fileURL as URL in enumerator {
+        if let vals = try? fileURL.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+           vals.isRegularFile == true,
+           let size = vals.fileSize {
+            total += UInt64(max(0, size))
+        }
+    }
+    return total
+}
+
 func runConvert(snapshotPath: String, outputPath: String) throws {
     let start = CFAbsoluteTimeGetCurrent()
     let snapshotURL = URL(fileURLWithPath: snapshotPath)
@@ -200,10 +224,16 @@ func runConvert(snapshotPath: String, outputPath: String) throws {
     }
     let elapsed = CFAbsoluteTimeGetCurrent() - start
     let mem = currentMemoryFootprint()
+    let weightsBytes = (try? FileManager.default.attributesOfItem(
+        atPath: outputURL.appendingPathComponent("weights.bin").path
+    )[.size] as? NSNumber)?.uint64Value ?? 0
+    let totalBytes = directoryDiskBytes(at: outputURL)
     fputs(
         String(
-            format: "[CohereBench] convert done in %.2fs (phys_footprint=%.1f MiB, peak=%.1f MiB)\n",
+            format: "[CohereBench] convert done in %.2fs (weights=%.1f MiB, dir=%.1f MiB, phys_footprint=%.1f MiB, peak=%.1f MiB)\n",
             elapsed,
+            Double(weightsBytes) / (1024 * 1024),
+            Double(totalBytes) / (1024 * 1024),
             Double(mem.current) / (1024 * 1024),
             Double(mem.peak) / (1024 * 1024)
         ),
@@ -233,9 +263,11 @@ func runEval(
     manifestPath: String,
     outPath: String,
     defaultMode: String,
-    metallibPath: String?
+    metallibPath: String?,
+    limit: Int?
 ) async throws {
     let support = CohereDeviceSupport.current()
+    let metalDevice = MTLCreateSystemDefaultDevice()
     fputs(
         "[CohereBench] device metal4=\(support.metal4) physicalMemory=\(support.physicalMemory / (1024 * 1024)) MiB\n",
         stderr
@@ -250,11 +282,13 @@ func runEval(
     let loadSec = CFAbsoluteTimeGetCurrent() - loadStart
     let resident = await engine.residentBytes
     let afterLoadMem = currentMemoryFootprint()
+    var peakGPUAlloc = metalDevice?.currentAllocatedSize ?? 0
     fputs(
         String(
-            format: "[CohereBench] loaded in %.3fs, residentBytes=%.1f MiB, phys_footprint=%.1f MiB, peak=%.1f MiB\n",
+            format: "[CohereBench] loaded in %.3fs, residentBytes=%.1f MiB, gpu_alloc=%.1f MiB, phys_footprint=%.1f MiB, peak=%.1f MiB\n",
             loadSec,
             Double(resident) / (1024 * 1024),
+            Double(peakGPUAlloc) / (1024 * 1024),
             Double(afterLoadMem.current) / (1024 * 1024),
             Double(afterLoadMem.peak) / (1024 * 1024)
         ),
@@ -264,9 +298,13 @@ func runEval(
     // Tiny warmup so shader/cache state is settled before timing clips.
     let warmupNoise = [Float](repeating: 0, count: CohereAudioFrontEnd.sampleRate)
     _ = try await engine.transcribe(samples: warmupNoise, language: "en", mode: defaultMode)
+    peakGPUAlloc = max(peakGPUAlloc, metalDevice?.currentAllocatedSize ?? 0)
 
     let manifestText = try String(contentsOfFile: manifestPath, encoding: .utf8)
-    let lines = manifestText.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    var lines = manifestText.split(whereSeparator: \.isNewline).map(String.init).filter { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+    if let limit, limit > 0, lines.count > limit {
+        lines = Array(lines.prefix(limit))
+    }
 
     let decoder = JSONDecoder()
     let encoder = JSONEncoder()
@@ -290,6 +328,8 @@ func runEval(
 
         let hyp = try await engine.transcribe(samples: samples, language: row.language, mode: mode)
         let timings = await engine.lastTimings
+        let tokenIDs = await engine.lastTokenIDs
+        peakGPUAlloc = max(peakGPUAlloc, metalDevice?.currentAllocatedSize ?? 0)
 
         totalAudio += audioSec
         totalProc += timings.totalSeconds
@@ -307,6 +347,7 @@ func runEval(
             cross_kv_s: timings.crossKVSeconds,
             decoder_s: timings.decoderSeconds,
             tokens: timings.generatedTokens,
+            token_ids: tokenIDs,
             audio_s: audioSec
         )
         let jsonLine = String(decoding: try encoder.encode(outRow), as: UTF8.self)
@@ -329,12 +370,16 @@ func runEval(
     try (outLines.joined(separator: "\n") + "\n").write(to: outURL, atomically: true, encoding: .utf8)
 
     let endMem = currentMemoryFootprint()
+    let endGPUAlloc = metalDevice?.currentAllocatedSize ?? 0
+    peakGPUAlloc = max(peakGPUAlloc, endGPUAlloc)
     let rtf = totalProc > 0 ? totalAudio / totalProc : 0
     fputs(
         String(
-            format: "[CohereBench] SUMMARY clips=%d audio=%.2fs proc=%.3fs (fe=%.3fs enc=%.3fs cross=%.3fs dec=%.3fs) RTF=%.1fx resident=%.1f MiB phys_footprint=%.1f MiB peak_footprint=%.1f MiB\n",
+            format: "[CohereBench] SUMMARY clips=%d audio=%.2fs proc=%.3fs (fe=%.3fs enc=%.3fs cross=%.3fs dec=%.3fs) RTF=%.1fx resident=%.1f MiB gpu_alloc=%.1f MiB peak_gpu_alloc=%.1f MiB phys_footprint=%.1f MiB peak_footprint=%.1f MiB\n",
             lines.count, totalAudio, totalProc, totalFE, totalEnc, totalCross, totalDec, rtf,
             Double(resident) / (1024 * 1024),
+            Double(endGPUAlloc) / (1024 * 1024),
+            Double(peakGPUAlloc) / (1024 * 1024),
             Double(endMem.current) / (1024 * 1024),
             Double(endMem.peak) / (1024 * 1024)
         ),
@@ -812,11 +857,186 @@ func runLive(
     )
 }
 
+// MARK: - Int8 encoder GEMM kernel test
+
+func runTestQ8Kernel(metallibPath: String?) throws {
+    guard CohereDeviceSupport.current().metal4 else {
+        throw CohereError.metal4Unsupported
+    }
+    guard let device = MTLCreateSystemDefaultDevice(),
+          let queue = device.makeCommandQueue()
+    else {
+        throw CohereError.metalDeviceUnavailable
+    }
+    let resolvedMetallib = try resolveBenchMetallibURL(explicitPath: metallibPath)
+    let library = try device.makeLibrary(URL: resolvedMetallib)
+
+    struct CaseSpec {
+        let name: String
+        let mTile: Int
+        let m: Int
+        let k: Int
+        let n: Int
+        let bias: Bool
+        let res: Bool
+    }
+
+    let cases: [CaseSpec] = [
+        CaseSpec(name: "m8_gate_up_nb_nr", mTile: 8, m: 13, k: 768, n: 1536, bias: false, res: false),
+        CaseSpec(name: "m8_down_bias_res", mTile: 8, m: 13, k: 2304, n: 768, bias: true, res: true),
+        CaseSpec(name: "m16_qkv_nb_nr", mTile: 16, m: 37, k: 768, n: 2304, bias: false, res: false),
+        CaseSpec(name: "m16_out_bias_nr", mTile: 16, m: 37, k: 768, n: 768, bias: true, res: false),
+        CaseSpec(name: "m16_out_nb_res", mTile: 16, m: 37, k: 768, n: 768, bias: false, res: true),
+        CaseSpec(name: "m16_down_bias_res", mTile: 16, m: 37, k: 2304, n: 768, bias: true, res: true),
+    ]
+
+    // Tolerances against exact Float32 dequantized reference:
+    // Output is bfloat16 (7-bit mantissa, 1 ULP ≈ 0.0078 * |val|); allow 1.5% relative + 1e-2 abs floor,
+    // and cosine similarity >= 0.99995 across all M*N elements.
+    let maxAllowedRelErr: Float = 0.015
+    let absFloor: Float = 1e-2
+    let minAllowedCosine: Double = 0.99995
+
+    var allPassed = true
+
+    for spec in cases {
+        let cv = MTLFunctionConstantValues()
+        var kv = Int32(spec.k)
+        var nv = Int32(spec.n)
+        var bv = spec.bias
+        var rv = spec.res
+        cv.setConstantValue(&kv, type: .int, index: 0)
+        cv.setConstantValue(&nv, type: .int, index: 1)
+        cv.setConstantValue(&bv, type: .bool, index: 2)
+        cv.setConstantValue(&rv, type: .bool, index: 3)
+        let fnName = spec.mTile == 8 ? "cohere_enc_gemm_q8_m8" : "cohere_enc_gemm_q8_m16"
+        let fn = try library.makeFunction(name: fnName, constantValues: cv)
+        let pso = try device.makeComputePipelineState(function: fn)
+
+        // Deterministic synthetic activations and weights spanning realistic encoder ranges (including a zero row).
+        var xBF16 = [UInt16](repeating: 0, count: spec.m * spec.k)
+        for i in 0 ..< xBF16.count {
+            let v = sin(Float(i) * 0.0173 + 0.3) * 0.8 + cos(Float(i % 97) * 0.11) * 0.2
+            xBF16[i] = CohereBFloat16.fromFloat(v)
+        }
+        var wBF16 = [UInt16](repeating: 0, count: spec.n * spec.k)
+        for r in 0 ..< spec.n {
+            if r == 5 { continue } // zero row edge case
+            let rowAmp: Float = 0.02 + 0.12 * Float((r * 7) % 13) / 12.0
+            for c in 0 ..< spec.k {
+                let v = sin(Float(r * 31 + c * 17) * 0.023) * rowAmp
+                wBF16[r * spec.k + c] = CohereBFloat16.fromFloat(v)
+            }
+        }
+        let q = CohereInt8RowQuantizer.quantize(bf16Weights: wBF16, rows: spec.n, cols: spec.k)
+
+        var biasBF16 = [UInt16](repeating: 0, count: spec.n)
+        for r in 0 ..< spec.n {
+            biasBF16[r] = CohereBFloat16.fromFloat(cos(Float(r) * 0.07) * 0.25)
+        }
+        var resBF16 = [UInt16](repeating: 0, count: spec.m * spec.n)
+        for i in 0 ..< resBF16.count {
+            resBF16[i] = CohereBFloat16.fromFloat(sin(Float(i) * 0.011) * 0.5)
+        }
+
+        func makeBuf<T>(_ arr: [T]) -> MTLBuffer {
+            let len = max(arr.count * MemoryLayout<T>.stride, 256)
+            let buf = device.makeBuffer(length: len, options: .storageModeShared)!
+            arr.withUnsafeBytes { raw in
+                if let base = raw.baseAddress { memcpy(buf.contents(), base, raw.count) }
+            }
+            return buf
+        }
+
+        let xBuf = makeBuf(xBF16)
+        let wBuf = makeBuf(q.wq)
+        let sBuf = makeBuf(q.scales)
+        let bBuf = makeBuf(biasBF16)
+        let rBuf = makeBuf(resBF16)
+        let yBuf = device.makeBuffer(length: max(spec.m * spec.n * 2, 256), options: .storageModeShared)!
+
+        var m32 = Int32(spec.m)
+        guard let cmd = queue.makeCommandBuffer(),
+              let enc = cmd.makeComputeCommandEncoder()
+        else {
+            throw CohereError.metalCommandFailed("failed to create q8 kernel test command buffer")
+        }
+        enc.setComputePipelineState(pso)
+        enc.setBuffer(xBuf, offset: 0, index: 0)
+        enc.setBuffer(wBuf, offset: 0, index: 1)
+        enc.setBuffer(sBuf, offset: 0, index: 2)
+        enc.setBuffer(bBuf, offset: 0, index: 3)
+        enc.setBuffer(rBuf, offset: 0, index: 4)
+        enc.setBuffer(yBuf, offset: 0, index: 5)
+        enc.setBytes(&m32, length: 4, index: 6)
+        enc.dispatchThreadgroups(
+            MTLSize(width: (spec.n + 31) / 32, height: (spec.m + spec.mTile - 1) / spec.mTile, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
+        )
+        enc.endEncoding()
+        cmd.commit()
+        cmd.waitUntilCompleted()
+        if let err = cmd.error {
+            throw CohereError.metalCommandFailed("q8 kernel test \(spec.name): \(err.localizedDescription)")
+        }
+
+        // Exact Float32 CPU reference using dequantized weights `float(wq) * rowScale`.
+        let xF32 = xBF16.map(CohereBFloat16.toFloat)
+        let biasF32 = biasBF16.map(CohereBFloat16.toFloat)
+        let resF32 = resBF16.map(CohereBFloat16.toFloat)
+        let yPtr = yBuf.contents().assumingMemoryBound(to: UInt16.self)
+
+        var maxAbsErr: Float = 0
+        var maxRelErr: Float = 0
+        var dot: Double = 0
+        var normRef: Double = 0
+        var normGot: Double = 0
+
+        for m in 0 ..< spec.m {
+            let xOff = m * spec.k
+            for n in 0 ..< spec.n {
+                let wOff = n * spec.k
+                let scale = q.scales[n]
+                var acc: Float = 0
+                for k in 0 ..< spec.k {
+                    acc += xF32[xOff + k] * (Float(q.wq[wOff + k]) * scale)
+                }
+                if spec.bias { acc += biasF32[n] }
+                if spec.res { acc += resF32[m * spec.n + n] }
+                let got = CohereBFloat16.toFloat(yPtr[m * spec.n + n])
+                let err = abs(got - acc)
+                maxAbsErr = max(maxAbsErr, err)
+                let denom = max(abs(acc), absFloor)
+                maxRelErr = max(maxRelErr, err / denom)
+                dot += Double(acc) * Double(got)
+                normRef += Double(acc) * Double(acc)
+                normGot += Double(got) * Double(got)
+            }
+        }
+        let cosine = dot / (sqrt(normRef) * sqrt(normGot))
+        let pass = maxRelErr <= maxAllowedRelErr && cosine >= minAllowedCosine
+        if !pass { allPassed = false }
+        print(String(
+            format: "[test-q8-kernel] %-20@ (M=%2d K=%4d N=%4d bias=%@ res=%@): maxAbs=%.6f maxRel=%.6f cos=%.7f -> %@",
+            spec.name, spec.m, spec.k, spec.n,
+            spec.bias ? "T" : "F", spec.res ? "T" : "F",
+            maxAbsErr, maxRelErr, cosine,
+            pass ? "PASS" : "FAIL"
+        ))
+    }
+
+    guard allPassed else {
+        fputs("[test-q8-kernel] FAILED\n", stderr)
+        exit(1)
+    }
+    print("[test-q8-kernel] ALL \(cases.count) CASES PASSED")
+}
+
 // MARK: - CLI entry point
 
 let args = Array(CommandLine.arguments.dropFirst())
 if args.isEmpty {
-    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n", stderr)
+    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n  CohereBench test-q8-kernel [--metallib <path>]\n", stderr)
     exit(2)
 }
 
@@ -830,11 +1050,12 @@ do {
         try runConvert(snapshotPath: args[1], outputPath: args[2])
     case "eval":
         guard args.count >= 4 else {
-            fputs("Usage: CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>]\n", stderr)
+            fputs("Usage: CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]\n", stderr)
             exit(2)
         }
         var mode = "verbatim"
         var metallibPath: String?
+        var limit: Int?
         var argIndex = 4
         while argIndex + 1 < args.count {
             switch args[argIndex] {
@@ -842,6 +1063,12 @@ do {
                 mode = args[argIndex + 1]
             case "--metallib":
                 metallibPath = args[argIndex + 1]
+            case "--limit":
+                guard let n = Int(args[argIndex + 1]) else {
+                    fputs("Invalid --limit value\n", stderr)
+                    exit(2)
+                }
+                limit = n
             default:
                 fputs("Unknown option: \(args[argIndex])\n", stderr)
                 exit(2)
@@ -853,7 +1080,8 @@ do {
             manifestPath: args[2],
             outPath: args[3],
             defaultMode: mode,
-            metallibPath: metallibPath
+            metallibPath: metallibPath,
+            limit: limit
         )
     case "word-times", "--word-times":
         var modelPath: String?
@@ -1002,6 +1230,20 @@ do {
             exit(2)
         }
         try runDumpMel(audioPath: args[1], outPath: args[2])
+    case "test-q8-kernel":
+        var metallibPath: String?
+        var argIndex = 1
+        while argIndex + 1 < args.count {
+            switch args[argIndex] {
+            case "--metallib":
+                metallibPath = args[argIndex + 1]
+            default:
+                fputs("Unknown option: \(args[argIndex])\n", stderr)
+                exit(2)
+            }
+            argIndex += 2
+        }
+        try runTestQ8Kernel(metallibPath: metallibPath)
     default:
         fputs("Unknown subcommand: \(args[0])\n", stderr)
         exit(2)

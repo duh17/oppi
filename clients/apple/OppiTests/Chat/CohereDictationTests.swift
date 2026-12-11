@@ -681,7 +681,7 @@ struct CohereSettingsVoiceTests {
     func nanoRowAllStates() async throws {
         let expectedOnDisk = CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes)
         let cases: [(CohereModelStore.State, String, String?)] = [
-            (.notDownloaded, "916 MB download · 910 MB on this", "Download"),
+            (.notDownloaded, "916 MB download · 548 MB on this", "Download"),
             (.downloading(progress: 0.34, downloadedBytes: 312_000_000, totalBytes: 912_147_414), "Downloading", "Cancel download"),
             (.converting(progress: 0.64), "64%", "Cancel preparation"),
             (.ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes), expectedOnDisk, "Model actions"),
@@ -699,7 +699,7 @@ struct CohereSettingsVoiceTests {
             let nanoCell = try #require(cell(for: .cohereNano, in: h.page))
             nanoCell.layoutIfNeeded()
             let summary = try #require(accessibilityView(id: "settings.voice.models.nano", in: nanoCell))
-            #expect(summary.accessibilityLabel == "Cohere Transcribe 2 Nano")
+            #expect(summary.accessibilityLabel == "Cohere Nano · 8-bit")
             #expect(summary.accessibilityValue?.contains(expectedSubtitlePart) == true, "State \(state) value=\(summary.accessibilityValue ?? "nil")")
 
             let action = accessibilityView(id: "settings.voice.models.nano.action", in: nanoCell) as? UIButton
@@ -1252,7 +1252,7 @@ struct CohereModelStoreTests {
             factory: factory,
             downloader: downloader,
             storageDirectory: dir,
-            availableDiskSpace: { 1_800_000_000 }, // < 1.9 GB
+            availableDiskSpace: { 1_500_000_000 }, // < 1.6 GB
             isExpensiveNetwork: { false },
             isAppForeground: { true },
             isPlatformEnabled: true
@@ -1583,8 +1583,8 @@ struct CohereModelStoreTests {
     @Test("formattedSize formats megabyte model sizes as whole megabytes")
     func formattedSizeUsesWholeMegabytes() {
         #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.totalDownloadBytes) == "916 MB")
-        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes) == "910 MB")
-        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.requiredFreeSpaceBytes) == "1.9 GB")
+        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.expectedConvertedBytes) == "548 MB")
+        #expect(CohereModelStore.formattedSize(CohereModelCatalog.nano.requiredFreeSpaceBytes) == "1.6 GB")
     }
 
     @Test("Download progress publishes only when the whole percent changes")
@@ -1720,13 +1720,18 @@ struct CohereModelStoreTests {
         #expect(store.deviceSupport == .unsupported)
     }
 
-    @Test("Stale v1 converted folder on disk is wiped on restore and lands in .notDownloaded")
-    func staleV1InstallIsWipedOnRestore() throws {
-        let dir = try makeTempDir(prefix: "cohere-v1-stale")
+    /// v1 and v2 are older installs (v2 is the bf16-encoder model, whose 8-bit decoder cannot be
+    /// re-quantized exactly), and a newer version is unknown: each is wiped so Download converts once.
+    @Test(
+        "Converted folder of another format version is wiped on restore and lands in .notDownloaded",
+        arguments: [1, 2, CohereConverter.currentFormatVersion + 1]
+    )
+    func otherVersionInstallIsWipedOnRestore(version: Int) throws {
+        let dir = try makeTempDir(prefix: "cohere-v\(version)-stale")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let v1Manifest = #"{"version":1,"format":"nano8","totalWeightBytes":8,"tensors":[]}"#
-        try Data(v1Manifest.utf8).write(to: dir.appendingPathComponent("cohere-packed.json"))
+        let staleManifest = #"{"version":\#(version),"format":"nano8","totalWeightBytes":8,"tensors":[]}"#
+        try Data(staleManifest.utf8).write(to: dir.appendingPathComponent("cohere-packed.json"))
         try Data(repeating: 0x11, count: 64).write(to: dir.appendingPathComponent("weights.bin"))
         try Data("{}".utf8).write(to: dir.appendingPathComponent("config.json"))
         try Data("{}".utf8).write(to: dir.appendingPathComponent("tokenizer.json"))
@@ -1748,14 +1753,15 @@ struct CohereModelStoreTests {
         #expect(!FileManager.default.fileExists(atPath: dir.path))
     }
 
-    @Test("Current v2 converted folder on disk restores to .ready")
-    func currentV2InstallRestoresToReady() throws {
-        let dir = try makeTempDir(prefix: "cohere-v2-ready")
+    @Test("Current-version converted folder on disk restores to .ready")
+    func currentVersionInstallRestoresToReady() throws {
+        let dir = try makeTempDir(prefix: "cohere-current-ready")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let v2Manifest = #"{"version":\#(CohereConverter.currentFormatVersion),"format":"nano8","totalWeightBytes":8,"tensors":[]}"#
-        try Data(v2Manifest.utf8).write(to: dir.appendingPathComponent("cohere-packed.json"))
-        try Data(repeating: 0x22, count: 64).write(to: dir.appendingPathComponent("weights.bin"))
+        let manifest = #"{"version":\#(CohereConverter.currentFormatVersion),"format":"nano8","totalWeightBytes":8,"tensors":[]}"#
+        try Data(manifest.utf8).write(to: dir.appendingPathComponent("cohere-packed.json"))
+        let weights = Data(repeating: 0x22, count: 64)
+        try weights.write(to: dir.appendingPathComponent("weights.bin"))
         try Data("ready\n".utf8).write(to: dir.appendingPathComponent(".cohere-ready"))
 
         let factory = CohereEngineFactory(
@@ -1770,6 +1776,7 @@ struct CohereModelStoreTests {
         )
 
         #expect(store.state.isReady)
+        #expect(try Data(contentsOf: dir.appendingPathComponent("weights.bin")) == weights)
     }
 }
 

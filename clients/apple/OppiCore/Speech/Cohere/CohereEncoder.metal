@@ -1,7 +1,10 @@
 // Cohere Transcribe 2 — FastConformer encoder Metal 4 kernels.
 //
-// The sequence GEMM kernel (`cohere_enc_gemm_*`) is adapted from cohere-metal
-// (https://github.com/BradleyFarquharson/cohere-metal) via Yuwp:
+// The sequence GEMM kernels (`cohere_enc_gemm_*`, `cohere_enc_gemm_q8_*`) and
+// the decoder's fused cross-attention key/value norm and transpose
+// (`cohere_dec_cross_kv_prep`) are adapted from cohere-metal
+// (https://github.com/BradleyFarquharson/cohere-metal, commits 4b6b50d and
+// 03ee5b8c0597c8bd414875944ddacbac96985d58) via Yuwp:
 //
 //   MIT License
 //
@@ -236,6 +239,76 @@ kernel void cohere_enc_gemm_m16(
     uint2 tgid [[threadgroup_position_in_grid]]
 ) {
     cohere_enc_gemm_impl<16, 32, 2>(x, w, bias, res, y, M, tgid);
+}
+
+// Native Metal 4 int8 sequence GEMM (adapted from cohere-metal `gemm_q8`):
+// Y[M, N] = (X_bf16[M, K] · W_i8[N, K]^T) * rowScale[n] (+ bias[n]) (+ res[m, n]).
+template <int TM, int TN, int NSG>
+inline void cohere_enc_gemm_q8_impl(
+    const device bfloat* x,
+    const device int8_t* w,
+    const device float* rowScale,
+    const device bfloat* bias,
+    const device bfloat* res,
+    device bfloat* y,
+    int M,
+    uint2 tgid
+) {
+    const int m0 = int(tgid.y) * TM;
+    const int n0 = int(tgid.x) * TN;
+    auto tX = tensor<device bfloat, dextents<int32_t, 2>, tensor_inline>(
+        const_cast<device bfloat*>(x), dextents<int32_t, 2>(FC_K, M)
+    );
+    auto tW = tensor<device int8_t, dextents<int32_t, 2>, tensor_inline>(
+        const_cast<device int8_t*>(w), dextents<int32_t, 2>(FC_K, FC_N)
+    );
+    constexpr auto desc = matmul2d_descriptor(TM, TN, static_cast<int>(dynamic_extent), false, true, false);
+    matmul2d<desc, execution_simdgroups<NSG>> op;
+    auto mX = tX.slice(0, m0);
+    auto mW = tW.slice(0, n0);
+    auto acc = op.template get_destination_cooperative_tensor<decltype(mX), decltype(mW), float>();
+    op.run(mX, mW, acc);
+    for (uint16_t i = 0; i < acc.get_capacity(); ++i) {
+        if (!acc.is_valid_element(i)) continue;
+        auto idx = acc.get_multidimensional_index(i);
+        const int n = n0 + idx[0];
+        const int m = m0 + idx[1];
+        if (n >= FC_N || m >= M) continue;
+        float value = acc[i] * rowScale[n];
+        if (FC_BIAS) {
+            value += static_cast<float>(bias[n]);
+        }
+        if (FC_RES) {
+            value += static_cast<float>(res[size_t(m) * FC_N + n]);
+        }
+        y[size_t(m) * FC_N + n] = static_cast<bfloat>(value);
+    }
+}
+
+kernel void cohere_enc_gemm_q8_m8(
+    const device bfloat* x [[buffer(0)]],
+    const device int8_t* w [[buffer(1)]],
+    const device float* rowScale [[buffer(2)]],
+    const device bfloat* bias [[buffer(3)]],
+    const device bfloat* res [[buffer(4)]],
+    device bfloat* y [[buffer(5)]],
+    constant int& M [[buffer(6)]],
+    uint2 tgid [[threadgroup_position_in_grid]]
+) {
+    cohere_enc_gemm_q8_impl<8, 32, 2>(x, w, rowScale, bias, res, y, M, tgid);
+}
+
+kernel void cohere_enc_gemm_q8_m16(
+    const device bfloat* x [[buffer(0)]],
+    const device int8_t* w [[buffer(1)]],
+    const device float* rowScale [[buffer(2)]],
+    const device bfloat* bias [[buffer(3)]],
+    const device bfloat* res [[buffer(4)]],
+    device bfloat* y [[buffer(5)]],
+    constant int& M [[buffer(6)]],
+    uint2 tgid [[threadgroup_position_in_grid]]
+) {
+    cohere_enc_gemm_q8_impl<16, 32, 2>(x, w, rowScale, bias, res, y, M, tgid);
 }
 
 // MARK: - RMSNorm
@@ -512,34 +585,37 @@ kernel void cohere_enc_glu_depthwise(
 struct CohereCrossKVPrepParams {
     int frames;
     int totalHeadsPerFrame; // 2 * decLayers * decHeads
-    int layerBaseHead;      // 2 * layer * decHeads
 };
 
-/// Extracts one decoder layer's cross-attention K (with per-head RMSNorm) and V
+/// Extracts every decoder layer's cross-attention K (with per-head RMSNorm) and V
 /// from the stacked projection `(frames, totalHeadsPerFrame, D)` into contiguous
-/// `(H, frames, D)` buffers.
-/// Dispatched with `threadgroups = (frames, H, 1)`, `threadsPerThreadgroup = (64, 1, 1)`.
+/// `(layers, H, frames, D)` buffers, in one dispatch (the fused norm/transpose of
+/// cohere-metal's `cross_kv_norm_transpose`). `k_norm_w` is `(layers, D)`.
+/// Dispatched with `threadgroups = (frames, H, layers)`, `threadsPerThreadgroup = (64, 1, 1)`.
 kernel void cohere_dec_cross_kv_prep(
     const device bfloat* stacked [[buffer(0)]],
     const device bfloat* k_norm_w [[buffer(1)]],
     device bfloat* keys_out [[buffer(2)]],
     device bfloat* values_out [[buffer(3)]],
     constant CohereCrossKVPrepParams& p [[buffer(4)]],
-    uint2 tgid [[threadgroup_position_in_grid]],
+    uint3 tgid [[threadgroup_position_in_grid]],
     uint lane [[thread_index_in_simdgroup]],
     uint sg [[simdgroup_index_in_threadgroup]]
 ) {
     const int t = int(tgid.x);
     const int h = int(tgid.y);
+    const int layer = int(tgid.z);
     if (t >= p.frames || h >= FC_HEADS) return;
 
     const int D = FC_HEAD_DIM;
     const int PER = D / 32;
+    const int layerBaseHead = 2 * layer * FC_HEADS;
     const size_t frameBase = size_t(t) * p.totalHeadsPerFrame * D;
-    const size_t outBase = (size_t(h) * p.frames + t) * D + int(lane) * PER;
+    const size_t outBase = ((size_t(layer) * FC_HEADS + h) * p.frames + t) * D + int(lane) * PER;
+    k_norm_w += layer * D;
 
     if (sg == 0) {
-        const device bfloat* src = stacked + frameBase + size_t(p.layerBaseHead + h) * D;
+        const device bfloat* src = stacked + frameBase + size_t(layerBaseHead + h) * D;
         float x[8];
         float ss = 0.0f;
         for (int i = 0; i < PER; ++i) {
@@ -552,7 +628,7 @@ kernel void cohere_dec_cross_kv_prep(
             keys_out[outBase + i] = static_cast<bfloat>(float(k_norm_w[int(lane) * PER + i]) * normed);
         }
     } else {
-        const device bfloat* src = stacked + frameBase + size_t(p.layerBaseHead + FC_HEADS + h) * D + int(lane) * PER;
+        const device bfloat* src = stacked + frameBase + size_t(layerBaseHead + FC_HEADS + h) * D + int(lane) * PER;
         for (int i = 0; i < PER; ++i) {
             values_out[outBase + i] = src[i];
         }

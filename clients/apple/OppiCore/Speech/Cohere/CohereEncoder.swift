@@ -20,7 +20,6 @@ private struct CohereFlattenParams {
 private struct CohereCrossKVPrepParams {
     var frames: Int32
     var totalHeadsPerFrame: Int32
-    var layerBaseHead: Int32
 }
 
 struct CohereGEMMKey: Hashable, Sendable {
@@ -47,8 +46,10 @@ final class CohereEncoderRunner: @unchecked Sendable {
     }
 
     struct EncodedCrossKV {
-        let keys: [CohereBufferSlice]
-        let values: [CohereBufferSlice]
+        /// Every decoder layer's keys, contiguous `(layers, heads, encodedFrames, headDim)` bf16.
+        let keys: CohereBufferSlice
+        /// Every decoder layer's values, laid out as `keys`.
+        let values: CohereBufferSlice
         let encodedFrames: Int
         let encoderSeconds: Double
         let crossKVSeconds: Double
@@ -80,8 +81,8 @@ final class CohereEncoderRunner: @unchecked Sendable {
         // `crossKeys`/`crossValues` remain live through the subsequent decoder call).
         let bridgeBuf: CohereBufferSlice
         let stackedCross: CohereBufferSlice
-        let crossKeys: [CohereBufferSlice]
-        let crossValues: [CohereBufferSlice]
+        let crossKeys: CohereBufferSlice
+        let crossValues: CohereBufferSlice
 
         let residentBytes: Int
     }
@@ -95,34 +96,35 @@ final class CohereEncoderRunner: @unchecked Sendable {
         let subMelBins: Int
     }
 
+    /// One Conformer block; its eight linears are per-row symmetric int8.
     private struct BlockWeights {
         let normFF1: CohereBufferSlice
-        let ff1GateUpW: CohereBufferSlice
+        let ff1GateUpW: CohereQuantizedMatrix
         let ff1GateUpB: CohereBufferSlice?
-        let ff1DownW: CohereBufferSlice
+        let ff1DownW: CohereQuantizedMatrix
         let ff1DownB: CohereBufferSlice?
 
         let normAtt: CohereBufferSlice
-        let attQKVW: CohereBufferSlice
+        let attQKVW: CohereQuantizedMatrix
         let attQNorm: CohereBufferSlice
         let attKNorm: CohereBufferSlice
-        let attOutW: CohereBufferSlice
+        let attOutW: CohereQuantizedMatrix
         let attOutB: CohereBufferSlice?
 
         let normConv: CohereBufferSlice
-        let convPW1W: CohereBufferSlice
+        let convPW1W: CohereQuantizedMatrix
         let convPW1B: CohereBufferSlice
         let convDWW: CohereBufferSlice
         let convDWB: CohereBufferSlice
         let convBNScale: CohereBufferSlice
         let convBNShift: CohereBufferSlice
-        let convPW2W: CohereBufferSlice
+        let convPW2W: CohereQuantizedMatrix
         let convPW2B: CohereBufferSlice
 
         let normFF2: CohereBufferSlice
-        let ff2GateUpW: CohereBufferSlice
+        let ff2GateUpW: CohereQuantizedMatrix
         let ff2GateUpB: CohereBufferSlice?
-        let ff2DownW: CohereBufferSlice
+        let ff2DownW: CohereQuantizedMatrix
         let ff2DownB: CohereBufferSlice?
     }
 
@@ -140,7 +142,7 @@ final class CohereEncoderRunner: @unchecked Sendable {
     private let finalNorm: CohereBufferSlice
     private let bridgeW: CohereBufferSlice
     private let crossKVW: CohereBufferSlice
-    private let crossKNorms: [CohereBufferSlice]
+    private let crossKNorm: CohereBufferSlice
     private let scratch: Scratch
 
     // Prebuilt compute pipelines.
@@ -156,6 +158,7 @@ final class CohereEncoderRunner: @unchecked Sendable {
     private let gluDepthwisePSO: MTLComputePipelineState
     private let crossKVPrepPSO: MTLComputePipelineState
     private let gemmPSOs: [CohereGEMMKey: MTLComputePipelineState]
+    private let gemmQ8PSOs: [CohereGEMMKey: MTLComputePipelineState]
 
     static func supports(_ config: CohereConfig) -> Bool {
         let enc = config.encoder
@@ -241,29 +244,29 @@ final class CohereEncoderRunner: @unchecked Sendable {
             let p = "enc.l\(i)"
             blockList.append(BlockWeights(
                 normFF1: try store.slice(p + ".norm_ff1"),
-                ff1GateUpW: try store.slice(p + ".ff1.gate_up.w"),
+                ff1GateUpW: try store.quantizedMatrix(p + ".ff1.gate_up.w"),
                 ff1GateUpB: store.optionalSlice(p + ".ff1.gate_up.b"),
-                ff1DownW: try store.slice(p + ".ff1.down.w"),
+                ff1DownW: try store.quantizedMatrix(p + ".ff1.down.w"),
                 ff1DownB: store.optionalSlice(p + ".ff1.down.b"),
                 normAtt: try store.slice(p + ".norm_att"),
-                attQKVW: try store.slice(p + ".att.qkv.w"),
+                attQKVW: try store.quantizedMatrix(p + ".att.qkv.w"),
                 attQNorm: try store.slice(p + ".att.q_norm"),
                 attKNorm: try store.slice(p + ".att.k_norm"),
-                attOutW: try store.slice(p + ".att.out.w"),
+                attOutW: try store.quantizedMatrix(p + ".att.out.w"),
                 attOutB: store.optionalSlice(p + ".att.out.b"),
                 normConv: try store.slice(p + ".norm_conv"),
-                convPW1W: try store.slice(p + ".conv.pw1.w"),
+                convPW1W: try store.quantizedMatrix(p + ".conv.pw1.w"),
                 convPW1B: try store.slice(p + ".conv.pw1.b"),
                 convDWW: try store.slice(p + ".conv.dw.w"),
                 convDWB: try store.slice(p + ".conv.dw.b"),
                 convBNScale: try store.slice(p + ".conv.bn_scale"),
                 convBNShift: try store.slice(p + ".conv.bn_shift"),
-                convPW2W: try store.slice(p + ".conv.pw2.w"),
+                convPW2W: try store.quantizedMatrix(p + ".conv.pw2.w"),
                 convPW2B: try store.slice(p + ".conv.pw2.b"),
                 normFF2: try store.slice(p + ".norm_ff2"),
-                ff2GateUpW: try store.slice(p + ".ff2.gate_up.w"),
+                ff2GateUpW: try store.quantizedMatrix(p + ".ff2.gate_up.w"),
                 ff2GateUpB: store.optionalSlice(p + ".ff2.gate_up.b"),
-                ff2DownW: try store.slice(p + ".ff2.down.w"),
+                ff2DownW: try store.quantizedMatrix(p + ".ff2.down.w"),
                 ff2DownB: store.optionalSlice(p + ".ff2.down.b")
             ))
         }
@@ -271,7 +274,7 @@ final class CohereEncoderRunner: @unchecked Sendable {
         self.finalNorm = try store.slice("enc.final_norm")
         self.bridgeW = try store.slice("dec.bridge.w")
         self.crossKVW = try store.slice("dec.cross_kv.w")
-        self.crossKNorms = try (0 ..< config.decoder.layers).map { try store.slice("dec.l\($0).cross.k_norm") }
+        self.crossKNorm = try store.slice("dec.cross_k_norm")
 
         // Build all compute pipeline states upfront.
         func makePSO(_ name: String, constants: MTLFunctionConstantValues? = nil) throws -> MTLComputePipelineState {
@@ -353,38 +356,52 @@ final class CohereEncoderRunner: @unchecked Sendable {
         let dh = config.decoder.hiddenSize
         let crossOutDim = config.decoder.layers * 2 * config.decoder.heads * config.decoder.headDim
 
-        let gemmSpecs: [GEMMSpec] = [
+        let denseOnlySpecs: [GEMMSpec] = [
             GEMMSpec(k: subC, n: subC, bias: hasPWBias, res: false),
             GEMMSpec(k: subC * subMel, n: h, bias: hasSubOutBias, res: false),
+            GEMMSpec(k: h, n: dh, bias: false, res: false),
+            GEMMSpec(k: dh, n: crossOutDim, bias: false, res: false),
+        ]
+        let blockSpecs: [GEMMSpec] = [
             GEMMSpec(k: h, n: 2 * inter, bias: false, res: false),
             GEMMSpec(k: inter, n: h, bias: enc.mlpBias, res: true),
             GEMMSpec(k: h, n: 3 * h, bias: false, res: false),
             GEMMSpec(k: h, n: h, bias: enc.attentionOutputBias, res: true),
             GEMMSpec(k: h, n: 2 * h, bias: false, res: false),
             GEMMSpec(k: h, n: h, bias: true, res: true),
-            GEMMSpec(k: h, n: dh, bias: false, res: false),
-            GEMMSpec(k: dh, n: crossOutDim, bias: false, res: false),
         ]
 
-        var gemms: [CohereGEMMKey: MTLComputePipelineState] = [:]
-        for spec in gemmSpecs {
-            for mTile in [8, 16] {
-                let key = CohereGEMMKey(mTile: mTile, k: spec.k, n: spec.n, bias: spec.bias, res: spec.res)
-                if gemms[key] != nil { continue }
-                let cv = MTLFunctionConstantValues()
-                var kv = Int32(spec.k)
-                var nv = Int32(spec.n)
-                var bv = spec.bias
-                var rv = spec.res
-                cv.setConstantValue(&kv, type: .int, index: 0)
-                cv.setConstantValue(&nv, type: .int, index: 1)
-                cv.setConstantValue(&bv, type: .bool, index: 2)
-                cv.setConstantValue(&rv, type: .bool, index: 3)
-                let fnName = mTile == 8 ? "cohere_enc_gemm_m8" : "cohere_enc_gemm_m16"
-                gemms[key] = try makePSO(fnName, constants: cv)
+        func buildGEMMPSOs(specs: [GEMMSpec], m8Name: String, m16Name: String) throws -> [CohereGEMMKey: MTLComputePipelineState] {
+            var map: [CohereGEMMKey: MTLComputePipelineState] = [:]
+            for spec in specs {
+                for mTile in [8, 16] {
+                    let key = CohereGEMMKey(mTile: mTile, k: spec.k, n: spec.n, bias: spec.bias, res: spec.res)
+                    if map[key] != nil { continue }
+                    let cv = MTLFunctionConstantValues()
+                    var kv = Int32(spec.k)
+                    var nv = Int32(spec.n)
+                    var bv = spec.bias
+                    var rv = spec.res
+                    cv.setConstantValue(&kv, type: .int, index: 0)
+                    cv.setConstantValue(&nv, type: .int, index: 1)
+                    cv.setConstantValue(&bv, type: .bool, index: 2)
+                    cv.setConstantValue(&rv, type: .bool, index: 3)
+                    map[key] = try makePSO(mTile == 8 ? m8Name : m16Name, constants: cv)
+                }
             }
+            return map
         }
-        self.gemmPSOs = gemms
+
+        self.gemmPSOs = try buildGEMMPSOs(
+            specs: denseOnlySpecs,
+            m8Name: "cohere_enc_gemm_m8",
+            m16Name: "cohere_enc_gemm_m16"
+        )
+        self.gemmQ8PSOs = try buildGEMMPSOs(
+            specs: blockSpecs,
+            m8Name: "cohere_enc_gemm_q8_m8",
+            m16Name: "cohere_enc_gemm_q8_m16"
+        )
 
         // Preallocate one reusable scratch set sized for the 35 s chunk cap so
         // `encodeAndBuildCrossKV` never allocates GPU buffers per chunk.
@@ -449,15 +466,9 @@ final class CohereEncoderRunner: @unchecked Sendable {
         }
         let bridgeSpan = bump3(maxEncoded * dh * 2)
         let stackedCrossSpan = bump3(maxEncoded * crossOutDim * 2)
-        let maxKVBytes = config.decoder.heads * maxEncoded * config.decoder.headDim * 2
-        var crossKeySpans: [(offset: Int, length: Int)] = []
-        var crossValueSpans: [(offset: Int, length: Int)] = []
-        crossKeySpans.reserveCapacity(config.decoder.layers)
-        crossValueSpans.reserveCapacity(config.decoder.layers)
-        for _ in 0 ..< config.decoder.layers {
-            crossKeySpans.append(bump3(maxKVBytes))
-            crossValueSpans.append(bump3(maxKVBytes))
-        }
+        let maxKVBytes = config.decoder.layers * config.decoder.heads * maxEncoded * config.decoder.headDim * 2
+        let crossKeySpan = bump3(maxKVBytes)
+        let crossValueSpan = bump3(maxKVBytes)
 
         let workspaceBytes = max(s1Cursor, s2Cursor, s3Cursor)
         let workspace = try makeBuf(workspaceBytes)
@@ -486,8 +497,8 @@ final class CohereEncoderRunner: @unchecked Sendable {
             vBuf: sliceOf(workspace, vSpan),
             bridgeBuf: sliceOf(workspace, bridgeSpan),
             stackedCross: sliceOf(workspace, stackedCrossSpan),
-            crossKeys: crossKeySpans.map { sliceOf(workspace, $0) },
-            crossValues: crossValueSpans.map { sliceOf(workspace, $0) },
+            crossKeys: sliceOf(workspace, crossKeySpan),
+            crossValues: sliceOf(workspace, crossValueSpan),
             residentBytes: totalScratchBytes
         )
         self.residentScratchBytes = totalScratchBytes
@@ -497,7 +508,7 @@ final class CohereEncoderRunner: @unchecked Sendable {
     /// computes the decoder's per-layer cross-attention keys and values for `validFrames`
     /// log-mel frames (`features` row-major `(frames, melBins)` Float32).
     ///
-    /// Returns per-layer `(keys, values)` views `(H, encodedFrames, D)` bf16 backed by
+    /// Returns `(keys, values)`, each `(layers, H, encodedFrames, D)` bf16, backed by
     /// the preallocated scratch workspace (valid until the next call) and timing splits.
     func encodeAndBuildCrossKV(
         features: [Float],
@@ -663,7 +674,7 @@ final class CohereEncoderRunner: @unchecked Sendable {
                 // --- Feed-forward 1 ---
                 encodeRMSNorm(enc, x: xBuf, w: block.normFF1, y: normBuf, m: encodedFrames)
                 try encodeGEMM(enc, x: normBuf, w: block.ff1GateUpW, bias: nil, res: nil, y: wideBuf, m: encodedFrames, k: hidden, n: 2 * inter)
-                encodeBiasSwiGLU(enc, p: wideBuf, bias: block.ff1GateUpB ?? block.ff1GateUpW, y: midBuf, m: encodedFrames)
+                encodeBiasSwiGLU(enc, p: wideBuf, bias: block.ff1GateUpB ?? block.normFF1, y: midBuf, m: encodedFrames)
                 try encodeGEMM(enc, x: midBuf, w: block.ff1DownW, bias: block.ff1DownB, res: xBuf, y: outBuf, m: encodedFrames, k: inter, n: hidden)
                 swap(&xBuf, &outBuf)
 
@@ -723,7 +734,7 @@ final class CohereEncoderRunner: @unchecked Sendable {
                 // --- Feed-forward 2 ---
                 encodeRMSNorm(enc, x: xBuf, w: block.normFF2, y: normBuf, m: encodedFrames)
                 try encodeGEMM(enc, x: normBuf, w: block.ff2GateUpW, bias: nil, res: nil, y: wideBuf, m: encodedFrames, k: hidden, n: 2 * inter)
-                encodeBiasSwiGLU(enc, p: wideBuf, bias: block.ff2GateUpB ?? block.ff2GateUpW, y: midBuf, m: encodedFrames)
+                encodeBiasSwiGLU(enc, p: wideBuf, bias: block.ff2GateUpB ?? block.normFF2, y: midBuf, m: encodedFrames)
                 try encodeGEMM(enc, x: midBuf, w: block.ff2DownW, bias: block.ff2DownB, res: xBuf, y: outBuf, m: encodedFrames, k: inter, n: hidden)
                 swap(&xBuf, &outBuf)
 
@@ -809,23 +820,20 @@ final class CohereEncoderRunner: @unchecked Sendable {
             try encodeGEMM(cEnc, x: outBuf, w: bridgeW, bias: nil, res: nil, y: bridgeBuf, m: encodedFrames, k: hidden, n: decH)
             try encodeGEMM(cEnc, x: bridgeBuf, w: crossKVW, bias: nil, res: nil, y: stackedCross, m: encodedFrames, k: decH, n: crossOutDim)
 
+            var cp = CohereCrossKVPrepParams(
+                frames: Int32(encodedFrames),
+                totalHeadsPerFrame: Int32(2 * decLayers * decHeads)
+            )
             cEnc.setComputePipelineState(crossKVPrepPSO)
             cEnc.setBuffer(stackedCross.buffer, offset: stackedCross.offset, index: 0)
-            for layer in 0 ..< decLayers {
-                var cp = CohereCrossKVPrepParams(
-                    frames: Int32(encodedFrames),
-                    totalHeadsPerFrame: Int32(2 * decLayers * decHeads),
-                    layerBaseHead: Int32(2 * layer * decHeads)
-                )
-                cEnc.setBuffer(crossKNorms[layer].buffer, offset: crossKNorms[layer].offset, index: 1)
-                cEnc.setBuffer(crossKeys[layer].buffer, offset: crossKeys[layer].offset, index: 2)
-                cEnc.setBuffer(crossValues[layer].buffer, offset: crossValues[layer].offset, index: 3)
-                cEnc.setBytes(&cp, length: MemoryLayout<CohereCrossKVPrepParams>.size, index: 4)
-                cEnc.dispatchThreadgroups(
-                    MTLSize(width: encodedFrames, height: decHeads, depth: 1),
-                    threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
-                )
-            }
+            cEnc.setBuffer(crossKNorm.buffer, offset: crossKNorm.offset, index: 1)
+            cEnc.setBuffer(crossKeys.buffer, offset: crossKeys.offset, index: 2)
+            cEnc.setBuffer(crossValues.buffer, offset: crossValues.offset, index: 3)
+            cEnc.setBytes(&cp, length: MemoryLayout<CohereCrossKVPrepParams>.size, index: 4)
+            cEnc.dispatchThreadgroups(
+                MTLSize(width: encodedFrames, height: decHeads, depth: decLayers),
+                threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
+            )
 
             cEnc.endEncoding()
             crossCmd.commit()
@@ -860,6 +868,40 @@ final class CohereEncoderRunner: @unchecked Sendable {
     }
 
     // MARK: - Dispatch helpers
+
+    private func encodeGEMM(
+        _ enc: MTLComputeCommandEncoder,
+        x: CohereBufferSlice,
+        w: CohereQuantizedMatrix,
+        bias: CohereBufferSlice?,
+        res: CohereBufferSlice?,
+        y: CohereBufferSlice,
+        m: Int,
+        k: Int,
+        n: Int
+    ) throws {
+        let tm = m <= 100 ? 8 : 16
+        let tn = 32
+        let key = CohereGEMMKey(mTile: tm, k: k, n: n, bias: bias != nil, res: res != nil)
+        guard let pso = gemmQ8PSOs[key] else {
+            throw CohereError.metalPipelineCreationFailed("missing Q8 GEMM pipeline \(key)")
+        }
+        var m32 = Int32(m)
+        enc.setComputePipelineState(pso)
+        enc.setBuffer(x.buffer, offset: x.offset, index: 0)
+        enc.setBuffer(w.wq.buffer, offset: w.wq.offset, index: 1)
+        enc.setBuffer(w.scales.buffer, offset: w.scales.offset, index: 2)
+        let bSlice = bias ?? x
+        enc.setBuffer(bSlice.buffer, offset: bSlice.offset, index: 3)
+        let rSlice = res ?? x
+        enc.setBuffer(rSlice.buffer, offset: rSlice.offset, index: 4)
+        enc.setBuffer(y.buffer, offset: y.offset, index: 5)
+        enc.setBytes(&m32, length: 4, index: 6)
+        enc.dispatchThreadgroups(
+            MTLSize(width: (n + tn - 1) / tn, height: (m + tm - 1) / tm, depth: 1),
+            threadsPerThreadgroup: MTLSize(width: 64, height: 1, depth: 1)
+        )
+    }
 
     private func encodeGEMM(
         _ enc: MTLComputeCommandEncoder,

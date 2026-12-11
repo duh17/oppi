@@ -304,41 +304,20 @@ struct CohereConverterHeaderTests {
         }
     }
 
-    @Test func affineQuantize8BitGroup32RoundTripsAccuratelyAndPreservesZero() {
-        // Mix of symmetric, all-positive, and all-negative groups of 32 values
-        var weights: [UInt16] = []
-        for g in 0 ..< 3 {
-            for i in 0 ..< 32 {
-                let v: Float
-                switch g {
-                case 0: v = (Float(i) - 16.0) * 0.1 // spans negative, exact 0, positive
-                case 1: v = Float(i + 1) * 0.05     // all positive
-                default: v = -Float(i + 1) * 0.05   // all negative
-                }
-                weights.append(CohereBFloat16.fromFloat(v))
-            }
-        }
-        let q = CohereAffineQuantizer.quantize8BitGroup32(bf16Weights: weights, rows: 1, cols: 96)
-        #expect(q.wq.count == 96)
-        #expect(q.scales.count == 3)
-        #expect(q.biases.count == 3)
+    @Test func int8RowQuantizerMatchesYuwpFormula() {
+        // Row 0: max |w| = 127, so q = rint(w) with ties to even, the GPU's `rint`.
+        // Row 1: a negative extreme maps to -127. Row 2: all zero keeps scale 0.
+        let row0: [Float] = [127, 2.5, 3.5, -2.5, -0.5, 1.5, 0, -127]
+        let row1: [Float] = [-4, 1, 2, 3, 0, 0, 0, 0]
+        let row2 = [Float](repeating: 0, count: 8)
+        let weights = (row0 + row1 + row2).map(CohereBFloat16.fromFloat)
+        let q = CohereInt8RowQuantizer.quantize(bf16Weights: weights, rows: 3, cols: 8)
 
-        var maxErr: Float = 0
-        for g in 0 ..< 3 {
-            let s = CohereBFloat16.toFloat(q.scales[g])
-            let b = CohereBFloat16.toFloat(q.biases[g])
-            for i in 0 ..< 32 {
-                let orig = CohereBFloat16.toFloat(weights[g * 32 + i])
-                let deq = s * Float(q.wq[g * 32 + i]) + b
-                maxErr = max(maxErr, abs(orig - deq))
-            }
-        }
-        #expect(maxErr < 0.02)
-        // Exact zero in group 0 (index 16) dequantizes very close to zero
-        let s0 = CohereBFloat16.toFloat(q.scales[0])
-        let b0 = CohereBFloat16.toFloat(q.biases[0])
-        let zeroDeq = s0 * Float(q.wq[16]) + b0
-        #expect(abs(zeroDeq) < 0.01)
+        #expect(q.scales == [1, Float(4) / 127, 0])
+        #expect(Array(q.wq[0 ..< 8]) == [127, 2, 4, -2, 0, 2, 0, -127])
+        // 127/4 = 31.75: 1 -> 31.75 -> 32, 2 -> 63.5 -> 64, 3 -> 95.25 -> 95.
+        #expect(Array(q.wq[8 ..< 16]) == [-127, 32, 64, 95, 0, 0, 0, 0])
+        #expect(Array(q.wq[16 ..< 24]) == [Int8](repeating: 0, count: 8))
     }
 
     @Test func configParserRejectsQuantizedCheckpointsAndParsesNanoDefaults() throws {
@@ -371,44 +350,6 @@ struct CohereConverterHeaderTests {
         #expect(cfg.decoder.layers == 4)
         #expect(cfg.decoder.eosTokenID == 3)
         #expect(cfg.encoder.subsampledLength(100) == 13)
-    }
-
-    @Test func affineQuantize8BitGroup32MatchesMLXGoldenBytes() {
-        // Golden groups generated with `mlx.core.quantize(w, group_size=32, bits=8)` (bfloat16)
-        // covering both `abs(w_min) < abs(w_max)` (negative scale) and `abs(w_min) > abs(w_max)` (positive scale).
-        let groupPosEdge: [UInt16] = [
-            0xBFD3, 0xBFC2, 0xBFB0, 0xBF9E, 0xBF8D, 0xBF76, 0xBF53, 0xBF30,
-            0xBF0D, 0xBED3, 0xBE8D, 0xBE0D, 0x0000, 0x3E0D, 0x3E8D, 0x3ED3,
-            0x3F0D, 0x3F30, 0x3F53, 0x3F76, 0x3F8D, 0x3F9E, 0x3FB0, 0x3FC2,
-            0x3FD3, 0x3FE5, 0x3FF6, 0x4004, 0x400D, 0x4016, 0x401E, 0x4027,
-        ]
-        let expectedWQPosEdge: [UInt8] = [
-            255, 247, 238, 230, 222, 213, 205, 197,
-            189, 181, 172, 164, 156, 148, 140, 131,
-            123, 115, 107, 99, 90, 82, 74, 65,
-            57, 49, 41, 33, 24, 16, 8, 0,
-        ]
-        let groupNegEdge: [UInt16] = [
-            0xC030, 0xC027, 0xC01E, 0xC016, 0xC00D, 0xC004, 0xBFF6, 0xBFE5,
-            0xBFD3, 0xBFC2, 0xBFB0, 0xBF9E, 0xBF8D, 0xBF76, 0xBF53, 0xBF30,
-            0xBF0D, 0xBED3, 0xBE8D, 0xBE0D, 0x0000, 0x3E0D, 0x3E8D, 0x3ED3,
-            0x3F0D, 0x3F30, 0x3F53, 0x3F76, 0x3F8D, 0x3F9E, 0x3FB0, 0x3FC2,
-        ]
-        let expectedWQNegEdge: [UInt8] = [
-            0, 8, 17, 24, 33, 41, 49, 57,
-            66, 74, 82, 90, 98, 107, 115, 123,
-            131, 139, 148, 156, 164, 172, 180, 189,
-            197, 205, 213, 221, 230, 238, 246, 254,
-        ]
-
-        let q = CohereAffineQuantizer.quantize8BitGroup32(
-            bf16Weights: groupPosEdge + groupNegEdge,
-            rows: 2,
-            cols: 32
-        )
-        #expect(q.wq == expectedWQPosEdge + expectedWQNegEdge)
-        #expect(q.scales == [0xBC89, 0x3C89])
-        #expect(q.biases == [0x4027, 0xC030])
     }
 
     @Test func encoderAndDecoderShapeGuardsEnforceKernelLimits() {
@@ -451,9 +392,12 @@ struct CohereConverterHeaderTests {
         badCrossHeadDim.decoder.headDim = 288
         #expect(!CohereEncoderRunner.supports(badCrossHeadDim))
 
-        // Decoder guards: hiddenSize <= 4096 (`xs[4][32]`), headDim <= 256 (`x[8]/qv[8]/o[8]`) and % 32 == 0.
+        // Decoder guards: each simdgroup pass of the int8 products streams 512 columns (32 lanes
+        // x 16 weights); the guard keeps the stricter % 1024 it had before the int8 port, since
+        // no model between the two has run through these kernels. headDim <= 256
+        // (`x[8]/qv[8]/o[8]`) and % 32 == 0.
         var badDecHidden = nano.decoder
-        badDecHidden.hiddenSize = 5120
+        badDecHidden.hiddenSize = 1536
         #expect(!CohereDecoderRunner.supports(badDecHidden, vocabSize: 16_384))
 
         var badDecHeadDim = nano.decoder
@@ -700,6 +644,200 @@ struct CohereConverterHeaderTests {
             isPlatformEnabled: true
         )
         #expect(store.state.isReady)
+    }
+
+    @Test func rowSymmetricInt8QuantizerHandlesZeroRowsAndRoundTripsAccurately() {
+        var weights: [UInt16] = []
+        let cols = 64
+        // Row 0: symmetric values spanning [-1.27, +1.27]
+        for c in 0 ..< cols {
+            let v = (Float(c) - 31.5) * 0.04
+            weights.append(CohereBFloat16.fromFloat(v))
+        }
+        // Row 1: exact all-zero row
+        weights.append(contentsOf: [UInt16](repeating: 0, count: cols))
+        // Row 2: negative-dominated asymmetric row
+        for c in 0 ..< cols {
+            let v = -Float(c + 1) * 0.015 + 0.1
+            weights.append(CohereBFloat16.fromFloat(v))
+        }
+
+        let q = CohereInt8RowQuantizer.quantize(bf16Weights: weights, rows: 3, cols: cols)
+        #expect(q.wq.count == 3 * cols)
+        #expect(q.scales.count == 3)
+
+        // Zero row stays exact zero with scale 0
+        #expect(q.scales[1] == 0)
+        for c in 0 ..< cols {
+            #expect(q.wq[cols + c] == 0)
+        }
+
+        // Non-zero rows stay clamped in [-127, 127] and round-trip within half a quantization step
+        for r in [0, 2] {
+            let scale = q.scales[r]
+            #expect(scale > 0)
+            for c in 0 ..< cols {
+                let qi = q.wq[r * cols + c]
+                #expect(qi >= -127 && qi <= 127)
+                let orig = CohereBFloat16.toFloat(weights[r * cols + c])
+                let deq = Float(qi) * scale
+                #expect(abs(orig - deq) <= scale * 0.5001 + 1e-6)
+            }
+        }
+    }
+
+    @Test func converterWritesEncoderBlockLinearsAsPerRowInt8AndKeepsOtherEncoderWeightsDense() throws {
+        let fm = FileManager.default
+        let tempDir = fm.temporaryDirectory.appendingPathComponent("cohere-conv-int8-\(UUID().uuidString)", isDirectory: true)
+        let snapshotDir = tempDir.appendingPathComponent("snapshot", isDirectory: true)
+        let outputDir = tempDir.appendingPathComponent("converted", isDirectory: true)
+        try fm.createDirectory(at: snapshotDir, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: tempDir) }
+
+        let configJSON: [String: Any] = [
+            "encoder_config": [
+                "hidden_size": 32,
+                "num_hidden_layers": 1,
+                "num_attention_heads": 1,
+                "intermediate_size": 32,
+                "conv_kernel_size": 3,
+                "subsampling_factor": 2,
+                "subsampling_conv_channels": 32,
+                "num_mel_bins": 32,
+            ],
+            "decoder_config": [
+                "vocab_size": 32,
+                "hidden_size": 32,
+                "num_hidden_layers": 0,
+                "num_attention_heads": 1,
+                "num_key_value_heads": 1,
+                "head_dim": 32,
+            ],
+            "eos_token_id": 3,
+            "decoder_start_token_id": 300,
+        ]
+        try JSONSerialization.data(withJSONObject: configJSON)
+            .write(to: snapshotDir.appendingPathComponent("config.json"))
+
+        let tokenizerJSON: [String: Any] = [
+            "added_tokens": [
+                ["id": 0, "content": "<unk>", "special": true],
+                ["id": 3, "content": "<|endoftext|>", "special": true],
+                ["id": 4, "content": "<|startoftranscript|>", "special": true],
+                ["id": 5, "content": "<|pnc|>", "special": true],
+                ["id": 7, "content": "<|startofcontext|>", "special": true],
+                ["id": 20, "content": "<|unklang|>", "special": true],
+                ["id": 21, "content": "<|en|>", "special": true],
+                ["id": 221, "content": "<|verbatim|>", "special": true],
+                ["id": 222, "content": "<|clean|>", "special": true],
+            ],
+            "model": [
+                "type": "BPE",
+                "vocab": [
+                    "<unk>": 0, "<|endoftext|>": 3, "<|startoftranscript|>": 4,
+                    "<|pnc|>": 5, "<|startofcontext|>": 7, "<|unklang|>": 20,
+                    "<|en|>": 21, "<|verbatim|>": 221, "<|clean|>": 222, "▁": 300,
+                ],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: tokenizerJSON)
+            .write(to: snapshotDir.appendingPathComponent("tokenizer.json"))
+
+        let procJSON: [String: Any] = [
+            "prompt_template": ["▁", "<|startofcontext|>", "<|startoftranscript|>", "<|pnc|>", "<|{transcript_mode}|>", "<|{language}|>"],
+            "prompt_slots": [
+                "language": ["values": ["en"], "auto": "unklang"],
+                "transcript_mode": ["values": ["verbatim", "clean"], "default": "verbatim"],
+            ],
+        ]
+        try JSONSerialization.data(withJSONObject: procJSON)
+            .write(to: snapshotDir.appendingPathComponent("processor_config.json"))
+
+        var offset = 0
+        var header: [String: Any] = [:]
+        func addTensor(_ name: String, dtype: String, elemBytes: Int, shape: [Int]) {
+            let bytes = shape.reduce(1, *) * elemBytes
+            header[name] = [
+                "dtype": dtype,
+                "shape": shape,
+                "data_offsets": [offset, offset + bytes],
+            ]
+            offset += bytes
+        }
+        // Subsampler + encoder final norm
+        addTensor("encoder.pre_encode.conv.0.weight", dtype: "BF16", elemBytes: 2, shape: [32, 1, 3, 3])
+        addTensor("encoder.pre_encode.out.weight", dtype: "BF16", elemBytes: 2, shape: [32, 512])
+        addTensor("encoder.final_norm.weight", dtype: "BF16", elemBytes: 2, shape: [32])
+        // 1 encoder block
+        let lp = "encoder.layers.0"
+        for n in [".norm_feed_forward1.weight", ".norm_self_att.weight", ".norm_conv.weight", ".norm_feed_forward2.weight"] {
+            addTensor(lp + n, dtype: "BF16", elemBytes: 2, shape: [32])
+        }
+        for ff in [".feed_forward1", ".feed_forward2"] {
+            addTensor(lp + ff + ".gate_proj.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+            addTensor(lp + ff + ".up_proj.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+            addTensor(lp + ff + ".gate_proj.bias", dtype: "BF16", elemBytes: 2, shape: [32])
+            addTensor(lp + ff + ".up_proj.bias", dtype: "BF16", elemBytes: 2, shape: [32])
+            addTensor(lp + ff + ".down_proj.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+            addTensor(lp + ff + ".down_proj.bias", dtype: "BF16", elemBytes: 2, shape: [32])
+        }
+        addTensor(lp + ".self_attn.linear_q.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+        addTensor(lp + ".self_attn.linear_k.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+        addTensor(lp + ".self_attn.linear_v.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+        addTensor(lp + ".self_attn.q_norm.weight", dtype: "BF16", elemBytes: 2, shape: [32])
+        addTensor(lp + ".self_attn.k_norm.weight", dtype: "BF16", elemBytes: 2, shape: [32])
+        addTensor(lp + ".self_attn.linear_out.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+        addTensor(lp + ".self_attn.linear_out.bias", dtype: "BF16", elemBytes: 2, shape: [32])
+        addTensor(lp + ".conv.pointwise_conv1.weight", dtype: "BF16", elemBytes: 2, shape: [64, 32, 1])
+        addTensor(lp + ".conv.pointwise_conv1.bias", dtype: "BF16", elemBytes: 2, shape: [64])
+        addTensor(lp + ".conv.depthwise_conv.weight", dtype: "BF16", elemBytes: 2, shape: [32, 1, 3])
+        addTensor(lp + ".conv.depthwise_conv.bias", dtype: "BF16", elemBytes: 2, shape: [32])
+        addTensor(lp + ".conv.batch_norm.weight", dtype: "F32", elemBytes: 4, shape: [32])
+        addTensor(lp + ".conv.batch_norm.bias", dtype: "F32", elemBytes: 4, shape: [32])
+        addTensor(lp + ".conv.batch_norm.running_mean", dtype: "F32", elemBytes: 4, shape: [32])
+        addTensor(lp + ".conv.batch_norm.running_var", dtype: "F32", elemBytes: 4, shape: [32])
+        addTensor(lp + ".conv.pointwise_conv2.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32, 1])
+        addTensor(lp + ".conv.pointwise_conv2.bias", dtype: "BF16", elemBytes: 2, shape: [32])
+        // Decoder shared weights
+        addTensor("transf_decoder._decoder.embedding.token_embedding.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+        addTensor("transf_decoder._decoder.encoder_bridge.weight", dtype: "BF16", elemBytes: 2, shape: [32, 32])
+        addTensor("transf_decoder._decoder.final_norm.weight", dtype: "BF16", elemBytes: 2, shape: [32])
+
+        let safetensors = try Self.makeSafetensorsBlob(header: header, payloadBytes: offset)
+        try safetensors.write(to: snapshotDir.appendingPathComponent("model.safetensors"))
+
+        try CohereConverter.convert(snapshot: snapshotDir, to: outputDir, format: .nano8) { _ in }
+
+        #expect(CohereConverter.manifestVersion(at: outputDir) == CohereConverter.currentFormatVersion)
+        let manifest = try JSONDecoder().decode(
+            CoherePackedManifest.self,
+            from: Data(contentsOf: outputDir.appendingPathComponent("cohere-packed.json"))
+        )
+        let byName = Dictionary(uniqueKeysWithValues: manifest.tensors.map { ($0.name, $0) })
+
+        // (name, rows, cols): every Conformer block linear, stacked where the engine fuses them.
+        let linears: [(String, Int, Int)] = [
+            ("enc.l0.ff1.gate_up.w", 64, 32), ("enc.l0.ff1.down.w", 32, 32),
+            ("enc.l0.att.qkv.w", 96, 32), ("enc.l0.att.out.w", 32, 32),
+            ("enc.l0.conv.pw1.w", 64, 32), ("enc.l0.conv.pw2.w", 32, 32),
+            ("enc.l0.ff2.gate_up.w", 64, 32), ("enc.l0.ff2.down.w", 32, 32),
+        ]
+        for (name, rows, cols) in linears {
+            let wq = try #require(byName[name + ".wq"])
+            let scales = try #require(byName[name + ".scales"])
+            #expect(wq.dtype == "i8")
+            #expect(wq.shape == [rows, cols])
+            #expect(wq.length == rows * cols)
+            #expect(scales.dtype == "f32")
+            #expect(scales.shape == [rows])
+            #expect(byName[name] == nil)
+        }
+
+        // Subsampler, norms, biases and the decoder's dense tensors stay bf16.
+        for dense in ["enc.sub.conv0.w", "enc.sub.out.w", "enc.final_norm", "enc.l0.norm_ff1", "enc.l0.conv.dw.w", "dec.embed.w", "dec.bridge.w"] {
+            #expect(try #require(byName[dense]).dtype == "bf16")
+        }
+        #expect(try #require(byName["dec.head.wq"]).dtype == "i8")
     }
 }
 

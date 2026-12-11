@@ -80,29 +80,31 @@ enum CohereModelCatalog {
     /// Traditional Chinese regions excluded when no explicit `Hans` script is set.
     private static let traditionalChineseRegions: Set<String> = ["TW", "HK", "MO"]
 
-    /// The higher of two device measurements, iOS 27.3, 2026-12-10: peak phys_footprint 1.087 GB on
-    /// iPhone 16 Pro (iPhone17,1) and 1.165 GB on iPad mini A17 Pro (iPad19,1), measured before live
-    /// text; plus the word timer live text loads with the model: 51.3 MiB of fp32 timing heads and
-    /// 1.3 MiB of encoder capture scratch (resident 941.9 MiB vs 889.3 MiB, CohereBench on Mac).
-    /// 1.165 GB + 55.2 MB, rounded up; not yet re-measured on a device.
-    static let nanoMeasuredPeakBytes = 1_230_000_000
+    /// Derived, not yet measured on a device. The 16-bit model's higher device peak, 1.165 GB on iPad
+    /// mini A17 Pro (iPad19,1, iOS 27.3, before live text; 1.087 GB on iPhone 16 Pro), minus the drop
+    /// the 8-bit model measured on the Mac mini: peak phys_footprint 361.96 MB lower in a live run
+    /// (1,139.6 vs 777.7 MB) and 363.2 MB lower on a 30 s take (1,105.6 vs 742.4 MB), taking the
+    /// smaller drop; plus the word timer live text loads with the model (51.3 MiB fp32 timing heads
+    /// and 1.3 MiB capture scratch, 55.2 MB). 1.165 GB - 362.0 MB + 55.2 MB = 858.2 MB, rounded up.
+    static let nanoMeasuredPeakBytes = 860_000_000
 
-    /// Cohere Transcribe 2 Nano (v1 default and only offered model).
+    /// Cohere Transcribe 2 Nano, converted with per-row int8 encoder and decoder weights: the only
+    /// on-device model offered.
     static let nano: CohereModelSpec = {
         guard let modelCardURL = URL(string: "https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano") else {
             preconditionFailure("Invalid Cohere Nano model card URL")
         }
         return CohereModelSpec(
             id: "cohere-transcribe-2.0-nano",
-            displayName: "Cohere Transcribe 2 Nano",
+            displayName: "Cohere Nano · 8-bit",
             repository: "CohereLabs/cohere-transcribe-2.0-nano",
             repositorySlug: "cohere-transcribe-2.0-nano",
             revision: "5c711e69110b7a9759876fe2e1ad4d831ab7bdc8",
             modelCardURL: modelCardURL,
             measuredPeakBytes: nanoMeasuredPeakBytes,
             minimumPhysicalMemoryBytes: 5_500_000_000,
-            requiredFreeSpaceBytes: 1_900_000_000,
-            expectedConvertedBytes: 909_953_174,
+            requiredFreeSpaceBytes: 1_600_000_000,
+            expectedConvertedBytes: 548_459_280,
             files: [
                 CohereModelFile(
                     name: "config.json",

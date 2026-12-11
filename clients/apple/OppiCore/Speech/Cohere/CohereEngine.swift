@@ -58,6 +58,8 @@ public actor CohereEngine: CohereLiveEngine {
 
     /// Last transcription's per-stage timing breakdown (for dev benchmarking).
     public private(set) var lastTimings = CohereStageTimings()
+    /// Last transcription's greedy token ids, one array per 35 s chunk (for dev parity checks).
+    public private(set) var lastTokenIDs: [[Int]] = []
 
     /// Loads a packed model directory produced by `CohereConverter` and prebuilds
     /// every Metal 4 compute pipeline from `Cohere.metallib`.
@@ -124,7 +126,13 @@ public actor CohereEngine: CohereLiveEngine {
 
         let store = try CohereWeightStore(directory: modelDirectory, manifest: manifest, device: device)
         let encoder = try CohereEncoderRunner(config: config, store: store, device: device, library: library)
-        let decoder = try CohereDecoderRunner(config: config.decoder, store: store, device: device, library: library)
+        let decoder = try CohereDecoderRunner(
+            config: config.decoder,
+            maxPromptTokens: try tokenizer.promptTokenIDs(language: nil, mode: "").count,
+            store: store,
+            device: device,
+            library: library
+        )
 
         let timer: CohereWordTimer?
         let alignTokURL = modelDirectory
@@ -168,12 +176,15 @@ public actor CohereEngine: CohereLiveEngine {
 
         guard samples.count >= CohereAudioFrontEnd.hopLength else {
             lastTimings = CohereStageTimings(totalSeconds: CFAbsoluteTimeGetCurrent() - totalStart)
+            lastTokenIDs = []
             return ""
         }
 
         let ranges = CohereAudioFrontEnd.chunkRanges(samples)
         var texts: [String] = []
         texts.reserveCapacity(ranges.count)
+        var chunkTokens: [[Int]] = []
+        chunkTokens.reserveCapacity(ranges.count)
 
         var frontEndSec = 0.0
         var encoderSec = 0.0
@@ -194,12 +205,14 @@ public actor CohereEngine: CohereLiveEngine {
             crossKVSec += decoded.timings.crossKVSeconds
             decoderSec += decoded.timings.decoderSeconds
             totalTokens += decoded.tokens.count
+            chunkTokens.append(decoded.tokens)
             if !decoded.text.isEmpty {
                 texts.append(decoded.text)
             }
         }
 
         let totalSec = CFAbsoluteTimeGetCurrent() - totalStart
+        lastTokenIDs = chunkTokens
         lastTimings = CohereStageTimings(
             frontEndSeconds: frontEndSec,
             encoderSeconds: encoderSec,

@@ -2,10 +2,15 @@ Cohere Transcribe 2 On-Device Engine — Third-Party Notices
 
 # cohere-metal (MIT License)
 
-The Metal 4 encoder GEMM kernel (`cohere_enc_gemm_*` in `CohereEncoder.metal`)
-and decoder step kernels (fused-norm matvec and attention routines in
-`CohereDecoder.metal`) are adapted from cohere-metal:
+The Metal 4 encoder GEMM kernels (`cohere_enc_gemm_*` and `cohere_enc_gemm_q8_*`
+in `CohereEncoder.metal`), the fused cross-attention key/value norm and transpose
+(`cohere_dec_cross_kv_prep` in `CohereEncoder.metal`), and the decoder kernels in
+`CohereDecoder.metal` (the attention routine, fused-norm products, per-row
+symmetric int8 quantization and matvec, multi-token prefill products, and
+single-pass streaming RMSNorm) are adapted from cohere-metal:
 https://github.com/BradleyFarquharson/cohere-metal
+Reference revisions: 4b6b50d237301bcd5d165d38efe1979c4361ec5a and
+03ee5b8c0597c8bd414875944ddacbac96985d58
 
   MIT License
 
