@@ -4,6 +4,10 @@ A plugin is an extension for [durable sessions](../sessions.md#durable-sessions)
 
 Plugin code runs in the Oppi server process with your user permissions. It is **not** sandboxed, even when called from a sandbox session.
 
+- **Turning a plugin off stops its code loading.** `oppi extensions disable <name>` on a plugin of yours unloads it and keeps it from loading at the next start, until `oppi extensions enable <name>`. A timer or listener its code already started runs until the server restarts.
+- **A plugin that crashes the server is turned off.** An uncaught exception from a plugin's code stops the server, and the log names the plugin. The next start turns that plugin off and says so; fix it, then enable it.
+- **Safe mode.** Start with `OPPI_SAFE_MODE=1 oppi serve` to load none of your plugins. A crash that no plugin explains, within a minute of starting, starts the next run in safe mode once.
+
 ## Try one
 
 1. Put the plugin folder in `~/.pi/agent/plugins/<name>/` and run `oppi extensions reload`. Check `oppi extensions list` for its tools and any load errors.

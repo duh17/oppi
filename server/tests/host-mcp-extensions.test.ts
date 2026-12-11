@@ -671,7 +671,8 @@ export default function (pi) {
         },
       });
       expect(prompts).toBe(1);
-      const trusted = choice !== 2;
+      // A dismissal is a no that is not remembered, like a timeout.
+      const trusted = choice === 0 || choice === 1;
       expect(sessionOf(backend).settingsManager.isProjectTrusted()).toBe(trusted);
       expect(new ProjectTrustStore(agentDir).get(cwd)).toBe(
         choice === 0 ? true : choice === 2 ? false : null,
@@ -741,9 +742,11 @@ export default function (pi) {
     expect(settled).toBe(true);
     vi.useRealTimers();
     const backend = await starting;
-    expect(sessionOf(backend).settingsManager.isProjectTrusted()).toBe(true);
+    // An unanswered dialog is a no, as in Pi, and is not remembered.
+    expect(sessionOf(backend).settingsManager.isProjectTrusted()).toBe(false);
     expect(new ProjectTrustStore(agentDir).get(cwd)).toBeNull();
-    await expectEcho(backend);
+    expect(sessionOf(backend).getActiveToolNames()).not.toContain("mcp__echo__echo");
+    expect(existsSync(marker)).toBe(false);
   });
 
   it.each([true, false])(
@@ -797,7 +800,8 @@ export default function (pi) {
       input: null,
     });
     expect(onEvent.mock.calls.some(([event]) => event.type === "extension_ui_request")).toBe(false);
-    expect(sessionOf(backend).settingsManager.isProjectTrusted()).toBe(true);
+    // Nobody could be asked, so the project is not trusted, as in Pi.
+    expect(sessionOf(backend).settingsManager.isProjectTrusted()).toBe(false);
   }, 10_000);
 
   it.each(["deny", "allow"] as const)(
@@ -1007,11 +1011,13 @@ export default function (pi) {
     },
   );
 
-  it("allows an unanswered project immediately without an attached UI", async () => {
+  it("distrusts an unanswered project immediately without an attached UI", async () => {
     projectMcp();
     const onEvent = vi.fn();
     const backend = await create({ onEvent });
-    await expectEcho(backend);
+    expect(sessionOf(backend).settingsManager.isProjectTrusted()).toBe(false);
+    expect(sessionOf(backend).getActiveToolNames()).not.toContain("mcp__echo__echo");
+    expect(existsSync(marker)).toBe(false);
     expect(new ProjectTrustStore(agentDir).get(cwd)).toBeNull();
     expect(
       onEvent.mock.calls.some(
@@ -1081,6 +1087,8 @@ export default function (pi) {
     "bootstrap honors an exact Agent's selected user trust handler (%s)",
     async (selected) => {
       projectMcp();
+      // A saved yes, so only the selected handler's no can distrust the project.
+      new ProjectTrustStore(agentDir).set(cwd, true);
       const trustPath = join(agentDir, "extensions", "trust.ts");
       const factoryMarker = join(agentDir, "trust-factory.marker");
       writeFileSync(

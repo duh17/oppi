@@ -17,6 +17,7 @@ import { createInterface } from "node:readline";
 import { basename, dirname, join, resolve } from "node:path";
 import { printServeListeners } from "./cli/status.js";
 import type { Storage } from "./storage.js";
+import { guardPluginCrashes } from "./cli/plugin-crash-guard.js";
 import { MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
 import { SHORT_INVITE_MAX_TTL_MS } from "./device-pairing.js";
 import type { Server } from "./server.js";
@@ -323,10 +324,8 @@ async function cmdServe(
     void shutdown(0);
   });
 
-  process.on("uncaughtException", (err) => {
-    console.error(c.red("Uncaught exception:"), safeErrorMessage(err));
-    void shutdown(1);
-  });
+  // Names an owner plugin that crashed the server, and keeps it out of the next start.
+  guardPluginCrashes(storage, () => void shutdown(1));
 
   process.on("unhandledRejection", (reason) => {
     // A stray rejection (e.g. a plugin timer) must not take the server down.

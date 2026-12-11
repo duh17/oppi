@@ -93,7 +93,9 @@ export async function cmdExtensions(
           c.dim(
             extension.kinds.includes("pi-extension")
               ? "Classic sessions follow at their next start; durable sessions at their next attach or /reload."
-              : "New sessions follow now; open sessions at their next attach or /reload.",
+              : extension.source === "owner" && action === "disable"
+                ? "Unloaded: its code is not loaded again until it is on, and sessions lose its tools at their next request."
+                : "New sessions follow now; open sessions at their next attach or /reload.",
           ),
         );
       });

@@ -1,4 +1,12 @@
-import { mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { defineExtension, defineTool } from "@earendil-works/pi-durable";
@@ -69,7 +77,12 @@ function plugin(dir: string, name: string, source: string, manifest: object = {}
   write(join(dir, "server.ts"), source);
 }
 
-function fixture(options: { required?: string[]; builtIns: string[]; removed?: Set<string> }) {
+function fixture(options: {
+  required?: string[];
+  builtIns: string[];
+  removed?: Set<string>;
+  held?: { reason?: string };
+}) {
   const base = makeTempDir("oppi-plugin-host-");
   const builtInDir = join(base, "built-in");
   const agentDir = join(base, "agent");
@@ -83,6 +96,7 @@ function fixture(options: { required?: string[]; builtIns: string[]; removed?: S
     agentDir,
     required: new Set(options.required ?? []),
     ...(options.removed ? { removed: () => options.removed! } : {}),
+    ...(options.held ? { ownerPluginsHeld: () => options.held!.reason } : {}),
     core: { first: [CodingTools], afterBuiltIns: [codemode] },
   });
   hosts.push(host);
@@ -397,6 +411,69 @@ describe("plugin host", () => {
     await f.host.reload();
     expect(f.installed()).toContain("sql");
     expect(f.host.listings(() => true).some((listing) => listing.unloaded)).toBe(false);
+  });
+
+  /** An owner plugin file that leaves `marker` when its code is imported. */
+  function markedFacet(extension: string, tool: string, marker: string): string {
+    return facet(extension, [tool], {
+      extra: `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(marker)}, "imported\\n");`,
+    });
+  }
+
+  it("does not import an owner plugin turned off, and loads it again once on", async () => {
+    const removed = new Set<string>();
+    const f = fixture({ builtIns: ["./core"], required: ["core"], removed });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", []));
+    const marker = join(f.agentDir, "side.marker");
+    write(join(f.agentDir, "plugins/side.server.ts"), markedFacet("side", "side_tool", marker));
+    await f.host.load();
+    expect(f.installed()).toContain("side");
+    expect(readFileSync(marker, "utf8")).toBe("imported\n");
+
+    removed.add("side");
+    rmSync(marker);
+    const report = await f.host.reload();
+    expect(report.removed).toEqual(["side"]);
+    expect(f.installed()).toEqual(["coding-tools", "core", "codemode"]);
+    // Off means its code does not run at all, not only that sessions leave it out.
+    expect(existsSync(marker)).toBe(false);
+    expect(f.host.listings(() => true)).toContainEqual(
+      expect.objectContaining({
+        name: "side",
+        source: "owner",
+        enabled: false,
+        unloaded: expect.stringContaining("oppi extensions enable side"),
+      }),
+    );
+
+    removed.delete("side");
+    await f.host.reload();
+    expect(f.installed()).toContain("side");
+    expect(readFileSync(marker, "utf8")).toBe("imported\n");
+    expect(f.host.listings(() => true).some((listing) => listing.unloaded)).toBe(false);
+  });
+
+  it("imports no owner plugin in safe mode, but still loads the built-ins", async () => {
+    const held: { reason?: string } = { reason: "safe mode for the test" };
+    const f = fixture({ builtIns: ["./core", "./sql"], required: ["core"], held });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", []));
+    plugin(join(f.builtInDir, "sql"), "oppi-sql", facet("sql", ["sqlite_query"]));
+    const marker = join(f.agentDir, "side.marker");
+    write(join(f.agentDir, "plugins/side.server.ts"), markedFacet("side", "side_tool", marker));
+    plugin(join(f.agentDir, "plugins/dir-plugin"), "dir-plugin", facet("dir", ["dir_tool"]));
+    const report = await f.host.load();
+
+    expect(f.installed()).toEqual(["coding-tools", "core", "sql", "codemode"]);
+    expect(existsSync(marker)).toBe(false);
+    expect(report.skipped.map((issue) => issue.message).sort()).toEqual([
+      '"dir-plugin" is not loaded: safe mode for the test',
+      '"side" is not loaded: safe mode for the test',
+    ]);
+
+    held.reason = undefined;
+    await f.host.reload();
+    expect(f.installed()).toEqual(expect.arrayContaining(["side", "dir"]));
+    expect(existsSync(marker)).toBe(true);
   });
 
   it("loads an owner plugin's views, and refuses in words one that takes what is Oppi's or imports past oppi/v1", async () => {

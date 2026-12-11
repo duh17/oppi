@@ -8,6 +8,7 @@ import {
   fauxToolCall,
   type FauxResponseFactory,
 } from "@earendil-works/pi-ai/providers/faux";
+import { ProjectTrustStore } from "@earendil-works/pi-coding-agent";
 import { NodeExecutionEnv } from "@earendil-works/pi-durable/env/node";
 import { AgentDoc } from "@earendil-works/pi-durable";
 import { Subagents } from "../plugins/subagents/contract.js";
@@ -1049,6 +1050,8 @@ describe("durable-native threads: restart parks and worktrees", () => {
     f.parent.worktreeId = own.id;
     f.storage.saveSession(f.parent);
     // Its project's own system prompt files, which its trusted checkout puts in its base prompt.
+    // Nobody can answer a trust dialog here, so the checkout is trusted ahead, as a remembered yes.
+    new ProjectTrustStore(process.env.PI_CODING_AGENT_DIR!).set(own.path, true);
     mkdirSync(join(own.path, ".pi"), { recursive: true });
     writeFileSync(join(own.path, ".pi", "SYSTEM.md"), "OWN_PROJECT_SYSTEM_PROMPT");
     writeFileSync(join(own.path, ".pi", "APPEND_SYSTEM.md"), "OWN_PROJECT_APPEND_PROMPT");

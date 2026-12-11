@@ -1,0 +1,1 @@
+- **Server:** `oppi extensions disable` on one of your plugins now unloads its code and keeps it from loading at the next start, until `oppi extensions enable`; before, its code still ran. A plugin that crashes the server is named in the log and turned off at the next start, and `OPPI_SAFE_MODE=1 oppi serve` loads none of your plugins.

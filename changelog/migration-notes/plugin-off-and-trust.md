@@ -1,0 +1,1 @@
+- **Server:** A plugin of yours turned off before this version is still loaded: run `oppi extensions disable <name>` once more. Projects that scheduled or resumed sessions should load need **Trust (remember)** once, or `defaultProjectTrust` set to `"always"` in Pi's settings.

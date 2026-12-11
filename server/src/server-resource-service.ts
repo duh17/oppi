@@ -38,6 +38,7 @@ import {
   type ServerToolDefinition,
 } from "./extension-definitions.js";
 import { packageHasPlugin } from "./plugin-discovery.js";
+import { pluginProvenance, switchOwnerPlugin } from "./plugin-rows.js";
 import type { OppiDictionaryHost } from "./durable-extension-api.js";
 import {
   isShippedAutoNameSource,
@@ -176,7 +177,7 @@ export interface ServerPluginCatalog {
   listPlugins(): Promise<PluginCatalog>;
   /** Turn the installed extension `name` on or off for workspace sessions. */
   setPluginEnabled(name: string, enabled: boolean): Promise<void>;
-  /** Remove the built-in plugin `name` (it no longer loads) or restore it, and reload the plugins. */
+  /** Stop loading plugin `name` (a built-in, or an owner plugin off) or load it, and reload. */
   setPluginRemoved(name: string, removed: boolean): Promise<void>;
 }
 
@@ -561,9 +562,10 @@ export class ServerResourceService {
   /**
    * A classic row (a plugin of its package included) is turned on or off in Pi's settings, which
    * a durable session follows after a plugin reload. A plugin's own row is turned on or off in the
-   * server config, which sessions follow without a reload. Turning a classic row on also turns its
-   * loaded plugin on there, so a plugin the config had off (an older `oppi extensions disable`)
-   * does not stay off under a row that shows on.
+   * server config, which sessions follow without a reload; an owner plugin turned off is also not
+   * loaded, so its code stops running (`switchOwnerPlugin`). Turning a classic row on also turns
+   * its loaded plugin on there, so a plugin the config had off (an older `oppi extensions
+   * disable`) does not stay off under a row that shows on.
    */
   async setExtensionEnabled(id: string, enabled: boolean): Promise<ServerExtensionSummary> {
     return this.withMutationLock(async () => {
@@ -623,15 +625,16 @@ export class ServerResourceService {
     enabled: boolean,
   ): Promise<ServerExtensionSummary> {
     if (!this.plugins) throw new ServerResourceNotFoundError("extension");
-    if (plugin.extension === undefined)
+    if (plugin.source === "owner") await switchOwnerPlugin(this.plugins, plugin, enabled);
+    else if (plugin.extension === undefined)
       throw new ServerResourceConflictError(
         `${plugin.name} has no code loaded to turn on or off: ${plugin.unloaded ?? plugin.loadError ?? "not loaded"}`,
       );
-    if (plugin.required && !enabled)
+    else if (plugin.required && !enabled)
       throw new ServerResourceConflictError(
         `${plugin.name} is required by the server and cannot be disabled`,
       );
-    await this.plugins.setPluginEnabled(plugin.extension, enabled);
+    else await this.plugins.setPluginEnabled(plugin.extension, enabled);
     return this.currentPluginRow(id, plugin.name);
   }
 
@@ -1462,15 +1465,6 @@ function pluginSummary(plugin: PluginListing): ServerPluginSummary {
     ...(plugin.loadError === undefined ? {} : { loadError: boundMessage(plugin.loadError) }),
     kept: plugin.kept,
   };
-}
-
-function pluginProvenance(plugin: PluginListing, agentDir: string): ResourceProvenance {
-  if (plugin.source === "built-in") return { kind: "builtIn", label: "Oppi" };
-  if (pathContains(join(agentDir, "plugins"), plugin.dir))
-    return { kind: "piAgent", label: "~/.pi/agent/plugins" };
-  if (pathContains(join(agentDir, "extensions"), plugin.dir))
-    return { kind: "piAgent", label: "~/.pi/agent/extensions" };
-  return { kind: "userSettings", label: "Pi user settings" };
 }
 
 /** A deep copy; `agentSelectable` is the caller's (`withAgentChoices`), never re-derived here. */

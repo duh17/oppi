@@ -48,7 +48,10 @@ function decidedTrust(
   return "ask";
 }
 
-/** Bounds phone startup dialogs; unanswered decisions deliberately preserve default allow. */
+/**
+ * Bounds phone startup dialogs. An unanswered dialog is a no, as in Pi: project MCP servers and
+ * extensions can run host processes, so they wait for someone to say yes.
+ */
 export const PROJECT_TRUST_TIMEOUT_MS = 15_000;
 export const PROJECT_TRUST_OPTIONS = [
   "Trust (remember)",
@@ -162,16 +165,19 @@ export async function resolveManagedProjectTrust(
   }
   const decided = decidedTrust(store.get(cwd), settingsManager.getDefaultProjectTrust());
   if (decided !== "ask") return decided === "trusted";
-  if (!context.hasUI) return true;
+  // Nobody can be asked (a scheduled start, a resume, `oppi session create`): no, as in Pi.
+  if (!context.hasUI) return false;
   const selected = await context.ui.select(
-    `Trust project folder?\n${cwd}\n\nTrust allows Pi to load project settings, MCP servers, extensions, skills, prompts, themes and system prompts, and install project packages. Project extensions and MCP servers can run host processes.\n\nNo answer within 15 seconds allows this session without remembering a decision.`,
+    `Trust project folder?\n${cwd}\n\nTrust allows Pi to load project settings, MCP servers, extensions, skills, prompts, themes and system prompts, and install project packages. Project extensions and MCP servers can run host processes.\n\nNo answer within 15 seconds does not trust this session and remembers nothing.`,
     PROJECT_TRUST_OPTIONS,
     { timeout: PROJECT_TRUST_TIMEOUT_MS },
   );
-  if (selected === PROJECT_TRUST_OPTIONS[0]) store.set(cwd, true);
-  if (selected === PROJECT_TRUST_OPTIONS[2]) {
-    store.set(cwd, false);
-    return false;
+  if (selected === PROJECT_TRUST_OPTIONS[0]) {
+    store.set(cwd, true);
+    return true;
   }
-  return true;
+  if (selected === PROJECT_TRUST_OPTIONS[2]) store.set(cwd, false);
+  // "Trust this session" is a yes for this session; a timeout or a dismissal is a no that is not
+  // remembered, so the next session asks again.
+  return selected === PROJECT_TRUST_OPTIONS[1];
 }

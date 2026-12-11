@@ -144,6 +144,14 @@ function makeSession(overrides: Partial<Session> = {}): Session {
 /** A Live Voice sink that drops what the agent says. */
 const unheard = { speak() {}, speakSentence() {}, openingWritten() {}, runEnded() {} };
 
+/**
+ * A remembered yes for `cwd` in the agent dir in use: no one answers a trust dialog in these
+ * tests, and an unanswered project is not trusted, as in Pi.
+ */
+function trustProject(cwd: string): void {
+  new PiSdk.ProjectTrustStore(process.env.PI_CODING_AGENT_DIR!).set(cwd, true);
+}
+
 describe("SdkBackend Live Voice", () => {
   it("offers its agent speak only while a call is attached and routes what it says", async () => {
     const dataDir = makeTempDir("oppi-live-voice-");
@@ -1356,6 +1364,7 @@ describe("SdkBackend host extensions", () => {
     writeFileSync(join(agentDir, "auth.json"), "{}");
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
     process.env.PI_CODING_AGENT_DIR = agentDir;
+    trustProject(cwd);
     const originalCallerIdentity = process.env[OPPI_CALLER_SESSION_ID_ENV];
     delete process.env[OPPI_CALLER_SESSION_ID_ENV];
     let first: SdkBackend | undefined;
@@ -1623,6 +1632,7 @@ export default function (pi) {
     let backend: SdkBackend | undefined;
 
     try {
+      trustProject(cwd);
       backend = await SdkBackend.create({
         session: makeSession({
           ephemeral: true,
@@ -1673,6 +1683,7 @@ export default function (pi) {
       ].join("\n"),
     );
 
+    trustProject(cwd);
     const backend = await SdkBackend.create({
       session: makeSession(),
       workspace: {
@@ -1699,6 +1710,7 @@ export default function (pi) {
     const extensionsDir = join(cwd, ".pi", "extensions");
     mkdirSync(extensionsDir, { recursive: true });
 
+    trustProject(cwd);
     const backend = await SdkBackend.create({
       session: makeSession(),
       workspace: {
@@ -1796,6 +1808,7 @@ describe("SdkBackend saved Agent definitions", () => {
       capabilities: { tools: ["read", "bash"], plugins: [], mcp: {} },
     };
 
+    trustProject(cwd);
     const backend = await SdkBackend.create({
       session: makeSession({ launch: { status: "launching", requestedAt: 1, agentId: "agent-1" } }),
       workspace: {
@@ -2024,6 +2037,7 @@ describe("SdkBackend skills", () => {
       ].join("\n"),
     );
 
+    trustProject(cwd);
     const backend = await SdkBackend.create({
       session: makeSession(),
       workspace: {
@@ -2068,6 +2082,7 @@ describe("SdkBackend prompt templates", () => {
       ].join("\n"),
     );
 
+    trustProject(cwd);
     const backend = await SdkBackend.create({
       session: {
         id: "sess-prompts",

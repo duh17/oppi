@@ -19,6 +19,7 @@ import {
 import { LIVE_VOICE_EXTENSION } from "../plugins/live-voice/contract.js";
 import { NOTIFY_EXTENSION } from "../plugins/notify/contract.js";
 import type { DurableExtensionSwitches } from "./types.js";
+import { safeModeReason } from "./plugin-crashes.js";
 
 /** A plugin's durable extension, by its extension name. */
 export interface DurableExtensionSummary {
@@ -154,6 +155,7 @@ export class DurablePluginCatalog {
       agentDir,
       required: REQUIRED_PLUGINS,
       removed: () => new Set(this.switches().removed ?? []),
+      ownerPluginsHeld: safeModeReason,
       // A plugin's views follow its extension's switch, as its data sources do.
       enabled: (name) => this.isExtensionEnabled(name),
       // Built-ins may offer a tool CodingTools has, as background-jobs does with `bash`.

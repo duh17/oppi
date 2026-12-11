@@ -57,6 +57,7 @@ import {
 } from "./plugin-views.js";
 import { isPathWithinRoot } from "./path-utils.js";
 import { facetImportProblem } from "./plugin-facet-imports.js";
+import { notePluginImport } from "./plugin-crashes.js";
 import { imageProblem, Images, type PluginImage } from "./plugin-images.js";
 import {
   ownServerDoc,
@@ -184,7 +185,10 @@ export interface PluginListing extends PluginContributions {
   readonly runtimes: readonly PluginRuntime[];
   /** Why its last load or reload failed. */
   readonly loadError?: string;
-  /** Why a built-in is not loaded on purpose: the owner removed it, or a plugin of theirs replaces it. */
+  /**
+   * Why it is not loaded on purpose: a built-in the owner removed or a plugin of theirs replaces,
+   * or an owner plugin turned off or held by safe mode.
+   */
   readonly unloaded?: string;
   /** A failed reload left its previous code installed. */
   readonly kept: boolean;
@@ -260,10 +264,15 @@ export interface PluginHostOptions {
   /** Names of the built-in plugins the server cannot run without. */
   readonly required: ReadonlySet<string>;
   /**
-   * Names of the built-in plugins the owner removed, read at each load and reload. A required one
-   * loads anyway.
+   * Names of the plugins whose code must not load, read at each load and reload: built-ins the
+   * owner removed (a required one loads anyway) and owner plugins the owner turned off. Their
+   * code is not imported; one loaded before is uninstalled.
    */
   readonly removed?: () => ReadonlySet<string>;
+  /**
+   * Why no owner plugin loads now (safe mode), read at each load and reload, or undefined.
+   */
+  readonly ownerPluginsHeld?: () => string | undefined;
   /**
    * Whether the extension `name` is on, read at each use: its plugin's views follow it. Every
    * extension is on without it.
@@ -325,7 +334,10 @@ export class PluginHost {
   private entries: Entry[] = [];
   /** The plugins the last load or reload failed, by name. */
   private failed: PluginFailure[] = [];
-  /** The built-ins the last load or reload left out on purpose: removed or replaced. */
+  /**
+   * The plugins the last load or reload left out on purpose: built-ins removed or replaced, owner
+   * plugins turned off or held by safe mode.
+   */
   private unloaded: (Found & { readonly reason: string })[] = [];
   /** What the core facet's `compose` orders by: the plugin set Chord is committing or holds. */
   private composition: Composition = {
@@ -415,18 +427,18 @@ export class PluginHost {
         kept: false,
         definitions: () => definitionsOf(undefined),
       });
-    for (const builtIn of this.unloaded)
+    for (const left of this.unloaded)
       listings.push({
-        name: builtIn.name,
-        source: builtIn.source,
-        dir: builtIn.dir,
-        facet: builtIn.facet,
-        extensionIds: builtIn.extensionIds,
+        name: left.name,
+        source: left.source,
+        dir: left.dir,
+        facet: left.facet,
+        extensionIds: left.extensionIds,
         required: false,
         enabled: false,
         runtimes: [],
         ...contributionsOf(undefined),
-        unloaded: builtIn.reason,
+        unloaded: left.reason,
         kept: false,
         definitions: () => definitionsOf(undefined),
       });
@@ -744,19 +756,26 @@ export class PluginHost {
     }
 
     // Evaluation. A plugin whose new code fails keeps its previous code, if any. A built-in the
-    // owner removed is not evaluated, and one loaded before is uninstalled below.
+    // owner removed, an owner plugin turned off, and every owner plugin in safe mode are not
+    // evaluated, so none of their code runs; one loaded before is uninstalled below.
     const removed = this.options.removed?.() ?? new Set<string>();
+    const held = this.options.ownerPluginsHeld?.();
     const unloaded: (Found & { reason: string })[] = [];
     const candidates: Candidate[] = [];
     const seen = new Set<string>();
     for (const found of [...(builtIns ?? []), ...(owners ?? [])]) {
       if (!found.facet) continue;
-      if (
-        found.source === "built-in" &&
-        removed.has(found.name) &&
-        !this.options.required.has(found.name)
-      ) {
-        const reason = `"${found.name}" is removed; \`oppi extensions restore ${found.name}\` loads it again`;
+      const reason =
+        found.source === "built-in"
+          ? removed.has(found.name) && !this.options.required.has(found.name)
+            ? `"${found.name}" is removed; \`oppi extensions restore ${found.name}\` loads it again`
+            : undefined
+          : held !== undefined
+            ? `"${found.name}" is not loaded: ${held}`
+            : removed.has(found.name)
+              ? `"${found.name}" is off, so its code is not loaded; \`oppi extensions enable ${found.name}\` loads it again`
+              : undefined;
+      if (reason !== undefined) {
         skipped.push({ path: found.dir, plugin: found.name, message: reason });
         unloaded.push({ ...found, reason });
         continue;
@@ -768,6 +787,12 @@ export class PluginHost {
           const problem = await facetImportProblem(found.facet, found.dir);
           if (problem) throw new Error(problem);
         }
+        notePluginImport({
+          name: found.name,
+          source: found.source,
+          dir: found.dir,
+          facet: found.facet,
+        });
         const facet = await evaluateFacet(found.facet);
         const { extension, runtimes, views } = contributionOf(facet);
         candidates.push({

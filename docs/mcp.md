@@ -67,7 +67,7 @@ Before a host session loads a project's protected resources, Oppi resolves trust
 
 Trust protects `.pi/settings.json`, `.pi/mcp.json`, `.pi/extensions`, `.pi/skills`, `.pi/prompts`, `.pi/themes`, `.pi/SYSTEM.md`, `.pi/APPEND_SYSTEM.md`, and `.agents/skills`. `AGENTS.md` still loads. Trust controls what loads, not tool permissions or file access.
 
-- When Pi would ask, the phone shows **Trust (remember)**, **Trust this session**, or **Don't trust (remember)**. Remembered choices are saved in Pi's store, shared with the terminal. No answer within 15 seconds allows that session without remembering a decision.
-- Only a session you open from the phone can ask. A scheduled start, a resume, or `oppi session create` uses a remembered decision, or allows without remembering when there is none.
+- When Pi would ask, the phone shows **Trust (remember)**, **Trust this session**, or **Don't trust (remember)**. Remembered choices are saved in Pi's store, shared with the terminal. No answer within 15 seconds, like dismissing the dialog, does not trust the project for that session, and nothing is remembered, so the next session asks again.
+- Only a session you open from the phone can ask. A scheduled start, a resume, or `oppi session create` uses a remembered decision, or does not trust the project when there is none. Choose **Trust (remember)** once, or set `defaultProjectTrust` to `"always"` in Pi's settings, for projects such sessions should load.
 - **Workspace Settings → Project Trust** shows the current answer. To change a remembered **Don't trust**, use Pi on the host.
 - Sign-in and live status for a workspace server need a remembered **Trust**. Without one the server shows **Needs remembered trust**.

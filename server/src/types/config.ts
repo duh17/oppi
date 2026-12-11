@@ -35,6 +35,10 @@ export interface UploadStoreConfig {
 export interface DurableExtensionSwitches {
   disabled?: string[];
   enabled?: string[];
+  /**
+   * Plugins whose code does not load, by plugin name: built-ins the owner removed, and owner
+   * plugins turned off (`oppi extensions disable`) or turned off after they crashed the server.
+   */
   removed?: string[];
 }
 

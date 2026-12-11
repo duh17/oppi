@@ -1,0 +1,1 @@
+- **Server:** An unanswered or dismissed project trust prompt now leaves the project untrusted for that session, as in Pi, and a scheduled start, resume or `oppi session create` without a remembered decision no longer loads the project's MCP servers, extensions, skills or settings.

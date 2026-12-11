@@ -1,5 +1,13 @@
 import { execFile } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -297,9 +305,11 @@ describe("plugins from Pi packages", () => {
       status: 200,
       body: { name: "oppi-sql-explorer", state: "on", plugin: { enabled: true } },
     });
+    // An owner plugin turned off is also not loaded: its name goes on the removed list.
     expect(f.storage.getConfig().experimental?.durableExtensions).toEqual({
       disabled: ["probe"],
       enabled: ["sql-explorer"],
+      removed: ["probe"],
     });
     const listed = await f.rows();
     // Every feature built-in but the SQL explorer ships off, with the examples,
@@ -321,8 +331,9 @@ describe("plugins from Pi packages", () => {
       "subagents",
     ]);
 
-    // An open session keeps what it has until it attaches again.
-    expect(await offered()).toEqual(["probe_version"]);
+    // The owner plugin's code is unloaded at once, so an open session loses its tool now; the
+    // built-in turned on reaches it when it attaches again.
+    expect(await offered()).toEqual([]);
     await reattach();
     expect(await offered()).toEqual(["sqlite_schema", "sqlite_query"]);
     await prompt(f.manager, f.session.id, "Which version?");
@@ -359,7 +370,7 @@ describe("plugins from Pi packages", () => {
     });
     expect(f.storage.getConfig().experimental).toEqual({
       serverDurable: true,
-      durableExtensions: { disabled: [], enabled: [] },
+      durableExtensions: { disabled: [], enabled: [], removed: [] },
     });
     // A new session starts without what is off.
     const freshSession = async () => {
@@ -1308,6 +1319,43 @@ describe("plugins on the extension list", () => {
       { name: "slow", perConversation: true },
       { name: "after-slow", perConversation: true },
     ]);
+  });
+
+  it("turns an owner plugin off so its code is not imported, and on again with its row", async () => {
+    const marker = join(agentDir, "probe.marker");
+    writePlugin("probe", [
+      'import { appendFileSync } from "node:fs";',
+      ...probeFacet("probe"),
+      `appendFileSync(${JSON.stringify(marker)}, "imported\\n");`,
+    ]);
+    const f = await fixture(callsTool("unused"));
+    const row = rowNamed(await f.rows(), "probe");
+    expect(row).toMatchObject({ source: "owner", kinds: ["plugin"], state: "on" });
+    expect(readFileSync(marker, "utf8")).toContain("imported");
+
+    rmSync(marker);
+    const off = await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, {
+      enabled: false,
+    });
+    expect(off).toMatchObject({ status: 200, body: { id: row.id, state: "off" } });
+    expect(f.storage.getConfig().experimental?.durableExtensions?.removed).toEqual(["probe"]);
+    // Off means its code stays out of the server: a reload does not import it either.
+    const report = await f.reload();
+    expect(fromPackages(report).loaded).not.toContain("probe");
+    expect(existsSync(marker)).toBe(false);
+    expect(rowNamed(await f.rows(), "probe")).toMatchObject({
+      id: row.id,
+      state: "off",
+      plugin: { enabled: false },
+      warnings: [expect.stringContaining("oppi extensions enable probe")],
+    });
+
+    const on = await f.route("PUT", `/server/resources/extensions/${row.id}/enabled`, {
+      enabled: true,
+    });
+    expect(on).toMatchObject({ status: 200, body: { state: "on", plugin: { enabled: true } } });
+    expect(f.storage.getConfig().experimental?.durableExtensions?.removed ?? []).toEqual([]);
+    expect(readFileSync(marker, "utf8")).toContain("imported");
   });
 
   it("turns a package's plugin back on with its row when the server config had it off", async () => {

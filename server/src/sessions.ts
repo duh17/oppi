@@ -785,8 +785,9 @@ export class SessionManager extends EventEmitter implements AgentRuntimeTranspor
   }
 
   /**
-   * Remove the built-in plugin `name` (it no longer loads), or restore it, in the server config's
-   * `experimental.durableExtensions.removed`, then reload the plugins so it unloads or loads now.
+   * Remove plugin `name` (it no longer loads: a built-in, or an owner plugin turned off), or load
+   * it again, in the server config's `experimental.durableExtensions.removed`, then reload the
+   * plugins so it unloads or loads now.
    * A session that selected it loses it at its next request, as with an uninstalled package.
    */
   async setPluginRemoved(name: string, removed: boolean): Promise<void> {
