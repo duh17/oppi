@@ -124,6 +124,10 @@ enum VoiceSessionEvent: Sendable {
     /// The take reached its length limit: the audio so far is kept, and the take
     /// ends as Stop would end it, final pass included.
     case captureLimitReached
+    /// The engine or its connection died mid-take. The session keeps the take's audio and
+    /// finishes it at Stop (Apple's offline pass when the engine cannot); the take ends as
+    /// Stop would end it.
+    case engineLost(Error)
 }
 
 /// Optional live-streaming metrics reported by a session at stop (no transcript text).
@@ -164,11 +168,20 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let finalSplit: FinalSplit?
 }
 
+/// How a session's Stop gave the take its text, for `app.dictation_final_pass`: whether its
+/// own final pass finished, timed out or failed, and what gave the text instead.
+struct VoiceSessionFinalPass: Sendable, Equatable {
+    var result: AppDictationFinalPass.Result = .finished
+    var fallback: TelemetryTag.Fallback = .none
+}
+
 @MainActor
 protocol VoiceTranscriptionSession: AnyObject {
     var events: AsyncThrowingStream<VoiceSessionEvent, Error> { get }
     var audioLevels: AsyncStream<VoiceSpectrumFrame> { get }
     var liveMetrics: VoiceSessionLiveMetrics? { get }
+    /// Set by `stop()`.
+    var finalPassReport: VoiceSessionFinalPass { get }
 
     func start() async throws -> VoiceSessionStartTimings
     /// Rebuild the microphone graph onto the current route without finishing
@@ -180,6 +193,7 @@ protocol VoiceTranscriptionSession: AnyObject {
 
 extension VoiceTranscriptionSession {
     var liveMetrics: VoiceSessionLiveMetrics? { nil }
+    var finalPassReport: VoiceSessionFinalPass { VoiceSessionFinalPass() }
 }
 
 @MainActor

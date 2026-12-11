@@ -1,6 +1,8 @@
 @preconcurrency import AVFoundation
 import Foundation
+import Synchronization
 import Testing
+import UIKit
 
 @testable import Oppi
 
@@ -243,9 +245,9 @@ struct PCMConversionTests {
         )
         let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
         withExtendedLifetime(stream) {
-            #expect(AudioEngineHelper.enqueueCaptureInput(Data([1]), into: continuation, events: events.continuation))
-            #expect(!AudioEngineHelper.enqueueCaptureInput(Data([2]), into: continuation, events: events.continuation))
-            #expect(!AudioEngineHelper.enqueueCaptureInput(Data([3]), into: continuation, events: events.continuation))
+            #expect(DictationAudioCapture.enqueueCaptureInput(Data([1]), into: continuation, events: events.continuation))
+            #expect(!DictationAudioCapture.enqueueCaptureInput(Data([2]), into: continuation, events: events.continuation))
+            #expect(!DictationAudioCapture.enqueueCaptureInput(Data([3]), into: continuation, events: events.continuation))
         }
     }
 
@@ -1298,9 +1300,9 @@ struct OppiDictationSessionMessageListenerTests {
 
 // MARK: - Session Audio Drain Tests
 
-@Suite("Dictation first-audio startup")
+@Suite("Dictation server capture")
 @MainActor
-struct DictationCaptureStartupTests {
+struct DictationServerCaptureTests {
     @Test(arguments: TestOrdinaryConversionFailure.allCases, [false, true])
     func ordinaryConversionFailureCannotRecoverOrBecomeSuccessfulStop(
         failureKind: TestOrdinaryConversionFailure, feedAfterFailure: Bool
@@ -1322,10 +1324,11 @@ struct DictationCaptureStartupTests {
         let converter = try #require(TestOrdinaryConverter(from: source, to: target))
         converter.failure = failureKind
         var failAllocation = failureKind == .allocation
+        let captureFeed = try #require(session._makeCaptureFeedForTesting(converter: converter) { format, capacity in
+            failAllocation ? nil : AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
+        })
         func feed(_ buffer: AVAudioPCMBuffer) -> Bool {
-            session._feedCaptureBufferForTesting(buffer, converter: converter) { format, capacity in
-                failAllocation ? nil : AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
-            }
+            captureFeed.feed(buffer, at: nil, nativeLevel: 0) != nil
         }
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 128))
         buffer.frameLength = 128
@@ -1344,32 +1347,6 @@ struct DictationCaptureStartupTests {
         #expect(transport.closeCount == 1)
     }
 
-    @Test func bufferedConversionWithoutOutputCanDeliverTheNextBuffer() async throws {
-        let audio = AsyncStream<DictationAudioInput>.makeStream()
-        let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
-        let source = try #require(AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1))
-        let target = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
-        let converter = try #require(TestOrdinaryConverter(from: source, to: target))
-        let buffer = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 128))
-        buffer.frameLength = 128
-        converter.buffered = true
-        #expect(DictationAudioEngineHelper.feedCaptureBuffer(
-            buffer, converter: converter, inputFormat: source, targetFormat: target,
-            into: audio.continuation, events: events.continuation
-        ) == nil)
-        converter.buffered = false
-        #expect(DictationAudioEngineHelper.feedCaptureBuffer(
-            buffer, converter: converter, inputFormat: source, targetFormat: target,
-            into: audio.continuation, events: events.continuation
-        ) != nil)
-        audio.continuation.finish()
-        events.continuation.finish()
-        do { for try await _ in events.stream {} } catch { Issue.record("Buffered/no-output is not a converter failure: \(error)") }
-        var delivered = 0
-        for await _ in audio.stream { delivered += 1 }
-        #expect(delivered == 1)
-    }
-
     /// The server reads every byte as 16 kHz mono Int16 little-endian, whatever the
     /// microphone rate (a Bluetooth HFP headset reports 24 kHz). A mislabelled rate
     /// would shift pitch and duration; this feeds a tone through the real converter
@@ -1379,10 +1356,11 @@ struct DictationCaptureStartupTests {
         let audio = AsyncStream<DictationAudioInput>.makeStream(bufferingPolicy: .unbounded)
         let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
         let source = try #require(AVAudioFormat(standardFormatWithSampleRate: inputRate, channels: 1))
-        let target = try #require(AVAudioFormat(
-            commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false
-        ))
-        let converter = source == target ? nil : AVAudioConverter(from: source, to: target)
+        let feed = try DictationPCMFeed(
+            from: source, to: DictationAudioCapture.speechFormat(),
+            sink: DictationServerPCMSink(audio: audio.continuation, events: events.continuation),
+            level: .converted
+        )
 
         let tone = 440.0
         let amplitude: Float = 0.5
@@ -1397,10 +1375,7 @@ struct DictationCaptureStartupTests {
                 samples[i] = amplitude * Float(sin(phase))
                 phase += 2 * .pi * tone / inputRate
             }
-            _ = DictationAudioEngineHelper.feedCaptureBuffer(
-                buffer, converter: converter, inputFormat: source, targetFormat: target,
-                into: audio.continuation, events: events.continuation
-            )
+            _ = feed.feed(buffer, at: nil, nativeLevel: 0)
         }
         audio.continuation.finish()
         events.continuation.finish()
@@ -1427,484 +1402,364 @@ struct DictationCaptureStartupTests {
         let rms = sqrt(settled.map { $0 * $0 }.reduce(0, +) / Double(settled.count))
         #expect(abs(rms - Double(amplitude) / sqrt(2)) < 0.02, "RMS \(rms)")
     }
+}
 
-    @Test func stoppedEngineIsRebuiltBeforeSuccess() async throws {
-        var starts = 0
-        var stops = 0
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: { starts += 1 }, hasAudio: { starts == 2 },
-            isRunning: { starts == 2 }, stop: { stops += 1 },
-            isCancelled: { false }, sleep: { _ in }
-        )
-        #expect(starts == 2)
-        #expect(stops == 1)
+// MARK: - A lost server ends the take like Stop
+
+/// A microphone for a real server session: each push sends a 16 kHz tone through the
+/// session's own sink (the Int16 stream and the kept PCM) and reports its level.
+final class ServerTestMicrophone: DictationCaptureEngine, @unchecked Sendable {
+    let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let metadata: [String: String] = [:]
+    private let levels: AsyncStream<VoiceSpectrumFrame>.Continuation
+    private let sink: DictationServerPCMSink
+    private let lock = NSLock()
+    private var stopFlushes: [Bool] = []
+    var stops: [Bool] { lock.withLock { stopFlushes } }
+    var isRunning: Bool { lock.withLock { stopFlushes.isEmpty } }
+
+    init(sink: DictationServerPCMSink) {
+        self.sink = sink
+        (audioLevels, levels) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
     }
 
-    @Test func runningWithoutAudioIsNotSuccess() async {
-        var starts = 0
-        var stops = 0
-        await #expect(throws: (any Error).self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { starts += 1 }, hasAudio: { false }, isRunning: { true },
-                stop: { stops += 1 }, isCancelled: { false }, sleep: { _ in }
-            )
-        }
-        #expect(starts == 2)
-        #expect(stops == 2)
+    /// Speech-level tone, half a second by default, as one tap buffer.
+    func push(seconds: Double = 0.5) {
+        let frames = AVAudioFrameCount(16_000 * seconds)
+        guard let format = try? DictationAudioCapture.speechFormat(),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
+              let samples = buffer.floatChannelData?[0] else { return }
+        buffer.frameLength = frames
+        for i in 0..<Int(frames) { samples[i] = 0.2 * sin(2 * .pi * 440 * Float(i) / 16_000) }
+        _ = try? sink.receive(buffer)
+        levels.yield(VoiceSpectrumFrame(level: 0.3))
     }
 
-    @Test func firstAudioCompletesWithoutRetry() async throws {
-        var starts = 0
-        var waits = 0
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: { starts += 1 }, hasAudio: { waits > 0 }, isRunning: { true },
-            stop: { Issue.record("Healthy capture must not stop") },
-            isCancelled: { false }, sleep: { _ in waits += 1 }
-        )
-        #expect(starts == 1)
-        #expect(waits > 0)
+    func stop(flush: Bool) {
+        lock.withLock { stopFlushes.append(flush) }
+        levels.finish()
+    }
+}
+
+/// The kept audio lengths a final-limit policy was asked about.
+final class AudioSecondsLog: Sendable {
+    private let seen = Mutex<[Double]>([])
+    var values: [Double] { seen.withLock { $0 } }
+    func record(_ seconds: Double) { seen.withLock { $0.append(seconds) } }
+}
+
+/// What Apple's offline pass was given, and what it answers.
+final class TestOfflinePass: Sendable {
+    private let calls = Mutex<[Int]>([])
+    private let answer: Result<String, TestVoiceError>
+
+    init(answer: Result<String, TestVoiceError>) {
+        self.answer = answer
     }
 
-    @Test func alreadyLatchedPCMDoesNotPoll() async throws {
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {}, hasAudio: { true }, isRunning: { true },
-            stop: { Issue.record("Healthy capture must not stop") },
-            isCancelled: { false },
-            sleep: { _ in Issue.record("Latched first PCM must not wait") }
-        )
-    }
+    var sampleCounts: [Int] { calls.withLock { $0 } }
 
-    @Test func firstAudioPollStaysShortEnoughForWarmEnablement() async throws {
-        var intervals: [Duration] = []
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {}, hasAudio: { !intervals.isEmpty }, isRunning: { true },
-            stop: { Issue.record("Healthy capture must not stop") },
-            isCancelled: { false }, sleep: { intervals.append($0) }
-        )
-        #expect(intervals == [.milliseconds(10)])
-    }
-
-    @Test func cancellationDuringReadinessStopsWithoutRetry() async {
-        var cancelled = false
-        var starts = 0
-        var stops = 0
-        await #expect(throws: CancellationError.self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { starts += 1 }, hasAudio: { false }, isRunning: { true },
-                stop: { stops += 1 }, isCancelled: { cancelled },
-                sleep: { _ in cancelled = true }
-            )
-        }
-        #expect(starts == 1)
-        #expect(stops == 1)
-    }
-
-    @Test func failedStartsAreBoundedAndCleanedUp() async {
-        var starts = 0
-        var stops = 0
-        await #expect(throws: TestVoiceError.self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { starts += 1; throw TestVoiceError("hardware changed") },
-                hasAudio: { false }, isRunning: { false }, stop: { stops += 1 },
-                isCancelled: { false }, sleep: { _ in }
-            )
-        }
-        #expect(starts == 2)
-        #expect(stops == 2)
-    }
-
-    @Test func cancellationBeforeStartDoesNotAcquireMicrophone() async {
-        await #expect(throws: CancellationError.self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { Issue.record("Cancelled capture must not start") },
-                hasAudio: { false }, isRunning: { false }, stop: {},
-                isCancelled: { true }, sleep: { _ in }
-            )
+    var fallback: AppleOfflineFallback {
+        { [self] samples, _, _ in
+            calls.withLock { $0.append(samples.count) }
+            return try answer.get()
         }
     }
+}
 
-    // MARK: Preferred Bluetooth route settling
-
-    @Test func firstStartNeverWaitsForAPendingHeadset() async throws {
-        // iOS switches AirPods to HFP only once capture runs: holding the engine
-        // back for the route only added its full bound to every take.
-        for route in [DictationAudioEngineHelper.PreferredHFPRoute.pending, .notPreferred, .active] {
-            var log: [String] = []
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { log.append("start") },
-                hasAudio: { true }, isRunning: { true },
-                stop: { Issue.record("Healthy capture must not stop") },
-                isCancelled: { false },
-                waitForPreferredRoute: true,
-                hfpRoute: { route },
-                sleep: { _ in log.append("wait") }
-            )
-            #expect(log == ["start"], "\(route)")
-        }
+@Suite("Server take lost mid-take")
+@MainActor
+struct ServerTakeLostTests {
+    private struct Take {
+        let session: OppiDictationSession
+        let transport: TestDictationTransport
+        let messages: AsyncStream<ServerMessage>.Continuation
+        let microphone: () -> ServerTestMicrophone?
     }
 
-    @Test func headsetArrivingUnderTheFirstStartKeepsTheRetryForTheHeadset() async throws {
-        // Device timeline: the engine starts on the built-in mic, HFP lands and
-        // stops it, the first HFP engine stays silent until iOS renegotiates the
-        // route, and only then does HFP deliver audio.
-        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        var running = false
-        var starts = 0
-        var polls = 0
-        var log: [String] = []
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: { starts += 1; polls = 0; running = true; log.append("start\(starts)") },
-            hasAudio: { starts == 3 }, isRunning: { running },
-            stop: { running = false; log.append("stop") },
-            isCancelled: { false },
-            waitForPreferredRoute: true,
-            hfpRoute: { route },
-            sleep: { interval in
-                if interval == .milliseconds(250) {
-                    log.append("backoff")
-                    route = .active
-                    return
-                }
-                polls += 1
-                if starts == 1, polls == 3 { route = .active; running = false }
-                if starts == 2, polls == 3 { route = .notPreferred }
-            }
-        )
-        // The arrived headset restarts at once; the silent HFP attempt then spends the retry's backoff.
-        #expect(log == ["start1", "stop", "start2", "stop", "backoff", "start3"])
-    }
-
-    @Test func headsetThatArrivesButStaysSilentStillFallsBackAfterOneRetry() async {
-        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        var running = false
-        var starts = 0
-        var polls = 0
-        await #expect(throws: VoiceInputError.self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { starts += 1; polls = 0; running = true },
-                hasAudio: { false }, isRunning: { running },
-                stop: { running = false },
-                isCancelled: { false },
-                waitForPreferredRoute: true,
-                hfpRoute: { route },
-                sleep: { interval in
-                    guard interval != .milliseconds(250) else { return }
-                    polls += 1
-                    if starts == 1, polls == 3 { route = .active; running = false }
-                }
-            )
-        }
-        #expect(starts == 3)
-    }
-
-    @Test func midTakeRebuildSpendsItsRetryWhenTheHeadsetArrives() async {
-        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        var running = false
-        var starts = 0
-        var polls = 0
-        await #expect(throws: VoiceInputError.self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { starts += 1; polls = 0; running = true },
-                hasAudio: { false }, isRunning: { running },
-                stop: { running = false },
-                isCancelled: { false },
-                hfpRoute: { route },
-                sleep: { interval in
-                    guard interval != .milliseconds(250) else { return }
-                    polls += 1
-                    if starts == 1, polls == 3 { route = .active; running = false }
-                }
-            )
-        }
-        #expect(starts == 2)
-    }
-
-    @Test func countedNonHeadsetRouteChangeEarnsNoFreeRestart() async {
-        // Attempt 1 fails to start; meanwhile a non-headset route change is
-        // counted, so the headset that lands under attempt 2 is not awaited.
-        var raw = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        var routeChanged = false
-        var running = false
-        var starts = 0
-        var polls = 0
-        await #expect(throws: VoiceInputError.self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: {
-                    starts += 1
-                    polls = 0
-                    if starts == 1 {
-                        routeChanged = true
-                        throw VoiceInputError.audioCaptureUnavailable
-                    }
-                    running = true
-                },
-                hasAudio: { false }, isRunning: { running },
-                stop: { running = false },
-                isCancelled: { false },
-                waitForPreferredRoute: true,
-                hfpRoute: {
-                    DictationAudioEngineHelper.settlingRoute(raw, routeChangedSinceWaitBegan: routeChanged)
-                },
-                sleep: { interval in
-                    guard interval != .milliseconds(250) else { return }
-                    polls += 1
-                    if starts == 2, polls == 3 { raw = .active; running = false }
-                }
-            )
-        }
-        #expect(starts == 2)
-    }
-
-    @Test func headsetArrivingUnderTheRetryRestartsOnIt() async throws {
-        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        var running = false
-        var starts = 0
-        var polls = 0
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {
-                starts += 1
-                polls = 0
-                if starts == 1 { throw VoiceInputError.audioCaptureUnavailable }
-                running = true
-            },
-            hasAudio: { starts == 3 }, isRunning: { running },
-            stop: { running = false },
-            isCancelled: { false },
-            waitForPreferredRoute: true,
-            hfpRoute: { route },
-            sleep: { interval in
-                guard interval != .milliseconds(250) else { return }
-                polls += 1
-                if starts == 2, polls == 3 { route = .active; running = false }
-            }
-        )
-        #expect(starts == 3)
-    }
-
-    @Test func headsetThatNeverArrivesFallsBackWithoutASecondBackoff() async {
-        var starts = 0
-        var backoffs = 0
-        await #expect(throws: VoiceInputError.self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { starts += 1; throw VoiceInputError.audioCaptureUnavailable },
-                hasAudio: { false }, isRunning: { false },
-                stop: {},
-                isCancelled: { false },
-                waitForPreferredRoute: true,
-                hfpRoute: { .pending },
-                sleep: { interval in
-                    if interval == .milliseconds(250) { backoffs += 1 }
-                }
-            )
-        }
-        #expect(starts == 2)
-        #expect(backoffs == 1)
-    }
-
-    @Test func routeChangeEndsOnlyAPendingWait() {
-        typealias Helper = DictationAudioEngineHelper
-        #expect(Helper.settlingRoute(.pending, routeChangedSinceWaitBegan: false) == .pending)
-        #expect(Helper.settlingRoute(.pending, routeChangedSinceWaitBegan: true) == .notPreferred)
-        #expect(Helper.settlingRoute(.active, routeChangedSinceWaitBegan: true) == .active)
-        #expect(Helper.settlingRoute(.notPreferred, routeChangedSinceWaitBegan: true) == .notPreferred)
-    }
-
-    // MARK: Startup timing attribution (0.4)
-
-    @Test func startWithFirstAudioCountsTheHeadsetSwitchAsRouteSettle() async throws {
-        var clock = ContinuousClock.now
-        var route = DictationAudioEngineHelper.PreferredHFPRoute.pending
-        var running = false
-        var starts = 0
-        var polls = 0
-
-        let timings = try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {
-                starts += 1
-                polls = 0
-                running = true
-                clock = clock.advanced(by: starts == 1 ? .milliseconds(15) : .milliseconds(20))
-            },
-            hasAudio: { starts == 2 && polls >= 10 },
-            isRunning: { running },
-            stop: { running = false },
-            isCancelled: { false },
-            waitForPreferredRoute: true,
-            hfpRoute: { route },
-            sleep: { duration in
-                clock = clock.advanced(by: duration)
-                guard duration == DictationAudioEngineHelper.firstAudioPollInterval else { return }
-                polls += 1
-                if starts == 1, polls == 4 { route = .active; running = false }
-            },
-            now: { clock }
-        )
-
-        // Built-in start 15 + 40 until HFP lands, no backoff once it has landed; then HFP.
-        #expect(timings.routeSettleMs == 55)
-        #expect(timings.retryMs == 0)
-        #expect(timings.engineStartMs == 20)
-        #expect(timings.firstAudioWaitMs == 100)
-        #expect(timings.audioStartMs == 175)
-    }
-
-    @Test func startWithFirstAudioSplitsRetryOutOfEngineStartAndKeepsAttempt0Timing() async throws {
-        var clock = ContinuousClock.now
-        var starts = 0
-        var audioPollsOnAttempt1 = 0
-
-        let timings = try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {
-                starts += 1
-                clock = clock.advanced(by: starts == 1 ? .milliseconds(150) : .milliseconds(120))
-            },
-            hasAudio: { starts == 2 && audioPollsOnAttempt1 >= 10 },
-            isRunning: { true },
-            stop: {},
-            isCancelled: { false },
-            sleep: { duration in
-                clock = clock.advanced(by: duration)
-                if starts == 2 {
-                    audioPollsOnAttempt1 += 1
-                }
-            },
-            now: { clock }
-        )
-
-        #expect(starts == 2)
-        #expect(timings.routeSettleMs == 0)
-        // Attempt 0's engine start (150ms) is preserved rather than overwritten by attempt 1
-        // or inflated by attempt 0's 1000ms first-audio timeout + 250ms backoff.
-        #expect(timings.engineStartMs == 150)
-        #expect(timings.retryMs == 1_370)
-        #expect(timings.firstAudioWaitMs == 100)
-        #expect(timings.audioStartMs == 1_620)
-        #expect(
-            timings.routeSettleMs + timings.retryMs + timings.engineStartMs + timings.firstAudioWaitMs
-                == timings.audioStartMs
-        )
-    }
-
-    @Test func startWithFirstAudioAttributesThrowingAttempt0ToRetryAndUsesAttempt1EngineStart() async throws {
-        var clock = ContinuousClock.now
-        var starts = 0
-        var audioPolls = 0
-
-        let timings = try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {
-                starts += 1
-                if starts == 1 {
-                    clock = clock.advanced(by: .milliseconds(40))
-                    throw VoiceInputError.audioCaptureUnavailable
-                }
-                clock = clock.advanced(by: .milliseconds(120))
-            },
-            hasAudio: { starts == 2 && audioPolls >= 10 },
-            isRunning: { true },
-            stop: {},
-            isCancelled: { false },
-            sleep: { duration in
-                clock = clock.advanced(by: duration)
-                if starts == 2 { audioPolls += 1 }
-            },
-            now: { clock }
-        )
-
-        #expect(starts == 2)
-        #expect(timings.routeSettleMs == 0)
-        #expect(timings.retryMs == 290)
-        #expect(timings.engineStartMs == 120)
-        #expect(timings.firstAudioWaitMs == 100)
-        #expect(timings.audioStartMs == 510)
-    }
-
-    #if os(iOS)
-    @Test func categoryChangeNotificationDoesNotEndHeadsetRouteSettleWait() async {
-        typealias Helper = DictationAudioEngineHelper
-        #expect(!Helper.shouldCountRouteSettleChange(reason: .categoryChange))
-        #expect(Helper.shouldCountRouteSettleChange(reason: .routeConfigurationChange))
-        #expect(Helper.shouldCountRouteSettleChange(reason: .newDeviceAvailable))
-        #expect(Helper.shouldCountRouteSettleChange(reason: .oldDeviceUnavailable))
-        #expect(Helper.shouldCountRouteSettleChange(reason: .override))
-        #expect(Helper.shouldCountRouteSettleChange(reason: nil))
-
-        let center = NotificationCenter()
+    private func startTake(
+        offline: TestOfflinePass,
+        finalLimit: @escaping @Sendable (Double) -> Duration = OppiDictationSession.finalLimit(audioSeconds:)
+    ) async throws -> Take {
         let transport = TestDictationTransport()
-        let (messages, _) = AsyncStream.makeStream(of: ServerMessage.self)
+        let messages = AsyncStream<ServerMessage>.makeStream()
+        var microphone: ServerTestMicrophone?
         let session = OppiDictationSession(
-            transport: transport,
-            readinessTask: Task { nil },
-            messages: messages
-        )
-        session._startCountingRouteChangesForTesting(center: center)
-        defer { session._stopCountingRouteChangesForTesting() }
-
-        // iOS emits .categoryChange (~12 ms after setCategory) before HFP connects; ignore it.
-        center.post(
-            name: AVAudioSession.routeChangeNotification,
-            object: nil,
-            userInfo: [
-                AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.categoryChange.rawValue,
-            ]
-        )
-        // A real route change posted afterwards is processed in FIFO order on OperationQueue.main.
-        center.post(
-            name: AVAudioSession.routeChangeNotification,
-            object: nil,
-            userInfo: [
-                AVAudioSessionRouteChangeReasonKey: AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue,
-            ]
-        )
-
-        #expect(await waitForMainActorCondition { session._routeChangeCountForTesting >= 1 })
-        #expect(session._routeChangeCountForTesting == 1)
-    }
-    #endif
-
-    @Test func leavingTheHeadsetEndsTheAttemptInsteadOfPollingOutTheWindow() async throws {
-        var log: [String] = []
-        var route = DictationAudioEngineHelper.PreferredHFPRoute.active
-        var polls = 0
-        var starts = 0
-        await #expect(throws: (any Error).self) {
-            try await DictationAudioEngineHelper.startWithFirstAudio(
-                start: { starts += 1; log.append("start\(starts)") },
-                hasAudio: { false }, isRunning: { true },
-                stop: { log.append("stop") },
-                isCancelled: { false },
-                hfpRoute: { route },
-                sleep: { interval in
-                    if interval == .milliseconds(250) {
-                        log.append("backoff")
-                    } else {
-                        polls += 1
-                        log.append("poll")
-                        if polls == 3 { route = .notPreferred }
-                    }
-                }
-            )
-        }
-        // Attempt 1 starts on the headset and is cut short at the third poll.
-        // Attempt 2 starts off the headset, so it keeps the unchanged full window.
-        let firstAttempt = ["start1", "poll", "poll", "poll", "stop", "backoff", "start2"]
-        #expect(Array(log.prefix(firstAttempt.count)) == firstAttempt)
-        #expect(polls == 3 + DictationAudioEngineHelper.firstAudioPollAttempts)
-    }
-
-    @Test func attemptThatLosesTheHeadsetAfterAudioHasStartedStillSucceeds() async throws {
-        var route = DictationAudioEngineHelper.PreferredHFPRoute.active
-        var polls = 0
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {},
-            hasAudio: { polls == 2 }, isRunning: { true },
-            stop: { Issue.record("Audio arrived; nothing to abort") },
-            isCancelled: { false },
-            hfpRoute: { route },
-            sleep: { _ in
-                polls += 1
-                if polls == 2 { route = .notPreferred }
+            transport: transport, readinessTask: Task { nil }, messages: messages.stream,
+            finalLimit: finalLimit,
+            appleOfflineFallback: offline.fallback,
+            captureFactory: { sink in
+                let mic = ServerTestMicrophone(sink: sink)
+                microphone = mic
+                mic.push()
+                return mic
             }
         )
+        _ = try await session.start()
+        let take = Take(session: session, transport: transport, messages: messages.continuation) { microphone }
+        take.microphone()?.push()
+        #expect(await waitForMainActorCondition { transport.sentAudio.count >= 2 })
+        return take
+    }
+
+    /// Events as they arrive, readable while the take runs.
+    private final class EventLog {
+        var events: [VoiceSessionEvent] = []
+        var error: Error?
+        var finished = false
+    }
+
+    private func collect(_ events: AsyncThrowingStream<VoiceSessionEvent, Error>) -> EventLog {
+        let log = EventLog()
+        Task { @MainActor in
+            do {
+                for try await event in events { log.events.append(event) }
+            } catch {
+                log.error = error
+            }
+            log.finished = true
+        }
+        return log
+    }
+
+    /// The connection drops mid-take: the session reports it, keeps the take, and Stop runs
+    /// Apple's offline pass over every sample the microphone gave instead of failing the take.
+    @Test func aConnectionLostMidTakeEndsLikeStopWithApplesPassOverTheKeptAudio() async throws {
+        let offline = TestOfflinePass(answer: .success("offline words"))
+        let take = try await startTake(offline: offline)
+        let log = collect(take.session.events)
+
+        take.messages.finish()
+        #expect(await waitForMainActorCondition { log.events == [.engineLost(VoiceInputError.dictationConnectionLost)] })
+        #expect(take.microphone()?.isRunning == true, "The take records on until it is ended")
+        await take.session.stop()
+
+        #expect(await waitForMainActorCondition { log.finished })
+        #expect(log.error == nil, "A lost connection never fails the take")
+        #expect(log.events.last == .replaceFinalTranscript(
+            "offline words", snap: true, committedText: "offline words", activeText: ""
+        ))
+        #expect(offline.sampleCounts == [16_000], "Both half-second pushes reach the offline pass")
+        #expect(!take.transport.sentMessages.contains { if case .dictationStop = $0 { return true }; return false })
+        #expect(take.microphone()?.stops == [true])
+        #expect(take.transport.closeCount == 1)
+    }
+
+    /// When the offline pass fails too, the take ends with no new text: the live text stays.
+    @Test func aFailedOfflinePassKeepsTheLiveText() async throws {
+        let offline = TestOfflinePass(answer: .failure(TestVoiceError("Speech assets missing")))
+        let take = try await startTake(offline: offline)
+        let log = collect(take.session.events)
+
+        take.messages.yield(.dictationError(error: "upstream STT died", fatal: true))
+        #expect(await waitForMainActorCondition { !log.events.isEmpty })
+        await take.session.stop()
+
+        #expect(await waitForMainActorCondition { log.finished })
+        #expect(log.error == nil)
+        #expect(log.events == [.engineLost(VoiceInputError.remoteServerError("x"))])
+        #expect(offline.sampleCounts == [16_000])
+    }
+
+    /// A socket that died without closing never answers `dictation_stop`. Stop gives up after
+    /// its limit and finishes from the kept audio.
+    @Test func aFinalThatNeverComesIsBoundedAndFinishedFromTheKeptAudio() async throws {
+        let offline = TestOfflinePass(answer: .success("offline words"))
+        let take = try await startTake(offline: offline, finalLimit: { _ in .milliseconds(100) })
+        let log = collect(take.session.events)
+
+        let started = ContinuousClock.now
+        await take.session.stop()
+
+        #expect(started.duration(to: .now) < .seconds(5))
+        #expect(take.transport.sentMessages.contains { if case .dictationStop = $0 { return true }; return false })
+        #expect(await waitForMainActorCondition { log.finished })
+        #expect(log.error == nil)
+        #expect(log.events.last == .replaceFinalTranscript(
+            "offline words", snap: true, committedText: "offline words", activeText: ""
+        ))
+        #expect(offline.sampleCounts == [16_000])
+    }
+
+    /// The server gives a long take's final pass 3 s + 0.2 s per audio second, up to 60 s:
+    /// Stop waits that long plus 5 s for the network, never less than 15 s, and stops just
+    /// past the server's own ceiling.
+    @Test func serverFinalLimitScalesWithTheTake() {
+        #expect(OppiDictationSession.finalLimit(audioSeconds: 0) == .seconds(15))
+        #expect(OppiDictationSession.finalLimit(audioSeconds: 30) == .seconds(15))
+        #expect(OppiDictationSession.finalLimit(audioSeconds: 100) == .seconds(28))
+        #expect(OppiDictationSession.finalLimit(audioSeconds: 600) == .seconds(65))
+        #expect(OppiDictationSession.finalLimit(audioSeconds: 1_800) == .seconds(65))
+    }
+
+    /// A long take's final can come after the flat 15 s and still be the take's text. The
+    /// limit's own shape runs here at 1/10 time: 100 s kept → 28 s → 2.8 s; a flat 15 s
+    /// would be 1.5 s, and the final comes at 2 s.
+    @Test func aLongTakesLateFinalIsStillUsed() async throws {
+        let offline = TestOfflinePass(answer: .success("offline words"))
+        let seen = AudioSecondsLog()
+        let take = try await startTake(offline: offline, finalLimit: { audioSeconds in
+            seen.record(audioSeconds)
+            return OppiDictationSession.finalLimit(audioSeconds: audioSeconds) / 10
+        })
+        take.microphone()?.push(seconds: 99)
+        #expect(await waitForMainActorCondition { take.transport.sentAudio.count >= 3 })
+        take.transport.onSendDictation = { message in
+            guard case .dictationStop = message else { return }
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                take.messages.yield(.dictationFinal(text: "server final"))
+            }
+        }
+        let log = collect(take.session.events)
+        await take.session.stop()
+
+        #expect(seen.values == [100])
+        #expect(await waitForMainActorCondition { log.finished })
+        #expect(log.events.last == .replaceFinalTranscript("server final", snap: true, committedText: nil, activeText: nil))
+        #expect(offline.sampleCounts.isEmpty, "The late final is used, not the kept audio")
+        #expect(take.session.finalPassReport == VoiceSessionFinalPass())
+    }
+
+    /// A live server answers the Stop that ends the take: its final is the take's text and
+    /// the kept audio is never used.
+    @Test func aLiveServerFinishesTheTakeWithItsFinal() async throws {
+        let offline = TestOfflinePass(answer: .success("offline words"))
+        let take = try await startTake(offline: offline)
+        take.transport.onSendDictation = { message in
+            if case .dictationStop = message { take.messages.yield(.dictationFinal(text: "server final")) }
+        }
+        let log = collect(take.session.events)
+        await take.session.stop()
+        #expect(await waitForMainActorCondition { log.finished })
+        #expect(log.error == nil)
+        #expect(log.events.last == .replaceFinalTranscript("server final", snap: true, committedText: nil, activeText: nil))
+        #expect(offline.sampleCounts.isEmpty)
+    }
+}
+
+/// The manager ends a server take that lost its microphone route or its connection the way
+/// Stop does: final text to the composer, the notice, and nothing cancelled.
+@Suite("Server take lost through the manager")
+@MainActor
+struct ServerTakeLostManagerTests {
+    @Test func routeLostMidTakeEndsLikeStopWithTheServersFinal() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        AppPreferences.Voice.setEngineMode(.onDevice)
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        let offline = TestOfflinePass(answer: .success("offline words"))
+        let transport = TestDictationTransport()
+        let messages = AsyncStream<ServerMessage>.makeStream()
+        var microphones = 0
+        let session = OppiDictationSession(
+            transport: transport, readinessTask: Task { nil }, messages: messages.stream,
+            appleOfflineFallback: offline.fallback,
+            captureFactory: { sink in
+                microphones += 1
+                // The headset is gone and no microphone comes back.
+                guard microphones == 1 else { throw VoiceInputError.audioCaptureUnavailable }
+                let mic = ServerTestMicrophone(sink: sink)
+                mic.push()
+                return mic
+            }
+        )
+        transport.onSendDictation = { message in
+            if case .dictationStop = message { messages.continuation.yield(.dictationFinal(text: "server final words")) }
+        }
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        var kept: String?
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onInterrupted: { kept = $0 })
+        messages.continuation.yield(.dictationResult(text: "server live", snap: false))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "server live" })
+
+        await manager.handleLostBluetoothRoute(
+            rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+            previousHadBluetooth: true
+        )
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept == "server final words" })
+        #expect(manager.state == .idle)
+        #expect(manager.currentComposerCaptureFailure?.message.contains("Bluetooth microphone disconnected") == true)
+        #expect(offline.sampleCounts.isEmpty)
+    }
+
+    /// A server final that never comes is a timed-out pass: Apple's offline pass gives the
+    /// text, and the take's final-pass event says so.
+    @Test func timedOutFinalPassReportsTimedOutWithItsFallback() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        AppPreferences.Voice.setEngineMode(.onDevice)
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        let offline = TestOfflinePass(answer: .success("offline final words"))
+        let transport = TestDictationTransport()
+        let messages = AsyncStream<ServerMessage>.makeStream()
+        let session = OppiDictationSession(
+            transport: transport, readinessTask: Task { nil }, messages: messages.stream,
+            finalLimit: { _ in .milliseconds(100) },
+            appleOfflineFallback: offline.fallback,
+            captureFactory: { sink in
+                let mic = ServerTestMicrophone(sink: sink)
+                mic.push()
+                return mic
+            }
+        )
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        let capture = TelemetryCapture()
+        let final = try await capture.run {
+            try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
+            return await manager.stopRecording()
+        }
+        #expect(final == "offline final words")
+        let pass = try #require(capture.events(named: AppDictationFinalPass.name).first)
+        #expect(pass.tags?["result"] == "timed_out")
+        #expect(pass.tags?["fallback"] == "apple_offline")
+        #expect(pass.tags?["stop_path"] == "stop")
+        #expect((pass.fields["duration_ms"] ?? 0) >= 100)
+    }
+
+    @Test func connectionDroppedMidTakeEndsLikeStopWithApplesPass() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        AppPreferences.Voice.setEngineMode(.onDevice)
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        let offline = TestOfflinePass(answer: .success("offline final words"))
+        let transport = TestDictationTransport()
+        let messages = AsyncStream<ServerMessage>.makeStream()
+        let session = OppiDictationSession(
+            transport: transport, readinessTask: Task { nil }, messages: messages.stream,
+            appleOfflineFallback: offline.fallback,
+            captureFactory: { sink in
+                let mic = ServerTestMicrophone(sink: sink)
+                mic.push()
+                return mic
+            }
+        )
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        var kept: String?
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "test", onInterrupted: { kept = $0 })
+        messages.continuation.yield(.dictationResult(text: "server live", snap: false))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "server live" })
+
+        messages.continuation.finish()
+
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept == "offline final words" })
+        #expect(manager.state == .idle)
+        #expect(manager.currentComposerCaptureFailure?.message == VoiceInputManager.sessionLostMessage)
+        #expect(session.finalPassReport == VoiceSessionFinalPass(result: .failed, fallback: .appleOffline))
+        #expect(offline.sampleCounts.count == 1 && offline.sampleCounts[0] > 0)
     }
 }
 
@@ -1950,7 +1805,7 @@ struct OppiDictationSessionAudioDrainTests {
             transport: transport, readinessTask: Task { nil }, messages: messages
         )
         session._installPCMInputForTesting()
-        for _ in 0..<DictationAudioEngineHelper.pcmBufferLimit {
+        for _ in 0..<OppiDictationSession.pcmBufferLimit {
             #expect(session._enqueuePCMForTesting(Data([1])))
         }
         #expect(!session._enqueuePCMForTesting(Data([2])))
@@ -2485,14 +2340,12 @@ struct DictationErrorSurfacingTests {
         }
 
         session._installPCMInputForTesting()
-        session._installConverterForTesting(converter, targetFormat: targetFormat)
+        let feed = try #require(session._makeCaptureFeedForTesting(converter: converter))
+        session._installCaptureEngineForTesting(FeedCaptureEngine(feed: feed))
         session._startMessageListenerForTesting()
         session._startAudioDrainTaskForTesting()
 
-        let fed = session._feedCaptureBufferForTesting(buffer, converter: converter) { format, capacity in
-            AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
-        }
-        #expect(fed)
+        #expect(feed.feed(buffer, at: nil, nativeLevel: 0) != nil)
         #expect(await waitForMainActorCondition { !transport.sentAudio.isEmpty })
 
         let bytesBeforeStop = transport.sentAudio.reduce(0) { $0 + $1.count }
@@ -2532,14 +2385,12 @@ struct DictationErrorSurfacingTests {
         )
 
         session._installPCMInputForTesting()
-        session._installConverterForTesting(converter, targetFormat: targetFormat)
+        let feed = try #require(session._makeCaptureFeedForTesting(converter: converter))
+        session._installCaptureEngineForTesting(FeedCaptureEngine(feed: feed))
         session._startMessageListenerForTesting()
         session._startAudioDrainTaskForTesting()
 
-        let fed = session._feedCaptureBufferForTesting(buffer, converter: converter) { format, capacity in
-            AVAudioPCMBuffer(pcmFormat: format, frameCapacity: capacity)
-        }
-        #expect(fed)
+        #expect(feed.feed(buffer, at: nil, nativeLevel: 0) != nil)
         #expect(await waitForMainActorCondition { !transport.sentAudio.isEmpty })
 
         let bytesBeforeCancel = transport.sentAudio.reduce(0) { $0 + $1.count }
@@ -2585,7 +2436,8 @@ struct DictationErrorSurfacingTests {
         }
 
         session._installPCMInputForTesting()
-        session._installConverterForTesting(converter, targetFormat: format)
+        let feed = try #require(session._makeCaptureFeedForTesting(converter: converter))
+        session._installCaptureEngineForTesting(FeedCaptureEngine(feed: feed))
         session._startMessageListenerForTesting()
         session._startAudioDrainTaskForTesting()
 
@@ -2660,8 +2512,11 @@ extension VoiceSessionEvent: @retroactive Equatable {
                 && activeA == activeB
         case (.sttResolved(let backendA, let modelA), .sttResolved(let backendB, let modelB)):
             return backendA == backendB && modelA == modelB
-        case (.transcriptIncomplete, .transcriptIncomplete):
+        case (.transcriptIncomplete, .transcriptIncomplete), (.captureLimitReached, .captureLimitReached):
             return true
+        case (.engineLost(let a), .engineLost(let b)):
+            // The kind of loss, not its message.
+            return type(of: a) == type(of: b)
         default:
             return false
         }

@@ -417,7 +417,7 @@ struct AudioPlayerServiceLifecycleTests {
     @Test func validMicrophoneFormatPassesAudioEngineValidation() throws {
         let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
 
-        try AudioEngineHelper.validateInputFormat(format)
+        try DictationAudioCapture.validateInputFormat(format)
     }
 
     @Test(arguments: ["data", "file", "pcm"], [(false, false), (false, true), (true, false), (true, true)])

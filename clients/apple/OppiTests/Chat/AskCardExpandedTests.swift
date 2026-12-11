@@ -1,3 +1,4 @@
+import AVFoundation
 import Foundation
 import Testing
 import UIKit
@@ -93,6 +94,67 @@ struct AskCardExpandedTests {
         }
         let outside = CGPoint(x: band.midX, y: band.maxY + 2)
         #expect(sheet.view.hitTest(outside, with: nil) !== mic)
+    }
+
+    @Test("An edit made while a lost take finishes stays in the answer field")
+    func editWhileALostTakeFinishesStays() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        AppPreferences.Voice.setEngineMode(.onDevice)
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        let session = MockVoiceSession()
+        let stopEntered = AsyncGate()
+        let finishStop = AsyncGate()
+        session.stopHandler = { @MainActor [weak session] in
+            await stopEntered.open()
+            await finishStop.wait()
+            session?.yieldEvent(.replaceFinalTranscript(
+                "snapshot tests only", snap: true, committedText: "snapshot tests only", activeText: ""
+            ))
+            session?.finishEvents()
+        }
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess()
+        )
+        let (sheet, window) = Self.host(Self.singleSelectRequest(), voiceInputManager: manager)
+        defer { window.rootViewController = nil; window.isHidden = true }
+        var reported: [String: AskAnswer]?
+        sheet.onAnswersChange = { reported = $0 }
+        let input = try #require(Self.subview(identifier: "ask.input", in: sheet.view) as? UITextView)
+        let mic = try #require(Self.subview(identifier: "ask.voiceInput", in: sheet.view) as? UIControl)
+
+        mic.sendActions(for: .touchUpInside)
+        #expect(await waitForMainActorCondition { manager.isRecording })
+        session.yieldEvent(.replaceFinalTranscript(
+            "snapshot test only", committedText: "snapshot test only", activeText: ""
+        ))
+        #expect(await waitForMainActorCondition {
+            sheet.updatePropertiesIfNeeded()
+            return input.text == "snapshot test only"
+        })
+        let loss = Task {
+            await manager.handleLostBluetoothRoute(
+                rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+                previousHadBluetooth: true
+            )
+        }
+        await stopEntered.wait()
+        input.text = "snapshot test only, please"
+        sheet.textViewDidChange(input)
+        // The card renders again while the take finishes; the live words must not come back.
+        sheet.setNeedsUpdateProperties()
+        sheet.updatePropertiesIfNeeded()
+        #expect(input.text == "snapshot test only, please")
+        await finishStop.open()
+        await loss.value
+        sheet.setNeedsUpdateProperties()
+        sheet.updatePropertiesIfNeeded()
+        Self.layout(sheet)
+
+        #expect(input.text == "snapshot test only, please", "The person's edit stays in the field")
+        #expect(reported?["approach"] == .custom("snapshot test only, please"))
     }
 
     @Test("A typed answer survives the sheet closing without Send")

@@ -2762,7 +2762,7 @@ private final class ComposerBarTestHost: ComposerBarHosting {
     ) async throws {}
     func stopVoice() async {}
     func cancelVoice() async {}
-    func finishVoiceBeforeSubmit() async {}
+    func finishVoiceBeforeSubmit(stopPath _: TelemetryTag.StopPath) async {}
     func handlePastedImages(
         _ images: [UIImage],
         capturedGate: UInt64,

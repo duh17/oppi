@@ -6,6 +6,8 @@ final class VoiceInputSessionMonitor {
     private var resultsTask: Task<Void, Never>?
     private var audioLevelTask: Task<Void, Never>?
     private(set) var lastLiveMetrics: VoiceSessionLiveMetrics?
+    /// How the last stopped session's Stop gave its take the text.
+    private(set) var lastFinalPass = VoiceSessionFinalPass()
     // Session.cancel() may return immediately on its second call even while the
     // first is draining hardware. Every retiring caller must await that drain.
     private var cancellations: [ObjectIdentifier: Task<Void, Never>] = [:]
@@ -20,6 +22,7 @@ final class VoiceInputSessionMonitor {
     ) {
         activeSession = session
         lastLiveMetrics = nil
+        lastFinalPass = VoiceSessionFinalPass()
 
         audioLevelTask?.cancel()
         audioLevelTask = Task {
@@ -69,6 +72,7 @@ final class VoiceInputSessionMonitor {
         await retiringSession.stop()
         await retiringResultsTask?.value
         lastLiveMetrics = retiringSession.liveMetrics
+        lastFinalPass = retiringSession.finalPassReport
         retiringAudioLevelTask?.cancel()
         clearIfCurrent(session: retiringSession)
     }
@@ -127,7 +131,7 @@ final class VoiceInputSessionMonitor {
             return "final"
         case .replaceFinalTranscript(_, let snap, _, _):
             return snap ? "final" : "preview"
-        case .sttResolved, .transcriptIncomplete, .captureLimitReached:
+        case .sttResolved, .transcriptIncomplete, .captureLimitReached, .engineLost:
             return nil
         }
     }

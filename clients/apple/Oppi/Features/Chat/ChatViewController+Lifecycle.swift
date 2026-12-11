@@ -715,7 +715,7 @@ extension ChatViewController {
               ComposerShared.ownsVoiceInput(manager, owner: .inlineComposer),
               manager.isRecording || manager.isPreparing else { return nil }
         return { [self] in
-            await composer.finishVoiceBeforeSubmit()
+            await composer.finishVoiceBeforeSubmit(stopPath: .leaveChat)
         }
     }
 

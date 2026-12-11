@@ -1,6 +1,4 @@
-import Accelerate
 @preconcurrency import AVFoundation
-import CoreHaptics
 import Foundation
 import os
 import OSLog
@@ -89,18 +87,41 @@ final class CohereTakeSampleBuffer: Sendable {
     }
 }
 
-/// Audio capture handle owned by `CohereSession` (live AVAudioEngine in production, fake in tests).
-protocol CohereAudioCapturing: AnyObject {
-    var audioLevels: AsyncStream<VoiceSpectrumFrame> { get }
-    var isRunning: Bool { get }
-    /// The app's ready haptic is on and this capture records through the phone's own mic,
-    /// which picks up the Taptic Engine; a headset mic does not.
-    var hearsReadyHaptic: Bool { get }
-    func stop(flush: Bool)
+/// Keeps converted 16 kHz audio in the take buffer. Lost audio (the 30-minute cap, a converter
+/// failure) ends the take like Stop over what was kept, and nothing after it is kept; a tail
+/// the buffer cannot keep at Stop is dropped without failing the take.
+final class CohereTakeSink: DictationPCMSink {
+    private let sampleBuffer: CohereTakeSampleBuffer
+    private let events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
+    private let lost = Atomic<Bool>(false)
+
+    init(sampleBuffer: CohereTakeSampleBuffer, events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) {
+        self.sampleBuffer = sampleBuffer
+        self.events = events
+    }
+
+    func receive(_ buffer: AVAudioPCMBuffer) throws -> Bool {
+        guard !lost.load(ordering: .acquiring), let samples = buffer.floatChannelData?[0] else { return false }
+        guard sampleBuffer.append(UnsafeBufferPointer(start: samples, count: Int(buffer.frameLength))) else {
+            // Full: the audio so far stays, and the take ends as Stop would end it.
+            if sampleBuffer.claimFullReport() { events.yield(.captureLimitReached) }
+            return false
+        }
+        return true
+    }
+
+    func conversionFailed(_ error: Error) {
+        // A gap in the take buffer would garble the batch pass: keep only what came before it.
+        guard !lost.exchange(true, ordering: .acquiringAndReleasing) else { return }
+        events.yield(.engineLost(error))
+    }
+
+    func flushFailed(_: Error) {}
 }
 
-/// Offline Apple Speech fallback closure: receives kept 16 kHz mono Float32 PCM samples.
-typealias CohereAppleOfflineFallback = @Sendable (
+/// Offline Apple Speech pass over a take's kept 16 kHz mono Float32 PCM samples, used when the
+/// take's own engine (Cohere, or the server) cannot finish it.
+typealias AppleOfflineFallback = @Sendable (
     _ samples: [Float],
     _ locale: Locale,
     _ contextualStrings: [String]
@@ -127,9 +148,10 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private let thermalState: @Sendable () -> ProcessInfo.ThermalState
     private let isAppActive: @MainActor () -> Bool
     private let waitUntilAppActive: @MainActor () async -> Void
-    private let appleOfflineFallback: CohereAppleOfflineFallback
+    private let appleOfflineFallback: AppleOfflineFallback
+    private let stopLimits: CohereSession.StopLimits
     private let idleUnloadTimeout: Duration
-    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any CohereAudioCapturing
+    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
     /// The device's preferred languages: what a mixed take's final pass may try for CJK speech.
     private let preferredLanguages: @Sendable () -> [String]
 
@@ -150,16 +172,16 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState = { ProcessInfo.processInfo.thermalState },
         isAppActive: @escaping @MainActor () -> Bool = { UIApplication.shared.applicationState == .active },
         waitUntilAppActive: @escaping @MainActor () async -> Void = { await CohereAppActivityWaiter.waitUntilActive() },
-        appleOfflineFallback: @escaping CohereAppleOfflineFallback = { samples, locale, hints in
-            try await AppleOfflineSpeechTranscriber.transcribe(
-                samples: samples,
-                locale: locale,
-                contextualStrings: hints
-            )
-        },
+        appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
+        stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
-        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any CohereAudioCapturing = { buffer, events in
-            try CohereAudioEngineHelper.startEngine(sampleBuffer: buffer, events: events)
+        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine = { buffer, events in
+            let sink = CohereTakeSink(sampleBuffer: buffer, events: events)
+            return try DictationMicrophone.start(voiceEngine: .cohere, openerFallback: .readyAtMic) { inputFormat in
+                try DictationPCMFeed(
+                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
+                )
+            }
         },
         preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages }
     ) {
@@ -171,6 +193,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         self.isAppActive = isAppActive
         self.waitUntilAppActive = waitUntilAppActive
         self.appleOfflineFallback = appleOfflineFallback
+        self.stopLimits = stopLimits
         self.idleUnloadTimeout = idleUnloadTimeout
         self.captureFactory = captureFactory
         self.preferredLanguages = preferredLanguages
@@ -258,6 +281,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             isAppActive: isAppActive,
             waitUntilAppActive: waitUntilAppActive,
             appleOfflineFallback: appleOfflineFallback,
+            stopLimits: stopLimits,
             captureFactory: captureFactory,
             onSessionEnded: { [weak self] in
                 self?.sessionDidEnd()
@@ -549,16 +573,14 @@ final class CohereSession: VoiceTranscriptionSession {
     private let thermalState: @Sendable () -> ProcessInfo.ThermalState
     private let isAppActive: @MainActor () -> Bool
     private let waitUntilAppActive: @MainActor () async -> Void
-    private let appleOfflineFallback: CohereAppleOfflineFallback
-    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any CohereAudioCapturing
+    private let appleOfflineFallback: AppleOfflineFallback
+    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
     private let onSessionEnded: @MainActor () -> Void
 
     private let sampleBuffer = CohereTakeSampleBuffer()
     private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
-    private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+    private let capture: DictationAudioCapture
 
-    private var audioCapture: (any CohereAudioCapturing)?
-    private var audioLevelTask: Task<Void, Never>?
     private var liveSession: CohereLiveSession?
     private var liveLoopTask: Task<Void, Never>?
     private var liveWakeupContinuation: AsyncStream<Void>.Continuation?
@@ -595,17 +617,22 @@ final class CohereSession: VoiceTranscriptionSession {
     /// screen (a preview a silent window dropped), so a final pass that hears nothing does
     /// not make that preview the take's text.
     private var lastSettledLiveText = ""
-    private var hasCapturedAudio = false
     /// The text the take ended with, once stop delivered it.
     private var finalText: String?
     private var stopped = false
     private var endedNotified = false
 
-    #if os(iOS)
-    private var routeChangeObserver: NSObjectProtocol?
-    private var routeChangeObserverCenter: NotificationCenter?
-    private var routeChangeCount = 0
-    #endif
+    private(set) var finalPassReport = VoiceSessionFinalPass()
+
+    /// How long Stop waits on what a dead engine or a suspended app could hold forever.
+    struct StopLimits {
+        /// For the app to become active before the GPU batch pass; then Apple's pass runs.
+        var appActive: Duration = .seconds(30)
+        /// Least time a batch or offline pass gets; a long take gets its own length.
+        var minimumPass: Duration = AppleOfflineSpeechTranscriber.minimumPassLimit
+    }
+
+    private let stopLimits: StopLimits
 
     init(
         locale: Locale,
@@ -617,8 +644,9 @@ final class CohereSession: VoiceTranscriptionSession {
         thermalState: @escaping @Sendable () -> ProcessInfo.ThermalState,
         isAppActive: @escaping @MainActor () -> Bool,
         waitUntilAppActive: @escaping @MainActor () async -> Void,
-        appleOfflineFallback: @escaping CohereAppleOfflineFallback,
-        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any CohereAudioCapturing,
+        appleOfflineFallback: @escaping AppleOfflineFallback,
+        stopLimits: StopLimits,
+        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine,
         onSessionEnded: @escaping @MainActor () -> Void
     ) {
         self.locale = locale
@@ -631,6 +659,7 @@ final class CohereSession: VoiceTranscriptionSession {
         self.isAppActive = isAppActive
         self.waitUntilAppActive = waitUntilAppActive
         self.appleOfflineFallback = appleOfflineFallback
+        self.stopLimits = stopLimits
         self.captureFactory = captureFactory
         self.onSessionEnded = onSessionEnded
 
@@ -638,9 +667,9 @@ final class CohereSession: VoiceTranscriptionSession {
         self.events = events
         self.eventContinuation = eventContinuation
 
-        let (audioLevels, audioLevelContinuation) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
-        self.audioLevels = audioLevels
-        self.audioLevelContinuation = audioLevelContinuation
+        let capture = DictationAudioCapture()
+        self.capture = capture
+        self.audioLevels = capture.levels
     }
 
     func start() async throws -> VoiceSessionStartTimings {
@@ -653,7 +682,7 @@ final class CohereSession: VoiceTranscriptionSession {
             let recordingStarted = ContinuousClock.now
             recordingStartedAt = recordingStarted
             // The app plays its ready haptic as this returns.
-            readySample = audioCapture?.hearsReadyHaptic == true ? sampleBuffer.count : nil
+            readySample = capture.hearsReadyHaptic ? sampleBuffer.count : nil
             if let liveSession {
                 await liveSession.markRecordingStarted(at: recordingStarted, readySample: readySample)
             }
@@ -677,7 +706,7 @@ final class CohereSession: VoiceTranscriptionSession {
         guard !stopped else {
             throw VoiceInputError.audioCaptureUnavailable
         }
-        stopCapture(flush: false)
+        await capture.stop(flush: false)
         _ = try await startAudioCapture(waitForPreferredRoute: false)
     }
 
@@ -686,7 +715,7 @@ final class CohereSession: VoiceTranscriptionSession {
         stopped = true
         defer { finishAndNotifyEnded() }
 
-        stopCapture(flush: true)
+        await capture.stop(flush: true)
         await stopLiveLoop()
 
         let currentThermal = thermalState()
@@ -748,6 +777,8 @@ final class CohereSession: VoiceTranscriptionSession {
         }
         if let applePass {
             finalPass = applePass
+            // Critical heat sends the take to Apple by design; a lost engine is a failed pass.
+            finalPassReport.result = applePass == .thermalCritical ? .finished : .failed
             cohereVoiceLogger.warning(
                 "Cohere final pass goes to Apple offline over kept PCM (\(applePass.rawValue, privacy: .public))"
             )
@@ -756,10 +787,16 @@ final class CohereSession: VoiceTranscriptionSession {
         }
         finalPass = liveEnd == .thermal ? .thermal : .stop
 
-        // GPU work is not allowed in background; wait until the app becomes active.
+        // GPU work is not allowed in background; wait until the app becomes active. An app
+        // that stays inactive past the limit gets Apple's offline pass instead.
         if !isAppActive() {
             cohereVoiceLogger.info("App inactive at Cohere stop; waiting for didBecomeActive")
-            await waitUntilAppActive()
+            guard await waitForActiveApp() else {
+                finalPass = nil
+                finalPassReport.result = .timedOut
+                await transcribeWithAppleFallback(samples: samples)
+                return
+            }
             if Task.isCancelled {
                 eventContinuation.finish()
                 return
@@ -775,7 +812,12 @@ final class CohereSession: VoiceTranscriptionSession {
             // app switcher can make it so mid-pass): retry Cohere once the app is active.
             if !Self.missedMemoryGate(error), !isAppActive() {
                 cohereVoiceLogger.info("Cohere batch pass failed while inactive; retrying once the app is active")
-                await waitUntilAppActive()
+                guard await waitForActiveApp() else {
+                    finalPass = .batchError
+                    finalPassReport.result = .timedOut
+                    await transcribeWithAppleFallback(samples: samples)
+                    return
+                }
                 if Task.isCancelled {
                     eventContinuation.finish()
                     return
@@ -792,15 +834,41 @@ final class CohereSession: VoiceTranscriptionSession {
                 "Cohere transcription failed; falling back to Apple offline: \(failure.localizedDescription, privacy: .public)"
             )
             finalPass = Self.missedMemoryGate(failure) ? .memory : .batchError
+            if case .transcriptionTimedOut = failure as? CohereEngineError {
+                finalPassReport.result = .timedOut
+            } else {
+                finalPassReport.result = .failed
+            }
             await transcribeWithAppleFallback(samples: samples)
         }
     }
 
+    /// False when the app did not become active within the limit.
+    private func waitForActiveApp() async -> Bool {
+        await DictationAudioCapture.finishes(within: stopLimits.appActive) { @MainActor [weak self] in
+            await self?.waitUntilAppActive()
+        }
+    }
+
     /// The Cohere final pass: per language stretch when the take changed language, else one pass.
+    /// A dead engine that never answers counts as a failed pass once the take's limit passes.
     private func transcribeWithCohere(samples: [Float]) async throws {
-        let engine = try await engineProvider()
+        let limit = AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count, minimum: stopLimits.minimumPass)
         let liveHeardTake = liveEnd == nil && (liveCatchupMs ?? 0) <= liveConfig.windowSec * 1_000
-        finishWithFinalText(try await languageSplit.transcribe(samples: samples, liveHeardTake: liveHeardTake, engine: engine, mode: Self.transcriptMode))
+        let transcript = try await DictationAudioCapture.waitAtMost(limit) { @MainActor [weak self] in
+            guard let self else { throw CancellationError() }
+            let engine = try await engineProvider()
+            return try await languageSplit.transcribe(
+                samples: samples, liveHeardTake: liveHeardTake, engine: engine, mode: Self.transcriptMode
+            )
+        }
+        guard let transcript else {
+            throw CohereEngineError.transcriptionTimedOut
+        }
+        if transcript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            finalPassReport.fallback = .liveText
+        }
+        finishWithFinalText(transcript)
     }
 
     /// Yields the final pass's text, or what live text settled when the pass heard nothing,
@@ -825,7 +893,7 @@ final class CohereSession: VoiceTranscriptionSession {
     func cancel() async {
         guard !stopped else { return }
         stopped = true
-        stopCapture(flush: false)
+        await capture.stop(flush: false)
         // A cancel returns at once even while the model loads: the pipeline checks `stopped`
         // once the engine is ready and starts nothing.
         await stopLiveLoop(waitingForPipelineStart: false)
@@ -929,7 +997,11 @@ final class CohereSession: VoiceTranscriptionSession {
                     cohereVoiceLogger.error(
                         "Cohere live step failed (app active: \(stillActive, privacy: .public)); keeping live text: \(error.localizedDescription, privacy: .public)"
                     )
-                    await MainActor.run { self?.endLiveDecoding(stillActive ? .engineError : .paused) }
+                    await MainActor.run {
+                        self?.endLiveDecoding(stillActive ? .engineError : .paused)
+                        // A dead engine ends the take like Stop: Apple's pass finishes the kept PCM.
+                        if stillActive { self?.eventContinuation.yield(.engineLost(error)) }
+                    }
                     break
                 }
             }
@@ -1028,14 +1100,26 @@ final class CohereSession: VoiceTranscriptionSession {
             .joined(separator: " ")
     }
 
+    /// Apple's offline pass over the kept PCM; the live text stays when it hears nothing or
+    /// does not finish within the take's limit.
     private func transcribeWithAppleFallback(samples: [Float]) async {
+        let fallback = appleOfflineFallback
+        let locale = locale
+        let hints = contextualStrings.isEmpty ? lateContextualStrings?.current ?? [] : contextualStrings
+        let limit = AppleOfflineSpeechTranscriber.timeLimit(sampleCount: samples.count, minimum: stopLimits.minimumPass)
         do {
-            let hints = contextualStrings.isEmpty ? lateContextualStrings?.current ?? [] : contextualStrings
-            finishWithFinalText(try await appleOfflineFallback(samples, locale, hints))
+            let text = try await DictationAudioCapture.waitAtMost(limit) { try await fallback(samples, locale, hints) }
+            if text == nil {
+                cohereVoiceLogger.error("Apple offline fallback did not finish in time; keeping the live text")
+            }
+            let heard = !(text ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            finalPassReport.fallback = heard ? .appleOffline : .liveText
+            finishWithFinalText(text ?? "")
         } catch {
             cohereVoiceLogger.error(
                 "Apple offline fallback also failed: \(error.localizedDescription, privacy: .public)"
             )
+            finalPassReport.fallback = .liveText
             eventContinuation.finish(throwing: error)
         }
     }
@@ -1043,84 +1127,21 @@ final class CohereSession: VoiceTranscriptionSession {
     @discardableResult
     private func startAudioCapture(
         waitForPreferredRoute: Bool
-    ) async throws -> DictationAudioEngineHelper.CaptureStartTimings {
-        #if os(iOS)
-        if waitForPreferredRoute { startCountingRouteChanges() }
-        defer { stopCountingRouteChanges() }
-        let routeChangesAtStart = routeChangeCount
-        let hfpRoute = { [self] in
-            DictationAudioEngineHelper.settlingRoute(
-                DictationAudioEngineHelper.preferredHFPRoute(),
-                routeChangedSinceWaitBegan: routeChangeCount != routeChangesAtStart
-            )
-        }
-        #else
-        let hfpRoute = { DictationAudioEngineHelper.PreferredHFPRoute.notPreferred }
-        #endif
-
-        return try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {
-                self.hasCapturedAudio = false
-                let capture = try self.captureFactory(self.sampleBuffer, self.eventContinuation)
-                self.audioCapture = capture
-                self.audioLevelTask?.cancel()
-                self.audioLevelTask = Task { [weak self] in
-                    for await level in capture.audioLevels {
-                        guard !Task.isCancelled else { return }
-                        self?.hasCapturedAudio = true
-                        self?.audioLevelContinuation.yield(level)
-                    }
-                }
-            },
-            hasAudio: { self.hasCapturedAudio },
-            isRunning: { self.audioCapture?.isRunning == true },
-            stop: {
-                self.stopCapture(flush: false)
-            },
-            isCancelled: { self.stopped },
+    ) async throws -> DictationAudioCapture.CaptureStartTimings {
+        try await capture.start(
             waitForPreferredRoute: waitForPreferredRoute,
-            hfpRoute: hfpRoute
+            isCancelled: { stopped },
+            makeEngine: { try captureFactory(sampleBuffer, eventContinuation) }
         )
     }
 
-    private func stopCapture(flush: Bool) {
-        audioLevelTask?.cancel()
-        audioLevelTask = nil
-        audioCapture?.stop(flush: flush)
-        audioCapture = nil
-    }
-
     private func finishAndNotifyEnded() {
-        audioLevelTask?.cancel()
-        audioLevelTask = nil
-        audioLevelContinuation.finish()
+        capture.finish()
         if !endedNotified {
             endedNotified = true
             onSessionEnded()
         }
     }
-
-    #if os(iOS)
-    private func startCountingRouteChanges(center: NotificationCenter = .default) {
-        guard routeChangeObserver == nil else { return }
-        routeChangeObserverCenter = center
-        routeChangeObserver = center.addObserver(
-            forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main
-        ) { [weak self] notification in
-            let rawReason = notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt
-            let reason = rawReason.flatMap(AVAudioSession.RouteChangeReason.init(rawValue:))
-            guard DictationAudioEngineHelper.shouldCountRouteSettleChange(reason: reason) else { return }
-            MainActor.assumeIsolated { self?.routeChangeCount += 1 }
-        }
-    }
-
-    private func stopCountingRouteChanges() {
-        guard let observer = routeChangeObserver else { return }
-        (routeChangeObserverCenter ?? .default).removeObserver(observer)
-        routeChangeObserver = nil
-        routeChangeObserverCenter = nil
-    }
-    #endif
 }
 
 // MARK: - App Active Waiter
@@ -1174,196 +1195,25 @@ enum CohereAppActivityWaiter {
     }
 }
 
-// MARK: - Non-actor Audio Engine Capture Helper
-
-/// Starts `AVAudioEngine` and converts microphone tap audio to 16 kHz mono Float32
-/// outside any actor context so the real-time audio callback never asserts MainActor.
-enum CohereAudioEngineHelper {
-    final class RunningCapture: CohereAudioCapturing {
-        let engine: AVAudioEngine
-        let audioLevels: AsyncStream<VoiceSpectrumFrame>
-        private let converter: AVAudioConverter?
-        private let targetFormat: AVAudioFormat
-        private let sampleBuffer: CohereTakeSampleBuffer
-        private let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
-        private let micOpen: DictationMicWatch.Open?
-        private var didStop = false
-        let hearsReadyHaptic: Bool
-
-        var isRunning: Bool { engine.isRunning }
-
-        fileprivate init(
-            engine: AVAudioEngine,
-            audioLevels: AsyncStream<VoiceSpectrumFrame>,
-            levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation,
-            converter: AVAudioConverter?,
-            targetFormat: AVAudioFormat,
-            sampleBuffer: CohereTakeSampleBuffer,
-            micOpen: DictationMicWatch.Open?
-        ) {
-            // iPads have no Taptic Engine: nothing to keep out of the gate there.
-            hearsReadyHaptic = AppPreferences.Interaction.isHapticFeedbackEnabled
-                && CHHapticEngine.capabilitiesForHardware().supportsHaptics
-                && AVAudioSession.sharedInstance().currentRoute.inputs.contains { $0.portType == .builtInMic }
-            self.engine = engine
-            self.audioLevels = audioLevels
-            self.levelContinuation = levelContinuation
-            self.converter = converter
-            self.targetFormat = targetFormat
-            self.sampleBuffer = sampleBuffer
-            self.micOpen = micOpen
-        }
-
-        func stop(flush: Bool) {
-            guard !didStop else { return }
-            didStop = true
-            engine.inputNode.removeTap(onBus: 0)
-            engine.stop()
-            DictationMicWatch.shared.micClosed(micOpen)
-            if flush, let converter {
-                CohereAudioEngineHelper.flushConverter(
-                    converter,
-                    targetFormat: targetFormat,
-                    into: sampleBuffer
-                )
-            }
-            levelContinuation.finish()
-        }
-
-        deinit {
-            if !didStop {
-                engine.inputNode.removeTap(onBus: 0)
-                engine.stop()
-                DictationMicWatch.shared.micClosed(micOpen)
-            }
-            levelContinuation.finish()
-        }
-    }
-
-    static func startEngine(
-        sampleBuffer: CohereTakeSampleBuffer,
-        events: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
-    ) throws -> RunningCapture {
-        let engine = AVAudioEngine()
-        let inputNode = engine.inputNode
-        let inputFormat = inputNode.outputFormat(forBus: 0)
-        try AudioEngineHelper.validateInputFormat(inputFormat)
-
-        guard let targetFormat = AVAudioFormat(
-            commonFormat: .pcmFormatFloat32,
-            sampleRate: 16_000,
-            channels: 1,
-            interleaved: false
-        ) else {
-            throw VoiceInputError.internalError("Cannot create 16kHz mono format")
-        }
-
-        let converter: AVAudioConverter?
-        if inputFormat != targetFormat {
-            guard let audioConverter = AVAudioConverter(from: inputFormat, to: targetFormat) else {
-                throw VoiceInputError.internalError("Cannot create dictation audio converter")
-            }
-            converter = audioConverter
-        } else {
-            converter = nil
-        }
-
-        let (levelStream, levelContinuation) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
-        let spectrum = try VoiceSpectrumAnalyzer()
-
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, _ in
-            guard buffer.frameLength > 0 else { return }
-            let frame = spectrum.analyze(buffer)
-            do {
-                let outputBuffer: AVAudioPCMBuffer
-                if let converter {
-                    guard let converted = try AudioEngineHelper.convertCaptureBuffer(
-                        buffer,
-                        converter: converter,
-                        inputFormat: inputFormat,
-                        targetFormat: targetFormat,
-                        allocateBuffer: { AVAudioPCMBuffer(pcmFormat: $0, frameCapacity: $1) }
-                    ) else {
-                        return
-                    }
-                    outputBuffer = converted
-                } else {
-                    outputBuffer = buffer
-                }
-
-                guard outputBuffer.frameLength > 0,
-                      let floatData = outputBuffer.floatChannelData?[0] else {
-                    return
-                }
-                let frameLength = Int(outputBuffer.frameLength)
-                let slice = UnsafeBufferPointer(start: floatData, count: frameLength)
-                guard sampleBuffer.append(slice) else {
-                    // Full: the audio so far stays, and the take ends as Stop would end it.
-                    if sampleBuffer.claimFullReport() { events.yield(.captureLimitReached) }
-                    return
-                }
-
-                var rms: Float = 0
-                vDSP_rmsqv(floatData, 1, &rms, UInt(frameLength))
-                var delivered = frame
-                delivered.level = min(1.0, rms * 25.0)
-                levelContinuation.yield(delivered)
-            } catch {
-                events.finish(throwing: error)
-            }
-        }
-
-        engine.prepare()
-        do {
-            try engine.start()
-        } catch {
-            inputNode.removeTap(onBus: 0)
-            engine.stop()
-            levelContinuation.finish()
-            throw error
-        }
-
-        return RunningCapture(
-            engine: engine,
-            audioLevels: levelStream,
-            levelContinuation: levelContinuation,
-            converter: converter,
-            targetFormat: targetFormat,
-            sampleBuffer: sampleBuffer,
-            micOpen: DictationMicWatch.shared.micOpened(voiceEngine: .cohere, fallback: .readyAtMic)
-        )
-    }
-
-    static func flushConverter(
-        _ converter: AVAudioConverter,
-        targetFormat: AVAudioFormat,
-        into sampleBuffer: CohereTakeSampleBuffer
-    ) {
-        for _ in 0..<8 {
-            guard let output = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 4_096) else {
-                return
-            }
-            var error: NSError?
-            let status = converter.convert(to: output, error: &error) { _, outStatus in
-                outStatus.pointee = .endOfStream
-                return nil
-            }
-            if error != nil || status == .error { return }
-            if output.frameLength > 0, let floatData = output.floatChannelData?[0] {
-                let slice = UnsafeBufferPointer(start: floatData, count: Int(output.frameLength))
-                _ = sampleBuffer.append(slice)
-            }
-            if status != .haveData { return }
-        }
-    }
-}
-
 // MARK: - Apple Offline SpeechAnalyzer Fallback
 
 /// Runs Apple's on-device `SpeechAnalyzer` offline over kept 16 kHz mono Float32 PCM
 /// samples so a Cohere error or thermal fallback never loses the user's take.
 enum AppleOfflineSpeechTranscriber {
     private static let chunkSamples = 16_000 // 1 second chunks
+
+    static let fallback: AppleOfflineFallback = { samples, locale, hints in
+        try await transcribe(samples: samples, locale: locale, contextualStrings: hints)
+    }
+
+    /// The least time an offline or batch pass gets before Stop keeps the live text.
+    static let minimumPassLimit: Duration = .seconds(30)
+
+    /// A pass over a take gets the take's own length, and at least `minimum`: both engines
+    /// run well faster than real time, so a pass that takes longer has stalled.
+    static func timeLimit(sampleCount: Int, minimum: Duration = minimumPassLimit) -> Duration {
+        max(minimum, .milliseconds(sampleCount / 16))
+    }
 
     static func transcribe(
         samples: [Float],
@@ -1394,9 +1244,7 @@ enum AppleOfflineSpeechTranscriber {
         let targetFormat = await SpeechAnalyzer.bestAvailableAudioFormat(
             compatibleWith: [module.speechModule]
         ) ?? sourceFormat
-        let converter: AVAudioConverter? = targetFormat != sourceFormat
-            ? AVAudioConverter(from: sourceFormat, to: targetFormat)
-            : nil
+        let converter = try DictationAudioConverter(from: sourceFormat, to: targetFormat)
 
         let (inputStream, inputContinuation) = AsyncStream.makeStream(of: AnalyzerInput.self)
         try await analyzer.prepareToAnalyze(in: targetFormat)
@@ -1438,37 +1286,15 @@ enum AppleOfflineSpeechTranscriber {
             }
             offset += count
 
-            if let converter {
-                if let converted = try AudioEngineHelper.convertCaptureBuffer(
-                    pcm,
-                    converter: converter,
-                    inputFormat: sourceFormat,
-                    targetFormat: targetFormat,
-                    allocateBuffer: { AVAudioPCMBuffer(pcmFormat: $0, frameCapacity: $1) }
-                ) {
-                    inputContinuation.yield(AnalyzerInput(buffer: converted))
-                }
-            } else {
-                inputContinuation.yield(AnalyzerInput(buffer: pcm))
+            if let converted = try converter.convert(pcm) {
+                inputContinuation.yield(AnalyzerInput(buffer: converted))
             }
         }
 
-        if let converter {
-            for _ in 0..<8 {
-                guard let flushed = AVAudioPCMBuffer(pcmFormat: targetFormat, frameCapacity: 4_096) else {
-                    break
-                }
-                var error: NSError?
-                let status = converter.convert(to: flushed, error: &error) { _, outStatus in
-                    outStatus.pointee = .endOfStream
-                    return nil
-                }
-                if error != nil || status == .error { break }
-                if flushed.frameLength > 0 {
-                    inputContinuation.yield(AnalyzerInput(buffer: flushed))
-                }
-                if status != .haveData { break }
-            }
+        // The tail is best effort: what the analyzer already has still transcribes.
+        try? converter.flush { flushed in
+            inputContinuation.yield(AnalyzerInput(buffer: flushed))
+            return true
         }
 
         inputContinuation.finish()

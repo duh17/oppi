@@ -17,6 +17,8 @@ extension CohereEngine: CohereTranscribing {}
 enum CohereEngineError: LocalizedError, Sendable {
     case modelNotReady
     case insufficientMemory(availableBytes: Int, requiredBytes: Int)
+    /// The batch pass did not finish within the take's limit; the engine is treated as failed.
+    case transcriptionTimedOut
 
     var errorDescription: String? {
         switch self {
@@ -24,6 +26,8 @@ enum CohereEngineError: LocalizedError, Sendable {
             "The Cohere dictation model is not ready."
         case .insufficientMemory:
             "Not enough memory is available for on-device Cohere dictation."
+        case .transcriptionTimedOut:
+            "On-device Cohere dictation did not finish in time."
         }
     }
 }

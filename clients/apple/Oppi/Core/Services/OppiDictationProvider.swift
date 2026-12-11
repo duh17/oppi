@@ -278,7 +278,9 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
             transport: route.transport,
             readinessTask: prepared.readinessTask,
             messages: route.recordingMessages,
-            onCleanup: { route.stop(closeTransport: false) }
+            onCleanup: { route.stop(closeTransport: false) },
+            locale: context.locale,
+            contextualStrings: context.contextualStrings
         )
     }
 

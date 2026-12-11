@@ -282,7 +282,10 @@ struct AppleOnDeviceCaptureStartupTests {
         }
         #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession })
         #expect(await waitForMainActorCondition { session._testInputFailureHandled })
-        #expect(delayed.cancelCalls == 1 && cancellations == 1 && finalizations == 0)
+        // A failed input ends the take as Stop would; only an explicit Cancel cancels it.
+        // Either way the analyzer is cancelled once and never finalized over lost audio.
+        #expect(delayed.cancelCalls == (callbackBeforeError ? 0 : 1))
+        #expect(cancellations == 1 && finalizations == 0)
         #expect(access.deactivateAudioSessionCallCount == 1)
     }
 
@@ -314,25 +317,46 @@ struct AppleOnDeviceCaptureStartupTests {
         return pcm
     }
 
-    @Test func runningEngineWithoutPCMNeverReportsReady() async {
+    /// An analyzer that stalled (or died) never finishes finalizing. Stop gives up after its
+    /// limit, ends the take's events and keeps the text the analyzer already gave.
+    @Test func stopDoesNotWaitOnAnAnalyzerThatNeverFinishes() async throws {
+        let session = AppleOnDeviceVoiceSession(
+            transcriber: .dictation(DictationTranscriber(locale: Locale(identifier: "en-US"), preset: .progressiveLongDictation)),
+            preferredAudioFormat: nil,
+            contextualStrings: [],
+            analyzerFinishLimit: .milliseconds(100)
+        )
+        _ = session._testInstallAnalyzerInputStream()
+        let never = AsyncGate()
+        session._testFinalizeAnalyzer = { await never.wait() }
+        let started = ContinuousClock.now
+        await session.stop()
+        #expect(started.duration(to: .now) < .seconds(5))
+        do { for try await _ in session.events {} } catch { Issue.record("A stalled analyzer is not a failed take: \(error)") }
+        await never.open()
+    }
+
+    @Test func runningEngineWithoutPCMNeverReportsReady() async throws {
         let session = makeSession()
-        var captures: [FakeOnDeviceCapture] = []
+        let inputs = session._testInstallAnalyzerInputStream()
+        var captures: [FakeCaptureEngine] = []
         await #expect(throws: VoiceInputError.self) {
             try await session.startAudioCapture(makeCapture: {
-                let capture = FakeOnDeviceCapture()
+                let capture = FakeCaptureEngine()
                 captures.append(capture)
                 return capture
             }, sleep: { _ in })
         }
         #expect(captures.count == 2)
-        #expect(captures.allSatisfy { $0.stopCount == 1 })
-        #expect(captures.allSatisfy { $0.finishCount == 0 })
+        #expect(captures.allSatisfy { $0.stops == [false] })
+        // Failed attempts leave the analyzer input open for the manager's fallback.
+        _ = try makeQueuedPCM(inputs)
         await session.cancel()
     }
 
     @Test func readinessWaitsForLiveSilentPCM() async throws {
         let session = makeSession()
-        let capture = FakeOnDeviceCapture()
+        let capture = FakeCaptureEngine()
         var waits = 0
         try await session.startAudioCapture(makeCapture: { capture }, sleep: { _ in
             waits += 1
@@ -340,15 +364,16 @@ struct AppleOnDeviceCaptureStartupTests {
             await Task.yield()
         })
         #expect(waits > 0)
-        #expect(capture.stopCount == 0)
+        #expect(capture.stops.isEmpty)
         await session.cancel()
-        #expect(capture.finishCount == 1)
+        #expect(capture.stops == [false])
     }
 
     @Test func stoppedEngineRetriesWithoutClosingAnalyzerInput() async throws {
         let session = makeSession()
-        let stopped = FakeOnDeviceCapture(isRunning: false)
-        let live = FakeOnDeviceCapture()
+        let inputs = session._testInstallAnalyzerInputStream()
+        let stopped = FakeCaptureEngine(isRunning: false)
+        let live = FakeCaptureEngine()
         var starts = 0
         try await session.startAudioCapture(makeCapture: {
             starts += 1
@@ -358,32 +383,32 @@ struct AppleOnDeviceCaptureStartupTests {
             await Task.yield()
         })
         #expect(starts == 2)
-        #expect(stopped.stopCount == 1)
-        #expect(stopped.finishCount == 0)
+        #expect(stopped.stops == [false])
+        _ = try makeQueuedPCM(inputs)
         await session.cancel()
-        #expect(live.finishCount == 1)
+        #expect(live.stops == [false])
     }
 
     @Test func rebuildAudioCaptureRestartsEngineWithoutFinishingSession() async throws {
         let session = makeSession()
-        let first = FakeOnDeviceCapture()
+        let first = FakeCaptureEngine()
         try await session.startAudioCapture(makeCapture: { first }, sleep: { _ in
             first.continuation.yield(VoiceSpectrumFrame(level: 0.1))
             await Task.yield()
         })
-        // rebuildAudioCapture uses AudioEngineHelper, which needs a real input.
+        // rebuildAudioCapture starts the live microphone, which needs a real input.
         // Prove the session refuses rebuild after cancel rather than staying live.
         await session.cancel()
         await #expect(throws: VoiceInputError.self) {
             try await session.rebuildAudioCapture()
         }
-        #expect(first.finishCount == 1)
+        #expect(first.stops == [false])
     }
 
     @Test func stopDuringRebuildBackoffClosesAnalyzerInputAndDoesNotRetry() async throws {
         let session = makeSession()
         let analyzerInput = session._testInstallAnalyzerInputStream()
-        let stopped = FakeOnDeviceCapture(isRunning: false)
+        let stopped = FakeCaptureEngine(isRunning: false)
         var starts = 0
 
         await #expect(throws: CancellationError.self) {
@@ -460,11 +485,11 @@ struct AppleOnDeviceCaptureStartupTests {
         }
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 128))
         buffer.frameLength = 128
-        #expect(!feed.feed(buffer, at: nil))
+        #expect(feed.feed(buffer, at: nil, nativeLevel: 0) == nil)
         // A healthy next buffer must never revive a take with missing speech.
         converter.failure = nil
         failAllocation = false
-        if feedAfterFailure { #expect(!feed.feed(buffer, at: nil)) }
+        if feedAfterFailure { #expect(feed.feed(buffer, at: nil, nativeLevel: 0) == nil) }
         await session.stop()
         session._testFinishAnalyzerResults()
         var failure: Error?
@@ -492,9 +517,9 @@ struct AppleOnDeviceCaptureStartupTests {
         }
         let buffer = try #require(AVAudioPCMBuffer(pcmFormat: source, frameCapacity: 128))
         buffer.frameLength = 128
-        #expect(!feed.feed(buffer, at: nil))
+        #expect(feed.feed(buffer, at: nil, nativeLevel: 0) == nil)
         converter.buffered = false
-        #expect(feed.feed(buffer, at: nil))
+        #expect(feed.feed(buffer, at: nil, nativeLevel: 0) != nil)
         await session.stop()
         session._testFinishAnalyzerResults()
         do { for try await _ in session.events {} } catch { Issue.record("Buffered/no-output is not a converter failure: \(error)") }
@@ -505,7 +530,7 @@ struct AppleOnDeviceCaptureStartupTests {
 
     @Test func cancelDuringReadinessCannotReportSuccessOrRestart() async {
         let session = makeSession()
-        let capture = FakeOnDeviceCapture()
+        let capture = FakeCaptureEngine()
         var starts = 0
         await #expect(throws: CancellationError.self) {
             try await session.startAudioCapture(makeCapture: {
@@ -514,7 +539,7 @@ struct AppleOnDeviceCaptureStartupTests {
             }, sleep: { _ in await session.cancel() })
         }
         #expect(starts == 1)
-        #expect(capture.finishCount == 1)
+        #expect(capture.stops == [false])
     }
 }
 
@@ -544,7 +569,7 @@ private final class DelayedAppleSessionEvents: VoiceTranscriptionSession {
     }
 
     func start() async throws -> VoiceSessionStartTimings {
-        let capture = FakeOnDeviceCapture()
+        let capture = FakeCaptureEngine()
         try await session.startAudioCapture(makeCapture: { capture }, sleep: { _ in
             capture.continuation.yield(.zero)
             await Task.yield()
@@ -580,29 +605,5 @@ final class TestOrdinaryConverter: AVAudioConverter, @unchecked Sendable {
         }
         if failure == .errorStatus { return .error }
         return buffered ? .inputRanDry : .haveData
-    }
-}
-
-private final class FakeOnDeviceCapture: OnDeviceAudioCapture {
-    let audioLevels: AsyncStream<VoiceSpectrumFrame>
-    let continuation: AsyncStream<VoiceSpectrumFrame>.Continuation
-    var isRunning: Bool
-    var stopCount = 0
-    var finishCount = 0
-
-    init(isRunning: Bool = true) {
-        self.isRunning = isRunning
-        (audioLevels, continuation) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
-    }
-
-    func stop() {
-        stopCount += 1
-        isRunning = false
-        continuation.finish()
-    }
-
-    func stopAndFinishInput(flush: Bool) {
-        stop()
-        finishCount += 1
     }
 }

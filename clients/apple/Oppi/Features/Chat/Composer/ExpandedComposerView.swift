@@ -785,6 +785,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
                     keyboardLanguage: keyboardLanguage,
                     owner: .expandedComposer,
                     baseText: live.text,
+                    getText: { [weak self] in self?.live.text ?? "" },
                     setText: { [weak self] value in self?.setComposerText(value) },
                     setTextBeforeRecording: { [weak self] value in self?.setPrefix(value) },
                     setSuppressKeyboard: { [weak self] value in self?.suppressKeyboard = value },

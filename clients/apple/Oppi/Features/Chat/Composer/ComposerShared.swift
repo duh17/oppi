@@ -587,6 +587,7 @@ enum ComposerShared {
         keyboardLanguage: String?,
         owner: VoiceInputOwner,
         baseText: String,
+        getText: (() -> String)? = nil,
         setText: ((String) -> Void)? = nil,
         setTextBeforeRecording: @escaping (String?) -> Void,
         setSuppressKeyboard: @escaping (Bool) -> Void,
@@ -605,6 +606,8 @@ enum ComposerShared {
         setSuppressKeyboard(true)
         setFocusRequestID(getFocusRequestID() &+ 1)
 
+        // The draft a take that finishes on its own left while its final pass ran.
+        var shownDraft: String?
         do {
             try await prepare?()
             guard manager.composerStartupID == startupID else { throw CancellationError() }
@@ -612,11 +615,25 @@ enum ComposerShared {
                 keyboardLanguage: keyboardLanguage,
                 source: owner.rawValue,
                 textPrefix: prefix,
+                onFinishing: { [weak manager] shown in
+                    // The take is finishing on its own: its words stay in the draft meanwhile,
+                    // so a Send sends them.
+                    guard manager?.composerStartupID == startupID else { return }
+                    let draft = shown.isEmpty ? baseText : prefix + shown
+                    setText?(draft)
+                    setTextBeforeRecording(nil)
+                    shownDraft = draft
+                },
                 onInterrupted: { [weak manager] heard in
                     // A call, Siri or a failure ended the take: its words stay, as
-                    // Stop keeps them, and the next take appends.
+                    // Stop keeps them, and the next take appends. As with tap-to-stop, an
+                    // edit or a Send made while it finished wins over its final text.
                     guard manager?.composerStartupID == startupID else { return }
-                    setText?(heard.isEmpty ? baseText : prefix + heard)
+                    let draft = heard.isEmpty ? baseText : prefix + heard
+                    if let shownDraft {
+                        guard getText?() == shownDraft, draft != shownDraft else { return }
+                    }
+                    setText?(draft)
                     setTextBeforeRecording(nil)
                 }
             )
@@ -644,10 +661,11 @@ enum ComposerShared {
         manager: VoiceInputManager,
         setText: @escaping (String) -> Void,
         getTextBeforeRecording: @escaping () -> String?,
-        setTextBeforeRecording: @escaping (String?) -> Void
+        setTextBeforeRecording: @escaping (String?) -> Void,
+        stopPath: TelemetryTag.StopPath = .stop
     ) async {
         let prefix = getTextBeforeRecording() ?? ""
-        let transcript = await manager.stopRecording()
+        let transcript = await manager.stopRecording(path: stopPath)
         setTextBeforeRecording(nil)
         if !transcript.isEmpty {
             setText(prefix + transcript)
@@ -754,7 +772,8 @@ enum ComposerShared {
         getTextBeforeRecording: @escaping () -> String?,
         setTextBeforeRecording: @escaping (String?) -> Void,
         setSuppressKeyboard: @escaping (Bool) -> Void,
-        restoreKeyboard: Bool = true
+        restoreKeyboard: Bool = true,
+        stopPath: TelemetryTag.StopPath = .stop
     ) async -> Bool {
         guard let manager,
               ownsVoiceInput(manager, owner: owner),
@@ -765,7 +784,8 @@ enum ComposerShared {
                 manager: manager,
                 setText: setText,
                 getTextBeforeRecording: getTextBeforeRecording,
-                setTextBeforeRecording: setTextBeforeRecording
+                setTextBeforeRecording: setTextBeforeRecording,
+                stopPath: stopPath
             )
             // Sending immediately snaps/clears any final-pass animation or notice.
             manager.clearFinalPass()
@@ -869,7 +889,7 @@ enum ComposerShared {
         if let live { setText(live) }
         setTextBeforeRecording(nil)
         Task {
-            let transcript = await manager.stopRecording()
+            let transcript = await manager.stopRecording(path: .tap)
             guard let prefix, let live, !transcript.isEmpty, getText() == live else { return }
             setText(prefix + transcript)
         }

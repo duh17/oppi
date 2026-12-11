@@ -19,6 +19,7 @@ enum TelemetryErrorKind {
             switch cohereError {
             case .insufficientMemory: return .insufficientMemory
             case .modelNotReady: return .other
+            case .transcriptionTimedOut: return .timeout
             }
         }
         if let commandError = error as? CommandRequestError {

@@ -15,7 +15,7 @@ enum TestCaptureFailureKind: CaseIterable, Sendable {
     func finish(_ session: MockVoiceSession) async throws {
         switch self {
         case .overflow:
-            session.finishEvents(throwing: AudioEngineHelper.captureOverflowError)
+            session.finishEvents(throwing: DictationAudioCapture.captureOverflowError)
         case .analyzer:
             session.finishEvents(throwing: TestVoiceError("Analyzer failed"))
         case .transport:
@@ -28,10 +28,11 @@ enum TestCaptureFailureKind: CaseIterable, Sendable {
             converter.reportsNSError = self == .converterFlush
             let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
             let inputs = AnalyzerInputBuffer(events: events.continuation)
-            AudioEngineHelper.flushPendingAnalyzerInputs(
-                converter: converter, targetFormat: format,
-                into: inputs, events: events.continuation
-            )
+            DictationPCMFeed(
+                converter: DictationAudioConverter(converter: converter),
+                sink: AnalyzerInputSink(inputBuilder: inputs),
+                level: .native
+            ).flush()
             #expect(converter.flushCallCount == 1)
             // Mirror a completed analyzer. Flush must have failed this stream
             // before successful finalization can close it.
@@ -961,7 +962,7 @@ struct VoiceInputManagerTests {
         #expect(!manager.ownsCaptureAudioSession)
     }
 
-    @Test func activeTakeRebuildCancellationFailsClosed() async throws {
+    @Test func activeTakeRebuildCancellationEndsTheTakeLikeStop() async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
@@ -977,15 +978,15 @@ struct VoiceInputManagerTests {
             rawReason: AVAudioSession.RouteChangeReason.routeConfigurationChange.rawValue,
             previousHadBluetooth: true
         )
-        if case .error = manager.state {} else {
-            Issue.record("A cancelled rebuild has no proven live engine and must fail closed")
-        }
+        // No proven live engine: the take ends, as Stop would, with what it heard.
+        #expect(manager.state == .idle)
         #expect(manager.captureFailure != nil)
-        #expect(session.cancelCallCount == 1)
+        #expect(session.stopCallCount == 1)
+        #expect(session.cancelCallCount == 0)
         #expect(!manager.ownsCaptureAudioSession)
     }
 
-    @Test func bluetoothDisconnectRebuildsThenFailsIfCaptureStaysDead() async throws {
+    @Test func bluetoothDisconnectRebuildsThenEndsLikeStopIfCaptureStaysDead() async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
@@ -1002,10 +1003,10 @@ struct VoiceInputManagerTests {
             previousHadBluetooth: true
         )
         #expect(session.rebuildAudioCaptureCallCount == 1)
-        if case .error = manager.state {} else {
-            Issue.record("Dead pipeline after rebuild must fail, got \(manager.state)")
-        }
-        #expect(session.cancelCallCount == 1)
+        #expect(manager.state == .idle)
+        #expect(manager.captureFailure?.message.contains("Bluetooth microphone disconnected") == true)
+        #expect(session.stopCallCount == 1)
+        #expect(session.cancelCallCount == 0)
     }
 
     @Test func stalledCaptureRebuildsWithoutAbandoningTake() async throws {
@@ -1027,7 +1028,7 @@ struct VoiceInputManagerTests {
         await manager.cancelRecording()
     }
 
-    @Test func repeatedDeadPipelineFailsClosedInsteadOfLeavingRecordingChrome() async throws {
+    @Test func repeatedDeadPipelineEndsTheTakeInsteadOfLeavingRecordingChrome() async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
@@ -1044,13 +1045,12 @@ struct VoiceInputManagerTests {
         await manager._testRebuildActiveCapture(trigger: "stall")
         await manager._testRebuildActiveCapture(trigger: "stall")
 
-        if case .error(let message) = manager.state {
-            #expect(!message.contains("Bluetooth"), "A stalled microphone is not a lost headset")
-        } else {
-            Issue.record("Exhausted dead-pipeline recovery must leave recording chrome: \(manager.state)")
-        }
+        #expect(manager.state == .idle, "Exhausted dead-pipeline recovery must leave recording chrome")
+        let message = try #require(manager.captureFailure?.message)
+        #expect(!message.contains("Bluetooth"), "A stalled microphone is not a lost headset")
         #expect(session.rebuildAudioCaptureCallCount == 2)
-        #expect(session.cancelCallCount == 1)
+        #expect(session.stopCallCount == 1)
+        #expect(session.cancelCallCount == 0)
         #expect(!manager.ownsCaptureAudioSession)
     }
 
@@ -1071,13 +1071,13 @@ struct VoiceInputManagerTests {
             rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
             previousHadBluetooth: true
         )
-        if case .error(let message) = manager.state {
-            #expect(message.contains("Bluetooth"))
-            #expect(message.contains("try"))
-        } else {
-            Issue.record("Lost capture must end in an explicit error, got \(manager.state)")
-        }
-        #expect(session.cancelCallCount == 1)
+        // The take ends as Stop would; the notice says the headset went and how to retry.
+        #expect(manager.state == .idle)
+        let message = try #require(manager.captureFailure?.message)
+        #expect(message.contains("Bluetooth"))
+        #expect(message.contains("try"))
+        #expect(session.stopCallCount == 1)
+        #expect(session.cancelCallCount == 0)
         #expect(access.deactivateAudioSessionCallCount == 1)
         #expect(playback.endCaptureInterruptionCallCount == 1)
         #expect(manager.activeRecordingSource == nil)
@@ -1118,9 +1118,13 @@ struct VoiceInputManagerTests {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
-        let cancelEntered = AsyncGate()
-        let finishCancel = AsyncGate()
-        session.cancelHandler = { await cancelEntered.open(); await finishCancel.wait() }
+        let stopEntered = AsyncGate()
+        let finishStop = AsyncGate()
+        session.stopHandler = { @MainActor [weak session] in
+            await stopEntered.open()
+            await finishStop.wait()
+            session?.finishEvents()
+        }
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         provider.makeSessionHandler = { _, _ in session }
         let manager = VoiceInputManager(
@@ -1152,11 +1156,11 @@ struct VoiceInputManagerTests {
                 previousHadBluetooth: true
             )
         }
-        await cancelEntered.wait()
+        // The route loss ends the take as Stop would: its final pass is running.
+        await stopEntered.wait()
         #expect(manager.state == .processing)
-        #expect(manager.currentComposerCaptureFailure != nil)
         #expect(draft == "Keep original draft preview words",
-                "The take's words reach the draft before hardware cancellation suspends")
+                "The take's words reach the draft before its final pass suspends")
         #expect(prefix == nil)
         await #expect(throws: VoiceInputError.self) {
             try await ComposerShared.startVoiceInput(
@@ -1183,9 +1187,109 @@ struct VoiceInputManagerTests {
         #expect(submitted == "Keep original draft preview words")
         // Sending clears the editor. The end of the drain must not resurrect it.
         draft = ""
-        await finishCancel.open()
+        await finishStop.open()
         await loss.value
         #expect(draft.isEmpty)
+        #expect(manager.currentComposerCaptureFailure != nil)
+    }
+
+    /// A final pass still running after Stop says so at 5 s and again at 15 s, then reports
+    /// how long the whole pass took once its text lands.
+    @Test func slowFinalPassReportsItIsStillWaiting() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        let clock = ManualNoticeClock()
+        let session = MockVoiceSession()
+        let release = AsyncGate()
+        session.stopHandler = { @MainActor [weak session] in
+            await release.wait()
+            session?.finishEvents()
+        }
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            finalPassWatchClock: clock.environment
+        )
+        let capture = TelemetryCapture()
+        try await capture.run {
+            try await manager.startRecording(keyboardLanguage: "en-US", source: "test")
+            let stop = Task { await manager.stopRecording() }
+            #expect(await waitForMainActorCondition { session.stopCallCount == 1 && clock.requested.contains(.seconds(5)) })
+            clock.advance(by: .milliseconds(4_900))
+            #expect(await waitForMainActorConditionToStayTrue(for: .milliseconds(100)) {
+                capture.events(named: AppDictationFinalPassWaiting.name).isEmpty
+            })
+            clock.advance(by: .milliseconds(100))
+            #expect(await waitForMainActorCondition { capture.events(named: AppDictationFinalPassWaiting.name).count == 1 })
+            clock.advance(by: .seconds(10))
+            #expect(await waitForMainActorCondition { capture.events(named: AppDictationFinalPassWaiting.name).count == 2 })
+            await release.open()
+            _ = await stop.value
+        }
+        let waiting = capture.events(named: AppDictationFinalPassWaiting.name)
+        #expect(waiting.map { $0.fields["waited_ms"] } == [5_000, 15_000])
+        #expect(waiting.allSatisfy { $0.tags?["stop_path"] == "stop" && $0.tags?["voice_engine"] != nil })
+        let pass = try #require(capture.events(named: AppDictationFinalPass.name).first)
+        #expect(pass.tags?["result"] == "finished")
+        #expect(pass.tags?["fallback"] == "none")
+        #expect(pass.tags?["stop_path"] == "stop")
+        #expect(pass.fields["duration_ms"] != nil)
+    }
+
+    /// A word typed while a lost take finishes is the person's: the take's final text does
+    /// not overwrite it, and no final-pass diff shows over it.
+    @Test func editDuringRouteLossDrainKeepsThePersonsText() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        let session = MockVoiceSession()
+        let stopEntered = AsyncGate()
+        let finishStop = AsyncGate()
+        session.stopHandler = { @MainActor [weak session] in
+            await stopEntered.open()
+            await finishStop.wait()
+            session?.yieldEvent(.replaceFinalTranscript(
+                "check Tintoret then push", snap: true, committedText: "check Tintoret then push", activeText: ""
+            ))
+            session?.finishEvents()
+        }
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: MockVoiceInputSystemAccess(),
+            showsFinalPassChanges: { true }
+        )
+        var draft = "Note:"
+        var prefix: String?
+        let text = DraftValue(get: { draft }, set: { draft = $0 })
+        try await ComposerShared.startVoiceInput(
+            manager: manager, keyboardLanguage: "en-US", owner: .inlineComposer,
+            baseText: draft, getText: text.get, setText: text.set,
+            setTextBeforeRecording: { prefix = $0 }, setSuppressKeyboard: { _ in },
+            getFocusRequestID: { 0 }, setFocusRequestID: { _ in }, playActivationHaptic: {}
+        )
+        session.yieldEvent(.replaceFinalTranscript(
+            "check Tintarat then push", committedText: "check Tintarat then push", activeText: ""
+        ))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == "check Tintarat then push" })
+        let loss = Task {
+            await manager.handleLostBluetoothRoute(
+                rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+                previousHadBluetooth: true
+            )
+        }
+        await stopEntered.wait()
+        #expect(draft == "Note: check Tintarat then push")
+        #expect(prefix == nil)
+        draft += " now"
+        await finishStop.open()
+        await loss.value
+
+        #expect(draft == "Note: check Tintarat then push now", "The person's edit stays")
+        #expect(ComposerShared.finalPass(manager, owner: .inlineComposer, currentText: draft) == nil)
+        #expect(manager.currentComposerCaptureFailure != nil, "The notice still says the take stopped")
     }
 
     @Test(arguments: [false, true])
@@ -1258,7 +1362,8 @@ struct VoiceInputManagerTests {
         let old = MockVoiceSession()
         let entered = AsyncGate()
         let resume = AsyncGate()
-        old.cancelHandler = { await entered.open(); await resume.wait() }
+        // The failed take ends as Stop would; its stop is the hardware drain.
+        old.stopHandler = { await entered.open(); await resume.wait() }
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         provider.makeSessionHandler = { _, _ in old }
         let manager = VoiceInputManager(
@@ -1273,13 +1378,13 @@ struct VoiceInputManagerTests {
                 previousHadBluetooth: true
             )
         }
-        // The first fatal event retires the take before cancellation suspends.
+        // The first fatal event retires the take before its stop suspends.
         // A later route callback cannot take over that terminal outcome.
         let retired = await waitForTestCondition(timeoutMs: 500) {
             await MainActor.run { manager.currentCaptureTakeIdentity() == nil }
         }
         #expect(retired)
-        #expect(manager.state == .processing, "Retry must wait for the first hardware cancellation to finish")
+        #expect(manager.state == .processing, "Retry must wait for the first hardware drain to finish")
         #expect(access.deactivateAudioSessionCallCount == 0)
         await resume.open()
         await loss.value
@@ -1301,13 +1406,14 @@ struct VoiceInputManagerTests {
     }
 
     @Test(arguments: [TestCaptureFailureKind.overflow, .analyzer, .transport])
-    func captureFailureKeepsTheTakeBeforeCancellationFinishes(failureKind: TestCaptureFailureKind) async throws {
+    func captureFailureKeepsTheTakeWhileItsStopFinishes(failureKind: TestCaptureFailureKind) async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let session = MockVoiceSession()
-        let cancellationEntered = AsyncGate()
-        let releaseCancellation = AsyncGate()
-        session.cancelHandler = { await cancellationEntered.open(); await releaseCancellation.wait() }
+        let stopEntered = AsyncGate()
+        let releaseStop = AsyncGate()
+        // A failed take ends as Stop would: its stop is the hardware drain.
+        session.stopHandler = { await stopEntered.open(); await releaseStop.wait() }
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         provider.makeSessionHandler = { _, _ in session }
         let access = MockVoiceInputSystemAccess()
@@ -1335,7 +1441,7 @@ struct VoiceInputManagerTests {
         #expect(await waitForMainActorCondition { manager.currentTranscript == "incomplete words" })
         draft = (prefix ?? "") + manager.currentTranscript
         try await failureKind.finish(session)
-        await cancellationEntered.wait()
+        await stopEntered.wait()
 
         #expect(manager.captureFailure?.take == take)
         #expect(ComposerShared.captureFailure(manager, owner: .expandedComposer) != nil)
@@ -1346,11 +1452,11 @@ struct VoiceInputManagerTests {
         #expect(await manager.stopRecording().isEmpty)
         await manager.cancelRecording()
         #expect(manager.state == .processing, "Stop and Cancel cannot release a failed take's drain")
-        #expect(session.stopCallCount == 0)
+        #expect(session.stopCallCount == 1)
         #expect(access.deactivateAudioSessionCallCount == 0)
-        await releaseCancellation.open()
+        await releaseStop.open()
         #expect(await waitForMainActorCondition { !manager.ownsCaptureAudioSession })
-        #expect(session.cancelCallCount == 1)
+        #expect(session.cancelCallCount == 0)
         #expect(access.deactivateAudioSessionCallCount == 1)
         #expect(commits == 1, "The drain's end must not write the draft again over later edits")
         if case .error(let message) = manager.state {
@@ -1863,9 +1969,9 @@ struct VoiceInputManagerTests {
         #expect(previewed)
         switch failureKind {
         case "overflow":
-            session.finishEvents(throwing: AudioEngineHelper.captureOverflowError)
+            session.finishEvents(throwing: DictationAudioCapture.captureOverflowError)
         case "overflow_stop":
-            session.stopHandler = { session.finishEvents(throwing: AudioEngineHelper.captureOverflowError) }
+            session.stopHandler = { session.finishEvents(throwing: DictationAudioCapture.captureOverflowError) }
             mic.sendActions(for: .touchUpInside)
         case "analyzer":
             session.finishEvents(throwing: TestVoiceError("Analyzer failed"))
@@ -2006,14 +2112,18 @@ struct VoiceInputManagerTests {
         #expect(!manager._testOperationInFlight)
     }
 
-    @Test func routeLossOwnsCleanupUntilCancelledAndIgnoresDuplicateNotification() async throws {
+    @Test func routeLossOwnsCleanupUntilStoppedAndIgnoresDuplicateNotification() async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
         let access = MockVoiceInputSystemAccess()
         let session = MockVoiceSession()
-        let cancelEntered = AsyncGate()
-        let finishCancel = AsyncGate()
-        session.cancelHandler = { await cancelEntered.open(); await finishCancel.wait() }
+        let stopEntered = AsyncGate()
+        let finishStop = AsyncGate()
+        session.stopHandler = { @MainActor [weak session] in
+            await stopEntered.open()
+            await finishStop.wait()
+            session?.finishEvents()
+        }
         let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
         provider.makeSessionHandler = { _, _ in session }
         let manager = VoiceInputManager(
@@ -2026,7 +2136,7 @@ struct VoiceInputManagerTests {
                 previousHadBluetooth: true
             )
         }
-        await cancelEntered.wait()
+        await stopEntered.wait()
         #expect(manager.ownsCaptureAudioSession)
         #expect(access.deactivateAudioSessionCallCount == 0)
         await #expect(throws: VoiceInputError.self) {
@@ -2036,12 +2146,13 @@ struct VoiceInputManagerTests {
             rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
             previousHadBluetooth: true
         )
-        #expect(session.cancelCallCount == 1)
-        await finishCancel.open()
+        #expect(session.stopCallCount == 1)
+        #expect(session.cancelCallCount == 0)
+        await finishStop.open()
         await loss.value
         #expect(!manager.ownsCaptureAudioSession)
         #expect(access.deactivateAudioSessionCallCount == 1)
-        if case .error = manager.state {} else { Issue.record("Lost route must stay explicit") }
+        #expect(manager.captureFailure != nil, "The lost route stays explicit in the notice")
     }
 
     @Test func retiredStartupCannotOverwriteRetryAfterRouteLoss() async throws {

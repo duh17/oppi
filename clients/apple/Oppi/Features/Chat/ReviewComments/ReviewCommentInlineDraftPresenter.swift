@@ -857,6 +857,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
                     keyboardLanguage: inputTextView.textInputMode?.primaryLanguage,
                     owner: .reviewCommentInline,
                     baseText: inputTextView.text ?? "",
+                    getText: { [weak self] in self?.inputTextView.text ?? "" },
                     setText: { [weak self] in self?.setBodyText($0) },
                     setTextBeforeRecording: { [weak self] in self?.setRecordingPrefix($0) },
                     setSuppressKeyboard: { [weak self] in self?.setKeyboardSuppression($0) },

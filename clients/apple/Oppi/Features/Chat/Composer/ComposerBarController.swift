@@ -118,7 +118,7 @@ protocol ComposerBarHosting: AnyObject {
     ) async throws
     func stopVoice() async
     func cancelVoice() async
-    func finishVoiceBeforeSubmit() async
+    func finishVoiceBeforeSubmit(stopPath: TelemetryTag.StopPath) async
     func handlePastedImages(
         _ images: [UIImage],
         capturedGate: UInt64,

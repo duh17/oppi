@@ -152,12 +152,13 @@ struct AppleOnDeviceSpeechSettingsTests {
         events.continuation.finish()
     }
 
-    @Test func flushNilConverterYieldsNothing() async {
+    @Test func flushPassthroughFeedYieldsNothing() async throws {
         let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
         let stream = AnalyzerInputBuffer(events: events.continuation)
-        AudioEngineHelper.flushPendingAnalyzerInputs(
-            converter: nil, targetFormat: nil, into: stream, events: events.continuation
-        )
+        let format = try #require(AVAudioFormat(standardFormatWithSampleRate: 16_000, channels: 1))
+        try DictationPCMFeed(
+            from: format, to: nil, sink: AnalyzerInputSink(inputBuilder: stream), level: .native
+        ).flush()
         stream.finish()
 
         var leftoverCount = 0
@@ -176,10 +177,11 @@ struct AppleOnDeviceSpeechSettingsTests {
         converter.reportsNSError = reportsNSError
         let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
         let inputs = AnalyzerInputBuffer(events: events.continuation)
-        AudioEngineHelper.flushPendingAnalyzerInputs(
-            converter: converter, targetFormat: format,
-            into: inputs, events: events.continuation
-        )
+        DictationPCMFeed(
+            converter: DictationAudioConverter(converter: converter),
+            sink: AnalyzerInputSink(inputBuilder: inputs),
+            level: .native
+        ).flush()
         #expect(converter.flushCallCount == 1)
         // A normal analyzer completion must not mask the converter's error.
         inputs.finish()
@@ -224,10 +226,11 @@ struct AppleOnDeviceSpeechSettingsTests {
 
         let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
         let stream = AnalyzerInputBuffer(events: events.continuation)
-        AudioEngineHelper.flushPendingAnalyzerInputs(
-            converter: converter, targetFormat: targetFormat,
-            into: stream, events: events.continuation
-        )
+        DictationPCMFeed(
+            converter: DictationAudioConverter(converter: converter),
+            sink: AnalyzerInputSink(inputBuilder: stream),
+            level: .native
+        ).flush()
         stream.finish()
 
         for await _ in stream {}
@@ -253,9 +256,7 @@ struct AppleOnDeviceSpeechSettingsTests {
 
         let events = AsyncThrowingStream<VoiceSessionEvent, Error>.makeStream()
         let stream = AnalyzerInputBuffer(events: events.continuation)
-        AudioEngineHelper.flushPendingAnalyzerInputs(
-            converter: converter, into: stream, events: events.continuation
-        )
+        SpeechConverterFeed(converter: converter, inputBuilder: stream).flush()
         stream.finish()
 
         for await _ in stream {}

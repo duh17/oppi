@@ -22,7 +22,7 @@ struct VoiceAudioRouteTelemetry: Sendable, Equatable {
 
     init() {}
 
-    /// From `DictationAudioEngineHelper.sessionRouteMetadata()`. Port lists are
+    /// From `DictationAudioCapture.sessionRouteMetadata()`. Port lists are
     /// joined with `/`: a name tag cannot hold a comma.
     init(routeMetadata: [String: String]) {
         category = routeMetadata["category"]
@@ -259,6 +259,52 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioRoute: route.builtInFallback ? .builtInFallback : nil,
             interruption: interruption,
             audioInterruptionReason: audioReason
+        )
+    }
+
+    func finalPassEvent(
+        _ pass: VoiceSessionFinalPass,
+        durationMs: Int,
+        stopPath: TelemetryTag.StopPath
+    ) -> AppDictationFinalPass {
+        AppDictationFinalPass(
+            durationMs: Double(max(0, durationMs)),
+            voiceEngine: voiceEngine,
+            locale: locale,
+            trigger: trigger,
+            modelPath: modelPath,
+            sttProvider: provider.sttProvider,
+            sttProviderKind: provider.sttProviderKind,
+            sttBackend: provider.sttBackend,
+            sttModel: provider.sttModel,
+            audioCategory: route.category,
+            audioMode: route.mode,
+            audioInputs: route.inputs,
+            audioOutputs: route.outputs,
+            audioRoute: route.builtInFallback ? .builtInFallback : nil,
+            result: pass.result,
+            fallback: pass.fallback,
+            stopPath: stopPath
+        )
+    }
+
+    func finalPassWaitingEvent(waitedMs: Double, stopPath: TelemetryTag.StopPath) -> AppDictationFinalPassWaiting {
+        AppDictationFinalPassWaiting(
+            waitedMs: waitedMs,
+            voiceEngine: voiceEngine,
+            locale: locale,
+            trigger: trigger,
+            modelPath: modelPath,
+            sttProvider: provider.sttProvider,
+            sttProviderKind: provider.sttProviderKind,
+            sttBackend: provider.sttBackend,
+            sttModel: provider.sttModel,
+            audioCategory: route.category,
+            audioMode: route.mode,
+            audioInputs: route.inputs,
+            audioOutputs: route.outputs,
+            audioRoute: route.builtInFallback ? .builtInFallback : nil,
+            stopPath: stopPath
         )
     }
 

@@ -219,6 +219,9 @@ const TAGS = {
       "native",
       "engine",
       "fallback",
+      // app.dictation_final_pass (also "failed")
+      "finished",
+      "timed_out",
     ],
     description: "Event-specific domain outcome; each event narrows it.",
   },
@@ -705,6 +708,26 @@ const TAGS = {
     kind: "name",
     description:
       "Language codes of an on-device dictation take's final-pass stretches, in order and joined by `-` (`en-zh-en`; `auto` for the auto language token), at most 8. Absent when the take was one stretch.",
+  },
+  fallback: {
+    kind: "enum",
+    values: ["none", "live_text", "apple_offline"],
+    description:
+      "What gave a dictation take its text in place of its own final pass: none (the final pass did), apple_offline (Apple's on-device offline pass over the kept audio), or live_text (the words shown live were kept).",
+  },
+  stop_path: {
+    kind: "enum",
+    values: [
+      "stop",
+      "tap",
+      "leave_chat",
+      "length_cap",
+      "interruption",
+      "route_lost",
+      "backend_drop",
+    ],
+    description:
+      "What ended a dictation take: stop (the mic button or Send), tap (tapping the text field), leave_chat (leaving the chat), length_cap (the take's length limit), interruption (iOS took the audio session), route_lost (the microphone route went away), or backend_drop (the speech engine or its connection failed).",
   },
   interruption: {
     kind: "enum",
@@ -1475,6 +1498,29 @@ const EVENTS = {
       audio_interruption_reason: {},
     },
     // Background audio keeps a take recording with the phone locked, where calls interrupt it.
+    spansBackground: true,
+  },
+  "app.dictation_final_pass": {
+    description:
+      "How long did a dictation take wait from Stop to its final text, did its own final pass finish, time out or fail, what gave the text instead, and what ended the take? One per take that reached Stop, for every engine; a cancelled take has none. duration_ms runs from Stop until the final text or its fallback. result: finished (the final pass gave the text, or ran as designed through Apple's offline pass, as at critical heat), timed_out (Stop stopped waiting for it at its bound), failed (its engine, connection or capture failed).",
+    group: "dictation_ux",
+    fields: { duration_ms: "ms" },
+    tags: {
+      ...DICTATION_TAGS,
+      ...DICTATION_PROVIDER_TAGS,
+      result: { required: true, values: ["finished", "timed_out", "failed"] },
+      fallback: { required: true },
+      stop_path: { required: true },
+    },
+    // Cohere's final pass waits for the app to be active again after an interruption.
+    spansBackground: true,
+  },
+  "app.dictation_final_pass_waiting": {
+    description:
+      "Is a dictation take's final pass still running long after Stop? Sent once at 5 s and again at 15 s while the take still waits; waited_ms is how long it had waited.",
+    group: "dictation_ux",
+    fields: { waited_ms: "ms" },
+    tags: { ...DICTATION_TAGS, ...DICTATION_PROVIDER_TAGS, stop_path: { required: true } },
     spansBackground: true,
   },
   "app.dictation_final_pass_undone": {

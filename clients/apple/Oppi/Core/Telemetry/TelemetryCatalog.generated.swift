@@ -249,6 +249,8 @@ enum TelemetryTag {
         case native
         case engine
         case fallback
+        case finished
+        case timedOut = "timed_out"
     }
 
     /// Why the event happened; each event narrows it.
@@ -701,6 +703,24 @@ enum TelemetryTag {
         case engineError = "engine_error"
         case memory
         case batchError = "batch_error"
+    }
+
+    /// What gave a dictation take its text in place of its own final pass: none (the final pass did), apple_offline (Apple's on-device offline pass over the kept audio), or live_text (the words shown live were kept).
+    enum Fallback: String, Sendable, CaseIterable {
+        case none
+        case liveText = "live_text"
+        case appleOffline = "apple_offline"
+    }
+
+    /// What ended a dictation take: stop (the mic button or Send), tap (tapping the text field), leave_chat (leaving the chat), length_cap (the take's length limit), interruption (iOS took the audio session), route_lost (the microphone route went away), or backend_drop (the speech engine or its connection failed).
+    enum StopPath: String, Sendable, CaseIterable {
+        case stop
+        case tap
+        case leaveChat = "leave_chat"
+        case lengthCap = "length_cap"
+        case interruption
+        case routeLost = "route_lost"
+        case backendDrop = "backend_drop"
     }
 
     /// What ended a dictation take without the person's Stop or Cancel: another audio session (a call, Siri, another app), a microphone route that went away, or the speech backend or its connection failing.
@@ -3412,6 +3432,190 @@ struct AppDictationInterrupted: TelemetryEvent {
         if let audioRoute { values["audio_route"] = audioRoute.rawValue }
         values["interruption"] = interruption.rawValue
         if let audioInterruptionReason { values["audio_interruption_reason"] = audioInterruptionReason.rawValue }
+        return values
+    }
+}
+
+/// How long did a dictation take wait from Stop to its final text, did its own final pass finish, time out or fail, what gave the text instead, and what ended the take? One per take that reached Stop, for every engine; a cancelled take has none. duration_ms runs from Stop until the final text or its fallback. result: finished (the final pass gave the text, or ran as designed through Apple's offline pass, as at critical heat), timed_out (Stop stopped waiting for it at its bound), failed (its engine, connection or capture failed).
+struct AppDictationFinalPass: TelemetryEvent {
+    static let name = "app.dictation_final_pass"
+    static let spansBackground = true
+
+    enum Result: String, Sendable, CaseIterable {
+        case finished
+        case timedOut = "timed_out"
+        case failed
+    }
+
+    let durationMs: Double
+    let voiceEngine: TelemetryTag.VoiceEngine
+    let locale: String?
+    let trigger: String?
+    let modelPath: TelemetryTag.ModelPath?
+    let sttProvider: String?
+    let sttProviderKind: TelemetryTag.SttProviderKind?
+    let sttBackend: String?
+    let sttModel: String?
+    let audioCategory: String?
+    let audioMode: String?
+    let audioInputs: String?
+    let audioOutputs: String?
+    let audioRoute: TelemetryTag.AudioRoute?
+    let result: Result
+    let fallback: TelemetryTag.Fallback
+    let stopPath: TelemetryTag.StopPath
+
+    init(
+        durationMs: Double,
+        voiceEngine: TelemetryTag.VoiceEngine,
+        locale: String? = nil,
+        trigger: String? = nil,
+        modelPath: TelemetryTag.ModelPath? = nil,
+        sttProvider: String? = nil,
+        sttProviderKind: TelemetryTag.SttProviderKind? = nil,
+        sttBackend: String? = nil,
+        sttModel: String? = nil,
+        audioCategory: String? = nil,
+        audioMode: String? = nil,
+        audioInputs: String? = nil,
+        audioOutputs: String? = nil,
+        audioRoute: TelemetryTag.AudioRoute? = nil,
+        result: Result,
+        fallback: TelemetryTag.Fallback,
+        stopPath: TelemetryTag.StopPath
+    ) {
+        self.durationMs = durationMs
+        self.voiceEngine = voiceEngine
+        self.locale = locale
+        self.trigger = trigger
+        self.modelPath = modelPath
+        self.sttProvider = sttProvider
+        self.sttProviderKind = sttProviderKind
+        self.sttBackend = sttBackend
+        self.sttModel = sttModel
+        self.audioCategory = audioCategory
+        self.audioMode = audioMode
+        self.audioInputs = audioInputs
+        self.audioOutputs = audioOutputs
+        self.audioRoute = audioRoute
+        self.result = result
+        self.fallback = fallback
+        self.stopPath = stopPath
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        values["duration_ms"] = durationMs
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["voice_engine"] = voiceEngine.rawValue
+        if let locale { values["locale"] = TelemetryName.sanitize(locale) }
+        if let trigger { values["trigger"] = TelemetryName.sanitize(trigger) }
+        if let modelPath { values["model_path"] = modelPath.rawValue }
+        if let sttProvider { values["stt_provider"] = TelemetryName.sanitize(sttProvider) }
+        if let sttProviderKind { values["stt_provider_kind"] = sttProviderKind.rawValue }
+        if let sttBackend { values["stt_backend"] = TelemetryName.sanitize(sttBackend) }
+        if let sttModel { values["stt_model"] = TelemetryName.sanitize(sttModel) }
+        if let audioCategory { values["audio_category"] = TelemetryName.sanitize(audioCategory) }
+        if let audioMode { values["audio_mode"] = TelemetryName.sanitize(audioMode) }
+        if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
+        if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
+        if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        values["result"] = result.rawValue
+        values["fallback"] = fallback.rawValue
+        values["stop_path"] = stopPath.rawValue
+        return values
+    }
+}
+
+/// Is a dictation take's final pass still running long after Stop? Sent once at 5 s and again at 15 s while the take still waits; waited_ms is how long it had waited.
+struct AppDictationFinalPassWaiting: TelemetryEvent {
+    static let name = "app.dictation_final_pass_waiting"
+    static let spansBackground = true
+
+    let waitedMs: Double
+    let voiceEngine: TelemetryTag.VoiceEngine
+    let locale: String?
+    let trigger: String?
+    let modelPath: TelemetryTag.ModelPath?
+    let sttProvider: String?
+    let sttProviderKind: TelemetryTag.SttProviderKind?
+    let sttBackend: String?
+    let sttModel: String?
+    let audioCategory: String?
+    let audioMode: String?
+    let audioInputs: String?
+    let audioOutputs: String?
+    let audioRoute: TelemetryTag.AudioRoute?
+    let stopPath: TelemetryTag.StopPath
+
+    init(
+        waitedMs: Double,
+        voiceEngine: TelemetryTag.VoiceEngine,
+        locale: String? = nil,
+        trigger: String? = nil,
+        modelPath: TelemetryTag.ModelPath? = nil,
+        sttProvider: String? = nil,
+        sttProviderKind: TelemetryTag.SttProviderKind? = nil,
+        sttBackend: String? = nil,
+        sttModel: String? = nil,
+        audioCategory: String? = nil,
+        audioMode: String? = nil,
+        audioInputs: String? = nil,
+        audioOutputs: String? = nil,
+        audioRoute: TelemetryTag.AudioRoute? = nil,
+        stopPath: TelemetryTag.StopPath
+    ) {
+        self.waitedMs = waitedMs
+        self.voiceEngine = voiceEngine
+        self.locale = locale
+        self.trigger = trigger
+        self.modelPath = modelPath
+        self.sttProvider = sttProvider
+        self.sttProviderKind = sttProviderKind
+        self.sttBackend = sttBackend
+        self.sttModel = sttModel
+        self.audioCategory = audioCategory
+        self.audioMode = audioMode
+        self.audioInputs = audioInputs
+        self.audioOutputs = audioOutputs
+        self.audioRoute = audioRoute
+        self.stopPath = stopPath
+    }
+
+    var fieldValues: [String: Double] {
+        var values: [String: Double] = [:]
+        values["waited_ms"] = waitedMs
+        return values
+    }
+
+    var passesEmitPolicy: Bool {
+        true
+    }
+
+    var tagValues: [String: String] {
+        var values: [String: String] = [:]
+        values["voice_engine"] = voiceEngine.rawValue
+        if let locale { values["locale"] = TelemetryName.sanitize(locale) }
+        if let trigger { values["trigger"] = TelemetryName.sanitize(trigger) }
+        if let modelPath { values["model_path"] = modelPath.rawValue }
+        if let sttProvider { values["stt_provider"] = TelemetryName.sanitize(sttProvider) }
+        if let sttProviderKind { values["stt_provider_kind"] = sttProviderKind.rawValue }
+        if let sttBackend { values["stt_backend"] = TelemetryName.sanitize(sttBackend) }
+        if let sttModel { values["stt_model"] = TelemetryName.sanitize(sttModel) }
+        if let audioCategory { values["audio_category"] = TelemetryName.sanitize(audioCategory) }
+        if let audioMode { values["audio_mode"] = TelemetryName.sanitize(audioMode) }
+        if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
+        if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
+        if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        values["stop_path"] = stopPath.rawValue
         return values
     }
 }

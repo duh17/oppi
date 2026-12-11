@@ -172,7 +172,11 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         _ = manager.state
         _ = manager.voiceSpectrum
         _ = manager.transcriptPresentationRevision
+        // Live words reach the field only while the take records: once it finishes, the
+        // field holds what the person sees and may edit, and the final text lands through
+        // the take's hand-off, never over an edit made meanwhile.
         if let questionId = dictationQuestionId,
+           manager.isRecording,
            ComposerShared.ownsVoiceInput(manager, owner: .askCard) {
             applyDictationTranscript(manager.currentTranscript, for: questionId)
         }
@@ -950,7 +954,8 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
                 keyboardLanguage: keyboardLanguage,
                 owner: .askCard,
                 baseText: base,
-                setText: { [weak self] value in self?.customTexts[question.id] = value },
+                getText: { [weak self] in self?.customTexts[question.id] ?? "" },
+                setText: { [weak self] value in self?.setDictatedText(value, for: question.id) },
                 setTextBeforeRecording: { [weak self] value in self?.dictationPrefixText = value ?? "" },
                 setSuppressKeyboard: { [weak self] value in self?.suppressKeyboard = value },
                 getFocusRequestID: { [weak self] in self?.focusRequestID ?? 0 },
@@ -966,11 +971,19 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
 
     private func applyDictationTranscript(_ transcript: String, for questionId: String) {
         guard dictationQuestionId == questionId else { return }
-        let combined = AskCardExpanded.combinedDictationText(
-            base: dictationBaseText,
-            prefix: dictationPrefixText,
-            transcript: transcript
+        setDictatedText(
+            AskCardExpanded.combinedDictationText(
+                base: dictationBaseText,
+                prefix: dictationPrefixText,
+                transcript: transcript
+            ),
+            for: questionId
         )
+    }
+
+    /// Puts dictated text in a question's answer field: live words, or the text a take
+    /// hands back when it ends.
+    private func setDictatedText(_ combined: String, for questionId: String) {
         guard combined != customTexts[questionId] else { return }
         customTexts[questionId] = combined
         let trimmed = combined.trimmingCharacters(in: .whitespacesAndNewlines)

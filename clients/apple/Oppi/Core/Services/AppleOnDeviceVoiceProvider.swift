@@ -287,7 +287,7 @@ extension AppleOnDeviceVoiceProvider {
 #endif
 
 /// On-device SpeechAnalyzer knobs. iOS 27 uses `AnalyzerInputConverter` in
-/// `AudioEngineHelper`; remaining capture APIs are listed in
+/// `SpeechConverterFeed`; remaining capture APIs are listed in
 /// `.internal/reports/ios27-on-device-dictation-improvements-2026-09-06.md`.
 enum OnDeviceDictationAnalysisContext {
     static func make(phrases: [String]) -> AnalysisContext {
@@ -347,27 +347,30 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     private let preferredAudioFormat: AVAudioFormat?
     private let contextualStrings: [String]
     private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
-    private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+    private let capture: DictationAudioCapture
 
     private var analyzer: SpeechAnalyzer?
     private var inputBuilder: AnalyzerInputBuffer?
-    private var audioCapture: (any OnDeviceAudioCapture)?
     private var resultsTask: Task<Void, Never>?
-    private var audioLevelTask: Task<Void, Never>?
-    private var hasCapturedAudio = false
     private var stopped = false
     private var isFinalizing = false
     private var analyzerInputFailed = false
     private var analyzerCancellation: Task<Void, Never>?
+    /// How long Stop waits for the analyzer to finalize and hand over its last results.
+    private let analyzerFinishLimit: Duration
+    private(set) var finalPassReport = VoiceSessionFinalPass()
 
     init(
         transcriber: TranscriberModule,
         preferredAudioFormat: AVAudioFormat?,
-        contextualStrings: [String]
+        contextualStrings: [String],
+        analyzerFinishLimit: Duration = .seconds(15),
+        engineStopLimit: Duration = DictationAudioCapture.defaultEngineStopLimit
     ) {
         self.transcriber = transcriber
         self.preferredAudioFormat = preferredAudioFormat
         self.contextualStrings = contextualStrings
+        self.analyzerFinishLimit = analyzerFinishLimit
 
         let eventPair: (
             AsyncThrowingStream<VoiceSessionEvent, Error>,
@@ -385,9 +388,9 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         events = eventPair.0
         eventContinuation = eventPair.1
 
-        let (audioLevels, audioLevelContinuation) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
-        self.audioLevels = audioLevels
-        self.audioLevelContinuation = audioLevelContinuation
+        let capture = DictationAudioCapture(engineStopLimit: engineStopLimit)
+        self.capture = capture
+        self.audioLevels = capture.levels
     }
 
     func start() async throws -> VoiceSessionStartTimings {
@@ -421,12 +424,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
             throw VoiceInputError.internalError("Input builder not initialized")
         }
         try await startAudioCapture {
-            try AudioEngineHelper.startEngine(
-                inputBuilder: inputBuilder,
-                targetFormat: self.preferredAudioFormat,
-                voiceEngine: self.transcriber.telemetryEngine,
-                events: self.eventContinuation
-            )
+            try Self.startMicrophone(into: inputBuilder, format: preferredAudioFormat, voiceEngine: transcriber.telemetryEngine)
         }
         let audioStartMs = audioStart.elapsedMs()
 
@@ -440,47 +438,37 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         guard !stopped, analyzer != nil, inputBuilder != nil else {
             throw VoiceInputError.audioCaptureUnavailable
         }
-        audioLevelTask?.cancel()
-        audioLevelTask = nil
-        audioCapture?.stop()
-        audioCapture = nil
-        hasCapturedAudio = false
+        // Keep the analyzer sequence open: the rebuild feeds the same input.
+        await capture.stop(flush: false)
         guard let inputBuilder else {
             throw VoiceInputError.internalError("Input builder not initialized")
         }
         try await startAudioCapture {
-            try AudioEngineHelper.startEngine(
-                inputBuilder: inputBuilder,
-                targetFormat: self.preferredAudioFormat,
-                voiceEngine: self.transcriber.telemetryEngine,
-                events: self.eventContinuation
-            )
+            try Self.startMicrophone(into: inputBuilder, format: preferredAudioFormat, voiceEngine: transcriber.telemetryEngine)
         }
     }
 
+    /// A failed attempt stops its engine but keeps the analyzer input open for the retry.
     func startAudioCapture(
-        makeCapture: () throws -> any OnDeviceAudioCapture,
+        makeCapture: () throws -> any DictationCaptureEngine,
         sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
     ) async throws {
-        try await DictationAudioEngineHelper.startWithFirstAudio(
-            start: {
-                self.hasCapturedAudio = false
-                let capture = try makeCapture()
-                self.audioCapture = capture
-                self.startAudioLevelBridge(capture.audioLevels)
-            },
-            hasAudio: { self.hasCapturedAudio },
-            isRunning: { self.audioCapture?.isRunning == true },
-            stop: {
-                self.audioLevelTask?.cancel()
-                self.audioLevelTask = nil
-                // Keep the analyzer sequence open for the bounded same-route retry.
-                self.audioCapture?.stop()
-                self.audioCapture = nil
-            },
-            isCancelled: { self.stopped },
+        try await capture.start(
+            waitForPreferredRoute: false,
+            isCancelled: { stopped },
+            makeEngine: makeCapture,
             sleep: sleep
         )
+    }
+
+    private static func startMicrophone(
+        into inputBuilder: AnalyzerInputBuffer,
+        format: AVAudioFormat?,
+        voiceEngine: TelemetryTag.VoiceEngine
+    ) throws -> DictationMicrophone {
+        try DictationMicrophone.start(voiceEngine: voiceEngine) {
+            try inputBuilder.makeCaptureFeed(from: $0, to: format)
+        }
     }
 
     func stop() async {
@@ -488,21 +476,47 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         stopped = true
         isFinalizing = true
         defer { isFinalizing = false }
-        audioCapture?.stopAndFinishInput(flush: true)
-        audioCapture = nil
+        await capture.stop(flush: true)
         finishAnalyzerInput()
 
+        // A stalled or dead analyzer cannot hold Stop: past the limit the take keeps the
+        // text the analyzer already gave.
+        let finished = await DictationAudioCapture.finishes(within: analyzerFinishLimit) { @MainActor [weak self] in
+            await self?.finishAnalyzer()
+        }
+        if finished {
+            // A failure callback that published cancellation during the hand-back is joined
+            // here; a nil task cannot suspend before cleanup and isFinalizing's defer.
+            await analyzerCancellation?.value
+        } else {
+            appleVoiceProviderLogger.error("SpeechAnalyzer did not finish in time; keeping the text it gave")
+            finalPassReport = VoiceSessionFinalPass(result: .timedOut, fallback: .liveText)
+            // Release the stalled analyzer without waiting on it: Stop is already late.
+            let stalled = analyzer
+            Task { await stalled?.cancelAndFinishNow() }
+            resultsTask?.cancel()
+            eventContinuation.finish()
+        }
+        cleanupAfterStop()
+    }
+
+    /// Finalizes the analyzer (or cancels one whose input failed) and drains its results.
+    private func finishAnalyzer() async {
         do {
             // The one-shot failure callback may have completed while recording,
             // before the manager consumes its error. Stop now owns the drain and
             // must not await ordinary finalization of that already-failed input.
             if analyzerInputFailed {
+                finalPassReport = VoiceSessionFinalPass(result: .failed, fallback: .liveText)
                 await cancelAnalyzer()
             } else {
                 try await finalizeAnalyzer()
             }
         } catch {
+            // A deadline that already won cancelled this work; its timed-out report stands.
+            guard !Task.isCancelled else { return }
             appleVoiceProviderLogger.error("Error finalizing on-device session: \(error.localizedDescription)")
+            finalPassReport = VoiceSessionFinalPass(result: .failed, fallback: .liveText)
         }
 
         // A failure during finalization may have started cancellation. Keep
@@ -516,30 +530,24 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         _testStopPhase = .finishedResults
 #endif
         // The callback can publish cancellation while results suspend above.
-        // Join again on MainActor: a nil task cannot suspend before cleanup and
-        // isFinalizing's defer; a later callback therefore cannot start a drain.
         // A non-nil task is shared for this session and never replaced.
         await analyzerCancellation?.value
-        cleanupAfterStop()
     }
 
     func cancel() async {
         guard !stopped else { return }
         stopped = true
-        audioCapture?.stopAndFinishInput(flush: false)
-        audioCapture = nil
+        await capture.stop(flush: false)
         inputBuilder?.finish(discard: true)
         inputBuilder = nil
 
         resultsTask?.cancel()
         resultsTask = nil
-        audioLevelTask?.cancel()
-        audioLevelTask = nil
         await cancelAnalyzer()
 
         analyzer = nil
         eventContinuation.finish()
-        audioLevelContinuation.finish()
+        capture.finish()
     }
 
     private func makeAnalyzerInputBuffer(
@@ -612,7 +620,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     // periphery:ignore - exercises the same enqueue boundary as the microphone feed
     func _testEnqueueAnalyzerInput(_ input: AnalyzerInput) -> Bool {
         guard let inputBuilder else { return false }
-        return AudioEngineHelper.enqueueCaptureInput(input, into: inputBuilder, events: eventContinuation)
+        return inputBuilder.enqueue(input)
     }
 
 #if DEBUG
@@ -636,11 +644,12 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     func _testMakeLegacyFeed(
         converter: AVAudioConverter,
         allocateBuffer: @escaping (AVAudioFormat, AVAudioFrameCount) -> AVAudioPCMBuffer?
-    ) throws -> any AnalyzerInputFeeding {
+    ) throws -> DictationPCMFeed {
         guard let inputBuilder else { throw VoiceInputError.audioCaptureUnavailable }
-        return AudioEngineHelper.LegacyConverterFeed(
-            converter: converter, inputFormat: converter.inputFormat, targetFormat: converter.outputFormat,
-            inputBuilder: inputBuilder, events: eventContinuation, allocateBuffer: allocateBuffer
+        return DictationPCMFeed(
+            converter: DictationAudioConverter(converter: converter, allocateBuffer: allocateBuffer),
+            sink: AnalyzerInputSink(inputBuilder: inputBuilder),
+            level: .native
         )
     }
 #endif
@@ -681,19 +690,6 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         }
     }
 
-    private func startAudioLevelBridge(_ levelStream: AsyncStream<VoiceSpectrumFrame>) {
-        audioLevelTask?.cancel()
-        audioLevelTask = Task {
-            for await level in levelStream {
-                guard !Task.isCancelled else { break }
-                hasCapturedAudio = true
-                audioLevelContinuation.yield(level)
-            }
-            // A failed capture attempt can end its levels before retry. Only
-            // session stop/cancel may finish the public level stream.
-        }
-    }
-
     private func cleanupAfterStop() {
 #if DEBUG
         _testStopPhase = .cleanedUp
@@ -701,8 +697,6 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         analyzer = nil
         inputBuilder = nil
         resultsTask = nil
-        audioLevelTask?.cancel()
-        audioLevelTask = nil
-        audioLevelContinuation.finish()
+        capture.finish()
     }
 }

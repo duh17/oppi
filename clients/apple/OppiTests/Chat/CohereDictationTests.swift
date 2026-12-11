@@ -112,8 +112,9 @@ private actor FakeCohereEngine: CohereTranscribing {
     }
 }
 
-private final class FakeCohereCapture: CohereAudioCapturing {
+private final class FakeCohereCapture: DictationCaptureEngine {
     let audioLevels: AsyncStream<VoiceSpectrumFrame>
+    let metadata: [String: String] = [:]
     private let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
     private let sampleBuffer: CohereTakeSampleBuffer
     private let samplesToDeliver: [Float]
@@ -3853,20 +3854,18 @@ struct CohereSessionTests {
             noticeEnvironment: .neverExpiring
         )
 
-        try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
+        // The failed engine ends the take as Stop would; its words go to the caller.
+        var kept: String?
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
         let capture = try #require(activeCapture)
         let loudChunk = (0 ..< 2_560).map { i in
             Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
         }
-        for _ in 0 ..< 5 {
+        for _ in 0 ..< 6 {
             capture.pushSamples(loudChunk)
             try await Task.sleep(for: .milliseconds(30))
         }
-        #expect(await waitForMainActorCondition(timeout: .seconds(3)) {
-            manager.currentTranscript == "never lose a take"
-        })
-
-        let kept = await manager.stopRecording()
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
         #expect(kept == "never lose a take")
     }
 
@@ -3939,4 +3938,245 @@ struct CohereSessionTests {
         let end = try #require(capture.events(named: AppDictationEnd.name).first)
         #expect(end.tags?["live_final_pass"] == "stop")
     }
+}
+
+// MARK: - A lost take ends like Stop
+
+extension CohereSessionTests {
+    /// A Cohere take through the manager whose microphone can be lost and whose Apple pass
+    /// answers `apple` (nil: it fails).
+    private func makeLossManager(
+        store: CohereModelStore,
+        engine: FakeCohereEngine,
+        apple: String?,
+        applePasses: ApplePassCount,
+        isAppActive: @escaping @MainActor () -> Bool = { true },
+        waitUntilAppActive: @escaping @MainActor () async -> Void = {},
+        stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
+        microphoneLost: @escaping () -> Bool = { false },
+        capture: @escaping (FakeCohereCapture) -> Void
+    ) -> VoiceInputManager {
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in engine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: isAppActive,
+            waitUntilAppActive: waitUntilAppActive,
+            appleOfflineFallback: { _, _, _ in
+                applePasses.count()
+                guard let apple else { throw TestVoiceError("Speech assets missing") }
+                return apple
+            },
+            stopLimits: stopLimits,
+            captureFactory: { buffer, _ in
+                guard !microphoneLost() else { throw VoiceInputError.audioCaptureUnavailable }
+                let cap = FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [])
+                capture(cap)
+                return cap
+            }
+        )
+        let gates = CohereRoutingGates(
+            isPlatformEnabled: { true },
+            isDeviceSupported: { true },
+            isModelReady: { true },
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal }
+        )
+        return VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+            systemAccess: MockVoiceInputSystemAccess(),
+            noticeEnvironment: .neverExpiring,
+            showsFinalPassChanges: { true }
+        )
+    }
+
+    @Test("AirPods lost mid-take: the Cohere take ends as Stop would, with its batch pass over the kept audio")
+    func routeLostMidTakeEndsLikeStopWithTheBatchPass() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+        let dir = try makeTempDir(prefix: "cohere-route-lost")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = FakeCohereEngine(result: .success("Ship it tomorrow.")) { _, _ in
+            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+        var lost = false
+        var activeCapture: FakeCohereCapture?
+        let applePasses = ApplePassCount()
+        let manager = makeLossManager(
+            store: try makeReadyStore(dir: dir), engine: engine, apple: "apple words", applePasses: applePasses,
+            microphoneLost: { lost },
+            capture: { activeCapture = $0 }
+        )
+        var kept: String?
+        let capture = TelemetryCapture()
+        try await capture.run {
+            try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
+            try await push(activeCapture, chunks: 4)
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { manager.currentTranscript == "ship it tonight" })
+
+            lost = true
+            await manager.handleLostBluetoothRoute(
+                rawReason: AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue,
+                previousHadBluetooth: true
+            )
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
+        }
+
+        #expect(kept == "Ship it tomorrow.")
+        let calls = await engine.recordedCalls
+        #expect(calls.count == 1)
+        #expect(calls.first?.samples.count == 4 * 2_560, "The batch pass hears every kept sample")
+        #expect(applePasses.value == 0)
+        #expect(manager.currentComposerCaptureFailure?.message.contains("Bluetooth microphone disconnected") == true)
+        #expect(manager.finalPass?.diff.liveText == "ship it tonight")
+        let interrupted = try #require(capture.events(named: AppDictationInterrupted.name).first)
+        #expect(interrupted.tags?["interruption"] == "route_lost")
+        #expect(interrupted.fields["kept_text"] == 1)
+    }
+
+    @Test("A Cohere engine that fails mid-take ends the take as Stop would, finished by Apple's pass")
+    func engineFailureMidTakeEndsLikeStopWithApplesPass() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+        let dir = try makeTempDir(prefix: "cohere-engine-lost")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = FakeCohereEngine(result: .success("unused")) { index, _ in
+            guard index == 0 else { throw TestVoiceError("Metal device lost") }
+            return CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+        var activeCapture: FakeCohereCapture?
+        let applePasses = ApplePassCount()
+        let manager = makeLossManager(
+            store: try makeReadyStore(dir: dir), engine: engine, apple: "Ship it tomorrow.", applePasses: applePasses,
+            capture: { activeCapture = $0 }
+        )
+        var kept: String?
+        let capture = TelemetryCapture()
+        try await capture.run {
+            try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
+            try await push(activeCapture, chunks: 4)
+            #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
+        }
+
+        #expect(kept == "Ship it tomorrow.")
+        #expect(applePasses.value == 1)
+        #expect(await engine.recordedCalls.isEmpty, "A failed engine gets no batch pass")
+        #expect(manager.currentComposerCaptureFailure?.message == VoiceInputManager.sessionLostMessage)
+        let interrupted = try #require(capture.events(named: AppDictationInterrupted.name).first)
+        #expect(interrupted.tags?["interruption"] == "backend_drop")
+    }
+
+    @Test("When Apple's pass fails after a lost Cohere engine, the live text stays")
+    func failedApplePassKeepsTheLiveText() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+        let dir = try makeTempDir(prefix: "cohere-apple-failed")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = FakeCohereEngine(result: .success("unused")) { index, _ in
+            guard index == 0 else { throw TestVoiceError("Metal device lost") }
+            return CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+        var activeCapture: FakeCohereCapture?
+        let applePasses = ApplePassCount()
+        let manager = makeLossManager(
+            store: try makeReadyStore(dir: dir), engine: engine, apple: nil, applePasses: applePasses,
+            capture: { activeCapture = $0 }
+        )
+        var kept: String?
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic", onInterrupted: { kept = $0 })
+        try await push(activeCapture, chunks: 4)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { kept != nil })
+
+        #expect(kept == "ship it tonight")
+        #expect(applePasses.value == 1)
+        #expect(manager.currentComposerCaptureFailure?.message == VoiceInputManager.sessionLostMessage)
+    }
+
+    @Test("Stop never waits forever for the app to come back: past the limit Apple's pass finishes the take")
+    func appThatNeverBecomesActiveIsBounded() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+        let dir = try makeTempDir(prefix: "cohere-never-active")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let engine = FakeCohereEngine(result: .success("Ship it tomorrow.")) { _, _ in
+            CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
+        }
+        var active = true
+        let neverActive = AsyncGate()
+        var activeCapture: FakeCohereCapture?
+        let applePasses = ApplePassCount()
+        let manager = makeLossManager(
+            store: try makeReadyStore(dir: dir), engine: engine, apple: "apple words", applePasses: applePasses,
+            isAppActive: { active },
+            waitUntilAppActive: { await neverActive.wait() },
+            stopLimits: CohereSession.StopLimits(appActive: .milliseconds(100)),
+            capture: { activeCapture = $0 }
+        )
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
+        try await push(activeCapture, chunks: 4)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { manager.currentTranscript == "ship it tonight" })
+
+        active = false
+        let started = ContinuousClock.now
+        let final = await manager.stopRecording()
+        await neverActive.open()
+
+        #expect(started.duration(to: .now) < .seconds(5))
+        #expect(final == "apple words")
+        #expect(applePasses.value == 1)
+        #expect(await engine.recordedCalls.isEmpty)
+    }
+
+    @Test("A Cohere batch pass that never returns is given up on, and Apple's pass finishes the take")
+    func batchPassThatNeverReturnsIsBounded() async throws {
+        let savedEngine = AppPreferences.Voice.engineMode
+        defer { AppPreferences.Voice.setEngineMode(savedEngine) }
+        AppPreferences.Voice.setEngineMode(.cohere)
+        let dir = try makeTempDir(prefix: "cohere-batch-hangs")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let hang = DispatchSemaphore(value: 0)
+        let engine = FakeCohereEngine(
+            result: .success("unused"),
+            windowHandler: { _, _ in CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3]) },
+            batchHandler: { _ in
+                _ = hang.wait(timeout: .now() + 30)
+                return "too late"
+            }
+        )
+        var activeCapture: FakeCohereCapture?
+        let applePasses = ApplePassCount()
+        let manager = makeLossManager(
+            store: try makeReadyStore(dir: dir), engine: engine, apple: "apple words", applePasses: applePasses,
+            stopLimits: CohereSession.StopLimits(minimumPass: .milliseconds(200)),
+            capture: { activeCapture = $0 }
+        )
+        try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
+        try await push(activeCapture, chunks: 4)
+        #expect(await waitForMainActorCondition(timeout: .seconds(3)) { manager.currentTranscript == "ship it tonight" })
+
+        let started = ContinuousClock.now
+        let final = await manager.stopRecording()
+        hang.signal()
+
+        #expect(started.duration(to: .now) < .seconds(5))
+        #expect(final == "apple words")
+        #expect(applePasses.value == 1)
+    }
+}
+
+/// How many times Apple's offline pass ran.
+private final class ApplePassCount: Sendable {
+    private let runs = Mutex(0)
+    var value: Int { runs.withLock { $0 } }
+    func count() { runs.withLock { $0 += 1 } }
 }

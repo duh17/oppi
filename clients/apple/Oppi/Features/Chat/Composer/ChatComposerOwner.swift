@@ -444,6 +444,7 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
             keyboardLanguage: keyboardLanguage,
             owner: owner,
             baseText: baseText,
+            getText: textAccess.get,
             setText: textAccess.set,
             setTextBeforeRecording: prefixAccess.set,
             setSuppressKeyboard: suppressAccess.set,
@@ -481,7 +482,7 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
         bar.apply()
     }
 
-    func finishVoiceBeforeSubmit() async {
+    func finishVoiceBeforeSubmit(stopPath: TelemetryTag.StopPath) async {
         guard let manager = current?.voiceInputManager else { return }
         await ComposerShared.finishOwnedVoiceInputBeforeSubmit(
             manager: manager,
@@ -490,7 +491,8 @@ final class ChatComposerOwner: UIViewController, ComposerBarHosting {
             getTextBeforeRecording: prefixAccess.get,
             setTextBeforeRecording: prefixAccess.set,
             setSuppressKeyboard: suppressAccess.set,
-            restoreKeyboard: false
+            restoreKeyboard: false,
+            stopPath: stopPath
         )
     }
 

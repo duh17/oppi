@@ -67,7 +67,7 @@ extension ComposerBarController {
             let wasSuppressed = host?.content.suppressKeyboard ?? false
             let voiceState = manager.state
             Task { @MainActor in
-                await self.host?.finishVoiceBeforeSubmit()
+                await self.host?.finishVoiceBeforeSubmit(stopPath: .stop)
                 self.host?.setSuppressKeyboard(
                     ComposerPolicy.suppressKeyboardAfterSend(
                         voiceState: voiceState,
