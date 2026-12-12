@@ -45,8 +45,8 @@
     "koreaAgeRatingOverride": "NONE"
   },
   "appStoreVersion": {
-    "copyright": "2026 Chaos Donkey",
-    "releaseType": "MANUAL"
+    "$comment": "No releaseType here: `app-store-version.ts submit` sets each version to release after approval, no earlier than the next Tuesday 09:00 Pacific (SCHEDULED with earliestReleaseDate), and `hold-release` switches an unapproved version to MANUAL at the Wednesday 18:00 cutoff (owner, 2026-12-12). Phased release stays off.",
+    "copyright": "2026 Chaos Donkey"
   },
   "appStoreVersionLocalization": {
     "keywords": "pi,ai,agent,coding,terminal,automation,ssh,llm,developer,code review,git,self-hosted,shell,scheduler",

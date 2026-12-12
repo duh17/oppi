@@ -7,7 +7,8 @@
  *   bun scripts/release/apple/app-store-version.ts rename   --from 1.1.2 --to 1.2 [--build 62] [--apply]
  *   bun scripts/release/apple/app-store-version.ts recreate --from 1.1.2 --to 1.2 [--build 62] [--apply]
  *   bun scripts/release/apple/app-store-version.ts attach   --version 1.2 --build 62 [--apply]
- *   bun scripts/release/apple/app-store-version.ts submit   --version 1.2.1 --build 64 [--apply]
+ *   bun scripts/release/apple/app-store-version.ts submit   --version 1.2.1 --build 64 [--release-at <iso>] [--apply]
+ *   bun scripts/release/apple/app-store-version.ts hold-release --version 1.2.1 [--apply]
  *
  * `show` is read-only: every App Store version of the app, the build attached to
  * each, and what each version holds (localizations and their fields, screenshot
@@ -23,10 +24,18 @@
  * `submit` sends a PREPARE_FOR_SUBMISSION version with its attached build to App
  * Review through the reviewSubmissions API. It runs only via `submit --apply`,
  * which runs only on the owner's explicit go; never run any `--apply` yourself.
+ * Before submitting it sets the version's release option to "after approval, no
+ * earlier than" (releaseType SCHEDULED) the next Tuesday 09:00 America/Los_Angeles,
+ * or `--release-at`. Phased release is never turned on here.
+ *
+ * `hold-release` is the Wednesday 18:00 guard: a submitted version that App Review
+ * has not approved yet is switched to manual release, so it cannot go out late in
+ * the week; the owner releases it the next Tuesday. An approved version is left alone.
  *
  * Without `--apply` every command prints the requests it would send and writes
- * nothing. Version writes touch only a version in PREPARE_FOR_SUBMISSION;
- * `submit` writes only a review submission for such a version.
+ * nothing. Version writes touch only a version in PREPARE_FOR_SUBMISSION, except
+ * `hold-release`, which changes only the release option of a version awaiting review;
+ * `submit` writes only that version's release option and a review submission for it.
  *
  * Endpoints and writable fields follow Apple's App Store Connect OpenAPI
  * specification (`AppStoreVersionUpdateRequest`, `AppStoreVersionCreateRequest`,
@@ -151,7 +160,7 @@ async function findVersion(appId: string, platform: string, versionString: strin
   const versions = await getAll(
     `/v1/apps/${appId}/appStoreVersions?filter[platform]=${platform}` +
       `&filter[versionString]=${encodeURIComponent(versionString)}` +
-      `&fields[appStoreVersions]=versionString,appVersionState,createdDate,platform`,
+      `&fields[appStoreVersions]=versionString,appVersionState,createdDate,platform,releaseType,earliestReleaseDate`,
   );
   return versions.data[0] ?? null;
 }
@@ -245,6 +254,60 @@ function printSummary(row: VersionSummary): void {
 // MARK: - Requests
 
 type Step = { what: string; method: "POST" | "PATCH" | "DELETE"; path: string; body?: Json };
+
+const RELEASE_ZONE = "America/Los_Angeles";
+
+/** Minutes America/Los_Angeles is ahead of UTC at `at` (negative: -480 standard, -420 daylight). */
+function zoneOffsetMinutes(at: Date): number {
+  const parts = Object.fromEntries(
+    new Intl.DateTimeFormat("en-US", {
+      timeZone: RELEASE_ZONE,
+      hourCycle: "h23",
+      year: "numeric",
+      month: "numeric",
+      day: "numeric",
+      hour: "numeric",
+      minute: "numeric",
+    })
+      .formatToParts(at)
+      .map((p) => [p.type, Number(p.value)]),
+  );
+  const asUtc = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute);
+  return Math.round((asUtc - at.getTime()) / 60_000);
+}
+
+/** The next Tuesday 09:00 America/Los_Angeles after `now`, as an ISO instant (App Store release slot). */
+export function nextReleaseSlot(now: Date): string {
+  for (let day = 0; day <= 7; day++) {
+    const probe = new Date(now.getTime() + day * 86_400_000);
+    const local = new Date(probe.getTime() + zoneOffsetMinutes(probe) * 60_000);
+    if (local.getUTCDay() !== 2) continue;
+    const nineLocal = Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), local.getUTCDate(), 9);
+    const slot = new Date(nineLocal - zoneOffsetMinutes(new Date(nineLocal)) * 60_000);
+    if (slot.getTime() > now.getTime()) return slot.toISOString().replace(".000Z", "Z");
+  }
+  throw new Error("no Tuesday within a week");
+}
+
+/** Version states App Review has approved; `hold-release` leaves these alone. */
+const APPROVED_STATES = new Set([
+  "ACCEPTED",
+  "PENDING_APPLE_RELEASE",
+  "PENDING_DEVELOPER_RELEASE",
+  "PROCESSING_FOR_DISTRIBUTION",
+  "READY_FOR_DISTRIBUTION",
+]);
+/** Submitted, not yet decided: the states `hold-release` switches to manual release. */
+const AWAITING_REVIEW_STATES = new Set(["WAITING_FOR_REVIEW", "IN_REVIEW", "READY_FOR_REVIEW", "WAITING_FOR_EXPORT_COMPLIANCE"]);
+
+function releaseOptionStep(versionId: string, attributes: Json, what: string): Step {
+  return {
+    what,
+    method: "PATCH",
+    path: `/v1/appStoreVersions/${versionId}`,
+    body: { data: { type: "appStoreVersions", id: versionId, attributes } },
+  };
+}
 
 function renameSteps(version: Json, to: string): Step[] {
   return [
@@ -538,9 +601,18 @@ async function cmdSubmit(bundleId: string, platform: string, options: Options, a
     hasItem = items.data.some((item: Json) => item.relationships?.appStoreVersion?.data?.id === version.id);
   }
 
+  const releaseAt = typeof options.options["release-at"] === "string" ? new Date(options.options["release-at"]) : null;
+  if (releaseAt && !(releaseAt.getTime() > Date.now())) die("--release-at must be a future ISO date-time.");
+  const earliestReleaseDate = releaseAt ? releaseAt.toISOString().replace(".000Z", "Z") : nextReleaseSlot(new Date());
+  const releaseStep = releaseOptionStep(
+    version.id,
+    { releaseType: "SCHEDULED", earliestReleaseDate },
+    `release after approval, no earlier than ${earliestReleaseDate}`,
+  );
+
   const placeholder = "<id from the POST above>";
   const plannedId = existing?.id ?? placeholder;
-  const plan: Step[] = [];
+  const plan: Step[] = [releaseStep];
   if (!existing) {
     plan.push({
       what: "create review submission",
@@ -569,6 +641,7 @@ async function cmdSubmit(bundleId: string, platform: string, options: Options, a
   printPlan(plan, apply);
   if (!apply) return;
 
+  await applySteps([releaseStep]);
   let reviewSubmissionId = existing?.id ?? null;
   if (!reviewSubmissionId) {
     process.stdout.write("POST /v1/reviewSubmissions (create) … ");
@@ -584,7 +657,36 @@ async function cmdSubmit(bundleId: string, platform: string, options: Options, a
   process.stdout.write(`PATCH /v1/reviewSubmissions/${reviewSubmissionId} (submit) … `);
   await asc("PATCH", `/v1/reviewSubmissions/${reviewSubmissionId}`, reviewSubmissionSubmitBody(reviewSubmissionId));
   console.log("ok");
-  console.log(`Submitted ${versionString} (build ${buildNumber}) for App Review.`);
+  console.log(`Submitted ${versionString} (build ${buildNumber}) for App Review; it releases after approval, no earlier than ${earliestReleaseDate}.`);
+}
+
+async function cmdHoldRelease(bundleId: string, platform: string, options: Options, apply: boolean): Promise<void> {
+  const versionString = opt(options, "version");
+  const app = await findApp(bundleId);
+  const version = (await findVersion(app.id, platform, versionString)) ?? die(`No ${platform} App Store version ${versionString}.`);
+  const state = String(version.attributes?.appVersionState);
+  const releaseType = String(version.attributes?.releaseType);
+  if (APPROVED_STATES.has(state)) {
+    console.log(`${versionString} is ${state}: approved, release option ${releaseType} left alone.`);
+    return;
+  }
+  if (!AWAITING_REVIEW_STATES.has(state)) {
+    console.log(`${versionString} is ${state}: not awaiting review, nothing to hold.`);
+    return;
+  }
+  if (releaseType === "MANUAL") {
+    console.log(`${versionString} is ${state} and already on manual release.`);
+    return;
+  }
+  const step = releaseOptionStep(
+    version.id,
+    { releaseType: "MANUAL", earliestReleaseDate: null },
+    `switch ${versionString} (${state}) to manual release`,
+  );
+  printPlan([step], apply);
+  if (!apply) return;
+  await applySteps([step]);
+  console.log(`HELD: ${versionString} was ${state} at the Wednesday cutoff; it now waits for a manual release next Tuesday.`);
 }
 
 const HELP = `Usage:
@@ -593,7 +695,8 @@ const HELP = `Usage:
   bun scripts/release/apple/app-store-version.ts rename --from <current> --to <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts recreate --from <current> --to <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts attach --version <v> --build N [--apply]
-  bun scripts/release/apple/app-store-version.ts submit --version <v> --build N [--apply]
+  bun scripts/release/apple/app-store-version.ts submit --version <v> --build N [--release-at <iso>] [--apply]
+  bun scripts/release/apple/app-store-version.ts hold-release --version <v> [--apply]
 
 Print the requests and write nothing unless --apply is passed. Never run --apply
 yourself: dry runs only; submit --apply waits for the owner's explicit go.`;
@@ -624,13 +727,18 @@ async function main(): Promise<void> {
     case "submit":
       await cmdSubmit(bundleId, platform, { positionals, options }, apply);
       return;
+    case "hold-release":
+      await cmdHoldRelease(bundleId, platform, { positionals, options }, apply);
+      return;
     default:
       console.log(HELP);
       process.exit(command === "--help" || command === "-h" ? 0 : 1);
   }
 }
 
-main().catch((error) => {
-  console.error(error?.message || error);
-  process.exit(1);
-});
+if (import.meta.main) {
+  main().catch((error) => {
+    console.error(error?.message || error);
+    process.exit(1);
+  });
+}
