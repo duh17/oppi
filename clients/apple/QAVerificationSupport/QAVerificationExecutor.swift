@@ -178,7 +178,8 @@ final class QAVerificationExecutor {
             }
             let pngURL = directory.appendingPathComponent("\(self.receipt.journeyId)-\(name).png")
             let treeURL = directory.appendingPathComponent("\(self.receipt.journeyId)-\(name).txt")
-            let screenshot = self.app.screenshot()
+            // The screen's, not the app's: on a landscape iPad `app.screenshot()` loses most of the interface.
+            let screenshot = XCUIScreen.main.screenshot()
             do {
                 try screenshot.uprightPNG.write(to: pngURL, options: .atomic)
                 try self.app.debugDescription.write(to: treeURL, atomically: true, encoding: .utf8)

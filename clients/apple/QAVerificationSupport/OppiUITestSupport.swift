@@ -108,9 +108,11 @@ extension PreviewUITestCase where Self: XCTestCase {
         XCTAssertEqual(app.state, .runningForeground, "The app must still be running", file: file, line: line)
     }
 
-    /// Keeps a screenshot of the app's current state in the result bundle.
+    /// Keeps a screenshot of the screen's current state in the result bundle. The screen's, not
+    /// the app's: on a landscape iPad `app.screenshot()` cuts the portrait framebuffer with the
+    /// landscape frame, so most of the interface is gone and the rest lies sideways.
     func attachScreenshot(_ name: String) {
-        let attachment = XCTAttachment(uprightScreenshot: app.screenshot())
+        let attachment = XCTAttachment(uprightScreenshot: XCUIScreen.main.screenshot())
         attachment.name = name
         attachment.lifetime = .keepAlways
         add(attachment)
