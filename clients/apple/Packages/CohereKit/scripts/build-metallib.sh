@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Compiles OppiCore/Speech/Cohere/*.metal with Metal language 4.0 into a
-# separate Cohere.metallib so default.metallib stays compatible with pre-Metal-4
-# devices (e.g. A13 running SSHTerminalMetal.metal).
+# Compiles CohereKit/Sources/CohereKit/*.metal with Metal language 4.0 into a
+# separate Cohere.metallib so each host's default.metallib stays compatible with
+# pre-Metal-4 devices (e.g. A13 running SSHTerminalMetal.metal).
 set -euo pipefail
 
-SRC_DIR="$SRCROOT/OppiCore/Speech/Cohere"
+SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../Sources/CohereKit" && pwd)"
 OUT_PATH="${1:-$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Cohere.metallib}"
 WORK_DIR="$DERIVED_FILE_DIR/cohere-metal"
 

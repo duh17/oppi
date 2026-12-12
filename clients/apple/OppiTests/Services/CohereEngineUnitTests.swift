@@ -1,6 +1,7 @@
 import Foundation
 import Metal
 import Testing
+@testable import CohereKit
 @testable import Oppi
 
 @Suite("Cohere tokenizer")
@@ -432,30 +433,6 @@ struct CohereConverterHeaderTests {
         let window = [1669] + Array(Array(repeating: [13789, 13771, 761], count: 21).joined())
         let stop = (1 ... window.count).first { CohereDecoderRunner.isRepeating(Array(window.prefix($0))) }
         #expect(stop == 17)
-    }
-
-    @Test func locateMetallibReadsOnlyFromBundleAndIgnoresCurrentWorkingDirectory() throws {
-        let fm = FileManager.default
-        let tempDir = fm.temporaryDirectory.appendingPathComponent("cohere-metallib-\(UUID().uuidString)", isDirectory: true)
-        try fm.createDirectory(at: tempDir, withIntermediateDirectories: true)
-        defer { try? fm.removeItem(at: tempDir) }
-
-        let emptyBundleDir = tempDir.appendingPathComponent("Empty.bundle", isDirectory: true)
-        try fm.createDirectory(at: emptyBundleDir, withIntermediateDirectories: true)
-        let emptyBundle = try #require(Bundle(url: emptyBundleDir))
-
-        // Plant a Cohere.metallib in a separate directory and switch CWD there;
-        // locateMetallib must still refuse it and throw .metalLibraryNotFound.
-        let fakeCwdMetallib = tempDir.appendingPathComponent("Cohere.metallib")
-        try Data("fake".utf8).write(to: fakeCwdMetallib)
-
-        let previousCwd = fm.currentDirectoryPath
-        #expect(fm.changeCurrentDirectoryPath(tempDir.path))
-        defer { _ = fm.changeCurrentDirectoryPath(previousCwd) }
-
-        #expect(throws: CohereError.metalLibraryNotFound) {
-            _ = try CohereEngine.locateMetallib(in: emptyBundle)
-        }
     }
 
     @Test func converterChecksCancellationAndRemovesPartialDirectory() async throws {

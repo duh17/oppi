@@ -1,3 +1,4 @@
+import CohereKit
 import Foundation
 
 /// On-device Cohere transcription engine contract.
@@ -47,7 +48,10 @@ extension CohereEngineFactory {
             return (metal4: support.metal4, physicalMemory: support.physicalMemory)
         },
         load: { modelDirectory in
-            try await CohereEngine(modelDirectory: modelDirectory)
+            guard let metallibURL = Bundle.main.url(forResource: "Cohere", withExtension: "metallib") else {
+                throw CohereError.metalLibraryNotFound
+            }
+            return try await CohereEngine(modelDirectory: modelDirectory, metallibURL: metallibURL)
         },
         convert: { snapshot, output, progress in
             try CohereConverter.convert(

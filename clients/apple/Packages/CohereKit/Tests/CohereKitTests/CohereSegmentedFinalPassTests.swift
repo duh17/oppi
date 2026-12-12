@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import Oppi
+@testable import CohereKit
 
 @Suite("Cohere stretch planner")
 struct CohereStretchPlannerTests {

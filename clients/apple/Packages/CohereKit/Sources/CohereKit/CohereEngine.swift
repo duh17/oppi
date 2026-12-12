@@ -14,8 +14,9 @@ import Foundation
 import Metal
 import OSLog
 
-private let cohereEngineLogger = Logger(subsystem: "dev.chenda.Oppi", category: "CohereEngine")
+private let cohereEngineLogger = Logger(subsystem: "dev.chenda.CohereKit", category: "CohereEngine")
 
+@available(iOS 26, macOS 26, *)
 public actor CohereEngine: CohereLiveEngine {
     private struct LoadedComponents: @unchecked Sendable {
         let config: CohereConfig
@@ -67,13 +68,9 @@ public actor CohereEngine: CohereLiveEngine {
     public private(set) var lastTokenIDs: [[Int]] = []
 
     /// Loads a packed model directory produced by `CohereConverter` and prebuilds
-    /// every Metal 4 compute pipeline from `Cohere.metallib`.
-    public init(modelDirectory: URL) async throws {
-        try await self.init(modelDirectory: modelDirectory, metallibURL: nil)
-    }
-
-    internal init(modelDirectory: URL, metallibURL: URL?) async throws {
-        let queue = DispatchSerialQueue(label: "dev.chenda.Oppi.cohere-engine", qos: .userInitiated)
+    /// every Metal 4 compute pipeline from the metallib at `metallibURL`.
+    public init(modelDirectory: URL, metallibURL: URL) async throws {
+        let queue = DispatchSerialQueue(label: "dev.chenda.CohereKit.cohere-engine", qos: .userInitiated)
         let loaded: LoadedComponents = try await withCheckedThrowingContinuation { continuation in
             queue.async {
                 do {
@@ -97,7 +94,7 @@ public actor CohereEngine: CohereLiveEngine {
         self.wordTimer = loaded.wordTimer
     }
 
-    private static func loadComponents(modelDirectory: URL, metallibURL: URL?) throws -> LoadedComponents {
+    private static func loadComponents(modelDirectory: URL, metallibURL: URL) throws -> LoadedComponents {
         guard CohereDeviceSupport.current().metal4 else {
             throw CohereError.metal4Unsupported
         }
@@ -108,8 +105,7 @@ public actor CohereEngine: CohereLiveEngine {
             throw CohereError.metalCommandFailed("failed to create MTLCommandQueue")
         }
 
-        let resolvedMetallibURL = try metallibURL ?? Self.locateMetallib()
-        let library = try device.makeLibrary(URL: resolvedMetallibURL)
+        let library = try device.makeLibrary(URL: metallibURL)
 
         let config = try CohereConfig.load(from: modelDirectory)
         let tokenizer = try CohereTokenizer(directory: modelDirectory)
@@ -380,14 +376,5 @@ public actor CohereEngine: CohereLiveEngine {
             mode: mode,
             wordTimer: wordTimer
         )
-    }
-
-    // MARK: - Metallib discovery
-
-    internal static func locateMetallib(in bundle: Bundle = .main) throws -> URL {
-        if let url = bundle.url(forResource: "Cohere", withExtension: "metallib") {
-            return url
-        }
-        throw CohereError.metalLibraryNotFound
     }
 }

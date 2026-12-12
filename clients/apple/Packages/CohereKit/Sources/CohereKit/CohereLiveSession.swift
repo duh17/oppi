@@ -18,7 +18,7 @@
 
 import Dispatch
 import Foundation
-import Synchronization
+import os
 
 /// Output of one bounded-window encode + greedy decode pass on `CohereEngine`.
 public struct CohereWindowResult: Sendable {
@@ -260,7 +260,7 @@ public actor CohereLiveSession {
     public let maxNewTokens: Int
 
     /// Thread-safe audio inbox written from the non-actor capture tap and drained on the engine executor.
-    private let inbox = Mutex<[[Float]]>([])
+    private let inbox = OSAllocatedUnfairLock(initialState: [[Float]]())
 
     /// Audio from session sample `audioStart` on: the current window and what arrived since.
     /// Audio before the window is dropped, so a long take holds about one window, not the take.
@@ -322,7 +322,7 @@ public actor CohereLiveSession {
     ) {
         self.engine = engine
         self.executorQueue = engine.liveExecutorQueue
-            ?? DispatchSerialQueue(label: "dev.chenda.Oppi.cohere-live", qos: .userInitiated)
+            ?? DispatchSerialQueue(label: "dev.chenda.CohereKit.cohere-live", qos: .userInitiated)
         self.wordTimer = wordTimer
         self.config = config
         self.language = language

@@ -1,7 +1,7 @@
 import Foundation
-import Synchronization
+import os
 import Testing
-@testable import Oppi
+@testable import CohereKit
 
 // MARK: - Test Doubles
 
@@ -674,7 +674,7 @@ struct CohereLiveSessionTests {
 
     @Test("Re-base with fake word timer trims window to committed boundary + 0.8 s context")
     func rebaseWithFakeWordTimer() async throws {
-        let capturedWindows = Mutex<Int>(0)
+        let capturedWindows = OSAllocatedUnfairLock(initialState: 0)
         let engine = FakeLiveEngine { stepIdx, samples in
             let activations = CohereWindowActivations(
                 timingHidden: [Float](repeating: 0.1, count: 16),

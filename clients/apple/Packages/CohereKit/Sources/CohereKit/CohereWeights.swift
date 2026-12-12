@@ -36,15 +36,15 @@ import Metal
 
 // MARK: - BFloat16 helpers
 
-enum CohereBFloat16 {
+public enum CohereBFloat16 {
     @inline(__always)
-    static func toFloat(_ bits: UInt16) -> Float {
+    public static func toFloat(_ bits: UInt16) -> Float {
         Float(bitPattern: UInt32(bits) << 16)
     }
 
     /// IEEE 754 round-to-nearest-even conversion from Float32 to BFloat16.
     @inline(__always)
-    static func fromFloat(_ value: Float) -> UInt16 {
+    public static func fromFloat(_ value: Float) -> UInt16 {
         let bits = value.bitPattern
         if (bits & 0x7FFF_FFFF) > 0x7F80_0000 {
             return UInt16((bits >> 16) | 0x0040)
@@ -395,12 +395,12 @@ final class SafetensorsReader {
 /// The decoder's 8-bit weights: per-row symmetric int8 with one float32 scale per
 /// row, as Yuwp's `cohere_quantize_q8` (cohere-metal's `quantize_rows`) computes them
 /// on the GPU: `scale = max|w| / 127`, `q = clamp(rint(w * (127 / max|w|)), -127, 127)`.
-enum CohereInt8RowQuantizer {
-    struct QuantizedResult {
+public enum CohereInt8RowQuantizer {
+    public struct QuantizedResult {
         /// Row-major int8 weights (`rows * cols`).
-        let wq: [Int8]
+        public let wq: [Int8]
         /// One float32 scale per row.
-        let scales: [Float]
+        public let scales: [Float]
     }
 
     /// Quantizes one row of float32 weights into `q`, returning the row's scale.
@@ -419,7 +419,7 @@ enum CohereInt8RowQuantizer {
     }
 
     /// Quantizes a row-major `(rows, cols)` bfloat16 matrix.
-    static func quantize(bf16Weights: [UInt16], rows: Int, cols: Int) -> QuantizedResult {
+    public static func quantize(bf16Weights: [UInt16], rows: Int, cols: Int) -> QuantizedResult {
         precondition(bf16Weights.count == rows * cols)
         var wq = [Int8](repeating: 0, count: rows * cols)
         var scales = [Float](repeating: 0, count: rows)

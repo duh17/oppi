@@ -15,6 +15,7 @@
 //   CohereBench test-q8-kernel [--metallib <path>]
 
 import AVFoundation
+import CohereKit
 import Darwin
 import Foundation
 import Metal
@@ -439,9 +440,10 @@ func runWordTimes(
     metallibPath: String?
 ) async throws {
     let loadStart = CFAbsoluteTimeGetCurrent()
+    let metallibURL = try resolveBenchMetallibURL(explicitPath: metallibPath)
     let engine = try await CohereEngine(
         modelDirectory: URL(fileURLWithPath: modelPath),
-        metallibURL: metallibPath.map { URL(fileURLWithPath: $0) }
+        metallibURL: metallibURL
     )
     guard let timer = engine.wordTimer else {
         throw CohereError.missingWeight("timing-heads or alignment_tokenizer missing in \(modelPath)")
@@ -660,9 +662,10 @@ func runLive(
 
     let modelURL = URL(fileURLWithPath: modelPath)
     let loadStart = CFAbsoluteTimeGetCurrent()
+    let metallibURL = try resolveBenchMetallibURL(explicitPath: metallibPath)
     let engine = try await CohereEngine(
         modelDirectory: modelURL,
-        metallibURL: metallibPath.map { URL(fileURLWithPath: $0) }
+        metallibURL: metallibURL
     )
     let loadSec = CFAbsoluteTimeGetCurrent() - loadStart
     let resident = await engine.residentBytes

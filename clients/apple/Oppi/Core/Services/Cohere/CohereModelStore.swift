@@ -1,3 +1,4 @@
+import CohereKit
 import Foundation
 import Network
 import OSLog

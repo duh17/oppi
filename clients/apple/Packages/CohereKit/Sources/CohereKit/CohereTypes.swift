@@ -16,6 +16,7 @@ public struct CohereDeviceSupport: Sendable, Equatable {
         self.physicalMemory = physicalMemory
     }
 
+    @available(iOS 26, macOS 26, *)
     public static func current() -> Self {
         let supportsMetal4: Bool
         #if targetEnvironment(simulator)

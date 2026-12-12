@@ -29,7 +29,7 @@ Cohere Transcribe 2 On-Device Engine — Third-Party Notices
 
 - Upstream: https://github.com/duh17/yuwp
 - Reference revision: 4b3190e5d6a3337ea5bfe8b01eddabaffd0fd517
-- What Oppi ships: its Cohere Transcribe 2 engine (`OppiCore/Speech/Cohere/`), ported from Yuwp's `Sources/CohereTranscribe` (Metal kernels, front end, encoder and decoder graph layout, per-row int8 decoder step and prompt prefill, chunking, live re-decoding session, text agreement, and word timing) and adapted to run directly on Metal and Accelerate without MLX.
+- What Oppi ships: its Cohere Transcribe 2 engine (`Packages/CohereKit/Sources/CohereKit/`), ported from Yuwp's `Sources/CohereTranscribe` (Metal kernels, front end, encoder and decoder graph layout, per-row int8 decoder step and prompt prefill, chunking, live re-decoding session, text agreement, and word timing) and adapted to run directly on Metal and Accelerate without MLX.
 
 # swift-transformers (Apache License 2.0)
 

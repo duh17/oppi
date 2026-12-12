@@ -1,4 +1,5 @@
 @preconcurrency import AVFoundation
+import CohereKit
 import Foundation
 import os
 import OSLog

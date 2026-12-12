@@ -1,3 +1,4 @@
+import CohereKit
 import UIKit
 
 /// Settings > Voice & Dictation: how voice replies play, where dictation runs

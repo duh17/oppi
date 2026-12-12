@@ -1,4 +1,5 @@
 import AVFoundation
+import CohereKit
 import Foundation
 
 /// The one classifier from a thrown error to the catalog `error_kind`

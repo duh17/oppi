@@ -1,3 +1,4 @@
+import CohereKit
 import Foundation
 
 /// Integrity verification target for a downloaded Cohere snapshot file.

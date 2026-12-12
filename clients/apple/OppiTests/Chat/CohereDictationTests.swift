@@ -1,4 +1,5 @@
 import AVFoundation
+import CohereKit
 import CryptoKit
 import Foundation
 import Synchronization
@@ -3568,8 +3569,7 @@ struct CohereSessionTests {
         let store = try makeReadyStore(dir: dir)
 
         let fakeEngine = FakeCohereEngine(
-            result: .success("Ship it tonight, please."),
-            liveWordTimer: try CohereLiveTimingFixture.timer()
+            result: .success("Ship it tonight, please.")
         ) { _, _ in
             CohereWindowResult(text: "ship it tonight", tokens: [1, 2, 3])
         }
