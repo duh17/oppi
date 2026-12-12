@@ -15,6 +15,8 @@
  * for pricing only creates a free schedule when none exists; it refuses to touch
  * a schedule that is not free. It manages no encryption declaration: the app's
  * Info.plist sets ITSAppUsesNonExemptEncryption to NO (see clients/apple/project.yml).
+ * `appStoreVersionLocalization.whatsNew` is written only when the desired-state
+ * file names it; absent leaves the current What's New in This Version untouched.
  *
  * `<FILL: label>` placeholders in text fields are filled from an untracked JSON
  * object keyed by label (ASC_LISTING_FILLS, default
@@ -59,6 +61,7 @@ const LIMITS: Record<string, { max: number; unit: "chars" | "bytes" }> = {
   "appStoreVersionLocalization.description": { max: 4000, unit: "chars" },
   "appStoreVersionLocalization.keywords": { max: 100, unit: "chars" },
   "appStoreVersionLocalization.promotionalText": { max: 170, unit: "chars" },
+  "appStoreVersionLocalization.whatsNew": { max: 4000, unit: "chars" },
   "appStoreReviewDetail.notes": { max: 4000, unit: "bytes" },
 };
 

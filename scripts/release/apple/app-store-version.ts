@@ -3,26 +3,35 @@
  * app-store-version.ts — Carry the next release's App Store version in App Store Connect.
  *
  *   bun scripts/release/apple/app-store-version.ts show
+ *   bun scripts/release/apple/app-store-version.ts create   --version 1.2.1 [--build 64] [--apply]
  *   bun scripts/release/apple/app-store-version.ts rename   --from 1.1.2 --to 1.2 [--build 62] [--apply]
  *   bun scripts/release/apple/app-store-version.ts recreate --from 1.1.2 --to 1.2 [--build 62] [--apply]
  *   bun scripts/release/apple/app-store-version.ts attach   --version 1.2 --build 62 [--apply]
+ *   bun scripts/release/apple/app-store-version.ts submit   --version 1.2.1 --build 64 [--apply]
  *
  * `show` is read-only: every App Store version of the app, the build attached to
  * each, and what each version holds (localizations and their fields, screenshot
  * sets, review detail). Read it before deciding whether to rename the version
  * that was never submitted or to delete it and create a new one.
  *
- * `rename` PATCHes the version's versionString, which keeps its localizations,
- * screenshots and review detail. `recreate` DELETEs the version and POSTs a new
- * one, which loses them. Both then attach `--build` when given; `attach` only
- * moves the build relationship.
+ * `create` POSTs a new version when neither it nor another editable version
+ * exists, then attaches `--build` when given. `rename` PATCHes the version's
+ * versionString, which keeps its localizations, screenshots and review detail.
+ * `recreate` DELETEs the version and POSTs a new one, which loses them. Both
+ * then attach `--build` when given; `attach` only moves the build relationship.
+ *
+ * `submit` sends a PREPARE_FOR_SUBMISSION version with its attached build to App
+ * Review through the reviewSubmissions API. It runs only via `submit --apply`,
+ * which runs only on the owner's explicit go; never run any `--apply` yourself.
  *
  * Without `--apply` every command prints the requests it would send and writes
- * nothing. Writes touch only a version in PREPARE_FOR_SUBMISSION; submission is
- * never part of this script.
+ * nothing. Version writes touch only a version in PREPARE_FOR_SUBMISSION;
+ * `submit` writes only a review submission for such a version.
  *
  * Endpoints and writable fields follow Apple's App Store Connect OpenAPI
- * specification (`AppStoreVersionUpdateRequest` and `AppStoreVersionCreateRequest`).
+ * specification (`AppStoreVersionUpdateRequest`, `AppStoreVersionCreateRequest`,
+ * `ReviewSubmissionCreateRequest`, `ReviewSubmissionItemCreateRequest` and
+ * `ReviewSubmissionUpdateRequest`).
  * Auth is the same as asc.ts: ASC_KEY_ID / ~/.appstoreconnect/key_id,
  * ASC_ISSUER_ID / ~/.appstoreconnect/issuer_id, ASC_KEY_PATH / AuthKey_<KEY_ID>.p8.
  */
@@ -36,6 +45,15 @@ const DEFAULT_PLATFORM = "IOS";
 
 /** The only state these commands write: a version nobody has submitted. */
 const EDITABLE_STATE = "PREPARE_FOR_SUBMISSION";
+
+/** Version states in which the metadata can still change; a second one blocks `create`. */
+const EDITABLE_STATES = new Set([
+  "PREPARE_FOR_SUBMISSION",
+  "DEVELOPER_REJECTED",
+  "REJECTED",
+  "METADATA_REJECTED",
+  "INVALID_BINARY",
+]);
 
 type Json = any;
 
@@ -138,6 +156,12 @@ async function findVersion(appId: string, platform: string, versionString: strin
   return versions.data[0] ?? null;
 }
 
+/** Another version that is still editable; `create` refuses to add a second one. */
+async function findEditableVersion(appId: string, platform: string): Promise<Json | null> {
+  const versions = await listVersions(appId, platform);
+  return versions.find((version) => EDITABLE_STATES.has(String(version.attributes?.appVersionState))) ?? null;
+}
+
 async function findBuild(appId: string, buildNumber: string): Promise<Json> {
   const builds = await asc(
     "GET",
@@ -153,6 +177,12 @@ async function buildAttachedVersion(buildId: string): Promise<Json | null> {
     "GET",
     `/v1/builds/${buildId}/appStoreVersion?fields[appStoreVersions]=versionString,appVersionState`,
   );
+  return linked.data ?? null;
+}
+
+/** The build a version has attached, if any. */
+async function versionBuild(versionId: string): Promise<Json | null> {
+  const linked = await asc("GET", `/v1/appStoreVersions/${versionId}/build?fields[builds]=version`);
   return linked.data ?? null;
 }
 
@@ -227,6 +257,21 @@ function renameSteps(version: Json, to: string): Step[] {
   ];
 }
 
+function createStep(appId: string, platform: string, versionString: string): Step {
+  return {
+    what: `create ${versionString}`,
+    method: "POST",
+    path: "/v1/appStoreVersions",
+    body: {
+      data: {
+        type: "appStoreVersions",
+        attributes: { platform, versionString },
+        relationships: { app: { data: { type: "apps", id: appId } } },
+      },
+    },
+  };
+}
+
 function recreateSteps(appId: string, version: Json, to: string): Step[] {
   return [
     {
@@ -234,18 +279,7 @@ function recreateSteps(appId: string, version: Json, to: string): Step[] {
       method: "DELETE",
       path: `/v1/appStoreVersions/${version.id}`,
     },
-    {
-      what: `create ${to}`,
-      method: "POST",
-      path: "/v1/appStoreVersions",
-      body: {
-        data: {
-          type: "appStoreVersions",
-          attributes: { platform: String(version.attributes.platform ?? DEFAULT_PLATFORM), versionString: to },
-          relationships: { app: { data: { type: "apps", id: appId } } },
-        },
-      },
-    },
+    createStep(appId, String(version.attributes.platform ?? DEFAULT_PLATFORM), to),
   ];
 }
 
@@ -255,6 +289,34 @@ function attachStep(versionId: string, build: Json): Step {
     method: "PATCH",
     path: `/v1/appStoreVersions/${versionId}/relationships/build`,
     body: { data: { type: "builds", id: build.id } },
+  };
+}
+
+function reviewSubmissionCreateBody(appId: string, platform: string): Json {
+  return {
+    data: {
+      type: "reviewSubmissions",
+      attributes: { platform },
+      relationships: { app: { data: { type: "apps", id: appId } } },
+    },
+  };
+}
+
+function reviewSubmissionItemBody(submissionId: string, versionId: string): Json {
+  return {
+    data: {
+      type: "reviewSubmissionItems",
+      relationships: {
+        reviewSubmission: { data: { type: "reviewSubmissions", id: submissionId } },
+        appStoreVersion: { data: { type: "appStoreVersions", id: versionId } },
+      },
+    },
+  };
+}
+
+function reviewSubmissionSubmitBody(submissionId: string): Json {
+  return {
+    data: { type: "reviewSubmissions", id: submissionId, attributes: { submitted: true } },
   };
 }
 
@@ -413,13 +475,128 @@ async function cmdAttach(bundleId: string, platform: string, options: Options, a
   if (apply) await applySteps(steps);
 }
 
+async function cmdCreate(bundleId: string, platform: string, options: Options, apply: boolean): Promise<void> {
+  const versionString = opt(options, "version");
+  const buildNumber = typeof options.options.build === "string" ? options.options.build : undefined;
+  const app = await findApp(bundleId);
+  const existing = await findVersion(app.id, platform, versionString);
+  if (existing) {
+    die(`Version ${versionString} already exists (${existing.attributes.appVersionState}); rename or attach it instead.`);
+  }
+  const editable = await findEditableVersion(app.id, platform);
+  if (editable) {
+    die(
+      `Version ${editable.attributes.versionString} is ${editable.attributes.appVersionState}; rename it to ${versionString} instead of creating another version.`,
+    );
+  }
+
+  // The new version has no id yet, so any attachment means this build belongs to another version.
+  const build = buildNumber ? await checkBuild(app.id, buildNumber, "") : null;
+  const steps = [createStep(app.id, platform, versionString)];
+  console.log(`${bundleId} ${platform}: create ${versionString}`);
+  printStep(steps[0]);
+  if (build) {
+    console.log("Then attach the build to the id the POST returns:");
+    console.log("PATCH /v1/appStoreVersions/<id>/relationships/build");
+    printBody({ data: { type: "builds", id: build.id } });
+  }
+  console.log("");
+  if (!apply) {
+    console.log("Nothing written. Re-run with --apply to send these requests.");
+    return;
+  }
+
+  await applySteps(steps);
+  const created = (await findVersion(app.id, platform, versionString)) ?? die(`Version ${versionString} is missing after the write.`);
+  if (build) await applySteps([attachStep(created.id, build)]);
+}
+
+async function cmdSubmit(bundleId: string, platform: string, options: Options, apply: boolean): Promise<void> {
+  const versionString = opt(options, "version");
+  const buildNumber = opt(options, "build");
+  const app = await findApp(bundleId);
+  const version = await findVersion(app.id, platform, versionString);
+  if (!version) die(`No ${platform} App Store version ${versionString}.`);
+  requireEditable(version, `Version ${versionString}`);
+  const build = await versionBuild(version.id);
+  if (!build) die(`Version ${versionString} has no build attached; attach build ${buildNumber} first.`);
+  const attached = String(build.attributes?.version ?? "");
+  if (attached !== buildNumber) {
+    die(`Version ${versionString} has build ${attached} attached, not ${buildNumber}; attach the right build first.`);
+  }
+
+  const submissions = await getAll(
+    `/v1/apps/${app.id}/reviewSubmissions?filter[platform]=${platform}&filter[state]=READY_FOR_REVIEW` +
+      `&fields[reviewSubmissions]=state,platform&limit=50`,
+  );
+  const existing = submissions.data[0] ?? null;
+  let hasItem = false;
+  if (existing) {
+    const items = await getAll(
+      `/v1/reviewSubmissions/${existing.id}/items?fields[reviewSubmissionItems]=state,appStoreVersion&limit=50`,
+    );
+    hasItem = items.data.some((item: Json) => item.relationships?.appStoreVersion?.data?.id === version.id);
+  }
+
+  const placeholder = "<id from the POST above>";
+  const plannedId = existing?.id ?? placeholder;
+  const plan: Step[] = [];
+  if (!existing) {
+    plan.push({
+      what: "create review submission",
+      method: "POST",
+      path: "/v1/reviewSubmissions",
+      body: reviewSubmissionCreateBody(app.id, platform),
+    });
+  }
+  if (!hasItem) {
+    plan.push({
+      what: `add version ${versionString}`,
+      method: "POST",
+      path: "/v1/reviewSubmissionItems",
+      body: reviewSubmissionItemBody(plannedId, version.id),
+    });
+  }
+  plan.push({
+    what: "submit for App Review",
+    method: "PATCH",
+    path: `/v1/reviewSubmissions/${plannedId}`,
+    body: reviewSubmissionSubmitBody(plannedId),
+  });
+
+  console.log(`${bundleId} ${platform}: submit ${versionString} with build ${buildNumber}`);
+  if (existing) console.log(`Reusing READY_FOR_REVIEW review submission ${existing.id}.`);
+  printPlan(plan, apply);
+  if (!apply) return;
+
+  let reviewSubmissionId = existing?.id ?? null;
+  if (!reviewSubmissionId) {
+    process.stdout.write("POST /v1/reviewSubmissions (create) … ");
+    const created = await asc("POST", "/v1/reviewSubmissions", reviewSubmissionCreateBody(app.id, platform));
+    reviewSubmissionId = created?.data?.id ?? die("ASC did not return the new review submission id.");
+    console.log(`created ${reviewSubmissionId}`);
+  }
+  if (!hasItem) {
+    process.stdout.write(`POST /v1/reviewSubmissionItems (add ${versionString}) … `);
+    await asc("POST", "/v1/reviewSubmissionItems", reviewSubmissionItemBody(reviewSubmissionId, version.id));
+    console.log("created");
+  }
+  process.stdout.write(`PATCH /v1/reviewSubmissions/${reviewSubmissionId} (submit) … `);
+  await asc("PATCH", `/v1/reviewSubmissions/${reviewSubmissionId}`, reviewSubmissionSubmitBody(reviewSubmissionId));
+  console.log("ok");
+  console.log(`Submitted ${versionString} (build ${buildNumber}) for App Review.`);
+}
+
 const HELP = `Usage:
   bun scripts/release/apple/app-store-version.ts show [--bundle-id <id>] [--platform IOS]
+  bun scripts/release/apple/app-store-version.ts create --version <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts rename --from <current> --to <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts recreate --from <current> --to <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts attach --version <v> --build N [--apply]
+  bun scripts/release/apple/app-store-version.ts submit --version <v> --build N [--apply]
 
-Print the requests and write nothing unless --apply is passed.`;
+Print the requests and write nothing unless --apply is passed. Never run --apply
+yourself: dry runs only; submit --apply waits for the owner's explicit go.`;
 
 async function main(): Promise<void> {
   const { positionals, options } = parseArgs(process.argv.slice(2));
@@ -440,6 +617,12 @@ async function main(): Promise<void> {
       return;
     case "attach":
       await cmdAttach(bundleId, platform, { positionals, options }, apply);
+      return;
+    case "create":
+      await cmdCreate(bundleId, platform, { positionals, options }, apply);
+      return;
+    case "submit":
+      await cmdSubmit(bundleId, platform, { positionals, options }, apply);
       return;
     default:
       console.log(HELP);
