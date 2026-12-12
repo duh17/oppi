@@ -10,11 +10,17 @@
 // committed audio) and force-committing when it reaches the cap. When a word
 // timer is attached, the boundary is where the timing heads place the end of
 // the committed text in the window; without a timer, the window drains at the
-// cap. A pause commits nothing, and once the window holds no speech the step
-// decodes nothing at all. Until the take's first commit, a window holds speech
-// only once two steps (320 ms) of contiguous audio are over the gate: a take
-// opens on near-silence (mic warm-up, the headset route switching, the ready
-// haptic), where a loud slice or two apart make the decoder write words nobody said.
+// cap. Until the take's first commit, a window holds speech only once two steps
+// (320 ms) of contiguous audio are over the RMS gate: a take opens on near-silence
+// (mic warm-up, the headset route switching, the ready haptic), where a loud slice
+// or two apart make the decoder write words nobody said.
+//
+// After the first commit, a Silero VAD stream decides mid-take pauses. Twenty-five
+// 36 ms frames below `offThreshold` (900 ms) stop decoding; three frames at or
+// above `onThreshold` (108 ms) start it again from a 400 ms pre-roll before the
+// detected onset, so a quiet headset's first consonant is kept. Entering a pause
+// commits only the held-back units two decodes already agreed on; the rest stays
+// on screen but leaves agreement, and stop while paused decodes nothing.
 
 import Dispatch
 import Foundation
@@ -76,6 +82,34 @@ public extension CohereLiveEngine {
     nonisolated var liveWordTimer: (any CohereLiveWordTiming)? { nil }
 }
 
+/// The Silero pause decision: a two-state hysteresis over 36 ms speech probabilities.
+public struct CoherePauseDetection: Sendable, Equatable {
+    /// A speaking take pauses after this many consecutive frames below `offThreshold`.
+    /// 25 frames (900 ms): the replay's 15-frame (540 ms) first cut paused in this
+    /// speaker's natural 0.7–1 s gaps and lost live words on the clean and HFP sets.
+    public var offFrames: Int
+    public var offThreshold: Float
+    /// A paused take resumes after this many consecutive frames at or above `onThreshold`.
+    public var onFrames: Int
+    public var onThreshold: Float
+    /// Audio kept before the resume onset, so a quiet or voiceless first sound is not clipped.
+    public var preRollSec: Double
+
+    public init(
+        offFrames: Int = 25,
+        offThreshold: Float = 0.35,
+        onFrames: Int = 3,
+        onThreshold: Float = 0.50,
+        preRollSec: Double = 0.40
+    ) {
+        self.offFrames = offFrames
+        self.offThreshold = offThreshold
+        self.onFrames = onFrames
+        self.onThreshold = onThreshold
+        self.preRollSec = preRollSec
+    }
+}
+
 /// Configuration for `CohereLiveSession`.
 public struct CohereLiveConfig: Sendable, Equatable {
     /// Default RMS speech-gate threshold. Yuwp's 0.010 fallback starves quiet Bluetooth HFP
@@ -108,6 +142,8 @@ public struct CohereLiveConfig: Sendable, Equatable {
     /// is at least this: its text is not shown and not applied to agreement. 0.8 is the
     /// shipped default; nil turns the rule off (the bench baseline).
     public var stepCTCBlankVeto: Double?
+    /// The Silero pause rule. Inert unless the session has a `CohereLiveVoiceActivity`.
+    public var pauseDetection: CoherePauseDetection
 
     public init(
         windowSec: Double = 2.0,
@@ -117,7 +153,8 @@ public struct CohereLiveConfig: Sendable, Equatable {
         speechRMSThreshold: Float = Self.defaultSpeechRMSThreshold,
         minimumCommitSpeechSec: Double = 0.5,
         collectStepEvidence: Bool = false,
-        stepCTCBlankVeto: Double? = Self.defaultStepCTCBlankVeto
+        stepCTCBlankVeto: Double? = Self.defaultStepCTCBlankVeto,
+        pauseDetection: CoherePauseDetection = CoherePauseDetection()
     ) {
         self.windowSec = windowSec
         self.contextSec = contextSec
@@ -127,6 +164,7 @@ public struct CohereLiveConfig: Sendable, Equatable {
         self.minimumCommitSpeechSec = minimumCommitSpeechSec
         self.collectStepEvidence = collectStepEvidence
         self.stepCTCBlankVeto = stepCTCBlankVeto
+        self.pauseDetection = pauseDetection
     }
 }
 
@@ -231,6 +269,11 @@ public struct CohereLiveMetrics: Sendable, Equatable {
     public var speechRatio: Double?
     /// Decode steps the whole-window CTC blank veto suppressed.
     public var vetoedSteps: Int
+    /// 36 ms frames the voice-activity model scored, and their inference time.
+    public var voiceActivityFrames: Int
+    public var voiceActivityMs: Double
+    /// Cadence steps the session ran (decoded or skipped), for per-step costs.
+    public var stepCount: Int
 
     public init(
         decodeStepLatenciesMs: [Double] = [],
@@ -244,7 +287,10 @@ public struct CohereLiveMetrics: Sendable, Equatable {
         firstCommittedWallMs: Double? = nil,
         retractedWords: Int = 0,
         speechRatio: Double? = nil,
-        vetoedSteps: Int = 0
+        vetoedSteps: Int = 0,
+        voiceActivityFrames: Int = 0,
+        voiceActivityMs: Double = 0,
+        stepCount: Int = 0
     ) {
         self.decodeStepLatenciesMs = decodeStepLatenciesMs
         self.stepP50Ms = stepP50Ms
@@ -258,6 +304,9 @@ public struct CohereLiveMetrics: Sendable, Equatable {
         self.retractedWords = retractedWords
         self.speechRatio = speechRatio
         self.vetoedSteps = vetoedSteps
+        self.voiceActivityFrames = voiceActivityFrames
+        self.voiceActivityMs = voiceActivityMs
+        self.stepCount = stepCount
     }
 
     public static func percentile(_ values: [Double], _ p: Double) -> Double? {
@@ -286,9 +335,30 @@ public actor CohereLiveSession {
         let start: Int
         let end: Int
         let samples: Int
+        /// A frame the voice-activity model scored as speech, rather than a slice over the RMS gate.
+        var voice = false
+    }
+
+    private enum PauseState {
+        case speaking
+        case paused
+    }
+
+    /// The last commit-eligible decode, kept until the next decode or skipped step so an
+    /// agreed held-back tail can be committed with its timing when a pause starts.
+    private struct LastDecode {
+        let hypothesis: String
+        let unitStarts: [Int]
+        let uncommittedStartUnit: Int
+        let windowStart: Int
+        let audioEnd: Int
+        let activations: CohereWindowActivations?
+        let timed: TimedSplit?
+        let timingRan: Bool
     }
 
     private let engine: any CohereLiveEngine
+    private let voiceActivity: (any CohereLiveVoiceActivity)?
     private let executorQueue: DispatchSerialQueue
     private let wordTimer: (any CohereLiveWordTiming)?
     private let externalStepVeto: (any CohereLiveStepVeto)?
@@ -303,6 +373,8 @@ public actor CohereLiveSession {
     /// Contiguous gate-passing audio a window needs before it decodes, until the first
     /// commit: two steps.
     private let minimumOpeningSpeechRun: Int
+    /// Audio kept before a resume onset.
+    private let preRollSamples: Int
     /// Generated-token cap for one live decode.
     public let maxNewTokens: Int
 
@@ -320,6 +392,19 @@ public actor CohereLiveSession {
     private var backlogPendingSamples = 0
     /// Session sample up to which a step (or a skipped backlog) has taken in the audio.
     private var steppedEnd = 0
+    /// The Silero stream's state machine and its unprocessed frame tail.
+    private var pauseState: PauseState = .speaking
+    private var pauseEntryPending = false
+    private var resumeOnsetSample: Int?
+    private var voiceActivityLeftover: [Float] = []
+    private var voiceActivityFrameStart = 0
+    private var pauseSilentFrames = 0
+    private var pauseSpeechFrames = 0
+    private var pauseSpeechRunStart = 0
+    /// The last commit-eligible decode, for committing its agreed tail at a pause.
+    private var lastDecode: LastDecode?
+    private var voiceActivityFrames = 0
+    private var voiceActivityMs = 0.0
     /// Audio position where the committed text ends, from the timing heads.
     private var boundary = 0
     /// Middle of the last committed word in seconds: a unit a later window starts before it is context.
@@ -368,9 +453,12 @@ public actor CohereLiveSession {
         language: String?,
         mode: String = "clean",
         wordTimer: (any CohereLiveWordTiming)? = nil,
-        externalStepVeto: (any CohereLiveStepVeto)? = nil
+        externalStepVeto: (any CohereLiveStepVeto)? = nil,
+        voiceActivity: (any CohereLiveVoiceActivity)? = nil
     ) {
         self.engine = engine
+        // The session's own stream: a fresh one for each session.
+        self.voiceActivity = voiceActivity
         self.executorQueue = engine.liveExecutorQueue
             ?? DispatchSerialQueue(label: "dev.chenda.CohereKit.cohere-live", qos: .userInitiated)
         self.wordTimer = wordTimer
@@ -385,6 +473,7 @@ public actor CohereLiveSession {
         self.contextSamples = max(0, Int((config.contextSec * sampleRate).rounded()))
         self.minimumCommitSpeechSamples = max(0, Int((config.minimumCommitSpeechSec * sampleRate).rounded()))
         self.minimumOpeningSpeechRun = 2 * stepSamples
+        self.preRollSamples = max(0, Int((config.pauseDetection.preRollSec * sampleRate).rounded()))
         self.maxNewTokens = max(32, Int(config.windowSec * 32))
 
         // Explicit Chinese/Japanese sessions use character mode; auto (nil) and all other
@@ -452,6 +541,14 @@ public actor CohereLiveSession {
         backlogPendingSamples = 0
         let end = audioEnd
         steppedEnd = end
+        // Audio skipped without a step cannot be a mid-take pause: the next step decodes
+        // the newest window as it would after one.
+        pauseState = .speaking
+        pauseEntryPending = false
+        resumeOnsetSample = nil
+        lastDecode = nil
+        pauseSilentFrames = 0
+        pauseSpeechFrames = 0
         if end - windowStart > windowSamples {
             windowStart = end - windowSamples
         }
@@ -527,7 +624,10 @@ public actor CohereLiveSession {
         pendingSamples = 0
         backlogPendingSamples = 0
         steppedEnd = audioEnd
-        if unseen, hasSpeech {
+        if pauseState == .paused {
+            // No catch-up decode over a pause: commit only what agreement already settled.
+            _ = settlePauseEntry()
+        } else if unseen, hasSpeech {
             lastStepResult = try await decodeStep(coalescedSteps: 0)
         }
         let text = settledText()
@@ -567,7 +667,10 @@ public actor CohereLiveSession {
             firstCommittedWallMs: firstCommittedWallMs,
             retractedWords: agreement.retractedUnits,
             speechRatio: audioEnd > 0 ? Double(speechSampleCount) / Double(audioEnd) : nil,
-            vetoedSteps: vetoedSteps
+            vetoedSteps: vetoedSteps,
+            voiceActivityFrames: voiceActivityFrames,
+            voiceActivityMs: voiceActivityMs,
+            stepCount: stepIndex
         )
     }
 
@@ -621,6 +724,91 @@ public actor CohereLiveSession {
                 judgeGateSlice()
             }
         }
+
+        scoreVoiceActivity(audioChunk)
+    }
+
+    /// Feeds the voice-activity stream every complete 36 ms frame, in session order.
+    private func scoreVoiceActivity(_ audioChunk: [Float]) {
+        guard voiceActivity != nil else { return }
+        voiceActivityLeftover.append(contentsOf: audioChunk)
+        var offset = 0
+        while voiceActivityLeftover.count - offset >= CohereSileroVAD.frameSamples {
+            let frame = Array(voiceActivityLeftover[offset ..< offset + CohereSileroVAD.frameSamples])
+            scoreVoiceActivityFrame(frame, at: voiceActivityFrameStart)
+            voiceActivityFrameStart += CohereSileroVAD.frameSamples
+            offset += CohereSileroVAD.frameSamples
+        }
+        if offset > 0 {
+            voiceActivityLeftover.removeFirst(offset)
+        }
+    }
+
+    /// Advances the speaking/paused hysteresis with one frame's speech probability.
+    private func scoreVoiceActivityFrame(_ frame: [Float], at start: Int) {
+        guard let voiceActivity else { return }
+        let inferenceStart = CFAbsoluteTimeGetCurrent()
+        let probability: Float
+        do {
+            probability = try voiceActivity.probability(for: frame)
+        } catch {
+            // A failed score is neither speech nor silence: the frame changes nothing.
+            return
+        }
+        voiceActivityMs += (CFAbsoluteTimeGetCurrent() - inferenceStart) * 1_000
+        voiceActivityFrames += 1
+
+        let detection = config.pauseDetection
+        guard agreement.committedUnitCount > 0 else {
+            pauseSilentFrames = 0
+            pauseSpeechFrames = 0
+            return
+        }
+        let muted = gateMuted.overlaps(start ..< start + CohereSileroVAD.frameSamples)
+        let speech = muted ? 0 : probability
+        if speech >= detection.onThreshold {
+            // Speech the model hears is speech a window may decode and commit, even under the
+            // RMS gate: after a pause, quiet speech at -58 dBFS resumed the take but never
+            // reached the gate, so not one word of it was decoded.
+            speechLog.append(SpeechEntry(
+                start: start,
+                end: start + CohereSileroVAD.frameSamples,
+                samples: CohereSileroVAD.frameSamples,
+                voice: true
+            ))
+        }
+        switch pauseState {
+        case .speaking:
+            if speech < detection.offThreshold {
+                pauseSilentFrames += 1
+                if pauseSilentFrames >= max(1, detection.offFrames) {
+                    pauseSilentFrames = 0
+                    pauseSpeechFrames = 0
+                    pauseState = .paused
+                    pauseEntryPending = true
+                    // Start the stream again for the pause: Silero's recurrent state, carried
+                    // from the speech before it through a long silence, scores the next quiet
+                    // onset near 0 for seconds (replay: 2–3.5 s late at -50 dBFS), and the
+                    // first words after the pause would never be decoded.
+                    voiceActivity.reset()
+                }
+            } else {
+                pauseSilentFrames = 0
+            }
+        case .paused:
+            if speech >= detection.onThreshold {
+                if pauseSpeechFrames == 0 { pauseSpeechRunStart = start }
+                pauseSpeechFrames += 1
+                if pauseSpeechFrames >= max(1, detection.onFrames) {
+                    pauseSilentFrames = 0
+                    pauseSpeechFrames = 0
+                    pauseState = .speaking
+                    resumeOnsetSample = pauseSpeechRunStart
+                }
+            } else {
+                pauseSpeechFrames = 0
+            }
+        }
     }
 
     /// Passes the slice the gate has filled (a whole step, or what stop has of one) as speech
@@ -647,7 +835,7 @@ public actor CohereLiveSession {
     private func hasOpeningSpeechRun(in range: Range<Int>) -> Bool {
         var run = 0
         var runEnd = Int.min
-        for entry in speechLog {
+        for entry in speechLog where !entry.voice {
             let start = max(entry.start, range.lowerBound)
             let end = min(entry.end, range.upperBound)
             guard end > start else { continue }
@@ -658,15 +846,23 @@ public actor CohereLiveSession {
         return false
     }
 
-    /// Speech samples inside `range`, prorating chunks that straddle the edges.
+    /// Speech samples inside `range`, prorating chunks that straddle the edges: the larger of
+    /// what the RMS gate passed and what the voice-activity model heard, so audio both
+    /// accept counts once.
     private func speech(in range: Range<Int>) -> Int {
-        var total = 0
+        var gate = 0
+        var voice = 0
         for entry in speechLog {
             let overlap = min(entry.end, range.upperBound) - max(entry.start, range.lowerBound)
             guard overlap > 0 else { continue }
-            total += Int(Double(entry.samples) * Double(overlap) / Double(entry.end - entry.start))
+            let samples = Int(Double(entry.samples) * Double(overlap) / Double(entry.end - entry.start))
+            if entry.voice {
+                voice += samples
+            } else {
+                gate += samples
+            }
         }
-        return total
+        return max(gate, voice)
     }
 
     static func rms<S: Collection>(_ audio: S) -> Float where S.Element == Float {
@@ -687,6 +883,65 @@ public actor CohereLiveSession {
 
         if end - windowStart > windowSamples {
             windowStart = end - windowSamples
+        }
+
+        if pauseState == .paused {
+            let pauseTimedWords = settlePauseEntry()
+            // Keep a pre-roll of the audio before the pause as it slides forward: the
+            // resume window can then start before the first word without re-decoding
+            // anything already committed.
+            windowStart = max(boundary, max(audioStart, end - preRollSamples))
+            if end - windowStart > windowSamples {
+                windowStart = end - windowSamples
+            }
+            speechLog.removeAll { $0.end <= windowStart }
+            // Keep what a 2 s resume window can still hold: the committed words before
+            // the pause and the pre-roll. Dropping to `windowStart` here would throw the
+            // context away, and the first decode after the pause could not anchor.
+            let retainStart = max(audioStart, boundary - contextSamples, end - windowSamples)
+            if retainStart - audioStart >= windowSamples {
+                audio.removeFirst(retainStart - audioStart)
+                audioStart = retainStart
+            }
+            return CohereLiveStepResult(
+                stepIndex: currentIndex,
+                audioEndSample: end,
+                windowStartSample: windowStart,
+                windowEndSample: end,
+                boundarySample: boundary,
+                didDecode: false,
+                hypothesis: "",
+                committedText: agreement.committedText,
+                activeText: agreement.shownTail,
+                fullText: finalText(),
+                settledText: settledText(),
+                timedWords: pauseTimedWords,
+                stepWallSeconds: CFAbsoluteTimeGetCurrent() - stepStart,
+                coalescedSteps: coalescedSteps,
+                decodedTokenCount: 0
+            )
+        }
+
+        var pauseTimedWords: [CohereTimedWord] = []
+        if pauseEntryPending {
+            // Speech resumed before a paused step ran: settle the tail, then decode from
+            // the resume onset like any other step.
+            pauseTimedWords = settlePauseEntry()
+        }
+        if let onset = resumeOnsetSample {
+            resumeOnsetSample = nil
+            // The first decode after a pause needs the committed words before it to
+            // anchor on, and the pre-roll before the onset to keep its first consonant.
+            // Start at whichever is earlier; the window cap trims a long pause. Without
+            // a timed boundary there is nothing to anchor on, so keep just the pre-roll.
+            if boundary > 0 {
+                windowStart = max(audioStart, min(boundary - contextSamples, onset - preRollSamples))
+            } else {
+                windowStart = max(audioStart, onset - preRollSamples)
+            }
+            if end - windowStart > windowSamples {
+                windowStart = end - windowSamples
+            }
         }
 
         let heardSpeech = agreement.committedUnitCount > 0
@@ -763,6 +1018,7 @@ public actor CohereLiveSession {
             // so a later decode cannot commit words across the vetoed run. A later decode
             // still sees the vetoed audio as context, so a word at its end can be recovered.
             agreement.discardActiveTail()
+            lastDecode = nil
             let nextWindowStart = max(0, min(boundary - contextSamples, end - contextSamples))
             if nextWindowStart > windowStart {
                 windowStart = nextWindowStart
@@ -807,23 +1063,18 @@ public actor CohereLiveSession {
         var timingRan = false
         var stepTimedWords: [CohereTimedWord] = []
         let sampleRate = Double(CohereAudioFrontEnd.sampleRate)
-        let windowOffsetSec = Double(decodedStart) / sampleRate
 
         func timeHypothesis() -> TimedSplit? {
             guard !timingRan else { return timed }
             timingRan = true
-            guard let window = decoded.activations, let timer = wordTimer else { return nil }
-            let (targets, ends) = timer.targets(
-                hypothesis,
-                language: CohereTokenizer.promptLanguage(language),
-                endingAt: Self.comparableCount
+            let result = computeTimedSplit(
+                hypothesis: hypothesis,
+                activations: decoded.activations,
+                windowStart: decodedStart,
+                unitStarts: unitStarts
             )
-            let rawTiming = timer.time(targets, window: window)
-            let shiftedWords = rawTiming.words.map {
-                CohereTimedWord(text: $0.text, start: $0.start + windowOffsetSec, end: $0.end + windowOffsetSec)
-            }
-            stepTimedWords = shiftedWords
-            timed = TimedSplit(targets: targets, ends: ends, words: shiftedWords, total: unitStarts[units.count])
+            stepTimedWords = result.words
+            timed = result.split
             return timed
         }
 
@@ -849,31 +1100,30 @@ public actor CohereLiveSession {
         let added = agreement.committedUnitCount - before
 
         if added > 0 {
-            if firstCommittedAudioSeconds == nil, !agreement.committedText.isEmpty {
-                firstCommittedAudioSeconds = Double(end) / sampleRate
-                let elapsed = ContinuousClock.now - sessionStartTime
-                firstCommittedWallMs = Double(elapsed.components.seconds) * 1_000.0
-                    + Double(elapsed.components.attoseconds) / 1e15
-            }
             let committed = agreement.lastOverlap ..< (agreement.lastOverlap + added)
-            let newStart = unitStarts[committed.lowerBound]
-            let shift = committedPosition - newStart
-            if let split = timeHypothesis() {
-                let placed = Self.placeCommit(
-                    unitStarts: unitStarts,
-                    committed: committed,
-                    split: split,
-                    timedFrom: timedPosition - shift
-                )
-                if let last = placed.last {
-                    let sample = Int((last.end * sampleRate).rounded())
-                    boundary = max(boundary, min(end, sample))
-                    committedMiddle = (last.start + last.end) / 2
-                }
-                committedWords += placed.words
-                timedPosition = placed.timedThrough + shift
-            }
-            committedPosition += unitStarts[committed.upperBound] - newStart
+            recordCommittedUnits(
+                committed,
+                unitStarts: unitStarts,
+                audioEnd: end,
+                timeHypothesis: timeHypothesis
+            )
+        }
+        if enoughSpeech, agreement.hasAgreedUncommitted {
+            // A committing decode always sets agreement's held tail from this hypothesis
+            // (anchored, forced, or a held tail read again), so it is the snapshot a pause
+            // commits from.
+            lastDecode = LastDecode(
+                hypothesis: hypothesis,
+                unitStarts: unitStarts,
+                uncommittedStartUnit: agreement.lastOverlap + added,
+                windowStart: decodedStart,
+                audioEnd: end,
+                activations: timingRan ? nil : decoded.activations,
+                timed: timed,
+                timingRan: timingRan
+            )
+        } else {
+            lastDecode = nil
         }
 
         let nextWindowStart = max(0, min(boundary - contextSamples, end - contextSamples))
@@ -901,7 +1151,7 @@ public actor CohereLiveSession {
             activeText: agreement.shownTail,
             fullText: finalText(),
             settledText: settledText(),
-            timedWords: stepTimedWords,
+            timedWords: pauseTimedWords + stepTimedWords,
             timings: decoded.timings,
             stepWallSeconds: wallSeconds,
             coalescedSteps: coalescedSteps,
@@ -912,6 +1162,106 @@ public actor CohereLiveSession {
             ctcBlankMean: ctcBlank?.meanPosterior,
             vetoed: false
         )
+    }
+
+    /// Commits the agreed held-back tail when a pause starts, with the timing the last
+    /// decode already computed (or can still compute from its activations), then drops
+    /// whatever agreement had not settled. No decode runs over the pause.
+    /// Returns the newly committed words so the step can carry their timing.
+    private func settlePauseEntry() -> [CohereTimedWord] {
+        pauseEntryPending = false
+        guard agreement.committedUnitCount > 0 else {
+            lastDecode = nil
+            return []
+        }
+        let before = agreement.committedUnitCount
+        agreement.commitAgreedTail(droppingRemainder: true)
+        let added = agreement.committedUnitCount - before
+        var timedWords: [CohereTimedWord] = []
+        if added > 0, let decode = lastDecode {
+            let committed = decode.uncommittedStartUnit ..< (decode.uncommittedStartUnit + added)
+            timedWords = recordCommittedUnits(
+                committed,
+                unitStarts: decode.unitStarts,
+                audioEnd: decode.audioEnd
+            ) {
+                if decode.timingRan {
+                    return decode.timed
+                }
+                return computeTimedSplit(
+                    hypothesis: decode.hypothesis,
+                    activations: decode.activations,
+                    windowStart: decode.windowStart,
+                    unitStarts: decode.unitStarts
+                ).split
+            }
+        }
+        lastDecode = nil
+        return timedWords
+    }
+
+    private func computeTimedSplit(
+        hypothesis: String,
+        activations: CohereWindowActivations?,
+        windowStart: Int,
+        unitStarts: [Int]
+    ) -> (split: TimedSplit?, words: [CohereTimedWord]) {
+        guard let window = activations, let timer = wordTimer else { return (nil, []) }
+        let sampleRate = Double(CohereAudioFrontEnd.sampleRate)
+        let windowOffsetSec = Double(windowStart) / sampleRate
+        let (targets, ends) = timer.targets(
+            hypothesis,
+            language: CohereTokenizer.promptLanguage(language),
+            endingAt: Self.comparableCount
+        )
+        let rawTiming = timer.time(targets, window: window)
+        let shiftedWords = rawTiming.words.map {
+            CohereTimedWord(text: $0.text, start: $0.start + windowOffsetSec, end: $0.end + windowOffsetSec)
+        }
+        let split = TimedSplit(
+            targets: targets,
+            ends: ends,
+            words: shiftedWords,
+            total: unitStarts[unitStarts.count - 1]
+        )
+        return (split, shiftedWords)
+    }
+
+    @discardableResult
+    private func recordCommittedUnits(
+        _ committed: Range<Int>,
+        unitStarts: [Int],
+        audioEnd: Int,
+        timeHypothesis: () -> TimedSplit?
+    ) -> [CohereTimedWord] {
+        let sampleRate = Double(CohereAudioFrontEnd.sampleRate)
+        var words: [CohereTimedWord] = []
+        if firstCommittedAudioSeconds == nil, !agreement.committedText.isEmpty {
+            firstCommittedAudioSeconds = Double(audioEnd) / sampleRate
+            let elapsed = ContinuousClock.now - sessionStartTime
+            firstCommittedWallMs = Double(elapsed.components.seconds) * 1_000.0
+                + Double(elapsed.components.attoseconds) / 1e15
+        }
+        let newStart = unitStarts[committed.lowerBound]
+        let shift = committedPosition - newStart
+        if let split = timeHypothesis() {
+            let placed = Self.placeCommit(
+                unitStarts: unitStarts,
+                committed: committed,
+                split: split,
+                timedFrom: timedPosition - shift
+            )
+            if let last = placed.last {
+                let sample = Int((last.end * sampleRate).rounded())
+                boundary = max(boundary, min(audioEnd, sample))
+                committedMiddle = (last.start + last.end) / 2
+            }
+            words = placed.words
+            committedWords += placed.words
+            timedPosition = placed.timedThrough + shift
+        }
+        committedPosition += unitStarts[committed.upperBound] - newStart
+        return words
     }
 
     // MARK: - Committed Words in the Window (ported verbatim from Yuwp)

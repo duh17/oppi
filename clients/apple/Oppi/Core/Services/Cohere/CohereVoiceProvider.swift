@@ -12,6 +12,20 @@ private let cohereVoiceLogger = Logger(
     category: "CohereVoice"
 )
 
+/// Loaded once for the app, on first use off the main actor (`startLivePipeline`); each take
+/// gets its own stream. A missing or unreadable model keeps live decoding through pauses
+/// instead of failing.
+private let cohereSileroModel: CohereSileroVAD? = {
+    do {
+        return try CohereSileroVAD()
+    } catch {
+        cohereVoiceLogger.error(
+            "Silero VAD unavailable; live pauses keep decoding: \(error.localizedDescription, privacy: .public)"
+        )
+        return nil
+    }
+}()
+
 /// Thread-safe 16 kHz mono Float32 take buffer shared between the real-time audio
 /// tap (nonisolated), the live decode loop, and `CohereSession.stop()` on MainActor.
 final class CohereTakeSampleBuffer: Sendable {
@@ -140,7 +154,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
 
     static let defaultIdleUnloadTimeout: Duration = .seconds(120)
 
-    static let shared = CohereVoiceProvider()
+    static let shared = CohereVoiceProvider(voiceActivityFactory: { cohereSileroModel?.makeStream() })
 
     private let modelStore: CohereModelStore
     private let factory: CohereEngineFactory
@@ -155,6 +169,9 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private let captureFactory: ((CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine)?
     /// The device's preferred languages: what a mixed take's final pass may try for CJK speech.
     private let preferredLanguages: @Sendable () -> [String]
+    /// A new pause-scoring stream for each take; nil keeps decoding through pauses (tests, an
+    /// unavailable model). The app's shared provider streams the bundled Silero VAD.
+    private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
 
     private var loadedEngine: (any CohereTranscribing)?
     private var loadedModelDirectory: URL?
@@ -177,7 +194,8 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
         captureFactory: ((CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine)? = nil,
-        preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages }
+        preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
+        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil }
     ) {
         self.modelStore = modelStore
         self.factory = factory
@@ -191,6 +209,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         self.idleUnloadTimeout = idleUnloadTimeout
         self.captureFactory = captureFactory
         self.preferredLanguages = preferredLanguages
+        self.voiceActivityFactory = voiceActivityFactory
 
         modelStore.onWillDeleteModel = { [weak self] in
             self?.unloadEngine(reason: "model_deleted")
@@ -290,6 +309,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             appleOfflineFallback: appleOfflineFallback,
             stopLimits: stopLimits,
             captureFactory: captureFactory ?? Self.liveCaptureFactory(captureMode: context.captureMode),
+            voiceActivityFactory: voiceActivityFactory,
             onSessionEnded: { [weak self] in
                 self?.sessionDidEnd()
             }
@@ -582,6 +602,7 @@ final class CohereSession: VoiceTranscriptionSession {
     private let waitUntilAppActive: @MainActor () async -> Void
     private let appleOfflineFallback: AppleOfflineFallback
     private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
+    private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
     private let onSessionEnded: @MainActor () -> Void
 
     private let sampleBuffer = CohereTakeSampleBuffer()
@@ -654,6 +675,7 @@ final class CohereSession: VoiceTranscriptionSession {
         appleOfflineFallback: @escaping AppleOfflineFallback,
         stopLimits: StopLimits,
         captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine,
+        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
         onSessionEnded: @escaping @MainActor () -> Void
     ) {
         self.locale = locale
@@ -668,6 +690,7 @@ final class CohereSession: VoiceTranscriptionSession {
         self.appleOfflineFallback = appleOfflineFallback
         self.stopLimits = stopLimits
         self.captureFactory = captureFactory
+        self.voiceActivityFactory = voiceActivityFactory
         self.onSessionEnded = onSessionEnded
 
         let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self)
@@ -937,12 +960,18 @@ final class CohereSession: VoiceTranscriptionSession {
             return
         }
 
+        // The first take loads the voice-activity model: off the main actor.
+        let voiceActivityFactory = voiceActivityFactory
+        let voiceActivity = await Task.detached(priority: .userInitiated) { voiceActivityFactory() }.value
+        guard !stopped else { return }
+
         let live = CohereLiveSession(
             engine: engine,
             config: liveConfig,
             language: nil,
             mode: Self.transcriptMode,
-            wordTimer: wordTimer
+            wordTimer: wordTimer,
+            voiceActivity: voiceActivity
         )
         let (wakeupStream, wakeupContinuation) = AsyncStream.makeStream(
             of: Void.self,

@@ -20,6 +20,9 @@ let package = Package(
             // SwiftPM cannot pass `-std=metal4.0` to its shader processing. Consumers
             // compile these with scripts/build-metallib.sh and pass the URL to the engine.
             exclude: ["CohereDecoder.metal", "CohereEncoder.metal"],
+            // Silero VAD v6 (FluidInference Core ML conversion, MIT): the live session's
+            // pause decision. `CohereSileroVAD()` loads it. Notices in THIRD_PARTY_NOTICES.md.
+            resources: [.copy("Resources/silero_vad.mlmodelc")],
             // Accelerate's current BLAS interface (CohereAlignmentHeads' cblas_sgemm).
             // A Swift target's cSettings are forwarded to the Clang importer.
             cSettings: [.define("ACCELERATE_NEW_LAPACK")]

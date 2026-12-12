@@ -105,10 +105,69 @@ private struct FakeWordTimer: CohereLiveWordTiming {
     }
 }
 
+/// A deterministic 36 ms speech scorer: a frame carrying any audible sample is speech.
+private final class ToneVoiceActivity: CohereLiveVoiceActivity, @unchecked Sendable {
+    func reset() {}
+
+    private let audible: Float
+
+    init(audible: Float = 0.01) {
+        self.audible = audible
+    }
+
+    func probability(for frame: [Float]) throws -> Float {
+        frame.contains { abs($0) > audible } ? 1 : 0
+    }
+}
+
+/// A scorer whose every prediction fails.
+private final class FailingVoiceActivity: CohereLiveVoiceActivity, @unchecked Sendable {
+    func reset() {}
+
+    func probability(for frame: [Float]) throws -> Float {
+        throw CohereSileroVADError.inferenceFailed
+    }
+}
+
+/// Silero's measured lag in a stub: once a stream has heard speech and then silence, it
+/// scores every later frame as silence until it is reset.
+private final class LaggingVoiceActivity: CohereLiveVoiceActivity, @unchecked Sendable {
+    private var heardSpeech = false
+    private var lagging = false
+
+    func reset() {
+        heardSpeech = false
+        lagging = false
+    }
+
+    func probability(for frame: [Float]) throws -> Float {
+        guard frame.contains(where: { abs($0) > 0.01 }) else {
+            if heardSpeech { lagging = true }
+            return 0
+        }
+        heardSpeech = true
+        return lagging ? 0 : 1
+    }
+}
+
 private func makeToneSamples(count: Int, amplitude: Float) -> [Float] {
     guard count > 0 else { return [] }
     return (0 ..< count).map { i in
         amplitude * sin(2 * Float.pi * 440 * Float(i) / Float(CohereAudioFrontEnd.sampleRate))
+    }
+}
+
+// MARK: - Silero VAD resource
+
+@Suite("Cohere Silero VAD")
+struct CohereSileroVADTests {
+    @Test("The bundled model loads and scores a silent frame as non-speech")
+    func bundledModelLoads() throws {
+        let vad = try CohereSileroVAD().makeStream()
+        let probability = try vad.probability(
+            for: [Float](repeating: 0, count: CohereSileroVAD.frameSamples)
+        )
+        #expect(probability >= 0 && probability < 0.5)
     }
 }
 
@@ -227,6 +286,55 @@ struct CohereTextAgreementTests {
         #expect(agreement.settledText == "hello there how are you doing")
         #expect(agreement.committedText + agreement.shownTail == "hello there how are you doing")
         #expect(agreement.committedText.hasPrefix("hello there how"))
+    }
+
+    @Test func aPauseCommitsOnlyTheAgreedHeldTail() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("hello world") == "")
+        #expect(agreement.apply("hello world") == "hello")
+        #expect(agreement.hasAgreedUncommitted)
+        #expect(agreement.activeTail == "world")
+        #expect(agreement.commitAgreedTail(droppingRemainder: true) == "world")
+        #expect(agreement.committedText == "hello world")
+        #expect(agreement.shownText == "hello world")
+        #expect(!agreement.hasAgreedUncommitted)
+    }
+
+    @Test func aHeldTailReappearingWithoutAnAnchorStillAgrees() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("woman and bond.", forced: true) == "woman and")
+        #expect(agreement.activeTail == "bond.")
+        // The window now holds only "and", too little to anchor, but "bond." is back.
+        #expect(agreement.apply("and bond.") == "")
+        #expect(agreement.hasAgreedUncommitted)
+        #expect(agreement.commitAgreedTail(droppingRemainder: true) == "bond.")
+        #expect(agreement.committedText == "woman and bond.")
+    }
+
+    @Test func anUnanchoredDecodeKeepsTheAgreedHeldTail() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("one two three") == "")
+        #expect(agreement.apply("one two three") == "one two")
+        #expect(agreement.hasAgreedUncommitted)
+        // The window slid past "one": "two three" cannot anchor on two committed words.
+        #expect(agreement.apply("two three") == "")
+        #expect(agreement.hasAgreedUncommitted)
+        #expect(agreement.commitAgreedTail(droppingRemainder: true) == "three")
+        #expect(agreement.committedText == "one two three")
+    }
+
+    @Test func aPauseDropsAOneStepPreview() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("hello world") == "")
+        #expect(agreement.apply("hello world") == "hello")
+        #expect(agreement.apply("hello world again") == "")
+        #expect(agreement.activeTail == "world again")
+        // Only "world" was agreed; "again" was a one-step preview.
+        #expect(agreement.commitAgreedTail(droppingRemainder: true) == "world")
+        #expect(agreement.committedText == "hello world")
+        // The preview stays on screen, but stop would settle only the committed text.
+        #expect(agreement.shownText == "hello world again")
+        #expect(agreement.settledText == "hello world")
     }
 
     @Test func mixedChineseAndEnglishInACharacterSessionKeepsTheLatinSpaces() {
@@ -1172,6 +1280,211 @@ struct CohereLiveSessionTests {
         let resumed = try await session.processChunk(loud)
         #expect(resumed.didDecode, "the opening rule held back speech mid-take")
         #expect(await engine.windowCalls.count == decodes + 1)
+    }
+
+    @Test("A mid-take pause commits the agreed held tail and decodes nothing while paused")
+    func pauseCommitsAgreedTailAndStopsDecoding() async throws {
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(pauseDetection: CoherePauseDetection(offFrames: 15)),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity()
+        )
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        #expect(await session.committedSegmentText() == "hello")
+        #expect(await session.activeSegmentText() == "world")
+
+        let decodesBeforePause = await engine.windowCalls.count
+        var pausedStep: CohereLiveStepResult?
+        for _ in 0 ..< 4 {
+            let step = try await session.processChunk(quiet)
+            if !step.didDecode, step.committedText == "hello world" { pausedStep = step }
+        }
+        let step = try #require(pausedStep, "the pause did not start after 540 ms of silence")
+        #expect(step.activeText.isEmpty)
+        #expect(await session.committedSegmentText() == "hello world")
+        #expect(await engine.windowCalls.count == decodesBeforePause + 3)
+
+        // More silence: the paused step stays cheap and decodes nothing.
+        let pausedDecodes = await engine.windowCalls.count
+        for _ in 0 ..< 6 {
+            let quietStep = try await session.processChunk(quiet)
+            #expect(!quietStep.didDecode)
+        }
+        #expect(await engine.windowCalls.count == pausedDecodes)
+
+        // Stop while paused: no catch-up decode, and the settled tail is what was committed.
+        let stop = try await session.finishOnStop()
+        #expect(stop.text == "hello world")
+        #expect(await engine.windowCalls.count == pausedDecodes)
+    }
+
+    @Test("A resume decodes from a 400 ms pre-roll before the detected onset")
+    func resumePinsPreRollBeforeOnset() async throws {
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(pauseDetection: CoherePauseDetection(offFrames: 15)),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity()
+        )
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        for _ in 0 ..< 8 {
+            _ = try await session.processChunk(quiet)
+        }
+
+        // Speech starts at 35,840; the 576-sample frame holding its first sample starts
+        // at 35,712, so the resume window starts 6,400 samples before that.
+        let resumed = try await session.processChunk(loud)
+        #expect(resumed.didDecode)
+        #expect(resumed.audioEndSample == 38_400)
+        #expect(resumed.windowStartSample == 35_712 - 6_400)
+        #expect(await engine.windowCalls.last?.sampleCount == 38_400 - (35_712 - 6_400))
+    }
+
+    @Test("Speech after a pause that only the voice-activity model hears is decoded")
+    func resumeDecodesSpeechUnderTheGate() async throws {
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(pauseDetection: CoherePauseDetection(offFrames: 15)),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(audible: 0.001)
+        )
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let silence = [Float](repeating: 0, count: 2_560)
+        // RMS 0.0014: under the 0.003 gate, but the model hears it.
+        let underGate = makeToneSamples(count: 2_560, amplitude: 0.002)
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        for _ in 0 ..< 8 {
+            _ = try await session.processChunk(silence)
+        }
+        let paused = await engine.windowCalls.count
+
+        var decoded = 0
+        for _ in 0 ..< 4 {
+            let step = try await session.processChunk(underGate)
+            if step.didDecode { decoded += 1 }
+        }
+        #expect(decoded == 4)
+        #expect(await engine.windowCalls.count == paused + 4)
+    }
+
+    @Test("A pause commits a held word an anchored decode agreed on with its timing")
+    func pauseCommitsHeldWordWithItsTiming() async throws {
+        // The opening previews are unanchored; after the first commit, "hello there"
+        // replaces the held "world", and the next decode agrees on "there" without
+        // committing anything. The pause then commits "there" from that decode.
+        let activations = CohereWindowActivations(
+            timingHidden: [Float](repeating: 0.1, count: 16),
+            boundaryHidden: [Float](repeating: 0.2, count: 16),
+            encoderFrames: 4,
+            hiddenSize: 4,
+            features: [Float](repeating: 0, count: 32),
+            melFrames: 4,
+            melBins: 8,
+            validFrames: 4
+        )
+        let engine = FakeLiveEngine { index, _ in
+            CohereWindowResult(
+                text: index < 3 ? "hello world" : "hello there",
+                tokens: [1, 2],
+                activations: activations
+            )
+        }
+        let timer = FakeWordTimer { targets, _ in
+            let slots: [(Double, Double)] = [(0.1, 0.3), (0.3, 0.5)]
+            let words = targets.enumerated().compactMap { index, item -> CohereTimedWord? in
+                guard !item.labels.isEmpty, index < slots.count else { return nil }
+                return CohereTimedWord(text: item.word, start: slots[index].0, end: slots[index].1)
+            }
+            return CohereWordTimingResult(words: words, ctcWords: words, error: nil)
+        }
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(pauseDetection: CoherePauseDetection(offFrames: 15)),
+            language: "en",
+            mode: "clean",
+            wordTimer: timer,
+            voiceActivity: ToneVoiceActivity()
+        )
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        #expect(await session.committedSegmentText() == "hello")
+        #expect(await session.activeSegmentText() == "there")
+
+        var pauseWords: [CohereTimedWord] = []
+        for _ in 0 ..< 6 {
+            let step = try await session.processChunk(quiet)
+            if !step.didDecode { pauseWords += step.timedWords }
+        }
+        #expect(await session.committedSegmentText() == "hello there")
+        #expect(pauseWords.map(\.text) == ["there"])
+        #expect(await session.committedWords.map(\.text) == ["hello", "there"])
+    }
+
+    @Test("A failed voice-activity score neither pauses the take nor counts as speech")
+    func failedVoiceActivityScoreChangesNothing() async throws {
+        func decodes(voiceActivity: (any CohereLiveVoiceActivity)?) async throws -> Int {
+            let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+            let session = CohereLiveSession(
+                engine: engine,
+                config: CohereLiveConfig(pauseDetection: CoherePauseDetection(offFrames: 15)),
+                language: "en",
+                mode: "clean",
+                voiceActivity: voiceActivity
+            )
+            let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+            let quiet = [Float](repeating: 0, count: 2_560)
+            for chunk in Array(repeating: loud, count: 6) + Array(repeating: quiet, count: 30) {
+                _ = try await session.processChunk(chunk)
+            }
+            return await engine.windowCalls.count
+        }
+        // Scored frames as speech would keep the window decoding through the silence.
+        #expect(try await decodes(voiceActivity: FailingVoiceActivity()) == decodes(voiceActivity: nil))
+    }
+
+    @Test("A resume is heard when the voice-activity stream lags speech after a silence")
+    func resumeStartsTheVoiceActivityStreamAgain() async throws {
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(pauseDetection: CoherePauseDetection(offFrames: 15)),
+            language: "en",
+            mode: "clean",
+            voiceActivity: LaggingVoiceActivity()
+        )
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        for _ in 0 ..< 8 {
+            _ = try await session.processChunk(quiet)
+        }
+        let paused = await engine.windowCalls.count
+
+        let resumed = try await session.processChunk(loud)
+        #expect(resumed.didDecode)
+        #expect(await engine.windowCalls.count == paused + 1)
     }
 
     @Test("Quiet HFP speech over the gate for two slices shows its words, and they stay through the pause")

@@ -36,6 +36,14 @@ public struct CohereTextAgreement: Sendable {
     /// This step's uncommitted units after committing what agreement allowed:
     /// what the next step must agree with.
     private var uncommitted: [Unit] = []
+    /// Leading units of `uncommitted` that the previous decode and the last commit-eligible
+    /// one agreed on: the held-back tail a pause may commit without another decode.
+    private var agreedTailCount = 0
+    /// A held tail a decode that could not anchor read again in full. Kept apart from
+    /// `uncommitted` so confirming it does not change what is shown or committed until a
+    /// pause actually commits it.
+    private var pauseTail: [Unit] = []
+    private var pauseTailCount = 0
     /// The tentative units shown after the committed text.
     private var shown: [Unit] = []
     /// Tentative units shown and then withdrawn without being committed: replaced by
@@ -48,6 +56,9 @@ public struct CohereTextAgreement: Sendable {
     /// did is the continuation of real speech; one that did not is entirely new
     /// audio, and on a silent window that is a guess about room tone.
     public private(set) var lastPreviewAnchored = true
+    /// Whether the last commit-eligible decode could not anchor but read the held
+    /// tail again: the tail is confirmed, and a pause may commit its older units.
+    public private(set) var lastTailMatched = false
 
     public init(holdback: Int = 1, characterMode: Bool) {
         self.holdback = holdback
@@ -72,10 +83,68 @@ public struct CohereTextAgreement: Sendable {
 
     public var committedUnitCount: Int { committed.count }
 
+    /// Whether the previous decode and the last commit-eligible one agreed on at least one
+    /// held-back unit.
+    public var hasAgreedUncommitted: Bool { agreedTailCount > 0 || pauseTailCount > 0 }
+
     /// Drop the uncommitted tail: a step that decoded no speech has nothing new
     /// to agree with, and the last preview is stale. Committed text and the
     /// shown tail are untouched.
-    public mutating func discardActiveTail() { uncommitted = [] }
+    public mutating func discardActiveTail() {
+        uncommitted = []
+        agreedTailCount = 0
+        pauseTail = []
+        pauseTailCount = 0
+    }
+
+    /// Commit the held-back leading units of `uncommitted` that the previous decode and the
+    /// last commit-eligible one agreed on, without another decode. Used when speech pauses:
+    /// holdback exists only while a word may still be in progress.
+    ///
+    /// With `droppingRemainder`, the unagreed units after them leave agreement too: they
+    /// stay on screen as the last thing said, but a resume cannot commit them across the
+    /// pause. The held-back units themselves are always committed.
+    @discardableResult
+    public mutating func commitAgreedTail(droppingRemainder: Bool = false) -> String {
+        let shownBefore = shown.map(\.text)
+        let committedBefore = committed.count
+        defer {
+            let shownNow = (Array(committed[committedBefore...]) + shown).map(\.text)
+            retractedUnits += shownBefore.count - Self.commonPrefix(shownBefore, shownNow)
+        }
+        if agreedTailCount == 0, pauseTailCount > 0 {
+            let count = pauseTailCount
+            let candidate = Array(pauseTail.prefix(count))
+            let remainder = Array(pauseTail.dropFirst(count))
+            pauseTail = []
+            pauseTailCount = 0
+            committed.append(contentsOf: candidate)
+            uncommitted = []
+            // The remainder is still the last thing shown; stop settles only `uncommitted`.
+            shown = remainder
+            return Self.text(candidate)
+        }
+        let count = agreedTailCount
+        agreedTailCount = 0
+        pauseTail = []
+        pauseTailCount = 0
+        guard count > 0 else {
+            if droppingRemainder { uncommitted = [] }
+            return ""
+        }
+        let candidate = Array(uncommitted.prefix(count))
+        let remainder = Array(uncommitted.dropFirst(count))
+        committed.append(contentsOf: candidate)
+        if droppingRemainder {
+            uncommitted = []
+            // The remainder is still the last thing shown; stop settles only `uncommitted`.
+            shown = remainder
+        } else {
+            uncommitted = remainder
+            show(committedNow: true, anchored: true)
+        }
+        return Self.text(candidate)
+    }
 
     /// Commit what this decode and the previous one agree on.
     /// - Parameters:
@@ -105,6 +174,9 @@ public struct CohereTextAgreement: Sendable {
             retractedUnits += shownBefore.count - Self.commonPrefix(shownBefore, shownNow)
         }
         let units = Self.pieces(hypothesis, characterMode: characterMode)
+        lastTailMatched = false
+        pauseTail = []
+        pauseTailCount = 0
         let overlap = Self.anchor(committed: committed.map(\.text), hypothesis: units.map(\.text))
         let skipped = min(spokenBefore, units.count)
         lastOverlap = overlap ?? (forced ? skipped : 0)
@@ -114,9 +186,26 @@ public struct CohereTextAgreement: Sendable {
             // An unanchored decode is entirely new audio: show all of it.
             lastPreviewAnchored = (overlap ?? 0) > 0
             uncommitted = anchored ?? units
+            agreedTailCount = 0
             show(committedNow: false, anchored: overlap != nil)
             return ""
         }
+        // A window that slid past all but one committed word cannot anchor, but the
+        // previous held tail reappearing in it is still agreement: the decode read the
+        // same units again. Keep that tail for a pause without changing what is shown or
+        // committed; a later anchored decode continues normally.
+        if overlap == nil, !forced,
+           let start = Self.tailStart(uncommitted: uncommitted.map(\.text), units: units.map(\.text)) {
+            let matchedTail = Array(units.dropFirst(start))
+            let matched = Self.commonPrefix(uncommitted.map(\.text), matchedTail.map(\.text))
+            lastOverlap = start
+            pauseTail = matchedTail
+            pauseTailCount = min(matched, holdback)
+            lastPreviewAnchored = false
+            lastTailMatched = true
+            return ""
+        }
+        let matched = Self.commonPrefix(uncommitted.map(\.text), tail.map(\.text))
         let candidate: [Unit]
         if forced {
             candidate = Array(tail.dropLast(releasingHeld ? 0 : min(holdback, tail.count)))
@@ -124,13 +213,11 @@ public struct CohereTextAgreement: Sendable {
             // a stop right after a cap step must not lose them.
             uncommitted = Array(tail.dropFirst(candidate.count))
         } else {
-            let agreed = max(
-                0,
-                Self.commonPrefix(uncommitted.map(\.text), tail.map(\.text)) - holdback
-            )
+            let agreed = max(0, matched - holdback)
             candidate = Array(tail.prefix(agreed))
             uncommitted = Array(tail.dropFirst(candidate.count))
         }
+        agreedTailCount = max(0, matched - candidate.count)
         committed.append(contentsOf: candidate)
         show(committedNow: !candidate.isEmpty, anchored: overlap != nil)
         return Self.text(candidate)
@@ -321,6 +408,29 @@ public struct CohereTextAgreement: Sendable {
             while start >= 0 {
                 if Array(rhs.values[start ..< (start + count)]) == needle {
                     return rhs.indices[start + count - 1] + 1
+                }
+                start -= 1
+            }
+            count -= 1
+        }
+        return nil
+    }
+
+    /// Where the previous uncommitted tail reappears in a decode that could not anchor:
+    /// the current hypothesis's tail starts there, so agreement can still confirm the held
+    /// units and commit their older part. The longest matching prefix of `uncommitted` wins,
+    /// and its last occurrence, so a repeated word earlier in the window does not match.
+    static func tailStart(uncommitted: [String], units: [String]) -> Int? {
+        let needle = normalized(uncommitted).filter { !$0.isEmpty }
+        let rhs = indexed(normalized(units))
+        guard !needle.isEmpty, !rhs.values.isEmpty else { return nil }
+        var count = min(needle.count, rhs.values.count)
+        while count > 0 {
+            let pattern = Array(needle.prefix(count))
+            var start = rhs.values.count - count
+            while start >= 0 {
+                if Array(rhs.values[start ..< (start + count)]) == pattern {
+                    return rhs.indices[start]
                 }
                 start -= 1
             }
