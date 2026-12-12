@@ -30,6 +30,6 @@ bun scripts/release/apple/testflight.ts sync-internal 45
 External groups and beta review are never part of the internal upload step:
 
 ```bash
-bun scripts/release/apple/testflight.ts add-external-groups 45 "Pi Discord Beta" "Friends"
+bun scripts/release/apple/testflight.ts add-external-groups 45 "Oppi Public Beta" "Pi Discord Beta"
 bun scripts/release/apple/testflight.ts submit-beta-review 45
 ```
