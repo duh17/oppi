@@ -133,7 +133,8 @@ final class AppleOnDeviceVoiceProvider: VoiceTranscriptionProvider {
                 locale: preparation.transcriptionLocale ?? context.locale
             ),
             preferredAudioFormat: preparation.audioFormat,
-            contextualStrings: context.contextualStrings
+            contextualStrings: context.contextualStrings,
+            captureMode: context.captureMode
         )
     }
 
@@ -346,6 +347,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     private let transcriber: TranscriberModule
     private let preferredAudioFormat: AVAudioFormat?
     private let contextualStrings: [String]
+    private let captureMode: AppPreferenceStore.DictationCapture.Mode
     private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
     private let capture: DictationAudioCapture
 
@@ -364,12 +366,14 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         transcriber: TranscriberModule,
         preferredAudioFormat: AVAudioFormat?,
         contextualStrings: [String],
+        captureMode: AppPreferenceStore.DictationCapture.Mode = .raw,
         analyzerFinishLimit: Duration = .seconds(15),
         engineStopLimit: Duration = DictationAudioCapture.defaultEngineStopLimit
     ) {
         self.transcriber = transcriber
         self.preferredAudioFormat = preferredAudioFormat
         self.contextualStrings = contextualStrings
+        self.captureMode = captureMode
         self.analyzerFinishLimit = analyzerFinishLimit
 
         let eventPair: (
@@ -424,7 +428,10 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
             throw VoiceInputError.internalError("Input builder not initialized")
         }
         try await startAudioCapture {
-            try Self.startMicrophone(into: inputBuilder, format: preferredAudioFormat, voiceEngine: transcriber.telemetryEngine)
+            try Self.startMicrophone(
+                into: inputBuilder, format: preferredAudioFormat, voiceEngine: transcriber.telemetryEngine,
+                captureMode: captureMode
+            )
         }
         let audioStartMs = audioStart.elapsedMs()
 
@@ -444,7 +451,10 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
             throw VoiceInputError.internalError("Input builder not initialized")
         }
         try await startAudioCapture {
-            try Self.startMicrophone(into: inputBuilder, format: preferredAudioFormat, voiceEngine: transcriber.telemetryEngine)
+            try Self.startMicrophone(
+                into: inputBuilder, format: preferredAudioFormat, voiceEngine: transcriber.telemetryEngine,
+                captureMode: captureMode
+            )
         }
     }
 
@@ -464,9 +474,10 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     private static func startMicrophone(
         into inputBuilder: AnalyzerInputBuffer,
         format: AVAudioFormat?,
-        voiceEngine: TelemetryTag.VoiceEngine
+        voiceEngine: TelemetryTag.VoiceEngine,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
     ) throws -> DictationMicrophone {
-        try DictationMicrophone.start(voiceEngine: voiceEngine) {
+        try DictationMicrophone.start(voiceEngine: voiceEngine, captureMode: captureMode) {
             try inputBuilder.makeCaptureFeed(from: $0, to: format)
         }
     }

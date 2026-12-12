@@ -650,6 +650,21 @@ enum TelemetryTag {
         case builtInFallback = "built_in_fallback"
     }
 
+    /// How the take captured the microphone: the plain input node (`raw`, the default), AVAudioEngine voice processing, or voice processing with the system microphone mode picker (Voice Isolation).
+    enum DictationCapture: String, Sendable, CaseIterable {
+        case raw
+        case voiceProcessing = "voice_processing"
+        case voiceProcessingIsolation = "voice_processing_isolation"
+    }
+
+    /// AVCaptureDevice.activeMicrophoneMode at the end of the take: the system's microphone mode (standard, wide spectrum, voice isolation), or unknown where the system has none.
+    enum MicrophoneMode: String, Sendable, CaseIterable {
+        case standard
+        case wideSpectrum = "wide_spectrum"
+        case voiceIsolation = "voice_isolation"
+        case unknown
+    }
+
     /// Kind of media being played.
     enum MediaKind: String, Sendable, CaseIterable {
         case video
@@ -3005,6 +3020,8 @@ struct AppDictationEnd: TelemetryEvent {
     let audioInputs: String?
     let audioOutputs: String?
     let audioRoute: TelemetryTag.AudioRoute?
+    let dictationCapture: TelemetryTag.DictationCapture?
+    let microphoneMode: TelemetryTag.MicrophoneMode?
     let liveFinalPass: TelemetryTag.LiveFinalPass?
     let finalSegmentLanguages: String?
 
@@ -3048,6 +3065,8 @@ struct AppDictationEnd: TelemetryEvent {
         audioInputs: String? = nil,
         audioOutputs: String? = nil,
         audioRoute: TelemetryTag.AudioRoute? = nil,
+        dictationCapture: TelemetryTag.DictationCapture? = nil,
+        microphoneMode: TelemetryTag.MicrophoneMode? = nil,
         liveFinalPass: TelemetryTag.LiveFinalPass? = nil,
         finalSegmentLanguages: String? = nil
     ) {
@@ -3090,6 +3109,8 @@ struct AppDictationEnd: TelemetryEvent {
         self.audioInputs = audioInputs
         self.audioOutputs = audioOutputs
         self.audioRoute = audioRoute
+        self.dictationCapture = dictationCapture
+        self.microphoneMode = microphoneMode
         self.liveFinalPass = liveFinalPass
         self.finalSegmentLanguages = finalSegmentLanguages
     }
@@ -3144,6 +3165,8 @@ struct AppDictationEnd: TelemetryEvent {
         if let audioInputs { values["audio_inputs"] = TelemetryName.sanitize(audioInputs) }
         if let audioOutputs { values["audio_outputs"] = TelemetryName.sanitize(audioOutputs) }
         if let audioRoute { values["audio_route"] = audioRoute.rawValue }
+        if let dictationCapture { values["dictation_capture"] = dictationCapture.rawValue }
+        if let microphoneMode { values["microphone_mode"] = microphoneMode.rawValue }
         if let liveFinalPass { values["live_final_pass"] = liveFinalPass.rawValue }
         if let finalSegmentLanguages { values["final_segment_languages"] = TelemetryName.sanitize(finalSegmentLanguages) }
         return values

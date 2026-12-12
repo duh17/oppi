@@ -12,6 +12,7 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
     var deactivateAudioSessionCallCount = 0
     var activateAudioSessionError: Error?
     var lastInAppPlaybackActive = false
+    var lastCaptureMode: AppPreferenceStore.DictationCapture.Mode?
     var onActivateAudioSession: (() -> Void)?
     /// The session's preference for no system-alert interruptions, as activation sets it.
     private(set) var prefersNoSystemAlertInterruptions = false
@@ -24,9 +25,13 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
         return requestMicPermissionResult
     }
 
-    func activateAudioSession(inAppPlaybackActive: Bool) throws {
+    func activateAudioSession(
+        inAppPlaybackActive: Bool,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) throws {
         activateAudioSessionCallCount += 1
         lastInAppPlaybackActive = inAppPlaybackActive
+        lastCaptureMode = captureMode
         prefersNoSystemAlertInterruptions = true
         onActivateAudioSession?()
         if let activateAudioSessionError {
@@ -34,9 +39,12 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
         }
     }
 
-    func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws {
+    func activateBuiltInAudioSession(
+        inAppPlaybackActive: Bool,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) throws {
         activateBuiltInAudioSessionCallCount += 1
-        try activateAudioSession(inAppPlaybackActive: inAppPlaybackActive)
+        try activateAudioSession(inAppPlaybackActive: inAppPlaybackActive, captureMode: captureMode)
     }
 
     func deactivateAudioSession() {

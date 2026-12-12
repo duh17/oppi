@@ -8,8 +8,14 @@ private let logger = Logger(subsystem: AppIdentifiers.subsystem, category: "Voic
 protocol VoiceInputSystemAccessing {
     var hasMicPermission: Bool { get }
     func requestMicPermission() async -> Bool
-    func activateAudioSession(inAppPlaybackActive: Bool) throws
-    func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws
+    func activateAudioSession(
+        inAppPlaybackActive: Bool,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) throws
+    func activateBuiltInAudioSession(
+        inAppPlaybackActive: Bool,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) throws
     func deactivateAudioSession()
     /// Ends the take's preference for no system-alert interruptions, also when in-app playback
     /// keeps the audio session active after the take.
@@ -28,7 +34,6 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
     // HFP couples input and output. Record-only produced a valid 24 kHz
     // AirPods input but a 0 Hz output and AURemoteIO start failure on device.
     static let recordingCategory: AVAudioSession.Category = .playAndRecord
-    static let recordingMode: AVAudioSession.Mode = .default
     static let recordingCategoryOptions: AVAudioSession.CategoryOptions = VoiceInputAudioRoutePlanner.plan(
         availableInputs: []
     ).options
@@ -47,15 +52,29 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
         return await AISharingConsentPrompt.request([recipient], serverId: serverId, from: nil)
     }
 
-    func activateAudioSession(inAppPlaybackActive: Bool) throws {
-        try activateAudioSession(preferBuiltIn: false, inAppPlaybackActive: inAppPlaybackActive)
+    func activateAudioSession(
+        inAppPlaybackActive: Bool,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) throws {
+        try activateAudioSession(
+            preferBuiltIn: false, inAppPlaybackActive: inAppPlaybackActive, captureMode: captureMode
+        )
     }
 
-    func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws {
-        try activateAudioSession(preferBuiltIn: true, inAppPlaybackActive: inAppPlaybackActive)
+    func activateBuiltInAudioSession(
+        inAppPlaybackActive: Bool,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) throws {
+        try activateAudioSession(
+            preferBuiltIn: true, inAppPlaybackActive: inAppPlaybackActive, captureMode: captureMode
+        )
     }
 
-    private func activateAudioSession(preferBuiltIn: Bool, inAppPlaybackActive: Bool) throws {
+    private func activateAudioSession(
+        preferBuiltIn: Bool,
+        inAppPlaybackActive: Bool,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) throws {
         #if os(iOS)
         let session = AVAudioSession.sharedInstance()
         // Snapshot before changing category: once HFP is offered it outranks A2DP,
@@ -74,6 +93,7 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
             logger.warning("Could not prefer no system-alert interruptions: \(error.localizedDescription, privacy: .public)")
         }
         let usedBuiltInFallback = try Self.configureAndActivate(
+            captureMode: captureMode,
             preferBuiltIn: preferBuiltIn,
             preserveA2DPOutput: preserveA2DPOutput,
             setCategory: { category, mode, options in
@@ -110,8 +130,17 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
             preserveA2DPOutput: preserveA2DPOutput
         )
         Self.apply(plan, to: session)
+        // The picker is how a person turns Voice Isolation on; the take records in
+        // whatever mode they leave. Their saved mode says whether it is already on, where
+        // the active mode only reports one while voice processing is capturing.
+        if captureMode == .voiceProcessingIsolation,
+           Self.shouldPromptMicrophoneModes(preferred: AVCaptureDevice.preferredMicrophoneMode) {
+            AVCaptureDevice.showSystemUserInterface(.microphoneModes)
+        }
         ClientLog.info("VoiceInput", "Dictation audio session activated", metadata: [
             "preserve_a2dp": preserveA2DPOutput ? "1" : "0",
+            "capture_mode": captureMode.rawValue,
+            "microphone_mode": DictationAudioCapture.microphoneModeTag().rawValue,
             "preferred_input_port": plan.preferredInputUID.flatMap { uid in
                 availableInputs.first(where: { $0.uid == uid })?.portType.rawValue
             } ?? "system",
@@ -142,11 +171,18 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
         hasA2DPOutput && (externalAudioPlaying || inAppPlaybackActive)
     }
 
+    /// Whether to show the system microphone mode picker: only while the person's saved
+    /// microphone mode is not Voice Isolation, since the picker is what turns it on.
+    static func shouldPromptMicrophoneModes(preferred: AVCaptureDevice.MicrophoneMode) -> Bool {
+        preferred != .voiceIsolation
+    }
+
     /// The real configuration/activation sequence, with closures only at the
     /// hardware boundary so tests can reject category or activation separately.
     /// Bluetooth is optional: retry once with no Bluetooth category options.
     /// Returns true when the caller must prefer the built-in microphone.
     static func configureAndActivate(
+        captureMode: AppPreferenceStore.DictationCapture.Mode = .raw,
         preferBuiltIn: Bool = false,
         preserveA2DPOutput: Bool = false,
         setCategory: (AVAudioSession.Category, AVAudioSession.Mode, AVAudioSession.CategoryOptions) throws -> Void,
@@ -171,7 +207,7 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
         do {
             try setCategory(
                 recordingCategory,
-                preferBuiltIn ? .measurement : recordingMode,
+                preferBuiltIn ? .measurement : captureMode.sessionMode,
                 preferBuiltIn ? fallbackOptions : plannedOptions
             )
             // notifyOthersOnDeactivation is only valid with active=false.
@@ -242,3 +278,22 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
         }
     }
 }
+
+#if os(iOS)
+extension AppPreferenceStore.DictationCapture.Mode {
+    /// The session mode a take records in. Voice processing needs the system's voice
+    /// mode, the same pairing Live Voice records in; `raw` keeps the `.default` mode every
+    /// take recorded in before this comparison.
+    var sessionMode: AVAudioSession.Mode {
+        switch self {
+        case .raw: .default
+        case .voiceProcessing, .voiceProcessingIsolation: .voiceChat
+        }
+    }
+
+    /// Whether the capture asks `AVAudioEngine`'s input node for voice processing.
+    var usesVoiceProcessing: Bool {
+        self != .raw
+    }
+}
+#endif

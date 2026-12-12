@@ -21,6 +21,8 @@ struct VoiceProviderContext {
     /// Hints for a take that started without waiting for the dictionary; filled if the fetch
     /// finishes during the take.
     let lateContextualStrings: DictationLateHints?
+    /// How this take captures the microphone, read once when the take started.
+    let captureMode: AppPreferenceStore.DictationCapture.Mode
 
     init(
         locale: Locale,
@@ -28,7 +30,8 @@ struct VoiceProviderContext {
         serverCredentials: ServerCredentials? = nil,
         serverConnection: ServerConnection? = nil,
         contextualStrings: [String] = [],
-        lateContextualStrings: DictationLateHints? = nil
+        lateContextualStrings: DictationLateHints? = nil,
+        captureMode: AppPreferenceStore.DictationCapture.Mode = .raw
     ) {
         self.locale = locale
         self.source = source
@@ -36,6 +39,7 @@ struct VoiceProviderContext {
         self.serverConnection = serverConnection
         self.contextualStrings = contextualStrings
         self.lateContextualStrings = lateContextualStrings
+        self.captureMode = captureMode
     }
 }
 

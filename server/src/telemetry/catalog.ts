@@ -650,6 +650,18 @@ const TAGS = {
     values: ["built_in_fallback"],
     description: "Set when capture fell back to the built-in microphone.",
   },
+  dictation_capture: {
+    kind: "enum",
+    values: ["raw", "voice_processing", "voice_processing_isolation"],
+    description:
+      "How the take captured the microphone: the plain input node (`raw`, the default), AVAudioEngine voice processing, or voice processing with the system microphone mode picker (Voice Isolation).",
+  },
+  microphone_mode: {
+    kind: "enum",
+    values: ["standard", "wide_spectrum", "voice_isolation", "unknown"],
+    description:
+      "AVCaptureDevice.activeMicrophoneMode at the end of the take: the system's microphone mode (standard, wide spectrum, voice isolation), or unknown where the system has none.",
+  },
   media_kind: {
     kind: "enum",
     values: ["video", "audio", "image", "unknown"],
@@ -1461,6 +1473,8 @@ const EVENTS = {
     tags: {
       ...DICTATION_TAGS,
       ...DICTATION_PROVIDER_TAGS,
+      dictation_capture: {},
+      microphone_mode: {},
       live_final_pass: {},
       final_segment_languages: {},
     },

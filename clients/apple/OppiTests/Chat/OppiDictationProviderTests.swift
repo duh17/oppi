@@ -532,8 +532,14 @@ private struct MockSystemAccess: VoiceInputSystemAccessing {
     let hasPermissions: Bool
     var hasMicPermission: Bool { hasPermissions }
     func requestMicPermission() async -> Bool { hasPermissions }
-    func activateAudioSession(inAppPlaybackActive _: Bool) throws {}
-    func activateBuiltInAudioSession(inAppPlaybackActive _: Bool) throws {}
+    func activateAudioSession(
+        inAppPlaybackActive _: Bool,
+        captureMode _: AppPreferenceStore.DictationCapture.Mode
+    ) throws {}
+    func activateBuiltInAudioSession(
+        inAppPlaybackActive _: Bool,
+        captureMode _: AppPreferenceStore.DictationCapture.Mode
+    ) throws {}
     func deactivateAudioSession() {}
     func allowSystemAlertInterruptions() {}
     func allowServerDictation(to _: AISharingConsent.Recipient, serverId _: String?) async -> Bool { true }

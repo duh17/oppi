@@ -202,6 +202,20 @@ enum SettingsCatalog {
         )
     )
 
+    /// How a dictation take captures the microphone. An internal A/B, so its row shows
+    /// only in an internal build (Settings > Voice & Dictation, "Internal"); every other
+    /// build keeps the default and never shows it.
+    static let dictationCapture = SettingDeclaration<AppPreferenceStore.DictationCapture.Mode>(
+        id: "settings.voice.captureMode",
+        key: AppPreferenceStore.DictationCapture.modeKey,
+        storage: .device(perServer: false),
+        default: AppPreferenceStore.DictationCapture.modeDefault,
+        copy: SettingCopy(
+            title: String(localized: "Dictation Capture Mode"),
+            footer: String(localized: "Raw records the microphone as Oppi always has. Voice Processing runs the system's voice processing on the input, which removes other people's speech and the phone's own playback. Voice Isolation does the same and opens the microphone mode picker so the system's Voice Isolation is on. Internal builds only: it exists to compare how many phantom words each mode lets through.")
+        )
+    )
+
     // MARK: - Chat (this device)
 
     /// How much of the app moves: every animation, only the icon moments, or
@@ -493,6 +507,7 @@ enum SettingsCatalog {
         keepAwakeAfterActivity.descriptor,
         openLinks.descriptor,
         showFinalPassChanges.descriptor,
+        dictationCapture.descriptor,
         motion.descriptor,
         sessionIconSize.descriptor,
         piIcon.descriptor,

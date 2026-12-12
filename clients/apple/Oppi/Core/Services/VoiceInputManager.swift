@@ -730,6 +730,9 @@ final class VoiceInputManager {
 
     /// What the current take reports about itself; grows as setup learns the model path, STT backend, and route.
     private var activeTake: VoiceTakeTelemetry? { didSet { DictationMicWatch.shared.take(was: oldValue != nil, is: activeTake != nil) } }
+    /// How the current take captures the microphone, read once when it starts so session
+    /// activation, the microphone and `app.dictation_end` all use the same mode.
+    private var activeCaptureMode: AppPreferenceStore.DictationCapture.Mode = .raw
     private var dictationSessionStart: ContinuousClock.Instant?
     private var recordingStart: ContinuousClock.Instant?
     private var resultUpdateCount = 0
@@ -1140,6 +1143,8 @@ final class VoiceInputManager {
         onInterrupted: (@MainActor (String) -> Void)? = nil
     ) async throws {
         try validateStartAdmission()
+        let captureMode = AppPreferences.DictationCapture.mode
+        activeCaptureMode = captureMode
         captureFailure = nil
         clearFinalPass()
         activeTakeTextPrefix = textPrefix
@@ -1319,7 +1324,8 @@ final class VoiceInputManager {
                 selected: frozenTake.selected, engine: engine,
                 sendToServer: frozenTake.sendToServer, provider: frozenTake.provider
             ),
-            lateContextualStrings: lateHints
+            lateContextualStrings: lateHints,
+            captureMode: captureMode
         )
         var modelPath = TelemetryTag.ModelPath.warmCache
 
@@ -1715,7 +1721,7 @@ final class VoiceInputManager {
         bindSessionMonitor(session)
 
         let audioSessionStart = ContinuousClock.now
-        try setupAudioSession()
+        try setupAudioSession(captureMode: context.captureMode)
         timings.phases.audioSessionMs = audioSessionStart.elapsedMs()
         let sessionTimings: VoiceSessionStartTimings
         do {
@@ -1746,7 +1752,8 @@ final class VoiceInputManager {
             // The failed engine has released hardware. Reconfigure the still-active
             // mixed session directly so surviving playback is not deactivated.
             try systemAccess.activateBuiltInAudioSession(
-                inAppPlaybackActive: hasActiveInAppPlayback
+                inAppPlaybackActive: hasActiveInAppPlayback,
+                captureMode: context.captureMode
             )
             // Preferred-input/data-source changes can reconfigure hardware.
             // Build the new engine only after the reset's settling interval.
@@ -1842,9 +1849,10 @@ final class VoiceInputManager {
     /// from AVAudioSession.category (which persists after deactivation).
     var ownsCaptureAudioSession: Bool { state.ownsCaptureAudioSession }
 
-    private func setupAudioSession() throws {
+    private func setupAudioSession(captureMode: AppPreferenceStore.DictationCapture.Mode) throws {
         try systemAccess.activateAudioSession(
-            inAppPlaybackActive: hasActiveInAppPlayback
+            inAppPlaybackActive: hasActiveInAppPlayback,
+            captureMode: captureMode
         )
     }
 
@@ -2462,6 +2470,8 @@ final class VoiceInputManager {
                 resultUpdates: resultUpdateCount,
                 previewFinalDeltaRatio: Self.previewFinalDelta(preview: previewTranscript, final: finalTranscript),
                 inputLevelPeakRatio: Double(inputLevelPeak),
+                captureMode: activeCaptureMode,
+                microphoneMode: DictationAudioCapture.microphoneModeTag(),
                 liveMetrics: liveMetrics
             ),
             sessionId: activeSessionId

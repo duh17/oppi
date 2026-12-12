@@ -152,7 +152,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private let appleOfflineFallback: AppleOfflineFallback
     private let stopLimits: CohereSession.StopLimits
     private let idleUnloadTimeout: Duration
-    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
+    private let captureFactory: ((CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine)?
     /// The device's preferred languages: what a mixed take's final pass may try for CJK speech.
     private let preferredLanguages: @Sendable () -> [String]
 
@@ -176,14 +176,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
-        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine = { buffer, events in
-            let sink = CohereTakeSink(sampleBuffer: buffer, events: events)
-            return try DictationMicrophone.start(voiceEngine: .cohere, openerFallback: .readyAtMic) { inputFormat in
-                try DictationPCMFeed(
-                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
-                )
-            }
-        },
+        captureFactory: ((CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine)? = nil,
         preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages }
     ) {
         self.modelStore = modelStore
@@ -201,6 +194,23 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
 
         modelStore.onWillDeleteModel = { [weak self] in
             self?.unloadEngine(reason: "model_deleted")
+        }
+    }
+
+    /// The live capture every take uses unless a test supplies one; the take's mode is fixed
+    /// when its session is made, so a mid-take Settings change cannot reach it.
+    private static func liveCaptureFactory(
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) -> (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine {
+        { buffer, events in
+            let sink = CohereTakeSink(sampleBuffer: buffer, events: events)
+            return try DictationMicrophone.start(
+                voiceEngine: .cohere, captureMode: captureMode, openerFallback: .readyAtMic
+            ) { inputFormat in
+                try DictationPCMFeed(
+                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
+                )
+            }
         }
     }
 
@@ -279,7 +289,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             waitUntilAppActive: waitUntilAppActive,
             appleOfflineFallback: appleOfflineFallback,
             stopLimits: stopLimits,
-            captureFactory: captureFactory,
+            captureFactory: captureFactory ?? Self.liveCaptureFactory(captureMode: context.captureMode),
             onSessionEnded: { [weak self] in
                 self?.sessionDidEnd()
             }

@@ -20,7 +20,8 @@ struct SettingsVoicePageTests {
         withServer: Bool,
         pluginSidebar: [PluginScreenSidebarEntry] = [],
         dictation: Bool = false,
-        capabilitiesLoaded: Bool = true
+        capabilitiesLoaded: Bool = true,
+        showsCaptureMode: Bool = false
     ) throws -> Harness {
         let replyMode = AppPreferences.Voice.replyMode
         let engine = AppPreferences.Voice.engineSelection
@@ -42,7 +43,7 @@ struct SettingsVoicePageTests {
             }
         }
         let root = makeTestAppRoot(coordinator: coordinator)
-        let page = SettingsVoiceViewController(root: root)
+        let page = SettingsVoiceViewController(root: root, showsCaptureMode: showsCaptureMode)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
@@ -132,7 +133,8 @@ struct SettingsVoicePageTests {
         let control = try #require(toggle())
         #expect(control.accessibilityIdentifier == "settings.voice.sendHints")
         #expect(!control.isOn, "off until this device grants it")
-        #expect(footers(page).last?.contains("its configured xAI speech-to-text service") == true)
+        // An internal build's capture-mode section follows it, so it is not the last footer.
+        #expect(footers(page).contains { $0.contains("its configured xAI speech-to-text service") })
 
         control.setOn(true, animated: false)
         control.sendActions(for: .valueChanged)
@@ -314,6 +316,47 @@ struct SettingsVoicePageTests {
             footers(h.page).contains { $0.contains("on your paired server") }
         })
         #expect(AppPreferences.Voice.engineSelection.mode == .remote)
+    }
+
+    /// The capture-mode comparison is an internal lever: a release build has no row that
+    /// would change how dictation records, and an internal one writes what it picks.
+    @Test("Dictation Capture Mode shows only in an internal build, and its choice stores the mode")
+    func captureModeRowIsInternalOnly() async throws {
+        let stored = UserDefaults.standard.string(forKey: AppPreferenceStore.DictationCapture.modeKey)
+        defer {
+            if let stored {
+                UserDefaults.standard.set(stored, forKey: AppPreferenceStore.DictationCapture.modeKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: AppPreferenceStore.DictationCapture.modeKey)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: AppPreferenceStore.DictationCapture.modeKey)
+
+        let release = try makeHarness(withServer: true, dictation: true)
+        defer { release.restore() }
+        #expect(await waitForMainActorCondition { release.page.indexPath(for: .animation) != nil })
+        #expect(release.page.indexPath(for: .captureMode) == nil, "a release Settings has no capture-mode row")
+
+        let internalBuild = try makeHarness(withServer: true, dictation: true, showsCaptureMode: true)
+        defer { internalBuild.restore() }
+        // The row sits at the bottom of the page, below the server's sections.
+        let captureRow = { () -> UIButton? in
+            internalBuild.page.view.layoutIfNeeded()
+            guard let path = internalBuild.page.indexPath(for: .captureMode) else { return nil }
+            internalBuild.page.collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
+            internalBuild.page.view.layoutIfNeeded()
+            return internalBuild.page.collectionView.cellForItem(at: path)?.accessibilityElements?.first as? UIButton
+        }
+        #expect(await waitForMainActorCondition { captureRow() != nil })
+        let row = try #require(captureRow())
+        #expect(row.accessibilityIdentifier == "settings.voice.captureMode")
+        #expect(row.accessibilityLabel == "Dictation Capture Mode")
+        #expect(row.accessibilityValue == "Raw", "nothing stored records the way every take always has")
+        #expect(KitMenuRow.actions(of: row).map(\.title) == ["Raw", "Voice Processing", "Voice Isolation"])
+
+        try KitMenuRow.choose("Voice Isolation", in: row)
+        #expect(UserDefaults.standard.string(forKey: AppPreferenceStore.DictationCapture.modeKey) == "voice_processing_isolation")
+        #expect(AppPreferences.DictationCapture.mode == .voiceProcessingIsolation)
     }
 
     @Test("Show Final-Pass Changes sits before Dictation Animation, defaults to on, and toggles its preference")

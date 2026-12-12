@@ -170,6 +170,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
         resultUpdates: Int,
         previewFinalDeltaRatio: Double,
         inputLevelPeakRatio: Double,
+        captureMode: AppPreferenceStore.DictationCapture.Mode,
+        microphoneMode: TelemetryTag.MicrophoneMode,
         liveMetrics: VoiceSessionLiveMetrics? = nil
     ) -> AppDictationEnd {
         AppDictationEnd(
@@ -212,6 +214,8 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             audioInputs: route.inputs,
             audioOutputs: route.outputs,
             audioRoute: route.builtInFallback ? .builtInFallback : nil,
+            dictationCapture: captureMode.telemetryTag,
+            microphoneMode: microphoneMode,
             liveFinalPass: liveMetrics?.finalPass,
             finalSegmentLanguages: liveMetrics?.finalSplit?.languages.prefix(8).joined(separator: "-")
         )
@@ -373,5 +377,17 @@ enum VoiceInputTelemetry {
         }
 
         return error.localizedDescription
+    }
+}
+
+extension AppPreferenceStore.DictationCapture.Mode {
+    /// The catalog's name for this mode. The stored value and the tag are spelled
+    /// separately, so a new case fails to compile here instead of being dropped at ingest.
+    var telemetryTag: TelemetryTag.DictationCapture {
+        switch self {
+        case .raw: .raw
+        case .voiceProcessing: .voiceProcessing
+        case .voiceProcessingIsolation: .voiceProcessingIsolation
+        }
     }
 }

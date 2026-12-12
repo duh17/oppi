@@ -280,7 +280,8 @@ final class OppiDictationProvider: VoiceTranscriptionProvider {
             messages: route.recordingMessages,
             onCleanup: { route.stop(closeTransport: false) },
             locale: context.locale,
-            contextualStrings: context.contextualStrings
+            contextualStrings: context.contextualStrings,
+            captureMode: context.captureMode
         )
     }
 

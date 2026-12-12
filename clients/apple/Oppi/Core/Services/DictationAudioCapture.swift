@@ -578,7 +578,10 @@ extension DictationAudioCapture {
         #endif
     }
 
-    nonisolated static func captureMetadata(engine: AVAudioEngine) -> [String: String] {
+    nonisolated static func captureMetadata(
+        engine: AVAudioEngine,
+        captureMode: AppPreferenceStore.DictationCapture.Mode
+    ) -> [String: String] {
         let input = engine.inputNode.inputFormat(forBus: 0)
         // Do not access outputNode for diagnostics: it is created on demand
         // and can change this input-only graph. Read session output state instead.
@@ -586,8 +589,13 @@ extension DictationAudioCapture {
             "input_hz": String(input.sampleRate),
             "input_channels": String(input.channelCount),
             "engine_running": String(engine.isRunning),
+            "capture_mode": captureMode.rawValue,
         ]
         #if os(iOS)
+        // The flag the engine reports, not the mode's intent: voice processing is off on
+        // the built-in fallback's `.measurement` session, and a system that refuses it.
+        metadata["voice_processing"] = engine.inputNode.isVoiceProcessingEnabled ? "1" : "0"
+        metadata["microphone_mode"] = microphoneModeTag().rawValue
         let session = AVAudioSession.sharedInstance()
         metadata["category"] = session.category.rawValue
         metadata["mode"] = session.mode.rawValue
@@ -598,6 +606,28 @@ extension DictationAudioCapture {
         #endif
         return metadata
     }
+
+    /// The system's microphone mode right now: standard processing, Wide Spectrum, or
+    /// Voice Isolation. `unknown` where the system has no modes.
+    nonisolated static func microphoneModeTag() -> TelemetryTag.MicrophoneMode {
+        #if os(iOS)
+        return microphoneModeTag(AVCaptureDevice.activeMicrophoneMode)
+        #else
+        return .unknown
+        #endif
+    }
+
+    #if os(iOS)
+    /// `AVCaptureDevice.MicrophoneMode` in the catalog's vocabulary.
+    nonisolated static func microphoneModeTag(_ mode: AVCaptureDevice.MicrophoneMode) -> TelemetryTag.MicrophoneMode {
+        switch mode {
+        case .standard: .standard
+        case .wideSpectrum: .wideSpectrum
+        case .voiceIsolation: .voiceIsolation
+        default: .unknown
+        }
+    }
+    #endif
 }
 
 // MARK: - Running microphone
@@ -638,22 +668,27 @@ final class DictationMicrophone: DictationCaptureEngine {
         #endif
     }()
     private let engine: AVAudioEngine
+    private let captureMode: AppPreferenceStore.DictationCapture.Mode
     private let feed: any DictationCaptureFeed
     private let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
     private let micOpen: DictationMicWatch.Open?
     private var stopped = false
 
     var isRunning: Bool { engine.isRunning }
-    var metadata: [String: String] { DictationAudioCapture.captureMetadata(engine: engine) }
+    var metadata: [String: String] {
+        DictationAudioCapture.captureMetadata(engine: engine, captureMode: captureMode)
+    }
 
     private init(
         engine: AVAudioEngine,
+        captureMode: AppPreferenceStore.DictationCapture.Mode,
         feed: any DictationCaptureFeed,
         audioLevels: AsyncStream<VoiceSpectrumFrame>,
         levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation,
         micOpen: DictationMicWatch.Open?
     ) {
         self.engine = engine
+        self.captureMode = captureMode
         self.feed = feed
         self.audioLevels = audioLevels
         self.levelContinuation = levelContinuation
@@ -665,11 +700,31 @@ final class DictationMicrophone: DictationCaptureEngine {
     /// take the microphone.
     static func start(
         voiceEngine: TelemetryTag.VoiceEngine,
+        captureMode: AppPreferenceStore.DictationCapture.Mode,
         openerFallback: DictationMicWatch.Opener = .unknown,
         makeFeed: (_ inputFormat: AVAudioFormat) throws -> any DictationCaptureFeed
     ) throws -> DictationMicrophone {
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
+        #if os(iOS)
+        // Voice processing swaps the input node's I/O, so it goes on before the tap reads
+        // the format it renders (48 kHz on the phone, 24 kHz on HFP), and the converter
+        // then resamples whatever it gives to 16 kHz as usual. It needs the session's
+        // voice mode; the built-in fallback keeps the plain `.measurement` session and
+        // records as it always has.
+        if captureMode.usesVoiceProcessing,
+           AVAudioSession.sharedInstance().mode == captureMode.sessionMode {
+            do {
+                try inputNode.setVoiceProcessingEnabled(true)
+            } catch {
+                var metadata = DictationAudioCapture.captureMetadata(engine: engine, captureMode: captureMode)
+                metadata["error_domain"] = (error as NSError).domain
+                metadata["error_code"] = String((error as NSError).code)
+                ClientLog.error("VoiceInput", "Dictation voice processing failed", metadata: metadata)
+                throw error
+            }
+        }
+        #endif
         let inputFormat = inputNode.outputFormat(forBus: 0)
         try DictationAudioCapture.validateInputFormat(inputFormat)
         let feed = try makeFeed(inputFormat)
@@ -690,12 +745,12 @@ final class DictationMicrophone: DictationCaptureEngine {
         ClientLog.info(
             "VoiceInput",
             "Dictation audio engine starting",
-            metadata: DictationAudioCapture.captureMetadata(engine: engine)
+            metadata: DictationAudioCapture.captureMetadata(engine: engine, captureMode: captureMode)
         )
         do {
             try engine.start()
         } catch {
-            var metadata = DictationAudioCapture.captureMetadata(engine: engine)
+            var metadata = DictationAudioCapture.captureMetadata(engine: engine, captureMode: captureMode)
             metadata["error_domain"] = (error as NSError).domain
             metadata["error_code"] = String((error as NSError).code)
             ClientLog.error("VoiceInput", "Dictation audio engine start failed", metadata: metadata)
@@ -706,6 +761,7 @@ final class DictationMicrophone: DictationCaptureEngine {
         }
         return DictationMicrophone(
             engine: engine,
+            captureMode: captureMode,
             feed: feed,
             audioLevels: levelStream,
             levelContinuation: levelContinuation,

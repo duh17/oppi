@@ -44,7 +44,8 @@ struct VoiceInputTelemetryTests {
             take.firstResultEvent(latencyMs: 420, resultType: "volatile"),
             take.endEvent(
                 finalizeMs: 210, sessionMs: 5400, audioDurationMs: 5100,
-                resultUpdates: 14, previewFinalDeltaRatio: 0.08, inputLevelPeakRatio: 0.62
+                resultUpdates: 14, previewFinalDeltaRatio: 0.08, inputLevelPeakRatio: 0.62,
+                captureMode: .raw, microphoneMode: .unknown
             ),
             take.captureErrorEvent(errorKind: .capturePipelineDead),
             take.cancelEvent(),
@@ -115,5 +116,30 @@ struct VoiceInputTelemetryTests {
         let take = VoiceTakeTelemetry(voiceEngine: .speech, locale: "en-US", trigger: "test")
         #expect(take.prewarmEvent(durationMs: -5, status: .ok).fieldValues == ["duration_ms": 0])
         #expect(take.firstResultEvent(latencyMs: -1, resultType: "final").fieldValues == ["duration_ms": 0])
+    }
+
+    /// A take says how it captured the microphone and which system microphone mode was
+    /// in force when it ended, so a comparison of takes can tell what produced the words.
+    @Test func aTakeReportsItsCaptureAndMicrophoneModes() {
+        var take = VoiceTakeTelemetry(voiceEngine: .cohere, locale: "auto", trigger: "composer_mic")
+        take.route = VoiceAudioRouteTelemetry(routeMetadata: ["mode": "AVAudioSessionModeVoiceChat"])
+
+        let isolated = take.endEvent(
+            finalizeMs: 210, sessionMs: 5400, audioDurationMs: 5100,
+            resultUpdates: 14, previewFinalDeltaRatio: 0.08, inputLevelPeakRatio: 0.62,
+            captureMode: .voiceProcessingIsolation, microphoneMode: .voiceIsolation
+        )
+        #expect(isolated.tagValues["dictation_capture"] == "voice_processing_isolation")
+        #expect(isolated.tagValues["microphone_mode"] == "voice_isolation")
+        #expect(isolated.tagValues["audio_mode"] == "AVAudioSessionModeVoiceChat")
+
+        // The unchanged path still reports itself, so an A/B always has the raw baseline.
+        let raw = take.endEvent(
+            finalizeMs: 210, sessionMs: 5400, audioDurationMs: 5100,
+            resultUpdates: 14, previewFinalDeltaRatio: 0.08, inputLevelPeakRatio: 0.62,
+            captureMode: .raw, microphoneMode: .standard
+        )
+        #expect(raw.tagValues["dictation_capture"] == "raw")
+        #expect(raw.tagValues["microphone_mode"] == "standard")
     }
 }
