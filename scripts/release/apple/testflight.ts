@@ -804,6 +804,17 @@ function cleanSourceCommit(): string | null {
   return head.status === 0 ? head.stdout.trim() : null;
 }
 
+/**
+ * Marks the commit an uploaded build was archived from with the local tag `testflight/<build>`,
+ * the baseline the next build's changes are counted from. Never pushed.
+ */
+function tagUploadedSource(build: number, commit: string | null): void {
+  if (!commit) return;
+  const tag = spawnSync("git", ["-C", REPO_ROOT, "tag", "-f", `testflight/${build}`, commit], { encoding: "utf8" });
+  if (tag.status === 0) console.log(`Tagged testflight/${build} at ${commit}.`);
+  else console.warn(`warning: could not tag testflight/${build}: ${tag.stderr.trim()}`);
+}
+
 async function cmdBuild(opts: {
   bump: boolean;
   buildOnly: boolean;
@@ -854,6 +865,7 @@ async function cmdBuild(opts: {
     console.log("=== Oppi TestFlight Upload (verified archive reused) ===");
     console.log(`Archive of build ${newBuild} at ${sourceCommit} with this Xcode: ${reusable}`);
     await uploadArchive(reusable, path.join(reusable, "Oppi.xcarchive"), { keyPath, keyId, issuerId });
+    tagUploadedSource(newBuild, sourceCommit);
     console.log(`=== TestFlight build ${newBuild} uploaded ===`);
     return;
   }
@@ -991,11 +1003,13 @@ async function cmdBuild(opts: {
   // Record what this verified archive is, if the source was clean after the bump and
   // xcodegen and did not move while archiving (a landing can fast-forward the checkout), so a
   // later upload of the same build from the same commit can reuse it.
-  if (
+  const verifiedSource =
     archiveSourceCommit &&
     cleanSourceCommit() === archiveSourceCommit &&
     localConfigDigest() === archiveLocalConfig
-  ) {
+      ? archiveSourceCommit
+      : null;
+  if (verifiedSource) {
     const identity: ArchiveIdentity = {
       build: newBuild,
       commit: archiveSourceCommit,
@@ -1007,6 +1021,7 @@ async function cmdBuild(opts: {
 
   if (!buildOnly) {
     await uploadArchive(buildDir, archivePath, { keyPath, keyId, issuerId });
+    tagUploadedSource(newBuild, verifiedSource);
   }
 
   // Summary

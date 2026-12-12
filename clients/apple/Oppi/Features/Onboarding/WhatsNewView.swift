@@ -4,6 +4,12 @@ import UIKit
 enum WhatsNewManager {
     static let lastSeenVersionKey = "\(AppIdentifiers.subsystem).whatsNew.lastSeenVersion"
 
+    /// The first build that carries this page's features. What's New shows
+    /// once to a user upgrading from an earlier build; later TestFlight builds
+    /// that keep the same page do not show it again. `scripts/release/preflight.ts`
+    /// checks it against `release/intent.json`.
+    static let releaseBuild = 63
+
     /// Current marketing version plus build number from the bundle.
     static var currentVersion: String {
         releaseIdentifier(
@@ -30,13 +36,19 @@ enum WhatsNewManager {
     static var shouldShow: Bool {
         shouldShowChangelog(
             lastSeenVersion: UserDefaults.standard.string(forKey: lastSeenVersionKey),
-            currentVersion: currentVersion
+            releaseBuild: releaseBuild
         )
     }
 
-    static func shouldShowChangelog(lastSeenVersion: String?, currentVersion: String) -> Bool {
+    /// True when the last build the user saw predates `releaseBuild`. A saved
+    /// identifier without a build number ("1.1.0") counts as older.
+    static func shouldShowChangelog(lastSeenVersion: String?, releaseBuild: Int) -> Bool {
         guard let lastSeenVersion, !lastSeenVersion.isEmpty else { return false }
-        return lastSeenVersion != currentVersion
+        guard let open = lastSeenVersion.lastIndex(of: "("),
+              let close = lastSeenVersion.lastIndex(of: ")"), open < close,
+              let seenBuild = Int(lastSeenVersion[lastSeenVersion.index(after: open)..<close])
+        else { return true }
+        return seenBuild < releaseBuild
     }
 
     /// Persist this release on first launch so a later upgrade can show What's New.

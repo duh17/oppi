@@ -129,25 +129,20 @@ export function validateReleasePreflight(
       );
     }
   }
-  const whatsNewPatterns =
-    input.whatsNewStartBuild === input.targetBuild
-      ? [new RegExp(`Build[^\\n]*\\b${input.targetBuild}\\b`, "i")]
-      : [
-          new RegExp(
-            `Builds?\\s+${input.whatsNewStartBuild}\\s*[–-]\\s*${input.targetBuild}\\b`,
-            "i",
-          ),
-          new RegExp(
-            `Build\\s+${input.targetBuild}\\b[\\s\\S]*Changes\\s+since\\s+Build\\s+${input.whatsNewStartBuild}\\b`,
-            "i",
-          ),
-        ];
-  if (!whatsNewPatterns.some((pattern) => pattern.test(input.whatsNewSource))) {
-    const expected =
-      input.whatsNewStartBuild === input.targetBuild
-        ? `build ${input.targetBuild}`
-        : `builds ${input.whatsNewStartBuild}–${input.targetBuild}`;
-    failures.push(`What's New does not identify ${expected}`);
+  // What's New names the first build that carries its page (`releaseBuild`). TestFlight
+  // builds after it keep the page until the next App Store version rewrites it.
+  const releaseBuild = Number(
+    input.whatsNewSource.match(/static let releaseBuild = (\d+)/)?.[1] ?? NaN,
+  );
+  if (releaseBuild !== input.whatsNewStartBuild) {
+    failures.push(
+      `What's New releaseBuild ${Number.isNaN(releaseBuild) ? "is missing" : `is ${releaseBuild}`}; release intent says ${input.whatsNewStartBuild}`,
+    );
+  }
+  if (input.whatsNewStartBuild > input.targetBuild) {
+    failures.push(
+      `What's New releaseBuild ${input.whatsNewStartBuild} is after target build ${input.targetBuild}`,
+    );
   }
   if (!input.changelog.trim())
     failures.push("internal changelog is missing or empty");

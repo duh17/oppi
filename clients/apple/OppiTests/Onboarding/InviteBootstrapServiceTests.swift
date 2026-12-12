@@ -820,26 +820,18 @@ struct WhatsNewManagerTests {
     }
 
     @Test func firstInstallDoesNotShowChangelog() {
-        #expect(WhatsNewManager.shouldShowChangelog(lastSeenVersion: nil, currentVersion: "1.1.0 (45)") == false)
-        #expect(WhatsNewManager.shouldShowChangelog(lastSeenVersion: "", currentVersion: "1.1.0 (45)") == false)
+        #expect(WhatsNewManager.shouldShowChangelog(lastSeenVersion: nil, releaseBuild: 45) == false)
+        #expect(WhatsNewManager.shouldShowChangelog(lastSeenVersion: "", releaseBuild: 45) == false)
     }
 
-    @Test func upgradeShowsChangelog() {
-        #expect(
-            WhatsNewManager.shouldShowChangelog(
-                lastSeenVersion: "1.1.0 (43)",
-                currentVersion: "1.1.0 (45)"
-            )
-        )
+    @Test func upgradeFromBeforeThePageShowsChangelog() {
+        #expect(WhatsNewManager.shouldShowChangelog(lastSeenVersion: "1.1.0 (43)", releaseBuild: 45))
+        #expect(WhatsNewManager.shouldShowChangelog(lastSeenVersion: "1.1.0", releaseBuild: 45))
     }
 
-    @Test func sameReleaseDoesNotShowChangelog() {
-        #expect(
-            WhatsNewManager.shouldShowChangelog(
-                lastSeenVersion: "1.1.0 (45)",
-                currentVersion: "1.1.0 (45)"
-            ) == false
-        )
+    @Test func laterBuildsWithTheSamePageDoNotShowItAgain() {
+        #expect(WhatsNewManager.shouldShowChangelog(lastSeenVersion: "1.1.0 (45)", releaseBuild: 45) == false)
+        #expect(WhatsNewManager.shouldShowChangelog(lastSeenVersion: "1.1.1 (47)", releaseBuild: 45) == false)
     }
 
     @Test func captionUsesMarketingVersionNotBuildDelta() {

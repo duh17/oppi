@@ -43,7 +43,7 @@ function validInput(): ReleasePreflightInput {
       OppiShareExtension: 44,
       OppiControlWidget: 44,
     },
-    whatsNewSource: 'Text("Builds 43–44")',
+    whatsNewSource: "    static let releaseBuild = 43\n",
     changelog: "# TestFlight Build 44\n\n## Added\n- Provider models.",
     whatToTest: "What's changed\n- Requires oppi-server 0.46.0.",
     trackedReleasePaths: [
@@ -67,32 +67,19 @@ describe("release preflight", () => {
     expect(validateReleasePreflight(input)).toEqual([]);
   });
 
-  test("accepts the compact Build 45 caption while covering the prior build", () => {
-    const input = validInput();
-    input.targetBuild = 45;
-    input.intent.components.ios.build = 45;
-    input.iosBuilds = {
-      Oppi: 45,
-      OppiActivityExtension: 45,
-      OppiShareExtension: 45,
-      OppiControlWidget: 45,
-    };
-    input.whatsNewSource = 'Text("Build 45 · Changes since Build 43")';
-    expect(validateReleasePreflight(input)).toEqual([]);
-  });
 
   test("rejects version, build, notes, and tracking drift", () => {
     const input = validInput();
     input.mirrorManifestVersion = "0.44.0";
     input.iosBuilds.OppiShareExtension = 43;
-    input.whatsNewSource = 'Text("Build 43")';
+    input.whatsNewSource = "static let releaseBuild = 42";
     input.whatToTest = "Draft: fill this in";
     input.trackedReleasePaths[0] = "missing:release/intent.json";
 
     expect(validateReleasePreflight(input)).toEqual([
       "oppi-mirror version 0.44.0 does not match target 0.46.0",
       "OppiShareExtension build 43 does not match 44",
-      "What's New does not identify builds 43–44",
+      "What's New releaseBuild is 42; release intent says 43",
       "release notes still contain Draft placeholders",
       "required release path is not tracked: release/intent.json",
     ]);
@@ -112,12 +99,14 @@ describe("release preflight", () => {
     ]);
   });
 
-  test("rejects target-only What's New when the prior build was missed", () => {
+  test("rejects a What's New page set for a later build than the target", () => {
     const input = validInput();
-    input.whatsNewSource = 'Text("Build 44")';
-    expect(validateReleasePreflight(input)).toContain(
-      "What's New does not identify builds 43–44",
-    );
+    input.whatsNewStartBuild = 45;
+    input.intent.components.ios.whatsNewFromBuild = 45;
+    input.whatsNewSource = "static let releaseBuild = 45";
+    expect(validateReleasePreflight(input)).toEqual([
+      "What's New releaseBuild 45 is after target build 44",
+    ]);
   });
 });
 
