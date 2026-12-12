@@ -61,7 +61,7 @@ The iOS share extension accepts text, URLs, images, and files. Choose a paired-s
 
 ## Quick start
 
-On a Mac or Linux machine, install the server, start it as a background service, and show a pairing code. The installer needs no `sudo` and downloads Node.js 22 if the machine has no Node.js 22.19+:
+On a Mac or Linux machine, install the server, start it as a background service, and pair your phone. The installer needs no `sudo` and downloads Node.js 22 if the machine has no Node.js 22.19+:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/duh17/oppi/main/install.sh | sh
@@ -76,7 +76,7 @@ npm install -g oppi-server
 oppi serve
 ```
 
-On first run, `oppi serve` creates `~/.config/oppi/`, generates owner credentials, starts local HTTPS/WSS, and prints a pairing QR code and invite link. In the iOS app, choose **Set Up a Computer**, **Scan QR Code**, or **Enter manually**. **Enter manually** has one field: paste what `oppi pair` prints. **Set Up a Computer** opens the in-app Tailscale connection, which does not sign in by itself; its **Set Up a Mac or Linux Computer** row installs and pairs over SSH. You can also open the printed `oppi://connect` link on your phone. Keep `oppi serve` running while you pair: Ctrl+C stops the server. The code is valid for 90 seconds; run `oppi pair` in another terminal for a new one. Until a device has enrolled, `oppi serve` in a terminal prints a fresh code unless an invite is still pending. A background service prints none: run `oppi pair`.
+On first run, `oppi serve` creates `~/.config/oppi/`, generates owner credentials, and starts local HTTPS/WSS. On a tailnet with HTTPS certificates, or with an explicit `host`, it also prints a pairing QR code and invite link; without a phone-reachable address it prints the exact steps instead. In the iOS app, choose **Set Up a Computer**, **Scan QR Code**, or **Enter manually**. **Enter manually** has **Code** and **Link**: **Link** is what `oppi pair` gives, pasted as the QR code's contents or the `oppi://connect` link; **Code** is for `oppi pair --code`. **Set Up a Computer** opens the in-app Tailscale connection, which does not sign in by itself; its **Set Up a Mac or Linux Computer** row installs and pairs over SSH. You can also open the printed `oppi://connect` link on your phone. Keep `oppi serve` running while you pair: Ctrl+C stops the server. The code is valid for 90 seconds; run `oppi pair` in another terminal for a new one. Until a device has enrolled, `oppi serve` in a terminal prints a fresh code unless an invite is still pending. A background service prints none: run `oppi pair`.
 
 To run an npm install as a background service (macOS LaunchAgent or Linux systemd user service; the installer does this for you):
 
@@ -95,7 +95,7 @@ npm uninstall -g oppi-server
 
 On iPhone, **Server Settings** can update a globally installed `oppi-server` with one tap and reconnect after the process restarts. Other install kinds show the host command to copy; for an installer install that is the installer command. See [Update](docs/server-admin.md#update).
 
-With the default HTTP/TLS transport, the phone must reach the server over LAN, Tailscale, or a public hostname. For remote HTTP pairing, include the host in the invite:
+The phone must reach the server over Tailscale HTTPS, the local network after an explicit `host`, or a public hostname. On a default bind, `oppi pair` names only a `*.ts.net` name; to pair through the Tailscale VPN app by IP, or another address, include the host in the invite:
 
 ```bash
 oppi pair --host <hostname-or-ip>

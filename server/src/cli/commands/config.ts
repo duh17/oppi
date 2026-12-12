@@ -10,6 +10,7 @@ import {
   writeJsonEnvelope,
 } from "../output.js";
 import { isRecord } from "../../json-shape.js";
+import { forgetAutoChosenTlsMode } from "../first-run-tls.js";
 import { SERVER_FEATURE_DEFAULTS, SERVER_FEATURES } from "../../server-features.js";
 
 type ConfigValueType = "string" | "number" | "boolean" | "json";
@@ -301,7 +302,15 @@ export function cmdConfig(
 
       const coerced = coerceValue(value, meta.type);
       storage.mutateConfig((current) => setConfigPath(current, key, coerced));
+      // The user chose TLS for this server; a later start must not replace it
+      // with the mode its first run picked for itself.
+      if (key === "tls" || key.startsWith("tls.")) {
+        forgetAutoChosenTlsMode(storage.getDataDir());
+      }
       const displayValue = redactCredentialValue(coerced, configPathLeaf(key));
+      const restartHint = configNeedsRestart(key)
+        ? "Restart the Oppi server for this change to take effect."
+        : undefined;
 
       output(
         jsonOutput,
@@ -309,35 +318,12 @@ export function cmdConfig(
           key,
           value: displayValue,
           path: storage.getConfigPath(),
-          restartHint:
-            key.startsWith("asr") ||
-            key === "tts" ||
-            key.startsWith("tts.") ||
-            key.startsWith("tls") ||
-            key.startsWith("runtimeEnv.") ||
-            key === "runtimeEnv" ||
-            key === "port" ||
-            key === "host" ||
-            key === "publicUrl" ||
-            key === "proxy" ||
-            key.startsWith("proxy.") ||
-            key.startsWith("experimental.") ||
-            key === "profile" ||
-            key === "features" ||
-            key.startsWith("features.") ||
-            key === "terminal" ||
-            key.startsWith("terminal.") ||
-            key.startsWith("liveStreams.") ||
-            key === "push" ||
-            key.startsWith("push.") ||
-            key === "providerQuotas" ||
-            key.startsWith("providerQuotas.")
-              ? "Restart the Oppi server for this change to take effect."
-              : undefined,
+          restartHint,
         },
         () => {
           writeHumanLine(c.green(`  ✓ ${key} = ${formatConfigValue(coerced, key)}`));
           writeHumanLine(c.dim(`    Saved to ${storage.getConfigPath()}`));
+          if (restartHint) writeHumanLine(c.dim(`    ${restartHint}`));
           writeHumanLine("");
         },
       );
@@ -384,6 +370,34 @@ function metadataForConfigPath(path: string): SettableConfigPath | undefined {
     return { type: "string", desc: "Runtime env entry" };
   }
   return undefined;
+}
+
+/** Settings the running server reads only while it starts. */
+function configNeedsRestart(key: string): boolean {
+  return (
+    key.startsWith("asr") ||
+    key === "tts" ||
+    key.startsWith("tts.") ||
+    key.startsWith("tls") ||
+    key.startsWith("runtimeEnv.") ||
+    key === "runtimeEnv" ||
+    key === "port" ||
+    key === "host" ||
+    key === "publicUrl" ||
+    key === "proxy" ||
+    key.startsWith("proxy.") ||
+    key.startsWith("experimental.") ||
+    key === "profile" ||
+    key === "features" ||
+    key.startsWith("features.") ||
+    key === "terminal" ||
+    key.startsWith("terminal.") ||
+    key.startsWith("liveStreams.") ||
+    key === "push" ||
+    key.startsWith("push.") ||
+    key === "providerQuotas" ||
+    key.startsWith("providerQuotas.")
+  );
 }
 
 function coerceValue(raw: string, type: ConfigValueType): unknown {

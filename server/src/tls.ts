@@ -302,31 +302,13 @@ function readDnsSubjectAltNames(subjectAltName: string | undefined): string[] {
 }
 
 function ensureSelfSignedMaterial(resolved: ResolvedTlsConfig, additionalHosts: string[]): void {
-  if (!resolved.certPath || !resolved.keyPath || !resolved.caPath) {
-    throw new Error("self-signed TLS mode requires certPath/keyPath/caPath");
-  }
-
-  const certPath = resolved.certPath;
-  const keyPath = resolved.keyPath;
-  const caPath = resolved.caPath;
-
-  const caDir = dirname(caPath);
-  const paths: SelfSignedPaths = {
-    certPath,
-    keyPath,
-    caPath,
-    caKeyPath: join(caDir, "ca.key"),
-    serialPath: join(caDir, "ca.srl"),
-  };
+  const paths = selfSignedPathsFor(resolved);
 
   // Complete material is reused whatever its key type. The app pins the leaf
   // certificate's SHA-256, so regenerating would force every paired device to
   // pair again; an install whose earlier release generated RSA keeps it until
   // a file goes missing.
-  const hasAllMaterial =
-    existsSync(paths.certPath) && existsSync(paths.keyPath) && existsSync(paths.caPath);
-
-  if (hasAllMaterial) {
+  if (hasSelfSignedMaterial(paths)) {
     return;
   }
 
@@ -916,6 +898,41 @@ function ensureOpenSslAvailable(): void {
       "OpenSSL is required for tls.mode=self-signed but was not found on PATH. Install openssl or use tls.mode=manual.",
     );
   }
+}
+
+function selfSignedPathsFor(resolved: ResolvedTlsConfig): SelfSignedPaths {
+  if (!resolved.certPath || !resolved.keyPath || !resolved.caPath) {
+    throw new Error("self-signed TLS mode requires certPath/keyPath/caPath");
+  }
+
+  const caDir = dirname(resolved.caPath);
+  return {
+    certPath: resolved.certPath,
+    keyPath: resolved.keyPath,
+    caPath: resolved.caPath,
+    caKeyPath: join(caDir, "ca.key"),
+    serialPath: join(caDir, "ca.srl"),
+  };
+}
+
+function hasSelfSignedMaterial(paths: SelfSignedPaths): boolean {
+  return existsSync(paths.certPath) && existsSync(paths.keyPath) && existsSync(paths.caPath);
+}
+
+/**
+ * Fails, with the message `prepareTlsForServer` would give, when self-signed TLS
+ * would have to generate material and openssl is missing. Existing material
+ * needs no openssl, so a running install keeps starting without it. The
+ * first-run TLS choice runs this before it stores `self-signed`, so a missing
+ * tool is named at once instead of after a service start times out.
+ */
+export function ensureSelfSignedMaterialAvailable(
+  config: Pick<ServerConfig, "tls">,
+  dataDir: string,
+): void {
+  const resolved = resolveTlsConfig(config, dataDir);
+  if (hasSelfSignedMaterial(selfSignedPathsFor(resolved))) return;
+  ensureOpenSslAvailable();
 }
 
 /**

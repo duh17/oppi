@@ -4,10 +4,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  isTailnetAddress,
   isTailnetHostname,
   isTailscaleSaasHostname,
   readTailnetNames,
   TAILSCALE_SAAS_SUFFIXES,
+  tailnetHttpsCerts,
   tailnetNamesFromStatus,
 } from "../src/tailnet-names.js";
 import { makeTempDir } from "./harness/temp-dir.js";
@@ -27,6 +29,23 @@ function fakeTailscale(status: string): string {
   );
   return bin;
 }
+
+describe("isTailnetAddress", () => {
+  it("accepts Tailscale IPv4 and IPv6 node addresses", () => {
+    expect(isTailnetAddress("100.64.0.1")).toBe(true);
+    expect(isTailnetAddress("100.127.255.254")).toBe(true);
+    expect(isTailnetAddress("fd7a:115c:a1e0::1")).toBe(true);
+    expect(isTailnetAddress("[fd7a:115c:a1e0::1]")).toBe(true);
+  });
+
+  it("rejects addresses outside the Tailscale ranges", () => {
+    expect(isTailnetAddress("100.63.255.255")).toBe(false);
+    expect(isTailnetAddress("100.128.0.1")).toBe(false);
+    expect(isTailnetAddress("192.168.1.20")).toBe(false);
+    expect(isTailnetAddress("fd7a:115c:a1e1::1")).toBe(false);
+    expect(isTailnetAddress("localhost")).toBe(false);
+  });
+});
 
 describe("isTailscaleSaasHostname", () => {
   it("accepts *.ts.net hostnames", () => {
@@ -77,6 +96,8 @@ describe("tailnetNamesFromStatus", () => {
     expect(names).toEqual({
       selfDnsName: "mac.oppi.test",
       suffixes: [...TAILSCALE_SAAS_SUFFIXES, ".oppi.test"],
+      // This output does not report CertDomains; the caller may still probe.
+      certDomains: null,
     });
     expect(isTailnetHostname("MAC.oppi.test", names.suffixes)).toBe(true);
     expect(isTailnetHostname("ipad.oppi.test", names.suffixes)).toBe(true);
@@ -97,7 +118,7 @@ describe("tailnetNamesFromStatus", () => {
           },
         }),
       ),
-    ).toEqual({ selfDnsName: null, suffixes: TAILSCALE_SAAS_SUFFIXES });
+    ).toEqual({ selfDnsName: null, suffixes: TAILSCALE_SAAS_SUFFIXES, certDomains: null });
   });
 
   it("learns no single-label suffix even with MagicDNS on", () => {
@@ -108,7 +129,7 @@ describe("tailnetNamesFromStatus", () => {
           CurrentTailnet: { MagicDNSSuffix: "test", MagicDNSEnabled: true },
         }),
       ),
-    ).toEqual({ selfDnsName: null, suffixes: TAILSCALE_SAAS_SUFFIXES });
+    ).toEqual({ selfDnsName: null, suffixes: TAILSCALE_SAAS_SUFFIXES, certDomains: null });
   });
 
   it("keeps exactly the SaaS suffixes on a Tailscale tailnet", () => {
@@ -123,7 +144,44 @@ describe("tailnetNamesFromStatus", () => {
           },
         }),
       ),
-    ).toEqual({ selfDnsName: "mac.tail1234.ts.net", suffixes: TAILSCALE_SAAS_SUFFIXES });
+    ).toEqual({
+      selfDnsName: "mac.tail1234.ts.net",
+      suffixes: TAILSCALE_SAAS_SUFFIXES,
+      certDomains: null,
+    });
+  });
+
+  it("reports CertDomains as the tailnet's HTTPS certificate availability", () => {
+    const names = tailnetNamesFromStatus(
+      JSON.stringify({
+        Self: { DNSName: "mac.tail1234.ts.net." },
+        CurrentTailnet: { MagicDNSSuffix: "tail1234.ts.net", MagicDNSEnabled: true },
+        CertDomains: ["Mac.tail1234.ts.net."],
+      }),
+    );
+
+    expect(names.certDomains).toEqual(["mac.tail1234.ts.net"]);
+    expect(tailnetHttpsCerts(names)).toBe(true);
+  });
+
+  it("reads CertDomains on Self from older status output", () => {
+    const names = tailnetNamesFromStatus(
+      JSON.stringify({
+        Self: { DNSName: "mac.tail1234.ts.net.", CertDomains: ["mac.tail1234.ts.net"] },
+      }),
+    );
+
+    expect(names.certDomains).toEqual(["mac.tail1234.ts.net"]);
+  });
+
+  it("is HTTPS off for an empty CertDomains, and unknown when the field is absent", () => {
+    const off = tailnetNamesFromStatus(JSON.stringify({ CertDomains: [] }));
+    expect(off.certDomains).toEqual([]);
+    expect(tailnetHttpsCerts(off)).toBe(false);
+
+    const unreadable = tailnetNamesFromStatus("not-json");
+    expect(unreadable.certDomains).toBeNull();
+    expect(tailnetHttpsCerts(unreadable)).toBeNull();
   });
 
   it("falls back to the SaaS suffixes on unusable output", () => {
@@ -131,6 +189,7 @@ describe("tailnetNamesFromStatus", () => {
       expect(tailnetNamesFromStatus(output)).toEqual({
         selfDnsName: null,
         suffixes: TAILSCALE_SAAS_SUFFIXES,
+        certDomains: null,
       });
     }
   });
@@ -150,16 +209,25 @@ describe("readTailnetNames", () => {
     expect(readTailnetNames()).toEqual({
       selfDnsName: "mac.oppi.test",
       suffixes: [...TAILSCALE_SAAS_SUFFIXES, ".oppi.test"],
+      certDomains: null,
     });
   });
 
   it("is the SaaS suffixes alone when tailscale is missing or status fails", () => {
     process.env.OPPI_TAILSCALE_BIN = join(makeTempDir("oppi-tailnet-missing-"), "tailscale");
-    expect(readTailnetNames()).toEqual({ selfDnsName: null, suffixes: TAILSCALE_SAAS_SUFFIXES });
+    expect(readTailnetNames()).toEqual({
+      selfDnsName: null,
+      suffixes: TAILSCALE_SAAS_SUFFIXES,
+      certDomains: null,
+    });
 
     const failing = join(makeTempDir("oppi-tailnet-failing-"), "tailscale");
     writeFileSync(failing, "#!/bin/sh\necho stopped >&2\nexit 1\n", { mode: 0o755 });
     process.env.OPPI_TAILSCALE_BIN = failing;
-    expect(readTailnetNames()).toEqual({ selfDnsName: null, suffixes: TAILSCALE_SAAS_SUFFIXES });
+    expect(readTailnetNames()).toEqual({
+      selfDnsName: null,
+      suffixes: TAILSCALE_SAAS_SUFFIXES,
+      certDomains: null,
+    });
   });
 });

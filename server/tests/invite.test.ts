@@ -17,9 +17,11 @@ const {
   mockValidateTailscaleMaterial,
   mockLookUpHostNames,
   mockGetLocalIp,
+  mockGetTailscaleIp,
 } = vi.hoisted(() => ({
   mockLookUpHostNames: vi.fn(),
   mockGetLocalIp: vi.fn(),
+  mockGetTailscaleIp: vi.fn(),
   mockEnsureIdentityMaterial: vi.fn(),
   mockIdentityConfigForDataDir: vi.fn(),
   mockPrepareTlsForServer: vi.fn(),
@@ -45,11 +47,17 @@ vi.mock("../src/tls.js", () => ({
 vi.mock("../src/cli/status.js", () => ({
   getLocalHostname: () => null,
   getLocalIp: () => mockGetLocalIp(),
-  getTailscaleIp: () => null,
+  getTailscaleIp: () => mockGetTailscaleIp(),
   lookUpHostNames: () => mockLookUpHostNames(),
 }));
 
-import { deviceHostForPlugins, generateInvite, serveDeviceHostToPlugins } from "../src/invite.js";
+import {
+  deviceHostForPlugins,
+  generateInvite,
+  pairingHostSteps,
+  resolveInviteHost,
+  serveDeviceHostToPlugins,
+} from "../src/invite.js";
 import type { Storage } from "../src/storage.js";
 
 function fingerprintForPublicKeyRaw(publicKeyRaw: string): string {
@@ -80,16 +88,21 @@ function makeStorage(config: {
   tls?: { mode?: "disabled" | "self-signed" | "tailscale" | "manual" };
   publicUrl?: string;
   pairingTokenExpiresAt?: number;
+  paired?: boolean;
 }) {
   return {
     getConfig: vi.fn(() => config),
+    isPaired: vi.fn(() => config.paired === true),
     ensurePaired: vi.fn(() => "server-token"),
     getDataDir: vi.fn(() => "/tmp/oppi-test"),
     issuePairingToken: vi.fn((ttlMs?: number) => {
       config.pairingTokenExpiresAt = Date.now() + (ttlMs ?? 90_000);
       return `pair-${ttlMs ?? 90_000}`;
     }),
-  } as unknown as Pick<Storage, "getConfig" | "ensurePaired" | "getDataDir" | "issuePairingToken">;
+  } as unknown as Pick<
+    Storage,
+    "getConfig" | "isPaired" | "ensurePaired" | "getDataDir" | "issuePairingToken"
+  >;
 }
 
 function decodeInvite(urlString: string) {
@@ -156,8 +169,31 @@ describe("generateInvite", () => {
     mockEnsureIdentityMaterial.mockReturnValue(makeIdentity());
   });
 
-  it("throws a generic host hint when invite host resolution fails", () => {
+  it("names the exact Tailscale and same-Wi-Fi steps when no host can be named", () => {
     const storage = makeStorage({ port: 7777, host: "0.0.0.0" });
+    const attempt = () =>
+      generateInvite(
+        storage as Storage,
+        () => null,
+        () => "unused",
+      );
+
+    expect(attempt).toThrowError(/^Could not determine pairing host\. Tailscale is not connected/);
+    expect(attempt).toThrowError(
+      /oppi config set tls\.mode tailscale && oppi server restart, then oppi pair/,
+    );
+    expect(attempt).toThrowError(/https:\/\/login\.tailscale\.com\/admin\/dns/);
+    expect(attempt).toThrowError(
+      /Or pair over the same Wi-Fi: oppi config set host 0\.0\.0\.0 && oppi server restart, then oppi pair/,
+    );
+  });
+
+  it("names the Tailscale-TLS switch when the tailnet has HTTPS certificates on", () => {
+    useFakeTailscale({
+      Self: { DNSName: "mac.tail00000.ts.net." },
+      CertDomains: ["mac.tail00000.ts.net"],
+    });
+    const storage = makeStorage({ port: 7777, host: "0.0.0.0", tls: { mode: "self-signed" } });
 
     expect(() =>
       generateInvite(
@@ -166,7 +202,48 @@ describe("generateInvite", () => {
         () => "unused",
       ),
     ).toThrowError(
-      "Could not determine pairing host. Pass --host <hostname-or-ip>, e.g. --host my-mac.local",
+      "Could not determine pairing host. Tailscale HTTPS certificates are available. " +
+        "Run: oppi config set tls.mode tailscale && oppi server restart, then oppi pair. " +
+        "Or pair over the same Wi-Fi: oppi config set host 0.0.0.0 && oppi server restart, then oppi pair. " +
+        "If you run oppi serve in a terminal, restart it instead of oppi server restart.",
+    );
+  });
+
+  it("warns a paired host that every device pairs again, and offers the Tailscale VPN app", () => {
+    useFakeTailscale({
+      Self: { DNSName: "mac.tail00000.ts.net." },
+      CertDomains: ["mac.tail00000.ts.net"],
+    });
+    mockGetTailscaleIp.mockReturnValue("100.64.0.7");
+    const storage = makeStorage({
+      port: 7777,
+      host: "0.0.0.0",
+      tls: { mode: "self-signed" },
+      paired: true,
+    });
+
+    expect(() =>
+      generateInvite(
+        storage as Storage,
+        () => null,
+        () => "unused",
+      ),
+    ).toThrowError(
+      "Tailscale HTTPS certificates are available. " +
+        "Run: oppi config set tls.mode tailscale && oppi server restart, then oppi pair. " +
+        "Switching to Tailscale HTTPS means every paired device must pair again. " +
+        "To keep the current address, pair through the Tailscale VPN app: oppi pair --host 100.64.0.7. " +
+        "Or pair over the same Wi-Fi: oppi config set host 0.0.0.0 && oppi server restart, then oppi pair. " +
+        "If you run oppi serve in a terminal, restart it instead of oppi server restart.",
+    );
+  });
+
+  it("keeps re-pair warnings out of an unpaired host's steps", () => {
+    expect(
+      pairingHostSteps({ tailnetUp: true, tailnetHttps: true, tailscaleIp: "100.64.0.7" }),
+    ).not.toContain("pair again");
+    expect(pairingHostSteps({ tailnetUp: true, tailnetHttps: true, paired: true })).toContain(
+      "oppi pair --host <tailscale-ip>",
     );
   });
 
@@ -594,6 +671,42 @@ describe("generateInvite", () => {
           tlsCertFingerprint: "sha256:cert-fingerprint",
         });
       },
+    );
+  });
+});
+
+describe("the host an implicit invite names", () => {
+  const previousTailscaleBin = process.env.OPPI_TAILSCALE_BIN;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    useFakeTailscale();
+    mockGetLocalIp.mockReturnValue("192.168.1.20");
+  });
+
+  afterEach(() => {
+    if (previousTailscaleBin === undefined) delete process.env.OPPI_TAILSCALE_BIN;
+    else process.env.OPPI_TAILSCALE_BIN = previousTailscaleBin;
+  });
+
+  it("refuses a default-bind invite without Tailscale TLS, instead of the 100.x IP", () => {
+    // The app routes tailnet names through its in-app node and refuses IP
+    // literals, so a 100.x invite cannot pair. Only an explicit host can.
+    for (const tls of [undefined, { mode: "self-signed" }, { mode: "manual" }] as const) {
+      expect(resolveInviteHost({ port: 7777, ...(tls ? { tls } : {}) })).toBeNull();
+    }
+    expect(resolveInviteHost({ port: 7777, host: "0.0.0.0" })).toBe("192.168.1.20");
+    expect(resolveInviteHost({ port: 7777 }, "phone.example.com")).toBe("phone.example.com");
+  });
+
+  it("keeps a publicUrl and names the MagicDNS name in tailscale TLS mode", () => {
+    expect(resolveInviteHost({ port: 7777, publicUrl: "https://oppi.example.com" })).toBe(
+      "oppi.example.com",
+    );
+
+    useFakeTailscale({ Self: { DNSName: "mac.tail00000.ts.net." } });
+    expect(resolveInviteHost({ port: 7777, tls: { mode: "tailscale" } })).toBe(
+      "mac.tail00000.ts.net",
     );
   });
 });

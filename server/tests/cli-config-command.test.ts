@@ -171,6 +171,18 @@ describe("config command agent safety", () => {
     expect(bad.ok).toBe(false);
   });
 
+  it("prints the restart hint for host in human output as well as JSON", async () => {
+    const dataDir = makeDataDir();
+    const options = { dataDir, captureHuman: true, forceJson: true } as const;
+    const hint = "Restart the Oppi server for this change to take effect.";
+
+    const host = await runCli(["config", "set", "host", "0.0.0.0"], options);
+    expect(host.ok).toBe(true);
+    expect(host.json).toMatchObject({ ok: true, data: { key: "host", restartHint: hint } });
+    expect(host.humanOutput).toContain(hint);
+    expect(host.humanOutput).toContain("Saved to");
+  });
+
   it("sets the OpenAI Codex plan quota opt-in and hints that the running server needs a restart", async () => {
     const dataDir = makeDataDir();
     const key = "providerQuotas.openaiUseCodexPlan";
@@ -210,6 +222,8 @@ describe("config command agent safety", () => {
       ok: true,
       data: { key: "publicUrl", restartHint },
     });
+    // Human output says it too, not only the JSON envelope.
+    expect(publicUrl.humanOutput).toContain(restartHint);
 
     const peers = await runCli(["config", "set", "proxy.trustedPeers", '["127.0.0.1/32"]'], {
       dataDir,
@@ -232,6 +246,7 @@ describe("config command agent safety", () => {
     expect(
       (sessions.json as { ok: true; data: { restartHint?: string } }).data.restartHint,
     ).toBeUndefined();
+    expect(sessions.humanOutput).not.toContain(restartHint);
   });
 
   it("sets feature switches as an object or one by one, refusing presets and unknown names", async () => {

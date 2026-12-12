@@ -27,8 +27,9 @@
 #   node     Use `node` >= 22.19 (with npm) from the login shell's PATH. Otherwise
 #            download the official Node 22 LTS tarball from nodejs.org, verify it
 #            against SHASUMS256.txt, and install it under ~/.oppi/runtime/node.
-#   oppi     Refuse oppi-server older than OPPI_MIN_SERVER_VERSION (the first
-#            release with Linux service support and this installer's checks).
+#   oppi     Refuse oppi-server older than OPPI_MIN_SERVER_VERSION: the app's
+#            floor (0.57.0), which also has the Linux service and this
+#            installer's checks.
 #            `npm install --global --prefix` a staging directory under
 #            ~/.oppi/install/releases with `--ignore-scripts --omit=dev`, and
 #            smoke-test `oppi --version`. Launcher: ~/.oppi/bin/oppi (it sets
@@ -44,6 +45,13 @@
 #            on the owner Unix socket is the installed version in the process
 #            the service (or this script) runs with its listener on the port,
 #            and https://127.0.0.1:<port>/health answers.
+#   pair     Only in a terminal, with no device paired and no pending invite:
+#            runs `oppi pair`, which prints the QR only when it can mint an
+#            invite. Otherwise its output is the exact steps (Tailscale HTTPS
+#            first, same Wi-Fi second), never "Scan this code" and then a
+#            failure. Without a terminal (the app, CI) the start step warns
+#            with the same reason when no invite can be minted, so the app's
+#            next pairing step is not an unexplained failure.
 # Rerunning upgrades or repairs and ends in the same state.
 #
 # Progress protocol. This is a contract with the iOS app (SSH setup); keep the
@@ -59,11 +67,15 @@
 # Statuses: `ok`, `warn`, `skip`, and `fail` end a step. `skip` means nothing new
 # was done, or a fallback ran (already installed, an offline rerun kept the old
 # Node, the service fell back to a background `oppi serve`). `warn` means the
-# step is done, with a caveat the user must see: lingering is off, so the service
-# stops at logout; or another `oppi`, a foreign file at the link path, or a link
-# directory off PATH means `oppi` by name may not run this install. `warn` and
-# `skip` are not failures; the app shows both as warnings, and the run still
-# ends in `done`.
+# step is done, with a caveat the user must see: no invite can be minted yet, so
+# pairing needs one exact step; or another `oppi`, a foreign file at the link
+# path, or a link directory off PATH means `oppi` by name may not run this
+# install. `warn` and `skip` are not failures; the app shows both as warnings,
+# and the run still ends in `done`. On Linux the service step also fails
+# (code `service`) only when lingering cannot be turned on, this install runs
+# over SSH, and no other active local session keeps the user manager alive:
+# without it the server the app just paired would die with the SSH session.
+# Any other install with lingering off warns and keeps the same exact command.
 #
 # Error codes: usage, unsupported_platform, busy, node_download, checksum, npm,
 # server_too_old, port_in_use, service, start_timeout. A failing step prints
@@ -77,9 +89,10 @@ OPPI_MIN_NODE_MAJOR=22
 OPPI_MIN_NODE_MINOR=19
 OPPI_NODE_DIST=https://nodejs.org/dist/latest-v22.x
 OPPI_PACKAGE_NAME=oppi-server
-# Older releases lack the Linux service, OPPI_NODE, and the owner-socket
+# The app's floor (`ServerReleaseVersion.swift`). Older releases lack the file
+# caches the app relies on, the Linux service, OPPI_NODE, and the owner-socket
 # process facts in `oppi server status --json`.
-OPPI_MIN_SERVER_VERSION=0.54.0
+OPPI_MIN_SERVER_VERSION=0.57.0
 OPPI_START_TIMEOUT=90
 # `oppi uninstall` finds the PATH line by this comment above it.
 PROFILE_MARKER="# Added by the Oppi installer"
@@ -431,7 +444,7 @@ install_oppi() {
   # A registry release older than this installer cannot run its service steps.
   # --package is for testing unreleased servers and is trusted as is.
   if [ -z "$package_file" ] && version_older "$version" "$OPPI_MIN_SERVER_VERSION"; then
-    fail server_too_old "$OPPI_PACKAGE_NAME $version is older than $OPPI_MIN_SERVER_VERSION, the first release this installer supports"
+    fail server_too_old "$OPPI_PACKAGE_NAME $version is older than $OPPI_MIN_SERVER_VERSION, the oldest release this app supports"
   fi
 
   releases=$OPPI_HOME/install/releases
@@ -835,6 +848,42 @@ check_port() {
   fail port_in_use "port $port is in use by $what; stop it (or change the port with 'oppi config set port <n>') and rerun"
 }
 
+# Facts about one logind session, into s_remote/s_type/s_state/s_active.
+session_facts() {
+  s_remote= s_type= s_state= s_active=
+  facts=$(loginctl show-session "$1" -p Remote -p Type -p State -p Active 2>/dev/null </dev/null || true)
+  [ -n "$facts" ] || return 1
+  s_remote=$(printf '%s\n' "$facts" | sed -n 's/^Remote=//p' | head -n 1)
+  s_type=$(printf '%s\n' "$facts" | sed -n 's/^Type=//p' | head -n 1)
+  s_state=$(printf '%s\n' "$facts" | sed -n 's/^State=//p' | head -n 1)
+  s_active=$(printf '%s\n' "$facts" | sed -n 's/^Active=//p' | head -n 1)
+}
+
+# True when this install runs over SSH and no other active local session
+# (seat, tty, X11, Wayland) keeps the user's systemd manager alive.
+ssh_only_session() {
+  ssh_session=0
+  if [ -n "${SSH_CONNECTION:-}" ] || [ -n "${SSH_TTY:-}" ]; then
+    ssh_session=1
+  elif [ -n "${XDG_SESSION_ID:-}" ] && session_facts "$XDG_SESSION_ID"; then
+    [ "$s_remote" = yes ] && ssh_session=1
+  fi
+  [ "$ssh_session" = 1 ] || return 1
+
+  user=$(id -un)
+  uid=$(id -u)
+  sessions=$(loginctl list-sessions --no-legend 2>/dev/null </dev/null || true)
+  for id in $(printf '%s\n' "$sessions" | awk -v u="$user" -v i="$uid" '$2 == i || $3 == u { print $1 }'); do
+    [ "$id" = "${XDG_SESSION_ID:-}" ] && continue
+    session_facts "$id" || continue
+    [ "$s_remote" = no ] && [ "$s_state" = active ] && [ "$s_active" = yes ] || continue
+    case "$s_type" in
+      seat | tty | x11 | wayland) return 1 ;;
+    esac
+  done
+  return 0
+}
+
 # Order matters: stop this installer's own background server, check the port,
 # and only then switch `current` (activate_release). A failure after the switch
 # rolls it back (fail -> rollback_release).
@@ -872,6 +921,11 @@ install_service() {
     linger=$(loginctl show-user "$(id -un)" --property=Linger --value 2>/dev/null </dev/null || true)
     if [ "$linger" = yes ]; then
       progress service ok "systemd user service oppi.service installed; starts at boot"
+    elif ssh_only_session; then
+      # The app closes its SSH session right after pairing; without lingering
+      # and with no local session, the user manager stops then, and the server
+      # it just paired dies with it.
+      fail service "The systemd user service stops when this SSH session ends. On the computer, run: sudo loginctl enable-linger $(id -un)   (then rerun this installer)"
     else
       progress service warn "systemd user service oppi.service installed; it stops when you log out until an admin runs: sudo loginctl enable-linger $(id -un)"
     fi
@@ -934,6 +988,17 @@ wait_for_server() {
       ready\ *)
         ready=${probe#ready }
         port=${ready%% *}
+        # The app (--non-interactive) mints its own invite next. When no invite
+        # can be minted, naming the reason here is the only surface the app
+        # shows before its generic pairing failure.
+        if [ "$interactive" = 0 ] &&
+          [ "$(json_field "$(oppi_cli status --json)" data.status.paired)" = false ]; then
+          pairing_issue=$(pairing_problem)
+          if [ -n "$pairing_issue" ]; then
+            progress start warn "Oppi $version answers https://127.0.0.1:$port/health (pid ${ready#* }); pairing needs one step: $pairing_issue"
+            return 0
+          fi
+        fi
         progress start ok "Oppi $version answers https://127.0.0.1:$port/health (pid ${ready#* })"
         return 0
         ;;
@@ -945,19 +1010,33 @@ wait_for_server() {
   done
 }
 
+# Why `oppi pair` cannot mint an invite right now, with the CLI's exact steps,
+# or nothing when it can. `--check` rehearses the invite without issuing one, so
+# this changes no pairing slot.
+pairing_problem() {
+  problem=$("$launcher" pair --check 2>&1 >/dev/null </dev/null) || true
+  printf '%s' "$problem" | sed -n '1s/^Error:[[:space:]]*//p'
+}
+
 # Show a pairing code only to someone at a terminal. `ssh host 'curl ... | sh'`,
 # CI, and `| tee` would leave a working first-device invite in a log, and a rerun
 # (an upgrade) must not replace an invite someone is about to use: there is one
 # slot. So: stdout is a terminal, no device has enrolled, and no invite is
-# pending (the same rule `oppi serve` follows).
+# pending (the same rule `oppi serve` follows). The QR is the command's own
+# output: when it cannot mint an invite it prints the steps instead, and this
+# script never promises a code it does not show.
 offer_pairing_code() {
   if [ -t 1 ]; then
     pairing_state=$(oppi_cli status --json)
     if [ "$(json_field "$pairing_state" data.status.paired)" = false ] &&
       [ "$(json_field "$pairing_state" data.status.pairingInvitePending)" = false ]; then
-      say "Scan this code in the Oppi app on your iPhone:"
-      "$launcher" pair </dev/null || say "Run 'oppi pair' to show a pairing code."
-      say "Later, 'oppi pair' shows a fresh code (open a new terminal first if 'oppi' is not found)."
+      if pairing_output=$("$launcher" pair 2>&1 </dev/null); then
+        say "$pairing_output"
+        say "Later, 'oppi pair' shows a fresh code (open a new terminal first if 'oppi' is not found)."
+      else
+        say "$pairing_output"
+        say "Run 'oppi pair' again once that is done (open a new terminal first if 'oppi' is not found)."
+      fi
       return 0
     fi
   fi

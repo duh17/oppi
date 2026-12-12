@@ -27,6 +27,7 @@ import {
   isTailnetHostname,
   isTailscaleSaasHostname,
   readTailnetNames,
+  tailnetHttpsCerts,
   type TailnetNames,
 } from "./tailnet-names.js";
 import {
@@ -36,6 +37,56 @@ import {
   resolveTlsConfig,
   validateTailscaleMaterial,
 } from "./tls.js";
+
+/**
+ * The recovery step for Tailscale TLS without a certificate: shared by doctor's
+ * reachability check and the invite that cannot name a host.
+ */
+export const TAILSCALE_CERTIFICATE_STEPS =
+  "Start Tailscale to obtain a certificate, or pass --host <this machine's MagicDNS name>";
+
+/**
+ * The exact commands that give this host an address the Oppi app can pair with,
+ * for `oppi pair`, `oppi doctor`, and the installer. Tailscale first, then the
+ * same Wi-Fi. `tailnetUp` is whether this machine is on a tailnet now;
+ * `tailnetHttps` is whether the tailnet reports HTTPS certificate domains.
+ * With paired devices, switching TLS changes the address they paired with, so
+ * the steps say they must pair again and offer the Tailscale VPN app, which
+ * keeps the current address.
+ */
+export function pairingHostSteps(opts: {
+  tailnetUp: boolean;
+  tailnetHttps: boolean;
+  paired?: boolean;
+  /** This machine's Tailscale IP, for an invite through the Tailscale VPN app. */
+  tailscaleIp?: string | null;
+}): string {
+  const tailscale = "oppi config set tls.mode tailscale && oppi server restart, then oppi pair";
+  const sameWifi = "oppi config set host 0.0.0.0 && oppi server restart, then oppi pair";
+  // A foreground `oppi serve` owns the listener; `oppi server restart` cannot move it.
+  const foreground =
+    "If you run oppi serve in a terminal, restart it instead of oppi server restart.";
+  const vpnHost = opts.tailscaleIp?.trim() || "<tailscale-ip>";
+  const paired = opts.paired
+    ? `Switching to Tailscale HTTPS means every paired device must pair again. ` +
+      `To keep the current address, pair through the Tailscale VPN app: oppi pair --host ${vpnHost}. `
+    : "";
+  const sameWifiStep = `${paired}Or pair over the same Wi-Fi: ${sameWifi}. ${foreground}`;
+  if (!opts.tailnetUp) {
+    return (
+      "Tailscale is not connected on this computer. Start Tailscale and turn on HTTPS " +
+      "Certificates in the Tailscale admin console (https://login.tailscale.com/admin/dns), " +
+      `then run: ${tailscale}. ${sameWifiStep}`
+    );
+  }
+  if (!opts.tailnetHttps) {
+    return (
+      "Turn on HTTPS Certificates in the Tailscale admin console " +
+      `(https://login.tailscale.com/admin/dns), then run: ${tailscale}. ${sameWifiStep}`
+    );
+  }
+  return `Tailscale HTTPS certificates are available. Run: ${tailscale}. ${sameWifiStep}`;
+}
 
 /** This machine's names, each looked up only when the rules below need it. */
 interface HostNames {
@@ -78,12 +129,20 @@ export function resolveInviteHost(
   tailnet?: TailnetNames,
 ): string | null {
   if (hostOverride?.trim()) return hostOverride.trim();
-  return deviceHostFrom(config, {
+  const names = {
     tailscaleHostname: () => (tailnet ?? readTailnetNames()).selfDnsName,
     tailscaleIp: getTailscaleIp,
     localHostname: getLocalHostname,
     localIp: getLocalIp,
-  });
+  };
+  const publicHost = publicUrlHost(config);
+  if (publicHost) return publicHost;
+  // Outside tailscale TLS mode a default bind has only loopback and the
+  // Tailscale IP. The app routes tailnet names, never IP literals, through its
+  // in-app node, so an implicit 100.x invite cannot pair; `generateInvite`
+  // names the fix instead. An explicit host (above) still names an address.
+  if (config.tls?.mode !== "tailscale" && config.host === undefined) return null;
+  return deviceHostFrom(config, names);
 }
 
 /** How long a lookup of this machine's names serves `deviceHostForPlugins`. */
@@ -100,8 +159,9 @@ export function serveDeviceHostToPlugins(config: (() => ServerConfig) | undefine
 }
 
 /**
- * The host paired devices reach this server at, as an invite names it (`resolveInviteHost`), for
- * a plugin that links a device to another port on this machine. The `tailscale` and `scutil`
+ * The host paired devices reach this server at, for a plugin that links a device to another port
+ * on this machine. Unlike an automatic invite, a default bind names the Tailscale IP here: a
+ * plugin port link carries no invite and the app opens it directly. The `tailscale` and `scutil`
  * lookups run without blocking and are kept a minute; the config is read each time. Undefined
  * outside a server, or when no such host can be named.
  */
@@ -168,6 +228,8 @@ export interface GenerateInviteOptions {
 export interface InviteStorage {
   getConfig(): ServerConfig;
   getDataDir(): string;
+  /** Whether a device has enrolled (the owner token alone is not pairing). */
+  isPaired(): boolean;
   ensurePaired(): string;
   issuePairingToken(ttlMs?: number, origin?: Omit<PairingTokenOrigin, "ttlMs">): string;
 }
@@ -230,13 +292,19 @@ export function generateInvite(
     }
   }
   if (!inviteHost) {
-    const hint =
-      config.tls?.mode === "tailscale"
-        ? "Start Tailscale to obtain a certificate or pass --host <this machine's MagicDNS name>"
-        : config.host === undefined
-          ? "Phones reach this server over Tailscale: start Tailscale, or set host to serve the local network (oppi config set host 0.0.0.0)"
-          : "Pass --host <hostname-or-ip>, e.g. --host my-mac.local";
-    throw new Error(`Could not determine pairing host. ${hint}`);
+    if (config.tls?.mode === "tailscale") {
+      throw new Error(`Could not determine pairing host. ${TAILSCALE_CERTIFICATE_STEPS}`);
+    }
+    const liveTailnet = readTailnetNames();
+    const paired = storage.isPaired();
+    throw new Error(
+      `Could not determine pairing host. ${pairingHostSteps({
+        tailnetUp: liveTailnet.selfDnsName !== null,
+        tailnetHttps: tailnetHttpsCerts(liveTailnet) === true,
+        paired,
+        ...(paired ? { tailscaleIp: getTailscaleIp() } : {}),
+      })}`,
+    );
   }
 
   if (tailnetSuffixes && !isTailnetHostname(inviteHost, tailnetSuffixes)) {

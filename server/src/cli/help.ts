@@ -171,8 +171,9 @@ const HELP_TOPICS: HelpTopic[] = [
       },
     ],
     notes: [
-      "On first run, serve creates owner credentials, enables TLS, and prints a pairing QR. It uses Tailscale TLS when `tailscale cert` can issue a certificate for this machine, otherwise self-signed TLS. It keeps any tls.mode other than disabled, and keeps disabled when publicUrl + proxy.trustedPeers configure a trusted HTTP reverse proxy.",
-      "Until a device has enrolled, a start in a terminal prints a fresh pairing QR unless an invite is still pending. Without a terminal (a background service, a log) it prints none. Run 'oppi pair' for a new code; it replaces any pending invite.",
+      "On first run, serve creates owner credentials, enables TLS, and prints a pairing QR. It uses Tailscale TLS when the tailnet has HTTPS certificates and `tailscale cert` can issue one for this machine, otherwise self-signed TLS. Only a true first run (no owner token yet) chooses TLS: it keeps any tls.mode other than disabled, and keeps disabled when publicUrl + proxy.trustedPeers configure a trusted HTTP reverse proxy. A later start switches a self-signed mode the first run chose for itself to Tailscale TLS once certificates are on, but only on the default bind (no `host`), with no device paired and no pairing invite pending; a mode you set, including disabled, and a `host` you set, stays.",
+      "On a default bind (no `host`), only loopback and Tailscale addresses are served. Phones pair over Tailscale with HTTPS certificates, or over the local network after 'oppi config set host 0.0.0.0 && oppi server restart'.",
+      "Until a device has enrolled, a start in a terminal prints a fresh pairing QR unless an invite is still pending. When no invite can be minted, it prints the exact steps instead. Without a terminal (a background service, a log) it prints none. Run 'oppi pair' for a new code; it replaces any pending invite.",
       "Ctrl+C stops the foreground server and disconnects every paired device. 'oppi server install' keeps it running in the background.",
       "With OPPI_STATE_STORE_URL set (and OPPI_STATE_STORE_TOKEN, its bearer token), serve keeps durable chats in that state store and copies the rest of the server's state there, restoring it before it starts on a new disk.",
     ],
@@ -212,9 +213,15 @@ const HELP_TOPICS: HelpTopic[] = [
         summary: "with --code: devices the code pairs, 1 to 10; default 1",
       },
       { name: "--revoke", summary: "with --code: clear the pairing code" },
+      {
+        name: "--check",
+        summary:
+          "exit 0 when an invite could be minted, without issuing one (the installer uses it)",
+      },
     ],
     notes: [
       "The QR and link carry the same signed invite.",
+      "A default bind has only loopback and Tailscale addresses. Without tls.mode=tailscale (or an explicit --host or publicUrl) `oppi pair` refuses and names the exact steps: Tailscale HTTPS certificates first, same Wi-Fi second. The app reaches a Tailscale name through its in-app connection and never an IP, so an automatic 100.x invite would not pair.",
       "Invites are single-use. Issuing a new invite replaces any outstanding one.",
       "Use a long --ttl only for asynchronous hand-offs such as App Review notes.",
       "When another device is already paired, an invite with a --ttl over 90s needs approval on that device within 2 minutes of being used; every new device also alerts the paired devices.",
@@ -282,6 +289,7 @@ const HELP_TOPICS: HelpTopic[] = [
     usage: "oppi doctor",
     notes: [
       "Doctor exits non-zero for critical failures.",
+      "It fails when no address a phone can use exists (no host, no publicUrl, and no Tailscale HTTPS name) and names the exact steps, the same ones `oppi pair` gives.",
       "It inspects TLS files but does not generate missing certificate material.",
       "It warns when no built-in model provider has credentials. Connect one in the app's Model Providers screen. A foreground 'oppi serve' also reads provider API key environment variables; an installed background service does not, so doctor counts only what the service can see.",
     ],

@@ -145,8 +145,10 @@ export function disconnectedTailscaleEnv(dir: string): Record<string, string> {
 
 /**
  * Fake `tailscale` that reports a connected tailnet node. With `certFixture`,
- * `tailscale cert` installs that cert/key pair; without it, issuance fails the
- * way it does when tailnet HTTPS certificates are disabled.
+ * `tailscale cert` installs that cert/key pair and the status reports its
+ * CertDomains; without it, issuance fails the way it does when tailnet HTTPS
+ * certificates are disabled. `certDomains` overrides what the status reports
+ * (for a tailnet that advertises HTTPS but cannot issue).
  */
 export function connectedTailscaleEnv(
   dir: string,
@@ -154,9 +156,14 @@ export function connectedTailscaleEnv(
   certFixture?: { certPath: string; keyPath: string },
   /** Slow issuance: touch `markerPath` when `cert` starts, then wait before installing. */
   slowCert?: { markerPath: string; seconds: number },
+  certDomains: string[] = certFixture ? [dnsName] : [],
 ): Record<string, string> {
   const fakeBinDir = join(dir, "bin");
   mkdirSync(fakeBinDir, { recursive: true });
+  const status = JSON.stringify({
+    Self: { DNSName: `${dnsName}.`, CertDomains: certDomains },
+    CertDomains: certDomains,
+  });
   const slowCommand = slowCert
     ? `  touch '${slowCert.markerPath}'\n  sleep ${slowCert.seconds}\n`
     : "";
@@ -175,7 +182,7 @@ export function connectedTailscaleEnv(
     join(fakeBinDir, "tailscale"),
     `#!/bin/sh\n` +
       `if [ "$1" = "status" ]; then\n` +
-      `  printf '%s\\n' '{"Self":{"DNSName":"${dnsName}."}}'\n` +
+      `  printf '%s\\n' '${status}'\n` +
       `  exit 0\n` +
       `fi\n` +
       `if [ "$1" = "ip" ]; then\n` +

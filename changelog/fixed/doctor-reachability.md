@@ -1,0 +1,1 @@
+- **Server:** `oppi doctor` fails when no address a phone can use exists (no `host`, no `publicUrl`, and no Tailscale HTTPS name on a bind that serves the tailnet), with the same exact steps `oppi pair` gives. A loopback bind no longer claims a `*.ts.net` address, and a server with paired devices warns instead of failing because they keep the address they paired on.

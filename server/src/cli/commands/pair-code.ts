@@ -14,6 +14,7 @@ export interface PairCodeFlags {
   revoke?: string;
   name?: string;
   "max-uses"?: string;
+  check?: string;
 }
 
 export interface PairCodeRequest {

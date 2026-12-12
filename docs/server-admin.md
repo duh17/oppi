@@ -18,7 +18,7 @@ Paths use dot notation. `oppi config set` with no arguments lists the supported 
 
 | Key | Sets |
 |---|---|
-| `host`, `port` | The listen address. With `host` unset, the server listens on loopback and this machine's Tailscale addresses, not the local network. `0.0.0.0` serves the local network too. |
+| `host`, `port` | The listen address. With `host` unset, the server listens on loopback and this machine's Tailscale addresses, not the local network. `0.0.0.0` serves the local network too. `oppi pair` needs a Tailscale HTTPS name (`tls.mode=tailscale`) or an explicit `host`; see [Reach the server from the phone](onboarding.md#reach-the-server-from-the-phone). |
 | `tls.mode` | `disabled`, `self-signed`, `tailscale`, or `manual` |
 | `publicUrl`, `proxy.trustedPeers` | The phone-facing origin behind a [reverse proxy](#reverse-proxy) |
 | `runtimeEnv.<NAME>` | An environment variable for sessions and the server, such as a provider API key. Stored in plain text. |

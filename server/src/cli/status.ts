@@ -132,7 +132,9 @@ export async function printServeListeners(
         c.yellow("  No Tailscale address yet: phones connect once Tailscale is running."),
       );
       writeHumanLine(
-        c.dim("  To serve your local network instead, run: oppi config set host 0.0.0.0"),
+        c.dim(
+          "  To serve your local network instead, run: oppi config set host 0.0.0.0 && oppi server restart",
+        ),
       );
     }
   } else if (server.remoteAvailable) {

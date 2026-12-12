@@ -1,0 +1,1 @@
+- **Docs:** Get started now leads with the Tailscale quick path, puts same Wi-Fi and its restart second, explains the app's **Enter manually → Link** field, and lists `openssl`, Linux lingering, and the iOS Local Network setting.

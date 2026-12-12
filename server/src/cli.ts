@@ -12,10 +12,10 @@ import { safeErrorMessage } from "./log-utils.js";
 import { renderTerminal as renderQR } from "./qr.js";
 import { isLoopbackHostname } from "./request-trust.js";
 import { listenerHostLabel } from "./network-listeners.js";
-import { existsSync, rmdirSync, statSync } from "node:fs";
+import { existsSync, statSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { basename, dirname, join, resolve } from "node:path";
-import { printServeListeners } from "./cli/status.js";
+import { printServeListeners, getTailscaleIp } from "./cli/status.js";
 import type { Storage } from "./storage.js";
 import { guardPluginCrashes, printAutoDisabledPluginNotices } from "./cli/plugin-crash-guard.js";
 import { MAX_PAIRING_TOKEN_TTL_MS } from "./storage/auth-store.js";
@@ -29,7 +29,7 @@ import {
   resolveHostEnv,
 } from "./host-env.js";
 import { ensureIdentityMaterial, identityConfigForDataDir } from "./security.js";
-import { isTailnetHostname, readTailnetNames } from "./tailnet-names.js";
+import { isTailnetAddress, readTailnetNames, tailnetHttpsCerts } from "./tailnet-names.js";
 import {
   prepareTlsForServer,
   readCertificateExpiryMs,
@@ -39,7 +39,13 @@ import {
   validateTailscaleMaterial,
 } from "./tls.js";
 import type { ServerConfig } from "./types.js";
-import { generateInvite, resolveInviteHost, type GeneratedInvite } from "./invite.js";
+import {
+  generateInvite,
+  pairingHostSteps,
+  resolveInviteHost,
+  TAILSCALE_CERTIFICATE_STEPS,
+  type GeneratedInvite,
+} from "./invite.js";
 import {
   clearPairCode,
   cmdPairCode,
@@ -47,7 +53,7 @@ import {
   type PairCodeFlags,
 } from "./cli/commands/pair-code.js";
 import { activePushRelays, releasePushPermissions } from "./push/push-sender.js";
-import { allowsTrustedPrivateHttpBind, parsePublicUrl } from "./proxy-config.js";
+import { parsePublicUrl } from "./proxy-config.js";
 import { getPackageInfo } from "./version.js";
 import { stabilizePiPackageDir } from "./pi-package-dir.js";
 import { startServerLogRotation } from "./server-log-rotation.js";
@@ -63,6 +69,7 @@ import {
 import * as systemd from "./systemd.js";
 import { doctorServiceManager, inspectService } from "./cli/doctor-service.js";
 import { CliUsageError, parseCliArgs, RUNNER_COMMANDS } from "./cli/args.js";
+import { applyFirstRunTlsMode, applyTlsChoice, tlsUndecided } from "./cli/first-run-tls.js";
 import { hasPendingPairingInvite } from "./cli/pairing-invite.js";
 import {
   createCliConfigStorage,
@@ -102,21 +109,6 @@ function shortHostLabel(host: string): string {
   return host.split(".")[0] || host;
 }
 
-type FirstRunTlsMode = "tailscale" | "self-signed";
-
-/**
- * TLS is still undecided: `disabled` (the new-config default), without an
- * explicit insecure-HTTP opt-in or a trusted private-HTTP reverse proxy whose
- * listener must stay plaintext. Any other mode is an explicit choice.
- */
-function tlsUndecided(config: ServerConfig): boolean {
-  return (
-    (config.tls?.mode ?? "disabled") === "disabled" &&
-    config.tls?.allowInsecureNetworkHttp !== true &&
-    !allowsTrustedPrivateHttpBind(config)
-  );
-}
-
 /**
  * Apply the configured host environment, then keep the npm bin directory that
  * supplied this `oppi` executable first for managed host-session tools. `serve`,
@@ -129,93 +121,6 @@ function applyManagedHostEnv(config: ServerConfig): void {
   if (invokedCli && basename(invokedCli) === "oppi") {
     process.env.PATH = prependPathEntry(process.env.PATH, dirname(invokedCli));
   }
-}
-
-function removeEmptyTailscaleTlsDirs(dataDir: string): void {
-  for (const dir of [join(dataDir, "tls", "tailscale"), join(dataDir, "tls")]) {
-    try {
-      rmdirSync(dir);
-    } catch {
-      // Missing, or it holds material worth keeping.
-    }
-  }
-}
-
-/**
- * Whether `tailscale cert` (through the same renew/validate path the server
- * uses) yields usable certificate material. A detected tailnet name alone is
- * not enough: the command fails when tailnet HTTPS is off. Without a live node
- * or an earlier certificate there is nothing to probe, so stay silent and leave
- * no `tls/tailscale` directory behind.
- */
-function probeTailscaleTls(
-  dataDir: string,
-  requestedHost: string | undefined,
-  bindHost: string | undefined,
-  log: (line: string) => void,
-): boolean {
-  const tailnet = readTailnetNames();
-  if (requestedHost && !isTailnetHostname(requestedHost, tailnet.suffixes)) return false;
-  const certPath = resolveTlsConfig({ tls: { mode: "tailscale" } }, dataDir).certPath;
-  if (!tailnet.selfDnsName && !(certPath && existsSync(certPath))) {
-    return false;
-  }
-
-  log(c.dim("  Checking Tailscale HTTPS certificate (can take up to a minute)..."));
-  try {
-    prepareTlsForServer({ tls: { mode: "tailscale" } }, dataDir, {
-      additionalHosts: [requestedHost, bindHost].filter((host): host is string => !!host),
-    });
-    return true;
-  } catch (error: unknown) {
-    const reason =
-      error instanceof TailscaleRemoteUnavailableError ? error.reason : safeErrorMessage(error);
-    const firstLine = reason.split("\n")[0]?.trim() ?? "";
-    const short = firstLine.length > 160 ? `${firstLine.slice(0, 157)}...` : firstLine;
-    log(c.dim(`  Tailscale HTTPS not ready (${short}); using self-signed TLS`));
-    removeEmptyTailscaleTlsDirs(dataDir);
-    return false;
-  }
-}
-
-/**
- * First-run TLS choice for a host whose TLS is still undecided. Returns the mode
- * this call stored, or undefined when it stored nothing: a mode set by anyone
- * else stays, including one written while the (slow) probe ran.
- *
- * Tailscale is skipped when the invite host cannot be a Tailnet name (publicUrl
- * or a non-Tailnet --host), since tailscale mode requires a tailnet invite
- * host. The probe runs outside the config lock; the write re-checks the latest
- * disk config under it. Callers apply the managed host environment first.
- */
-function chooseFirstRunTlsMode(
-  storage: CliConfigStorage,
-  pairHost: string | undefined,
-  log: (line: string) => void,
-): FirstRunTlsMode | undefined {
-  const snapshot = storage.getConfig();
-  if (!tlsUndecided(snapshot)) {
-    return undefined;
-  }
-
-  let mode: FirstRunTlsMode = "self-signed";
-  const requestedHost = pairHost?.trim();
-  if (
-    !snapshot.publicUrl &&
-    probeTailscaleTls(storage.getDataDir(), requestedHost, snapshot.host, log)
-  ) {
-    mode = "tailscale";
-  }
-
-  const stored: { mode?: FirstRunTlsMode } = {};
-  storage.mutateConfig((latest) => {
-    if (!tlsUndecided(latest)) {
-      return {};
-    }
-    stored.mode = mode;
-    return { tls: { mode } };
-  });
-  return stored.mode;
 }
 
 // ─── Commands ───
@@ -236,14 +141,17 @@ async function cmdServe(
   stabilizePiPackageDir();
 
   // Auto-init: generate owner token + identity keys if this is a fresh install.
+  // A true first run chooses TLS; later starts only upgrade the self-signed mode
+  // its first run chose, while no device is paired. A user-set mode stays, and
+  // paired devices are never moved to another address.
+  // Store the mode before new Server: Server.start validates TLS first.
+  const choice = applyTlsChoice(storage, pairHost, (line) => console.log(line));
+  if (choice) {
+    console.log(
+      c.green(`  ✓ ${choice.firstRun ? "First run — " : ""}TLS mode set to ${choice.mode}`),
+    );
+  }
   if (!hasOwnerToken) {
-    // Store the mode before new Server: Server.start validates TLS first.
-    // The local socket has no consumer before this host is paired.
-    const mode = chooseFirstRunTlsMode(storage, pairHost, console.log);
-    if (mode) {
-      console.log(c.green(`  ✓ First run — TLS mode set to ${mode}`));
-    }
-
     storage.rotateToken();
     console.log(c.green("  ✓ First run — owner token generated"));
   }
@@ -370,9 +278,16 @@ async function cmdServe(
       console.log(c.yellow(`  A pairing invite is still pending (${expires}).`));
       console.log(c.dim("  Run 'oppi pair' for a new code; it replaces the pending one."));
     } else {
-      showPairingQR(storage, undefined, pairHost);
-      console.log(c.green("  Server is running. Keep this terminal open while you pair."));
-      console.log(c.dim("  Code expired? Run 'oppi pair' in another terminal for a new one."));
+      const shown = showPairingQR(storage, undefined, pairHost);
+      if (shown) {
+        console.log(c.green("  Server is running. Keep this terminal open while you pair."));
+        console.log(c.dim("  Code expired? Run 'oppi pair' in another terminal for a new one."));
+      } else {
+        // The error above already names the exact next steps; do not promise a QR.
+        console.log(
+          c.dim("  The server is running. Follow the steps above, then run 'oppi pair'."),
+        );
+      }
       console.log(c.dim("  Ctrl+C stops this server, including for the device you just paired."));
       console.log(c.dim("  To keep it running in the background, run 'oppi server install'."));
     }
@@ -389,12 +304,19 @@ function generatePairInvite(
   hostOverride?: string,
   requestedName?: string,
   pairingTokenTtlMs?: number,
+  checkOnly = false,
 ): GeneratedInvite {
   return generateInvite(
     storage,
     (override, tailnet) => resolveInviteHost(storage.getConfig(), override, tailnet),
     shortHostLabel,
-    { hostOverride, requestedName, pairingTokenTtlMs },
+    {
+      hostOverride,
+      requestedName,
+      pairingTokenTtlMs,
+      // A rehearsal signs over a throwaway token so nothing is issued or stored.
+      ...(checkOnly ? { pairingToken: { token: "check", expiresAt: Date.now() + 60_000 } } : {}),
+    },
   );
 }
 
@@ -499,6 +421,13 @@ async function cmdPair(
     clearPairCode(storage, jsonOutput);
     return;
   }
+  const checkOnly = codeFlags.check === "true";
+  if (checkOnly && codeRequest) {
+    process.stderr.write(
+      "Error: --check checks whether an invite can be minted; it does not combine with --code\n",
+    );
+    process.exit(1);
+  }
 
   // Pairing before the first serve decides TLS now, so the invite scheme and
   // host match the listener that serve starts later.
@@ -506,7 +435,7 @@ async function cmdPair(
     const log = jsonOutput
       ? (line: string) => process.stderr.write(`${line}\n`)
       : (line: string) => console.log(line);
-    const mode = chooseFirstRunTlsMode(storage, hostOverride, log);
+    const mode = applyFirstRunTlsMode(storage, hostOverride, log);
     if (mode) {
       log(c.green(`  ✓ First run — TLS mode set to ${mode}`));
     }
@@ -520,6 +449,17 @@ async function cmdPair(
       ttlMs,
       shortHostLabel,
     });
+    return;
+  }
+
+  if (checkOnly) {
+    try {
+      generatePairInvite(storage, hostOverride, requestedName, ttlMs, true);
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      process.stderr.write(`Error: ${message}\n`);
+      process.exit(1);
+    }
     return;
   }
 
@@ -538,6 +478,17 @@ async function cmdPair(
   if (!showPairingQR(storage, requestedName, hostOverride, ttlMs)) {
     process.exit(1);
   }
+}
+
+/**
+ * A bind that serves the tailnet: the default listeners (loopback plus this
+ * machine's Tailscale addresses), a wildcard, or a Tailscale address. A
+ * loopback or LAN-only bind does not serve a `*.ts.net` name.
+ */
+function hostServesTailnet(host: string | undefined): boolean {
+  if (host === undefined) return true;
+  const value = host.trim().toLowerCase();
+  return value === "0.0.0.0" || value === "::" || value === "[::]" || isTailnetAddress(value);
 }
 
 async function cmdDoctor(storage: CliConnectionConfig): Promise<void> {
@@ -782,6 +733,61 @@ async function cmdDoctor(storage: CliConnectionConfig): Promise<void> {
     }
   }
 
+  // A phone pairs with an address the app can route: a public origin, a
+  // non-loopback bind, or this machine's Tailscale TLS name on a bind that
+  // serves the tailnet. Without one, every `oppi pair` refuses, so doctor says
+  // so and names the same fix. Paired devices keep their address; that is a
+  // warning, not a failure.
+  const paired = storage.isPaired();
+  const publicOrigin = config.publicUrl ? parsePublicUrl(config.publicUrl) : undefined;
+  const lanBind = config.host !== undefined && !isLoopbackHostname(config.host);
+  if (lanBind) {
+    checks.push({
+      level: "pass",
+      message: `phones on the same network reach this server at ${host}:${config.port}`,
+    });
+  } else if (!publicOrigin?.ok) {
+    const tailnet = readTailnetNames();
+    let tailscaleHost: string | undefined;
+    if (tls.mode === "tailscale" && tailnet.selfDnsName && hostServesTailnet(config.host)) {
+      try {
+        tailscaleHost = validateTailscaleMaterial(tls, tailnet.suffixes, tailnet.selfDnsName);
+      } catch {
+        // The TLS checks above already fail with the certificate's own reason.
+      }
+    }
+    if (tailscaleHost) {
+      checks.push({
+        level: "pass",
+        message: `phones reach this server at https://${tailscaleHost}:${config.port}`,
+      });
+    } else {
+      let steps: string;
+      if (tls.mode === "tailscale" && tailnet.selfDnsName !== null) {
+        // The mode is already right: name the bind or the certificate, never the
+        // config command that set it.
+        steps = hostServesTailnet(config.host)
+          ? "the Tailscale certificate above is unusable; fix the TLS check above"
+          : `remove host or set it to 0.0.0.0, then oppi server restart; or oppi pair --host ${tailnet.selfDnsName}`;
+      } else if (tls.mode === "tailscale") {
+        steps = TAILSCALE_CERTIFICATE_STEPS;
+      } else {
+        steps = pairingHostSteps({
+          tailnetUp: tailnet.selfDnsName !== null,
+          tailnetHttps: tailnetHttpsCerts(tailnet) === true,
+          paired,
+          ...(paired ? { tailscaleIp: getTailscaleIp() } : {}),
+        });
+      }
+      checks.push({
+        level: paired ? "warn" : "fail",
+        message: paired
+          ? `paired devices keep their address; pairing a new device needs one step: ${steps}`
+          : `no address a phone can use: ${steps}`,
+      });
+    }
+  }
+
   const packageInfo = getPackageInfo();
   checks.push({
     level: "pass",
@@ -990,12 +996,13 @@ async function cmdInit(flags: Record<string, string>): Promise<void> {
   applyManagedHostEnv(storage.getConfig());
 
   // Apply user choices + generate owner token so `oppi serve` can bind to 0.0.0.0.
-  // The token makes the host paired, so init owns the first-run TLS choice.
+  // A true first run (no owner token) owns the TLS choice; an existing server
+  // keeps whatever mode is configured, including disabled.
   storage.mutateConfig(() => ({ port, maxSessionsGlobal }));
   console.log("");
-  const tlsMode = !storage.hasOwnerToken()
-    ? chooseFirstRunTlsMode(storage, undefined, console.log)
-    : undefined;
+  const tlsMode = storage.hasOwnerToken()
+    ? undefined
+    : applyFirstRunTlsMode(storage, undefined, (line) => console.log(line));
   // Rotation revokes every device and drops their push registrations, so release those
   // relay permissions too, as `POST /auth/rotate` does.
   const pushRelays = activePushRelays(storage.getConfig());
@@ -1100,6 +1107,38 @@ async function cmdServer(action: string | undefined, flags: Record<string, strin
       c.bold(linux ? "  Installing systemd user service..." : "  Installing LaunchAgent..."),
     );
     console.log("");
+
+    // Choose and prepare TLS before the service starts. A missing openssl, or a
+    // certificate the chosen mode cannot produce, then fails here with its
+    // reason instead of after the installer's 90 s start timeout.
+    const configStorage = createCliConfigStorage(dataDir);
+    applyManagedHostEnv(configStorage.getConfig());
+    try {
+      const selected = applyTlsChoice(configStorage, undefined, (line) => console.log(line));
+      if (selected) {
+        console.log(c.green(`  ✓ TLS mode set to ${selected.mode}`));
+      }
+      const config = configStorage.getConfig();
+      try {
+        prepareTlsForServer(config, configStorage.getDataDir(), {
+          additionalHosts: config.host ? [config.host] : [],
+          ensureSelfSigned: true,
+        });
+      } catch (error: unknown) {
+        // The server tolerates a tailnet that is down and starts without its
+        // network listener; an install must not abort and roll back for it.
+        if (!(error instanceof TailscaleRemoteUnavailableError)) throw error;
+        const reason = safeErrorMessage(error).split("\n")[0]?.trim() ?? "";
+        console.log(c.yellow(`  ! ${reason}`));
+        console.log(
+          c.dim("    Start Tailscale and run 'oppi server restart' to serve the network."),
+        );
+      }
+    } catch (error: unknown) {
+      console.log(c.red(`  \u2717 ${safeErrorMessage(error)}`));
+      console.log("");
+      process.exit(1);
+    }
 
     const result = lifecycle.installService(dataDir);
     if (!result.ok) {

@@ -27,9 +27,19 @@ export interface TailnetNames {
   selfDnsName: string | null;
   /** Dot-led suffixes: the SaaS ones, then the learned MagicDNS suffix when there is one. */
   suffixes: readonly string[];
+  /**
+   * `CertDomains` from `tailscale status --json`: MagicDNS names the tailnet may
+   * certify for HTTPS. Empty when the tailnet has HTTPS certificates off; null
+   * when the status is unavailable or an older `tailscale` does not say.
+   */
+  certDomains: readonly string[] | null;
 }
 
-const SAAS_ONLY: TailnetNames = { selfDnsName: null, suffixes: TAILSCALE_SAAS_SUFFIXES };
+const SAAS_ONLY: TailnetNames = {
+  selfDnsName: null,
+  suffixes: TAILSCALE_SAAS_SUFFIXES,
+  certDomains: null,
+};
 
 const DNS_LABEL = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 
@@ -59,11 +69,40 @@ export function isTailscaleSaasHostname(host: string): boolean {
   return isTailnetHostname(host, TAILSCALE_SAAS_SUFFIXES);
 }
 
+/**
+ * Whether `address` is a Tailscale node address: `100.64.0.0/10` (IPv4) or
+ * `fd7a:115c:a1e0::/48` (IPv6). A bind to one serves the tailnet.
+ */
+export function isTailnetAddress(address: string): boolean {
+  const value = address
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (value.includes(":")) {
+    return value === "fd7a:115c:a1e0::" || value.startsWith("fd7a:115c:a1e0:");
+  }
+  const parts = value.split(".");
+  if (parts.length !== 4) return false;
+  const octets = parts.map((part) => (/^\d{1,3}$/.test(part) ? Number(part) : NaN));
+  if (octets.some((octet) => !Number.isInteger(octet) || octet < 0 || octet > 255)) return false;
+  return octets[0] === 100 && octets[1] >= 64 && octets[1] <= 127;
+}
+
+/**
+ * Whether `tailscale status --json` says the tailnet can issue HTTPS
+ * certificates (`CertDomains` non-empty). Null when it does not say, so the
+ * caller can still probe `tailscale cert` as older releases did.
+ */
+export function tailnetHttpsCerts(tailnet: TailnetNames): boolean | null {
+  return tailnet.certDomains === null ? null : tailnet.certDomains.length > 0;
+}
+
 /** Tailnet names from `tailscale status --json` output; the SaaS suffixes alone when it is unusable. */
 export function tailnetNamesFromStatus(json: string): TailnetNames {
   let status: {
-    Self?: { DNSName?: unknown };
+    Self?: { DNSName?: unknown; CertDomains?: unknown };
     CurrentTailnet?: { MagicDNSSuffix?: unknown; MagicDNSEnabled?: unknown };
+    CertDomains?: unknown;
   };
   try {
     status = JSON.parse(json) as typeof status;
@@ -82,9 +121,17 @@ export function tailnetNamesFromStatus(json: string): TailnetNames {
   }
 
   const selfDnsName = normalizeDnsName(status.Self?.DNSName);
+  // Current `tailscale` puts CertDomains at the top level; older output had it on Self.
+  const reportedCertDomains = status.CertDomains ?? status.Self?.CertDomains;
   return {
     selfDnsName: isTailnetHostname(selfDnsName, suffixes) ? selfDnsName : null,
     suffixes,
+    certDomains: Array.isArray(reportedCertDomains)
+      ? reportedCertDomains
+          .filter((name): name is string => typeof name === "string")
+          .map(normalizeDnsName)
+          .filter((name) => name.length > 0)
+      : null,
   };
 }
 

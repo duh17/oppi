@@ -140,6 +140,11 @@
       "owner": "client renderers",
       "reason": "One renderer; the plan keeps it whole."
     },
+    "server/src/cli.ts": {
+      "budget": 1535,
+      "owner": "CLI first-run TLS and doctor reachability",
+      "reason": "The command table (serve, init, doctor, server install) shares one file; extracting a command is its own change, and the onboarding fixes add the first-run gate, doctor bind rule, and install pre-flight warning here."
+    },
     "server/src/cli/help.ts": {
       "budget": 2795,
       "owner": "server CLI",
