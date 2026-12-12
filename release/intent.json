@@ -12,12 +12,12 @@
     "ios": {
       "release": true,
       "target": "Oppi",
-      "marketingVersion": "1.2",
-      "build": 63,
+      "marketingVersion": "1.2.1",
+      "build": 64,
       "whatsNewFromBuild": 63
     }
   },
   "candidateTTLHours": 336,
-  "whatToTestPath": ".internal/release-notes/testflight-build-63-what-to-test.md",
-  "changelogPath": ".internal/release-notes/testflight-build-63-changelog.md"
+  "whatToTestPath": ".internal/release-notes/testflight-build-64-what-to-test.md",
+  "changelogPath": ".internal/release-notes/testflight-build-64-changelog.md"
 }
