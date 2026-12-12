@@ -12,6 +12,7 @@ private actor FakeLiveEngine: CohereLiveEngine {
         let mode: String
         let maxNewTokens: Int?
         let captureActivations: Bool
+        let scoring: Bool
         let firstSample: Float?
     }
 
@@ -39,7 +40,8 @@ private actor FakeLiveEngine: CohereLiveEngine {
         mode: String,
         maxNewTokens: Int?,
         stopOnRepetition: Bool,
-        captureActivations: Bool
+        captureActivations: Bool,
+        scoring: Bool
     ) async throws -> CohereWindowResult {
         let index = windowCalls.count
         windowCalls.append(
@@ -49,15 +51,28 @@ private actor FakeLiveEngine: CohereLiveEngine {
                 mode: mode,
                 maxNewTokens: maxNewTokens,
                 captureActivations: captureActivations,
+                scoring: scoring,
                 firstSample: samples.first
             )
         )
-        return try await windowHandler(index, samples)
+        var result = try await windowHandler(index, samples)
+        // As the engine: an unscored decode carries no token log-probabilities.
+        if !scoring { result.tokenLogProbs = [] }
+        return result
     }
 }
 
 private struct FakeWordTimer: CohereLiveWordTiming {
     let timeHandler: @Sendable (CohereWordTargets, CohereWindowActivations) -> CohereWordTimingResult
+    var ctcBlankHandler: (@Sendable (String) -> CohereCTCBlankShare?)?
+
+    init(
+        ctcBlankHandler: (@Sendable (String) -> CohereCTCBlankShare?)? = nil,
+        timeHandler: @escaping @Sendable (CohereWordTargets, CohereWindowActivations) -> CohereWordTimingResult
+    ) {
+        self.timeHandler = timeHandler
+        self.ctcBlankHandler = ctcBlankHandler
+    }
 
     func targets(
         _ text: String,
@@ -79,6 +94,14 @@ private struct FakeWordTimer: CohereLiveWordTiming {
 
     func time(_ targets: CohereWordTargets, window: CohereWindowActivations) -> CohereWordTimingResult {
         timeHandler(targets, window)
+    }
+
+    func ctcBlankShare(
+        text: String,
+        language: String?,
+        window: CohereWindowActivations?
+    ) -> CohereCTCBlankShare? {
+        ctcBlankHandler?(text)
     }
 }
 
@@ -781,6 +804,60 @@ struct CohereLiveSessionTests {
         #expect(await engine.batchCalls.isEmpty)
     }
 
+    @Test("Evidence collection adds the timing heads' blank shares, and only then")
+    func evidenceCarriesBlankShares() async throws {
+        let activations = CohereWindowActivations(
+            timingHidden: [Float](repeating: 0.1, count: 16),
+            boundaryHidden: [Float](repeating: 0.2, count: 16),
+            encoderFrames: 4,
+            hiddenSize: 4,
+            features: [Float](repeating: 0, count: 32),
+            melFrames: 4,
+            melBins: 8,
+            validFrames: 4
+        )
+        let engine = FakeLiveEngine { _, _ in
+            CohereWindowResult(
+                text: "hello world", tokens: [1, 2], activations: activations,
+                tokenLogProbs: [-0.1, -0.2]
+            )
+        }
+        let timer = FakeWordTimer(ctcBlankHandler: { text in
+            text == "hello world" ? CohereCTCBlankShare(fraction: 0.5, meanPosterior: 0.75) : nil
+        }) { _, _ in
+            CohereWordTimingResult(words: [], ctcWords: [], error: nil)
+        }
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+
+        let collected = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(collectStepEvidence: true),
+            language: "en",
+            wordTimer: timer
+        )
+        _ = try await collected.processChunk(loud)
+        let step = try await collected.processChunk(loud)
+        #expect(step.didDecode)
+        #expect(step.tokenLogProbs == [-0.1, -0.2])
+        #expect(step.ctcBlankFraction == 0.5)
+        #expect(step.ctcBlankMean == 0.75)
+
+        let plain = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(stepCTCBlankVeto: nil),
+            language: "en",
+            wordTimer: timer
+        )
+        _ = try await plain.processChunk(loud)
+        let plainStep = try await plain.processChunk(loud)
+        #expect(plainStep.didDecode)
+        #expect(plainStep.tokenLogProbs.isEmpty)
+        #expect(plainStep.blankFraction == nil)
+        #expect(plainStep.ctcBlankFraction == nil)
+        #expect(plainStep.ctcBlankMean == nil)
+        #expect(await engine.windowCalls.map(\.scoring) == [true, false])
+    }
+
     @Test("A long take holds about two windows of audio, and each window decodes the right samples")
     func longTakeHoldsOnlyTheWindow() async throws {
         // Every sample carries its own position, so a window's first sample says where it starts.
@@ -1349,3 +1426,194 @@ enum CohereLiveTimingFixture {
         )
     }
 }
+
+// MARK: - Veto rules
+
+private struct AlwaysVeto: CohereLiveStepVeto {
+    func vetoes(windowStartSample: Int, windowEndSample: Int) -> Bool { true }
+}
+
+/// Vetoes one decode step by its 1-based call number, counting only steps that decode.
+private final class VetoDecodeNumber: CohereLiveStepVeto, @unchecked Sendable {
+    private let lock = OSAllocatedUnfairLock(initialState: 0)
+    private let vetoed: Int
+
+    init(vetoed: Int) {
+        self.vetoed = vetoed
+    }
+
+    func vetoes(windowStartSample: Int, windowEndSample: Int) -> Bool {
+        lock.withLock { count in
+            count += 1
+            return count == vetoed
+        }
+    }
+}
+
+private func fakeTiming(
+    _ targets: CohereWordTargets,
+    _ window: CohereWindowActivations
+) -> CohereWordTimingResult {
+    let words = targets.filter { !$0.labels.isEmpty }.enumerated().map { index, item in
+        CohereTimedWord(text: item.word, start: Double(index) * 0.2, end: Double(index + 1) * 0.2)
+    }
+    return CohereWordTimingResult(words: words, ctcWords: words, error: nil)
+}
+
+@Suite("Cohere live veto rules")
+struct CohereLiveVetoTests {
+    @Test("The whole-window blank share is not fooled by a silent tail")
+    func wholeWindowBlankShareIgnoresTrailingPause() throws {
+        let timer = try CohereLiveTimingFixture.timer()
+        let silence = [Float](
+            repeating: 0,
+            count: CohereLiveTimingFixture.samplesPerFrame * 8
+        )
+        let decoded = CohereLiveTimingFixture.recognize(
+            CohereLiveTimingFixture.speak(wordCount: 2) + silence
+        )
+        let window = try #require(decoded.activations)
+        let tail = try #require(timer.blankFraction(window: window, lastSeconds: 0.5))
+        let whole = try #require(timer.ctcBlankShare(
+            text: decoded.text, language: "en", window: window
+        ))
+        #expect(tail == 1)
+        #expect(whole.meanPosterior < 0.9)
+    }
+
+    @Test("Step CTC veto suppresses every decode and leaves committed and active text empty")
+    func stepCTCVetoLeavesAgreementUnchanged() async throws {
+        let engine = FakeLiveEngine { _, _ in
+            CohereWindowResult(text: "hello world", tokens: [1, 2])
+        }
+        let timer = FakeWordTimer(ctcBlankHandler: { _ in
+            CohereCTCBlankShare(fraction: 1, meanPosterior: 0.97)
+        }, timeHandler: fakeTiming)
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+
+        let plain = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(stepCTCBlankVeto: nil),
+            language: "en",
+            wordTimer: timer
+        )
+        var plainLast: CohereLiveStepResult?
+        for _ in 0 ..< 4 {
+            plainLast = try await plain.processChunk(loud)
+        }
+        #expect(plainLast?.committedText == "hello")
+        #expect(plainLast?.activeText == "world")
+        #expect(plainLast?.vetoed == false)
+
+        // The default threshold is 0.8; a 0.97 measurement is over it.
+        let vetoed = CohereLiveSession(engine: engine, language: "en", wordTimer: timer)
+        var vetoedLast: CohereLiveStepResult?
+        for _ in 0 ..< 4 {
+            vetoedLast = try await vetoed.processChunk(loud)
+        }
+        #expect(vetoedLast?.vetoed == true)
+        #expect(vetoedLast?.committedText == "")
+        #expect(vetoedLast?.activeText == "")
+        #expect(vetoedLast?.boundarySample == 0)
+        #expect(await vetoed.finalText() == "")
+        let vetoedMetrics = await vetoed.metricsSnapshot()
+        #expect(vetoedMetrics.vetoedSteps == vetoedMetrics.decodeCount)
+        #expect(vetoedMetrics.vetoedSteps > 0)
+
+        // A threshold above the measurement is a no-op: the same text commits.
+        let below = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(stepCTCBlankVeto: 0.99),
+            language: "en",
+            wordTimer: timer
+        )
+        var belowLast: CohereLiveStepResult?
+        for _ in 0 ..< 4 {
+            belowLast = try await below.processChunk(loud)
+        }
+        #expect(belowLast?.vetoed == false)
+        #expect(belowLast?.committedText == "hello")
+        #expect(belowLast?.activeText == "world")
+        #expect(await below.metricsSnapshot().vetoedSteps == 0)
+    }
+
+    @Test("The real word timer drops every aligned word at threshold 0 and none at 1")
+    func realWordTimerDropsBlankDominatedWords() throws {
+        let timer = try CohereLiveTimingFixture.timer()
+        let decoded = CohereLiveTimingFixture.recognize(CohereLiveTimingFixture.speak(wordCount: 3))
+        let window = try #require(decoded.activations)
+        #expect(decoded.text == "a b c")
+        #expect(timer.droppingBlankWords(text: "a b c", language: "en", window: window, threshold: 1) == "a b c")
+        #expect(timer.droppingBlankWords(text: "a b c", language: "en", window: window, threshold: 0) == "")
+    }
+
+    @Test("Blank-word means skip words that have no labels")
+    func blankWordMeansSkipUnlabeledWords() throws {
+        let timer = try CohereLiveTimingFixture.timer()
+        let decoded = CohereLiveTimingFixture.recognize(CohereLiveTimingFixture.speak(wordCount: 3))
+        let window = try #require(decoded.activations)
+        let targets: CohereWordTargets = [
+            (word: "a", labels: [0]),
+            (word: ".", labels: []),
+            (word: "b", labels: [1]),
+        ]
+        let means = try #require(timer.wordBlankMeans(targets: targets, window: window))
+        #expect(means.count == 2)
+        #expect(means.allSatisfy { $0 < 0.5 })
+    }
+
+    @Test("A veto drops the active tail so the next accepted step cannot commit across it")
+    func vetoDropsTheActiveTail() async throws {
+        let engine = FakeLiveEngine { _, _ in
+            CohereWindowResult(text: "hello world", tokens: [1, 2])
+        }
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(holdback: 0),
+            language: "en",
+            externalStepVeto: VetoDecodeNumber(vetoed: 2)
+        )
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+
+        // The opening needs two steps of speech; the first step only fills the gate.
+        _ = try await session.processChunk(loud)
+        let accepted = try await session.processChunk(loud)
+        #expect(accepted.vetoed == false)
+        #expect(accepted.committedText == "")
+        #expect(accepted.activeText == "hello world")
+
+        let vetoed = try await session.processChunk(loud)
+        #expect(vetoed.vetoed == true)
+        #expect(vetoed.committedText == "")
+        #expect(vetoed.activeText == "hello world")
+        #expect(vetoed.settledText == "")
+
+        let next = try await session.processChunk(loud)
+        #expect(next.vetoed == false)
+        #expect(next.committedText == "")
+        #expect(next.activeText == "hello world")
+    }
+
+    @Test("An external window veto leaves the session as if the step decoded nothing")
+    func externalVetoSuppressesTheStep() async throws {
+        let engine = FakeLiveEngine { _, _ in
+            CohereWindowResult(text: "hello world", tokens: [1, 2])
+        }
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(),
+            language: "en",
+            externalStepVeto: AlwaysVeto()
+        )
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.20)
+        var last: CohereLiveStepResult?
+        for _ in 0 ..< 4 {
+            last = try await session.processChunk(loud)
+        }
+        #expect(last?.vetoed == true)
+        #expect(last?.committedText == "")
+        #expect(last?.activeText == "")
+        #expect(await engine.windowCalls.count > 0)
+    }
+}
+

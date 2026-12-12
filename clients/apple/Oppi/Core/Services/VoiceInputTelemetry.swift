@@ -196,6 +196,7 @@ struct VoiceTakeTelemetry: Sendable, Equatable {
             batchRetried: liveMetrics?.batchRetried,
             liveRetractedWords: liveMetrics?.liveRetractedWords,
             speechRatio: liveMetrics?.speechRatio,
+            liveVetoedSteps: liveMetrics?.liveVetoedSteps,
             finalSegments: liveMetrics?.finalSplit?.languages.count,
             finalSegmentsScored: liveMetrics?.finalSplit?.scoredCount,
             voiceEngine: voiceEngine,

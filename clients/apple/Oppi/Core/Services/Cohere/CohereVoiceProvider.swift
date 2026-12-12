@@ -755,6 +755,7 @@ final class CohereSession: VoiceTranscriptionSession {
                 batchRetried: batchRetried,
                 liveRetractedWords: liveSnapshot?.retractedWords,
                 speechRatio: liveSnapshot?.speechRatio,
+                liveVetoedSteps: liveSnapshot?.vetoedSteps,
                 finalSplit: languageSplit.result
             )
         }

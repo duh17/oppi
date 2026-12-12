@@ -2989,6 +2989,7 @@ struct AppDictationEnd: TelemetryEvent {
     let batchRetried: Bool?
     let liveRetractedWords: Int?
     let speechRatio: Double?
+    let liveVetoedSteps: Int?
     let finalSegments: Int?
     let finalSegmentsScored: Int?
     let voiceEngine: TelemetryTag.VoiceEngine
@@ -3031,6 +3032,7 @@ struct AppDictationEnd: TelemetryEvent {
         batchRetried: Bool? = nil,
         liveRetractedWords: Int? = nil,
         speechRatio: Double? = nil,
+        liveVetoedSteps: Int? = nil,
         finalSegments: Int? = nil,
         finalSegmentsScored: Int? = nil,
         voiceEngine: TelemetryTag.VoiceEngine,
@@ -3072,6 +3074,7 @@ struct AppDictationEnd: TelemetryEvent {
         self.batchRetried = batchRetried
         self.liveRetractedWords = liveRetractedWords
         self.speechRatio = speechRatio
+        self.liveVetoedSteps = liveVetoedSteps
         self.finalSegments = finalSegments
         self.finalSegmentsScored = finalSegmentsScored
         self.voiceEngine = voiceEngine
@@ -3116,6 +3119,7 @@ struct AppDictationEnd: TelemetryEvent {
         if let batchRetried { values["batch_retried"] = batchRetried ? 1 : 0 }
         if let liveRetractedWords { values["live_retracted_words"] = Double(liveRetractedWords) }
         if let speechRatio { values["speech_ratio"] = speechRatio }
+        if let liveVetoedSteps { values["live_vetoed_steps"] = Double(liveVetoedSteps) }
         if let finalSegments { values["final_segments"] = Double(finalSegments) }
         if let finalSegmentsScored { values["final_segments_scored"] = Double(finalSegmentsScored) }
         return values

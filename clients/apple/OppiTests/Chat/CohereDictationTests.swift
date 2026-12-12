@@ -113,7 +113,8 @@ private actor FakeCohereEngine: CohereTranscribing {
         mode: String,
         maxNewTokens: Int?,
         stopOnRepetition: Bool,
-        captureActivations: Bool
+        captureActivations: Bool,
+        scoring: Bool
     ) async throws -> CohereWindowResult {
         let index = recordedWindowCalls.count
         recordedWindowCalls.append(

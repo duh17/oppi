@@ -158,6 +158,8 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let liveRetractedWords: Int?
     /// Share of the audio live dictation took in that the speech gate judged as speech.
     let speechRatio: Double?
+    /// Live decode steps the whole-window CTC blank veto suppressed.
+    let liveVetoedSteps: Int?
     struct FinalSplit: Sendable, Equatable {
         let languages: [String]
         let scoredCount: Int

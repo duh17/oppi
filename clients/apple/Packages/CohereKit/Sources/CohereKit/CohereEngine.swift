@@ -252,6 +252,27 @@ public actor CohereEngine: CohereLiveEngine {
         return (CohereTokenizer.joinChunks(texts, language: normalizedLang), logProbs)
     }
 
+    /// Runs a single bounded-window encode + greedy decode pass for live dictation,
+    /// without per-token scores. Convenience for `decodeWindow(..., scoring: false)`.
+    public func decodeWindow(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        maxNewTokens: Int? = nil,
+        stopOnRepetition: Bool = true,
+        captureActivations: Bool = false
+    ) async throws -> CohereWindowResult {
+        try await decodeWindow(
+            samples: samples,
+            language: language,
+            mode: mode,
+            maxNewTokens: maxNewTokens,
+            stopOnRepetition: stopOnRepetition,
+            captureActivations: captureActivations,
+            scoring: false
+        )
+    }
+
     /// Runs a single bounded-window encode + greedy decode pass for live dictation.
     ///
     /// - Parameters:
@@ -262,13 +283,16 @@ public actor CohereEngine: CohereLiveEngine {
     ///   - stopOnRepetition: Stop early on repetition loops (`CohereDecoderRunner.isRepeating`).
     ///   - captureActivations: When `true` and `config.alignmentHead != nil`, reads back encoder
     ///     blocks `word_timestamp_layer` and `word_boundary_layer` as fp32 alongside the log-mel features.
+    ///   - scoring: When `true`, also returns each chosen token's log-probability in the result's
+    ///     `tokenLogProbs`. Off by default: the per-token score costs extra GPU work.
     public func decodeWindow(
         samples: [Float],
         language: String?,
         mode: String,
-        maxNewTokens: Int? = nil,
-        stopOnRepetition: Bool = true,
-        captureActivations: Bool = false
+        maxNewTokens: Int?,
+        stopOnRepetition: Bool,
+        captureActivations: Bool,
+        scoring: Bool
     ) async throws -> CohereWindowResult {
         try decodeChunk(
             samples: samples,
@@ -277,7 +301,7 @@ public actor CohereEngine: CohereLiveEngine {
             maxNewTokens: maxNewTokens,
             stopOnRepetition: stopOnRepetition,
             captureActivations: captureActivations,
-            scoring: false
+            scoring: scoring
         )
     }
 

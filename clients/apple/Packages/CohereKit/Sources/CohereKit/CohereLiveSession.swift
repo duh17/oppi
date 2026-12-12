@@ -58,13 +58,16 @@ public protocol CohereLiveEngine: Actor {
 
     func transcribe(samples: [Float], language: String?, mode: String) async throws -> String
 
+    /// One bounded-window encode + greedy decode pass. When `scoring` is true, the result
+    /// also carries each chosen token's log-probability in `tokenLogProbs`.
     func decodeWindow(
         samples: [Float],
         language: String?,
         mode: String,
         maxNewTokens: Int?,
         stopOnRepetition: Bool,
-        captureActivations: Bool
+        captureActivations: Bool,
+        scoring: Bool
     ) async throws -> CohereWindowResult
 }
 
@@ -79,6 +82,11 @@ public struct CohereLiveConfig: Sendable, Equatable {
     /// input: on speech band-limited to 300–3400 Hz at -10 dB, 35% of 160 ms speech chunks
     /// pass 0.010 and 69% pass 0.003, while room tone at -66 dBFS passes neither (0%).
     public static let defaultSpeechRMSThreshold: Float = 0.003
+    /// Default whole-window CTC blank veto: a step whose hypothesis' mean blank posterior over
+    /// the decode window is at least this shows no text and does not commit it. On the full
+    /// 252-clip replay it leaves live text and final text where they were, and cuts noise-only
+    /// phantom words from 55 shown (25 committed) to 48 (16).
+    public static let defaultStepCTCBlankVeto: Double = 0.8
 
     /// Audio cap for one live decode, in seconds.
     public var windowSec: Double
@@ -92,6 +100,14 @@ public struct CohereLiveConfig: Sendable, Equatable {
     public var speechRMSThreshold: Float
     /// Minimum speech duration that must sit in the window before agreement may commit.
     public var minimumCommitSpeechSec: Double
+    /// Collect per-step evidence (`tokenLogProbs`, `blankFraction`, `ctcBlankShare`) for the
+    /// dev bench: a scored decode plus the timing head's blank share. Off by default; the app
+    /// never pays for it.
+    public var collectStepEvidence: Bool
+    /// Veto a step whose hypothesis' mean CTC blank posterior over the whole decode window
+    /// is at least this: its text is not shown and not applied to agreement. 0.8 is the
+    /// shipped default; nil turns the rule off (the bench baseline).
+    public var stepCTCBlankVeto: Double?
 
     public init(
         windowSec: Double = 2.0,
@@ -99,7 +115,9 @@ public struct CohereLiveConfig: Sendable, Equatable {
         stepSec: Double = 0.16,
         holdback: Int = 1,
         speechRMSThreshold: Float = Self.defaultSpeechRMSThreshold,
-        minimumCommitSpeechSec: Double = 0.5
+        minimumCommitSpeechSec: Double = 0.5,
+        collectStepEvidence: Bool = false,
+        stepCTCBlankVeto: Double? = Self.defaultStepCTCBlankVeto
     ) {
         self.windowSec = windowSec
         self.contextSec = contextSec
@@ -107,6 +125,8 @@ public struct CohereLiveConfig: Sendable, Equatable {
         self.holdback = holdback
         self.speechRMSThreshold = speechRMSThreshold
         self.minimumCommitSpeechSec = minimumCommitSpeechSec
+        self.collectStepEvidence = collectStepEvidence
+        self.stepCTCBlankVeto = stepCTCBlankVeto
     }
 }
 
@@ -132,6 +152,18 @@ public struct CohereLiveStepResult: Sendable {
     public var stepWallSeconds: Double
     public var coalescedSteps: Int
     public var decodedTokenCount: Int
+    /// Each chosen token's log-probability for this decode, when the session collects evidence.
+    public var tokenLogProbs: [Float]
+    /// Share of the window's last 0.5 s encoder frames the timing head calls blank, when collected.
+    public var blankFraction: Double?
+    /// Share of those frames where blank beats every one of the hypothesis's own CTC labels,
+    /// when collected and the hypothesis has labels.
+    public var ctcBlankFraction: Double?
+    /// Mean blank posterior over those frames, when collected and the hypothesis has labels.
+    public var ctcBlankMean: Double?
+    /// True when a veto rule suppressed this decode's text: it was neither shown nor applied to
+    /// agreement, and the tail before it was dropped, as if the step had decoded nothing.
+    public var vetoed: Bool
 
     public init(
         stepIndex: Int,
@@ -149,7 +181,12 @@ public struct CohereLiveStepResult: Sendable {
         timings: CohereStageTimings = CohereStageTimings(),
         stepWallSeconds: Double = 0,
         coalescedSteps: Int = 0,
-        decodedTokenCount: Int = 0
+        decodedTokenCount: Int = 0,
+        tokenLogProbs: [Float] = [],
+        blankFraction: Double? = nil,
+        ctcBlankFraction: Double? = nil,
+        ctcBlankMean: Double? = nil,
+        vetoed: Bool = false
     ) {
         self.stepIndex = stepIndex
         self.audioEndSample = audioEndSample
@@ -167,6 +204,11 @@ public struct CohereLiveStepResult: Sendable {
         self.stepWallSeconds = stepWallSeconds
         self.coalescedSteps = coalescedSteps
         self.decodedTokenCount = decodedTokenCount
+        self.tokenLogProbs = tokenLogProbs
+        self.blankFraction = blankFraction
+        self.ctcBlankFraction = ctcBlankFraction
+        self.ctcBlankMean = ctcBlankMean
+        self.vetoed = vetoed
     }
 }
 
@@ -187,6 +229,8 @@ public struct CohereLiveMetrics: Sendable, Equatable {
     public var retractedWords: Int
     /// Share of the session's audio the speech gate judged as speech, 0–1; nil before any audio.
     public var speechRatio: Double?
+    /// Decode steps the whole-window CTC blank veto suppressed.
+    public var vetoedSteps: Int
 
     public init(
         decodeStepLatenciesMs: [Double] = [],
@@ -199,7 +243,8 @@ public struct CohereLiveMetrics: Sendable, Equatable {
         firstCommittedAudioSeconds: Double? = nil,
         firstCommittedWallMs: Double? = nil,
         retractedWords: Int = 0,
-        speechRatio: Double? = nil
+        speechRatio: Double? = nil,
+        vetoedSteps: Int = 0
     ) {
         self.decodeStepLatenciesMs = decodeStepLatenciesMs
         self.stepP50Ms = stepP50Ms
@@ -212,6 +257,7 @@ public struct CohereLiveMetrics: Sendable, Equatable {
         self.firstCommittedWallMs = firstCommittedWallMs
         self.retractedWords = retractedWords
         self.speechRatio = speechRatio
+        self.vetoedSteps = vetoedSteps
     }
 
     public static func percentile(_ values: [Double], _ p: Double) -> Double? {
@@ -245,6 +291,7 @@ public actor CohereLiveSession {
     private let engine: any CohereLiveEngine
     private let executorQueue: DispatchSerialQueue
     private let wordTimer: (any CohereLiveWordTiming)?
+    private let externalStepVeto: (any CohereLiveStepVeto)?
     private let config: CohereLiveConfig
     private let language: String?
     private let mode: String
@@ -304,6 +351,8 @@ public actor CohereLiveSession {
     public private(set) var decodeCount = 0
     /// Number of cadence steps absorbed via coalescing when a step overran.
     public private(set) var stepsCoalesced = 0
+    /// Number of decode steps the whole-window CTC blank veto suppressed.
+    public private(set) var vetoedSteps = 0
     private var decodeStepLatenciesMs: [Double] = []
     private var firstCommittedAudioSeconds: Double?
     private var firstCommittedWallMs: Double?
@@ -318,12 +367,14 @@ public actor CohereLiveSession {
         config: CohereLiveConfig = CohereLiveConfig(),
         language: String?,
         mode: String = "clean",
-        wordTimer: (any CohereLiveWordTiming)? = nil
+        wordTimer: (any CohereLiveWordTiming)? = nil,
+        externalStepVeto: (any CohereLiveStepVeto)? = nil
     ) {
         self.engine = engine
         self.executorQueue = engine.liveExecutorQueue
             ?? DispatchSerialQueue(label: "dev.chenda.CohereKit.cohere-live", qos: .userInitiated)
         self.wordTimer = wordTimer
+        self.externalStepVeto = externalStepVeto
         self.config = config
         self.language = language
         self.mode = mode
@@ -515,7 +566,8 @@ public actor CohereLiveSession {
             firstCommittedAudioSeconds: firstCommittedAudioSeconds,
             firstCommittedWallMs: firstCommittedWallMs,
             retractedWords: agreement.retractedUnits,
-            speechRatio: audioEnd > 0 ? Double(speechSampleCount) / Double(audioEnd) : nil
+            speechRatio: audioEnd > 0 ? Double(speechSampleCount) / Double(audioEnd) : nil,
+            vetoedSteps: vetoedSteps
         )
     }
 
@@ -679,11 +731,72 @@ public actor CohereLiveSession {
             mode: mode,
             maxNewTokens: maxNewTokens,
             stopOnRepetition: true,
-            captureActivations: wordTimer != nil
+            captureActivations: wordTimer != nil,
+            scoring: config.collectStepEvidence
         )
         try Task.checkCancellation()
-
         let hypothesis = decoded.text
+        let collectCTCBlank = config.collectStepEvidence || config.stepCTCBlankVeto != nil
+        let ctcBlank = collectCTCBlank
+            ? wordTimer?.ctcBlankShare(
+                text: hypothesis,
+                language: CohereTokenizer.promptLanguage(language),
+                window: decoded.activations
+            )
+            : nil
+        let blankFraction = config.collectStepEvidence
+            ? wordTimer?.blankFraction(window: decoded.activations, lastSeconds: 0.5)
+            : nil
+        let stepCTCVeto = config.stepCTCBlankVeto.map { threshold in
+            (ctcBlank?.meanPosterior ?? 0) >= threshold
+        } ?? false
+        let externalVeto = externalStepVeto?.vetoes(
+            windowStartSample: decodedStart,
+            windowEndSample: end
+        ) ?? false
+        let vetoed = stepCTCVeto || externalVeto
+
+        if vetoed {
+            vetoedSteps += 1
+            // The step cannot commit: committed text and the committed boundary stay where
+            // the last accepted step left them. Its tail is dropped like a silent window's,
+            // so a later decode cannot commit words across the vetoed run. A later decode
+            // still sees the vetoed audio as context, so a word at its end can be recovered.
+            agreement.discardActiveTail()
+            let nextWindowStart = max(0, min(boundary - contextSamples, end - contextSamples))
+            if nextWindowStart > windowStart {
+                windowStart = nextWindowStart
+            }
+            if end - windowStart >= windowSamples {
+                windowStart = max(windowStart, end - max(contextSamples, stepSamples))
+            }
+            speechLog.removeAll { $0.end <= windowStart }
+            dropAudioBeforeWindow()
+            let wallSeconds = CFAbsoluteTimeGetCurrent() - stepStart
+            decodeStepLatenciesMs.append(wallSeconds * 1_000.0)
+            return CohereLiveStepResult(
+                stepIndex: currentIndex,
+                audioEndSample: end,
+                windowStartSample: decodedStart,
+                windowEndSample: end,
+                boundarySample: boundary,
+                didDecode: true,
+                hypothesis: hypothesis,
+                committedText: agreement.committedText,
+                activeText: agreement.shownTail,
+                fullText: finalText(),
+                settledText: settledText(),
+                timings: decoded.timings,
+                stepWallSeconds: wallSeconds,
+                coalescedSteps: coalescedSteps,
+                decodedTokenCount: decoded.tokens.count,
+                tokenLogProbs: decoded.tokenLogProbs,
+                blankFraction: blankFraction,
+                ctcBlankFraction: ctcBlank?.fraction,
+                ctcBlankMean: ctcBlank?.meanPosterior,
+                vetoed: true
+            )
+        }
 
         let enoughSpeech = speech(in: windowStart ..< end) >= minimumCommitSpeechSamples
 
@@ -792,7 +905,12 @@ public actor CohereLiveSession {
             timings: decoded.timings,
             stepWallSeconds: wallSeconds,
             coalescedSteps: coalescedSteps,
-            decodedTokenCount: decoded.tokens.count
+            decodedTokenCount: decoded.tokens.count,
+            tokenLogProbs: decoded.tokenLogProbs,
+            blankFraction: blankFraction,
+            ctcBlankFraction: ctcBlank?.fraction,
+            ctcBlankMean: ctcBlank?.meanPosterior,
+            vetoed: false
         )
     }
 

@@ -271,6 +271,194 @@ public struct CohereWordTimer: CohereLiveWordTiming, Sendable {
         )
     }
 
+    /// Share of the encoder frames in `window`'s last `lastSeconds` whose timestamp-head
+    /// argmax over the alignment vocabulary is the blank class (its last class), i.e. how
+    /// much of the window's tail the timing head hears as no word at all.
+    public func blankFraction(window: CohereWindowActivations?, lastSeconds: Double) -> Double? {
+        guard let window, let (first, counted) = tailFrames(window, lastSeconds: lastSeconds) else { return nil }
+        let hiddenSize = window.hiddenSize
+        let hidden = Array(window.timingHidden[(first * hiddenSize) ..< ((first + counted) * hiddenSize)])
+        let classes = Array(0 ..< heads.config.vocabSize)
+        let logProbs = heads.timestampLogProbs(hidden, frames: counted, classes: classes)
+        guard logProbs.count == counted * classes.count else { return nil }
+        var blanks = 0
+        for frame in 0 ..< counted {
+            let base = frame * classes.count
+            var best = 0
+            var bestValue = -Float.infinity
+            for column in 0 ..< classes.count where logProbs[base + column] > bestValue {
+                bestValue = logProbs[base + column]
+                best = column
+            }
+            if best == classes.count - 1 { blanks += 1 }
+        }
+        return Double(blanks) / Double(counted)
+    }
+
+    /// The whole decode window judged over `text`'s own CTC label set plus blank: the classes
+    /// `time(_:window:)` aligns over, not the head's full vocabulary, whose argmax is
+    /// dominated by one class whatever the audio says.
+    public func ctcBlankShare(
+        text: String,
+        language: String?,
+        window: CohereWindowActivations?
+    ) -> CohereCTCBlankShare? {
+        guard let window, window.hiddenSize > 0 else { return nil }
+        let factor = parameters.subsamplingFactor
+        let counted = min(window.encoderFrames, (window.validFrames + factor - 1) / factor)
+        guard counted > 0 else { return nil }
+        let ids = tokenizer.encode(text: text)
+        let pieces = splitWords(ids, noSpace: noSpaceMode(text, language: language))
+        let labels = Set(labeled(pieces).flatMap(\.labels)).sorted()
+        guard !labels.isEmpty else { return nil }
+        let classes = labels + [blank]
+        let logProbs = heads.timestampLogProbs(window.timingHidden, frames: counted, classes: classes)
+        guard logProbs.count == counted * classes.count else { return nil }
+        let blankColumn = classes.count - 1
+        var blanks = 0
+        var posteriorSum = 0.0
+        // `timestampLogProbs` normalizes over the head's full vocabulary and then selects
+        // `classes`, so renormalize over the selected set before calling it a posterior.
+        var weights = [Float](repeating: 0, count: classes.count)
+        for frame in 0 ..< counted {
+            let base = frame * classes.count
+            var best = 0
+            var bestValue = -Float.infinity
+            for column in 0 ..< classes.count where logProbs[base + column] > bestValue {
+                bestValue = logProbs[base + column]
+                best = column
+            }
+            var norm: Float = 0
+            for column in 0 ..< classes.count {
+                weights[column] = exp(logProbs[base + column] - bestValue)
+                norm += weights[column]
+            }
+            if best == blankColumn { blanks += 1 }
+            posteriorSum += Double(weights[blankColumn] / norm)
+        }
+        return CohereCTCBlankShare(
+            fraction: Double(blanks) / Double(counted),
+            meanPosterior: posteriorSum / Double(counted)
+        )
+    }
+
+    /// Drops the words whose CTC-aligned frames have a mean blank posterior at least
+    /// `threshold`, keeping the rest of the hypothesis. Nil when the timer cannot align it.
+    public func droppingBlankWords(
+        text: String,
+        language: String?,
+        window: CohereWindowActivations?,
+        threshold: Double
+    ) -> String? {
+        guard let window else { return nil }
+        let ids = tokenizer.encode(text: text)
+        let noSpace = noSpaceMode(text, language: language)
+        let pieces = splitWords(ids, noSpace: noSpace)
+        let wordTargets = labeled(pieces)
+        let labeledIndices = wordTargets.indices.filter { !wordTargets[$0].labels.isEmpty }
+        guard !labeledIndices.isEmpty,
+              let means = wordBlankMeans(targets: wordTargets, window: window),
+              means.count == labeledIndices.count
+        else { return nil }
+        var keep = [Bool](repeating: true, count: wordTargets.count)
+        for (offset, index) in labeledIndices.enumerated() where means[offset] >= threshold {
+            keep[index] = false
+        }
+        guard keep.contains(false) else { return text }
+        return zip(wordTargets, keep)
+            .filter { $0.1 }
+            .map { $0.0.word }
+            .joined(separator: noSpace ? "" : " ")
+    }
+
+    /// Mean blank posterior over each labeled word's own CTC-aligned frames, in the order
+    /// `time(_:window:)` returns the words. Nil when the labels cannot be aligned.
+    func wordBlankMeans(
+        targets: CohereWordTargets,
+        window: CohereWindowActivations
+    ) -> [Double]? {
+        let validFrames = window.validFrames
+        let labels = targets.flatMap(\.labels)
+        guard !labels.isEmpty, validFrames > 0 else { return nil }
+        let factor = parameters.subsamplingFactor
+        let frames = min(window.encoderFrames, (validFrames + factor - 1) / factor)
+        guard frames > 0 else { return nil }
+        let classes = Array(Set(labels)).sorted() + [blank]
+        let classIndex = Dictionary(uniqueKeysWithValues: classes.enumerated().map { ($1, $0) })
+        let labelIndices = labels.compactMap { classIndex[$0] }
+        guard labelIndices.count == labels.count else { return nil }
+        let logProbs = heads.timestampLogProbs(window.timingHidden, frames: frames, classes: classes)
+        guard logProbs.count == frames * classes.count else { return nil }
+        let repeats = zip(labelIndices, labelIndices.dropFirst()).filter { $0 == $1 }.count
+        guard let split = [1, 2].first(where: { frames * $0 >= labelIndices.count + repeats }) else { return nil }
+
+        var rows = logProbs
+        if split > 1 {
+            rows = []
+            rows.reserveCapacity(logProbs.count * split)
+            for frame in 0 ..< frames {
+                let slice = logProbs[(frame * classes.count) ..< ((frame + 1) * classes.count)]
+                for _ in 0 ..< split { rows.append(contentsOf: slice) }
+            }
+        }
+        let rowCount = rows.count / classes.count
+        let blankIndex = classes.count - 1
+        guard let path = CohereCTC.forcedAlign(
+            logProbs: rows,
+            classes: classes.count,
+            targets: labelIndices,
+            blank: blankIndex
+        ), path.count == rowCount else { return nil }
+
+        // `timestampLogProbs` normalizes over the head's full vocabulary and then selects
+        // `classes`: renormalize over the selected set before calling it a posterior.
+        var blankPosteriors = [Double](repeating: 0, count: rowCount)
+        for row in 0 ..< rowCount {
+            let base = row * classes.count
+            var bestValue = -Float.infinity
+            for column in 0 ..< classes.count where rows[base + column] > bestValue {
+                bestValue = rows[base + column]
+            }
+            var norm = 0.0
+            for column in 0 ..< classes.count {
+                norm += exp(Double(rows[base + column] - bestValue))
+            }
+            blankPosteriors[row] = exp(Double(rows[base + blankIndex] - bestValue)) / norm
+        }
+
+        let spans = CohereCTC.mergeTokens(path, blank: blankIndex)
+        var spanIndex = 0
+        var means: [Double] = []
+        means.reserveCapacity(targets.count)
+        // Only labeled words are aligned; punctuation-only words come back from `targets`
+        // with no labels and no span, and `droppingBlankWords` keeps them.
+        for target in targets where !target.labels.isEmpty {
+            let labelCount = target.labels.count
+            guard spanIndex + labelCount <= spans.count else { return nil }
+            let first = spans[spanIndex].lowerBound
+            let last = spans[spanIndex + labelCount - 1].upperBound
+            spanIndex += labelCount
+            var sum = 0.0
+            for row in first ..< last { sum += blankPosteriors[row] }
+            means.append(sum / Double(last - first))
+        }
+        return means
+    }
+
+    /// The encoder frames covering `window`'s last `lastSeconds`, as a start and count.
+    private func tailFrames(
+        _ window: CohereWindowActivations,
+        lastSeconds: Double
+    ) -> (first: Int, count: Int)? {
+        guard lastSeconds > 0, window.hiddenSize > 0 else { return nil }
+        let factor = parameters.subsamplingFactor
+        let frames = min(window.encoderFrames, (window.validFrames + factor - 1) / factor)
+        guard frames > 0 else { return nil }
+        let frameSeconds = Self.hopSeconds * Double(factor)
+        let counted = max(1, min(frames, Int((lastSeconds / frameSeconds).rounded())))
+        return (frames - counted, counted)
+    }
+
     /// Pure-CPU alignment stage from precomputed CTC `logProbs` (`frames × classes`, blank last)
     /// and interleaved `boundaryScores` (`validFrames × 2`, log-sigmoid of start/end logits).
     public static func timing(

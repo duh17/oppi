@@ -65,6 +65,27 @@ public struct CohereWordTimingResult: Sendable {
     }
 }
 
+/// How much of a window's tail the word timestamp head calls blank over one hypothesis's
+/// own CTC labels: the share of frames where blank beats every one of them, and the mean
+/// blank posterior over those labels plus blank (renormalized over that set).
+public struct CohereCTCBlankShare: Sendable, Equatable {
+    public var fraction: Double
+    public var meanPosterior: Double
+
+    public init(fraction: Double, meanPosterior: Double) {
+        self.fraction = fraction
+        self.meanPosterior = meanPosterior
+    }
+}
+
+/// A rule that can suppress a live step's text from outside the session (the dev bench's
+/// measurement-only Silero rule), judged on the window that step decoded.
+public protocol CohereLiveStepVeto: Sendable {
+    /// True when the step that decoded `windowStartSample ..< windowEndSample` must not show
+    /// its text or use it for agreement.
+    func vetoes(windowStartSample: Int, windowEndSample: Int) -> Bool
+}
+
 /// Yuwp's `CohereWordTimer.targets` and `time(_:window:)`, which the live session calls.
 public protocol CohereLiveWordTiming: Sendable {
     /// Each word of `text` with its CTC labels, and where each word ends as `count` of the text
@@ -75,4 +96,28 @@ public protocol CohereLiveWordTiming: Sendable {
 
     /// `targets` timed on one window; the words with labels come back in order.
     func time(_ targets: CohereWordTargets, window: CohereWindowActivations) -> CohereWordTimingResult
+
+    /// Share of the encoder frames in `window`'s last `lastSeconds` whose timestamp-head
+    /// argmax is the alignment blank. Nil when the timer cannot say.
+    func blankFraction(window: CohereWindowActivations?, lastSeconds: Double) -> Double?
+
+    /// The mean blank posterior over every encoder frame of the decode window, judged over
+    /// `text`'s own CTC label set plus blank, the classes `time(_:window:)` aligns over,
+    /// instead of over the head's full vocabulary. Nil when `text` has no labels or the
+    /// timer cannot say.
+    func ctcBlankShare(
+        text: String,
+        language: String?,
+        window: CohereWindowActivations?
+    ) -> CohereCTCBlankShare?
+}
+
+public extension CohereLiveWordTiming {
+    func blankFraction(window: CohereWindowActivations?, lastSeconds: Double) -> Double? { nil }
+
+    func ctcBlankShare(
+        text: String,
+        language: String?,
+        window: CohereWindowActivations?
+    ) -> CohereCTCBlankShare? { nil }
 }

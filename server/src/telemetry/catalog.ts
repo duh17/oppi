@@ -1446,9 +1446,11 @@ const EVENTS = {
       batch_retried: OPT_BOOL,
       // On-device live take: live_retracted_words counts tentative words shown and then
       // withdrawn without being committed (CJK and kana count per character); speech_ratio is
-      // the share of the audio live dictation took in that the speech gate judged as speech.
+      // the share of the audio live dictation took in that the speech gate judged as speech;
+      // live_vetoed_steps is how many live decodes the whole-window CTC blank veto suppressed.
       live_retracted_words: OPT_COUNT,
       speech_ratio: { unit: "ratio", optional: true },
+      live_vetoed_steps: OPT_COUNT,
       // A take whose live text changed script (Latin words, Han/kana/Hangul characters) gets
       // its final pass per stretch: final_segments is the stretch count, absent for one;
       // final_segments_scored is how many character stretches the model's score decided

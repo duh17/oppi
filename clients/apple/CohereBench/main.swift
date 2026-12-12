@@ -8,8 +8,21 @@
 //   CohereBench --word-times <manifest.jsonl> --model <model> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]
 //   CohereBench encode-tokens <model-or-snapshot> <input.jsonl>
 //   CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>
-//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]
-//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]
+//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>]
+//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>]
+//     --chunk-ms: audio fed per step; the session still decodes one 160 ms step (default 160).
+//     --evidence: add per-step mean_logprob, min_logprob, blank_fraction, ctc_blank_fraction,
+//       ctc_blank_mean, slice_rms, noise_floor_rms and rel_level_db to the step rows (a scored
+//       decode; output is unchanged without it).
+//     --veto-step-ctc-window <T|off>: the live step rule the app runs by default: a step whose
+//       mean CTC blank posterior over every frame of the decode window is >= T (default 0.8)
+//       is not shown and not used for agreement. `off` runs the baseline without it.
+//     --veto-word-ctc <T>: drop final-pass words whose own CTC-aligned frames have a mean
+//       blank posterior >= T, keeping the rest of the final text. The live step rule never
+//       changes the final pass. Off by default.
+//     --silero-probs <jsonl> --veto-silero <T>: measurement-only veto of a step whose window's
+//       maximum Silero speech probability is <= T (the file is `cohere-bench vad-probs`).
+//       The final pass is skipped on a take whose every decode was vetoed.
 //     --preferred: comma-separated device languages (`ja,zh`) a mixed take's final pass may try.
 //   CohereBench dump-mel <audio> <out.bin>
 //   CohereBench test-q8-kernel [--metallib <path>]
@@ -66,6 +79,17 @@ struct LiveStepOutputRow: Encodable {
     let tokens: Int
     let coalesced_steps: Int
     let window_words: [LiveTimedWordRow]?
+    /// Per-step evidence, written only with `--evidence` (nil keys are omitted).
+    let mean_logprob: Double?
+    let min_logprob: Double?
+    let blank_fraction: Double?
+    let ctc_blank_fraction: Double?
+    let ctc_blank_mean: Double?
+    let slice_rms: Double?
+    let noise_floor_rms: Double?
+    let rel_level_db: Double?
+    /// Present and true only when a veto rule suppressed this decode's text.
+    let vetoed: Bool?
 }
 
 struct LiveSummaryOutputRow: Encodable {
@@ -101,6 +125,12 @@ struct LiveSummaryOutputRow: Encodable {
     let batch_proc_s: Double
     /// Wall time of the final pass that made `final_text`.
     let final_proc_s: Double
+    /// Decode steps a veto rule suppressed (all rules; 0 when none are on).
+    let vetoed_steps: Int
+    /// Decode steps that were not vetoed. A Silero run skips the final pass when this is 0.
+    let non_vetoed_decodes: Int
+    /// True when the final pass was skipped because every live decode was vetoed.
+    let final_pass_skipped: Bool
 }
 
 func currentMemoryFootprint() -> (current: UInt64, peak: UInt64) {
@@ -191,6 +221,111 @@ func loadAudio16kMono(url: URL) throws -> [Float] {
     if let convError { throw convError }
     guard let ch = outBuffer.floatChannelData?[0] else { return [] }
     return Array(UnsafeBufferPointer(start: ch, count: Int(outBuffer.frameLength)))
+}
+
+func rms(of samples: ArraySlice<Float>) -> Double {
+    guard !samples.isEmpty else { return 0 }
+    var sum: Double = 0
+    for sample in samples { sum += Double(sample) * Double(sample) }
+    return (sum / Double(samples.count)).squareRoot()
+}
+
+/// Linear-interpolated percentile of an unsorted list, matching Yuwp's evidence report.
+func percentile(_ values: [Double], _ fraction: Double) -> Double {
+    guard !values.isEmpty else { return 0 }
+    let sorted = values.sorted()
+    guard sorted.count > 1 else { return sorted[0] }
+    let position = fraction * Double(sorted.count - 1)
+    let low = Int(position)
+    let high = min(low + 1, sorted.count - 1)
+    let weight = position - Double(low)
+    return sorted[low] * (1 - weight) + sorted[high] * weight
+}
+
+/// Per-clip Silero speech probability, joined by window for the measurement-only step
+/// veto. CohereKit sees only the generic `CohereLiveStepVeto` seam; the file and its
+/// frame rule stay here.
+struct SileroFrameVeto: CohereLiveStepVeto {
+    /// SileroVAD.chunkSize: 36 ms at 16 kHz.
+    static let frameSamples = 576
+    let probs: [Float]
+    let threshold: Double
+
+    func vetoes(windowStartSample: Int, windowEndSample: Int) -> Bool {
+        guard !probs.isEmpty else { return false }
+        // A frame counts when its centre lies inside the window, as Yuwp joins Silero
+        // probabilities onto replay steps.
+        let first = max(0, Int(ceil(Double(windowStartSample) / Double(Self.frameSamples) - 0.5)))
+        let last = max(0, min(probs.count, Int(ceil(Double(windowEndSample) / Double(Self.frameSamples) - 0.5))))
+        guard first < last else { return false }
+        var maximum: Float = 0
+        for index in first ..< last { maximum = max(maximum, probs[index]) }
+        return Double(maximum) <= threshold
+    }
+}
+
+/// Clip -> Silero speech probability per 36 ms frame, from `cohere-bench vad-probs`.
+func loadSileroProbs(path: String) throws -> [String: [Float]] {
+    let raw = try String(contentsOfFile: path, encoding: .utf8)
+    var probs: [String: [Float]] = [:]
+    for line in raw.split(whereSeparator: \.isNewline) {
+        let text = line.trimmingCharacters(in: .whitespaces)
+        guard !text.isEmpty else { continue }
+        guard let object = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              let id = object["id"] as? String,
+              let values = object["probs"] as? [NSNumber]
+        else { continue }
+        let frameSamples = (object["frame_samples"] as? NSNumber)?.intValue ?? SileroFrameVeto.frameSamples
+        guard frameSamples == SileroFrameVeto.frameSamples else {
+            throw NSError(
+                domain: "CohereBench",
+                code: 11,
+                userInfo: [NSLocalizedDescriptionKey: "\(path): \(id) has \(frameSamples)-sample frames, expected \(SileroFrameVeto.frameSamples)"]
+            )
+        }
+        probs[id] = values.map(\.floatValue)
+    }
+    return probs
+}
+
+/// The app's final pass with the word-level CTC veto applied: decode each chunk like
+/// `CohereEngine.transcribe`, drop the words whose own aligned frames are blank-dominated,
+/// and join the kept text. Returns the token scores too when `scoring`.
+func finalPassTranscription(
+    engine: CohereEngine,
+    timer: CohereWordTimer,
+    samples: [Float],
+    language: String?,
+    mode: String,
+    threshold: Double,
+    scoring: Bool
+) async throws -> (text: String, logProbs: [Float]) {
+    guard samples.count >= CohereAudioFrontEnd.hopLength else { return ("", []) }
+    let ranges = CohereAudioFrontEnd.chunkRanges(samples)
+    var texts: [String] = []
+    var logProbs: [Float] = []
+    for range in ranges {
+        try Task.checkCancellation()
+        let chunk = Array(samples[range])
+        let decoded = try await engine.decodeWindow(
+            samples: chunk,
+            language: language,
+            mode: mode,
+            maxNewTokens: nil,
+            stopOnRepetition: true,
+            captureActivations: true,
+            scoring: scoring
+        )
+        let text = timer.droppingBlankWords(
+            text: decoded.text,
+            language: language,
+            window: decoded.activations,
+            threshold: threshold
+        ) ?? decoded.text
+        if !text.isEmpty { texts.append(text) }
+        logProbs += decoded.tokenLogProbs
+    }
+    return (CohereTokenizer.joinChunks(texts, language: CohereTokenizer.promptLanguage(language)), logProbs)
 }
 
 func directoryDiskBytes(at url: URL) -> UInt64 {
@@ -652,11 +787,25 @@ func runLive(
     metallibPath: String?,
     limit: Int?,
     speechRMSThreshold: Float,
-    preferredLanguages: [String]
+    preferredLanguages: [String],
+    chunkMilliseconds: Int,
+    evidence: Bool,
+    vetoStepCTCWindow: Double?,
+    vetoStepCTCWindowSet: Bool,
+    vetoWordCTC: Double?,
+    vetoSilero: Double?,
+    sileroProbsPath: String?
 ) async throws {
+    func thresholdText(_ value: Double?) -> String {
+        value.map { String($0) } ?? "off"
+    }
+    let stepVetoText = vetoStepCTCWindowSet ? thresholdText(vetoStepCTCWindow) : "default(\(CohereLiveConfig.defaultStepCTCBlankVeto))"
+    let vetoText = "veto_step_ctc_window=\(stepVetoText)"
+        + " veto_word_ctc=\(thresholdText(vetoWordCTC))"
+        + " veto_silero=\(thresholdText(vetoSilero))"
     let support = CohereDeviceSupport.current()
     fputs(
-        "[CohereBench] live metal4=\(support.metal4) physicalMemory=\(support.physicalMemory / (1024 * 1024)) MiB mode=\(defaultMode) speech_rms=\(speechRMSThreshold)\n",
+        "[CohereBench] live metal4=\(support.metal4) physicalMemory=\(support.physicalMemory / (1024 * 1024)) MiB mode=\(defaultMode) speech_rms=\(speechRMSThreshold) chunk_ms=\(chunkMilliseconds) evidence=\(evidence) \(vetoText)\n",
         stderr
     )
 
@@ -681,10 +830,16 @@ func runLive(
         stderr
     )
 
-    guard engine.wordTimer != nil else {
+    guard let wordTimer = engine.wordTimer else {
         fputs("[CohereBench] \(modelPath) has no word timer (timing heads + alignment tokenizer): convert it again\n", stderr)
         exit(1)
     }
+
+    if vetoSilero != nil, sileroProbsPath == nil {
+        fputs("[CohereBench] --veto-silero needs --silero-probs <jsonl>\n", stderr)
+        exit(2)
+    }
+    let sileroProbs = try sileroProbsPath.map(loadSileroProbs)
 
     // Warmup one short window so Metal caches are warm before timing step latencies.
     let warmupNoise = [Float](repeating: 0, count: CohereAudioFrontEnd.sampleRate)
@@ -714,8 +869,18 @@ func runLive(
         try FileManager.default.createDirectory(at: outDirURL, withIntermediateDirectories: true)
     }
 
-    let config = CohereLiveConfig(speechRMSThreshold: speechRMSThreshold)
-    let stepSamples = Int((config.stepSec * Double(CohereAudioFrontEnd.sampleRate)).rounded())
+    var config = CohereLiveConfig(
+        speechRMSThreshold: speechRMSThreshold,
+        collectStepEvidence: evidence
+    )
+    if vetoStepCTCWindowSet {
+        config.stepCTCBlankVeto = vetoStepCTCWindow
+    }
+    // The final pass is the word rule's alone: a live step rule never changes the final
+    // text. With Silero only, a take whose every decode was vetoed skips the final pass.
+    let finalWordVeto = vetoWordCTC
+    let chunkSamples = max(1, Int((Double(chunkMilliseconds) / 1_000.0 * Double(CohereAudioFrontEnd.sampleRate)).rounded()))
+    let noiseFloorSamples = 3 * CohereAudioFrontEnd.sampleRate
     var allDecodeLatenciesMs: [Double] = []
     var summaryLines: [String] = []
     var totalAudioSec = 0.0
@@ -729,10 +894,21 @@ func runLive(
         totalAudioSec += durationSec
         let mode = row.mode ?? defaultMode
 
-        let session = engine.makeLiveSession(
+        var externalVeto: (any CohereLiveStepVeto)?
+        if let threshold = vetoSilero {
+            guard let probs = sileroProbs?[row.id] else {
+                fputs("[CohereBench] \(sileroProbsPath ?? "--silero-probs") has no Silero probabilities for \(row.id)\n", stderr)
+                exit(2)
+            }
+            externalVeto = SileroFrameVeto(probs: probs, threshold: threshold)
+        }
+        let session = CohereLiveSession(
+            engine: engine,
             config: config,
             language: row.language,
-            mode: mode
+            mode: mode,
+            wordTimer: wordTimer,
+            externalStepVeto: externalVeto
         )
 
         var clipStepLines: [String] = []
@@ -741,12 +917,25 @@ func runLive(
         var lastSessionStepIndex = 0
         var liveTimedWords: [CohereTimedWord] = []
         var stepCounter = 0
+        var vetoedSteps = 0
+        var nonVetoedDecodes = 0
         var offset = 0
+        /// Newest chunk RMS per sample end over the last ~3 s, for `noise_floor_rms`.
+        var recentSliceRMS: [(end: Int, value: Double)] = []
+        /// Chunk RMS of the steps that already decoded text in this take, for `rel_level_db`:
+        /// the take's own speech level, taken so far.
+        var textSliceRMS: [Double] = []
 
         while offset < samples.count {
-            let chunkEnd = min(offset + stepSamples, samples.count)
+            let chunkEnd = min(offset + chunkSamples, samples.count)
             let chunk = Array(samples[offset ..< chunkEnd])
             let chunkLen = chunkEnd - offset
+            let sliceRMS = evidence ? rms(of: samples[offset ..< chunkEnd]) : nil
+            let speechLevel = percentile(textSliceRMS, 0.90)
+            if let sliceRMS {
+                recentSliceRMS.append((end: chunkEnd, value: sliceRMS))
+                recentSliceRMS.removeAll { chunkEnd - $0.end > noiseFloorSamples }
+            }
             let stepResult = try await session.processChunk(chunk)
             let didRunStep = stepResult.stepIndex != lastSessionStepIndex
             if didRunStep {
@@ -755,6 +944,12 @@ func runLive(
             }
             let stepMs = didRunStep ? stepResult.stepWallSeconds * 1_000.0 : 0.0
             let stepDecoded = didRunStep && stepResult.didDecode
+            if didRunStep, stepResult.vetoed {
+                vetoedSteps += 1
+            }
+            if stepDecoded, !stepResult.vetoed {
+                nonVetoedDecodes += 1
+            }
             let currentStep = stepCounter
             stepCounter += 1
 
@@ -782,8 +977,32 @@ func runLive(
                 coalesced_steps: didRunStep ? stepResult.coalescedSteps : 0,
                 window_words: stepResult.timedWords.isEmpty
                     ? nil
-                    : stepResult.timedWords.map { LiveTimedWordRow(text: $0.text, start: $0.start, end: $0.end) }
+                    : stepResult.timedWords.map { LiveTimedWordRow(text: $0.text, start: $0.start, end: $0.end) },
+                mean_logprob: evidence && stepDecoded && !stepResult.tokenLogProbs.isEmpty
+                    ? stepResult.tokenLogProbs.reduce(0) { $0 + Double($1) } / Double(stepResult.tokenLogProbs.count)
+                    : nil,
+                min_logprob: evidence && stepDecoded
+                    ? stepResult.tokenLogProbs.min().map(Double.init)
+                    : nil,
+                blank_fraction: evidence && stepDecoded ? stepResult.blankFraction : nil,
+                ctc_blank_fraction: evidence && stepDecoded ? stepResult.ctcBlankFraction : nil,
+                ctc_blank_mean: evidence && stepDecoded ? stepResult.ctcBlankMean : nil,
+                slice_rms: sliceRMS,
+                noise_floor_rms: evidence
+                    ? percentile(recentSliceRMS.map(\.value), 0.10)
+                    : nil,
+                // This slice's level relative to the take's own speech level so far (the 90th
+                // percentile of the slices that already decoded text); nil until there is one,
+                // and nil for a digital-zero slice, which has no level of its own.
+                rel_level_db: evidence
+                    ? sliceRMS.flatMap { $0 > 0 && speechLevel > 0 ? 20 * log10($0 / speechLevel) : nil }
+                    : nil,
+                vetoed: stepDecoded && stepResult.vetoed ? true : nil
             )
+            if stepDecoded, !stepResult.hypothesis.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               let sliceRMS {
+                textSliceRMS.append(sliceRMS)
+            }
             let stepJSON = String(decoding: try encoder.encode(stepRow), as: UTF8.self)
             clipStepLines.append(stepJSON)
             if outDirURL == nil {
@@ -797,28 +1016,81 @@ func runLive(
         let preStopActive = await session.activeSegmentText()
         let preStopText = await session.finalText()
         let stopResult = try await session.finishOnStop()
-        let batchStart = CFAbsoluteTimeGetCurrent()
-        let batchText = try await engine.transcribe(samples: samples, language: row.language, mode: mode)
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        let batchProcSec = CFAbsoluteTimeGetCurrent() - batchStart
         allDecodeLatenciesMs.append(contentsOf: stopResult.metrics.decodeStepLatenciesMs)
+        // With Silero only, a take whose every decode was vetoed has no speech the final
+        // pass should turn into text: skip it so it cannot reintroduce noise words.
+        let skipFinalPass = vetoSilero != nil && nonVetoedDecodes == 0
+
+        var batchText = ""
+        var batchProcSec = 0.0
+        if !skipFinalPass {
+            let batchStart = CFAbsoluteTimeGetCurrent()
+            if let threshold = finalWordVeto {
+                batchText = try await finalPassTranscription(
+                    engine: engine,
+                    timer: wordTimer,
+                    samples: samples,
+                    language: row.language,
+                    mode: mode,
+                    threshold: threshold,
+                    scoring: false
+                ).text.trimmingCharacters(in: .whitespacesAndNewlines)
+            } else {
+                batchText = try await engine.transcribe(samples: samples, language: row.language, mode: mode)
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+            }
+            batchProcSec = CFAbsoluteTimeGetCurrent() - batchStart
+        }
 
         // The app's final pass: split by language when live text changed script.
         let segmentedStart = CFAbsoluteTimeGetCurrent()
         var segmented: CohereSegmentedTranscript?
         let sessionLanguage = CohereTokenizer.promptLanguage(row.language)
-        if let stretches = CohereStretchPlanner.plan(
+        if !skipFinalPass, let stretches = CohereStretchPlanner.plan(
             words: liveTimedWords,
             samples: samples,
             sessionLanguage: sessionLanguage,
             candidates: CohereStretchPlanner.candidates(session: sessionLanguage, preferred: preferredLanguages)
         ) {
-            segmented = try await CohereSegmentedFinalPass.transcribe(
-                samples: samples,
-                stretches: stretches,
-                transcribe: { try await engine.transcribe(samples: $0, language: $1, mode: mode) },
-                transcribeScored: { try await engine.transcribeScored(samples: $0, language: $1, mode: mode) }
-            )
+            if let threshold = finalWordVeto {
+                segmented = try await CohereSegmentedFinalPass.transcribe(
+                    samples: samples,
+                    stretches: stretches,
+                    transcribe: { audio, language in
+                        try await finalPassTranscription(
+                            engine: engine,
+                            timer: wordTimer,
+                            samples: audio,
+                            language: language,
+                            mode: mode,
+                            threshold: threshold,
+                            scoring: false
+                        ).text
+                    },
+                    transcribeScored: { audio, language in
+                        let scored = try await finalPassTranscription(
+                            engine: engine,
+                            timer: wordTimer,
+                            samples: audio,
+                            language: language,
+                            mode: mode,
+                            threshold: threshold,
+                            scoring: true
+                        )
+                        let score = scored.logProbs.isEmpty
+                            ? -Double.infinity
+                            : scored.logProbs.reduce(0) { $0 + Double($1) } / Double(scored.logProbs.count)
+                        return CohereScoredTranscript(text: scored.text, meanLogProb: score)
+                    }
+                )
+            } else {
+                segmented = try await CohereSegmentedFinalPass.transcribe(
+                    samples: samples,
+                    stretches: stretches,
+                    transcribe: { try await engine.transcribe(samples: $0, language: $1, mode: mode) },
+                    transcribeScored: { try await engine.transcribeScored(samples: $0, language: $1, mode: mode) }
+                )
+            }
         }
         let segmentedProcSec = CFAbsoluteTimeGetCurrent() - segmentedStart
 
@@ -843,13 +1115,16 @@ func runLive(
                 LiveTimedWordRow(text: $0.text, start: $0.start, end: $0.end)
             },
             final_batch_text: batchText,
-            final_text: segmented?.text ?? batchText,
+            final_text: skipFinalPass ? stopResult.text : (segmented?.text ?? batchText),
             final_segment_languages: segmented?.languages,
             final_segments_scored: segmented?.scoredCount,
             step_p50_ms: stopResult.metrics.stepP50Ms,
             step_p99_ms: stopResult.metrics.stepP99Ms,
             batch_proc_s: batchProcSec,
-            final_proc_s: segmented == nil ? batchProcSec : segmentedProcSec
+            final_proc_s: skipFinalPass ? 0 : (segmented == nil ? batchProcSec : segmentedProcSec),
+            vetoed_steps: vetoedSteps,
+            non_vetoed_decodes: nonVetoedDecodes,
+            final_pass_skipped: skipFinalPass
         )
         let summaryJSON = String(decoding: try encoder.encode(summaryRow), as: UTF8.self)
         summaryLines.append(summaryJSON)
@@ -1074,7 +1349,7 @@ func runTestQ8Kernel(metallibPath: String?) throws {
 
 let args = Array(CommandLine.arguments.dropFirst())
 if args.isEmpty {
-    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n  CohereBench test-q8-kernel [--metallib <path>]\n", stderr)
+    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n  CohereBench test-q8-kernel [--metallib <path>]\n", stderr)
     exit(2)
 }
 
@@ -1203,14 +1478,14 @@ do {
         var argIndex: Int
         if args[0] == "--live" {
             guard args.count >= 2 else {
-                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]\n", stderr)
+                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>]\n", stderr)
                 exit(2)
             }
             manifestPath = args[1]
             argIndex = 2
         } else {
             guard args.count >= 3 else {
-                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>]\n", stderr)
+                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>]\n", stderr)
                 exit(2)
             }
             modelPath = args[1]
@@ -1223,8 +1498,45 @@ do {
         var limit: Int?
         var speechRMS = CohereLiveConfig.defaultSpeechRMSThreshold
         var preferred: [String] = []
+        var chunkMilliseconds = 160
+        var evidence = false
+        var vetoStepCTCWindow: Double?
+        var vetoStepCTCWindowSet = false
+        var vetoWordCTC: Double?
+        var vetoSilero: Double?
+        var sileroProbsPath: String?
         while argIndex < args.count {
             switch args[argIndex] {
+            case "--evidence":
+                evidence = true
+                argIndex += 1
+            case "--veto-step-ctc-window":
+                guard argIndex + 1 < args.count else { exit(2) }
+                if args[argIndex + 1] == "off" {
+                    vetoStepCTCWindow = nil
+                } else if let threshold = Double(args[argIndex + 1]) {
+                    vetoStepCTCWindow = threshold
+                } else {
+                    exit(2)
+                }
+                vetoStepCTCWindowSet = true
+                argIndex += 2
+            case "--veto-word-ctc":
+                guard argIndex + 1 < args.count, let threshold = Double(args[argIndex + 1]) else { exit(2) }
+                vetoWordCTC = threshold
+                argIndex += 2
+            case "--veto-silero":
+                guard argIndex + 1 < args.count, let threshold = Double(args[argIndex + 1]) else { exit(2) }
+                vetoSilero = threshold
+                argIndex += 2
+            case "--silero-probs":
+                guard argIndex + 1 < args.count else { exit(2) }
+                sileroProbsPath = args[argIndex + 1]
+                argIndex += 2
+            case "--chunk-ms":
+                guard argIndex + 1 < args.count, let ms = Int(args[argIndex + 1]), ms > 0 else { exit(2) }
+                chunkMilliseconds = ms
+                argIndex += 2
             case "--preferred":
                 guard argIndex + 1 < args.count else { exit(2) }
                 preferred = args[argIndex + 1].split(separator: ",").map(String.init)
@@ -1266,7 +1578,14 @@ do {
             metallibPath: metallibPath,
             limit: limit,
             speechRMSThreshold: speechRMS,
-            preferredLanguages: preferred
+            preferredLanguages: preferred,
+            chunkMilliseconds: chunkMilliseconds,
+            evidence: evidence,
+            vetoStepCTCWindow: vetoStepCTCWindow,
+            vetoStepCTCWindowSet: vetoStepCTCWindowSet,
+            vetoWordCTC: vetoWordCTC,
+            vetoSilero: vetoSilero,
+            sileroProbsPath: sileroProbsPath
         )
     case "dump-mel":
         guard args.count == 3 else {
