@@ -155,7 +155,8 @@ const REMOVING = /\.removing-(\d+)$/;
 
 /**
  * Drop folders a relief renamed aside (`<folder>/dd`, `xcode-cache/<Xcode>/{cas,modulecache}`) and then died
- * before deleting: their `.removing-<pid>` names a process that is gone.
+ * before deleting: their `.removing-<pid>` names a process that is gone. A folder this user may not read
+ * (macOS's own `.Spotlight-V100` and `.fseventsd` on every volume) holds none, and must not stop the relief.
  */
 function sweepRemovals(root: string): string[] {
   const cache = join(root, "xcode-cache");
@@ -164,7 +165,15 @@ function sweepRemovals(root: string): string[] {
   const swept: string[] = [];
   for (const parent of parents) {
     if (!lstatOrNull(parent)?.isDirectory()) continue;
-    for (const name of readdirSync(parent)) {
+    let names: string[];
+    try {
+      names = readdirSync(parent);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "EPERM" || code === "EACCES") continue;
+      throw error;
+    }
+    for (const name of names) {
       const pid = Number(REMOVING.exec(name)?.[1]);
       if (!pid || processAlive(pid)) continue;
       rmSync(join(parent, name), { recursive: true, force: true });

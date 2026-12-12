@@ -238,6 +238,23 @@ describe("build root", () => {
     expect(readdirSync(join(root, "xcode-cache", "Xcode-1.app"))).toEqual([]);
   });
 
+  test("a folder only root may read, as macOS keeps on every volume, does not stop the sweep of a dead relief's leftovers", () => {
+    const base = temp();
+    const root = join(base, "ram");
+    mkdirSync(root);
+    const folder = ensureBuildLink(checkout(base, "wt-a"), { OPPI_BUILD_ROOT: root })!;
+    const leftover = join(folder, `dd.removing-${Bun.spawnSync(["true"]).pid}`);
+    mkdirSync(leftover);
+    const system = join(root, ".Spotlight-V100");
+    mkdirSync(system, { mode: 0o000 });
+    try {
+      expect(relieveBuildRoot(root, 0)).toEqual([`removed ${leftover} (left by a space relief that stopped)`]);
+    } finally {
+      chmodSync(system, 0o755);
+    }
+    expect(existsSync(leftover)).toBe(false);
+  });
+
   test("a link to another checkout's folder is relinked; a link outside the root is left alone", () => {
     const base = temp();
     const root = join(base, "ram");
