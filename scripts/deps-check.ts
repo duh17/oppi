@@ -13,7 +13,8 @@
  * newest version matching each range for lockfile-less ones), clients/apple Package.resolved and
  * the project.yml pins, the vendored GhosttyVt / TailscaleKit build pins, GitHub Actions in
  * .github/workflows, and the pinned toolchains (bundled Node, Go, Zig, Xcode, gitleaks).
- * Coverage is in the "Coverage" and "Gaps" sections of the report.
+ * Coverage is in the "Coverage" and "Gaps" sections of the report. An advisory we have checked and
+ * know does not apply is listed in FALSE_POSITIVES with its reason and shows under "Ignored advisories".
  */
 import { execFile, spawnSync } from "node:child_process";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -55,6 +56,7 @@ type Action = { rank: 1 | 2 | 3; text: string };
 const gaps: string[] = [];
 const coverage: string[] = [];
 const vulns: Vuln[] = [];
+const ignored: { vuln: Vuln; reason: string }[] = [];
 const outdated: OutdatedRow[] = [];
 const inventory: string[][] = [];
 
@@ -173,6 +175,36 @@ async function osvScan(queries: OsvQuery[]): Promise<void> {
       });
     }
   }
+}
+
+// ── known false positives ───────────────────────────────────────────────────
+
+export type FalsePositive = { id: string; source: string; reason: string };
+
+/**
+ * Advisories a source's scan matches that we have checked and know do not apply. `id` is the advisory id
+ * or one of its aliases; `source` is the Vuln.source it is found in. Read the fix and our pin before adding
+ * an entry, say why in `reason`, and delete the entry once the record is corrected or the pin has moved on.
+ */
+export const FALSE_POSITIVES: FalsePositive[] = [
+  {
+    id: "CVE-2024-56803",
+    source: "vendor:GhosttyVt",
+    reason:
+      "OSV's GIT range ends at 108cacb (libghostty-vt 'set version to 1.0.1-dev', 2026-11-11), not at the fix, so every earlier commit on main matches. The real fix, ghostty PR #3908 (merged 2024-12-29), is in our pin de70b9f. Delete this entry when the pin moves past 108cacb or OSV corrects the record.",
+  },
+];
+
+/** Splits `found` into the advisories to report and the ones a `list` entry (same id or alias, same source) explains away. */
+export function splitFalsePositives(found: Vuln[], list: FalsePositive[]): { kept: Vuln[]; ignored: { vuln: Vuln; reason: string }[] } {
+  const kept: Vuln[] = [];
+  const ignored: { vuln: Vuln; reason: string }[] = [];
+  for (const vuln of found) {
+    const entry = list.find((f) => f.source === vuln.source && (f.id === vuln.id || vuln.aliases.includes(f.id)));
+    if (entry) ignored.push({ vuln, reason: entry.reason });
+    else kept.push(vuln);
+  }
+  return { kept, ignored };
 }
 
 // ── npm ─────────────────────────────────────────────────────────────────────
@@ -698,6 +730,11 @@ function report(): string {
       table(["Severity", "Scope", "Package", "Version", "Fixed in", "Advisory", "Source", "Summary"], sorted.map((v) => [v.severity, v.scope, v.pkg, v.version, v.fixed.join(", ") || "—", [v.id, ...v.aliases.filter((a) => a.startsWith("CVE")).slice(0, 1)].join(" / "), v.source, v.summary.slice(0, 90)])),
     ),
     sec(
+      `Ignored advisories (${ignored.length})`,
+      "Matched a pin but known not to apply (FALSE_POSITIVES in scripts/deps-check.ts); each entry says why.\n\n" +
+      table(["Advisory", "Package", "Version", "Source", "Why it does not apply"], ignored.map(({ vuln: v, reason }) => [[v.id, ...v.aliases.filter((a) => a.startsWith("CVE")).slice(0, 1)].join(" / "), v.pkg, v.version, v.source, reason])),
+    ),
+    sec(
       `Outdated and upstream health (${outdated.length})`,
       table(["Source", "Package", "Current", "Latest", "Bump", "Notes", "Upstream"], bySource.map((o) => [o.source, o.name, o.current, o.latest, o.bump === "current" ? "—" : o.bump, o.note, o.stale])),
     ),
@@ -721,6 +758,9 @@ async function main() {
     const k = `${v.source}|${v.pkg}@${v.version}|${v.id}`;
     return seen.has(k) ? false : (seen.add(k), true);
   }));
+  const split = splitFalsePositives(vulns, FALSE_POSITIVES);
+  vulns.splice(0, vulns.length, ...split.kept);
+  ignored.push(...split.ignored);
   const text = report();
   if (out) writeFileSync(out, text);
   process.stdout.write(text);
