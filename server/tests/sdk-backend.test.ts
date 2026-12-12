@@ -1657,6 +1657,79 @@ export default function (pi) {
     }
   });
 
+  it("starts a session that names no model on Pi's default from an unscoped provider", async () => {
+    // enabledModels names `scopedprov`, so Pi's scoped set holds only its models. The starred
+    // default lives on `otherprov`, which no pattern names and the picker therefore shows whole.
+    const cwd = makeTempDir("oppi-catalog-default-cwd-");
+    const agentDir = makeTempDir("oppi-catalog-default-agent-");
+    mkdirSync(join(cwd, ".pi"), { recursive: true });
+    mkdirSync(join(agentDir, "extensions"), { recursive: true });
+    writeFileSync(join(agentDir, "auth.json"), "{}", "utf-8");
+    writeFileSync(
+      join(cwd, ".pi", "settings.json"),
+      JSON.stringify({
+        defaultProvider: "otherprov",
+        defaultModel: "gpt-x",
+        enabledModels: ["scopedprov/*"],
+      }),
+    );
+    writeFileSync(
+      join(agentDir, "extensions", "catalog-providers.ts"),
+      `
+export default function (pi) {
+  for (const [id, model] of [["scopedprov", "scoped-model"], ["otherprov", "gpt-x"]]) {
+    pi.registerProvider(id, {
+      name: id,
+      api: "openai-completions",
+      baseUrl: "https://api.test.local/v1",
+      apiKey: "test-key",
+      models: [
+        {
+          id: model,
+          name: model,
+          reasoning: false,
+          input: ["text"],
+          cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+          contextWindow: 100000,
+          maxTokens: 8000,
+        },
+      ],
+    });
+  }
+}
+`,
+      "utf-8",
+    );
+    const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
+    process.env.PI_CODING_AGENT_DIR = agentDir;
+    let backend: SdkBackend | undefined;
+
+    try {
+      backend = await SdkBackend.create({
+        session: makeSession({ ephemeral: true }),
+        workspace: {
+          id: "w1",
+          name: "Catalog default test",
+          runtime: "host",
+          hostMount: cwd,
+        } as Workspace,
+        onEvent: vi.fn(),
+        onEnd: vi.fn(),
+      });
+
+      // Pi's scoped set leaves the default out; the catalog the picker reads lists it.
+      expect(backend.session.model).toEqual(
+        expect.objectContaining({ provider: "otherprov", id: "gpt-x" }),
+      );
+    } finally {
+      await backend?.dispose();
+      rmSync(cwd, { recursive: true, force: true });
+      rmSync(agentDir, { recursive: true, force: true });
+      if (prevAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+      else process.env.PI_CODING_AGENT_DIR = prevAgentDir;
+    }
+  });
+
   it("loads project extensions through Pi settings discovery instead of workspace allowlists", async () => {
     const cwd = makeTempDir("oppi-project-extension-");
     mkdirSync(join(cwd, ".pi", "extensions"), { recursive: true });
@@ -1984,7 +2057,7 @@ describe("SdkBackend session state seeding", () => {
       expect(model).toBeUndefined();
     });
 
-    it("does not seed an unauthenticated local model that enabledModels dropped", async () => {
+    it("keeps an unauthenticated local model whose provider enabledModels does not name", async () => {
       const local = {
         provider: "ds4",
         id: "deepseek-v4-flash",
@@ -1997,11 +2070,30 @@ describe("SdkBackend session state seeding", () => {
         ["openai/*"],
       );
 
+      expect(model).toBe(local);
+    });
+
+    it("does not seed an unauthenticated local model its named provider scopes out", async () => {
+      const local = {
+        provider: "ds4",
+        id: "deepseek-v4-flash",
+        name: "DeepSeek V4 Flash",
+        baseUrl: "http://127.0.0.1:8000/v1",
+      };
+      const model = resolveSessionSeedModel(
+        registry([openai], [openai, local]),
+        "ds4/deepseek-v4-flash",
+        ["openai/*", "ds4/retired-*"],
+      );
+
       expect(model).toBeUndefined();
     });
 
     it("keeps fuzzy requests inside enabledModels", async () => {
-      const model = resolveSessionSeedModel(registry([codex, openai]), "sol", ["openai/*"]);
+      const model = resolveSessionSeedModel(registry([codex, openai]), "sol", [
+        "openai/*",
+        "openai-codex/retired-*",
+      ]);
 
       expect(model).toBe(openai);
     });
@@ -2143,6 +2235,8 @@ describe("SdkBackend.setModel", () => {
 
     const piSession = {
       setModel: vi.fn(async () => {}),
+      scopedModels: [] as Array<{ model: HarnessModel; thinkingLevel?: string }>,
+      setScopedModels: vi.fn(),
       model: undefined as
         | {
             provider?: string;
@@ -2330,7 +2424,7 @@ describe("SdkBackend.setModel", () => {
     });
   });
 
-  it("limits set_model fuzzy matching to Pi enabledModels", async () => {
+  it("sets a model from a provider enabledModels does not name", async () => {
     const sonnet = {
       provider: "anthropic",
       id: "claude-sonnet-4-20250514",
@@ -2347,14 +2441,78 @@ describe("SdkBackend.setModel", () => {
       models: [sonnet, gpt],
       enabledModels: ["anthropic/*"],
     });
+    piSession.model = gpt;
 
     const result = await backend.setModel("gpt");
 
+    expect(piSession.setModel).toHaveBeenCalledWith(gpt);
+    expect(result).toMatchObject({
+      success: true,
+      provider: "openai",
+      id: "gpt-5.3-codex",
+    });
+  });
+
+  it("refuses a model its named provider scopes out", async () => {
+    const sonnet = {
+      provider: "anthropic",
+      id: "claude-sonnet-4-20250514",
+      name: "Claude Sonnet 4",
+      contextWindow: 200_000,
+    };
+    const opus = {
+      provider: "anthropic",
+      id: "claude-opus-4-20250514",
+      name: "Claude Opus 4",
+      contextWindow: 200_000,
+    };
+    const gpt = {
+      provider: "openai",
+      id: "gpt-5.3-codex",
+      name: "GPT-5.3 Codex",
+      contextWindow: 272_000,
+    };
+    const { backend, piSession } = makeSetModelHarness({
+      models: [sonnet, opus, gpt],
+      enabledModels: ["anthropic/claude-sonnet*"],
+    });
+
+    const result = await backend.setModel("anthropic/claude-opus-4-20250514");
+
     expect(result).toEqual({
       success: false,
-      error: 'Model "gpt" is not available. Available models: anthropic/claude-sonnet-4-20250514',
+      error:
+        'Model "anthropic/claude-opus-4-20250514" is not available. Available models: anthropic/claude-sonnet-4-20250514, openai/gpt-5.3-codex',
     });
     expect(piSession.setModel).not.toHaveBeenCalled();
+  });
+
+  it("keeps a persisted model from an unscoped provider out of Pi settings", async () => {
+    const sonnet = {
+      provider: "anthropic",
+      id: "claude-sonnet-4-20250514",
+      name: "Claude Sonnet 4",
+      contextWindow: 200_000,
+    };
+    const gpt = {
+      provider: "openai",
+      id: "gpt-5.3-codex",
+      name: "GPT-5.3 Codex",
+      contextWindow: 272_000,
+    };
+    const { backend, piSession } = makeSetModelHarness({
+      models: [sonnet, gpt],
+      enabledModels: ["anthropic/*"],
+    });
+    piSession.model = gpt;
+    piSession.scopedModels = [{ model: sonnet }];
+
+    await backend.setModel("gpt", { persist: true });
+
+    // Pi appends a persisted model outside a non-empty scope to enabledModels; adding it to
+    // this session's scope first leaves the user's Pi settings alone.
+    expect(piSession.setScopedModels).toHaveBeenCalledWith([{ model: sonnet }, { model: gpt }]);
+    expect(piSession.setModel).toHaveBeenCalledWith(gpt, { persist: true });
   });
 });
 

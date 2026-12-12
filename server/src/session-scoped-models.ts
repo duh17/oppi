@@ -43,7 +43,7 @@ function scopedEntryMatches(
 }
 
 function scopedDefaultMatch<TModel extends { provider: string; id: string }>(
-  scoped: Array<{ model: TModel; thinkingLevel?: ThinkingLevel }>,
+  scoped: ReadonlyArray<{ model: TModel; thinkingLevel?: ThinkingLevel }>,
   defaultProvider: string | undefined,
   defaultModel: string | undefined,
 ): { model: TModel; thinkingLevel?: ThinkingLevel } | undefined {
@@ -58,8 +58,10 @@ function scopedDefaultMatch<TModel extends { provider: string; id: string }>(
  * Pi's createAgentSession calls findInitialModel with scopedModels:[] whenever
  * options.model is set, and Oppi usually passes session.model. Apply the
  * matching scoped thinking pin on new session create, and when session.model is
- * unset seed the SettingsManager default if it is in scopedModels, otherwise the
- * first scoped model.
+ * unset seed the SettingsManager default when the picker catalog lists it, else
+ * the first scoped model. The catalog is the per-provider one, so the default is
+ * seeded even from a provider no enabledModels pattern names, which Pi's scoped
+ * set leaves out; the app shows that default, and Pi saves it when it is starred.
  *
  * Explicit session/launch thinking, required launch models, and resumed
  * transcripts stay as-is.
@@ -68,6 +70,8 @@ export function resolveInitialScopedSessionPins<
   TModel extends { provider: string; id: string },
 >(input: {
   scopedModels?: Array<{ model: TModel; thinkingLevel?: ThinkingLevel }>;
+  /** The picker catalog (`modelCandidatesFromRegistry`). */
+  catalogModels?: ReadonlyArray<{ model: TModel }>;
   resolvedModel?: TModel;
   sessionModel?: string;
   explicitThinkingLevel?: string;
@@ -87,6 +91,9 @@ export function resolveInitialScopedSessionPins<
     : undefined;
 
   let model = input.resolvedModel;
+  // The scoped entry a session that names no model starts on; a catalog default from an
+  // unnamed provider has none, so its thinking level stays Pi's own.
+  let scopePin: { model: TModel; thinkingLevel?: ThinkingLevel } | undefined;
   if (
     !model &&
     !input.sessionModel?.trim() &&
@@ -94,14 +101,17 @@ export function resolveInitialScopedSessionPins<
     !input.isResume &&
     scoped.length > 0
   ) {
-    model =
-      scopedDefaultMatch(scoped, input.defaultProvider, input.defaultModel)?.model ??
-      scoped[0].model;
+    scopePin =
+      scopedDefaultMatch(scoped, input.defaultProvider, input.defaultModel) ??
+      scopedDefaultMatch(input.catalogModels ?? [], input.defaultProvider, input.defaultModel) ??
+      scoped[0];
+    model = scopePin.model;
   }
 
   let thinkingLevel = explicitThinking;
   if (!thinkingLevel && !input.isResume && scoped.length > 0) {
     const match =
+      scopePin ??
       scoped.find((entry) => scopedEntryMatches(entry, model, input.sessionModel)) ??
       (!input.sessionModel?.trim() ? scoped[0] : undefined);
     if (match?.thinkingLevel && isThinkingLevel(match.thinkingLevel)) {

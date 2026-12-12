@@ -25,6 +25,54 @@ describe("local model candidates", () => {
   });
 });
 
+describe("model candidates", () => {
+  const SONNET = { provider: "anthropic", id: "claude-sonnet-4", name: "Claude Sonnet 4" };
+  const OPUS = { provider: "anthropic", id: "claude-opus-4", name: "Claude Opus 4" };
+  const GPT = { provider: "openai", id: "gpt-5.3-codex", name: "GPT-5.3 Codex" };
+  const MINI = { provider: "openai", id: "gpt-5.3-mini", name: "GPT-5.3 Mini" };
+  const registryWith = (...models: object[]) =>
+    ({
+      getAvailable: () => models,
+      getAll: () => models,
+    }) as unknown as Parameters<typeof modelCandidatesFromRegistry>[0];
+  const ids = (patterns?: string[]) =>
+    modelCandidatesFromRegistry(registryWith(SONNET, OPUS, GPT, MINI), patterns).map(
+      (candidate) => candidate.canonicalId,
+    );
+
+  it("scopes only the providers enabledModels patterns name", () => {
+    expect(ids(["anthropic/*sonnet*"])).toEqual([
+      "anthropic/claude-sonnet-4",
+      "openai/gpt-5.3-codex",
+      "openai/gpt-5.3-mini",
+    ]);
+  });
+
+  it("names a provider by a bare pattern that matches one of its models", () => {
+    expect(ids(["claude-sonnet-4"])).toEqual([
+      "anthropic/claude-sonnet-4",
+      "openai/gpt-5.3-codex",
+      "openai/gpt-5.3-mini",
+    ]);
+  });
+
+  it("names a provider by its prefix even when no model matches", () => {
+    expect(ids(["openai/retired-*"])).toEqual([
+      "anthropic/claude-sonnet-4",
+      "anthropic/claude-opus-4",
+    ]);
+  });
+
+  it("shows every model of a provider no pattern names", () => {
+    expect(ids(["anthropic/*"])).toEqual([
+      "anthropic/claude-sonnet-4",
+      "anthropic/claude-opus-4",
+      "openai/gpt-5.3-codex",
+      "openai/gpt-5.3-mini",
+    ]);
+  });
+});
+
 describe("model thinking-level suffixes", () => {
   it("round-trips max without treating it as part of the model id", () => {
     expect(stripModelThinkingLevel("ds4/deepseek-v4-flash:max")).toEqual({

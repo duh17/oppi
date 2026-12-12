@@ -60,6 +60,13 @@ const SONNET = {
   contextWindow: 200000,
 };
 
+const OPUS = {
+  id: "claude-opus-4-20250514",
+  name: "Claude Opus 4",
+  provider: "anthropic",
+  contextWindow: 200000,
+};
+
 const GPT = {
   id: "gpt-5.3-codex",
   name: "GPT-5.3 Codex",
@@ -137,7 +144,7 @@ describe("ModelCatalog", () => {
       const catalog = new ModelCatalog(
         makeRegistry([SONNET, GPT]),
         makeStorage(),
-        ["openai/*"],
+        ["openai/*", "anthropic/retired-*"],
         () => ({ provider: "anthropic", modelId: "claude-sonnet-4-20250514" }),
       );
 
@@ -573,33 +580,28 @@ describe("ModelCatalog", () => {
     });
   });
 
-  describe("allowlist filtering", () => {
-    it("only includes models whose canonical ID is in the allowlist", () => {
-      const registry = makeRegistry([SONNET, GPT, GEMINI]);
+  describe("enabledModels scoping", () => {
+    it("scopes a named provider to its matching models and leaves other providers whole", () => {
+      const registry = makeRegistry([SONNET, OPUS, GPT]);
       const catalog = new ModelCatalog(registry, makeStorage(), [
         "anthropic/claude-sonnet-4-20250514",
-        "google/gemini-3.0-pro",
       ]);
 
       catalog.refresh();
 
-      const models = catalog.getAll();
-      expect(models).toHaveLength(2);
-      expect(models.map((m) => m.id)).toEqual([
+      expect(catalog.getAll().map((m) => m.id)).toEqual([
         "anthropic/claude-sonnet-4-20250514",
-        "google/gemini-3.0-pro",
+        "openai/gpt-5.3-codex",
       ]);
     });
 
-    it("excludes models not in the allowlist", () => {
-      const registry = makeRegistry([SONNET, GPT, GEMINI]);
-      const catalog = new ModelCatalog(registry, makeStorage(), ["openai/gpt-5.3-codex"]);
+    it("names a provider by its prefix even when no model matches", () => {
+      const registry = makeRegistry([SONNET, GPT]);
+      const catalog = new ModelCatalog(registry, makeStorage(), ["openai/retired-*"]);
 
       catalog.refresh();
 
-      const models = catalog.getAll();
-      expect(models).toHaveLength(1);
-      expect(models[0].id).toBe("openai/gpt-5.3-codex");
+      expect(catalog.getAll().map((m) => m.id)).toEqual(["anthropic/claude-sonnet-4-20250514"]);
     });
 
     it("does not filter when allowlist is undefined", () => {
@@ -621,20 +623,37 @@ describe("ModelCatalog", () => {
     });
 
     it("supports Pi enabledModels glob patterns against canonical IDs", () => {
-      const registry = makeRegistry([SONNET, GPT, GEMINI]);
-      const catalog = new ModelCatalog(registry, makeStorage(), ["openai/*", "google/gemini-*"]);
+      const registry = makeRegistry([SONNET, OPUS, GPT, GEMINI]);
+      const catalog = new ModelCatalog(registry, makeStorage(), [
+        "anthropic/claude-opus-*",
+        "google/gemini-*",
+      ]);
 
       catalog.refresh();
 
       expect(catalog.getAll().map((m) => m.id)).toEqual([
+        "anthropic/claude-opus-4-20250514",
         "openai/gpt-5.3-codex",
         "google/gemini-3.0-pro",
       ]);
     });
 
     it("supports Pi enabledModels glob patterns against model IDs", () => {
-      const registry = makeRegistry([SONNET, GPT, GEMINI]);
-      const catalog = new ModelCatalog(registry, makeStorage(), ["*sonnet*", "gpt-*"]);
+      const registry = makeRegistry([SONNET, OPUS, GPT, GEMINI]);
+      const catalog = new ModelCatalog(registry, makeStorage(), ["*opus*", "gpt-5.3-codex"]);
+
+      catalog.refresh();
+
+      expect(catalog.getAll().map((m) => m.id)).toEqual([
+        "anthropic/claude-opus-4-20250514",
+        "openai/gpt-5.3-codex",
+        "google/gemini-3.0-pro",
+      ]);
+    });
+
+    it("ignores optional Pi thinking suffixes in allowlist patterns", () => {
+      const registry = makeRegistry([SONNET, OPUS, GPT]);
+      const catalog = new ModelCatalog(registry, makeStorage(), ["anthropic/claude-sonnet*:high"]);
 
       catalog.refresh();
 
@@ -644,26 +663,41 @@ describe("ModelCatalog", () => {
       ]);
     });
 
-    it("ignores optional Pi thinking suffixes in allowlist patterns", () => {
-      const registry = makeRegistry([SONNET, GPT, GEMINI]);
-      const catalog = new ModelCatalog(registry, makeStorage(), ["openai/*:high"]);
-
-      catalog.refresh();
-
-      expect(catalog.getAll().map((m) => m.id)).toEqual(["openai/gpt-5.3-codex"]);
-    });
-
     it("re-reads dynamic allowlist providers on refresh", () => {
-      const registry = makeRegistry([SONNET, GPT, GEMINI]);
-      let allowlist = ["openai/*"];
+      const registry = makeRegistry([SONNET, OPUS, GPT, GEMINI]);
+      let allowlist = ["anthropic/claude-sonnet*"];
       const catalog = new ModelCatalog(registry, makeStorage(), () => allowlist);
 
       catalog.refresh();
-      expect(catalog.getAll().map((m) => m.id)).toEqual(["openai/gpt-5.3-codex"]);
+      expect(catalog.getAll().map((m) => m.id)).toEqual([
+        "anthropic/claude-sonnet-4-20250514",
+        "openai/gpt-5.3-codex",
+        "google/gemini-3.0-pro",
+      ]);
 
-      allowlist = ["google/*"];
+      allowlist = ["anthropic/claude-opus*"];
       catalog.refresh();
-      expect(catalog.getAll().map((m) => m.id)).toEqual(["google/gemini-3.0-pro"]);
+      expect(catalog.getAll().map((m) => m.id)).toEqual([
+        "anthropic/claude-opus-4-20250514",
+        "openai/gpt-5.3-codex",
+        "google/gemini-3.0-pro",
+      ]);
+    });
+
+    it("shows a newly connected provider's models without editing enabledModels", () => {
+      const available = [SONNET];
+      const registry = makeRegistry(available, available);
+      const catalog = new ModelCatalog(registry, makeStorage(), ["anthropic/*"]);
+
+      catalog.refresh();
+      expect(catalog.getAll().map((m) => m.id)).toEqual(["anthropic/claude-sonnet-4-20250514"]);
+
+      available.push(GPT);
+      catalog.refresh();
+      expect(catalog.getAll().map((m) => m.id)).toEqual([
+        "anthropic/claude-sonnet-4-20250514",
+        "openai/gpt-5.3-codex",
+      ]);
     });
 
     it("returns empty when allowlist is set but no model is authenticated/configured", () => {
@@ -675,23 +709,27 @@ describe("ModelCatalog", () => {
       expect(catalog.getAll()).toEqual([]);
     });
 
-    it("returns empty catalog when no models match the allowlist", () => {
+    it("shows unmentioned providers when a pattern names one with no models", () => {
       const registry = makeRegistry([SONNET, GPT]);
       const catalog = new ModelCatalog(registry, makeStorage(), ["google/gemini-3.0-pro"]);
 
       catalog.refresh();
 
-      expect(catalog.getAll()).toEqual([]);
+      expect(catalog.getAll().map((m) => m.id)).toEqual([
+        "anthropic/claude-sonnet-4-20250514",
+        "openai/gpt-5.3-codex",
+      ]);
     });
 
     it("getContextWindow falls back to 200k for model excluded by allowlist", () => {
       const registry = makeRegistry([SONNET, GPT]);
       const catalog = new ModelCatalog(registry, makeStorage(), [
         "anthropic/claude-sonnet-4-20250514",
+        "openai/retired-*",
       ]);
       catalog.refresh();
 
-      // GPT is excluded from catalog — can't resolve its context window
+      // GPT is hidden because its provider is scoped without a matching model
       expect(catalog.getContextWindow("gpt-5.3-codex")).toBe(200000);
       // SONNET is in the catalog — resolves normally
       expect(catalog.getContextWindow("claude-sonnet-4-20250514")).toBe(200000);
@@ -699,9 +737,7 @@ describe("ModelCatalog", () => {
 
     it("getContextWindow still uses NNNk fallback for excluded models", () => {
       const registry = makeRegistry([GPT]);
-      const catalog = new ModelCatalog(registry, makeStorage(), [
-        "anthropic/claude-sonnet-4-20250514",
-      ]);
+      const catalog = new ModelCatalog(registry, makeStorage(), ["openai/retired-*"]);
       catalog.refresh();
 
       // GPT excluded, but "gpt-5.3-codex" has no NNNk suffix → 200k
@@ -713,7 +749,7 @@ describe("ModelCatalog", () => {
     it("ensureSessionContextWindow uses 200k default for model excluded by allowlist", () => {
       const storage = makeStorage();
       const registry = makeRegistry([GPT]);
-      const catalog = new ModelCatalog(registry, storage, ["anthropic/claude-sonnet-4-20250514"]);
+      const catalog = new ModelCatalog(registry, storage, ["openai/retired-*"]);
       catalog.refresh();
 
       const session = makeSession({ model: "gpt-5.3-codex", contextWindow: undefined });
@@ -734,7 +770,10 @@ describe("ModelCatalog", () => {
 
       const storage = makeStorage([s1, s2]);
       const registry = makeRegistry([SONNET, GPT]);
-      const catalog = new ModelCatalog(registry, storage, ["anthropic/claude-sonnet-4-20250514"]);
+      const catalog = new ModelCatalog(registry, storage, [
+        "anthropic/claude-sonnet-4-20250514",
+        "openai/retired-*",
+      ]);
       catalog.refresh();
 
       catalog.healPersistedSessionContextWindows();

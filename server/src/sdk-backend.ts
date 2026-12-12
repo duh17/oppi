@@ -450,7 +450,8 @@ export function normalizeThinkingLevel(level: string | undefined): ThinkingLevel
  * Resolve the model a session starts on. An exact stored `provider/id` keeps working
  * while its provider still has auth (Pi's available set), even after enabledModels
  * narrows the picker scope; Pi restores resumed sessions the same way. Everything
- * else, including unauthenticated local models, stays inside enabledModels.
+ * else, including unauthenticated local models, resolves through the catalog where
+ * enabledModels scopes only the providers its patterns name.
  */
 export function resolveSessionSeedModel(
   modelRegistry: Pick<ModelRegistry, "getAvailable" | "getAll">,
@@ -1708,9 +1709,9 @@ export class SdkBackend implements AgentBackend {
         ...configuredToolPolicy,
         ...(sandboxAllowlist.allowed ? { allowed: sandboxAllowlist.allowed } : {}),
       };
-      const scoped = await resolveEnabledScopedModels(
-        settingsManager.getEnabledModels(),
-        (patterns) => resolveModelScopeWithDiagnostics(patterns, modelRuntime),
+      const enabledModels = settingsManager.getEnabledModels();
+      const scoped = await resolveEnabledScopedModels(enabledModels, (patterns) =>
+        resolveModelScopeWithDiagnostics(patterns, modelRuntime),
       );
       for (const diagnostic of scoped.diagnostics) {
         log.warn("sdk.scoped_models.diagnostic", {
@@ -1732,6 +1733,7 @@ export class SdkBackend implements AgentBackend {
         normalizeThinkingLevel(session.launch?.thinkingLevel);
       const scopedPins = resolveInitialScopedSessionPins({
         scopedModels: scoped.scopedModels,
+        catalogModels: modelCandidatesFromRegistry(modelRegistry, enabledModels),
         resolvedModel: model,
         sessionModel: session.model,
         explicitThinkingLevel,
@@ -2494,6 +2496,22 @@ export class SdkBackend implements AgentBackend {
     });
   }
 
+  /**
+   * Pi's persisted default appends a model outside a non-empty scoped set to enabledModels.
+   * The catalog now shows unscoped providers whole, so put the model in this session's scope
+   * instead: starring a picker row must not rewrite the user's Pi settings.
+   */
+  private keepPersistedModelInSessionScope(model: Parameters<AgentSession["setModel"]>[0]): void {
+    const scoped = this.piSession.scopedModels;
+    if (scoped.length === 0) return;
+    if (
+      scoped.some((entry) => entry.model.provider === model.provider && entry.model.id === model.id)
+    ) {
+      return;
+    }
+    this.piSession.setScopedModels([...scoped, { model }]);
+  }
+
   async setModel(
     modelId: string,
     options?: { persist?: boolean },
@@ -2519,6 +2537,7 @@ export class SdkBackend implements AgentBackend {
 
       try {
         if (options?.persist === true) {
+          this.keepPersistedModelInSessionScope(resolution.candidate.model);
           await this.piSession.setModel(resolution.candidate.model, { persist: true });
         } else {
           await this.piSession.setModel(resolution.candidate.model);

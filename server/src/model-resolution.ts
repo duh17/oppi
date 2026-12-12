@@ -361,6 +361,24 @@ export function modelMatchesEnabledPattern(
   return candidate.canonicalId === pattern || candidate.modelId === pattern;
 }
 
+function providerNamedByPatternPrefix(
+  rawPattern: string,
+  providers: readonly string[],
+): string | undefined {
+  const pattern = stripThinkingLevelFromPattern(rawPattern.trim()).toLowerCase();
+  let best: string | undefined;
+  // Provider ids may contain "/" themselves, so the longest known id wins, as in Pi.
+  for (const provider of providers) {
+    const prefix = provider.trim().toLowerCase();
+    if (!prefix || (best !== undefined && best.length >= provider.length)) continue;
+    const slash = pattern.indexOf("/", prefix.length);
+    if (slash === -1 || pattern.substring(0, slash).trim() !== prefix) continue;
+    if (!pattern.substring(slash + 1).trim()) continue;
+    best = provider;
+  }
+  return best;
+}
+
 export function modelCandidatesFromRegistry(
   registry: RegistryForResolution,
   enabledPatterns?: readonly string[],
@@ -391,8 +409,25 @@ export function modelCandidatesFromRegistry(
   const patterns = enabledPatterns?.map((pattern) => pattern.trim()).filter(Boolean);
   if (!patterns || patterns.length === 0) return candidates;
 
-  return candidates.filter((candidate) =>
-    patterns.some((pattern) => modelMatchesEnabledPattern(candidate, pattern)),
+  // enabledModels scopes only the providers its patterns name: a `provider/` prefix, or any
+  // pattern that matches one of the provider's models. A provider no pattern names stays whole,
+  // so a newly connected provider's models appear without rewriting Pi's settings.
+  const matched = new Set<ModelResolutionCandidate<RegistryModel>>();
+  for (const candidate of candidates) {
+    if (patterns.some((pattern) => modelMatchesEnabledPattern(candidate, pattern))) {
+      matched.add(candidate);
+    }
+  }
+  const providers = [...new Set(candidates.map((candidate) => candidate.provider))];
+  const namedProviders = new Set<string>();
+  for (const pattern of patterns) {
+    const provider = providerNamedByPatternPrefix(pattern, providers);
+    if (provider) namedProviders.add(provider);
+  }
+  for (const candidate of matched) namedProviders.add(candidate.provider);
+
+  return candidates.filter(
+    (candidate) => !namedProviders.has(candidate.provider) || matched.has(candidate),
   );
 }
 

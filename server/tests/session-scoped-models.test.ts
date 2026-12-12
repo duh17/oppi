@@ -121,6 +121,30 @@ describe("resolveInitialScopedSessionPins", () => {
     ).toEqual({ model: SONNET, thinkingLevel: "high" });
   });
 
+  it("seeds Pi's default when the catalog lists it outside the scoped set", () => {
+    const gpt = { provider: "openai", id: "gpt-5.4", name: "GPT-5.4" };
+
+    expect(
+      resolveInitialScopedSessionPins({
+        scopedModels: SCOPED,
+        catalogModels: [...SCOPED, { model: gpt }],
+        defaultProvider: "openai",
+        defaultModel: "gpt-5.4",
+      }),
+    ).toEqual({ model: gpt });
+  });
+
+  it("keeps the first scoped model when the catalog scopes the default out", () => {
+    expect(
+      resolveInitialScopedSessionPins({
+        scopedModels: SCOPED,
+        catalogModels: SCOPED,
+        defaultProvider: "openai",
+        defaultModel: "gpt-5.4",
+      }),
+    ).toEqual({ model: SONNET, thinkingLevel: "high" });
+  });
+
   it("preserves an explicit session thinking level", () => {
     expect(
       resolveInitialScopedSessionPins({

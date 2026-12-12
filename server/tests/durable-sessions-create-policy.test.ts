@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
-import { fauxAssistantMessage } from "@earendil-works/pi-ai/providers/faux";
+import { fauxAssistantMessage, fauxProvider } from "@earendil-works/pi-ai/providers/faux";
 import { AgentDoc, InboxDoc, LiveDoc } from "@earendil-works/pi-durable";
 import { OppiAgentDoc } from "../src/durable-agent.js";
 import { durableStoreDir } from "../src/durable-store.js";
@@ -263,6 +263,19 @@ describe("a durable session on a server with no usable model", () => {
     expect((await startsOn(await fixture([], { settings }))).model).toBe(`faux/${starts}`);
   });
 
+  it("starts a session that names no model on Pi's default from an unscoped provider", async () => {
+    // enabledModels names `faux`, so Pi's scoped set holds only its models; the starred
+    // default lives on `other`, which no pattern names and the picker shows whole.
+    const f = await fixture([], {
+      settings: { defaultProvider: "other", defaultModel: "other-1", enabledModels: ["faux/*"] },
+    });
+    const other = fauxProvider({ provider: "other", models: [{ id: "other-1" }] });
+    f.models.registerNativeProvider(other.provider);
+    await f.models.refresh({ allowNetwork: false });
+
+    expect((await startsOn(f)).model).toBe("other/other-1");
+  });
+
   it("starts a new install's first session on the model Pi chose for its provider", async () => {
     // The state after Model Providers: a built-in provider signed in, no Pi default, no
     // enabledModels. The provider's first catalog entry is not the model Pi starts on.
@@ -318,6 +331,37 @@ describe("a durable session on a server with no usable model", () => {
     const f = await fixture([], { provider: "none" });
     const start = startsOn(f, { model: "faux/faux-1", required: true });
     await expect(start).rejects.toBeInstanceOf(RequiredModelUnavailableError);
+  });
+});
+
+describe("a durable session's set_model", () => {
+  it("sets a model from a provider enabledModels does not name", async () => {
+    // `other/none` names no provider, so the picker keeps every provider whole.
+    const f = await fixture([], { settings: { enabledModels: ["other/none"] } });
+    await f.manager.startSession(f.parent.id, f.workspace);
+
+    expect(
+      await f.manager.runCommand(f.parent.id, {
+        type: "set_model",
+        provider: "faux",
+        modelId: "faux-2",
+      }),
+    ).toMatchObject({ success: true, provider: "faux", id: "faux-2" });
+  });
+
+  it("refuses a model its named provider scopes out, as classic does", async () => {
+    const f = await fixture([], { settings: { enabledModels: ["faux/faux-1"] } });
+    await f.manager.startSession(f.parent.id, f.workspace);
+
+    await expect(
+      f.manager.runCommand(f.parent.id, {
+        type: "set_model",
+        provider: "faux",
+        modelId: "faux-2",
+      }),
+    ).rejects.toThrow(
+      'Model "faux/faux-2" is not in the model catalog. Close matches: faux/faux-1',
+    );
   });
 });
 

@@ -1668,10 +1668,12 @@ export class DurableBackend implements AgentBackend {
     return this.host.models(this.conversation.id);
   }
   async setModel(modelId: string): Promise<Awaited<ReturnType<AgentBackend["setModel"]>>> {
-    const selected = await (await this.models()).select(modelId);
-    return selected
-      ? { success: true, ...selected }
-      : { success: false, error: `Model unavailable: ${modelId}` };
+    const selected = await (
+      await this.models()
+    ).select(modelId, this.piSettings.getEnabledModels());
+    return "error" in selected
+      ? { success: false, error: selected.error }
+      : { success: true, ...selected };
   }
   /** Run a card's action: a failure card's Switch model (`runSwitchModelAction`). */
   async runCardAction(

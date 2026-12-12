@@ -6,7 +6,11 @@ import {
   type Conversation,
   type Harness,
 } from "@earendil-works/pi-durable";
-import { resolveSessionSeedModel } from "./sdk-backend.js";
+import {
+  modelCandidatesFromRegistry,
+  modelUnavailableMessage,
+  resolveModelRequest,
+} from "./model-resolution.js";
 import { type ThinkingLevel } from "./thinking-levels.js";
 
 /**
@@ -30,12 +34,19 @@ export class DurableModels {
     return this.registry.getAvailable();
   }
 
-  /** Select `provider/modelId` (or a unique id); undefined when it is unavailable. */
+  /**
+   * Select `provider/modelId` (or a unique id) from the picker catalog Pi's enabledModels scope,
+   * which is the one `SdkBackend.setModel` uses; `error` when no catalog model matches.
+   */
   async select(
     modelId: string,
-  ): Promise<{ provider: string; id: string; name: string; thinkingLevel?: string } | undefined> {
-    const model = resolveSessionSeedModel(this.registry, modelId);
-    if (!model) return undefined;
+    enabledModels?: readonly string[],
+  ): Promise<
+    { provider: string; id: string; name: string; thinkingLevel?: string } | { error: string }
+  > {
+    const candidates = modelCandidatesFromRegistry(this.registry, enabledModels);
+    const model = resolveModelRequest(modelId, candidates)?.candidate.model;
+    if (!model) return { error: modelUnavailableMessage(modelId, candidates) };
     await this.conversation.configure(
       { model: { provider: model.provider, modelId: model.id } },
       BACKGROUND_CONTEXT,

@@ -7,6 +7,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { ModelRef } from "@earendil-works/pi-durable";
 import { createLogger } from "./logger.js";
+import { modelCandidatesFromRegistry } from "./model-resolution.js";
 import { importPiDist } from "./pi-private.js";
 import {
   enforceLaunchModelPolicy,
@@ -57,8 +58,8 @@ async function piDefaultThinkingLevel(): Promise<ThinkingLevel> {
  * - The model the session names. One that does not resolve fails a launch that requires it
  *   (`enforceLaunchModelPolicy`); any other session goes on to Pi's choice below.
  * - For a session that names none, with `enabledModels` that admit something
- *   (`resolveEnabledScopedModels`, Pi's own resolution): Pi's default when they admit it, else
- *   the first admitted model (`resolveInitialScopedSessionPins`).
+ *   (`resolveEnabledScopedModels`, Pi's own resolution): Pi's default when the picker catalog
+ *   lists it, else the first admitted model (`resolveInitialScopedSessionPins`).
  * - Otherwise Pi's choice (`findInitialModel`, called as `createAgentSession` calls it).
  *
  * The thinking level is the session's or its launch's, else the one the model's `enabledModels`
@@ -99,6 +100,7 @@ export async function seedModel(
     });
   const pins = resolveInitialScopedSessionPins({
     scopedModels: scoped.scopedModels,
+    catalogModels: modelCandidatesFromRegistry(registry, enabled),
     resolvedModel: model,
     sessionModel: session.model,
     explicitThinkingLevel:
