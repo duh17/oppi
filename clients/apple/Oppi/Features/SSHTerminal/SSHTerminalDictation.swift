@@ -168,7 +168,7 @@ final class SSHTerminalDictation {
 
         let mode: Mode
         let text: String
-        let volatileSuffixLength: Int
+        let draft: ComposerShared.DraftPaint
         let finalPass: VoiceFinalPassState?
 
         var showsActions: Bool {
@@ -261,25 +261,26 @@ final class SSHTerminalDictation {
         let isRecording = manager.isRecording
         let isProcessing = manager.isProcessing
         let liveText = manager.currentTranscript
-        let liveVolatile = ComposerShared.volatileSuffixLength(manager: manager, owner: Self.owner)
         let prefix = activeTake?.textBeforeRecording ?? ""
+        let liveShownText = liveText.isEmpty ? currentDraft : prefix + liveText
+        let liveDraft = liveText.isEmpty
+            ? ComposerShared.DraftPaint.none
+            : ComposerShared.draftPaint(manager: manager, owner: Self.owner, currentText: liveShownText)
         let activeFinalPass = ComposerShared.finalPass(manager, owner: Self.owner, currentText: currentDraft)
 
         if owns && takeMatchesPane && (isPreparing || isRecording) {
-            let shownText = liveText.isEmpty ? currentDraft : prefix + liveText
             return BubbleState(
                 mode: .listening,
-                text: shownText,
-                volatileSuffixLength: liveText.isEmpty ? 0 : liveVolatile,
+                text: liveShownText,
+                draft: liveDraft,
                 finalPass: nil
             )
         }
         if owns && takeMatchesPane && isProcessing {
-            let shownText = liveText.isEmpty ? currentDraft : prefix + liveText
             return BubbleState(
                 mode: .processing,
-                text: shownText,
-                volatileSuffixLength: liveText.isEmpty ? 0 : liveVolatile,
+                text: liveShownText,
+                draft: liveDraft,
                 finalPass: nil
             )
         }
@@ -287,7 +288,7 @@ final class SSHTerminalDictation {
             return BubbleState(
                 mode: .review,
                 text: currentDraft,
-                volatileSuffixLength: 0,
+                draft: .none,
                 finalPass: activeFinalPass
             )
         }
@@ -295,7 +296,7 @@ final class SSHTerminalDictation {
             return BubbleState(
                 mode: .discarded,
                 text: "",
-                volatileSuffixLength: 0,
+                draft: .none,
                 finalPass: nil
             )
         }

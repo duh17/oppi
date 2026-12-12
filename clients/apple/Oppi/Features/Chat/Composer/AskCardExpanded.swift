@@ -174,9 +174,16 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         // field holds what the person sees and may edit, and the final text lands through
         // the take's hand-off, never over an edit made meanwhile.
         if let questionId = dictationQuestionId,
-           manager.isRecording,
-           ComposerShared.ownsVoiceInput(manager, owner: .askCard) {
-            applyDictationTranscript(manager.currentTranscript, for: questionId)
+           let question = currentQuestion,
+           question.id == questionId {
+            if manager.isRecording,
+               ComposerShared.ownsVoiceInput(manager, owner: .askCard) {
+                applyDictationTranscript(manager.currentTranscript, for: questionId)
+            } else {
+                // A take that ends without a text hand-off (final text unchanged, or
+                // none at all) still ends: repaint so its draft look cannot outlive it.
+                applyCustomField(question: question)
+            }
         }
         applyMic()
     }
@@ -620,15 +627,20 @@ final class AskCardExpandedViewController: UIViewController, RouterModalContaine
         customField.backgroundColor = colors.bgHighlight
         customField.layer.borderColor = colors.comment.withAlphaComponent(0.12).cgColor
         let text = customTexts[question.id] ?? ""
+        let draft = dictationQuestionId == question.id
+            ? ComposerShared.draftPaint(
+                manager: voiceInputManager,
+                owner: .askCard,
+                currentText: text
+            )
+            : ComposerShared.DraftPaint.none
         customTextView.applyStyledText(
             text,
             font: UIFont.preferredFont(forTextStyle: .body),
             baseColor: colors.fg,
-            volatileSuffixLength: dictationQuestionId == question.id
-                ? ComposerShared.volatileSuffixLength(manager: voiceInputManager, owner: .askCard)
-                : 0,
-            volatileColor: colors.blue,
-            volatileBackgroundColor: colors.blue.withAlphaComponent(0.20)
+            volatileSuffixLength: draft.suffixLength,
+            volatileColor: draft.foregroundColor(colors),
+            volatileBackgroundColor: draft.backgroundColor(colors)
         )
         customPlaceholder.isHidden = !text.isEmpty
         customTextView.tintColor = colors.blue

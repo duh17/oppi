@@ -523,16 +523,18 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
         let font = UIFont.preferredFont(forTextStyle: .body)
         textView.font = font
         textView.tintColor = colors.blue
+        let draft = ComposerShared.draftPaint(
+            manager: voiceInputManager,
+            owner: .expandedComposer,
+            currentText: visible
+        )
         textView.applyStyledText(
             visible,
             font: font,
             baseColor: colors.fg,
-            volatileSuffixLength: ComposerShared.volatileSuffixLength(
-                manager: voiceInputManager,
-                owner: .expandedComposer
-            ),
-            volatileColor: colors.blue,
-            volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
+            volatileSuffixLength: draft.suffixLength,
+            volatileColor: draft.foregroundColor(colors),
+            volatileBackgroundColor: draft.backgroundColor(colors),
             finalPassMarks: ComposerShared.finalPassMarks(
                 finalPass,
                 colors: colors,

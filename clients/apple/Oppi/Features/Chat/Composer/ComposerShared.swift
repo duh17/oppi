@@ -578,9 +578,51 @@ enum ComposerShared {
         return text
     }
 
-    static func volatileSuffixLength(manager: VoiceInputManager?, owner: VoiceInputOwner) -> Int {
-        guard ownsVoiceInput(manager, owner: owner) else { return 0 }
-        return manager?.currentTranscriptVolatileSuffixLength ?? 0
+    /// How the composer paints the words a running take inserted: Apple's volatile tail in
+    /// blue with a box, or Cohere's whole inserted text in the theme's secondary text with
+    /// no box until its final text lands.
+    struct DraftPaint: Equatable {
+        /// Characters at the end of the composer text this take inserted that paint as draft.
+        let suffixLength: Int
+        /// True for a whole-take draft (Cohere), false for a volatile-tail draft (Apple).
+        let isWholeTake: Bool
+
+        static let none = Self(suffixLength: 0, isWholeTake: false)
+
+        static func volatileTail(suffixLength: Int) -> Self {
+            Self(suffixLength: max(0, suffixLength), isWholeTake: false)
+        }
+
+        func foregroundColor(_ colors: ComposerThemeColors) -> UIColor {
+            isWholeTake ? colors.fgDim : colors.blue
+        }
+
+        func backgroundColor(_ colors: ComposerThemeColors) -> UIColor {
+            isWholeTake ? .clear : colors.blue.withAlphaComponent(0.20)
+        }
+    }
+
+    /// The draft look of the take owned by `owner`, painted over `currentText`. A text the
+    /// person edited during the final pass no longer ends with the take's words, so its own
+    /// characters never inherit the draft look.
+    static func draftPaint(
+        manager: VoiceInputManager?,
+        owner: VoiceInputOwner,
+        currentText: String
+    ) -> DraftPaint {
+        guard ownsVoiceInput(manager, owner: owner), let manager else { return .none }
+        let transcript = manager.currentTranscript
+        guard !transcript.isEmpty, currentText.hasSuffix(transcript) else { return .none }
+        if manager.takeDraftLook == .wholeTakeSecondary {
+            return DraftPaint(
+                suffixLength: manager.currentWholeTakeDraftSuffixLength,
+                isWholeTake: true
+            )
+        }
+        return DraftPaint(
+            suffixLength: manager.currentTranscriptVolatileSuffixLength,
+            isWholeTake: false
+        )
     }
 
     static func dictationPrefix(for base: String) -> String {

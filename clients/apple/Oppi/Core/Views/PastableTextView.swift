@@ -35,12 +35,6 @@ func applyComposerInputTraits(
     assistant.trailingBarButtonGroups = []
 }
 
-func composerVolatileTranscriptBackgroundColor() -> UIColor {
-    // Needs to read clearly against the darker glass composer background
-    // without looking like a full text selection.
-    UIColor.themeBlue.withAlphaComponent(0.20)
-}
-
 /// Clamp raw inline composer content height to min/max line bounds.
 ///
 /// - Parameters:

@@ -759,10 +759,11 @@ struct ComposerBarTests {
             manager: manager,
             owner: .expandedComposer
         ) == "Typed live words")
-        #expect(ComposerShared.volatileSuffixLength(
+        #expect(ComposerShared.draftPaint(
             manager: manager,
-            owner: .expandedComposer
-        ) == "live words".count)
+            owner: .expandedComposer,
+            currentText: "Typed live words"
+        ).suffixLength == "live words".count)
 
         let liveRevision = manager.transcriptPresentationRevision
         session.yieldEvent(.replaceFinalTranscript(
@@ -774,10 +775,11 @@ struct ComposerBarTests {
         #expect(await waitForMainActorCondition {
             manager.transcriptPresentationRevision == liveRevision + 1
         })
-        #expect(ComposerShared.volatileSuffixLength(
+        #expect(ComposerShared.draftPaint(
             manager: manager,
-            owner: .expandedComposer
-        ) == 0)
+            owner: .expandedComposer,
+            currentText: "Typed live words"
+        ).suffixLength == 0)
 
         await manager.cancelRecording()
     }

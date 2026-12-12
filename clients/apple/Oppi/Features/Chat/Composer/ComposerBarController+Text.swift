@@ -51,18 +51,20 @@ extension ComposerBarController {
                 currentText: composerDisplayText
             )
             : nil
+        // A call's whole transcript is still being heard; it reads like dictation's live words.
+        let draft = transcript.map { ComposerShared.DraftPaint.volatileTail(suffixLength: $0.count) }
+            ?? ComposerShared.draftPaint(
+                manager: content.voiceInputManager,
+                owner: .inlineComposer,
+                currentText: composerDisplayText
+            )
         textView.applyStyledText(
             visible,
             font: UIFont.preferredFont(forTextStyle: .body),
             baseColor: colors.fg,
-            // The whole transcript is still being heard; it reads like dictation's live words.
-            volatileSuffixLength: transcript?.count
-                ?? ComposerShared.volatileSuffixLength(
-                    manager: content.voiceInputManager,
-                    owner: .inlineComposer
-                ),
-            volatileColor: colors.blue,
-            volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
+            volatileSuffixLength: draft.suffixLength,
+            volatileColor: draft.foregroundColor(colors),
+            volatileBackgroundColor: draft.backgroundColor(colors),
             finalPassMarks: ComposerShared.finalPassMarks(
                 finalPass,
                 colors: colors,

@@ -45,6 +45,14 @@ struct VoiceCaptureTakeIdentity: Hashable, Sendable {
     let composerGeneration: Int
 }
 
+/// How a running take's inserted words paint in the composer.
+enum VoiceTakeDraftLook: Equatable, Sendable {
+    /// Apple: the tail that can still change gets the draft tint and its box.
+    case volatileSuffix
+    /// Cohere: every word the take inserted reads as one draft until its final text lands.
+    case wholeTakeSecondary
+}
+
 /// Why a take ended short: it failed, or the server said its text may be incomplete.
 /// The take's text stays with its composer either way; this is only the notice.
 struct VoiceCaptureFailure: Equatable, Sendable {
@@ -120,6 +128,11 @@ final class VoiceInputManager {
             case .cohere: .cohere
             }
         }
+
+        /// Cohere commits in ~2 s bursts, so only the still-changing tail would move the
+        /// draft box's edge on every commit. Its whole inserted text paints as one calm
+        /// draft until Stop's final pass; Apple keeps its volatile-tail draft box.
+        var paintsWholeTakeAsDraft: Bool { self == .cohere }
     }
 
     typealias EngineSelection = AppPreferences.Voice.DictationEngineSelection
@@ -615,6 +628,15 @@ final class VoiceInputManager {
     /// Set at start of recording (including preparing) and cleared on teardown.
     private(set) var activeEngine: TranscriptionEngine?
 
+    /// The draft look of the take that is recording or finishing, nil when none shows.
+    /// Set once the take resolves its engine and kept through Stop's final pass.
+    private(set) var takeDraftLook: VoiceTakeDraftLook?
+    /// How many characters of a whole-take draft have finished and paint solid. Always 0
+    /// today: Cohere paints the whole take until its final text. A future per-pause pass
+    /// turns a finished segment solid by advancing this offset, and the composer's suffix
+    /// paint needs no change.
+    private var wholeTakeDraftSettledPrefixLength = 0
+
     /// Source UI that owns the active recording session.
     /// Dictation uses one shared manager, so consumers must check this before
     /// applying transcript revisions to their own text binding.
@@ -667,6 +689,13 @@ final class VoiceInputManager {
 
         guard !volatileTranscript.isEmpty else { return 0 }
         return min(currentTranscript.count, volatileTranscript.count)
+    }
+
+    /// Characters at the end of the composer text this take inserted that still paint as
+    /// its whole-take draft. 0 for Apple's volatile-tail take and when no take shows.
+    var currentWholeTakeDraftSuffixLength: Int {
+        guard takeDraftLook == .wholeTakeSecondary else { return 0 }
+        return max(0, currentTranscript.count - wholeTakeDraftSettledPrefixLength)
     }
 
     var isRecording: Bool { state == .recording }
@@ -1281,6 +1310,8 @@ final class VoiceInputManager {
         }
         dictationSessionStart = startTime
         activeEngine = engine
+        takeDraftLook = engine.paintsWholeTakeAsDraft ? .wholeTakeSecondary : .volatileSuffix
+        wholeTakeDraftSettledPrefixLength = 0
         beginPlaybackCaptureInterruptionIfNeeded()
 
         // SpeechAnalyzer/DictationTranscriber capture needs microphone access.
@@ -2241,6 +2272,8 @@ final class VoiceInputManager {
         voiceSpectrum = .zero
         activeLanguageLabel = nil
         activeEngine = nil
+        takeDraftLook = nil
+        wholeTakeDraftSettledPrefixLength = 0
         activeRecordingSource = nil
         activeTakeTextPrefix = ""
         clearActiveStartIdentity()

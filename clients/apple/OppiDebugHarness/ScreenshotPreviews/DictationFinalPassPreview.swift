@@ -14,6 +14,11 @@ import UIKit
 /// `SCREENSHOT_TAKE_TEXT=long` plays a 149-word developer note with 4 word changes and
 /// 16 case and punctuation changes instead of the short sentence; hold the frame at 1000 ms
 /// or more and tap `composer.dictation.finalPass.show` to review it in Show.
+///
+/// `cohere-take` replays LibriSpeech 1089-134686-0000's 10.4 s word timeline through the
+/// real composer as a Cohere take: ~2 s commits, a live tail, then the corrected final
+/// text. The simulator cannot run Cohere's Metal 4 engine, so the provider is scripted;
+/// the manager, engine metadata, and composer are the production ones.
 @MainActor
 final class DictationFinalPassPreviewController: UIViewController {
     private enum Stage: String {
@@ -24,6 +29,7 @@ final class DictationFinalPassPreviewController: UIViewController {
         case show
         case settings
         case take
+        case cohereTake = "cohere-take"
     }
 
     @MainActor
@@ -61,6 +67,7 @@ final class DictationFinalPassPreviewController: UIViewController {
     private let stage: Stage
     private let manager: VoiceInputManager
     private let take: Take?
+    private let cohereSession: ScriptedTakeSession?
     private var composer: PreviewComposerController?
     private var didPresentShowPopover = false
 
@@ -70,7 +77,27 @@ final class DictationFinalPassPreviewController: UIViewController {
         let rawStage = environment["SCREENSHOT_STAGE"]?
             .trimmingCharacters(in: .whitespacesAndNewlines) ?? "0ms"
         self.stage = Stage(rawValue: rawStage) ?? .landing
-        if stage == .take {
+        if stage == .cohereTake {
+            let session = ScriptedTakeSession()
+            let provider = ScriptedTakeProvider(session: session, id: .cohere, engine: .cohere)
+            let gates = CohereRoutingGates(
+                isPlatformEnabled: { true },
+                isDeviceSupported: { true },
+                isModelReady: { true },
+                isModelLoaded: { true },
+                availableMemoryBytes: { 8_000_000_000 },
+                thermalState: { .nominal }
+            )
+            manager = VoiceInputManager(
+                providerRegistry: VoiceProviderRegistry(providers: [provider]),
+                routeResolver: VoiceInputRouteResolver(cohereGates: gates) { _, _ in true },
+                systemAccess: ScriptedTakeSystemAccess(),
+                showsFinalPassChanges: { true }
+            )
+            manager.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .cohereNano))
+            cohereSession = session
+            take = nil
+        } else if stage == .take {
             let take = Take(
                 frame: .milliseconds(Int(environment["SCREENSHOT_TAKE_MS"] ?? "") ?? 0),
                 stopsByTap: environment["SCREENSHOT_TAKE_STOP"] == "tap",
@@ -89,9 +116,11 @@ final class DictationFinalPassPreviewController: UIViewController {
             )
             manager.setEngineSelection(.init(mode: .onDevice))
             self.take = take
+            cohereSession = nil
         } else {
             manager = VoiceInputManager(noticeEnvironment: .neverExpiring)
             take = nil
+            cohereSession = nil
         }
         super.init(nibName: nil, bundle: nil)
     }
@@ -140,7 +169,7 @@ final class DictationFinalPassPreviewController: UIViewController {
         let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
         view.backgroundColor = colors.bg
         // A take marks itself ready once its frame is on screen.
-        if take == nil { view.accessibilityIdentifier = "screenshot.ready" }
+        if take == nil && cohereSession == nil { view.accessibilityIdentifier = "screenshot.ready" }
         FeatureEducationTips.markPromptAnswered()
 
         let header = makeChatHeader(colors: colors)
@@ -150,7 +179,7 @@ final class DictationFinalPassPreviewController: UIViewController {
 
         let initialText = switch stage {
         case .live: Self.liveFull
-        case .take: ""
+        case .take, .cohereTake: ""
         default: Self.finalFull
         }
         let previewComposer = PreviewComposerController(values: .init(
@@ -219,6 +248,8 @@ final class DictationFinalPassPreviewController: UIViewController {
             )
         case .take:
             if let take { run(take, in: previewComposer.composer) }
+        case .cohereTake:
+            if let cohereSession { runCohereReplay(in: previewComposer.composer, session: cohereSession) }
         case .settings:
             break
         }
@@ -247,6 +278,82 @@ final class DictationFinalPassPreviewController: UIViewController {
                 // The clock holds the final pass at the frame; leave time for the settle fade.
                 try? await Task.sleep(for: take.frame + .milliseconds(700))
             }
+            self?.view.accessibilityIdentifier = "screenshot.ready"
+        }
+    }
+
+    /// A word from the public LibriSpeech clip 1089-134686-0000, with its reference timing.
+    private struct ReplayWord {
+        let text: String
+        let start: TimeInterval
+        let end: TimeInterval
+    }
+
+    /// LibriSpeech 1089-134686-0000 (10.4 s): the live transcript hears "flower", which the
+    /// final pass corrects to "flour-fattened". The clip's reference words are the timeline
+    /// this replay feeds the composer; the simulator cannot run Cohere's Metal 4 engine.
+    private static let cohereReplayWords: [ReplayWord] = [
+        ReplayWord(text: "he", start: 0.48, end: 0.64),
+        ReplayWord(text: "hoped", start: 0.64, end: 1.04),
+        ReplayWord(text: "there", start: 1.04, end: 1.12),
+        ReplayWord(text: "would", start: 1.12, end: 1.28),
+        ReplayWord(text: "be", start: 1.28, end: 1.44),
+        ReplayWord(text: "stew", start: 1.44, end: 1.84),
+        ReplayWord(text: "for", start: 1.84, end: 2.0),
+        ReplayWord(text: "dinner", start: 2.0, end: 2.32),
+        ReplayWord(text: "turnips", start: 2.56, end: 3.04),
+        ReplayWord(text: "and", start: 3.04, end: 3.28),
+        ReplayWord(text: "carrots", start: 3.28, end: 3.76),
+        ReplayWord(text: "and", start: 3.76, end: 4.0),
+        ReplayWord(text: "bruised", start: 4.0, end: 4.4),
+        ReplayWord(text: "potatoes", start: 4.4, end: 5.04),
+        ReplayWord(text: "and", start: 5.04, end: 5.2),
+        ReplayWord(text: "fat", start: 5.2, end: 5.52),
+        ReplayWord(text: "mutton", start: 5.6, end: 6.0),
+        ReplayWord(text: "pieces", start: 6.0, end: 6.48),
+        ReplayWord(text: "to", start: 6.48, end: 6.64),
+        ReplayWord(text: "be", start: 6.64, end: 6.8),
+        ReplayWord(text: "ladled", start: 6.8, end: 7.2),
+        ReplayWord(text: "out", start: 7.2, end: 7.6),
+        ReplayWord(text: "in", start: 7.6, end: 7.68),
+        ReplayWord(text: "thick", start: 7.68, end: 8.16),
+        ReplayWord(text: "peppered", start: 8.24, end: 8.64),
+        ReplayWord(text: "flower", start: 8.64, end: 9.12),
+        ReplayWord(text: "fattened", start: 9.12, end: 9.52),
+        ReplayWord(text: "sauce", start: 9.52, end: 10.08),
+    ]
+
+    private static let cohereReplayFinal = "He hoped there would be stew for dinner: turnips and carrots, and bruised potatoes, and fat mutton pieces to be ladled out in a thick, peppered, flour-fattened sauce."
+
+    /// Replays the clip's words as Cohere publishes them: every ~2 s, the words it has
+    /// committed plus the short tail still being heard. Stop then runs the real final pass.
+    private func runCohereReplay(in composer: ChatComposerOwner, session: ScriptedTakeSession) {
+        Task { @MainActor [weak self] in
+            try? await composer.startVoice(keyboardLanguage: "en-US", owner: .inlineComposer, baseText: "")
+            session.finalText = Self.cohereReplayFinal
+            let words = Self.cohereReplayWords
+            var elapsed: Duration = .zero
+            for boundary in stride(from: 2.0, through: 10.0, by: 2.0) {
+                let committedCount = words.filter { $0.end <= boundary }.count
+                let committed = words.prefix(committedCount).map(\.text).joined(separator: " ")
+                let active = words.dropFirst(committedCount).prefix(2).map(\.text).joined(separator: " ")
+                let at = Duration.seconds(boundary)
+                try? await Task.sleep(for: at - elapsed)
+                elapsed = at
+                session.yield(.replaceFinalTranscript(
+                    [committed, active].filter { !$0.isEmpty }.joined(separator: " "),
+                    committedText: committed,
+                    activeText: active
+                ))
+            }
+            // The last event keeps "sauce" in the live tail; Stop's final pass replaces
+            // the take in one update, as it does on a device. Stop once the words show.
+            while self?.manager.typewriterAnimator.isAnimating == true {
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+            await composer.stopVoice()
+            // Leave time for the final-pass animation to settle before the recording ends.
+            try? await Task.sleep(for: .milliseconds(1_500))
             self?.view.accessibilityIdentifier = "screenshot.ready"
         }
     }
@@ -355,6 +462,7 @@ private final class ScriptedTakeSession: VoiceTranscriptionSession {
     var finalText = ""
     private let eventContinuation: AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation
     private let audioLevelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
+    private var levelTask: Task<Void, Never>?
 
     init() {
         let eventPair = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self, throwing: Error.self)
@@ -370,18 +478,31 @@ private final class ScriptedTakeSession: VoiceTranscriptionSession {
     }
 
     func start() async throws -> VoiceSessionStartTimings {
-        VoiceSessionStartTimings(analyzerStartMs: 0, audioStartMs: 0)
+        // The real manager's capture-health watch ends a take that hears no buffers. A
+        // silent scripted take still reports levels so a multi-second replay stays live.
+        levelTask = Task { @MainActor [weak self] in
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard let self, !Task.isCancelled else { return }
+                self.audioLevelContinuation.yield(.zero)
+            }
+        }
+        return VoiceSessionStartTimings(analyzerStartMs: 0, audioStartMs: 0)
     }
 
     func rebuildAudioCapture() async throws {}
 
     func stop() async {
+        levelTask?.cancel()
+        levelTask = nil
         eventContinuation.yield(.replaceFinalTranscript(finalText, snap: true, committedText: finalText, activeText: ""))
         eventContinuation.finish()
         audioLevelContinuation.finish()
     }
 
     func cancel() async {
+        levelTask?.cancel()
+        levelTask = nil
         eventContinuation.finish()
         audioLevelContinuation.finish()
     }
@@ -389,12 +510,18 @@ private final class ScriptedTakeSession: VoiceTranscriptionSession {
 
 @MainActor
 private final class ScriptedTakeProvider: VoiceTranscriptionProvider {
-    let id = VoiceProviderID.appleClassicDictation
-    let engine = VoiceInputManager.TranscriptionEngine.classicDictation
+    let id: VoiceProviderID
+    let engine: VoiceInputManager.TranscriptionEngine
     private let session: ScriptedTakeSession
 
-    init(session: ScriptedTakeSession) {
+    init(
+        session: ScriptedTakeSession,
+        id: VoiceProviderID = .appleClassicDictation,
+        engine: VoiceInputManager.TranscriptionEngine = .classicDictation
+    ) {
         self.session = session
+        self.id = id
+        self.engine = engine
     }
 
     func invalidateCache() {}

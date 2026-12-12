@@ -194,6 +194,7 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
     private var isTornDown = false
     private var lastAppliedDictationText: String?
     private var lastAppliedDictationRevision = -1
+    private var lastAppliedInputWasDraft = false
     private var keyboardLanguageObservation: KeyboardLanguageResolver.Observation?
 
     private let inputMinHeight = ComposerInputMetrics.inlineTextMinHeight
@@ -515,7 +516,16 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
 
     private func handleVoiceInputChange() {
         guard isObservingVoiceInput else { return }
+        let ownsTake = router.voiceInputManager.map {
+            ComposerShared.ownsVoiceInput($0, owner: .reviewCommentInline)
+        } ?? false
         let didChangeTextHeight = applyOwnedDictationTranscript()
+        // The take ends before its text arrives (Stop with no final text, an
+        // interruption): nothing else repaints the field, so its last draft
+        // look would otherwise stay on words the take no longer owns.
+        if !ownsTake, lastAppliedInputWasDraft {
+            applyInputTextPresentation()
+        }
         updateMicButton()
         if didChangeTextHeight {
             updateFrame(animated: true)
@@ -542,17 +552,21 @@ final class ReviewCommentInlineDraftView: UIView, UITextViewDelegate {
 
     private func applyInputTextPresentation(text: String? = nil) {
         let currentText = text ?? inputTextView.text ?? ""
+        let colors = ComposerThemeColors(palette: ThemeRuntimeState.currentPalette())
+        let draft = ComposerShared.draftPaint(
+            manager: router.voiceInputManager,
+            owner: .reviewCommentInline,
+            currentText: currentText
+        )
         inputTextView.applyStyledText(
             currentText,
             font: inputTextView.font ?? UIFont.preferredFont(forTextStyle: .body),
-            baseColor: ThemeRuntimeState.currentPalette().fg,
-            volatileSuffixLength: ComposerShared.volatileSuffixLength(
-                manager: router.voiceInputManager,
-                owner: .reviewCommentInline
-            ),
-            volatileColor: UIColor.themeBlue,
-            volatileBackgroundColor: composerVolatileTranscriptBackgroundColor()
+            baseColor: colors.fg,
+            volatileSuffixLength: draft.suffixLength,
+            volatileColor: draft.foregroundColor(colors),
+            volatileBackgroundColor: draft.backgroundColor(colors)
         )
+        lastAppliedInputWasDraft = draft.suffixLength > 0
         inputTextView.refreshPlaceholder()
     }
 

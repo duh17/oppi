@@ -752,9 +752,9 @@ final class SSHTerminalDictationTailView: UIView, UITextViewDelegate {
             state.text,
             font: font,
             baseColor: colors.fg,
-            volatileSuffixLength: state.volatileSuffixLength,
-            volatileColor: colors.blue,
-            volatileBackgroundColor: colors.blue.withAlphaComponent(0.20),
+            volatileSuffixLength: state.draft.suffixLength,
+            volatileColor: state.draft.foregroundColor(colors),
+            volatileBackgroundColor: state.draft.backgroundColor(colors),
             finalPassMarks: finalPassMarks,
             scrollCaretToVisible: false
         )

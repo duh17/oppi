@@ -1148,7 +1148,7 @@ struct SSHTerminalDictationTests {
         let availableHeight: CGFloat = 650
 
         bubble.apply(
-            state: .init(mode: .listening, text: "hello", volatileSuffixLength: 5, finalPass: nil),
+            state: .init(mode: .listening, text: "hello", draft: .volatileTail(suffixLength: 5), finalPass: nil),
             colors: colors,
             availableTerminalHeight: availableHeight
         )
@@ -1158,7 +1158,7 @@ struct SSHTerminalDictationTests {
 
         let threeLinesText = "Check the logs on the build host and compare the networking module symbols against the last release tag before we merge"
         bubble.apply(
-            state: .init(mode: .listening, text: threeLinesText, volatileSuffixLength: 15, finalPass: nil),
+            state: .init(mode: .listening, text: threeLinesText, draft: .volatileTail(suffixLength: 15), finalPass: nil),
             colors: colors,
             availableTerminalHeight: availableHeight
         )
@@ -1169,7 +1169,7 @@ struct SSHTerminalDictationTests {
 
         let longTake = Array(repeating: "The nightly build log shows a duplicate symbol in the networking module across both targets.", count: 14).joined(separator: " ")
         bubble.apply(
-            state: .init(mode: .listening, text: longTake, volatileSuffixLength: 20, finalPass: nil),
+            state: .init(mode: .listening, text: longTake, draft: .volatileTail(suffixLength: 20), finalPass: nil),
             colors: colors,
             availableTerminalHeight: availableHeight
         )
@@ -1183,7 +1183,7 @@ struct SSHTerminalDictationTests {
         // Entering review on overflowing text flashes scroll indicators, shows soft bottom fade,
         // and exposes 44x44 Dismiss + neutral Send/Copy.
         bubble.apply(
-            state: .init(mode: .review, text: longTake, volatileSuffixLength: 0, finalPass: nil),
+            state: .init(mode: .review, text: longTake, draft: .none, finalPass: nil),
             colors: colors,
             availableTerminalHeight: availableHeight
         )
@@ -1200,7 +1200,7 @@ struct SSHTerminalDictationTests {
 
         // Finishing state uses muted comment-colored waveform and no UIActivityIndicatorView.
         bubble.apply(
-            state: .init(mode: .processing, text: threeLinesText, volatileSuffixLength: 0, finalPass: nil),
+            state: .init(mode: .processing, text: threeLinesText, draft: .none, finalPass: nil),
             colors: colors,
             availableTerminalHeight: availableHeight
         )
@@ -1246,7 +1246,7 @@ struct SSHTerminalDictationTests {
         topBound.isActive = true
         host.frame = CGRect(x: 0, y: 0, width: 393, height: 140)
         bubble.apply(
-            state: .init(mode: .review, text: longTake, volatileSuffixLength: 0, finalPass: nil),
+            state: .init(mode: .review, text: longTake, draft: .none, finalPass: nil),
             colors: colors,
             availableTerminalHeight: 140
         )
@@ -1299,7 +1299,7 @@ struct SSHTerminalDictationTests {
         )
 
         bubble.apply(
-            state: .init(mode: .review, text: final, volatileSuffixLength: 0, finalPass: state),
+            state: .init(mode: .review, text: final, draft: .none, finalPass: state),
             colors: colors,
             availableTerminalHeight: 650
         )
@@ -1332,7 +1332,7 @@ struct SSHTerminalDictationTests {
             takeTelemetry: nil
         )
         bubble.apply(
-            state: .init(mode: .review, text: final, volatileSuffixLength: 0, finalPass: settled),
+            state: .init(mode: .review, text: final, draft: .none, finalPass: settled),
             colors: colors,
             availableTerminalHeight: 650
         )
