@@ -796,6 +796,16 @@ function ensurePrebuiltFrameworks(): void {
   if (install.status !== 0) die(`ensure-prebuilt-frameworks.sh failed:\n${install.stderr || install.stdout}`);
 }
 
+/**
+ * Makes server/node_modules match the lockfile (a no-op when it does): the archive's
+ * ArchitectureBoundaries build phase imports them and fails in a worktree that has none.
+ */
+function ensureServerDeps(): void {
+  const script = path.join(REPO_ROOT, "server", "scripts", "ensure-installed-deps.mjs");
+  const install = spawnSync("node", [script], { stdio: ["ignore", "inherit", "inherit"] });
+  if (install.status !== 0) die("ensure-installed-deps.mjs failed; see its output above");
+}
+
 /** HEAD's commit when the checkout has no changes at all (untracked files included), else null. */
 function cleanSourceCommit(): string | null {
   const status = spawnSync("git", ["-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf8" });
@@ -869,6 +879,9 @@ async function cmdBuild(opts: {
     console.log(`=== TestFlight build ${newBuild} uploaded ===`);
     return;
   }
+
+  // Only an archive build needs them, and before the build number is bumped a failed install leaves project.yml alone.
+  ensureServerDeps();
 
   const buildDir = path.join(APPLE_DIR, "build", `testflight-${timestamp()}`);
   const archivePath = path.join(buildDir, "Oppi.xcarchive");

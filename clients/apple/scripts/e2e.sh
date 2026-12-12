@@ -744,9 +744,12 @@ cd "$IOS_DIR"
 
 # Build and test in a single xcodebuild invocation to share derived data.
 # sim-pool.sh auto-injects -destination and -derivedDataPath.
+# -collect-test-diagnostics never, as sim-pool does for unit runs: Xcode's default (on-failure) keeps a
+# failed run waiting after its summary while it collects diagnostics; failures are read from the xcresult.
 xcodebuild_args=(
     -project Oppi.xcodeproj
     -scheme Oppi
+    -collect-test-diagnostics never
     test
 )
 for target in "${ONLY_TESTING[@]}"; do

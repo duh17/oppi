@@ -1506,7 +1506,7 @@ export function failedSwiftTestingRun(logText: string): string | undefined {
 /**
  * A Swift Testing run summary is final (one start, one end, nothing test-related after it; see
  * finishedSwiftTesting) and unit runs collect no diagnostics, so its xcodebuild has nothing left to
- * do: every passing unit run exits within about a second of it. XCTest (UI, E2E) runs keep failure
+ * do: every passing unit run exits within about a second of it. XCTest UI runs keep failure
  * diagnostics, which xcodebuild collects after the summary, so they keep the full wait, and so does a
  * unit run whose caller asked for diagnostics (`-collect-test-diagnostics` other than `never`).
  */
