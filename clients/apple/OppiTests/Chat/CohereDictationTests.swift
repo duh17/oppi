@@ -162,6 +162,22 @@ private final class FakeCohereCapture: DictationCaptureEngine {
     }
 }
 
+/// The pause-pass revisions in a take's event stream.
+private func pausePassRevisions(in events: [VoiceSessionEvent]) -> [VoicePausePassRevision] {
+    events.compactMap { event in
+        if case .pausePass(let revision) = event { revision } else { nil }
+    }
+}
+
+/// A voice-activity scorer for provider tests: a frame carrying any audible sample is speech.
+private final class AudibleFrameVoiceActivity: CohereLiveVoiceActivity, @unchecked Sendable {
+    func reset() {}
+
+    func probability(for frame: [Float]) throws -> Float {
+        frame.contains { abs($0) > 0.01 } ? 1 : 0
+    }
+}
+
 /// A model load that holds until the test releases it. Like `CohereEngine.init`, it does
 /// not stop when its task is cancelled.
 private final class HeldCohereLoad: Sendable {
@@ -2221,7 +2237,9 @@ struct CohereSessionTests {
         apple: @escaping @Sendable ([Float]) -> Void,
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         capture: @escaping (FakeCohereCapture) -> Void,
-        preferredLanguages: [String] = []
+        preferredLanguages: [String] = [],
+        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
+        pausePassEnabled: @escaping @MainActor () -> Bool = { false }
     ) -> CohereVoiceProvider {
         CohereVoiceProvider(
             modelStore: store,
@@ -2244,13 +2262,17 @@ struct CohereSessionTests {
                 capture(cap)
                 return cap
             },
-            preferredLanguages: { preferredLanguages }
+            preferredLanguages: { preferredLanguages },
+            voiceActivityFactory: voiceActivityFactory,
+            pausePassEnabled: pausePassEnabled
         )
     }
 
     private static let loudChunk: [Float] = (0 ..< 2_560).map { i in
         Float(0.25 * sin(2 * Float.pi * 440 * Float(i) / 16_000))
     }
+
+    private static let silentChunk = [Float](repeating: 0, count: 2_560)
 
     @Test("Heat mid-take stops live decoding, keeps the shown text, and the Cohere batch pass makes the text at stop")
     func seriousHeatMidTakeStopsLiveAndUsesBatchPass() async throws {
@@ -2388,6 +2410,84 @@ struct CohereSessionTests {
             #expect(text == "And so... my fellow Americans.")
         } else {
             Issue.record("Expected the batch pass text at stop")
+        }
+    }
+
+    @Test("A pause pass keeps clean mode's unfinished ellipses out of the live text, its offsets and its animation")
+    func pausePassKeepsLiveEllipsesStripped() async throws {
+        let dir = try makeTempDir(prefix: "cohere-pause-ellipsis")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let resumed = Mutex(false)
+        let engine = FakeCohereEngine(
+            result: .success("Then, later."),
+            windowHandler: { _, _ in
+                CohereWindowResult(
+                    text: resumed.withLock { $0 } ? "And so... my fellow again..." : "And so... my fellow",
+                    tokens: [1, 2, 3]
+                )
+            },
+            batchHandler: { index in index == 0 ? "And so, my fellow…" : "Then, later." }
+        )
+        var activeCapture: FakeCohereCapture?
+        let provider = makeLiveProvider(
+            store: store,
+            load: { engine },
+            apple: { _ in Issue.record("Apple's pass should not run") },
+            capture: { activeCapture = $0 },
+            voiceActivityFactory: { AudibleFrameVoiceActivity() },
+            pausePassEnabled: { true }
+        )
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
+        _ = try await session.start()
+        let events = Mutex<[VoiceSessionEvent]>([])
+        let collectTask = Task<Void, Error> {
+            for try await event in session.events { events.withLock { $0.append(event) } }
+        }
+
+        try await push(activeCapture, chunks: 7)
+        try await pushSilence(activeCapture, chunks: 8)
+        #expect(await waitForTestCondition(timeout: .seconds(3)) {
+            events.withLock { $0 }.contains { if case .pausePass = $0 { true } else { false } }
+        })
+        let pass = try #require(pausePassRevisions(in: events.withLock { $0 }).first)
+        #expect(pass.liveText == "And so my fellow",
+                "the animation's before-text is the ellipsis-free text the person saw")
+        #expect(!pass.liveText.contains("...") && !pass.liveText.contains("…"))
+        #expect(pass.revisedText == "And so, my fellow", "the revised segment is live text too")
+        #expect(pass.startOffset == 0)
+        #expect(pass.settledPrefixLength == "And so, my fellow".count)
+
+        // The take keeps stripping after the pass, and the next revision starts where the
+        // cleaned displayed text puts it, not where the raw text with "…" would.
+        resumed.withLock { $0 = true }
+        try await push(activeCapture, chunks: 5)
+        try await pushSilence(activeCapture, chunks: 8)
+        #expect(await waitForTestCondition(timeout: .seconds(3)) {
+            pausePassRevisions(in: events.withLock { $0 }).count >= 2
+        })
+        let passes = try #require(pausePassRevisions(in: events.withLock { $0 }))
+        let second = try #require(passes.last)
+        #expect(second.liveText == "again")
+        #expect(second.revisedText == "Then, later.")
+        #expect(second.startOffset == "And so, my fellow ".count)
+        #expect(second.settledPrefixLength == "And so, my fellow Then, later.".count)
+        for case let .replaceFinalTranscript(text, false, committed, active) in events.withLock({ $0 }) {
+            for shown in [text, committed ?? "", active ?? ""] {
+                #expect(!shown.contains("...") && !shown.contains("…"), "live text showed \(shown)")
+            }
+        }
+
+        await session.stop()
+        try await collectTask.value
+    }
+
+    private func pushSilence(_ capture: FakeCohereCapture?, chunks: Int) async throws {
+        let capture = try #require(capture)
+        for _ in 0 ..< chunks {
+            capture.pushSamples(Self.silentChunk)
+            try await Task.sleep(for: .milliseconds(30))
         }
     }
 
@@ -3941,6 +4041,9 @@ struct CohereSessionTests {
         // Every pushed chunk was loud, and the live text only grew.
         #expect(endEvent.fields["speech_ratio"] == 1)
         #expect(endEvent.fields["live_retracted_words"] == 0)
+        // The pause pass is off for this take: its fields stay absent, as in main.
+        #expect(endEvent.fields["pause_pass_count"] == nil)
+        #expect(endEvent.fields["pause_pass_failures"] == nil)
         #expect(endEvent.tags?["live_final_pass"] == "stop")
         // "ship it" was committed live, and the final pass kept both words.
         #expect(endEvent.fields["live_committed_words"] == 2)

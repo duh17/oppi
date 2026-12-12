@@ -216,6 +216,20 @@ enum SettingsCatalog {
         )
     )
 
+    /// Re-transcribe each finished Cohere pause segment with a batch pass and turn it
+    /// solid. An internal A/B, so its row shows only in an internal build (Settings >
+    /// Voice & Dictation, "Internal"); every other build reads off and never shows it.
+    static let coherePausePass = SettingDeclaration<Bool>(
+        id: "settings.voice.pausePass",
+        key: AppPreferenceStore.CoherePausePass.enabledKey,
+        storage: .device(perServer: false),
+        default: AppPreferenceStore.CoherePausePass.enabledDefault,
+        copy: SettingCopy(
+            title: String(localized: "Pause Pass"),
+            footer: String(localized: "When a Cohere take pauses mid-sentence, re-transcribes the part just spoken with a full batch pass, replaces its live words in the composer, and turns that part solid. Stop still replaces the whole take. Internal builds only: it exists to compare how much a pause pass improves the live text.")
+        )
+    )
+
     // MARK: - Chat (this device)
 
     /// How much of the app moves: every animation, only the icon moments, or
@@ -508,6 +522,7 @@ enum SettingsCatalog {
         openLinks.descriptor,
         showFinalPassChanges.descriptor,
         dictationCapture.descriptor,
+        coherePausePass.descriptor,
         motion.descriptor,
         sessionIconSize.descriptor,
         piIcon.descriptor,

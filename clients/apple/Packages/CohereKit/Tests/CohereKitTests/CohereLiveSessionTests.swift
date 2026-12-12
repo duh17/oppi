@@ -18,19 +18,24 @@ private actor FakeLiveEngine: CohereLiveEngine {
 
     var windowHandler: @Sendable (Int, [Float]) async throws -> CohereWindowResult
     var batchResult: Result<String, Error>
+    var batchHandler: (@Sendable (Int, [Float]) async throws -> String)?
     private(set) var windowCalls: [WindowCall] = []
     private(set) var batchCalls: [(sampleCount: Int, language: String?, mode: String)] = []
 
     init(
         batchResult: Result<String, Error> = .success("final batch text"),
+        batchHandler: (@Sendable (Int, [Float]) async throws -> String)? = nil,
         windowHandler: @escaping @Sendable (Int, [Float]) async throws -> CohereWindowResult
     ) {
         self.batchResult = batchResult
+        self.batchHandler = batchHandler
         self.windowHandler = windowHandler
     }
 
     func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
+        let index = batchCalls.count
         batchCalls.append((samples.count, language, mode))
+        if let batchHandler { return try await batchHandler(index, samples) }
         return try batchResult.get()
     }
 
@@ -150,12 +155,41 @@ private final class LaggingVoiceActivity: CohereLiveVoiceActivity, @unchecked Se
     }
 }
 
+/// Holds a batch decode until the test has queued resume audio behind it.
+private actor PausePassGate {
+    private var started = false
+    private var opened = false
+    private var startWaiters: [CheckedContinuation<Void, Never>] = []
+    private var openWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func wait() async {
+        started = true
+        startWaiters.forEach { $0.resume() }
+        startWaiters = []
+        guard !opened else { return }
+        await withCheckedContinuation { openWaiters.append($0) }
+    }
+
+    func open() {
+        opened = true
+        openWaiters.forEach { $0.resume() }
+        openWaiters = []
+    }
+
+    func waitUntilStarted() async {
+        guard !started else { return }
+        await withCheckedContinuation { startWaiters.append($0) }
+    }
+}
+
 private func makeToneSamples(count: Int, amplitude: Float) -> [Float] {
     guard count > 0 else { return [] }
     return (0 ..< count).map { i in
         amplitude * sin(2 * Float.pi * 440 * Float(i) / Float(CohereAudioFrontEnd.sampleRate))
     }
 }
+
+private struct PausePassFailure: Error {}
 
 // MARK: - Silero VAD resource
 
@@ -557,6 +591,24 @@ struct CohereTextAgreementTests {
         #expect(anchored.apply("one two three four", commits: false).isEmpty)
         #expect(anchored.lastPreviewAnchored)
         #expect(anchored.activeTail == "three four")
+    }
+
+    @Test func aReplacedSegmentSettlesNothingAgain() {
+        var agreement = CohereTextAgreement(holdback: 1, characterMode: false)
+        #expect(agreement.apply("hello", commits: false).isEmpty)
+        #expect(agreement.settledText == "hello")
+
+        // A batch pass substituted the segment on screen: the live word it replaced
+        // must not settle again after the revision.
+        agreement.clearReplacedTail()
+        #expect(agreement.shownText.isEmpty)
+        #expect(agreement.activeTail.isEmpty)
+        #expect(agreement.settledText.isEmpty)
+
+        // The next decode starts a new segment after the committed text.
+        #expect(agreement.apply("again", commits: false).isEmpty)
+        #expect(agreement.shownText == "again")
+        #expect(agreement.settledText == "again")
     }
 
     @Test func forcedCommitDrainsTheWindowAndKeepsTheHeldWord() {
@@ -1323,6 +1375,535 @@ struct CohereLiveSessionTests {
         let stop = try await session.finishOnStop()
         #expect(stop.text == "hello world")
         #expect(await engine.windowCalls.count == pausedDecodes)
+    }
+
+    @Test("A pause pass replaces only the finished segment, then later live words stay draft")
+    func pausePassRevisesOnlyTheFinishedSegment() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        let take = Array(repeating: loud, count: 6).flatMap { $0 } + Array(repeating: quiet, count: 8).flatMap { $0 }
+        let resumed = OSAllocatedUnfairLock(initialState: false)
+        let engine = FakeLiveEngine(
+            batchHandler: { _, _ in "Hello, world." },
+            windowHandler: { _, _ in
+                resumed.withLock { $0 }
+                    ? CohereWindowResult(text: "hello world again", tokens: [1, 2, 3])
+                    : CohereWindowResult(text: "hello world", tokens: [1, 2])
+            }
+        )
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: true
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        #expect(await session.committedSegmentText() == "hello")
+
+        var paused: CohereLiveStepResult?
+        for _ in 0 ..< 5 where paused == nil {
+            let step = try await session.processChunk(quiet)
+            if step.pausePass != nil { paused = step }
+        }
+        let step = try #require(paused, "the pause pass did not run at pause entry")
+        let pass = try #require(step.pausePass)
+        #expect(pass.liveText == "hello world")
+        #expect(pass.revisedText == "Hello, world.")
+        #expect(pass.startOffset == 0)
+        #expect(pass.settledPrefixLength == "Hello, world.".count)
+        #expect(step.fullText == "Hello, world.")
+        #expect(step.committedText == "Hello, world.")
+        #expect(step.activeText.isEmpty)
+        #expect(await engine.batchCalls.count == 1)
+        #expect(await engine.batchCalls.first?.language == nil, "the pause pass uses auto language")
+        #expect(await engine.batchCalls.first?.mode == "clean")
+        let metrics = await session.metricsSnapshot()
+        #expect(metrics.pausePassCount == 1)
+        #expect(metrics.pausePassFailures == 0)
+        #expect(metrics.pausePassDurationsMs.count == 1)
+
+        // Speech after the pause appends to the revised text; only the finished segment
+        // is solid, so the new words stay after the settled prefix.
+        resumed.withLock { $0 = true }
+        var resumedStep: CohereLiveStepResult?
+        for _ in 0 ..< 4 where resumedStep == nil {
+            let next = try await session.processChunk(loud)
+            if next.activeText == "again" { resumedStep = next }
+        }
+        let after = try #require(resumedStep, "the resume words did not reach the live text")
+        #expect(after.fullText == "Hello, world. again")
+        #expect(after.committedText == "Hello, world.")
+        #expect(after.activeText == "again")
+        #expect(await session.finalText() == "Hello, world. again")
+    }
+
+    @Test("A second pause pass appends its revision after the first, both solid")
+    func twoPausePassesAccumulate() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        let take = Array(repeating: loud, count: 14).flatMap { $0 } + Array(repeating: quiet, count: 16).flatMap { $0 }
+        let resumed = OSAllocatedUnfairLock(initialState: false)
+        let engine = FakeLiveEngine(
+            batchHandler: { index, _ in index == 0 ? "Hello, world." : "Again, now." },
+            windowHandler: { _, _ in
+                resumed.withLock { $0 }
+                    ? CohereWindowResult(text: "hello world again now", tokens: [1, 2, 3, 4])
+                    : CohereWindowResult(text: "hello world", tokens: [1, 2])
+            }
+        )
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: true
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        var first: CoherePausePassResult?
+        for _ in 0 ..< 6 where first == nil {
+            let step = try await session.processChunk(quiet)
+            first = step.pausePass
+        }
+        #expect(first?.revisedText == "Hello, world.")
+        #expect(await session.finalText() == "Hello, world.")
+
+        resumed.withLock { $0 = true }
+        for _ in 0 ..< 8 {
+            _ = try await session.processChunk(loud)
+        }
+        var second: CoherePausePassResult?
+        for _ in 0 ..< 8 where second == nil {
+            let step = try await session.processChunk(quiet)
+            second = step.pausePass
+        }
+        let pass = try #require(second, "the second pause pass did not run")
+        #expect(pass.liveText == "again now")
+        #expect(pass.revisedText == "Again, now.")
+        #expect(pass.startOffset == "Hello, world. ".count)
+        #expect(pass.settledPrefixLength == "Hello, world. Again, now.".count)
+        #expect(await session.finalText() == "Hello, world. Again, now.")
+        #expect(await engine.batchCalls.count == 2)
+    }
+
+    @Test("A pause pass starts at the resume, not at the pause before a long silence")
+    func pausePassSkipsTheSilenceBeforeAResume() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        let opening = Array(repeating: loud, count: 6).flatMap { $0 }
+        let silence = Array(repeating: quiet, count: 40).flatMap { $0 }
+        let resumedSpeech = Array(repeating: loud, count: 3).flatMap { $0 }
+        let tail = Array(repeating: quiet, count: 8).flatMap { $0 }
+        let take = opening + silence + resumedSpeech + tail
+        let engine = FakeLiveEngine(
+            batchHandler: { index, _ in index == 0 ? "Hello." : "World." },
+            windowHandler: { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        )
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: true
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        var first: CoherePausePassResult?
+        for _ in 0 ..< 6 where first == nil {
+            first = try await session.processChunk(quiet).pausePass
+        }
+        let pause = try #require(first)
+        for _ in 0 ..< 30 {
+            _ = try await session.processChunk(quiet)
+        }
+        for _ in 0 ..< 3 {
+            _ = try await session.processChunk(loud)
+        }
+        var second: CoherePausePassResult?
+        for _ in 0 ..< 8 where second == nil {
+            second = try await session.processChunk(quiet).pausePass
+        }
+        let resumed = try #require(second, "the second pause pass did not run")
+        #expect(resumed.segmentStartSample > pause.segmentEndSample + 16_000,
+                "the second segment started after the long silence")
+        #expect(resumed.segmentEndSample - resumed.segmentStartSample < 5 * 16_000,
+                "the pass decoded the speech segment, not the silence before it")
+    }
+
+    @Test("With the pause pass off, a pause decodes nothing and the live text is unchanged")
+    func pausePassOffLeavesTheLiveTextAlone() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        let take = Array(repeating: loud, count: 6).flatMap { $0 } + Array(repeating: quiet, count: 8).flatMap { $0 }
+        let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: false
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        let speaking = try await session.processChunk(quiet)
+        #expect(speaking.committedText == "hello")
+        #expect(speaking.activeText == "world", "setting off keeps agreement's shown tail")
+        for _ in 0 ..< 4 {
+            _ = try await session.processChunk(quiet)
+        }
+        #expect(await engine.batchCalls.isEmpty, "setting off must not run a pause pass")
+        #expect(await session.finalText() == "hello world")
+        #expect(await session.committedSegmentText() == "hello world")
+    }
+
+    @Test("A pause and resume in one drain decode the paused segment, not the resume's pre-roll")
+    func pauseAndResumeInOneDrainPassThePausedSegment() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let opening = Array(repeating: loud, count: 6).flatMap { $0 }
+        // One chunk: the 15 silent frames a pause needs, then speech that reopens the take.
+        let silence = [Float](repeating: 0, count: 12_000)
+        let resumedSpeech = Array(repeating: loud, count: 6).flatMap { $0 }
+        let take = opening + silence + resumedSpeech
+        let engine = FakeLiveEngine(
+            batchHandler: { _, _ in "Hello, world." },
+            windowHandler: { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
+        )
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: true
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        // The drain takes in the pause and the resume that follows it before any step runs.
+        let step = try await session.processChunk(silence + resumedSpeech)
+        let pass = try #require(step.pausePass, "the pause pass did not run in the resume's drain")
+        #expect(pass.segmentStartSample == 0, "the pass starts at the take, not at the resume pre-roll")
+        #expect(pass.segmentEndSample <= opening.count + silence.count,
+                "the pass ends at the pause entry, before the resumed speech")
+        #expect(pass.segmentEndSample - pass.segmentStartSample > 20_000,
+                "the pass decoded the segment, not only the silence before the resume")
+        #expect(await engine.batchCalls.first?.sampleCount == pass.segmentEndSample - pass.segmentStartSample)
+        #expect(pass.liveText == "hello world")
+        // The resumed decode shares this step, but the pass measures only its own revision.
+        #expect(pass.settledText == "Hello, world.")
+        #expect(pass.startOffset == pass.settledText.count - pass.revisedText.count)
+        #expect(step.fullText.hasPrefix(pass.settledText))
+    }
+
+    @Test("A failed pause pass keeps its segment's words, and the next pass revises only the next segment")
+    func failedPausePassKeepsItsSegmentForTheNextPass() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quietRun = [Float](repeating: 0, count: 12_000)
+        let take = Array(repeating: loud, count: 40).flatMap { $0 }
+            + Array(repeating: [Float](repeating: 0, count: 2_560), count: 30).flatMap { $0 }
+        let resumed = OSAllocatedUnfairLock(initialState: false)
+        let engine = FakeLiveEngine(
+            batchHandler: { index, _ in
+                if index == 0 { throw PausePassFailure() }
+                return "Again, now."
+            },
+            windowHandler: { _, _ in
+                resumed.withLock { $0 }
+                    ? CohereWindowResult(text: "hello world again now", tokens: [1, 2, 3, 4])
+                    : CohereWindowResult(text: "hello world", tokens: [1, 2])
+            }
+        )
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: true
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        let failedStep = try await session.processChunk(quietRun)
+        #expect(failedStep.pausePass == nil)
+        #expect(failedStep.fullText == "hello world", "a failed pass keeps the segment's live words")
+        #expect(failedStep.committedText == "hello world")
+        let failedMetrics = await session.metricsSnapshot()
+        #expect(failedMetrics.pausePassCount == 1)
+        #expect(failedMetrics.pausePassFailures == 1)
+
+        // The next segment's pass revises only itself; the failed segment stays its own.
+        resumed.withLock { $0 = true }
+        for _ in 0 ..< 8 {
+            _ = try await session.processChunk(loud)
+        }
+        let secondStep = try await session.processChunk(quietRun)
+        let second = try #require(secondStep.pausePass, "the second pause pass did not run")
+        #expect(second.liveText == "again now", "the failed segment is not part of the next segment")
+        #expect(second.revisedText == "Again, now.")
+        #expect(second.settledText == "hello world Again, now.")
+        #expect(second.startOffset == "hello world ".count)
+        #expect(secondStep.fullText == "hello world Again, now.")
+        #expect(secondStep.committedText == "hello world Again, now.")
+        #expect(secondStep.activeText.isEmpty)
+        let metrics = await session.metricsSnapshot()
+        #expect(metrics.pausePassCount == 2)
+        #expect(metrics.pausePassFailures == 1)
+        #expect(await session.finalText() == "hello world Again, now.")
+    }
+
+    @Test("A pass skips the tentative tail by units, so a resume word starting with it keeps its letters")
+    func pausePassSkipsTheTentativeTailByUnit() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quietRun = [Float](repeating: 0, count: 12_000)
+        let take = Array(repeating: loud, count: 30).flatMap { $0 }
+            + Array(repeating: [Float](repeating: 0, count: 2_560), count: 20).flatMap { $0 }
+        let resumed = OSAllocatedUnfairLock(initialState: false)
+        let tailWord = OSAllocatedUnfairLock(initialState: false)
+        let engine = FakeLiveEngine(
+            batchHandler: { _, _ in "Hello, world in." },
+            windowHandler: { _, _ in
+                if resumed.withLock({ $0 }) {
+                    return CohereWindowResult(text: "hello world into the", tokens: [1, 2, 3, 4])
+                }
+                return CohereWindowResult(
+                    text: tailWord.withLock { $0 } ? "hello world in" : "hello world",
+                    tokens: [1, 2, 3]
+                )
+            }
+        )
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: true
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        // The last speech decode adds "in": at the pause it is shown but not agreed, so the
+        // pass replaces it while agreement's shown tail still ends with it.
+        tailWord.withLock { $0 = true }
+        _ = try await session.processChunk(loud)
+        let pauseStep = try await session.processChunk(quietRun)
+        let pass = try #require(pauseStep.pausePass, "the pause pass did not run")
+        #expect(pass.liveText == "hello world in")
+        #expect(await session.finalText() == "Hello, world in.")
+
+        resumed.withLock { $0 = true }
+        var resumedStep: CohereLiveStepResult?
+        for _ in 0 ..< 6 where resumedStep == nil {
+            let step = try await session.processChunk(loud)
+            if step.fullText.hasSuffix("into the") { resumedStep = step }
+        }
+        let step = try #require(resumedStep, "the resume words did not reach the live text")
+        #expect(step.fullText == "Hello, world in. into the",
+                "the tail \"in\" is a unit, not a character prefix of \"into\"")
+        #expect(step.committedText == "Hello, world in.")
+        #expect(step.activeText == "into the")
+        #expect(step.fullText.hasPrefix(step.committedText))
+    }
+
+    @Test("A part of a multi-word tentative tail committed later keeps committed a prefix of full")
+    func partialCommitOfATentativeTailKeepsCommittedAPrefixOfFull() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quietRun = [Float](repeating: 0, count: 12_000)
+        let take = Array(repeating: loud, count: 40).flatMap { $0 }
+            + Array(repeating: [Float](repeating: 0, count: 2_560), count: 20).flatMap { $0 }
+        let resumed = OSAllocatedUnfairLock(initialState: false)
+        let extended = OSAllocatedUnfairLock(initialState: false)
+        let resumeDecodes = OSAllocatedUnfairLock(initialState: 0)
+        let engine = FakeLiveEngine(
+            batchHandler: { _, _ in "Alpha, beta, gamma, delta, epsilon." },
+            windowHandler: { _, _ in
+                if resumed.withLock({ $0 }) {
+                    // Consecutive decodes share two of the three tail units, so whichever
+                    // one commits agrees on a part of the replaced tail.
+                    let even = resumeDecodes.withLock { value in
+                        value += 1
+                        return value % 2 == 0
+                    }
+                    return CohereWindowResult(
+                        text: even
+                            ? "alpha beta gamma delta epsilon omega"
+                            : "alpha beta gamma delta epsilon zeta",
+                        tokens: [1, 2, 3, 4, 5]
+                    )
+                }
+                return CohereWindowResult(
+                    text: extended.withLock { $0 }
+                        ? "alpha beta gamma delta epsilon"
+                        : "alpha beta gamma",
+                    tokens: [1, 2, 3]
+                )
+            }
+        )
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: true
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        // The tail shown at the pause is two words the decode has not agreed: the pass
+        // replaces them, and agreement keeps nothing at those units.
+        extended.withLock { $0 = true }
+        _ = try await session.processChunk(loud)
+        let pauseStep = try await session.processChunk(quietRun)
+        let pass = try #require(pauseStep.pausePass, "the pause pass did not run")
+        #expect(pass.liveText == "alpha beta gamma delta epsilon")
+        #expect(await session.finalText() == "Alpha, beta, gamma, delta, epsilon.")
+
+        // The resume reads the replaced words again and commits part of them: the display
+        // must keep the committed text a prefix of the full text, with no repeated segment.
+        resumed.withLock { $0 = true }
+        var committedPart: CohereLiveStepResult?
+        for _ in 0 ..< 10 where committedPart == nil {
+            let step = try await session.processChunk(loud)
+            if step.committedText == "Alpha, beta, gamma, delta, epsilon. delta" {
+                committedPart = step
+            }
+        }
+        let step = try #require(committedPart, "the resume never committed part of the tentative tail")
+        #expect(step.activeText == "epsilon omega" || step.activeText == "epsilon zeta")
+        #expect(step.fullText == step.committedText + " " + step.activeText,
+                "the full text is the committed text and the tail, with the segment once")
+        #expect(step.fullText.hasPrefix(step.committedText))
+    }
+
+    @Test("Speech queued while a pause pass decodes waits and is not lost")
+    func resumeAudioQueuedDuringAPausePassIsKept() async throws {
+        let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
+        let quiet = [Float](repeating: 0, count: 2_560)
+        let take = Array(repeating: loud, count: 6).flatMap { $0 } + Array(repeating: quiet, count: 8).flatMap { $0 }
+        let gate = PausePassGate()
+        let resumed = OSAllocatedUnfairLock(initialState: false)
+        let engine = FakeLiveEngine(
+            batchHandler: { _, _ in
+                await gate.wait()
+                return "Hello, world."
+            },
+            windowHandler: { _, _ in
+                resumed.withLock { $0 }
+                    ? CohereWindowResult(text: "hello world again", tokens: [1, 2, 3])
+                    : CohereWindowResult(text: "hello world", tokens: [1, 2])
+            }
+        )
+        let session = CohereLiveSession(
+            engine: engine,
+            config: CohereLiveConfig(
+                pauseDetection: CoherePauseDetection(offFrames: 15),
+                pausePassEnabled: true
+            ),
+            language: "en",
+            mode: "clean",
+            voiceActivity: ToneVoiceActivity(),
+            pauseAudio: { start, end in
+                let lower = max(0, start)
+                let upper = min(take.count, end)
+                guard upper > lower else { return nil }
+                return Array(take[lower ..< upper])
+            }
+        )
+        for _ in 0 ..< 6 {
+            _ = try await session.processChunk(loud)
+        }
+        for _ in 0 ..< 3 {
+            _ = try await session.processChunk(quiet)
+        }
+
+        let paused = Task { try await session.processChunk(quiet) }
+        await gate.waitUntilStarted()
+        resumed.withLock { $0 = true }
+        session.enqueueAudio(loud)
+        await gate.open()
+        let pausedStep = try await paused.value
+        #expect(pausedStep.pausePass?.revisedText == "Hello, world.")
+        #expect(await session.hasEnoughPendingForStep(), "the resume audio stayed queued")
+
+        let resumedStep = try await session.processChunk(loud)
+        #expect(resumedStep.didDecode, "the queued resume audio was decoded, not dropped")
+        #expect(resumedStep.fullText == "Hello, world. again")
     }
 
     @Test("A resume decodes from a 400 ms pre-roll before the detected onset")

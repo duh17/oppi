@@ -1463,6 +1463,12 @@ const EVENTS = {
       live_retracted_words: OPT_COUNT,
       speech_ratio: { unit: "ratio", optional: true },
       live_vetoed_steps: OPT_COUNT,
+      // Internal Cohere pause pass: attempts, attempts that failed or heard nothing, and pass times.
+      pause_pass_count: OPT_COUNT,
+      pause_pass_failures: OPT_COUNT,
+      pause_pass_p50_ms: OPT_MS,
+      pause_pass_p95_ms: OPT_MS,
+      pause_pass_max_ms: OPT_MS,
       // A take whose live text changed script (Latin words, Han/kana/Hangul characters) gets
       // its final pass per stretch: final_segments is the stretch count, absent for one;
       // final_segments_scored is how many character stretches the model's score decided

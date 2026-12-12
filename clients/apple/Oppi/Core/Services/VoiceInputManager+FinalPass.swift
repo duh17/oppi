@@ -60,11 +60,114 @@ struct VoiceFinalPassState: Equatable, Sendable {
     }
 }
 
+/// A pause pass's change animation for one finished Cohere segment. The segment's
+/// revised words use the final pass's marks; the rest of the take keeps its draft look.
+struct VoicePausePassState: Equatable, Sendable {
+    let take: VoiceCaptureTakeIdentity
+    let source: String
+    /// Text already in the composer before this take started.
+    let textPrefix: String
+    /// UTF-16 offset in the take's own text where the revised segment starts.
+    let startUTF16: Int
+    let diff: DictationFinalPassDiff
+    let marks: DictationFinalPassDiff.Marks
+    var phase: DictationFinalPassPhase
+
+    init(
+        take: VoiceCaptureTakeIdentity,
+        source: String,
+        textPrefix: String,
+        startUTF16: Int,
+        diff: DictationFinalPassDiff,
+        phase: DictationFinalPassPhase
+    ) {
+        self.take = take
+        self.source = source
+        self.textPrefix = textPrefix
+        self.startUTF16 = startUTF16
+        self.diff = diff
+        marks = diff.marks()
+        self.phase = phase
+    }
+
+    var isAnimating: Bool {
+        switch phase {
+        case .landing, .settling, .still: true
+        case .settled: false
+        }
+    }
+}
+
 extension VoiceInputManager {
     static let finalPassLandingDuration: Duration = .milliseconds(500)
     static let finalPassSettleDuration: Duration = .milliseconds(500)
     /// Motion off shows the changed words as long as landing and settling together.
     static let finalPassStillDuration: Duration = .milliseconds(1000)
+
+    /// Cancels the pause pass's change animation: a new take, an edit, send, or teardown.
+    /// Stop ends it with the take, whose text is no longer recording.
+    func clearPausePass() {
+        pausePassTask?.cancel()
+        pausePassTask = nil
+        guard pausePass != nil else { return }
+        pausePass = nil
+        markTranscriptPresentationChanged()
+    }
+
+    /// Publishes a pause pass's revised segment at the final pass's landing phase, then
+    /// settles it like the final pass (still under Motion off). The take's text is already
+    /// the revised text when this runs.
+    func publishPausePass(_ revision: VoicePausePassRevision) {
+        guard state == .recording, takeDraftLook == .wholeTakeSecondary,
+              let take = currentCaptureTakeIdentity(), let source = activeRecordingSource else { return }
+        wholeTakeDraftSettledPrefixLength = revision.settledPrefixLength
+        pausePassTask?.cancel()
+        pausePassTask = nil
+        guard let diff = DictationFinalPassDiff.compute(
+            live: revision.liveText,
+            final: revision.revisedText
+        ) else {
+            pausePass = nil
+            markTranscriptPresentationChanged()
+            return
+        }
+        let prefix = String(finalizedTranscript.prefix(max(0, revision.startOffset)))
+        let startUTF16 = (prefix as NSString).length
+        let still = !noticeEnvironment.playsMotionMoments()
+        pausePass = VoicePausePassState(
+            take: take,
+            source: source,
+            textPrefix: activeTakeTextPrefix,
+            startUTF16: startUTF16,
+            diff: diff,
+            phase: still ? .still : .landing
+        )
+        markTranscriptPresentationChanged()
+
+        let environment = noticeEnvironment
+        pausePassTask = Task { @MainActor [weak self] in
+            do {
+                try await environment.sleep(still ? Self.finalPassStillDuration : Self.finalPassLandingDuration)
+            } catch {
+                return
+            }
+            guard let self, !Task.isCancelled, self.pausePass?.take == take else { return }
+            if !still, var current = self.pausePass, current.phase == .landing {
+                current.phase = .settling
+                self.pausePass = current
+                self.markTranscriptPresentationChanged()
+                do {
+                    try await environment.sleep(Self.finalPassSettleDuration)
+                } catch {
+                    return
+                }
+                guard !Task.isCancelled, self.pausePass?.take == take else { return }
+            }
+            self.pausePassTask = nil
+            self.pausePass = nil
+            self.markTranscriptPresentationChanged()
+        }
+    }
 
     /// Immediately snaps any in-flight final-pass settle animation to clean final text.
     /// Keeps the post-settle notice if words changed (until next edit, send, or undo).
@@ -75,10 +178,12 @@ extension VoiceInputManager {
         settleFinalPass(for: current.take)
     }
 
-    /// Dismisses both the final-pass animation and its notice (on edit, send, or new take).
+    /// Dismisses both the final-pass animation and its notice, and the pause pass's
+    /// changed-words animation (on edit, send, undo, or new take).
     func clearFinalPass() {
         finalPassTask?.cancel()
         finalPassTask = nil
+        clearPausePass()
         guard finalPass != nil else { return }
         finalPass = nil
         markTranscriptPresentationChanged()

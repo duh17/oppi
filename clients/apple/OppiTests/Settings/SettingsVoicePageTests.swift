@@ -21,7 +21,9 @@ struct SettingsVoicePageTests {
         pluginSidebar: [PluginScreenSidebarEntry] = [],
         dictation: Bool = false,
         capabilitiesLoaded: Bool = true,
-        showsCaptureMode: Bool = false
+        showsCaptureMode: Bool = false,
+        showsPausePass: Bool = false,
+        modelStore: CohereModelStore = .shared
     ) throws -> Harness {
         let replyMode = AppPreferences.Voice.replyMode
         let engine = AppPreferences.Voice.engineSelection
@@ -43,7 +45,12 @@ struct SettingsVoicePageTests {
             }
         }
         let root = makeTestAppRoot(coordinator: coordinator)
-        let page = SettingsVoiceViewController(root: root, showsCaptureMode: showsCaptureMode)
+        let page = SettingsVoiceViewController(
+            root: root,
+            modelStore: modelStore,
+            showsCaptureMode: showsCaptureMode,
+            showsPausePass: showsPausePass
+        )
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 1000)
@@ -357,6 +364,59 @@ struct SettingsVoicePageTests {
         try KitMenuRow.choose("Voice Isolation", in: row)
         #expect(UserDefaults.standard.string(forKey: AppPreferenceStore.DictationCapture.modeKey) == "voice_processing_isolation")
         #expect(AppPreferences.DictationCapture.mode == .voiceProcessingIsolation)
+    }
+
+    /// The pause pass is an internal Cohere A/B: release builds read off and show no row.
+    @Test("Pause Pass shows only in an internal build, defaults off, and stores its switch")
+    func pausePassRowIsInternalOnly() async throws {
+        let key = AppPreferenceStore.CoherePausePass.enabledKey
+        let stored = UserDefaults.standard.object(forKey: key)
+        defer {
+            if let stored {
+                UserDefaults.standard.set(stored, forKey: key)
+            } else {
+                UserDefaults.standard.removeObject(forKey: key)
+            }
+        }
+        UserDefaults.standard.removeObject(forKey: key)
+
+        let suite = try #require(UserDefaults(suiteName: "pause-pass-\(UUID().uuidString)"))
+        suite.set(true, forKey: key)
+        #expect(!AppPreferences.CoherePausePass.isEnabled(telemetryMode: .public, defaults: suite))
+        #expect(AppPreferences.CoherePausePass.isEnabled(telemetryMode: .internalDiagnostics, defaults: suite))
+
+        let release = try makeHarness(withServer: true, dictation: true)
+        defer { release.restore() }
+        #expect(await waitForMainActorCondition { release.page.indexPath(for: .animation) != nil })
+        #expect(release.page.indexPath(for: .pausePass) == nil, "a release Settings has no pause-pass row")
+
+        let internalBuild = try makeHarness(
+            withServer: true,
+            dictation: true,
+            showsCaptureMode: true,
+            showsPausePass: true,
+            modelStore: CohereModelStore.preview(
+                state: .ready(bytes: CohereModelCatalog.nano.expectedConvertedBytes)
+            )
+        )
+        defer { internalBuild.restore() }
+        let toggle = { () -> UISwitch? in
+            internalBuild.page.view.layoutIfNeeded()
+            guard let path = internalBuild.page.indexPath(for: .pausePass) else { return nil }
+            internalBuild.page.collectionView.scrollToItem(at: path, at: .centeredVertically, animated: false)
+            internalBuild.page.view.layoutIfNeeded()
+            return internalBuild.page.collectionView.cellForItem(at: path)
+                .flatMap { cell in Self.descendants(of: cell).compactMap { $0 as? UISwitch }.first }
+        }
+        #expect(await waitForMainActorCondition { toggle() != nil })
+        let control = try #require(toggle())
+        #expect(control.accessibilityIdentifier == "settings.voice.pausePass")
+        #expect(!control.isOn, "off is the default")
+        control.setOn(true, animated: false)
+        control.sendActions(for: .valueChanged)
+        #expect(UserDefaults.standard.bool(forKey: key))
+        #expect(AppPreferences.CoherePausePass.isEnabled(telemetryMode: .internalDiagnostics))
+        #expect(!AppPreferences.CoherePausePass.isEnabled(telemetryMode: .public))
     }
 
     @Test("Show Final-Pass Changes sits before Dictation Animation, defaults to on, and toggles its preference")

@@ -21,10 +21,19 @@
 // detected onset, so a quiet headset's first consonant is kept. Entering a pause
 // commits only the held-back units two decodes already agreed on; the rest stays
 // on screen but leaves agreement, and stop while paused decodes nothing.
+//
+// With `pausePassEnabled` and a `pauseAudio` source, entering a pause also decodes
+// the finished speech segment (from the resume that reopened the take, or the take
+// start) as one batch pass with auto language and the take's mode. Its text replaces
+// that segment in the displayed take only: agreement keeps its own text, and later
+// live words append after the revision. The app enables this from an internal-only
+// setting; the bench A/B is `--pause-pass on`.
 
 import Dispatch
 import Foundation
 import os
+
+private let cohereLiveLogger = Logger(subsystem: "dev.chenda.CohereKit", category: "CohereLive")
 
 /// Output of one bounded-window encode + greedy decode pass on `CohereEngine`.
 public struct CohereWindowResult: Sendable {
@@ -144,6 +153,9 @@ public struct CohereLiveConfig: Sendable, Equatable {
     public var stepCTCBlankVeto: Double?
     /// The Silero pause rule. Inert unless the session has a `CohereLiveVoiceActivity`.
     public var pauseDetection: CoherePauseDetection
+    /// Re-transcribe each finished pause segment with a batch pass and show its text in
+    /// place. Off by default; the app enables it only from an internal-only setting.
+    public var pausePassEnabled: Bool
 
     public init(
         windowSec: Double = 2.0,
@@ -154,7 +166,8 @@ public struct CohereLiveConfig: Sendable, Equatable {
         minimumCommitSpeechSec: Double = 0.5,
         collectStepEvidence: Bool = false,
         stepCTCBlankVeto: Double? = Self.defaultStepCTCBlankVeto,
-        pauseDetection: CoherePauseDetection = CoherePauseDetection()
+        pauseDetection: CoherePauseDetection = CoherePauseDetection(),
+        pausePassEnabled: Bool = false
     ) {
         self.windowSec = windowSec
         self.contextSec = contextSec
@@ -165,6 +178,51 @@ public struct CohereLiveConfig: Sendable, Equatable {
         self.collectStepEvidence = collectStepEvidence
         self.stepCTCBlankVeto = stepCTCBlankVeto
         self.pauseDetection = pauseDetection
+        self.pausePassEnabled = pausePassEnabled
+    }
+}
+
+/// Audio for a finished pause segment, looked up by session sample index. The app reads
+/// it from the take buffer and the bench from the clip in memory, so the live session
+/// never keeps a whole take just for a pause pass.
+public typealias CoherePauseAudio = @Sendable (_ startSample: Int, _ endSample: Int) -> [Float]?
+
+/// One successful pause pass: a finished segment decoded again as one batch pass and
+/// substituted into the displayed take text. The live agreement is untouched.
+public struct CoherePausePassResult: Sendable, Equatable {
+    public var segmentStartSample: Int
+    public var segmentEndSample: Int
+    /// The segment's live text before the batch decode, for the change animation.
+    public var liveText: String
+    /// The batch decode's text for the segment.
+    public var revisedText: String
+    /// The displayed take text the revision settled: the finished segments joined, ending
+    /// with `revisedText`. A step can carry later live words after it.
+    public var settledText: String
+    /// Character offset in `settledText` where `revisedText` starts.
+    public var startOffset: Int
+    /// Characters of `settledText` the revisions settle: its length.
+    public var settledPrefixLength: Int
+    public var durationMs: Double
+
+    public init(
+        segmentStartSample: Int,
+        segmentEndSample: Int,
+        liveText: String,
+        revisedText: String,
+        settledText: String,
+        startOffset: Int,
+        settledPrefixLength: Int,
+        durationMs: Double
+    ) {
+        self.segmentStartSample = segmentStartSample
+        self.segmentEndSample = segmentEndSample
+        self.liveText = liveText
+        self.revisedText = revisedText
+        self.settledText = settledText
+        self.startOffset = startOffset
+        self.settledPrefixLength = settledPrefixLength
+        self.durationMs = durationMs
     }
 }
 
@@ -202,6 +260,8 @@ public struct CohereLiveStepResult: Sendable {
     /// True when a veto rule suppressed this decode's text: it was neither shown nor applied to
     /// agreement, and the tail before it was dropped, as if the step had decoded nothing.
     public var vetoed: Bool
+    /// A finished segment this step revised with a pause pass, when one ran.
+    public var pausePass: CoherePausePassResult?
 
     public init(
         stepIndex: Int,
@@ -224,7 +284,8 @@ public struct CohereLiveStepResult: Sendable {
         blankFraction: Double? = nil,
         ctcBlankFraction: Double? = nil,
         ctcBlankMean: Double? = nil,
-        vetoed: Bool = false
+        vetoed: Bool = false,
+        pausePass: CoherePausePassResult? = nil
     ) {
         self.stepIndex = stepIndex
         self.audioEndSample = audioEndSample
@@ -247,6 +308,7 @@ public struct CohereLiveStepResult: Sendable {
         self.ctcBlankFraction = ctcBlankFraction
         self.ctcBlankMean = ctcBlankMean
         self.vetoed = vetoed
+        self.pausePass = pausePass
     }
 }
 
@@ -274,6 +336,13 @@ public struct CohereLiveMetrics: Sendable, Equatable {
     public var voiceActivityMs: Double
     /// Cadence steps the session ran (decoded or skipped), for per-step costs.
     public var stepCount: Int
+    /// Pause passes attempted, how many failed, and each attempt's wall time.
+    public var pausePassCount: Int
+    public var pausePassFailures: Int
+    public var pausePassDurationsMs: [Double]
+    public var pausePassP50Ms: Double?
+    public var pausePassP95Ms: Double?
+    public var pausePassMaxMs: Double?
 
     public init(
         decodeStepLatenciesMs: [Double] = [],
@@ -290,7 +359,13 @@ public struct CohereLiveMetrics: Sendable, Equatable {
         vetoedSteps: Int = 0,
         voiceActivityFrames: Int = 0,
         voiceActivityMs: Double = 0,
-        stepCount: Int = 0
+        stepCount: Int = 0,
+        pausePassCount: Int = 0,
+        pausePassFailures: Int = 0,
+        pausePassDurationsMs: [Double] = [],
+        pausePassP50Ms: Double? = nil,
+        pausePassP95Ms: Double? = nil,
+        pausePassMaxMs: Double? = nil
     ) {
         self.decodeStepLatenciesMs = decodeStepLatenciesMs
         self.stepP50Ms = stepP50Ms
@@ -307,6 +382,12 @@ public struct CohereLiveMetrics: Sendable, Equatable {
         self.voiceActivityFrames = voiceActivityFrames
         self.voiceActivityMs = voiceActivityMs
         self.stepCount = stepCount
+        self.pausePassCount = pausePassCount
+        self.pausePassFailures = pausePassFailures
+        self.pausePassDurationsMs = pausePassDurationsMs
+        self.pausePassP50Ms = pausePassP50Ms
+        self.pausePassP95Ms = pausePassP95Ms
+        self.pausePassMaxMs = pausePassMaxMs
     }
 
     public static func percentile(_ values: [Double], _ p: Double) -> Double? {
@@ -362,6 +443,7 @@ public actor CohereLiveSession {
     private let executorQueue: DispatchSerialQueue
     private let wordTimer: (any CohereLiveWordTiming)?
     private let externalStepVeto: (any CohereLiveStepVeto)?
+    private let pauseAudio: CoherePauseAudio?
     private let config: CohereLiveConfig
     private let language: String?
     private let mode: String
@@ -401,6 +483,19 @@ public actor CohereLiveSession {
     private var pauseSilentFrames = 0
     private var pauseSpeechFrames = 0
     private var pauseSpeechRunStart = 0
+    /// Session sample where the current segment started (take start, or the last pause)
+    /// and where the pause it ended at began.
+    private var segmentStartSample = 0
+    /// The finished segment a paused step still has to batch-decode: captured at pause
+    /// entry, because a resume later in the same drain moves `segmentStartSample` first.
+    private var pendingPassRange: Range<Int>?
+    /// Finished pause segments' text in display order, and the committed agreement units
+    /// whose display they replaced: agreement text from that unit on is still being spoken.
+    private var revisions: [String] = []
+    private var revisionBaseUnitCount = 0
+    private var pausePassCount = 0
+    private var pausePassFailures = 0
+    private var pausePassDurationsMs: [Double] = []
     /// The last commit-eligible decode, for committing its agreed tail at a pause.
     private var lastDecode: LastDecode?
     private var voiceActivityFrames = 0
@@ -454,7 +549,8 @@ public actor CohereLiveSession {
         mode: String = "clean",
         wordTimer: (any CohereLiveWordTiming)? = nil,
         externalStepVeto: (any CohereLiveStepVeto)? = nil,
-        voiceActivity: (any CohereLiveVoiceActivity)? = nil
+        voiceActivity: (any CohereLiveVoiceActivity)? = nil,
+        pauseAudio: CoherePauseAudio? = nil
     ) {
         self.engine = engine
         // The session's own stream: a fresh one for each session.
@@ -463,6 +559,7 @@ public actor CohereLiveSession {
             ?? DispatchSerialQueue(label: "dev.chenda.CohereKit.cohere-live", qos: .userInitiated)
         self.wordTimer = wordTimer
         self.externalStepVeto = externalStepVeto
+        self.pauseAudio = pauseAudio
         self.config = config
         self.language = language
         self.mode = mode
@@ -526,10 +623,16 @@ public actor CohereLiveSession {
         backlogPendingSamples += samples.count
     }
 
-    /// Drains the thread-safe inbox and reports whether a step's worth of audio (160 ms) has accumulated.
+    /// Drains the thread-safe inbox and reports whether a step's worth of audio (160 ms) has
+    /// accumulated, or a pause pass is ready to run over the segment just finished.
     public func hasEnoughPendingForStep() -> Bool {
         drainInbox()
-        return pendingSamples >= stepSamples && pendingSamples >= 1_600
+        return pausePassReady || (pendingSamples >= stepSamples && pendingSamples >= 1_600)
+    }
+
+    /// A finished segment waiting for its batch pass, with audio to decode and the feature on.
+    private var pausePassReady: Bool {
+        config.pausePassEnabled && pauseAudio != nil && pendingPassRange != nil
     }
 
     /// Takes in the queued audio without stepping and without counting it as coalesced
@@ -545,6 +648,7 @@ public actor CohereLiveSession {
         // the newest window as it would after one.
         pauseState = .speaking
         pauseEntryPending = false
+        pendingPassRange = nil
         resumeOnsetSample = nil
         lastDecode = nil
         pauseSilentFrames = 0
@@ -563,7 +667,7 @@ public actor CohereLiveSession {
     /// all pending audio is decoded in a single coalesced step.
     public func stepIfReady() async throws -> CohereLiveStepResult? {
         drainInbox()
-        guard pendingSamples >= stepSamples, pendingSamples >= 1_600 else {
+        guard pausePassReady || (pendingSamples >= stepSamples && pendingSamples >= 1_600) else {
             return nil
         }
         let coalesced = max(0, ((pendingSamples - backlogPendingSamples) / stepSamples) - 1)
@@ -586,10 +690,10 @@ public actor CohereLiveSession {
                 boundarySample: boundary,
                 didDecode: false,
                 hypothesis: "",
-                committedText: agreement.committedText,
-                activeText: agreement.shownTail,
-                fullText: finalText(),
-                settledText: settledText(),
+                committedText: shownCommittedText,
+                activeText: shownActiveText,
+                fullText: shownFullText,
+                settledText: settledShownText,
                 stepWallSeconds: 0,
                 coalescedSteps: coalesced,
                 decodedTokenCount: 0
@@ -636,22 +740,144 @@ public actor CohereLiveSession {
     }
 
     public func committedSegmentText() -> String {
-        finalizedText ?? agreement.committedText
+        finalizedText ?? shownCommittedText
     }
 
     /// The tentative tail shown after the committed text, until stop.
     public func activeSegmentText() -> String {
-        finalizedText == nil ? agreement.shownTail : ""
+        finalizedText == nil ? shownActiveText : ""
     }
 
     /// The text shown: committed plus the shown tail, or the settled text after stop.
     public func finalText() -> String {
-        finalizedText ?? agreement.shownText
+        finalizedText ?? shownFullText
     }
 
     /// What stop settles: what agreement holds; a tail kept only on screen does not carry over.
     private func settledText() -> String {
-        agreement.settledText
+        settledShownText
+    }
+
+    // MARK: - Display with pause-pass revisions
+
+    /// Agreement's committed text as the composer shows it: revised finished segments,
+    /// then the committed part of the segment still being spoken.
+    private var shownCommittedText: String {
+        display(agreement.committedText(fromUnit: revisionBaseUnitCount))
+    }
+
+    /// Agreement's shown text as the composer shows it.
+    private var shownFullText: String {
+        display(agreement.shownText(fromUnit: revisionBaseUnitCount))
+    }
+
+    /// What stop settles, with the same finished-segment substitutions.
+    private var settledShownText: String {
+        display(agreement.settledText(fromUnit: revisionBaseUnitCount))
+    }
+
+    /// The tentative tail after the committed text. A pass clears the tail it replaced, so
+    /// this is the segment still being spoken, exactly as agreement holds it.
+    private var shownActiveText: String { agreement.shownTail }
+
+    /// Puts the revised finished segments before `suffix`, the agreement text after them.
+    /// One mapping serves committed, shown and settled text, so the displayed committed
+    /// text is always a prefix of the displayed full text.
+    private func display(_ suffix: String) -> String {
+        guard !revisions.isEmpty else { return suffix }
+        var parts = revisions
+        if !suffix.isEmpty { parts.append(suffix) }
+        return Self.joinDisplay(parts)
+    }
+
+    /// Joins displayed pieces with the space the agreement's own text would write: none
+    /// between two Han, kana or Hangul characters, one otherwise.
+    static func joinDisplay(_ parts: [String]) -> String {
+        var text = ""
+        for part in parts where !part.isEmpty {
+            if !text.isEmpty, !CohereTextAgreement.joinsWithoutSpace(text, part) {
+                text.append(" ")
+            }
+            text.append(part)
+        }
+        return text
+    }
+
+    /// Decodes the segment the pause finished, as captured at its entry, and substitutes
+    /// the text on screen. A failed or empty pass keeps that segment's live text as its own
+    /// finished segment, so the next pass revises only the segment after it. The live
+    /// agreement never sees the revised text.
+    private func runPausePass() async throws -> CoherePausePassResult? {
+        defer { pendingPassRange = nil }
+        guard config.pausePassEnabled, let pauseAudio, let range = pendingPassRange else {
+            return nil
+        }
+        let start = range.lowerBound
+        let end = range.upperBound
+        // Everything agreement showed from the previous base on is this segment: its
+        // committed units and the tentative tail. The revision replaces all of it.
+        let base = agreement.committedUnitCount
+        let segment = agreement.shownText(fromUnit: revisionBaseUnitCount)
+        guard end > start, let samples = pauseAudio(start, end), !samples.isEmpty else {
+            pausePassFailures += 1
+            finishPauseSegment(segment, base: base)
+            return nil
+        }
+
+        pausePassCount += 1
+        let began = CFAbsoluteTimeGetCurrent()
+        let text: String
+        do {
+            text = try await engine.transcribe(samples: samples, language: nil, mode: mode)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            pausePassDurationsMs.append((CFAbsoluteTimeGetCurrent() - began) * 1_000)
+            pausePassFailures += 1
+            cohereLiveLogger.error(
+                "Pause pass failed; keeping live text: \(error.localizedDescription, privacy: .public)"
+            )
+            finishPauseSegment(segment, base: base)
+            return nil
+        }
+        try Task.checkCancellation()
+        let durationMs = (CFAbsoluteTimeGetCurrent() - began) * 1_000
+        pausePassDurationsMs.append(durationMs)
+        let revised = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !revised.isEmpty else {
+            pausePassFailures += 1
+            finishPauseSegment(segment, base: base)
+            return nil
+        }
+
+        var parts = revisions
+        parts.append(revised)
+        let joined = Self.joinDisplay(parts)
+        let startOffset = joined.count - revised.count
+        revisions.append(revised)
+        revisionBaseUnitCount = base
+        agreement.clearReplacedTail()
+
+        return CoherePausePassResult(
+            segmentStartSample: start,
+            segmentEndSample: end,
+            liveText: segment,
+            revisedText: revised,
+            settledText: joined,
+            startOffset: startOffset,
+            settledPrefixLength: joined.count,
+            durationMs: durationMs
+        )
+    }
+
+    /// Ends a pause segment whose batch pass could not revise it: its live text becomes its
+    /// own finished segment, so a later pass starts after it instead of swallowing it.
+    private func finishPauseSegment(_ segment: String, base: Int) {
+        if !segment.isEmpty {
+            revisions.append(segment)
+        }
+        revisionBaseUnitCount = base
+        agreement.clearReplacedTail()
     }
 
     public func metricsSnapshot() -> CohereLiveMetrics {
@@ -670,7 +896,13 @@ public actor CohereLiveSession {
             vetoedSteps: vetoedSteps,
             voiceActivityFrames: voiceActivityFrames,
             voiceActivityMs: voiceActivityMs,
-            stepCount: stepIndex
+            stepCount: stepIndex,
+            pausePassCount: pausePassCount,
+            pausePassFailures: pausePassFailures,
+            pausePassDurationsMs: pausePassDurationsMs,
+            pausePassP50Ms: CohereLiveMetrics.percentile(pausePassDurationsMs, 0.50),
+            pausePassP95Ms: CohereLiveMetrics.percentile(pausePassDurationsMs, 0.95),
+            pausePassMaxMs: pausePassDurationsMs.max()
         )
     }
 
@@ -786,6 +1018,14 @@ public actor CohereLiveSession {
                     pauseSpeechFrames = 0
                     pauseState = .paused
                     pauseEntryPending = true
+                    // Capture the segment now: a resume later in the same drain moves
+                    // `segmentStartSample` before the pass runs. A pause entry whose pass
+                    // never ran keeps its start, so one pass covers everything shown since
+                    // the last revision.
+                    if config.pausePassEnabled, pauseAudio != nil {
+                        let entry = start + CohereSileroVAD.frameSamples
+                        pendingPassRange = (pendingPassRange?.lowerBound ?? segmentStartSample) ..< entry
+                    }
                     // Start the stream again for the pause: Silero's recurrent state, carried
                     // from the speech before it through a long silence, scores the next quiet
                     // onset near 0 for seconds (replay: 2–3.5 s late at -50 dBFS), and the
@@ -804,6 +1044,10 @@ public actor CohereLiveSession {
                     pauseSpeechFrames = 0
                     pauseState = .speaking
                     resumeOnsetSample = pauseSpeechRunStart
+                    // The next segment starts at the speech that reopens the take,
+                    // not at the pause it follows: decoding a long silence with the
+                    // segment would invent words over it.
+                    segmentStartSample = max(0, pauseSpeechRunStart - preRollSamples)
                 }
             } else {
                 pauseSpeechFrames = 0
@@ -886,7 +1130,8 @@ public actor CohereLiveSession {
         }
 
         if pauseState == .paused {
-            let pauseTimedWords = settlePauseEntry()
+            let pauseTimedWords = pauseEntryPending ? settlePauseEntry() : []
+            let pausePass = try await runPausePass()
             // Keep a pre-roll of the audio before the pause as it slides forward: the
             // resume window can then start before the first word without re-decoding
             // anything already committed.
@@ -911,23 +1156,28 @@ public actor CohereLiveSession {
                 boundarySample: boundary,
                 didDecode: false,
                 hypothesis: "",
-                committedText: agreement.committedText,
-                activeText: agreement.shownTail,
-                fullText: finalText(),
-                settledText: settledText(),
+                committedText: shownCommittedText,
+                activeText: shownActiveText,
+                fullText: shownFullText,
+                settledText: settledShownText,
                 timedWords: pauseTimedWords,
                 stepWallSeconds: CFAbsoluteTimeGetCurrent() - stepStart,
                 coalescedSteps: coalescedSteps,
-                decodedTokenCount: 0
+                decodedTokenCount: 0,
+                pausePass: pausePass
             )
         }
 
         var pauseTimedWords: [CohereTimedWord] = []
         if pauseEntryPending {
             // Speech resumed before a paused step ran: settle the tail, then decode from
-            // the resume onset like any other step.
+            // the resume onset like any other step. The pass holds the engine, so resume
+            // audio waits in the inbox rather than being dropped.
             pauseTimedWords = settlePauseEntry()
         }
+        // The pass decodes the range captured at pause entry, which the resume above does
+        // not move: it is the segment that finished, not the one now starting.
+        let pausePass = try await runPausePass()
         if let onset = resumeOnsetSample {
             resumeOnsetSample = nil
             // The first decode after a pause needs the committed words before it to
@@ -965,13 +1215,14 @@ public actor CohereLiveSession {
                 boundarySample: boundary,
                 didDecode: false,
                 hypothesis: "",
-                committedText: agreement.committedText,
-                activeText: agreement.shownTail,
-                fullText: finalText(),
-                settledText: settledText(),
+                committedText: shownCommittedText,
+                activeText: shownActiveText,
+                fullText: shownFullText,
+                settledText: settledShownText,
                 stepWallSeconds: elapsed,
                 coalescedSteps: coalescedSteps,
-                decodedTokenCount: 0
+                decodedTokenCount: 0,
+                pausePass: pausePass
             )
         }
 
@@ -1038,10 +1289,10 @@ public actor CohereLiveSession {
                 boundarySample: boundary,
                 didDecode: true,
                 hypothesis: hypothesis,
-                committedText: agreement.committedText,
-                activeText: agreement.shownTail,
-                fullText: finalText(),
-                settledText: settledText(),
+                committedText: shownCommittedText,
+                activeText: shownActiveText,
+                fullText: shownFullText,
+                settledText: settledShownText,
                 timings: decoded.timings,
                 stepWallSeconds: wallSeconds,
                 coalescedSteps: coalescedSteps,
@@ -1050,7 +1301,8 @@ public actor CohereLiveSession {
                 blankFraction: blankFraction,
                 ctcBlankFraction: ctcBlank?.fraction,
                 ctcBlankMean: ctcBlank?.meanPosterior,
-                vetoed: true
+                vetoed: true,
+                pausePass: pausePass
             )
         }
 
@@ -1147,10 +1399,10 @@ public actor CohereLiveSession {
             boundarySample: boundary,
             didDecode: true,
             hypothesis: hypothesis,
-            committedText: agreement.committedText,
-            activeText: agreement.shownTail,
-            fullText: finalText(),
-            settledText: settledText(),
+            committedText: shownCommittedText,
+            activeText: shownActiveText,
+            fullText: shownFullText,
+            settledText: settledShownText,
             timedWords: pauseTimedWords + stepTimedWords,
             timings: decoded.timings,
             stepWallSeconds: wallSeconds,
@@ -1160,7 +1412,8 @@ public actor CohereLiveSession {
             blankFraction: blankFraction,
             ctcBlankFraction: ctcBlank?.fraction,
             ctcBlankMean: ctcBlank?.meanPosterior,
-            vetoed: false
+            vetoed: false,
+            pausePass: pausePass
         )
     }
 

@@ -122,6 +122,60 @@ enum ComposerShared {
         return state
     }
 
+    /// A pause pass that revised the finished segment at the take's current text, if any.
+    static func pausePass(
+        _ manager: VoiceInputManager?,
+        owner: VoiceInputOwner,
+        currentText: String
+    ) -> VoicePausePassState? {
+        guard ownsVoiceInput(manager, owner: owner), let manager,
+              manager.state == .recording,
+              manager.takeDraftLook == .wholeTakeSecondary else { return nil }
+        guard let state = manager.currentComposerPausePass else { return nil }
+        let source = VoiceInputOwner(rawValue: state.source)
+        guard state.source == owner.rawValue || (owner.isMessageComposer && source?.isMessageComposer == true) else {
+            return nil
+        }
+        guard currentText.hasSuffix(manager.currentTranscript) else { return nil }
+        return state
+    }
+
+    /// A pause pass's changed words, drawn with the final pass's landing/settling marks at
+    /// the revised segment's offset in the take.
+    static func pausePassMarks(
+        _ state: VoicePausePassState?,
+        colors: ComposerThemeColors,
+        traitCollection: UITraitCollection,
+        usesCommandPrefixMode: Bool = true
+    ) -> DictationFinalPassTextMarks? {
+        guard let state, state.isAnimating else { return nil }
+        let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
+        let offset = (prefix as NSString).length + state.startUTF16
+        func shifted(_ ranges: [NSRange]) -> [NSRange] {
+            ranges.map { NSRange(location: $0.location + offset, length: $0.length) }
+        }
+        return DictationFinalPassTextMarks(
+            wordRanges: shifted(state.marks.wordRanges),
+            quietRanges: shifted(state.marks.quietRanges),
+            styling: .resolve(phase: state.phase, colors: colors, traitCollection: traitCollection)
+        )
+    }
+
+    static func pausePassRemovedOverlays(
+        _ state: VoicePausePassState?,
+        usesCommandPrefixMode: Bool = true
+    ) -> [DictationFinalPassDiff.RemovedOverlayItem] {
+        guard let state, state.phase == .landing || state.phase == .settling else { return [] }
+        let prefix = usesCommandPrefixMode ? visibleComposerText(state.textPrefix) : state.textPrefix
+        let offset = (prefix as NSString).length + state.startUTF16
+        return state.marks.removed.map { item in
+            DictationFinalPassDiff.RemovedOverlayItem(
+                text: item.text,
+                anchorOffset: item.anchorOffset + offset
+            )
+        }
+    }
+
     /// The landing highlight in the composer's text, while the final pass animates: changed
     /// words filled green, case and punctuation marked quietly, after the take's text prefix.
     static func finalPassMarks(

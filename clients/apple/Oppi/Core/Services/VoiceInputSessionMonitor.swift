@@ -131,7 +131,7 @@ final class VoiceInputSessionMonitor {
             return "final"
         case .replaceFinalTranscript(_, let snap, _, _):
             return snap ? "final" : "preview"
-        case .sttResolved, .transcriptIncomplete, .captureLimitReached, .engineLost:
+        case .sttResolved, .transcriptIncomplete, .captureLimitReached, .engineLost, .pausePass:
             return nil
         }
     }

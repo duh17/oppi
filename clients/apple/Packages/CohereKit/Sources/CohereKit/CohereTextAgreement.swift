@@ -83,6 +83,35 @@ public struct CohereTextAgreement: Sendable {
 
     public var committedUnitCount: Int { committed.count }
 
+    /// Committed text from `unit` on: the segment still being spoken after a batch pass
+    /// replaced the display up to that unit.
+    func committedText(fromUnit unit: Int) -> String {
+        Self.text(committed.dropFirst(min(max(0, unit), committed.count)))
+    }
+
+    /// Committed text and the shown tail from `unit` on, with the same base.
+    func shownText(fromUnit unit: Int) -> String {
+        let units = committed + shown
+        return Self.text(units.dropFirst(min(max(0, unit), units.count)))
+    }
+
+    /// Committed text and the active tail from `unit` on, with the same base.
+    func settledText(fromUnit unit: Int) -> String {
+        let units = committed + uncommitted
+        return Self.text(units.dropFirst(min(max(0, unit), units.count)))
+    }
+
+    /// Forget the segment a batch pass replaced: its tentative tail on screen and the
+    /// active tail stop settles. Committed text stays; the next decode starts a new
+    /// segment after it.
+    mutating func clearReplacedTail() {
+        shown = []
+        uncommitted = []
+        agreedTailCount = 0
+        pauseTail = []
+        pauseTailCount = 0
+    }
+
     /// Whether the previous decode and the last commit-eligible one agreed on at least one
     /// held-back unit.
     public var hasAgreedUncommitted: Bool { agreedTailCount > 0 || pauseTailCount > 0 }
@@ -311,7 +340,7 @@ public struct CohereTextAgreement: Sendable {
 
     /// The units as text: each gap the decoder wrote. Between two decodes, a space
     /// unless the letters on both sides are Han, kana or Hangul.
-    private static func text(_ units: [Unit]) -> String {
+    private static func text<C: Collection>(_ units: C) -> String where C.Element == Unit {
         var text = ""
         var previous: Unit?
         for unit in units {
@@ -335,6 +364,14 @@ public struct CohereTextAgreement: Sendable {
     private static func startsUnit(_ character: Character) -> Bool {
         guard let scalar = character.unicodeScalars.first else { return false }
         return CharacterSet.alphanumerics.contains(scalar)
+    }
+
+    /// Whether two displayed pieces meet without a space, as `text` writes them: only
+    /// when both sides end and start in a Han, kana or Hangul character.
+    static func joinsWithoutSpace(_ lhs: String, _ rhs: String) -> Bool {
+        let left = lhs.last(where: startsUnit).map(isCharacterScript) ?? false
+        let right = rhs.first(where: startsUnit).map(isCharacterScript) ?? false
+        return left && right
     }
 
     /// Han, kana or Hangul: scripts whose characters are units in any session.

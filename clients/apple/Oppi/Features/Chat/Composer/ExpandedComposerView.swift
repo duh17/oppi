@@ -507,6 +507,11 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             owner: .expandedComposer,
             currentText: composerDisplayText
         )
+        let pausePass = ComposerShared.pausePass(
+            voiceInputManager,
+            owner: .expandedComposer,
+            currentText: composerDisplayText
+        )
         if let failure = ComposerShared.captureFailure(voiceInputManager, owner: .expandedComposer) {
             failureView.apply(message: failure.message, colors: colors)
             failureWrap.isHidden = false
@@ -528,6 +533,17 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             owner: .expandedComposer,
             currentText: visible
         )
+        let finalPassMarks = ComposerShared.finalPassMarks(
+            finalPass,
+            colors: colors,
+            traitCollection: traitCollection,
+            usesCommandPrefixMode: configuration.usesCommandPrefixMode
+        ) ?? ComposerShared.pausePassMarks(
+            pausePass,
+            colors: colors,
+            traitCollection: traitCollection,
+            usesCommandPrefixMode: configuration.usesCommandPrefixMode
+        )
         textView.applyStyledText(
             visible,
             font: font,
@@ -535,12 +551,7 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             volatileSuffixLength: draft.suffixLength,
             volatileColor: draft.foregroundColor(colors),
             volatileBackgroundColor: draft.backgroundColor(colors),
-            finalPassMarks: ComposerShared.finalPassMarks(
-                finalPass,
-                colors: colors,
-                traitCollection: traitCollection,
-                usesCommandPrefixMode: configuration.usesCommandPrefixMode
-            ),
+            finalPassMarks: finalPassMarks,
             scrollCaretToVisible: true
         )
         finalPassUndoController.registerIfNeeded(
@@ -555,10 +566,13 @@ final class ExpandedComposerViewController: UIViewController, UITextViewDelegate
             }
         )
         finalPassOverlay.apply(
-            take: finalPass?.take,
-            phase: finalPass?.phase,
+            take: finalPass?.take ?? pausePass?.take,
+            phase: finalPass?.phase ?? pausePass?.phase,
             items: ComposerShared.finalPassRemovedOverlays(
                 finalPass,
+                usesCommandPrefixMode: configuration.usesCommandPrefixMode
+            ) + ComposerShared.pausePassRemovedOverlays(
+                pausePass,
                 usesCommandPrefixMode: configuration.usesCommandPrefixMode
             ),
             colors: colors

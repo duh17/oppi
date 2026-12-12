@@ -110,6 +110,18 @@ struct VoiceSessionStartTimings: Sendable {
     }
 }
 
+/// A pause pass's revised text for a finished Cohere segment, in the take's displayed text.
+struct VoicePausePassRevision: Sendable, Equatable {
+    /// The segment's live text before the batch decode, for the change animation.
+    let liveText: String
+    let revisedText: String
+    /// Character offset in the take's displayed text where `revisedText` starts.
+    let startOffset: Int
+    /// Characters of the take's displayed text that are now settled.
+    let settledPrefixLength: Int
+    let durationMs: Double
+}
+
 /// Provider-agnostic session events streamed back to the manager.
 enum VoiceSessionEvent: Sendable {
     case partialTranscript(String)
@@ -120,6 +132,9 @@ enum VoiceSessionEvent: Sendable {
         committedText: String? = nil,
         activeText: String? = nil
     )
+    /// A finished Cohere segment's text changed in place after a pause pass. The take's
+    /// settled prefix advances to `settledPrefixLength`; only the finished segment is solid.
+    case pausePass(VoicePausePassRevision)
     /// The STT backend and model the server resolved after async readiness;
     /// unknown at setup time, so later events of the take carry the real values.
     case sttResolved(backend: String, model: String)
@@ -164,6 +179,13 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let speechRatio: Double?
     /// Live decode steps the whole-window CTC blank veto suppressed.
     let liveVetoedSteps: Int?
+    /// Pause passes attempted (internal-only Cohere pause pass), how many failed, and
+    /// each pass's wall time.
+    let pausePassCount: Int?
+    let pausePassFailures: Int?
+    let pausePassP50Ms: Double?
+    let pausePassP95Ms: Double?
+    let pausePassMaxMs: Double?
     struct FinalSplit: Sendable, Equatable {
         let languages: [String]
         let scoredCount: Int
@@ -172,6 +194,58 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     /// The final pass's stretches (their languages, how many the model's score decided), when
     /// it split the take by language.
     let finalSplit: FinalSplit?
+
+    init(
+        stepP50Ms: Double?,
+        stepP95Ms: Double?,
+        stepP99Ms: Double?,
+        stepMaxMs: Double?,
+        stepsCoalesced: Int?,
+        firstCommittedMs: Double?,
+        thermalState: Int?,
+        decodeCount: Int?,
+        thermalStateMax: Int?,
+        thermalFallback: Bool?,
+        memoryPeakMb: Double?,
+        liveCatchupMs: Double?,
+        finalPass: TelemetryTag.LiveFinalPass?,
+        liveRetention: DictationLiveRetention?,
+        batchRetried: Bool?,
+        liveRetractedWords: Int?,
+        speechRatio: Double?,
+        liveVetoedSteps: Int?,
+        pausePassCount: Int? = nil,
+        pausePassFailures: Int? = nil,
+        pausePassP50Ms: Double? = nil,
+        pausePassP95Ms: Double? = nil,
+        pausePassMaxMs: Double? = nil,
+        finalSplit: FinalSplit?
+    ) {
+        self.stepP50Ms = stepP50Ms
+        self.stepP95Ms = stepP95Ms
+        self.stepP99Ms = stepP99Ms
+        self.stepMaxMs = stepMaxMs
+        self.stepsCoalesced = stepsCoalesced
+        self.firstCommittedMs = firstCommittedMs
+        self.thermalState = thermalState
+        self.decodeCount = decodeCount
+        self.thermalStateMax = thermalStateMax
+        self.thermalFallback = thermalFallback
+        self.memoryPeakMb = memoryPeakMb
+        self.liveCatchupMs = liveCatchupMs
+        self.finalPass = finalPass
+        self.liveRetention = liveRetention
+        self.batchRetried = batchRetried
+        self.liveRetractedWords = liveRetractedWords
+        self.speechRatio = speechRatio
+        self.liveVetoedSteps = liveVetoedSteps
+        self.pausePassCount = pausePassCount
+        self.pausePassFailures = pausePassFailures
+        self.pausePassP50Ms = pausePassP50Ms
+        self.pausePassP95Ms = pausePassP95Ms
+        self.pausePassMaxMs = pausePassMaxMs
+        self.finalSplit = finalSplit
+    }
 }
 
 /// How a session's Stop gave the take its text, for `app.dictation_final_pass`: whether its

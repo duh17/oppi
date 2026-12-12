@@ -111,6 +111,90 @@ struct CohereComposerDraftLookTests {
         )
     }
 
+    @Test("A pause pass turns only the finished segment solid and marks its changed words")
+    func pausePassSettlesTheFinishedSegmentAndMarksItsChanges() async throws {
+        let prefix = "Note: "
+        let live = "the sim pool was locked"
+        let revised = "The sim-pool was locked."
+        let (manager, session) = try await makeRecordingManager(engine: .cohere, textPrefix: prefix)
+        session.yieldEvent(.replaceFinalTranscript(
+            revised,
+            committedText: revised,
+            activeText: ""
+        ))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == revised })
+        session.yieldEvent(.pausePass(VoicePausePassRevision(
+            liveText: live,
+            revisedText: revised,
+            startOffset: 0,
+            settledPrefixLength: revised.count,
+            durationMs: 140
+        )))
+        #expect(await waitForMainActorCondition { manager.currentComposerPausePass != nil })
+
+        // The next segment's live words append after the revised segment and stay draft.
+        let tail = " and then"
+        session.yieldEvent(.replaceFinalTranscript(
+            revised + tail,
+            committedText: revised,
+            activeText: "and then"
+        ))
+        #expect(await waitForMainActorCondition { manager.currentTranscript == revised + tail })
+        #expect(manager.currentWholeTakeDraftSuffixLength == tail.count,
+                "only words after the finished segment stay draft")
+
+        let colors = ComposerThemeColors.placeholder
+        let paint = ComposerShared.draftPaint(
+            manager: manager,
+            owner: .inlineComposer,
+            currentText: prefix + revised + tail
+        )
+        #expect(paint.isWholeTake)
+        #expect(paint.suffixLength == tail.count)
+
+        let pausePass = try #require(ComposerShared.pausePass(
+            manager,
+            owner: .inlineComposer,
+            currentText: prefix + revised + tail
+        ))
+        let marks = try #require(ComposerShared.pausePassMarks(
+            pausePass,
+            colors: colors,
+            traitCollection: UITraitCollection.current
+        ))
+        let textView = PastableUITextView()
+        let text = prefix + revised + tail
+        textView.applyStyledText(
+            text,
+            font: UIFont.systemFont(ofSize: 17),
+            baseColor: colors.fg,
+            volatileSuffixLength: paint.suffixLength,
+            volatileColor: paint.foregroundColor(colors),
+            volatileBackgroundColor: paint.backgroundColor(colors),
+            finalPassMarks: marks
+        )
+        let nsText = text as NSString
+        let changed = nsText.range(of: "sim-pool")
+        #expect(changed.location != NSNotFound)
+        #expect(
+            textView.textStorage.attribute(.underlineStyle, at: changed.location, effectiveRange: nil) != nil,
+            "the pause pass reuses the final pass's changed-word mark"
+        )
+        let unchanged = nsText.range(of: "was")
+        #expect(unchanged.location != NSNotFound)
+        #expect(color(in: textView, at: unchanged.location)?.isEqual(colors.fg) == true,
+                "the finished segment turns solid")
+        let tailStart = nsText.length - tail.count
+        #expect(color(in: textView, at: tailStart)?.isEqual(colors.fgDim) == true,
+                "words after the finished segment stay the draft's secondary grey")
+
+        // An edit or send clears the final pass and the pause pass animation with it.
+        manager.clearFinalPass()
+        #expect(manager.currentComposerPausePass == nil)
+
+        await manager.cancelRecording()
+    }
+
     @Test("Apple's take keeps its blue box on only the volatile tail")
     func appleTakeKeepsTheBlueVolatileTailBox() async throws {
         let prefix = "Note: "

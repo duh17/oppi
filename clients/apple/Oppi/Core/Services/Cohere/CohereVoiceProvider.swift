@@ -94,6 +94,16 @@ final class CohereTakeSampleBuffer: Sendable {
         storage.withLock { $0.samples }
     }
 
+    /// Copies one sample range for a pause pass, clamped to what the take holds.
+    func samples(in range: Range<Int>) -> [Float]? {
+        storage.withLock { state in
+            let lower = max(0, range.lowerBound)
+            let upper = min(state.samples.count, range.upperBound)
+            guard upper > lower else { return nil }
+            return Array(state.samples[lower ..< upper])
+        }
+    }
+
     func removeAll() {
         storage.withLock { state in
             state.samples.removeAll(keepingCapacity: false)
@@ -154,7 +164,10 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
 
     static let defaultIdleUnloadTimeout: Duration = .seconds(120)
 
-    static let shared = CohereVoiceProvider(voiceActivityFactory: { cohereSileroModel?.makeStream() })
+    static let shared = CohereVoiceProvider(
+        voiceActivityFactory: { cohereSileroModel?.makeStream() },
+        pausePassEnabled: { AppPreferences.CoherePausePass.isEnabled }
+    )
 
     private let modelStore: CohereModelStore
     private let factory: CohereEngineFactory
@@ -172,6 +185,8 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     /// A new pause-scoring stream for each take; nil keeps decoding through pauses (tests, an
     /// unavailable model). The app's shared provider streams the bundled Silero VAD.
     private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
+    /// The internal-only pause pass, read once per take. Tests default to off.
+    private let pausePassEnabled: @MainActor () -> Bool
 
     private var loadedEngine: (any CohereTranscribing)?
     private var loadedModelDirectory: URL?
@@ -195,7 +210,8 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
         captureFactory: ((CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine)? = nil,
         preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
-        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil }
+        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
+        pausePassEnabled: @escaping @MainActor () -> Bool = { false }
     ) {
         self.modelStore = modelStore
         self.factory = factory
@@ -210,6 +226,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         self.captureFactory = captureFactory
         self.preferredLanguages = preferredLanguages
         self.voiceActivityFactory = voiceActivityFactory
+        self.pausePassEnabled = pausePassEnabled
 
         modelStore.onWillDeleteModel = { [weak self] in
             self?.unloadEngine(reason: "model_deleted")
@@ -310,6 +327,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             stopLimits: stopLimits,
             captureFactory: captureFactory ?? Self.liveCaptureFactory(captureMode: context.captureMode),
             voiceActivityFactory: voiceActivityFactory,
+            pausePassEnabled: pausePassEnabled(),
             onSessionEnded: { [weak self] in
                 self?.sessionDidEnd()
             }
@@ -603,6 +621,8 @@ final class CohereSession: VoiceTranscriptionSession {
     private let appleOfflineFallback: AppleOfflineFallback
     private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
     private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
+    /// Internal-only: re-transcribe each finished pause segment with a batch pass.
+    private let pausePassEnabled: Bool
     private let onSessionEnded: @MainActor () -> Void
 
     private let sampleBuffer = CohereTakeSampleBuffer()
@@ -676,6 +696,7 @@ final class CohereSession: VoiceTranscriptionSession {
         stopLimits: StopLimits,
         captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine,
         voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
+        pausePassEnabled: Bool = false,
         onSessionEnded: @escaping @MainActor () -> Void
     ) {
         self.locale = locale
@@ -691,6 +712,7 @@ final class CohereSession: VoiceTranscriptionSession {
         self.stopLimits = stopLimits
         self.captureFactory = captureFactory
         self.voiceActivityFactory = voiceActivityFactory
+        self.pausePassEnabled = pausePassEnabled
         self.onSessionEnded = onSessionEnded
 
         let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self)
@@ -789,8 +811,22 @@ final class CohereSession: VoiceTranscriptionSession {
                 liveRetractedWords: liveSnapshot?.retractedWords,
                 speechRatio: liveSnapshot?.speechRatio,
                 liveVetoedSteps: liveSnapshot?.vetoedSteps,
+                // No pause pass, no pause-pass fields: the setting off looks like main.
+                pausePassCount: pausePassEnabled ? liveSnapshot?.pausePassCount : nil,
+                pausePassFailures: pausePassEnabled ? liveSnapshot?.pausePassFailures : nil,
+                pausePassP50Ms: liveSnapshot?.pausePassP50Ms,
+                pausePassP95Ms: liveSnapshot?.pausePassP95Ms,
+                pausePassMaxMs: liveSnapshot?.pausePassMaxMs,
                 finalSplit: languageSplit.result
             )
+            if let liveSnapshot {
+                let times = liveSnapshot.pausePassDurationsMs
+                    .map { String(Int($0.rounded())) }
+                    .joined(separator: ",")
+                cohereVoiceLogger.info(
+                    "Cohere pause passes: ran=\(liveSnapshot.pausePassCount, privacy: .public) failed=\(liveSnapshot.pausePassFailures, privacy: .public) times_ms=\(times, privacy: .public)"
+                )
+            }
         }
 
         guard !samples.isEmpty else {
@@ -965,13 +1001,20 @@ final class CohereSession: VoiceTranscriptionSession {
         let voiceActivity = await Task.detached(priority: .userInitiated) { voiceActivityFactory() }.value
         guard !stopped else { return }
 
+        var config = liveConfig
+        config.pausePassEnabled = pausePassEnabled
+        let buffer = sampleBuffer
+        let pauseAudio: CoherePauseAudio? = pausePassEnabled
+            ? { @Sendable start, end in buffer.samples(in: start ..< end) }
+            : nil
         let live = CohereLiveSession(
             engine: engine,
-            config: liveConfig,
+            config: config,
             language: nil,
             mode: Self.transcriptMode,
             wordTimer: wordTimer,
-            voiceActivity: voiceActivity
+            voiceActivity: voiceActivity,
+            pauseAudio: pauseAudio
         )
         let (wakeupStream, wakeupContinuation) = AsyncStream.makeStream(
             of: Void.self,
@@ -1094,32 +1137,51 @@ final class CohereSession: VoiceTranscriptionSession {
     private func publishLiveStep(_ step: CohereLiveStepResult) {
         guard !stopped else { return }
         languageSplit.record(step)
-        lastSettledLiveText = Self.withoutUnfinishedEllipses(step.settledText)
-        let committed = Self.withoutUnfinishedEllipses(step.committedText)
-        let active = Self.withoutUnfinishedEllipses(step.activeText)
+        let clean = Self.withoutUnfinishedEllipses
+        lastSettledLiveText = clean(step.settledText)
+        let committed = clean(step.committedText)
+        let active = clean(step.activeText)
         let separator = step.fullText.count > step.committedText.count + step.activeText.count ? " " : ""
         let text = committed.isEmpty || active.isEmpty ? committed + active : committed + separator + active
-        if !hasEmittedLiveTranscript && text.isEmpty {
+        if !hasEmittedLiveTranscript && text.isEmpty && step.pausePass == nil {
             return
         }
-        if hasEmittedLiveTranscript,
-           text == lastEmittedLiveText,
-           committed == lastEmittedCommittedText,
-           active == lastEmittedActiveText {
-            return
-        }
-        hasEmittedLiveTranscript = true
-        lastEmittedLiveText = text
-        lastEmittedCommittedText = committed
-        lastEmittedActiveText = active
-        eventContinuation.yield(
-            .replaceFinalTranscript(
-                text,
-                snap: false,
-                committedText: committed,
-                activeText: active
+        let textChanged = !hasEmittedLiveTranscript
+            || text != lastEmittedLiveText
+            || committed != lastEmittedCommittedText
+            || active != lastEmittedActiveText
+        if textChanged {
+            hasEmittedLiveTranscript = true
+            lastEmittedLiveText = text
+            lastEmittedCommittedText = committed
+            lastEmittedActiveText = active
+            eventContinuation.yield(
+                .replaceFinalTranscript(
+                    text,
+                    snap: false,
+                    committedText: committed,
+                    activeText: active
+                )
             )
-        )
+        }
+        if let pass = step.pausePass {
+            // Strip the unfinished ellipses first, as the live text always does, so the
+            // offsets and the animation's before-text describe what the person saw. The
+            // same step can carry later live words, so measure the pass's own text.
+            let settled = clean(pass.settledText)
+            let revised = clean(pass.revisedText)
+            let startOffset = max(0, settled.count - revised.count)
+            cohereVoiceLogger.info(
+                "Cohere pause pass: segment_ms=\(pass.segmentEndSample - pass.segmentStartSample, privacy: .public) pass_ms=\(Int(pass.durationMs.rounded()), privacy: .public) chars=\(pass.revisedText.count, privacy: .public)"
+            )
+            eventContinuation.yield(.pausePass(VoicePausePassRevision(
+                liveText: clean(pass.liveText),
+                revisedText: revised,
+                startOffset: startOffset,
+                settledPrefixLength: settled.count,
+                durationMs: pass.durationMs
+            )))
+        }
     }
 
     /// Clean mode ends a clause it has not heard finish with "..." or "…", and a pause can

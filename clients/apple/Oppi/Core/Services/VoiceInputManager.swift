@@ -511,7 +511,14 @@ final class VoiceInputManager {
         guard finalPass?.take.composerGeneration == composerGeneration else { return nil }
         return finalPass
     }
+    /// A pause pass's in-place change animation for the finished segment it revised.
+    var pausePass: VoicePausePassState?
+    var currentComposerPausePass: VoicePausePassState? {
+        guard pausePass?.take.composerGeneration == composerGeneration else { return nil }
+        return pausePass
+    }
     @ObservationIgnored var finalPassTask: Task<Void, Never>?
+    @ObservationIgnored var pausePassTask: Task<Void, Never>?
     @ObservationIgnored private let showsFinalPassChanges: () -> Bool
     @ObservationIgnored private var captureFailureTimer: NoticeDismissTimer<VoiceCaptureTakeIdentity>!
     /// The clock behind notice auto-dismissal and the final-pass phases, and whether motion may play.
@@ -631,11 +638,11 @@ final class VoiceInputManager {
     /// The draft look of the take that is recording or finishing, nil when none shows.
     /// Set once the take resolves its engine and kept through Stop's final pass.
     private(set) var takeDraftLook: VoiceTakeDraftLook?
-    /// How many characters of a whole-take draft have finished and paint solid. Always 0
-    /// today: Cohere paints the whole take until its final text. A future per-pause pass
-    /// turns a finished segment solid by advancing this offset, and the composer's suffix
-    /// paint needs no change.
-    private var wholeTakeDraftSettledPrefixLength = 0
+    /// How many characters of a whole-take draft have finished and paint solid. Cohere
+    /// paints the whole take until its final text, except that an internal pause pass
+    /// advances this offset for each finished segment it revised; the rest stays draft.
+    /// Advanced by an internal pause pass; the final pass and teardown clear it.
+    var wholeTakeDraftSettledPrefixLength = 0
 
     /// Source UI that owns the active recording session.
     /// Dictation uses one shared manager, so consumers must check this before
@@ -783,7 +790,8 @@ final class VoiceInputManager {
     private var lastCaptureAudioAt: ContinuousClock.Instant?
     private var captureHealthTask: Task<Void, Never>?
     /// Text that was already in the composer before the active take began.
-    private var activeTakeTextPrefix = ""
+    /// Text already in the composer before this take started, for a diff's offset.
+    var activeTakeTextPrefix = ""
     private var activeCaptureRebuildID: UUID?
     private var pendingCaptureRebuild = false
     private var captureStallRebuildsThisTake = 0
@@ -1176,6 +1184,7 @@ final class VoiceInputManager {
         activeCaptureMode = captureMode
         captureFailure = nil
         clearFinalPass()
+        clearPausePass()
         activeTakeTextPrefix = textPrefix
         interruptionHandler = onInterrupted
         finishingHandler = onFinishing
@@ -2236,6 +2245,9 @@ final class VoiceInputManager {
             activeTake?.provider.sttBackend = backend
             activeTake?.provider.sttModel = model
 
+        case .pausePass(let revision):
+            publishPausePass(revision)
+
         case .transcriptIncomplete:
             takeTranscriptIncomplete = true
 
@@ -2268,6 +2280,7 @@ final class VoiceInputManager {
         finalizedTranscript = ""
         volatileTranscript = ""
         replaceTranscriptState.reset()
+        clearPausePass()
         stoppingPresentation = nil
         voiceSpectrum = .zero
         activeLanguageLabel = nil

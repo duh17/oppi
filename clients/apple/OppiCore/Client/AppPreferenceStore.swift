@@ -219,6 +219,17 @@ enum AppPreferenceStore {
         }
     }
 
+    /// Re-transcribe each finished Cohere pause segment with a batch pass. An internal
+    /// A/B (`SettingsCatalog.coherePausePass`); every other build reads off.
+    enum CoherePausePass {
+        static let enabledKey = "\(AppIdentifiers.subsystem).dictationCoherePausePass.enabled"
+        static let enabledDefault = false
+
+        static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
+            defaults.object(forKey: enabledKey) as? Bool ?? enabledDefault
+        }
+    }
+
     // MARK: - Screen Awake
 
     /// Keep the display awake while a session is working. Key matches iOS

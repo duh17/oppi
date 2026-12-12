@@ -51,6 +51,13 @@ extension ComposerBarController {
                 currentText: composerDisplayText
             )
             : nil
+        let pausePass = transcript == nil
+            ? ComposerShared.pausePass(
+                content.voiceInputManager,
+                owner: .inlineComposer,
+                currentText: composerDisplayText
+            )
+            : nil
         // A call's whole transcript is still being heard; it reads like dictation's live words.
         let draft = transcript.map { ComposerShared.DraftPaint.volatileTail(suffixLength: $0.count) }
             ?? ComposerShared.draftPaint(
@@ -58,6 +65,15 @@ extension ComposerBarController {
                 owner: .inlineComposer,
                 currentText: composerDisplayText
             )
+        let finalPassMarks = ComposerShared.finalPassMarks(
+            finalPass,
+            colors: colors,
+            traitCollection: traitCollection
+        ) ?? ComposerShared.pausePassMarks(
+            pausePass,
+            colors: colors,
+            traitCollection: traitCollection
+        )
         textView.applyStyledText(
             visible,
             font: UIFont.preferredFont(forTextStyle: .body),
@@ -65,11 +81,7 @@ extension ComposerBarController {
             volatileSuffixLength: draft.suffixLength,
             volatileColor: draft.foregroundColor(colors),
             volatileBackgroundColor: draft.backgroundColor(colors),
-            finalPassMarks: ComposerShared.finalPassMarks(
-                finalPass,
-                colors: colors,
-                traitCollection: traitCollection
-            ),
+            finalPassMarks: finalPassMarks,
             scrollCaretToVisible: true
         )
         finalPassUndoController.registerIfNeeded(
@@ -96,9 +108,10 @@ extension ComposerBarController {
         attemptFocusIfRequested()
         applyTextLayout(proposedWidth: view.bounds.width)
         let exclusionsChanged = finalPassOverlay.apply(
-            take: finalPass?.take,
-            phase: finalPass?.phase,
-            items: ComposerShared.finalPassRemovedOverlays(finalPass),
+            take: finalPass?.take ?? pausePass?.take,
+            phase: finalPass?.phase ?? pausePass?.phase,
+            items: ComposerShared.finalPassRemovedOverlays(finalPass)
+                + ComposerShared.pausePassRemovedOverlays(pausePass),
             colors: colors
         )
         if exclusionsChanged {

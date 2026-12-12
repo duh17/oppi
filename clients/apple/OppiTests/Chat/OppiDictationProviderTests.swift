@@ -2518,6 +2518,8 @@ extension VoiceSessionEvent: @retroactive Equatable {
                 && activeA == activeB
         case (.sttResolved(let backendA, let modelA), .sttResolved(let backendB, let modelB)):
             return backendA == backendB && modelA == modelB
+        case (.pausePass(let a), .pausePass(let b)):
+            return a == b
         case (.transcriptIncomplete, .transcriptIncomplete), (.captureLimitReached, .captureLimitReached):
             return true
         case (.engineLost(let a), .engineLost(let b)):

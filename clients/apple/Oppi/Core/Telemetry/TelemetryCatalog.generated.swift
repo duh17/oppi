@@ -3005,6 +3005,11 @@ struct AppDictationEnd: TelemetryEvent {
     let liveRetractedWords: Int?
     let speechRatio: Double?
     let liveVetoedSteps: Int?
+    let pausePassCount: Int?
+    let pausePassFailures: Int?
+    let pausePassP50Ms: Double?
+    let pausePassP95Ms: Double?
+    let pausePassMaxMs: Double?
     let finalSegments: Int?
     let finalSegmentsScored: Int?
     let voiceEngine: TelemetryTag.VoiceEngine
@@ -3050,6 +3055,11 @@ struct AppDictationEnd: TelemetryEvent {
         liveRetractedWords: Int? = nil,
         speechRatio: Double? = nil,
         liveVetoedSteps: Int? = nil,
+        pausePassCount: Int? = nil,
+        pausePassFailures: Int? = nil,
+        pausePassP50Ms: Double? = nil,
+        pausePassP95Ms: Double? = nil,
+        pausePassMaxMs: Double? = nil,
         finalSegments: Int? = nil,
         finalSegmentsScored: Int? = nil,
         voiceEngine: TelemetryTag.VoiceEngine,
@@ -3094,6 +3104,11 @@ struct AppDictationEnd: TelemetryEvent {
         self.liveRetractedWords = liveRetractedWords
         self.speechRatio = speechRatio
         self.liveVetoedSteps = liveVetoedSteps
+        self.pausePassCount = pausePassCount
+        self.pausePassFailures = pausePassFailures
+        self.pausePassP50Ms = pausePassP50Ms
+        self.pausePassP95Ms = pausePassP95Ms
+        self.pausePassMaxMs = pausePassMaxMs
         self.finalSegments = finalSegments
         self.finalSegmentsScored = finalSegmentsScored
         self.voiceEngine = voiceEngine
@@ -3141,6 +3156,11 @@ struct AppDictationEnd: TelemetryEvent {
         if let liveRetractedWords { values["live_retracted_words"] = Double(liveRetractedWords) }
         if let speechRatio { values["speech_ratio"] = speechRatio }
         if let liveVetoedSteps { values["live_vetoed_steps"] = Double(liveVetoedSteps) }
+        if let pausePassCount { values["pause_pass_count"] = Double(pausePassCount) }
+        if let pausePassFailures { values["pause_pass_failures"] = Double(pausePassFailures) }
+        if let pausePassP50Ms { values["pause_pass_p50_ms"] = pausePassP50Ms }
+        if let pausePassP95Ms { values["pause_pass_p95_ms"] = pausePassP95Ms }
+        if let pausePassMaxMs { values["pause_pass_max_ms"] = pausePassMaxMs }
         if let finalSegments { values["final_segments"] = Double(finalSegments) }
         if let finalSegmentsScored { values["final_segments_scored"] = Double(finalSegmentsScored) }
         return values
