@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  appTelemetryFromReview,
   compareVersions,
   selectAppStoreCandidate,
   type CandidateBuild,
@@ -18,6 +19,7 @@ function build(overrides: Partial<CandidateBuild> = {}): CandidateBuild {
     expired: false,
     externalBuildState: "IN_BETA_TESTING",
     crashCount: 0,
+    appTelemetry: { commit: "d3d74d73327d", clientEvents: 1000, over: [] },
     ...overrides,
   };
 }
@@ -79,5 +81,32 @@ describe("App Store candidate selection", () => {
     ]);
     expect(compareVersions("1.10", "1.9")).toBeGreaterThan(0);
     expect(compareVersions("1.2", "1.2.0")).toBe(0);
+  });
+
+  test("no app telemetry from the build is never a pass", () => {
+    const none = select([build({ appTelemetry: { commit: "abc", clientEvents: 0, over: [] } })]);
+    const unread = select([build({ appTelemetry: { unavailable: "no testflight/64 tag names its source commit" } })]);
+
+    expect(none.winner).toBeNull();
+    expect(none.considered[0].reasons.join("; ")).toContain("no data is not a pass");
+    expect(unread.winner).toBeNull();
+    expect(unread.considered[0].reasons.join("; ")).toContain("no testflight/64 tag");
+  });
+
+  test("an app SLO over on the build holds it; a server SLO over does not", () => {
+    const review = {
+      summary: { devices: { iPhone: 900 } },
+      metrics: {
+        "app.timeline_apply.duration_ms": { devices: [{ device: "iPhone", status: "over" }] },
+        "app.cache_load.duration_ms": { devices: [{ device: "iPhone", status: "pass" }] },
+        "server.dictation_finalize.stt_ms": { devices: [{ device: "server", status: "over" }] },
+      },
+    };
+    const telemetry = appTelemetryFromReview("d3d74d73327d", review);
+    expect(telemetry).toEqual({ commit: "d3d74d73327d", clientEvents: 900, over: ["app.timeline_apply.duration_ms"] });
+
+    const held = select([build({ appTelemetry: telemetry })]);
+    expect(held.winner).toBeNull();
+    expect(held.considered[0].reasons.join("; ")).toContain("app SLO over on this build: app.timeline_apply.duration_ms");
   });
 });

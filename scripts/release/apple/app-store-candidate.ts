@@ -7,12 +7,15 @@
  * A build is eligible when it is VALID, not expired, externally IN_BETA_TESTING,
  * uploaded at least `--min-days` days ago (default 3), its preReleaseVersion is
  * newer than the newest live App Store version, and its betaBuildUsages crash
- * count is 0 unless `--allow-crashes` is passed. It prints the build it would
+ * count is 0 unless `--allow-crashes` is passed, and the app telemetry testers
+ * sent from that exact build (`server/scripts/telemetry-review.ts --commit` on
+ * the build's `testflight/<build>` source tag) has data from at least one device
+ * and no app SLO over. No data is never a pass. It prints the build it would
  * prepare for the App Store, a reason for every rejected build, the live and
  * editable/in-review App Store versions, and the build's TestFlight feedback
  * count (crash and screenshot submissions filtered by build).
  *
- * Read-only guarantee: this script only performs GET requests.
+ * Read-only guarantee: this script only performs GET requests and reads local telemetry.
  *
  * Auth is the same as asc.ts:
  *   ASC_KEY_ID / ~/.appstoreconnect/key_id
@@ -22,6 +25,8 @@
 
 import * as crypto from "crypto";
 import * as fs from "fs";
+import * as path from "path";
+import { spawnSync } from "node:child_process";
 
 const ASC_BASE_URL = "https://api.appstoreconnect.apple.com";
 const DEFAULT_BUNDLE_ID = process.env.ASC_BUNDLE_ID || "dev.chenda.Oppi";
@@ -129,7 +134,29 @@ export type CandidateBuild = {
   expired: boolean;
   externalBuildState: string;
   crashCount: number;
+  /** Candidate-only app telemetry; null until read (only for builds that pass every other check). */
+  appTelemetry: AppTelemetry | null;
 };
+
+/** App SLO verdicts from the devices that ran exactly this build. */
+export type AppTelemetry =
+  | { commit: string; clientEvents: number; over: string[] }
+  | { unavailable: string };
+
+/** Reads a `telemetry-review.ts --commit <sha> --json` result: client events and the app metrics over their SLO. */
+export function appTelemetryFromReview(commit: string, review: Json): AppTelemetry {
+  const clientEvents = Object.values(review?.summary?.devices ?? {}).reduce(
+    (sum: number, count) => sum + Number(count || 0),
+    0,
+  );
+  const over = Object.entries(review?.metrics ?? {})
+    .filter(([, metric]: [string, Json]) =>
+      (metric?.devices ?? []).some((d: Json) => d.device !== "server" && d.status === "over"),
+    )
+    .map(([name]) => name)
+    .sort();
+  return { commit, clientEvents, over };
+}
 
 export type CandidateChoice = {
   build: CandidateBuild;
@@ -146,6 +173,8 @@ export type CandidateOptions = {
   minDays: number;
   allowCrashes: boolean;
   now: Date;
+  /** Off only for the first pass, which picks the builds whose telemetry is worth reading. */
+  requireAppTelemetry?: boolean;
 };
 
 /** Numeric dotted-version compare, so 1.10 is newer than 1.9. */
@@ -197,6 +226,16 @@ function rejectionReasons(
   }
   if (!options.allowCrashes && build.crashCount > 0) {
     reasons.push(`${build.crashCount} TestFlight crash(es)`);
+  }
+  if (options.requireAppTelemetry !== false) {
+    const telemetry = build.appTelemetry;
+    if (!telemetry) reasons.push("app telemetry not read");
+    else if ("unavailable" in telemetry) reasons.push(`no app telemetry: ${telemetry.unavailable}`);
+    else if (telemetry.clientEvents === 0) {
+      reasons.push(`no app telemetry from any device on this build (${telemetry.commit}); no data is not a pass`);
+    } else if (telemetry.over.length > 0) {
+      reasons.push(`app SLO over on this build: ${telemetry.over.join(", ")}`);
+    }
   }
   return reasons;
 }
@@ -347,7 +386,27 @@ function buildJson(build: CandidateBuild): Json {
     expired: build.expired,
     externalBuildState: build.externalBuildState,
     crashCount: build.crashCount,
+    appTelemetry: build.appTelemetry,
   };
+}
+
+const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
+
+/** Telemetry from devices that ran the build's source (`testflight/<build>`), over the days it has been out. */
+function readAppTelemetry(build: CandidateBuild, now: Date): AppTelemetry {
+  const rev = spawnSync("git", ["-C", REPO_ROOT, "rev-parse", "--short=12", `testflight/${build.buildNumber}^{commit}`], {
+    encoding: "utf8",
+  });
+  if (rev.status !== 0) return { unavailable: `no testflight/${build.buildNumber} tag names its source commit` };
+  const commit = rev.stdout.trim();
+  const days = Math.min(30, Math.max(3, Math.ceil(ageInDays(build.uploadedDate, now) ?? 3)));
+  const review = spawnSync(
+    "bun",
+    [path.join(REPO_ROOT, "server/scripts/telemetry-review.ts"), "--days", String(days), "--commit", commit, "--json"],
+    { encoding: "utf8", maxBuffer: 64 << 20 },
+  );
+  if (review.status !== 0) return { unavailable: `telemetry-review.ts failed: ${(review.stderr || "").trim().split("\n").pop()}` };
+  return appTelemetryFromReview(commit, JSON.parse(review.stdout));
 }
 
 // MARK: - Main
@@ -367,7 +426,8 @@ Options:
 
 Eligible: VALID, not expired, external build state IN_BETA_TESTING, uploaded at
 least --min-days ago, marketing version newer than the live App Store version,
-and no betaBuildUsages crashes.
+no betaBuildUsages crashes, and app telemetry from devices that ran exactly this
+build with no app SLO over (no data is not a pass).
 `);
 }
 
@@ -443,15 +503,23 @@ async function main(): Promise<void> {
       expired: build.attributes?.expired === true,
       externalBuildState: String(detail?.attributes?.externalBuildState ?? "UNKNOWN"),
       crashCount: 0,
+      appTelemetry: null,
     };
   });
 
   const optionsForSelection = { minDays, allowCrashes, now };
   // Read crash metrics only for builds that pass every other gate; those metrics
   // are one request per build and most builds fail an earlier gate.
-  const preliminary = selectAppStoreCandidate(rows, liveVersionString, { ...optionsForSelection, allowCrashes: true });
+  const preliminary = selectAppStoreCandidate(rows, liveVersionString, {
+    ...optionsForSelection,
+    allowCrashes: true,
+    requireAppTelemetry: false,
+  });
   for (const choice of preliminary.considered) {
-    if (choice.reasons.length === 0) choice.build.crashCount = await buildCrashCount(choice.build.id);
+    if (choice.reasons.length === 0) {
+      choice.build.crashCount = await buildCrashCount(choice.build.id);
+      choice.build.appTelemetry = readAppTelemetry(choice.build, now);
+    }
   }
   const selection = selectAppStoreCandidate(rows, liveVersionString, optionsForSelection);
 
