@@ -1,19 +1,18 @@
 #!/usr/bin/env bun
 /**
- * app-store-candidate.ts — Read-only pick of the newest TestFlight build ready for the App Store.
+ * app-store-candidate.ts — Read-only check of the week's TestFlight build for the App Store.
  *
- *   bun scripts/release/apple/app-store-candidate.ts [--min-days 3] [--allow-crashes] [--json]
+ *   bun scripts/release/apple/app-store-candidate.ts [--min-days 2] [--json]
  *
- * A build is eligible when it is VALID, not expired, externally IN_BETA_TESTING,
- * uploaded at least `--min-days` days ago (default 3), its preReleaseVersion is
- * newer than the newest live App Store version, and its betaBuildUsages crash
- * count is 0 unless `--allow-crashes` is passed, and the app telemetry testers
- * sent from that exact build (`server/scripts/telemetry-review.ts --commit` on
- * the build's `testflight/<build>` source tag) has data from at least one device
- * and no app SLO over. No data is never a pass. It prints the build it would
- * prepare for the App Store, a reason for every rejected build, the live and
- * editable/in-review App Store versions, and the build's TestFlight feedback
- * count (crash and screenshot submissions filtered by build).
+ * The week's build is the newest TestFlight upload (Friday's). When its marketing
+ * version is not newer than the live App Store version, the week is quiet. Otherwise
+ * it is ready when it is VALID, not expired, externally IN_BETA_TESTING, uploaded at
+ * least `--min-days` days ago (default 2: Friday morning to Monday morning), has no
+ * TestFlight crashes and no TestFlight feedback, and the app telemetry testers sent
+ * from that exact build (`server/scripts/telemetry-review.ts --commit` on its
+ * `testflight/<build>` source tag) has data from at least one device and no app SLO
+ * over. No data is never a pass. Any miss holds the build, with the reasons.
+ * It also prints the live and editable/in-review App Store versions.
  *
  * Read-only guarantee: this script only performs GET requests and reads local telemetry.
  *
@@ -31,7 +30,7 @@ import { spawnSync } from "node:child_process";
 const ASC_BASE_URL = "https://api.appstoreconnect.apple.com";
 const DEFAULT_BUNDLE_ID = process.env.ASC_BUNDLE_ID || "dev.chenda.Oppi";
 const DEFAULT_PLATFORM = "IOS";
-const DEFAULT_MIN_DAYS = 3;
+const DEFAULT_MIN_DAYS = 2;
 
 /** App Store version states that mean the version is live. */
 const LIVE_STATES = new Set(["READY_FOR_SALE", "READY_FOR_DISTRIBUTION"]);
@@ -134,8 +133,10 @@ export type CandidateBuild = {
   expired: boolean;
   externalBuildState: string;
   crashCount: number;
-  /** Candidate-only app telemetry; null until read (only for builds that pass every other check). */
-  appTelemetry: AppTelemetry | null;
+  /** TestFlight feedback submitted on this build. */
+  feedback: Feedback;
+  /** App SLO verdicts from devices that ran exactly this build. */
+  appTelemetry: AppTelemetry;
 };
 
 /** App SLO verdicts from the devices that ran exactly this build. */
@@ -158,24 +159,13 @@ export function appTelemetryFromReview(commit: string, review: Json): AppTelemet
   return { commit, clientEvents, over };
 }
 
-export type CandidateChoice = {
-  build: CandidateBuild;
-  eligible: boolean;
-  reasons: string[];
-};
-
-export type CandidateSelection = {
-  winner: CandidateBuild | null;
-  considered: CandidateChoice[];
-};
-
 export type CandidateOptions = {
   minDays: number;
-  allowCrashes: boolean;
   now: Date;
-  /** Off only for the first pass, which picks the builds whose telemetry is worth reading. */
-  requireAppTelemetry?: boolean;
 };
+
+/** Quiet: nothing newer than the live version reached TestFlight. Otherwise ready when `holds` is empty. */
+export type Verdict = { quiet: true } | { quiet: false; holds: string[] };
 
 /** Numeric dotted-version compare, so 1.10 is newer than 1.9. */
 export function compareVersions(a: string, b: string): number {
@@ -204,11 +194,13 @@ function ageInDays(uploadedDate: string, now: Date): number | null {
   return (now.getTime() - uploaded) / 86_400_000;
 }
 
-function rejectionReasons(
-  build: CandidateBuild,
-  liveVersion: string | null,
-  options: CandidateOptions,
-): string[] {
+/** Marketing version of the newest upload, against the live App Store version: is there anything to promote? */
+export function isQuietWeek(marketingVersion: string | null, liveVersion: string | null): boolean {
+  return !marketingVersion || (liveVersion !== null && compareVersions(marketingVersion, liveVersion) <= 0);
+}
+
+/** Why the week's build cannot go to the App Store yet; empty when it can. */
+export function holdReasons(build: CandidateBuild, options: CandidateOptions): string[] {
   const reasons: string[] = [];
   if (build.processingState !== "VALID") reasons.push(`processing state ${build.processingState}`);
   if (build.expired) reasons.push("expired");
@@ -221,43 +213,17 @@ function rejectionReasons(
   } else if (age < options.minDays) {
     reasons.push(`uploaded ${age.toFixed(1)} days ago; needs at least ${options.minDays}`);
   }
-  if (liveVersion && compareVersions(build.marketingVersion, liveVersion) <= 0) {
-    reasons.push(`version ${build.marketingVersion} is not newer than live ${liveVersion}`);
-  }
-  if (!options.allowCrashes && build.crashCount > 0) {
-    reasons.push(`${build.crashCount} TestFlight crash(es)`);
-  }
-  if (options.requireAppTelemetry !== false) {
-    const telemetry = build.appTelemetry;
-    if (!telemetry) reasons.push("app telemetry not read");
-    else if ("unavailable" in telemetry) reasons.push(`no app telemetry: ${telemetry.unavailable}`);
-    else if (telemetry.clientEvents === 0) {
-      reasons.push(`no app telemetry from any device on this build (${telemetry.commit}); no data is not a pass`);
-    } else if (telemetry.over.length > 0) {
-      reasons.push(`app SLO over on this build: ${telemetry.over.join(", ")}`);
-    }
+  if (build.crashCount > 0) reasons.push(`${build.crashCount} TestFlight crash(es)`);
+  if ("unavailable" in build.feedback) reasons.push(`TestFlight feedback unreadable: ${build.feedback.unavailable}`);
+  else if (build.feedback.total > 0) reasons.push(`${build.feedback.total} TestFlight feedback submission(s)`);
+  const telemetry = build.appTelemetry;
+  if ("unavailable" in telemetry) reasons.push(`no app telemetry: ${telemetry.unavailable}`);
+  else if (telemetry.clientEvents === 0) {
+    reasons.push(`no app telemetry from any device on this build (${telemetry.commit}); no data is not a pass`);
+  } else if (telemetry.over.length > 0) {
+    reasons.push(`app SLO over on this build: ${telemetry.over.join(", ")}`);
   }
   return reasons;
-}
-
-export function selectAppStoreCandidate(
-  builds: CandidateBuild[],
-  liveVersion: string | null,
-  options: CandidateOptions,
-): CandidateSelection {
-  const considered = builds.map((build) => {
-    const reasons = rejectionReasons(build, liveVersion, options);
-    return { build, eligible: reasons.length === 0, reasons };
-  });
-  const eligible = considered.filter((choice) => choice.eligible).map((choice) => choice.build);
-  eligible.sort((a, b) => {
-    const version = compareVersions(b.marketingVersion, a.marketingVersion);
-    if (version !== 0) return version;
-    const buildNumber = Number.parseInt(b.buildNumber, 10) - Number.parseInt(a.buildNumber, 10);
-    if (Number.isFinite(buildNumber) && buildNumber !== 0) return buildNumber;
-    return b.uploadedDate.localeCompare(a.uploadedDate);
-  });
-  return { winner: eligible[0] ?? null, considered };
 }
 
 // MARK: - App Store Connect reads
@@ -277,9 +243,10 @@ async function listVersions(appId: string, platform: string): Promise<Json[]> {
   return versions.data;
 }
 
-async function listBuilds(appId: string): Promise<{ data: Json[]; included: Json[] }> {
-  return getAll(
-    `/v1/builds?filter[app]=${appId}&sort=-uploadedDate&limit=50` +
+/** The newest TestFlight upload, with its pre-release version and beta detail. */
+async function newestBuild(appId: string): Promise<{ data: Json[]; included: Json[] }> {
+  return ascGet(
+    `/v1/builds?filter[app]=${appId}&sort=-uploadedDate&limit=1` +
       `&include=preReleaseVersion,buildBetaDetail` +
       `&fields[builds]=version,processingState,uploadedDate,expirationDate,expired,preReleaseVersion,buildBetaDetail` +
       `&fields[preReleaseVersions]=version,platform` +
@@ -386,6 +353,7 @@ function buildJson(build: CandidateBuild): Json {
     expired: build.expired,
     externalBuildState: build.externalBuildState,
     crashCount: build.crashCount,
+    feedback: build.feedback,
     appTelemetry: build.appTelemetry,
   };
 }
@@ -393,7 +361,7 @@ function buildJson(build: CandidateBuild): Json {
 const REPO_ROOT = path.resolve(import.meta.dir, "../../..");
 
 /** Telemetry from devices that ran the build's source (`testflight/<build>`), over the days it has been out. */
-function readAppTelemetry(build: CandidateBuild, now: Date): AppTelemetry {
+function readAppTelemetry(build: { buildNumber: string; uploadedDate: string }, now: Date): AppTelemetry {
   const rev = spawnSync("git", ["-C", REPO_ROOT, "rev-parse", "--short=12", `testflight/${build.buildNumber}^{commit}`], {
     encoding: "utf8",
   });
@@ -412,22 +380,22 @@ function readAppTelemetry(build: CandidateBuild, now: Date): AppTelemetry {
 // MARK: - Main
 
 function printHelp(): void {
-  console.log(`app-store-candidate.ts — Read-only pick of the newest TestFlight build ready for the App Store.
+  console.log(`app-store-candidate.ts — Read-only check of the week's TestFlight build for the App Store.
 
 Usage:
   bun scripts/release/apple/app-store-candidate.ts [options]
 
 Options:
   --min-days <n>     Minimum days since upload (default: ${DEFAULT_MIN_DAYS})
-  --allow-crashes    Accept a build with TestFlight crashes
   --bundle-id <id>   App bundle id (default: ${DEFAULT_BUNDLE_ID})
   --json             Print JSON output
   --help, -h         Show this help
 
-Eligible: VALID, not expired, external build state IN_BETA_TESTING, uploaded at
-least --min-days ago, marketing version newer than the live App Store version,
-no betaBuildUsages crashes, and app telemetry from devices that ran exactly this
-build with no app SLO over (no data is not a pass).
+The week's build is the newest upload. Quiet: its version is not newer than the
+live App Store version. Ready: VALID, not expired, external IN_BETA_TESTING,
+uploaded at least --min-days ago, no TestFlight crashes or feedback, and app
+telemetry from devices that ran exactly this build with no app SLO over (no data
+is not a pass). Anything else holds it.
 `);
 }
 
@@ -469,7 +437,6 @@ async function main(): Promise<void> {
 
   const bundleId = typeof options["bundle-id"] === "string" ? options["bundle-id"] : DEFAULT_BUNDLE_ID;
   const jsonOut = options.json === true;
-  const allowCrashes = options["allow-crashes"] === true;
   const minDays = Number(typeof options["min-days"] === "string" ? options["min-days"] : DEFAULT_MIN_DAYS);
   if (!Number.isFinite(minDays) || minDays < 0) die("--min-days must be a non-negative number.");
 
@@ -480,51 +447,31 @@ async function main(): Promise<void> {
   const liveVersionString = live ? String(live.attributes?.versionString ?? "") : null;
   const attention = versions.filter(needsAttention);
 
-  const builds = await listBuilds(app.id);
-  const preRelease = new Map(
-    builds.included
-      .filter((resource: Json) => resource.type === "preReleaseVersions")
-      .map((resource: Json) => [resource.id, resource]),
-  );
-  const details = new Map(
-    builds.included
-      .filter((resource: Json) => resource.type === "buildBetaDetails")
-      .map((resource: Json) => [resource.id, resource]),
-  );
-  const rows: CandidateBuild[] = builds.data.map((build: Json) => {
-    const pre = preRelease.get(build.relationships?.preReleaseVersion?.data?.id);
-    const detail = details.get(build.relationships?.buildBetaDetail?.data?.id);
-    return {
-      id: build.id,
-      buildNumber: String(build.attributes?.version ?? ""),
-      marketingVersion: String(pre?.attributes?.version ?? ""),
-      uploadedDate: String(build.attributes?.uploadedDate ?? ""),
-      processingState: String(build.attributes?.processingState ?? "UNKNOWN"),
-      expired: build.attributes?.expired === true,
-      externalBuildState: String(detail?.attributes?.externalBuildState ?? "UNKNOWN"),
-      crashCount: 0,
-      appTelemetry: null,
-    };
-  });
-
-  const optionsForSelection = { minDays, allowCrashes, now };
-  // Read crash metrics only for builds that pass every other gate; those metrics
-  // are one request per build and most builds fail an earlier gate.
-  const preliminary = selectAppStoreCandidate(rows, liveVersionString, {
-    ...optionsForSelection,
-    allowCrashes: true,
-    requireAppTelemetry: false,
-  });
-  for (const choice of preliminary.considered) {
-    if (choice.reasons.length === 0) {
-      choice.build.crashCount = await buildCrashCount(choice.build.id);
-      choice.build.appTelemetry = readAppTelemetry(choice.build, now);
-    }
-  }
-  const selection = selectAppStoreCandidate(rows, liveVersionString, optionsForSelection);
-
-  const feedbackTarget = selection.winner ?? rows[0] ?? null;
-  const feedback = feedbackTarget ? await buildFeedback(app.id, feedbackTarget.id) : null;
+  const newest = await newestBuild(app.id);
+  const raw = newest.data[0] ?? null;
+  const pre = (newest.included ?? []).find((r: Json) => r.type === "preReleaseVersions");
+  const detail = (newest.included ?? []).find((r: Json) => r.type === "buildBetaDetails");
+  const marketingVersion = pre ? String(pre.attributes?.version ?? "") : null;
+  const quiet = !raw || isQuietWeek(marketingVersion, liveVersionString);
+  const build: CandidateBuild | null =
+    raw && !quiet
+      ? {
+          id: raw.id,
+          buildNumber: String(raw.attributes?.version ?? ""),
+          marketingVersion: marketingVersion ?? "",
+          uploadedDate: String(raw.attributes?.uploadedDate ?? ""),
+          processingState: String(raw.attributes?.processingState ?? "UNKNOWN"),
+          expired: raw.attributes?.expired === true,
+          externalBuildState: String(detail?.attributes?.externalBuildState ?? "UNKNOWN"),
+          crashCount: await buildCrashCount(raw.id),
+          feedback: await buildFeedback(app.id, raw.id),
+          appTelemetry: readAppTelemetry(
+            { buildNumber: String(raw.attributes?.version ?? ""), uploadedDate: String(raw.attributes?.uploadedDate ?? "") },
+            now,
+          ),
+        }
+      : null;
+  const holds = build ? holdReasons(build, { minDays, now }) : [];
   const liveBuild = live ? await versionBuildNumber(live.id) : null;
   const attentionBuilds = await Promise.all(attention.map((version) => versionBuildNumber(version.id)));
 
@@ -537,7 +484,6 @@ async function main(): Promise<void> {
           platform: DEFAULT_PLATFORM,
           readAt: now.toISOString(),
           minDays,
-          allowCrashes,
           liveVersion: live
             ? {
                 versionString: String(live.attributes?.versionString ?? ""),
@@ -553,25 +499,10 @@ async function main(): Promise<void> {
             appStoreState: version.attributes?.appStoreState ?? null,
             buildNumber: attentionBuilds[index],
           })),
-          candidate: selection.winner ? buildJson(selection.winner) : null,
-          feedback:
-            feedbackTarget && feedback
-              ? {
-                  buildNumber: feedbackTarget.buildNumber,
-                  ...("unavailable" in feedback
-                    ? { unavailable: feedback.unavailable }
-                    : {
-                        crashSubmissions: feedback.crashes,
-                        screenshotSubmissions: feedback.screenshots,
-                        total: feedback.total,
-                      }),
-                }
-              : null,
-          considered: selection.considered.map((choice) => ({
-            ...buildJson(choice.build),
-            eligible: choice.eligible,
-            reasons: choice.reasons,
-          })),
+          quiet,
+          ready: build !== null && holds.length === 0,
+          build: build ? buildJson(build) : null,
+          holds,
         },
         null,
         2,
@@ -597,25 +528,17 @@ async function main(): Promise<void> {
     });
   }
   console.log("");
-  if (feedbackTarget && feedback) console.log(feedbackLine(feedbackTarget.buildNumber, feedback));
-  if (selection.winner) {
-    console.log(`Candidate: build ${selection.winner.buildNumber} (version ${selection.winner.marketingVersion})`);
-  } else {
-    console.log("No eligible TestFlight build.");
+  if (!build) {
+    console.log(
+      `Quiet week: the newest TestFlight build (${raw ? `${raw.attributes?.version}, version ${marketingVersion}` : "none"}) is not newer than the live version.`,
+    );
+    return;
   }
-  if (rows.length) {
-    console.log("");
-    console.log(`TestFlight builds considered (${rows.length}, newest upload first):`);
-    for (const choice of selection.considered) {
-      const build = choice.build;
-      const head =
-        `  build ${build.buildNumber || "?"} (${build.marketingVersion || "?"}), ` +
-        `uploaded ${formatDate(build.uploadedDate)}, external ${build.externalBuildState}`;
-      console.log(
-        choice.eligible ? `${head}: ELIGIBLE` : `${head}: rejected — ${choice.reasons.join("; ")}`,
-      );
-    }
-  }
+  console.log(
+    `Week's build: ${build.buildNumber} (version ${build.marketingVersion}), uploaded ${formatDate(build.uploadedDate)}, external ${build.externalBuildState}`,
+  );
+  console.log(feedbackLine(build.buildNumber, build.feedback));
+  console.log(holds.length ? `HOLD: ${holds.join("; ")}` : "READY for the App Store.");
 }
 
 if (import.meta.main) {

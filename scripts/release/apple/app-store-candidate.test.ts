@@ -2,95 +2,58 @@ import { describe, expect, test } from "bun:test";
 import {
   appTelemetryFromReview,
   compareVersions,
-  selectAppStoreCandidate,
+  holdReasons,
+  isQuietWeek,
   type CandidateBuild,
-  type CandidateOptions,
 } from "./app-store-candidate";
 
-const NOW = new Date("2026-12-12T12:00:00Z");
+const NOW = new Date("2026-12-14T17:00:00Z"); // Monday 09:00 Pacific
 
 function build(overrides: Partial<CandidateBuild> = {}): CandidateBuild {
   return {
-    id: "build-64",
-    buildNumber: "64",
-    marketingVersion: "1.3",
-    uploadedDate: "2026-12-01T12:00:00Z",
+    id: "build-70",
+    buildNumber: "70",
+    marketingVersion: "1.2.1",
+    uploadedDate: "2026-12-11T16:00:00Z", // Friday 08:00 Pacific
     processingState: "VALID",
     expired: false,
     externalBuildState: "IN_BETA_TESTING",
     crashCount: 0,
+    feedback: { crashes: 0, screenshots: 0, total: 0 },
     appTelemetry: { commit: "d3d74d73327d", clientEvents: 1000, over: [] },
     ...overrides,
   };
 }
 
-const options: CandidateOptions = { minDays: 3, allowCrashes: false, now: NOW };
+const holds = (overrides: Partial<CandidateBuild> = {}) => holdReasons(build(overrides), { minDays: 2, now: NOW });
 
-function select(builds: CandidateBuild[], liveVersion = "1.2", overrides: Partial<CandidateOptions> = {}) {
-  return selectAppStoreCandidate(builds, liveVersion, { ...options, ...overrides });
-}
-
-describe("App Store candidate selection", () => {
-  test("rejects a build uploaded less than the minimum days ago", () => {
-    const selection = select([build({ uploadedDate: "2026-12-11T12:00:00Z" })]);
-
-    expect(selection.winner).toBeNull();
-    expect(selection.considered[0].eligible).toBeFalse();
-    expect(selection.considered[0].reasons.join("; ")).toContain("needs at least 3");
+describe("the week's App Store build", () => {
+  test("Friday's clean build is ready on Monday", () => {
+    expect(holds()).toEqual([]);
   });
 
-  test("rejects TestFlight crashes unless --allow-crashes is set", () => {
-    const selection = select([build({ crashCount: 2 })]);
-    expect(selection.winner).toBeNull();
-    expect(selection.considered[0].reasons.join("; ")).toContain("2 TestFlight crash");
-
-    const allowed = select([build({ crashCount: 2 })], "1.2", { allowCrashes: true });
-    expect(allowed.winner?.buildNumber).toBe("64");
-  });
-
-  test("rejects a build that is not externally approved", () => {
-    const selection = select([build({ externalBuildState: "READY_FOR_BETA_SUBMISSION" })]);
-
-    expect(selection.winner).toBeNull();
-    expect(selection.considered[0].reasons.join("; ")).toContain("IN_BETA_TESTING");
-  });
-
-  test("rejects a marketing version that is not newer than the live version", () => {
-    const same = select([build({ marketingVersion: "1.2" })], "1.2");
-    const older = select([build({ marketingVersion: "1.1.9" })], "1.2");
-
-    expect(same.winner).toBeNull();
-    expect(same.considered[0].reasons.join("; ")).toContain("not newer than live 1.2");
-    expect(older.winner).toBeNull();
-    expect(older.considered[0].reasons.join("; ")).toContain("not newer than live 1.2");
-  });
-
-  test("newest eligible build wins, comparing versions numerically and then build number", () => {
-    const selection = select([
-      build({ id: "old-version-high-build", buildNumber: "80", marketingVersion: "1.2.2" }),
-      build({ id: "new-version-low-build", buildNumber: "70", marketingVersion: "1.10" }),
-      build({ id: "newest-build", buildNumber: "71", marketingVersion: "1.10" }),
-      build({ id: "too-new", buildNumber: "90", marketingVersion: "1.11", uploadedDate: "2026-12-11T12:00:00Z" }),
-    ]);
-
-    expect(selection.winner?.id).toBe("newest-build");
-    expect(selection.considered.filter((choice) => choice.eligible).map((choice) => choice.build.id)).toEqual([
-      "old-version-high-build",
-      "new-version-low-build",
-      "newest-build",
-    ]);
+  test("a week with nothing newer than the live version is quiet", () => {
+    expect(isQuietWeek("1.2", "1.2")).toBe(true);
+    expect(isQuietWeek(null, "1.2")).toBe(true);
+    expect(isQuietWeek("1.2.1", "1.2")).toBe(false);
     expect(compareVersions("1.10", "1.9")).toBeGreaterThan(0);
-    expect(compareVersions("1.2", "1.2.0")).toBe(0);
+  });
+
+  test("crashes, feedback, review state and a short soak each hold it", () => {
+    expect(holds({ crashCount: 2 }).join("; ")).toContain("2 TestFlight crash(es)");
+    expect(holds({ feedback: { crashes: 0, screenshots: 1, total: 1 } }).join("; ")).toContain("1 TestFlight feedback");
+    expect(holds({ feedback: { unavailable: "403" } }).join("; ")).toContain("feedback unreadable");
+    expect(holds({ externalBuildState: "WAITING_FOR_BETA_REVIEW" }).join("; ")).toContain("not IN_BETA_TESTING");
+    expect(holds({ uploadedDate: "2026-12-14T08:00:00Z" }).join("; ")).toContain("needs at least 2");
   });
 
   test("no app telemetry from the build is never a pass", () => {
-    const none = select([build({ appTelemetry: { commit: "abc", clientEvents: 0, over: [] } })]);
-    const unread = select([build({ appTelemetry: { unavailable: "no testflight/64 tag names its source commit" } })]);
-
-    expect(none.winner).toBeNull();
-    expect(none.considered[0].reasons.join("; ")).toContain("no data is not a pass");
-    expect(unread.winner).toBeNull();
-    expect(unread.considered[0].reasons.join("; ")).toContain("no testflight/64 tag");
+    expect(holds({ appTelemetry: { commit: "abc", clientEvents: 0, over: [] } }).join("; ")).toContain(
+      "no data is not a pass",
+    );
+    expect(holds({ appTelemetry: { unavailable: "no testflight/70 tag names its source commit" } }).join("; ")).toContain(
+      "no testflight/70 tag",
+    );
   });
 
   test("an app SLO over on the build holds it; a server SLO over does not", () => {
@@ -104,9 +67,6 @@ describe("App Store candidate selection", () => {
     };
     const telemetry = appTelemetryFromReview("d3d74d73327d", review);
     expect(telemetry).toEqual({ commit: "d3d74d73327d", clientEvents: 900, over: ["app.timeline_apply.duration_ms"] });
-
-    const held = select([build({ appTelemetry: telemetry })]);
-    expect(held.winner).toBeNull();
-    expect(held.considered[0].reasons.join("; ")).toContain("app SLO over on this build: app.timeline_apply.duration_ms");
+    expect(holds({ appTelemetry: telemetry })).toEqual(["app SLO over on this build: app.timeline_apply.duration_ms"]);
   });
 });
