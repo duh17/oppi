@@ -1,15 +1,16 @@
 /**
- * Built-in plugin (off by default): the `fresh_start` tool, which starts a new model context in
- * the same session and conversation. The agent writes a hand-off; pi-durable writes it as a
- * `pi.reset` entry and continues the run in the new context (the tool result's `handoff`
- * control). Children, report-backs, schedules, pins and plugin documents stay keyed on the
- * conversation, so nothing goes stale.
+ * Built-in plugin (off by default): the `fresh_start` tool and `/handoff` slash command, which
+ * start a new model context in the same session and conversation. The agent writes a hand-off;
+ * pi-durable writes it as a `pi.reset` entry and continues the run in the new context (the tool
+ * result's `handoff` control). Children, report-backs, schedules, pins and plugin documents stay
+ * keyed on the conversation, so nothing goes stale.
  *
  * A request must never be dropped: the run's inputs that have no answer yet are appended to the
  * hand-off verbatim, whatever the agent wrote. A saved Agent selects it by naming `fresh-start`
  * in its plugins.
  */
 import {
+  defineCommand,
   defineExtension,
   definePlugin,
   defineTool,
@@ -154,10 +155,25 @@ const freshStart = defineTool({
   },
 });
 
+const handoff = defineCommand({
+  name: "handoff",
+  description: "Start fresh with a hand-off the agent writes",
+  prompt(args) {
+    const base =
+      "Start fresh: write a hand-off for a new context (what you are doing and why, decisions " +
+      "made and decisions waiting on the owner, open threads with their session ids or paths, " +
+      "and the next step) and call the `fresh_start` tool with it. Do nothing else first. Once " +
+      "you have started fresh, this request is done: carry on with the next step.";
+    const note = args.trim();
+    return note ? `${base}\n\nThe owner adds: ${note}` : base;
+  },
+});
+
 export const FreshStart = defineExtension({
   name: "fresh-start",
   runtimes: ["host", "sandbox"],
   tools: [freshStart],
+  commands: [handoff],
 });
 
 /** The plugin. */

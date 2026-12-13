@@ -1,6 +1,7 @@
 import { defineFacet, defineRegistry, type Facet, type Principal } from "@earendil-works/chord";
 import type { Extension, RegistrySnapshot, ToolRegistration } from "@earendil-works/pi-durable";
 import { Images, type PluginImage } from "./plugin-images.js";
+import { defineCommand, pluginCommands, type PluginCommand } from "./plugin-commands.js";
 import { ServerDocs, type ServerDoc } from "./plugin-server-docs.js";
 import {
   pluginRuntimes,
@@ -401,6 +402,8 @@ export type { ServerSkillDetail, ServerSkillSummary } from "./server-resource-se
 export type { ProjectTrustState } from "./types/workspace.js";
 
 export type { PluginExtensionSelection, PluginRuntime } from "./plugin-runtimes.js";
+/** Prompt-expanding slash commands a durable plugin declares on `defineExtension({ commands })`. */
+export { defineCommand, type PluginCommand };
 /** Views: pages of rows a plugin computes, listed at a placement (built-in plugins only). */
 export type { ViewConversation, ViewSubmitDraft } from "./plugin-view-conversation.js";
 export type { AppPlace } from "./plugin-view-validation.js";
@@ -497,31 +500,37 @@ export { defineImage, Images, type PluginImage } from "./plugin-images.js";
 /** A message's typed text without the context block the server puts before it for the model. */
 export { stripPromptContext } from "./prompt-context.js";
 
-/** A durable extension with the runtimes whose sessions may select it and how it is selected. */
+/** A durable extension with the runtimes whose sessions may select it, how it is selected, and any slash commands it declares. */
 export interface PluginExtension<
   Tool extends ToolRegistration = ToolRegistration,
 > extends Extension<Tool> {
   readonly runtimes: readonly PluginRuntime[];
   readonly selection: PluginExtensionSelection;
+  readonly commands?: readonly PluginCommand[];
 }
 
 /**
- * pi-durable's `defineExtension`, plus `runtimes` (by default `["host"]`) and `selection` (by
- * default `"default"`). Code always runs in the server process; list `"sandbox"` only when every
- * command and file access goes through `api.env`. Set `selection: "named"` so the extension loads
- * only in sessions whose saved Agent names it in `capabilities.plugins`.
+ * pi-durable's `defineExtension`, plus `runtimes` (by default `["host"]`), `selection` (by
+ * default `"default"`), and optional `commands` (prompt-expanding slash commands listed and
+ * expanded in sessions that select the extension). Code always runs in the server process; list
+ * `"sandbox"` only when every command and file access goes through `api.env`. Set
+ * `selection: "named"` so the extension loads only in sessions whose saved Agent names it in
+ * `capabilities.plugins`.
  * @public
  */
 export function defineExtension<Tool extends ToolRegistration = ToolRegistration>(
   extension: Extension<Tool> & {
     readonly runtimes?: readonly PluginRuntime[];
     readonly selection?: PluginExtensionSelection;
+    readonly commands?: readonly PluginCommand[];
   },
 ): PluginExtension<Tool> {
+  const commands = pluginCommands(extension.commands);
   return {
     ...extension,
     runtimes: pluginRuntimes(extension.runtimes),
     selection: pluginSelection(extension.selection),
+    ...(commands ? { commands } : {}),
   };
 }
 

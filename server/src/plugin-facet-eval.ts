@@ -19,6 +19,7 @@ import { createJiti } from "jiti";
 import * as oppiV1 from "./oppi-v1.js";
 import { Extensions } from "./oppi-v1.js";
 import * as oppiV1Schema from "./oppi-v1-schema.js";
+import { pluginCommands } from "./plugin-commands.js";
 import { Views } from "./plugin-views.js";
 import {
   pluginRuntimes,
@@ -116,7 +117,12 @@ export function contributionOf(facet: Facet<chord.Principal>): {
   const problem = notAnExtension(contributed);
   if (problem)
     throw new Error(`Its contribution is not a durable extension (defineExtension): ${problem}`);
-  const extension = contributed as Extension & { runtimes?: unknown; selection?: unknown };
+  const extension = contributed as Extension & {
+    runtimes?: unknown;
+    selection?: unknown;
+    commands?: unknown;
+  };
+  pluginCommands(extension.commands);
   return {
     extension,
     runtimes: pluginRuntimes(extension.runtimes),
@@ -129,7 +135,15 @@ function notAnExtension(value: unknown): string | undefined {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return "not an object";
   const record = value as Record<string, unknown>;
   if (typeof record.name !== "string" || !record.name.trim()) return "it has no name";
-  for (const key of ["tools", "sections", "hooks", "wraps", "tasks", "surfaces"] as const)
+  for (const key of [
+    "tools",
+    "sections",
+    "hooks",
+    "wraps",
+    "tasks",
+    "surfaces",
+    "commands",
+  ] as const)
     if (record[key] !== undefined && !Array.isArray(record[key]))
       return `its \`${key}\` is not an array`;
   return undefined;

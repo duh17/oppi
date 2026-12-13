@@ -102,6 +102,8 @@ describe("oppi/v1 published types", () => {
     );
     files["guide-server-doc.ts"] =
       /### State for the whole server\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(plugins)![1]!;
+    files["guide-slash-command.ts"] =
+      /## Add a slash command\n[\s\S]*?```ts\n([\s\S]*?)```/.exec(plugins)![1]!;
     // Real types, not `any`: each misuse below must be an error for its expectation to hold.
     files["misuse.ts"] = [
       'import { chat, defineView, definePlugin, serverMenu } from "oppi/v1";',

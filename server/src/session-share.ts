@@ -11,7 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawn } from "node:child_process";
 
-import type { AgentBackend } from "./agent-backend.js";
+import type { AgentBackend, SessionCommandList } from "./agent-backend.js";
 
 type ShareSessionSource = Pick<
   AgentBackend,
@@ -251,7 +251,7 @@ class ShareAvailability {
 export const shareAvailability = new ShareAvailability();
 
 /** The `/share` command a session lists while this server can publish a share. */
-export function shareCommands(): ReturnType<AgentBackend["commands"]>["commands"] {
+export function shareCommands(): SessionCommandList["commands"] {
   return shareAvailability.available()
     ? [
         {

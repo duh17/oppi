@@ -719,4 +719,52 @@ describe("plugin host", () => {
     expect(wakes).toBe(2);
     stop();
   });
+
+  it("loads plugin slash commands, refuses reserved built-in names, and rejects duplicate command names", async () => {
+    const commandFacet = (extension: string, commandName: string) =>
+      [
+        'import { defineCommand, defineExtension, definePlugin } from "oppi/v1";',
+        `const cmd = defineCommand({ name: ${JSON.stringify(commandName)}, description: "Run it", prompt: (args) => args || "go" });`,
+        `export default definePlugin({ extension: defineExtension({ name: ${JSON.stringify(extension)}, commands: [cmd] }) });`,
+      ].join("\n");
+
+    const f = fixture({ builtIns: ["./core"], required: ["core"] });
+    plugin(join(f.builtInDir, "core"), "core", facet("core", []));
+    plugin(join(f.agentDir, "plugins/good"), "good", commandFacet("good", "ship"));
+    plugin(join(f.agentDir, "plugins/zed"), "zed", commandFacet("zed", "ship"));
+    plugin(
+      join(f.agentDir, "plugins/bad-reload"),
+      "bad-reload",
+      commandFacet("bad-reload", "reload"),
+    );
+    plugin(
+      join(f.agentDir, "plugins/bad-compact"),
+      "bad-compact",
+      commandFacet("bad-compact", "compact"),
+    );
+    plugin(join(f.agentDir, "plugins/bad-share"), "bad-share", commandFacet("bad-share", "share"));
+    plugin(
+      join(f.agentDir, "plugins/bad-skill"),
+      "bad-skill",
+      commandFacet("bad-skill", "skill:release-notes"),
+    );
+
+    const report = await f.host.load();
+    const errors = Object.fromEntries(report.errors.map((issue) => [issue.plugin, issue.message]));
+
+    expect(f.installed()).toContain("good");
+    expect(f.installed()).not.toContain("zed");
+    expect(f.installed()).not.toContain("bad-reload");
+    expect(f.installed()).not.toContain("bad-compact");
+    expect(f.installed()).not.toContain("bad-share");
+    expect(f.installed()).not.toContain("bad-skill");
+    expect(errors).toEqual({
+      zed: 'Command "ship" is taken by plugin "good"',
+      "bad-reload": 'Plugin command "reload" is reserved for a built-in slash command',
+      "bad-compact": 'Plugin command "compact" is reserved for a built-in slash command',
+      "bad-share": 'Plugin command "share" is reserved for a built-in slash command',
+      "bad-skill":
+        'Plugin command "skill:release-notes": a name is lowercase letters, digits and "-", starting with a letter',
+    });
+  });
 });

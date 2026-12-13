@@ -29,13 +29,13 @@ In the Agents editor, a package with only `server.ts` can be chosen once the Age
 
 `definePlugin` accepts:
 
-- `extension` — tools, prompt sections, hooks, and tasks from `defineExtension`. Its `name` is the enable/disable switch (`oppi extensions disable <name>`).
+- `extension` — tools, slash commands, prompt sections, hooks, and tasks from `defineExtension`. Its `name` is the enable/disable switch (`oppi extensions disable <name>`).
 - `dataSources` *(optional)* — read-only [data sources](data-sources.md) for documents (`defineDataSource`). Follows `extension`'s switch.
 - `views` *(optional)* — native app pages and chat drawers (`defineView`, see [Views](views.md)). A view-only plugin may omit `extension` and stays always on.
 - `images` *(optional)* — PNG or WebP files its views' rows show as icons (`defineImage`, see [Images](views.md#images)). The server keeps them while the plugin is loaded.
 - `serverDocs` *(optional)* — state for the whole server (`defineServerDoc`, see [Keep state](#keep-state)), kept in the plugin's own folder.
 
-Tools, tasks, hooks, and documents come from [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable#readme). `oppi/v1` re-exports that API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `definePlugin`, data sources, views, images, and `oppiHost()`. `oppi/v1/schema` holds schema builders. If your plugin needs startup code on load, use `defineFacet` instead of `definePlugin`.
+Tools, tasks, hooks, and documents come from [pi-durable](https://github.com/earendil-works/pi/tree/main/packages/durable#readme). `oppi/v1` re-exports that API (`defineTool`, `defineTask`, `hook`, `section`, `defineDoc`) and adds `definePlugin`, `defineCommand`, data sources, views, images, and `oppiHost()`. `oppi/v1/schema` holds schema builders. If your plugin needs startup code on load, use `defineFacet` instead of `definePlugin`.
 
 ## Examples
 
@@ -98,8 +98,37 @@ export default definePlugin({
 ```
 
 - `runtimes` defaults to `["host"]`. Add `"sandbox"` only when all commands and file access go through `api.env`.
-- `selection` defaults to `"default"`. Set `selection: "named"` so the extension's tools and chat views load only in sessions whose saved Agent names it in `capabilities.plugins`—never in plain sessions or in child sessions copying a parent without a saved Agent. Turning the plugin off (`oppi extensions disable <name>`) still removes it everywhere.
+- `selection` defaults to `"default"`. Set `selection: "named"` so the extension's tools, slash commands, and chat views load only in sessions whose saved Agent names it in `capabilities.plugins`—never in plain sessions or in child sessions copying a parent without a saved Agent. Turning the plugin off (`oppi extensions disable <name>`) still removes it everywhere.
 - `obj()` rejects undeclared arguments unless you pass `{ open: true }`.
+
+## Add a slash command
+
+Declare prompt-expanding slash commands on `defineExtension({ commands })` with `defineCommand` (or `{ name, description, prompt }`):
+
+```ts
+import { defineCommand, defineExtension, definePlugin } from "oppi/v1";
+
+const review = defineCommand({
+  name: "review",
+  description: "Review uncommitted changes before committing",
+  prompt(args) {
+    const base = "Inspect `git diff` and summarize bugs, missing tests, or risky edge cases.";
+    return args ? `${base}\n\nFocus on: ${args}` : base;
+  },
+});
+
+export default definePlugin({
+  extension: defineExtension({
+    name: "acme-review",
+    runtimes: ["host", "sandbox"],
+    commands: [review],
+  }),
+});
+```
+
+- **Session scope:** a command appears in the composer's slash list (`source: "extension"`) and expands only in durable sessions that select its extension.
+- **Expansion:** `/name` or `/name <args>` expands into the string `prompt(args)` returns (`args` is trimmed; `prompt` may be async) before the message is placed for the model, following the same prompt path as `/skill:*` (including steer and follow-up while a turn runs). The chat shows the expanded text as the user's message.
+- **Names:** lowercase letters, digits, and `-`, starting with a letter. `reload`, `compact`, `share`, and `review-comments` belong to built-in commands; a reserved, malformed, or duplicate name fails the plugin's load.
 
 ### Type-checking
 
@@ -333,6 +362,6 @@ const callId = streams?.showOnRunningCall({ name: "browser", label: "Browser" })
 - **Session scope:** enabled plugins with `selection: "default"` (the default) load in every durable session matching their `runtimes`. Plugins with `selection: "named"` load their tools and chat views only where a saved [Agent](../agents.md#tools) explicitly names them in `capabilities.plugins`, and are dropped when a child session without a saved Agent copies its parent. Saved Agents always load only the plugins they list.
 - **View messages:** when a chat view action calls `conversation.submit({ text, requestId }, context)` ([Chat views](views.md#rules-for-chat-views)), the server stamps a `view` message origin (`{ kind: "view", sessionId, name, intent: "message", view }`) and prefixes a model-only header (`From the <name> view:`) hidden from display by `textOffset`. The app draws it as a message from the view with no session link, never as the person's own bubble.
 - **Allowed imports:** `server.ts` may import only `oppi/v1`, `oppi/v1/schema`, `node:*`, files inside its own folder, and packages listed in its own `dependencies`/`optionalDependencies` (never `@earendil-works/*`). Type-only imports (`import type`) are exempt. Include `server.ts` and all local imports in `package.json` `files`.
-- **Name collisions:** duplicate extension, tool, or view names fail the newcomer—except an owner plugin may override a non-core built-in by reusing its extension or tool name.
+- **Name collisions:** duplicate extension, tool, command, or view names fail the newcomer—except an owner plugin may override a non-core built-in by reusing its extension or tool name.
 - **Toggle or remove:** `oppi extensions enable|disable <name>` turns a plugin on or off (disabling one of your plugins unloads its code completely until enabled again); `oppi extensions remove|restore <name>` unloads or restores a built-in completely.
 - **Prompt preview:** the **Extensions** page displays a prompt section's text only when its `render` is synchronous and ignores `input`/`context`.

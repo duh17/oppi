@@ -65,7 +65,7 @@ import {
 } from "./agent-capabilities.js";
 import { mcpServerFacts } from "./durable-mcp.js";
 import { computeCacheWaste, type CacheMissModelPriceSource } from "./cache-miss.js";
-import type { AgentBackend } from "./agent-backend.js";
+import type { AgentBackend, SessionCommandList } from "./agent-backend.js";
 import { extensionNameForAllowlist } from "./extension-loader.js";
 import {
   addUsageToModelBreakdown,
@@ -172,7 +172,7 @@ export function toCommandLocation(
   return undefined;
 }
 
-type SessionCommandDescriptor = ReturnType<AgentBackend["commands"]>["commands"][number];
+type SessionCommandDescriptor = SessionCommandList["commands"][number];
 
 /** `prompt`: the system prompt the panel's Whole prompt shows, which the window's split counts. */
 function collectSessionContextComposition(
@@ -1937,7 +1937,7 @@ export class SdkBackend implements AgentBackend {
     return this.piSession.navigateTree(targetId, options);
   }
 
-  commands(): ReturnType<AgentBackend["commands"]> {
+  async commands(): Promise<SessionCommandList> {
     return collectSessionCommands(this.piSession);
   }
 

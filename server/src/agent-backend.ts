@@ -52,6 +52,17 @@ export type CardActionResult = {
   continued: boolean;
 };
 
+/** The slash commands a session lists in the composer (`get_commands`). */
+export type SessionCommandList = {
+  commands: Array<{
+    name: string;
+    description?: string;
+    source: "builtin" | "extension" | "prompt" | "skill";
+    location?: "user" | "project" | "path";
+    path?: string;
+  }>;
+};
+
 export interface AgentBackend {
   readonly isDisposed: boolean;
   readonly isStreaming: boolean;
@@ -230,15 +241,7 @@ export interface AgentBackend {
     aborted?: boolean;
     summaryEntry?: BranchSummaryEntry;
   }>;
-  commands(): {
-    commands: Array<{
-      name: string;
-      description?: string;
-      source: "builtin" | "extension" | "prompt" | "skill";
-      location?: "user" | "project" | "path";
-      path?: string;
-    }>;
-  };
+  commands(): Promise<SessionCommandList>;
   exportToHtml(outputPath: string): Promise<string>;
   compact(customInstructions?: string): Promise<CompactionResult>;
   getEntryRenderers(): LiveEntryRendererSet | undefined;

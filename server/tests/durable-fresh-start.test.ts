@@ -292,4 +292,101 @@ describe("fresh-start plugin", () => {
     });
     await f.manager.stopSession(session.id);
   }, 30_000);
+
+  it("lists /handoff only when selected and expands it with or without a note into fresh_start", async () => {
+    const requests: TranscriptContext[] = [];
+    const record =
+      (step: (request: TranscriptContext) => ReturnType<typeof fauxAssistantMessage>) =>
+      (request: TranscriptContext) => {
+        requests.push(structuredClone(request));
+        return step(request);
+      };
+    const f = await fixture([
+      // 1. Unselected session: `/handoff note` reaches the model verbatim.
+      record(() => fauxAssistantMessage("Verbatim.")),
+      // 2-3. Selected session: `/handoff focus on auth` expands -> model calls fresh_start ->
+      //      model answers in the new context.
+      record(() =>
+        fauxAssistantMessage(
+          [fauxToolCall("fresh_start", { handoff: "Auth migration halfway done." })],
+          { stopReason: "toolUse" },
+        ),
+      ),
+      record(() => fauxAssistantMessage("Continuing with auth.")),
+      // 4. Selected session: `/handoff` with no note expands without `The owner adds:`.
+      record(() => fauxAssistantMessage("Ready to hand off.")),
+    ]);
+
+    const agents = f.storage.getAgentDefinitionStore();
+    const standing = agents.createAgent({
+      name: "Standing",
+      capabilities: { plugins: ["fresh-start"] },
+    });
+    const other = agents.createAgent({ name: "Other", capabilities: { plugins: [] } });
+
+    const runTurn = async (sessionId: string, text: string) => {
+      const ended = new Promise<void>((resolve) => {
+        const unsubscribe = f.manager.subscribe(sessionId, (message: ServerMessage) => {
+          if (message.type !== "agent_end") return;
+          unsubscribe();
+          resolve();
+        });
+      });
+      await f.manager.sendPrompt(sessionId, text);
+      await ended;
+    };
+
+    type CommandList = { commands: Array<{ name: string; description?: string; source: string }> };
+
+    // Plain session: fresh-start is off by default, so /handoff is neither listed nor expanded.
+    const plain = hostSession(f);
+    await f.manager.startSession(plain.session.id, plain.workspace);
+    const plainCommands = (await f.manager.runCommand(plain.session.id, {
+      type: "get_commands",
+    })) as CommandList;
+    expect(plainCommands.commands.map((c) => c.name)).not.toContain("handoff");
+    await runTurn(plain.session.id, "/handoff ignored when unselected");
+    expect(userTexts(requests[0]!)).toEqual(["/handoff ignored when unselected"]);
+    await f.manager.stopSession(plain.session.id);
+
+    // Saved Agent without fresh-start: also does not list /handoff.
+    const without = hostSession(f, other.id);
+    await f.manager.startSession(without.session.id, without.workspace);
+    const withoutCommands = (await f.manager.runCommand(without.session.id, {
+      type: "get_commands",
+    })) as CommandList;
+    expect(withoutCommands.commands.map((c) => c.name)).not.toContain("handoff");
+    await f.manager.stopSession(without.session.id);
+
+    // Saved Agent with fresh-start: lists /handoff with source "extension" and expands it.
+    const selected = hostSession(f, standing.id);
+    await f.manager.startSession(selected.session.id, selected.workspace);
+    const selectedCommands = (await f.manager.runCommand(selected.session.id, {
+      type: "get_commands",
+    })) as CommandList;
+    expect(selectedCommands.commands).toContainEqual({
+      name: "handoff",
+      description: "Start fresh with a hand-off the agent writes",
+      source: "extension",
+    });
+
+    await runTurn(selected.session.id, "/handoff   focus on auth  ");
+    const expandedWithNote = userTexts(requests[1]!)[0]!;
+    expect(expandedWithNote).toContain("fresh_start");
+    expect(expandedWithNote).toContain("The owner adds: focus on auth");
+    expect(expandedWithNote).not.toMatch(/^\/handoff/);
+    // The new context opens with the hand-off, the carried instruction marked done.
+    expect(userTexts(requests[2]!)[0]).toContain("Auth migration halfway done.");
+    expect(userTexts(requests[2]!)[0]).toContain("The owner adds: focus on auth");
+    expect(userTexts(requests[2]!)[0]).toContain("this request is done");
+
+    // No-argument /handoff expands cleanly without an owner note.
+    await runTurn(selected.session.id, "/handoff");
+    const expandedBare = userTexts(requests[3]!).at(-1)!;
+    expect(expandedBare).toContain("fresh_start");
+    expect(expandedBare).not.toContain("The owner adds:");
+    expect(expandedBare).not.toMatch(/^\/handoff/);
+
+    await f.manager.stopSession(selected.session.id);
+  }, 30_000);
 });

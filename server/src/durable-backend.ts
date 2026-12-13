@@ -52,7 +52,12 @@ import {
 } from "./durable-agent.js";
 import { piBaseSystemPrompt, piToolNames, type DurableBasePrompt } from "./pi-global-config.js";
 import { readOppiPromptText } from "./oppi-prompt-texts.js";
-import type { AgentBackend, BackendRunState, CardActionResult } from "./agent-backend.js";
+import type {
+  AgentBackend,
+  BackendRunState,
+  CardActionResult,
+  SessionCommandList,
+} from "./agent-backend.js";
 import { readRequestDisplay, type DurableAgentController } from "./durable-agent-controller.js";
 import { DurableRuntime, type SessionHost } from "./durable-harness.js";
 import { DurableSessionDoc } from "./durable-session-doc.js";
@@ -135,6 +140,7 @@ import { selectBoundExtensions, selectedPackageExtensions } from "./durable-exte
 import { McpToolCache, mcpToolCachePath } from "./mcp-tool-cache.js";
 import { sandboxMcpForWorkspace } from "./sandbox-mcp.js";
 import { expandSkillCommand, loadDurableProjectResources } from "./durable-project-resources.js";
+import { expandPluginCommand, listPluginCommands } from "./plugin-commands.js";
 import {
   compileAgentCapabilities,
   type AgentBuiltinPluginFact,
@@ -1317,8 +1323,12 @@ export class DurableBackend implements AgentBackend {
       throw new Error("clientTurnId uses a reserved durable requestId namespace");
     await this.requireUsableModel();
     const requestId = clientTurnId ?? `${DURABLE_QUEUE_REQUEST_ID_PREFIX}${randomUUID()}`;
-    // The model sees the expanded Skill; queue display keeps what the user typed.
-    const expanded = await expandSkillCommand(message, this.resources, this.readSkillFile);
+    // The model sees the expanded Skill or plugin command; queue display keeps what the user typed.
+    let expanded = await expandSkillCommand(message, this.resources, this.readSkillFile);
+    if (expanded === message && message.startsWith("/")) {
+      const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
+      expanded = await expandPluginCommand(message, agent.extensions);
+    }
     // Context items go first, as a block the transcript hides behind `textOffset`. They are
     // part of the stored user message, so history and retries read what the model read.
     const context = options?.context?.length ? options.context : undefined;
@@ -1833,11 +1843,14 @@ export class DurableBackend implements AgentBackend {
   }
   /**
    * Only what a durable session runs from a slash command: `/compact` and `/share` have
-   * backend commands, `/reload` rebuilds resources, `/skill:*` expands in `prompt`. Fork, new
-   * and resume replace the session's identity, `/tree` is the Session Outline's, and classic
-   * extension and prompt-template commands cannot load, so none of them is advertised.
+   * backend commands, `/reload` rebuilds resources, selected plugins' `commands` and `/skill:*`
+   * expand in `prompt`. Fork, new and resume replace the session's identity, `/tree` is the
+   * Session Outline's, and classic extension and prompt-template commands cannot load, so none
+   * of them is advertised.
    */
-  commands(): ReturnType<AgentBackend["commands"]> {
+  async commands(): Promise<SessionCommandList> {
+    this.assertOpen();
+    const agent = await this.conversation.agent(BACKGROUND_CONTEXT);
     return {
       commands: [
         {
@@ -1851,6 +1864,7 @@ export class DurableBackend implements AgentBackend {
           source: "builtin",
         },
         ...shareCommands(),
+        ...listPluginCommands(agent.extensions),
         ...this.resources.skills.map((skill) => ({
           name: `skill:${skill.name}`,
           description: skill.description,

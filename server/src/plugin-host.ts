@@ -56,6 +56,7 @@ import {
   type HostedSource,
   type DataSourceDefinition,
 } from "./sources.js";
+import { extensionCommands } from "./plugin-commands.js";
 import type { PluginExtensionSelection, PluginRuntime } from "./plugin-runtimes.js";
 import {
   discoverPackage,
@@ -1175,12 +1176,20 @@ export class PluginHost {
   }
 
   private takenByCore(): Taken {
-    const taken: Taken = { names: new Map(), tools: new Map(), tasks: new Map(), views: new Map() };
+    const taken: Taken = {
+      names: new Map(),
+      tools: new Map(),
+      tasks: new Map(),
+      commands: new Map(),
+      views: new Map(),
+    };
     for (const name of this.coreNames) taken.names.set(name, "Oppi");
     for (const task of createRegistry().snapshot().tasks())
       taken.tasks.set(task.definition.name, "pi-durable");
-    for (const extension of [...this.options.core.first, ...this.options.core.afterBuiltIns])
+    for (const extension of [...this.options.core.first, ...this.options.core.afterBuiltIns]) {
       for (const task of extension.tasks ?? []) taken.tasks.set(task.definition.name, "Oppi");
+      for (const command of extensionCommands(extension)) taken.commands.set(command.name, "Oppi");
+    }
     return taken;
   }
 
@@ -1226,6 +1235,10 @@ export class PluginHost {
       const by = taken.tasks.get(name);
       if (by) return `Task "${name}" is taken by ${by}`;
     }
+    for (const command of extensionCommands(extension)) {
+      const by = taken.commands.get(command.name);
+      if (by) return `Command "${command.name}" is taken by ${by}`;
+    }
     return undefined;
   }
 }
@@ -1234,11 +1247,12 @@ export class PluginHost {
 const SECTION_KEY = /^[a-z][a-z0-9_-]*$/;
 const INSTRUCTIONS_KEY = "instructions";
 
-/** Extension names, tool names, task names and view ids, each with who holds it. */
+/** Extension names, tool names, task names, command names and view ids, each with who holds it. */
 type Taken = {
   names: Map<string, string>;
   tools: Map<string, string>;
   tasks: Map<string, string>;
+  commands: Map<string, string>;
   views: Map<string, string>;
 };
 
@@ -1249,6 +1263,8 @@ function take(taken: Taken, plugin: HostedPlugin): void {
   taken.names.set(plugin.extension.name, holder);
   for (const tool of plugin.extension.tools ?? []) taken.tools.set(tool.name, holder);
   for (const task of plugin.extension.tasks ?? []) taken.tasks.set(task.definition.name, holder);
+  for (const command of extensionCommands(plugin.extension))
+    taken.commands.set(command.name, holder);
 }
 
 /** The ids of the views a plugin contributed, as far as they are ids. */
