@@ -7,7 +7,7 @@
 //   lane passed) or `failed` (failed again);
 // - the red-lane ledger `$(git rev-parse --git-common-dir)/oppi/land-queue/red-lanes.jsonl`: one row per
 //   lane that failed in a land-queue batch, with a cause guessed from the lane's output
-//   (`cause_guess`), left for a person or the night triage to confirm (`cause_confirmed`), and the
+//   (`cause_guess`), left for a person to confirm (`cause_confirmed`), and the
 //   folder its logs were copied to (`logs`, `<git common dir>/oppi/land-queue/red-logs/<batch>/<lane>/`),
 //   which outlives the queue's reused scratch worktree;
 // - lane time budgets (dev/testing/lane-budgets.json): over budget is a warning, never a failure.
@@ -560,7 +560,7 @@ export type RedLane = {
   /** Guessed from the lane's output; see cause_evidence. Not a finding. */
   cause_guess: Cause;
   cause_evidence: string | null;
-  /** Set by a person or the night triage once the cause is known: one of the Cause classes, or a short note. */
+  /** Set by a person once the cause is known: one of the Cause classes, or a short note. */
   cause_confirmed: null;
   /** Where keepLaneLogs copied the lane's logs and summaries; null when its output named none. */
   logs: string | null;

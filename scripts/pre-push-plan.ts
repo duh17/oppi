@@ -274,8 +274,8 @@ export type FileChange = { before: string; after: string; hunks: Hunk[] };
  * moved harness file changes what Release sees), and in code under a DEBUG condition: app source
  * counts when a hunk in any pushed range (`changes`) adds or removes a line inside a DEBUG chain, or
  * when its change cannot be read. `addedOrDeleted` comes from `git diff --no-renames --diff-filter=AD`.
- * The night's test-rot run compiles Release at main every night, the backstop for a break this rule
- * does not see (shared code that names a DEBUG-only symbol without touching a DEBUG chain).
+ * A break this rule does not see (shared code that names a DEBUG-only symbol without touching a DEBUG
+ * chain) surfaces at the next TestFlight archive, which compiles Release.
  */
 export function releaseCompileReason(
   changed: Iterable<string>,

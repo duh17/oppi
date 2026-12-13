@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fast pre-push gate. Local work proves compilation/static correctness and runs
-# change-related server tests under Bun (the Node suite runs nightly and in the release gate).
+# change-related server tests under Bun (the Node suite runs in the release gate).
 # No CI runs full coverage: run
 # `cd server && npm run test:gate:ci-coverage` and
 # `clients/apple/scripts/check-coverage.sh`.
@@ -873,8 +873,8 @@ run_harness_gate() {
 
 # The server's only push lane: static checks, the plugins' `bun test` suites, and the Vitest suite
 # under the Bun pinned in server/.bun-version, the runtime the Mac app bundles. The Node suite runs
-# nightly and in the release gate instead (dev/testing/README.md). The pin check comes first so a
-# missing or different Bun fails at once, before the lane waits for the full-suite slot.
+# in the release gate instead (dev/testing/README.md). The pin check comes first so a missing or
+# different Bun fails at once, before the lane waits for the full-suite slot.
 run_server_gate() {
   local lane=server-bun
   (cd "$REPO_ROOT/server" && node scripts/check-bun-version.mjs)
@@ -1293,7 +1293,7 @@ apple_lane() {
       run_cached ios-release run_ios_release_gate
     ) & LANE_PIDS+=("$!"); LANE_NAMES+=("ios-release")
   else
-    echo "[ios-release] not run: no pushed change compiles differently in Release (the nightly test-rot run and the TestFlight archive compile it)"
+    echo "[ios-release] not run: no pushed change compiles differently in Release (the TestFlight archive compiles it)"
   fi
   (
     set +e

@@ -161,7 +161,7 @@ function loadTypes(): TestType[] {
 
 /**
  * A known-flaky test the gate runs without blocking until its owner decides by `expires`. `backlog`
- * is the factory backlog key of the work that fixes or deletes it.
+ * names the task that fixes or deletes it.
  */
 export type QuarantineEntry = { id: string; owner: string; reason: string; addedAt: string; expires: string; backlog: string };
 
