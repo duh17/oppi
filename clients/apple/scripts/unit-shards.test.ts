@@ -1,8 +1,9 @@
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
+import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, shardFlags, shardTests, splitQuarantine, unmatchedSelectors, verdict, withoutQuarantined, type TestType } from "./unit-shards";
+import { failedTestIds, infrastructureFailure, parseTestResults, partition, readFailures, recordWeights, scanTestTypes, shardFlags, shardTests, splitQuarantine, stopHungShard, unmatchedSelectors, verdict, withoutQuarantined, type TestType } from "./unit-shards";
 import { SUBPROCESS_TEST_TIMEOUT_MS } from "./sim-pool-test-support";
 
 // Some tests spawn a Bun or shell child; see sim-pool-test-support.ts for the sizing.
@@ -126,6 +127,22 @@ describe("unit shards", () => {
     expect(weights).toEqual({ MicTests: 2.25, CacheTests: 0 });
   });
 
+  test("a parameterized test costs the sum of its argument cases, though its own duration is their mean", () => {
+    const types: TestType[] = [{ name: "MathTests", display: "Math", tests: 2 }];
+    const arguments_ = (seconds: number[]) => seconds.map((durationInSeconds) => ({ nodeType: "Arguments", durationInSeconds }));
+    const mean = (seconds: number[]) => seconds.reduce((sum, value) => sum + value, 0) / seconds.length;
+    const json = JSON.stringify({
+      testNodes: [{
+        nodeType: "Test Suite",
+        children: [
+          { nodeType: "Test Case", nodeIdentifier: "MathTests/streams(chunk:)", durationInSeconds: mean([13, 2, 0.5]), children: arguments_([13, 2, 0.5]) },
+          { nodeType: "Test Case", nodeIdentifier: "MathTests/plain()", durationInSeconds: 1 },
+        ],
+      }],
+    });
+    expect(recordWeights([json], types)).toEqual({ MathTests: 16.5 });
+  });
+
   test("a shard that ran no tests is an infrastructure failure naming sim-pool's own error, not a test failure", () => {
     const busy = "[sim-pool] All 6 slots (slots 0-5) busy, waiting up to 60s...\nerror: all 6 simulator slots (slots 0-5) are busy or quarantined (waited 60s)\n";
     expect(infrastructureFailure({ code: 1, tests: 0 }, busy)).toBe(
@@ -135,6 +152,8 @@ describe("unit shards", () => {
     expect(infrastructureFailure({ code: 0, tests: 0 }, "")).toBe("the shard exited 0 but ran no tests");
     // A shard that ran tests and failed is a test failure, even with an `error:` line in its output.
     expect(infrastructureFailure({ code: 1, tests: 40 }, "error: something\n")).toBeUndefined();
+    // A shard stopped for hanging is never a test failure, whatever it recorded before it was stopped.
+    expect(infrastructureFailure({ code: 143, tests: 1200, hungAfter: 900 }, "")).toBe("the shard hung: stopped after holding its slot 900s (exit 143, 1200 tests recorded)");
   });
 
   test("the gate verdict keeps test failures and infrastructure failures apart", () => {
@@ -144,6 +163,40 @@ describe("unit shards", () => {
     expect(verdict(["shard-3"], ["shard-1"])).toBe("FAILED (test failures in shard-3; INFRASTRUCTURE failure, no tests ran in shard-1)");
     // A shard whose result cannot be read is never said to have run no tests.
     expect(verdict([], ["shard-1", "shard-3"], ["shard-3"])).toBe("FAILED (INFRASTRUCTURE failure, no tests ran in shard-1; INFRASTRUCTURE failure, result unreadable in shard-3)");
+    // A hung shard is named for that, not for running no tests.
+    expect(verdict([], ["shard-2"], [], ["shard-2"])).toBe("FAILED (INFRASTRUCTURE failure, hung past the shard cap in shard-2)");
+  });
+
+  test("a shard that holds its slot past the cap is stopped, and one still waiting for a slot is left alone", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "unit-shards-"));
+    // Stopping a shard says so; in a gate's log, which echoes this test's output, that line would read like a real hang.
+    const log = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      // `command` stands for sim-pool; `printed` is what it said so far. The cap is 0.5 s, the grace 50 ms: long
+      // enough for a loaded machine to start the shell below before the cap's SIGTERM reaches it.
+      const attempt = async (printed: string, command: string[], observeMs: number) => {
+        const output = join(dir, `shard-${Math.random()}.out`);
+        writeFileSync(output, printed);
+        const child = spawn(command[0], command.slice(1), { stdio: "ignore" });
+        const ended = new Promise<string>((resolve) => child.on("exit", (_, signal) => resolve(signal ?? "exited")));
+        const cap = stopHungShard(child, output, 0.5, "shard-1", 10, 50);
+        const outcome = await Promise.race([ended, new Promise<string>((resolve) => setTimeout(() => resolve("still running"), observeMs))]);
+        const hung = cap.hung();
+        cap.clear();
+        child.kill("SIGKILL");
+        return { outcome, hung };
+      };
+      const slot = "[sim-pool] Acquired slot 2\n";
+      expect(await attempt(slot, ["sleep", "30"], 3_000)).toEqual({ outcome: "SIGTERM", hung: true });
+      // A run that ignores SIGTERM is killed once the grace is over (an ignored signal survives the exec).
+      const deaf = ["sh", "-c", "trap '' TERM; exec sleep 30"];
+      expect(await attempt(slot, deaf, 5_000)).toEqual({ outcome: "SIGKILL", hung: true });
+      // Queued behind other lanes for a slot: not running yet, so not hung however long it waits.
+      expect(await attempt("[sim-pool] All 6 slots (slots 0-5) busy, waiting up to 60s...\n", ["sleep", "30"], 600)).toEqual({ outcome: "still running", hung: false });
+    } finally {
+      log.mockRestore();
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("a shard's test count is its xcresult's, and an unreadable result is reported as such, never as zero tests", () => {

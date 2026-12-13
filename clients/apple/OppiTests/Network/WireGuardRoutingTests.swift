@@ -340,6 +340,17 @@ struct WireGuardRoutingTests {
         let bridge = FakeWireGuardBridge()
         let profile = try makeProfile(allowedIPs: "10.0.0.0/8")
         let coordinator = makeCoordinator(profiles: [profile], bridge: bridge)
+        // Unbound, the route is direct and nothing answers the made-up 10.x host: each list read
+        // would sit out the API's 15 s timeout, three in a row. The client keeps the route it is built
+        // for (`tunnelRoute` follows the host); only its network is replaced, and every read fails at
+        // once, as the bound phase's refused loopback proxy does.
+        let network = TestURLProtocol.routeScope { _ in throw URLError(.notConnectedToInternet) }
+        defer { network.end() }
+        let stubbedSession = URLSessionConfiguration.ephemeral
+        TestURLProtocol.install(in: stubbedSession)
+        coordinator._apiClientFactoryForTesting = { environment, observer in
+            APIClient(environment: environment, configuration: stubbedSession, availabilityObserver: observer)
+        }
         let server = makeServer(host: uniqueHost(), profileId: nil)
         coordinator.serverStore.addOrUpdate(server)
         defer { cleanUp(coordinator, servers: [server]) }

@@ -14,7 +14,13 @@ struct ServerConnectionReconnectTests {
     @Test func threeTransient503sThenAcceptReconnectsWithoutWatchdog() async throws {
         let fixture = try await ReconnectWebSocketFixture.start()
         defer { fixture.stop() }
-        let conn = try await makeLoopbackConnection(fixture)
+        // The three 500 ms waits before the stream's first retries shrink to 10 ms. The fourth stays at
+        // its real 2 s: that attempt is where the stream reports itself unhealthy, and the report's route
+        // recovery needs the time it has in the app to act before the socket is back, which is what
+        // `!isTransportDemoting` and the unchanged retry owner below check.
+        let conn = try await makeLoopbackConnection(fixture) { attempt in
+            attempt < 4 ? 0.01 : WebSocketRecoveryPolicy.reconnectDelay(attempt: attempt)
+        }
         defer { conn.disconnectStream() }
         conn.connectStream()
         #expect(await waitForMainActorCondition(timeout: .seconds(2)) { conn.wsClient?.status == .connected })
@@ -51,8 +57,12 @@ struct ServerConnectionReconnectTests {
         #expect(!conn.route.isTransportDemoting)
     }
 
-    private func makeLoopbackConnection(_ fixture: ReconnectWebSocketFixture) async throws -> ServerConnection {
+    private func makeLoopbackConnection(
+        _ fixture: ReconnectWebSocketFixture,
+        reconnectDelay: ((Int) -> TimeInterval)? = nil
+    ) async throws -> ServerConnection {
         let conn = ServerConnection()
+        conn._focusedStreamReconnectDelayForTesting = reconnectDelay
         conn.route.networkPathType = { "cellular" }
         let credentials = ServerCredentials(host: "127.0.0.1", port: Int(fixture.port), token: "test", name: "Loopback", scheme: .https)
         #expect(await conn.route.configureForUse(credentials: credentials, serverInfoBootstrap: { _, _ in

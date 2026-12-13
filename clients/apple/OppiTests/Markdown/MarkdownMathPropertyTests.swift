@@ -51,7 +51,12 @@ struct MarkdownMathPropertyTests {
 
     @Test(arguments: [1, 7, 64])
     func streamingEveryCorpusDocumentEndsAtTheCanonicalParse(chunk: Int) {
-        for entry in MarkdownCorpus.cases() where !entry.isOrg {
+        // The parser reads a document's open tail again on every chunk, so one byte at a time costs
+        // the document's length squared: 11 s for the 16 KB `>1024 dollars` document, 2.5 s for its 8 KB
+        // twin, and 90 ms for the other 90 together. As in the concatenation test below, the one-byte
+        // run stops at 4 KB; the 7- and 64-byte chunks stream every document whole.
+        let longest = chunk == 1 ? 4_000 : Int.max
+        for entry in MarkdownCorpus.cases() where !entry.isOrg && entry.source.utf8.count < longest {
             Self.expectStreamingMatchesCanonical(entry.source, chunk: chunk, label: entry.name)
         }
     }

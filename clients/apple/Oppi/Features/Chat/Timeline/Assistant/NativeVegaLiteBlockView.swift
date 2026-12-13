@@ -272,7 +272,7 @@ final class NativeVegaLiteBlockView: UIView {
             // settled chart; one that stays unreadable keeps it, and one the
             // server answered for (not there, refused) is not asked again.
             guard case .fallback(let fallback) = outcome, case .unavailable(_, isFinal: false) = fallback.failure else { return }
-            try? await Task.sleep(for: VegaLiteChartLoader.settleDelay)
+            try? await source.resourceAccess.liveSourceClock.sleep(for: VegaLiteChartLoader.settleDelay)
             guard !Task.isCancelled, self.shows(code: code, source: source) else { return }
             let settled = await VegaLiteChartLoader.load(code: code, source: source)
             guard case .chart = settled, !Task.isCancelled, self.shows(code: code, source: source) else { return }

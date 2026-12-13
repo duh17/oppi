@@ -101,8 +101,12 @@ struct AskSilenceWatchdogTests {
     }
 
     @Test func foregroundRecoveryPreservesFocusedAskInCanonicalStore() async {
+        // Recovery reads the lists and the session again. Against the real localhost each read waited
+        // out its timeout (24 s in all); here the server is unreachable and every read fails at once.
+        let network = TestURLProtocol.routeScope { _ in throw URLError(.notConnectedToInternet) }
+        defer { network.end() }
         let conn = ServerConnection()
-        await configureTestConnection(conn, credentials: makeTestCredentials())
+        await configureTestConnection(conn, credentials: makeTestCredentials(), apiClient: makeTestURLProtocolClient(host: "localhost"))
         conn._setActiveSessionIdForTesting("s1")
         conn.sessionStore.upsert(makeTestSession(id: "s1", workspaceId: "w1", status: .busy))
 

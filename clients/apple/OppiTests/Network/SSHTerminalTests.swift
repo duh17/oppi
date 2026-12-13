@@ -693,6 +693,9 @@ struct SSHTerminalTests {
         let channel = try SSHTerminalChannel()
         channel.opened(fixture)
         let grid = SSHTerminalGridView(channel: channel, paste: { _ in }, followChanged: { _ in })
+        // The double-tap window ends the moment a task gets to run it, without leaving the main actor: the
+        // taps' own `now:` says when each came, so the 0.35 s it takes in real time adds nothing here.
+        grid.waitsOutDoubleTapWindow = {}
         grid.tapMode = { mode }
         var opened: [SSHTerminalOpenTarget] = []
         var keyboardRequests = 0
@@ -710,7 +713,9 @@ struct SSHTerminalTests {
         func point(_ column: Int) -> CGPoint {
             CGPoint(x: grid.cellSize.width * (CGFloat(column) + 0.5), y: grid.cellSize.height * 0.5)
         }
-        let settle = Duration.seconds(SSHTerminalTapSequence.doubleTapTimeout + 0.15)
+        /// Runs every task the taps left on the main actor (each runs to its end in one turn, so one
+        /// yield is enough, and two leave margin): what an assertion after it says no action did, none did.
+        func nothingMore() async { for _ in 0..<2 { await Task.yield() } }
         let link = SSHTerminalOpenTarget.path(
             "/Users/alex/oppi/server/src/session-broadcast.ts", line: SourceLineAnchor(startLine: 194, endLine: 194)
         )
@@ -718,16 +723,15 @@ struct SSHTerminalTests {
 
         grid.handleTap(at: point(5), now: 10)
         #expect(opened.isEmpty, "not before a second tap could still come")
-        try await Task.sleep(for: settle)
-        #expect(opened == [link])
+        #expect(await waitForMainActorCondition { opened == [link] })
         #expect(keyboardRequests == 0, "a link tap opens and raises nothing")
 
         grid.handleTap(at: point(22), now: 20)
-        try await Task.sleep(for: settle)
-        #expect(opened == [link, .path("/usr/bin/env")], "a path the terminal resolves opens too")
+        #expect(await waitForMainActorCondition { opened == [link, .path("/usr/bin/env")] }, "a path the terminal resolves opens too")
 
         grid.handleTap(at: point(1), now: 30)
-        try await Task.sleep(for: settle)
+        #expect(await waitForMainActorCondition { keyboardRequests == (showsKeyboard ? 1 : 0) })
+        await nothingMore()
         #expect(opened.count == 2, "plain text opens nothing")
         #expect(keyboardRequests == (showsKeyboard ? 1 : 0))
 
@@ -736,7 +740,7 @@ struct SSHTerminalTests {
         grid.handleTap(at: point(5), now: 40.1)
         grid.handleTap(at: point(1), now: 50)
         grid.handleTap(at: point(1), now: 50.1)
-        try await Task.sleep(for: settle)
+        await nothingMore()
         #expect(opened.count == 2, "a double tap on a link copies instead")
         #expect(keyboardRequests == (showsKeyboard ? 1 : 0), "a double tap raises nothing")
         #expect(UIPasteboard.general.string == "see")
@@ -744,7 +748,7 @@ struct SSHTerminalTests {
         channel.engine.receive(Data("\u{1b}[?1000h\u{1b}[?1006h".utf8))
         grid.handleTap(at: point(5), now: 60)
         grid.handleTap(at: point(1), now: 70)
-        try await Task.sleep(for: settle)
+        await nothingMore()
         #expect(opened.count == 2, "the program takes the click")
         #expect(keyboardRequests == (showsKeyboard ? 1 : 0))
         channel.close(reason: "done")

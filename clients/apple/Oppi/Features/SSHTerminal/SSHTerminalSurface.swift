@@ -198,6 +198,11 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// A single tap's hide, show or open, waiting out the double-tap window
     /// so a double tap copies the word and does none of them.
     private var pendingTapAction: Task<Void, Never>?
+    /// How the grid waits out that window; a test passes one that ends at once, without leaving the
+    /// main actor, so the task it ends runs before the test's next turn.
+    var waitsOutDoubleTapWindow: @MainActor @Sendable () async throws -> Void = {
+        try await Task.sleep(for: .seconds(SSHTerminalTapSequence.doubleTapTimeout))
+    }
     /// Raises the terminal's keyboard for a tap (Tap shows keyboard), the way
     /// the bar's Type in Terminal does. Unset, the grid takes it itself.
     var requestsKeyboard: (() -> Void)?
@@ -843,8 +848,9 @@ final class SSHTerminalGridView: UIView, UITextInput, UIScrollViewDelegate, UIGe
     /// Mouse clicks stay immediate.
     private func afterDoubleTapWindow(_ action: @escaping @MainActor (SSHTerminalGridView) -> Void) {
         cancelTapAction()
+        let waitsOut = waitsOutDoubleTapWindow
         pendingTapAction = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(SSHTerminalTapSequence.doubleTapTimeout))
+            try? await waitsOut()
             guard !Task.isCancelled, let self else { return }
             self.pendingTapAction = nil
             action(self)

@@ -261,8 +261,10 @@ struct ToolCallDocumentTests {
     /// The generic document's Raw reader still pages a sidecar. iOS notebook
     /// rows never build that document, so this drives the document reader directly.
     @Test(arguments: [false, true]) @MainActor func rawReaderLoadsAllSidecarWindowsAndKeepsPreviewWhenUnavailable(_ embeddedBoundary: Bool) async throws {
-        let output = String(repeating: "match\n", count: 30000) + "LAST MATCH\n"
-        let split = 128 * 1024
+        // Two windows, the first cut inside a line, are all the reader pages. Laying out the 180 KB
+        // this once built (30,000 lines, 6 s per argument) proved nothing more.
+        let output = String(repeating: "match\n", count: 300) + "LAST MATCH\n"
+        let split = 1_000
         let first = String(decoding: output.utf8.prefix(split), as: UTF8.self)
         let rest = String(decoding: output.utf8.dropFirst(split), as: UTF8.self)
         let source = ToolOutputSidecarWindowSource(loadFirst: {

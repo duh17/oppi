@@ -727,6 +727,9 @@ struct ChatSessionManagerTests {
         let sockets = ScriptedFocusedWebSocketFactory()
         let connection = ServerConnection()
         connection._focusedWebSocketFactoryForTesting = { request in sockets.makeTransport(for: request) }
+        // The socket connects when this test yields its first frame, after `streamSession` returns:
+        // the wait for it (ten seconds) only runs out here.
+        connection._connectedStreamWaitTimeoutForTesting = .milliseconds(200)
         _ = await configureTestConnection(connection, credentials: makeTestCredentials())
 
         let stream = try #require(await connection.streamSession(sessionId, workspaceId: "w1"))

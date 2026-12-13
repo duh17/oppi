@@ -43,15 +43,16 @@ struct PluginScreenRunningWorkTests {
         PluginScreenViewController(entry: Self.entry, page: "list", title: "", root: root)
     }
 
-    /// Runs the page's passes and lays it out until `ready` holds.
+    /// Runs the page's passes and lays it out until `ready` holds and a row shows, unless the page is
+    /// one `needsRows: false` says shows none (a folded section is only its header).
     @discardableResult
-    private func settle(_ screen: PluginScreenViewController, until ready: @escaping () -> Bool = { true }) async -> Bool {
+    private func settle(_ screen: PluginScreenViewController, needsRows: Bool = true, until ready: @escaping () -> Bool = { true }) async -> Bool {
         await waitForMainActorCondition(timeout: .seconds(3)) {
             screen.setNeedsUpdateProperties()
             screen.updatePropertiesIfNeeded()
             screen.view.window?.layoutIfNeeded()
             screen.collectionView.layoutIfNeeded()
-            return !screen.collectionView.visibleCells.isEmpty && ready()
+            return (!needsRows || !screen.collectionView.visibleCells.isEmpty) && ready()
         }
     }
 
@@ -305,7 +306,7 @@ struct PluginScreenRunningWorkTests {
             return false
         })
         screen.receive(.value(watch: "w", value: .object(fields)))
-        await settle(screen) { screen.dataSource?.snapshot().sectionIdentifiers.first == "finished" }
+        await settle(screen, needsRows: false) { screen.dataSource?.snapshot().sectionIdentifiers.first == "finished" }
         let first = try #require(header("finished", of: screen))
         let chevron = try #require(
             Self.descendants(of: first).compactMap { $0 as? UIImageView }.first { $0.image != nil && !$0.isDescendant(of: controls) }
@@ -795,7 +796,7 @@ struct PluginScreenRunningWorkTests {
                 ]),
             ])]),
         ])))
-        await settle(screen) { self.items(in: "running", of: screen).count == 4 }
+        await settle(screen) { self.items(in: "running", of: screen).count == 5 }
         try #require(views(UIButton.self, id("running", "fresh.detail"), in: screen).first).sendActions(for: .primaryActionTriggered)
         await settle(screen) { !self.views(UIButton.self, self.id("running", "fresh.lint.action"), in: screen).isEmpty }
         screen.tickElapsed(at: now)
@@ -877,7 +878,9 @@ struct PluginScreenRunningWorkTests {
         // note, a card again), then a footnote beside another row (a plain row), each in place.
         for (rows, card) in [([item], true), ([text("body")], false), ([text("footnote")], true), ([text("footnote"), other], false)] {
             screen.receive(.value(watch: "w", value: page(rows)))
-            await settle(screen) { screen.dataSource?.snapshot().itemIdentifiers.count == rows.count }
+            await settle(screen) {
+                screen.dataSource?.snapshot().sectionIdentifiers.contains("main") == true && self.items(in: "main", of: screen).count == rows.count
+            }
             let cell = try #require(drawn())
             #expect((cell is SidebarListCell) == card, "\(type(of: cell)) for \(rows)")
         }

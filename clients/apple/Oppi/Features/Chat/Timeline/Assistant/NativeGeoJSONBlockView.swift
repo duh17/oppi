@@ -185,7 +185,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
                 // settled map; one that stays unreadable keeps it, and one the
                 // server answered for (not there, refused) is not asked again.
                 guard case .unavailable(_, isFinal: false) = failure else { return }
-                try? await Task.sleep(for: VegaLiteChartLoader.settleDelay)
+                try? await access.liveSourceClock.sleep(for: VegaLiteChartLoader.settleDelay)
                 guard !Task.isCancelled, self.shows(embed, access: access) else { return }
                 guard case .success(let settled) = await VegaLiteChartLoader.loadMap(embed, access: access),
                       !Task.isCancelled, self.shows(embed, access: access) else { return }

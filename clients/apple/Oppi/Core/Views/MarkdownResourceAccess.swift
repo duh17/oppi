@@ -1,7 +1,8 @@
 import Foundation
 
-/// The clock live `datasource:` reads keep time by: when an answer was read, and the
-/// wait until a block asks again. Tests inject one they advance by hand.
+/// The clock a document's reads keep time by: when an answer was read, and the waits
+/// until a block asks again (a live source's refresh, a file rewrite's retry and settle).
+/// Tests inject one they advance by hand.
 struct LiveSourceClock: Sendable {
     var now: @Sendable () -> ContinuousClock.Instant = { .now }
     var sleepUntil: @Sendable (ContinuousClock.Instant) async throws -> Void = { due in
@@ -9,6 +10,10 @@ struct LiveSourceClock: Sendable {
     }
 
     static let live = Self()
+
+    func sleep(for duration: Duration) async throws {
+        try await sleepUntil(now().advanced(by: duration))
+    }
 }
 
 /// Source identity plus deferred resource providers for one Markdown document.

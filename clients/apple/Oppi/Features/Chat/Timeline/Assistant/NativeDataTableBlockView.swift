@@ -254,7 +254,7 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
             // settled file; one that stays unreadable keeps it, and one the
             // server answered for (not there, refused) is not asked again.
             guard case .failure(.unavailable(_, isFinal: false)) = result else { return }
-            try? await Task.sleep(for: VegaLiteChartLoader.settleDelay)
+            try? await access.liveSourceClock.sleep(for: VegaLiteChartLoader.settleDelay)
             guard !Task.isCancelled, self.block == next else { return }
             let settled = await VegaLiteChartLoader.loadTable(embed, access: access)
             guard case .success = settled, !Task.isCancelled, self.block == next else { return }

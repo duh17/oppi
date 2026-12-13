@@ -22,14 +22,38 @@ struct VegaLiteReadRaceTests {
     /// A note of the reader's shape: one chart of the file, and the file embedded.
     private var note: String { "# Week\n\n```vega-lite\n\(spec)\n```\n\n![[./training/weekly.csv]]\n" }
 
+    /// The retry waits (250 ms, 1 s) and the settle wait (2 s) pass at once: what the loader asks
+    /// again is what these tests read, never how long the wait takes.
+    private static let waitsPassAtOnce = LiveSourceClock(now: { .now }, sleepUntil: { _ in })
+
+    /// `waitsPassAtOnce`, counting the waits it was asked for: a block that never asks again asks for none.
+    private final class CountingClock: @unchecked Sendable {
+        private let lock = NSLock()
+        private var asked = 0
+        var waits: Int { lock.withLock { asked } }
+        var liveSourceClock: LiveSourceClock {
+            LiveSourceClock(now: { .now }, sleepUntil: { [self] _ in lock.withLock { asked += 1 } })
+        }
+    }
+
+    /// Passes the two waits a failed read makes before it gives up with a card (250 ms, then 1 s),
+    /// each as the loader starts it.
+    private func passRetryWaits(_ clock: ManualLiveSourceClock) async {
+        for retry in VegaLiteChartLoader.retryDelays {
+            #expect(await waitForMainActorCondition(timeout: .seconds(10)) { clock.waiterCount == 1 }, "the loader waits to read again")
+            clock.advance(by: retry)
+        }
+    }
+
     /// A workspace of its own per test: the loader's caches are process-wide.
-    private func source(reading file: RewrittenFile) -> VegaLiteChartLoader.Source {
+    private func source(reading file: RewrittenFile, clock: LiveSourceClock = Self.waitsPassAtOnce) -> VegaLiteChartLoader.Source {
         let access = MarkdownResourceAccess(
             identity: .init(serverID: "server-1", workspaceID: UUID().uuidString),
             fetchWorkspaceFile: { _, path, held in
                 guard path == RewrittenFile.path else { throw URLError(.fileDoesNotExist) }
                 return try file.read(at: path, holding: held)
-            }
+            },
+            liveSourceClock: clock
         )
         return VegaLiteChartLoader.Source(resourceAccess: access, sourceDirectory: "dashboards")
     }
@@ -128,14 +152,18 @@ struct VegaLiteReadRaceTests {
     /// A file a write held open long enough to outlast the loader's few reads
     /// shows its card, and the card gives way to the settled file on its own.
     @Test func aCardForAFileThatSettlesLaterGivesWayToIt() async throws {
+        let clock = ManualLiveSourceClock()
         let file = RewrittenFile(failingFirst: 3)
-        let source = source(reading: file)
+        let source = source(reading: file, clock: clock.liveSourceClock)
         let embed = try #require(tableEmbed(source), "the note embeds its table file")
         let table = mounted(embed, access: source.resourceAccess)
         defer { hideTestWindow(table.window) }
 
+        await passRetryWaits(clock)
         let card = await waitForMainActorCondition(timeout: .seconds(10)) { !cards(table.block).isEmpty }
         #expect(card, "every read failed, so the block shows the card")
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { clock.waiterCount == 1 }, "the card waits to ask again")
+        clock.advance(by: VegaLiteChartLoader.settleDelay)
         let drawn = await waitForMainActorCondition(timeout: .seconds(15)) { !grids(table.block).isEmpty }
         #expect(drawn, "the settled file replaces the card without the note being opened again")
         #expect(cards(table.block).isEmpty)
@@ -145,8 +173,9 @@ struct VegaLiteReadRaceTests {
     /// A file the server says is not there is not a race: its card shows at
     /// once, with no second read, then or after the wait.
     @Test func aMissingFileShowsItsCardWithoutAskingAgain() async throws {
+        let clock = CountingClock()
         let file = RewrittenFile(missing: true)
-        let source = source(reading: file)
+        let source = source(reading: file, clock: clock.liveSourceClock)
         let embed = try #require(tableEmbed(source), "the note embeds its table file")
         let table = mounted(embed, access: source.resourceAccess)
         defer { hideTestWindow(table.window) }
@@ -154,7 +183,9 @@ struct VegaLiteReadRaceTests {
         let card = await waitForMainActorCondition(timeout: .seconds(10)) { !cards(table.block).isEmpty }
         #expect(card, "the block shows the missing-file card")
         #expect(file.reads == 1, "a 404 is the answer, not a race")
-        try await Task.sleep(for: VegaLiteChartLoader.settleDelay + .milliseconds(500))
+        // A card that would ask again does so as soon as its wait passes, which is at once here.
+        try await Task.sleep(for: .milliseconds(150))
+        #expect(clock.waits == 0, "a final failure waits for nothing")
         #expect(file.reads == 1, "the card stands without another read")
     }
 
@@ -163,6 +194,7 @@ struct VegaLiteReadRaceTests {
     /// that workspace's data: the first workspace's settled file never draws in
     /// it, and is not asked for again.
     @Test func aReusedChartBlockNeverDrawsTheWorkspaceItLeft() async throws {
+        let clock = ManualLiveSourceClock()
         let left = RewrittenFile(failingFirst: 3)
         let other = RewrittenFile(missing: true)
         let block = NativeVegaLiteBlockView()
@@ -172,17 +204,21 @@ struct VegaLiteReadRaceTests {
         block.frame = CGRect(x: 0, y: 0, width: 390, height: 400)
         window.makeKeyAndVisible()
 
-        block.applyAsChart(code: spec, source: source(reading: left), palette: ThemeID.dark.palette, availableWidth: 390)
+        block.applyAsChart(code: spec, source: source(reading: left, clock: clock.liveSourceClock), palette: ThemeID.dark.palette, availableWidth: 390)
+        await passRetryWaits(clock)
         let card = await waitForMainActorCondition(timeout: .seconds(10)) { !cards(block).isEmpty }
         #expect(card, "every read of the first workspace's file failed, so the block shows its card")
         #expect(left.reads == 3)
+        #expect(await waitForMainActorCondition(timeout: .seconds(10)) { clock.waiterCount == 1 }, "the card waits to ask again")
 
-        block.applyAsChart(code: spec, source: source(reading: other), palette: ThemeID.dark.palette, availableWidth: 390)
+        block.applyAsChart(code: spec, source: source(reading: other, clock: clock.liveSourceClock), palette: ThemeID.dark.palette, availableWidth: 390)
         let reused = await waitForMainActorCondition(timeout: .seconds(10)) { other.reads == 1 && !cards(block).isEmpty }
         #expect(reused, "the reused block shows the other workspace's missing-file card")
+        #expect(clock.waiterCount == 0, "the reuse ended the first card's wait, so it cannot ask again")
 
         // Past the first card's wait, when it would have asked its file again.
-        try await Task.sleep(for: VegaLiteChartLoader.settleDelay + .seconds(1))
+        clock.advance(by: VegaLiteChartLoader.settleDelay)
+        try await Task.sleep(for: .milliseconds(150))
         #expect(left.reads == 3, "the workspace the block left is not asked again")
         #expect(block.accessibilityIdentifier != "vegaLite.chart.open", "no chart of the first workspace's file")
         #expect(!cards(block).isEmpty)

@@ -91,8 +91,9 @@ struct AudioPlayerServiceLifecycleTests {
         #expect(player.isPaused)
         player.beginCaptureInterruption()
         let captureOptions: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .mixWithOthers, .duckOthers]
+        // What capture leaves behind is the category and its options, which is all that is read below;
+        // activating a play-and-record session as well costs 0.6 s of real audio hardware per case.
         try audioSession.setCategory(.playAndRecord, mode: .default, options: captureOptions)
-        try audioSession.setActive(true)
         if captureReleased {
             player.endCaptureInterruption()
             // Mirrors the manager releasing an inactive/paused playback owner.
@@ -455,9 +456,10 @@ struct AudioPlayerServiceLifecycleTests {
 
         let access = MockVoiceInputSystemAccess()
         let captureOptions = VoiceInputAudioRoutePlanner.plan(availableInputs: [], preserveA2DPOutput: true).options
+        // Capture's activation leaves its category and options, the only thing read below; activating the
+        // play-and-record session too costs 0.55 s of real audio hardware per case.
         access.onActivateAudioSession = {
             try? audioSession.setCategory(.playAndRecord, mode: .default, options: captureOptions)
-            try? audioSession.setActive(true)
         }
         let session = MockVoiceSession()
         let provider = MockVoiceProvider(id: .appleModernSpeech, engine: .modernSpeech)

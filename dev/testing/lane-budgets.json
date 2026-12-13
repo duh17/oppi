@@ -1,5 +1,5 @@
 {
-  "unit-full": { "measure": "wall", "seconds": 295 },
+  "unit-full": { "measure": "wall", "seconds": 240 },
   "ui-iphone": { "measure": "median-test", "seconds": 45 },
   "ui-ipad": { "measure": "median-test", "seconds": 45 },
   "server-bun": { "measure": "wall", "seconds": 240 }

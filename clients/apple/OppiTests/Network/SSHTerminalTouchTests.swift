@@ -269,6 +269,7 @@ struct SSHTerminalTouchTests {
         let channel = try SSHTerminalChannel()
         UIPasteboard.general.string = ""
         let grid = SSHTerminalGridView(channel: channel, paste: { _ in }, followChanged: { _ in })
+        grid.waitsOutDoubleTapWindow = {}
         let mounted = try MountedTouchGrid(grid)
         defer { mounted.dismiss(); channel.close(reason: "done") }
         channel.engine.receive(Data("see /usr/local/bin/thing now".utf8))
@@ -281,7 +282,9 @@ struct SSHTerminalTouchTests {
         // Read before anything suspends: suites running beside this one write the general
         // pasteboard too, and could during the wait below.
         #expect(UIPasteboard.general.string == "/usr/local/bin/thing")
-        try await Task.sleep(for: .seconds(SSHTerminalTapSequence.doubleTapTimeout + 0.15))
+        // Tap 1's hide would run as soon as the main actor gets to it, and each task runs to its end in
+        // one turn: two yields run any that survived the second tap.
+        for _ in 0..<2 { await Task.yield() }
         // The grid's own hide, not `isFirstResponder`: another suite's resign can take that.
         #expect(!hidden, "tap 2 must not let tap 1 hide the keyboard")
     }

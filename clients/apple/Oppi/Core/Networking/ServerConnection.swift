@@ -303,6 +303,10 @@ final class ServerConnection {
     /// Test seam: shorten the bounded external-open claim window.
     var _externalSessionOpenClaimWindowForTesting: Duration?
 
+    /// Test seam: the focused stream's wait before reconnect attempt N, in place of the backoff curve
+    /// (500 ms, 500 ms, 500 ms, 2 s, 4 s, 8 s, 15 s, each ±25%).
+    var _focusedStreamReconnectDelayForTesting: ((Int) -> TimeInterval)?
+
     /// Test seam: shorten how long `streamSession` waits for the socket to report connected.
     var _connectedStreamWaitTimeoutForTesting: Duration?
 
@@ -2386,8 +2390,10 @@ extension ServerConnection: ServerRouteHost {
         // succeeds and the exact winning API client is installed.
         #if DEBUG
         let focusedWebSocketFactory = _focusedWebSocketFactoryForTesting
+        let reconnectDelay = _focusedStreamReconnectDelayForTesting ?? WebSocketRecoveryPolicy.reconnectDelay
         #else
         let focusedWebSocketFactory: ((URLRequest) -> PersistentWebSocketTransport)? = nil
+        let reconnectDelay = WebSocketRecoveryPolicy.reconnectDelay
         #endif
         let wsClient = WebSocketClient(
             credentials: credentials,
@@ -2400,7 +2406,7 @@ extension ServerConnection: ServerRouteHost {
             authRenewer: .forSession(httpAuthSession, streamRole: "focused_session"),
             tunnelRoute: route.configuredTunnelRoute,
             reconnectDelay: { [wake = route.wake] in
-                wake.retryDelay(seconds: WebSocketRecoveryPolicy.reconnectDelay(attempt: $0))
+                wake.retryDelay(seconds: reconnectDelay($0))
             },
             webSocketFactory: focusedWebSocketFactory
         )

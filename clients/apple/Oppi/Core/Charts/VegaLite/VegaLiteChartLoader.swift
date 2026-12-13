@@ -1386,7 +1386,7 @@ enum VegaLiteChartLoader {
         var read = await readOnce(url, location: location, source: source, holding: held)
         for delay in retryDelays {
             guard !Task.isCancelled, mayPass(read) else { break }
-            try? await Task.sleep(for: delay)
+            try? await source.resourceAccess.liveSourceClock.sleep(for: delay)
             guard !Task.isCancelled else { break }
             retries += 1
             read = await readOnce(url, location: location, source: source, holding: held)
