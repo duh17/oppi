@@ -302,8 +302,9 @@ describe("StreamingSttProvider", () => {
     provider.feedAudio(Buffer.from([5, 6]));
     vi.advanceTimersByTime(100);
     await flush();
-    // The new session's first text is shown again even when it repeats the old one.
-    expect(updates).toEqual([{ text: "recovered" }, { text: "recovered" }]);
+    // The new session only heard audio from the recreate on: the lost session's text leads it,
+    // and its first text shows even when it repeats the old one.
+    expect(updates).toEqual([{ text: "recovered" }, { text: "recovered recovered" }]);
     // The chunk the stale session refused is replayed into the new one, ahead of later audio.
     const s2Feeds = calls.filter((c) => isFeed(c.url, c.method) && c.url === `${STREAM_URL}/s2`);
     expect(Buffer.concat(s2Feeds.map((c) => c.body ?? Buffer.alloc(0)))).toEqual(
@@ -319,7 +320,11 @@ describe("StreamingSttProvider", () => {
       });
     }
 
-    await provider.stop();
+    // The final keeps the lost session's text, flagged because that part has no backend final.
+    await expect(provider.stop()).resolves.toEqual({
+      text: "recovered done",
+      incomplete: "stt_final_incomplete",
+    });
   });
 
   it("dispose deletes the active session", async () => {
@@ -1394,7 +1399,11 @@ describe("StreamingSttProvider", () => {
 
       vi.advanceTimersByTime(200);
       await waitUntil(() => feedPcmCalls(calls).length === textSeq + 1, "post-text coalesce");
-      expect(feedPcmCalls(calls).at(-1)?.body?.equals(Buffer.concat([tail1, tail2]))).toBe(true);
+      expect(
+        feedPcmCalls(calls)
+          .at(-1)
+          ?.body?.equals(Buffer.concat([tail1, tail2])),
+      ).toBe(true);
       await provider.stop();
     });
 

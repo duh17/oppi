@@ -3,6 +3,7 @@ import { SttSessionCreateError, type SttTranscriptUpdate } from "../src/stt-prov
 import {
   joinXaiTranscript,
   mergeXaiStreamingTranscript,
+  xaiDoneText,
   XaiSttProvider,
   type SttWebSocket,
 } from "../src/xai-stt-provider.js";
@@ -98,7 +99,62 @@ describe("xAI transcript accumulation", () => {
       volatile: "testing now",
       text: "hello world this is a test testing now",
       snap: false,
+      utteranceBase: "",
     });
+  });
+
+  it("joins re-punctuated chunks without repeating them", () => {
+    expect(joinXaiTranscript("hello world this", "Hello world, this is a test.")).toBe(
+      "Hello world, this is a test.",
+    );
+    expect(joinXaiTranscript("你好", "世界")).toBe("你好世界");
+    expect(joinXaiTranscript("我用", "Python 写")).toBe("我用 Python 写");
+  });
+
+  it("replaces a later utterance's chunk finals with its stitched speech_final", () => {
+    let state = { committed: "", volatile: "", utteranceBase: "" };
+    const texts: string[] = [];
+    const event = (incoming: string, isFinal: boolean, speechFinal: boolean) => {
+      const merged = mergeXaiStreamingTranscript({ ...state, incoming, isFinal, speechFinal });
+      state = {
+        committed: merged.committed,
+        volatile: merged.volatile,
+        utteranceBase: merged.utteranceBase,
+      };
+      texts.push(merged.text);
+    };
+    event("Hello there.", true, true);
+    event("so the next thing", false, false);
+    event("so the next thing is", true, false);
+    event("we should fix", true, false);
+    event("So the next thing is, we should fix it.", true, true);
+    expect(texts.at(-1)).toBe("Hello there. So the next thing is, we should fix it.");
+    expect(state.utteranceBase).toBe("Hello there. So the next thing is, we should fix it.");
+  });
+
+  it("appends a speech_final that does not restate the utterance's chunks", () => {
+    const merged = mergeXaiStreamingTranscript({
+      committed: "Hello there. one two three",
+      volatile: "",
+      incoming: "four five",
+      isFinal: true,
+      speechFinal: true,
+      utteranceBase: "Hello there.",
+    });
+    expect(merged.text).toBe("Hello there. one two three four five");
+  });
+
+  it.each([
+    ["Hello world, this is a test.", "hello world this is a test", "Hello world, this is a test."],
+    [
+      "testing now",
+      "hello world this is a test testing now",
+      "hello world this is a test testing now",
+    ],
+    ["Completely rewritten.", "hello world", "Completely rewritten."],
+    ["", "hello", "hello"],
+  ] as const)("xaiDoneText(%j, %j)", (done, stitched, expected) => {
+    expect(xaiDoneText(done, stitched)).toBe(expected);
   });
 });
 
@@ -162,7 +218,7 @@ describe("XaiSttProvider", () => {
     await expect(stopPromise).resolves.toEqual({ text: "hello world final" });
   });
 
-  it("accumulates partial utterances but replaces them with authoritative done text", async () => {
+  it("keeps the stitched take when done carries only its last utterance", async () => {
     const sockets: FakeSttSocket[] = [];
     const provider = makeProvider(sockets);
     const tokens: Array<{ text: string; snap?: boolean }> = [];
@@ -208,7 +264,7 @@ describe("XaiSttProvider", () => {
     await flush();
     sockets[0]?.emitJson({ type: "transcript.done", text: "testing now" });
     await expect(stopPromise).resolves.toEqual({
-      text: "testing now",
+      text: "hello world this is a test testing now",
     });
   });
 
@@ -289,7 +345,7 @@ describe("XaiSttProvider", () => {
     await provider.dispose();
   });
 
-  it("returns the last partial if the socket closes before stop", async () => {
+  it("returns the last partial, marked as missing audio, if the socket closes mid-take", async () => {
     const sockets: FakeSttSocket[] = [];
     const provider = makeProvider(sockets);
     await provider.start();
@@ -301,7 +357,9 @@ describe("XaiSttProvider", () => {
       speech_final: false,
     });
     sockets[0]?.close();
-    await expect(provider.stop()).resolves.toEqual({ text: "hello" });
+    // Audio after the drop reaches nobody, so it is not queued for a socket that is gone.
+    provider.feedAudio(Buffer.alloc(3_200));
+    await expect(provider.stop()).resolves.toEqual({ text: "hello", incomplete: "stt_audio_lost" });
   });
 
   it("uses an async Pi auth resolver as the bearer token", async () => {

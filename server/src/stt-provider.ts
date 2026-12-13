@@ -10,6 +10,7 @@
  */
 
 import { createLogger } from "./logger.js";
+import { joinTranscriptPieces } from "./transcript-join.js";
 
 // ─── Interface ───
 
@@ -318,6 +319,11 @@ export class StreamingSttProvider implements SttProvider {
   private totalAudioBytes = 0;
   /** A chunk exhausted its retries or the session could not be recreated: the take misses audio. */
   private audioLost = false;
+  /**
+   * Text the take had when its session was lost and recreated. The new session only
+   * hears audio from the recreate on, so this leads everything it returns.
+   */
+  private recoveredPrefix = "";
   /** Frozen vocabulary for the current take. Never reused across different hints. */
   private takeContextualStrings: readonly string[] | undefined;
   private contextApplied = false;
@@ -372,6 +378,7 @@ export class StreamingSttProvider implements SttProvider {
     this.retriedFeeds = 0;
     this.totalAudioBytes = 0;
     this.audioLost = false;
+    this.recoveredPrefix = "";
     this.contextApplied = false;
     this.takeContextualStrings =
       options?.contextualStrings && options.contextualStrings.length > 0
@@ -473,8 +480,11 @@ export class StreamingSttProvider implements SttProvider {
     const audioLost: SttIncompleteReason | undefined = this.audioLost
       ? "stt_audio_lost"
       : undefined;
+    // After a recreate, the lost session's last partial stands in for its final.
+    const recovered: SttIncompleteReason | undefined =
+      audioLost ?? (this.recoveredPrefix ? "stt_final_incomplete" : undefined);
     if (!sessionId) {
-      return audioLost ? { text: this.lastText, incomplete: audioLost } : { text: this.lastText };
+      return recovered ? { text: this.lastText, incomplete: recovered } : { text: this.lastText };
     }
     if (takeSignal.aborted) {
       // The deadline passed while audio was still uploading: no final is coming in time.
@@ -508,11 +518,14 @@ export class StreamingSttProvider implements SttProvider {
       });
       return { text: this.lastText, incomplete: audioLost ?? "stt_final_incomplete" };
     }
-    this.lastText = data.text ?? this.lastText;
+    const prefix = this.recoveredPrefix;
+    if (data.text !== undefined) this.lastText = joinTranscriptPieces(prefix, data.text);
     const result: SttFinalTranscript = { text: this.lastText };
-    if (data.committed_text !== undefined) result.committedText = data.committed_text;
+    if (data.committed_text !== undefined) {
+      result.committedText = joinTranscriptPieces(prefix, data.committed_text);
+    }
     if (data.active_text !== undefined) result.activeText = data.active_text;
-    if (audioLost) result.incomplete = audioLost;
+    if (recovered) result.incomplete = recovered;
     return result;
   }
 
@@ -799,12 +812,16 @@ export class StreamingSttProvider implements SttProvider {
             : JSON.stringify([text, snap]);
 
         if (text && signature !== this.lastPreviewSignature) {
-          this.lastText = text;
+          const prefix = this.recoveredPrefix;
+          const fullText = joinTranscriptPieces(prefix, text);
+          this.lastText = fullText;
           this.lastPreviewSignature = signature;
           this.tokenCb?.({
-            text,
+            text: fullText,
             ...(snap ? { snap: true } : {}),
-            ...(committedText !== undefined ? { committedText } : {}),
+            ...(committedText !== undefined
+              ? { committedText: joinTranscriptPieces(prefix, committedText) }
+              : {}),
             ...(activeText !== undefined ? { activeText } : {}),
           });
         }
@@ -832,10 +849,12 @@ export class StreamingSttProvider implements SttProvider {
         if (take.aborted) return false;
         // No session (failed, or stop already began) leaves the requeued chunk nowhere to go.
         if (this.sessionId) {
+          // The new session starts from silence: keep what the lost one already heard.
+          this.recoveredPrefix = this.lastText;
           this.startupFeed = true;
           this.startupFeedStartedAt = Date.now();
           this.forwardedStartupBytes = 0;
-          // The new session's first text starts a new transcript, even if it repeats the old one.
+          // The new session's first text is new speech, even if it repeats the old text.
           this.lastPreviewSignature = null;
         } else {
           this.markAudioLost();

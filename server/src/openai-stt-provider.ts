@@ -20,6 +20,7 @@ import {
   type SttStartResult,
   type SttTranscriptUpdate,
 } from "./stt-provider.js";
+import { joinTranscriptPieces } from "./transcript-join.js";
 import { EnergyVoiceSegmenter, pcm16kToWav } from "./voice-segmenter.js";
 
 const log = createLogger({ base: { component: "openai_stt_provider" } });
@@ -38,6 +39,17 @@ const TRANSCRIPTION_TIMEOUT_MS = 30_000;
 const STOP_DRAIN_TIMEOUT_MS = 10_000;
 /** Keeps a host prompt bounded; the app's consented hint list is already capped in bytes. */
 const MAX_PROMPT_CHARS = 1_000;
+/**
+ * Text already heard that leads each upload's prompt. Whisper-style models read the
+ * prompt as the preceding transcript, so a segment cut at an 800 ms pause keeps the
+ * casing, punctuation and names of the sentence it continues.
+ */
+const PREVIOUS_TEXT_PROMPT_CHARS = 200;
+/** Retries of one segment's upload after a timeout, network error, 408, 429 or 5xx. */
+const MAX_UPLOAD_RETRIES = 2;
+/** First retry's wait; each later retry doubles it. A 429's Retry-After wins, up to the cap. */
+const UPLOAD_RETRY_BASE_MS = 300;
+const UPLOAD_RETRY_MAX_WAIT_MS = 2_000;
 
 export interface OpenAiSttOptions {
   /**
@@ -55,13 +67,18 @@ export interface OpenAiSttOptions {
   silenceDurationMs?: number;
   transcriptionTimeoutMs?: number;
   stopDrainTimeoutMs?: number;
+  /** Retries of one upload after a transient failure (default 2). */
+  maxUploadRetries?: number;
+  /** First retry's wait in ms (default 300); later retries double it. */
+  uploadRetryBaseMs?: number;
 }
 
 /** What the upload sends besides the audio. */
 interface UploadForm {
   model: string;
   language?: string;
-  prompt?: string;
+  /** The consented phrases; each upload adds the text heard so far. */
+  hints?: string;
 }
 
 interface PendingSegment {
@@ -82,6 +99,10 @@ export class OpenAiSttProvider implements SttProvider {
   private readonly silenceDurationMs: number;
   private readonly transcriptionTimeoutMs: number;
   private readonly stopDrainTimeoutMs: number;
+  private readonly maxUploadRetries: number;
+  private readonly uploadRetryBaseMs: number;
+  /** Uploads retried this take, for telemetry. */
+  private retriedUploads = 0;
 
   private tokenCb: ((update: SttTranscriptUpdate) => void) | null = null;
   private segmenter: EnergyVoiceSegmenter | undefined;
@@ -111,6 +132,12 @@ export class OpenAiSttProvider implements SttProvider {
     this.silenceDurationMs = options.silenceDurationMs ?? DICTATION_SILENCE_MS;
     this.transcriptionTimeoutMs = options.transcriptionTimeoutMs ?? TRANSCRIPTION_TIMEOUT_MS;
     this.stopDrainTimeoutMs = options.stopDrainTimeoutMs ?? STOP_DRAIN_TIMEOUT_MS;
+    this.maxUploadRetries = options.maxUploadRetries ?? MAX_UPLOAD_RETRIES;
+    this.uploadRetryBaseMs = options.uploadRetryBaseMs ?? UPLOAD_RETRY_BASE_MS;
+  }
+
+  get audioRetries(): number {
+    return this.retriedUploads;
   }
 
   async start(options?: SttStartOptions): Promise<SttStartResult> {
@@ -122,6 +149,7 @@ export class OpenAiSttProvider implements SttProvider {
     this.disposed = false;
     this.authFailed = false;
     this.uploadFailed = false;
+    this.retriedUploads = 0;
     this.pending = [];
     this.drainWait = undefined;
     this.pendingPcm = [];
@@ -132,7 +160,7 @@ export class OpenAiSttProvider implements SttProvider {
     this.form = {
       model: this.model,
       ...(this.language ? { language: this.language } : {}),
-      ...(prompt ? { prompt } : {}),
+      ...(prompt ? { hints: prompt } : {}),
     };
     this.apiKey = undefined;
     const baseUrl = (
@@ -244,7 +272,9 @@ export class OpenAiSttProvider implements SttProvider {
     if (!this.form || this.disposed || this.authFailed || take.aborted) return;
     const segment: PendingSegment = { settled: false, text: "", failed: false };
     this.pending.push(segment);
-    void this.upload(pcm, take)
+    // Segments upload concurrently, so the prompt carries what had settled when this one closed.
+    const prompt = uploadPrompt(this.form.hints, this.committedText);
+    void this.upload(pcm, take, prompt)
       .then((outcome) => {
         if (take.aborted || this.disposed) return;
         segment.text = outcome.text;
@@ -271,9 +301,7 @@ export class OpenAiSttProvider implements SttProvider {
         this.uploadFailed = true;
       }
       if (segment.text) {
-        this.committedText = this.committedText
-          ? `${this.committedText} ${segment.text}`
-          : segment.text;
+        this.committedText = joinTranscriptPieces(this.committedText, segment.text);
         try {
           this.tokenCb?.({ text: this.committedText, committedText: this.committedText });
         } catch (error) {
@@ -286,8 +314,37 @@ export class OpenAiSttProvider implements SttProvider {
     if (this.pending.length === 0) this.drainWait?.();
   }
 
-  /** One WAV upload. Records a failure; never rejects the take. */
-  private async upload(pcm: Buffer, take: AbortSignal): Promise<{ text: string; failed: boolean }> {
+  /**
+   * One segment's upload, retried after a transient failure (timeout, network error, 408,
+   * 429, 5xx). Records a failure; never rejects the take. `stop()` still bounds the take
+   * with its drain timeout, whatever retries remain.
+   */
+  private async upload(
+    pcm: Buffer,
+    take: AbortSignal,
+    prompt: string | undefined,
+  ): Promise<{ text: string; failed: boolean }> {
+    for (let attempt = 0; ; attempt++) {
+      const outcome = await this.uploadOnce(pcm, take, prompt);
+      if (outcome.retryAfterMs === undefined || attempt >= this.maxUploadRetries) {
+        return { text: outcome.text, failed: outcome.failed };
+      }
+      if (take.aborted || this.disposed || this.authFailed) return { text: "", failed: false };
+      this.retriedUploads += 1;
+      const backoff = this.uploadRetryBaseMs * 2 ** attempt;
+      const wait = Math.min(UPLOAD_RETRY_MAX_WAIT_MS, Math.max(backoff, outcome.retryAfterMs));
+      log.info("openai_stt.transcription.retry", { attempt: attempt + 1, waitMs: wait });
+      const aborted = await waitOrAbort(wait, take);
+      if (aborted || this.disposed || this.authFailed) return { text: "", failed: false };
+    }
+  }
+
+  /** One attempt. `retryAfterMs` is set when the failure is worth another attempt. */
+  private async uploadOnce(
+    pcm: Buffer,
+    take: AbortSignal,
+    prompt: string | undefined,
+  ): Promise<{ text: string; failed: boolean; retryAfterMs?: number }> {
     const form = this.form;
     if (!form || this.disposed || this.authFailed || take.aborted) {
       return { text: "", failed: false };
@@ -301,7 +358,7 @@ export class OpenAiSttProvider implements SttProvider {
     );
     body.append("model", form.model);
     if (form.language) body.append("language", form.language);
-    if (form.prompt) body.append("prompt", form.prompt);
+    if (prompt) body.append("prompt", prompt);
 
     try {
       const apiKey = this.apiKey;
@@ -325,7 +382,13 @@ export class OpenAiSttProvider implements SttProvider {
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
         log.warn("openai_stt.transcription.failed", { status: response.status });
-        return { text: "", failed: true };
+        return {
+          text: "",
+          failed: true,
+          ...(isRetryableStatus(response.status)
+            ? { retryAfterMs: retryAfterMs(response.headers.get("retry-after")) }
+            : {}),
+        };
       }
       const data = (await response.json()) as { text?: unknown };
       if (take.aborted || this.disposed) return { text: "", failed: false };
@@ -338,9 +401,63 @@ export class OpenAiSttProvider implements SttProvider {
       log.warn("openai_stt.transcription.failed", {
         error: error instanceof Error ? error.message : String(error),
       });
-      return { text: "", failed: true };
+      // A timeout or a dropped connection: the host may not have heard the segment at all.
+      return { text: "", failed: true, retryAfterMs: 0 };
     }
   }
+}
+
+function isRetryableStatus(status: number): boolean {
+  return status === 408 || status === 429 || status >= 500;
+}
+
+/** A Retry-After header in seconds; 0 when absent or not a number of seconds. */
+function retryAfterMs(header: string | null): number {
+  if (!header) return 0;
+  const seconds = Number(header.trim());
+  return Number.isFinite(seconds) && seconds > 0 ? seconds * 1_000 : 0;
+}
+
+/** Resolves true when `signal` aborts before `ms` passes. */
+function waitOrAbort(ms: number, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) return Promise.resolve(true);
+  return new Promise<boolean>((resolve) => {
+    const timer = setTimeout(() => {
+      signal.removeEventListener("abort", onAbort);
+      resolve(false);
+    }, ms);
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve(true);
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+/**
+ * The prompt for one upload: the consented phrases, then the end of the text heard so
+ * far, cut at a word (or, for unspaced scripts, a character) so the host reads a clean
+ * lead-in. Bounded by `MAX_PROMPT_CHARS`.
+ */
+export function uploadPrompt(hints: string | undefined, previousText: string): string | undefined {
+  const tail = previousTextTail(previousText);
+  if (!hints) return tail;
+  if (!tail) return hints;
+  const room = MAX_PROMPT_CHARS - hints.length - 2;
+  if (room <= 0) return hints;
+  const fitted = tail.length > room ? previousTextTail(tail, room) : tail;
+  return fitted ? `${hints}. ${fitted}` : hints;
+}
+
+function previousTextTail(text: string, max = PREVIOUS_TEXT_PROMPT_CHARS): string | undefined {
+  const trimmed = text.trim();
+  if (!trimmed) return undefined;
+  if (trimmed.length <= max) return trimmed;
+  const cut = trimmed.slice(trimmed.length - max);
+  const space = cut.indexOf(" ");
+  // Spaced text starts at the next word; unspaced text (Chinese, Japanese) at any character.
+  const tail = space >= 0 && space < cut.length - 1 ? cut.slice(space + 1) : cut;
+  return tail.trim() || undefined;
 }
 
 /**

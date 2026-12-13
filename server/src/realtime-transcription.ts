@@ -19,6 +19,7 @@ import { WebSocket, type RawData } from "ws";
 
 import { createLogger } from "./logger.js";
 import { SttSessionCreateError } from "./stt-provider.js";
+import { joinTranscript } from "./transcript-join.js";
 
 const log = createLogger({ base: { component: "realtime_transcription" } });
 
@@ -471,7 +472,7 @@ export class RealtimeTranscriptionClient implements LiveTranscription {
       const text = (item.result ?? item.partial).trim();
       if (text) parts.push(text);
     }
-    this.events?.partial(parts.join(" "));
+    this.events?.partial(joinTranscript(parts));
   }
 
   // ─── Lifecycle ───

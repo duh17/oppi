@@ -1,0 +1,1 @@
+- **Server:** Server dictation keeps more of a long take. xAI no longer repeats words or drops the start of a take, a lost xAI or Yuwp connection keeps what was already heard, OpenAI-compatible uploads retry brief errors, and Chinese and Japanese pieces join without stray spaces.

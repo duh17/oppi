@@ -26,6 +26,12 @@ const DEFAULT_TRAILING_SILENCE_MS = 300;
  * steady noise that reads as speech cannot hold an utterance open forever.
  */
 export const MAX_UTTERANCE_MS = 30_000;
+/**
+ * At `maxUtteranceMs` the cut moves back to the quietest frame this close to the end, so
+ * a long stretch of speech splits between words instead of mid-word. The audio after it
+ * stays open as the next utterance.
+ */
+const MAX_DURATION_CUT_SEARCH_MS = 1_500;
 /** A frame is speech when it is this far above the noise floor... */
 const SPEECH_OVER_FLOOR_DB = 12;
 /** ...and at least this loud. The phone's voice processing leaves silence far below it. */
@@ -85,6 +91,8 @@ export class EnergyVoiceSegmenter {
   private speechRunMs = 0;
   /** The open utterance's frames; undefined between utterances. */
   private utterance: Buffer[] | undefined;
+  /** Level of each frame in `utterance`, in dBFS. */
+  private utteranceDb: number[] = [];
   private utteranceMs = 0;
   private silenceMs = 0;
 
@@ -146,10 +154,11 @@ export class EnergyVoiceSegmenter {
     const speech = db >= Math.max(MIN_SPEECH_DBFS, this.noiseFloorDb + SPEECH_OVER_FLOOR_DB);
     if (this.utterance) {
       this.utterance.push(frame);
+      this.utteranceDb.push(db);
       this.utteranceMs += this.frameMs;
       this.silenceMs = speech ? 0 : this.silenceMs + this.frameMs;
       if (this.silenceMs >= this.options.silenceDurationMs) this.close("pause");
-      else if (this.utteranceMs >= this.maxUtteranceMs) this.close("max_duration");
+      else if (this.utteranceMs >= this.maxUtteranceMs) this.splitAtQuietestFrame();
       return;
     }
     if (!speech) {
@@ -168,6 +177,8 @@ export class EnergyVoiceSegmenter {
 
   private open(): void {
     this.utterance = this.preRoll.map((entry) => entry.frame);
+    // Pre-roll levels are not kept; the max-duration search only looks at the newest frames.
+    this.utteranceDb = this.utterance.map(() => Number.POSITIVE_INFINITY);
     this.utteranceMs = this.utterance.length * this.frameMs;
     this.preRoll = [];
     this.preRollSpeechFrames = 0;
@@ -176,10 +187,40 @@ export class EnergyVoiceSegmenter {
     this.events.speechStarted();
   }
 
+  /**
+   * Speech ran `maxUtteranceMs` without a pause: send it up to the quietest recent frame,
+   * and keep the rest open as the start of the next utterance.
+   */
+  private splitAtQuietestFrame(): void {
+    const frames = this.utterance;
+    if (!frames) return;
+    const searchFrames = Math.max(1, Math.floor(MAX_DURATION_CUT_SEARCH_MS / this.frameMs));
+    const from = Math.max(0, frames.length - searchFrames);
+    let cut = frames.length - 1;
+    let quietest = Number.POSITIVE_INFINITY;
+    for (let index = frames.length - 1; index >= from; index--) {
+      const db = this.utteranceDb[index] ?? Number.POSITIVE_INFINITY;
+      if (db < quietest) {
+        quietest = db;
+        cut = index;
+      }
+    }
+    const sent = frames.slice(0, cut + 1);
+    const kept = frames.slice(cut + 1);
+    const keptDb = this.utteranceDb.slice(cut + 1);
+    this.utterance = kept;
+    this.utteranceDb = keptDb;
+    this.utteranceMs = kept.length * this.frameMs;
+    // Any silence counted so far fell at or before the cut, except what follows it.
+    this.silenceMs = Math.min(this.silenceMs, this.utteranceMs);
+    this.events.utterance(Buffer.concat(sent), "max_duration");
+  }
+
   private close(end: VoiceUtteranceEnd): void {
     const frames = this.utterance;
     if (!frames) return;
     this.utterance = undefined;
+    this.utteranceDb = [];
     // Most of the closing pause is silence the recognizer does not need.
     const trailingFrames = Math.min(
       frames.length,
