@@ -8,8 +8,8 @@
 //   CohereBench --word-times <manifest.jsonl> --model <model> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]
 //   CohereBench encode-tokens <model-or-snapshot> <input.jsonl>
 //   CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>
-//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>]
-//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>]
+//   CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>] [--variant <name> <setting flags>]...
+//   CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>] [--variant <name> <setting flags>]...
 //     --chunk-ms: audio fed per step; the session still decodes one 160 ms step (default 160).
 //     --evidence: add per-step mean_logprob, min_logprob, blank_fraction, ctc_blank_fraction,
 //       ctc_blank_mean, slice_rms, noise_floor_rms and rel_level_db to the step rows (a scored
@@ -30,6 +30,13 @@
 //     --silero-model <path>: load Silero from this .mlmodelc instead of CohereKit's bundle.
 //     --pause-pre-roll-ms, --pause-off-frames, --pause-on-frames: the pause rule's knobs.
 //     --preferred: comma-separated device languages (`ja,zh`) a mixed take's final pass may try.
+//     --variant <name>: a sweep in one process. The model loads once and the manifest runs once per
+//       variant. The setting flags after a --variant (--speech-rms, --preferred, --chunk-ms,
+//       --evidence, --veto-*, --silero-*, --pause-*) belong to that variant, on top of the same flags
+//       given before the first --variant; --model, --mode, --out-dir, --metallib and --limit are
+//       shared wherever they appear. Needs --out-dir: variant <name> writes <out-dir>/<name>/<id>.jsonl
+//       and summary.jsonl, and its stdout summary rows add "variant":"<name>". Without --variant the
+//       output is unchanged.
 //   CohereBench dump-mel <audio> <out.bin>
 //   CohereBench test-q8-kernel [--metallib <path>]
 
@@ -105,6 +112,8 @@ struct LiveStepOutputRow: Encodable {
 struct LiveSummaryOutputRow: Encodable {
     let type: String
     let id: String
+    /// The `--variant` this row belongs to; omitted from the JSON without `--variant`.
+    let variant: String?
     let language: String?
     let mode: String
     let audio_samples: Int
@@ -151,6 +160,114 @@ struct LiveSummaryOutputRow: Encodable {
     let pause_pass_durations_ms: [Double]
     let pause_pass_p50_ms: Double?
     let pause_pass_p95_ms: Double?
+}
+
+/// The flags that change what a `live` pass does. Every other flag is shared by all passes.
+struct LiveSettings {
+    var speechRMS = CohereLiveConfig.defaultSpeechRMSThreshold
+    var preferred: [String] = []
+    var chunkMilliseconds = 160
+    var evidence = false
+    var vetoStepCTCWindow: Double?
+    var vetoStepCTCWindowSet = false
+    var vetoWordCTC: Double?
+    var vetoSilero: Double?
+    var sileroProbsPath: String?
+    var sileroPause = true
+    var pausePass = false
+    var sileroModelPath: String?
+    var pauseDetection = CoherePauseDetection()
+}
+
+/// One pass over the manifest. `name` is nil for a run without `--variant`.
+struct LiveVariant {
+    let name: String?
+    var settings: LiveSettings
+}
+
+/// A variant name is a directory name under `--out-dir`: it starts with a letter or digit, so it is never `.` or `..`.
+func isLiveVariantName(_ name: String) -> Bool {
+    guard let first = name.first, first.isASCII, first.isLetter || first.isNumber else { return false }
+    return name.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || ".-_".contains($0)) }
+}
+
+/// Applies the setting flag at `args[index]` to `settings` and returns the index after it,
+/// or nil when that flag is not a setting.
+func applyLiveSetting(_ args: [String], at index: Int, to settings: inout LiveSettings) -> Int? {
+    switch args[index] {
+    case "--evidence":
+        settings.evidence = true
+        return index + 1
+    case "--veto-step-ctc-window":
+        guard index + 1 < args.count else { exit(2) }
+        if args[index + 1] == "off" {
+            settings.vetoStepCTCWindow = nil
+        } else if let threshold = Double(args[index + 1]) {
+            settings.vetoStepCTCWindow = threshold
+        } else {
+            exit(2)
+        }
+        settings.vetoStepCTCWindowSet = true
+        return index + 2
+    case "--veto-word-ctc":
+        guard index + 1 < args.count, let threshold = Double(args[index + 1]) else { exit(2) }
+        settings.vetoWordCTC = threshold
+        return index + 2
+    case "--veto-silero":
+        guard index + 1 < args.count, let threshold = Double(args[index + 1]) else { exit(2) }
+        settings.vetoSilero = threshold
+        return index + 2
+    case "--silero-probs":
+        guard index + 1 < args.count else { exit(2) }
+        settings.sileroProbsPath = args[index + 1]
+        return index + 2
+    case "--silero-pause":
+        guard index + 1 < args.count else { exit(2) }
+        switch args[index + 1] {
+        case "on": settings.sileroPause = true
+        case "off": settings.sileroPause = false
+        default: exit(2)
+        }
+        return index + 2
+    case "--pause-pass":
+        guard index + 1 < args.count else { exit(2) }
+        switch args[index + 1] {
+        case "on": settings.pausePass = true
+        case "off": settings.pausePass = false
+        default: exit(2)
+        }
+        return index + 2
+    case "--silero-model":
+        guard index + 1 < args.count else { exit(2) }
+        settings.sileroModelPath = args[index + 1]
+        return index + 2
+    case "--pause-pre-roll-ms":
+        guard index + 1 < args.count, let ms = Int(args[index + 1]), ms >= 0 else { exit(2) }
+        settings.pauseDetection.preRollSec = Double(ms) / 1_000.0
+        return index + 2
+    case "--pause-off-frames":
+        guard index + 1 < args.count, let frames = Int(args[index + 1]), frames > 0 else { exit(2) }
+        settings.pauseDetection.offFrames = frames
+        return index + 2
+    case "--pause-on-frames":
+        guard index + 1 < args.count, let frames = Int(args[index + 1]), frames > 0 else { exit(2) }
+        settings.pauseDetection.onFrames = frames
+        return index + 2
+    case "--chunk-ms":
+        guard index + 1 < args.count, let ms = Int(args[index + 1]), ms > 0 else { exit(2) }
+        settings.chunkMilliseconds = ms
+        return index + 2
+    case "--preferred":
+        guard index + 1 < args.count else { exit(2) }
+        settings.preferred = args[index + 1].split(separator: ",").map(String.init)
+        return index + 2
+    case "--speech-rms":
+        guard index + 1 < args.count, let threshold = Float(args[index + 1]) else { exit(2) }
+        settings.speechRMS = threshold
+        return index + 2
+    default:
+        return nil
+    }
 }
 
 func currentMemoryFootprint() -> (current: UInt64, peak: UInt64) {
@@ -806,33 +923,11 @@ func runLive(
     defaultMode: String,
     metallibPath: String?,
     limit: Int?,
-    speechRMSThreshold: Float,
-    preferredLanguages: [String],
-    chunkMilliseconds: Int,
-    evidence: Bool,
-    vetoStepCTCWindow: Double?,
-    vetoStepCTCWindowSet: Bool,
-    vetoWordCTC: Double?,
-    vetoSilero: Double?,
-    sileroProbsPath: String?,
-    sileroPause: Bool,
-    pausePass: Bool,
-    sileroModelPath: String?,
-    pauseDetection: CoherePauseDetection
+    variants: [LiveVariant]
 ) async throws {
-    func thresholdText(_ value: Double?) -> String {
-        value.map { String($0) } ?? "off"
-    }
-    let stepVetoText = vetoStepCTCWindowSet ? thresholdText(vetoStepCTCWindow) : "default(\(CohereLiveConfig.defaultStepCTCBlankVeto))"
-    let vetoText = "veto_step_ctc_window=\(stepVetoText)"
-        + " veto_word_ctc=\(thresholdText(vetoWordCTC))"
-        + " veto_silero=\(thresholdText(vetoSilero))"
-    let pauseText = (sileroPause
-        ? "silero_pause=on(pre_roll=\(Int(pauseDetection.preRollSec * 1_000))ms off=\(pauseDetection.offFrames)x<\(pauseDetection.offThreshold) on=\(pauseDetection.onFrames)x>=\(pauseDetection.onThreshold))"
-        : "silero_pause=off") + " pause_pass=\(pausePass ? "on" : "off")"
     let support = CohereDeviceSupport.current()
     fputs(
-        "[CohereBench] live metal4=\(support.metal4) physicalMemory=\(support.physicalMemory / (1024 * 1024)) MiB mode=\(defaultMode) speech_rms=\(speechRMSThreshold) chunk_ms=\(chunkMilliseconds) evidence=\(evidence) \(vetoText) \(pauseText)\n",
+        "[CohereBench] live metal4=\(support.metal4) physicalMemory=\(support.physicalMemory / (1024 * 1024)) MiB mode=\(defaultMode) passes=\(variants.count)\n",
         stderr
     )
 
@@ -862,23 +957,6 @@ func runLive(
         exit(1)
     }
 
-    if vetoSilero != nil, sileroProbsPath == nil {
-        fputs("[CohereBench] --veto-silero needs --silero-probs <jsonl>\n", stderr)
-        exit(2)
-    }
-    let sileroProbs = try sileroProbsPath.map(loadSileroProbs)
-    let sileroModel: CohereSileroVAD? = if sileroPause {
-        if let sileroModelPath {
-            try CohereSileroVAD(
-                modelURL: URL(fileURLWithPath: NSString(string: sileroModelPath).expandingTildeInPath)
-            )
-        } else {
-            try CohereSileroVAD()
-        }
-    } else {
-        nil
-    }
-
     // Warmup one short window so Metal caches are warm before timing step latencies.
     let warmupNoise = [Float](repeating: 0, count: CohereAudioFrontEnd.sampleRate)
     _ = try await engine.decodeWindow(
@@ -898,11 +976,82 @@ func runLive(
         lines = Array(lines.prefix(limit))
     }
 
+    for variant in variants {
+        try await runLivePass(
+            engine: engine,
+            wordTimer: wordTimer,
+            lines: lines,
+            outDirPath: outDirPath,
+            defaultMode: defaultMode,
+            variant: variant,
+            resident: resident
+        )
+    }
+}
+
+/// One pass over the manifest with one setting: a whole `live` run, or one variant of several.
+/// The engine, and so the loaded model, is shared between passes.
+func runLivePass(
+    engine: CohereEngine,
+    wordTimer: CohereWordTimer,
+    lines: [String],
+    outDirPath: String?,
+    defaultMode: String,
+    variant: LiveVariant,
+    resident: Int
+) async throws {
+    let settings = variant.settings
+    let speechRMSThreshold = settings.speechRMS
+    let preferredLanguages = settings.preferred
+    let chunkMilliseconds = settings.chunkMilliseconds
+    let evidence = settings.evidence
+    let vetoStepCTCWindow = settings.vetoStepCTCWindow
+    let vetoStepCTCWindowSet = settings.vetoStepCTCWindowSet
+    let vetoWordCTC = settings.vetoWordCTC
+    let vetoSilero = settings.vetoSilero
+    let sileroProbsPath = settings.sileroProbsPath
+    let sileroPause = settings.sileroPause
+    let pausePass = settings.pausePass
+    let sileroModelPath = settings.sileroModelPath
+    let pauseDetection = settings.pauseDetection
+    let tag = variant.name.map { " variant=\($0)" } ?? ""
+    func thresholdText(_ value: Double?) -> String {
+        value.map { String($0) } ?? "off"
+    }
+    let stepVetoText = vetoStepCTCWindowSet ? thresholdText(vetoStepCTCWindow) : "default(\(CohereLiveConfig.defaultStepCTCBlankVeto))"
+    let vetoText = "veto_step_ctc_window=\(stepVetoText)"
+        + " veto_word_ctc=\(thresholdText(vetoWordCTC))"
+        + " veto_silero=\(thresholdText(vetoSilero))"
+    let pauseText = (sileroPause
+        ? "silero_pause=on(pre_roll=\(Int(pauseDetection.preRollSec * 1_000))ms off=\(pauseDetection.offFrames)x<\(pauseDetection.offThreshold) on=\(pauseDetection.onFrames)x>=\(pauseDetection.onThreshold))"
+        : "silero_pause=off") + " pause_pass=\(pausePass ? "on" : "off")"
+    fputs(
+        "[CohereBench] live\(tag) mode=\(defaultMode) speech_rms=\(speechRMSThreshold) chunk_ms=\(chunkMilliseconds) evidence=\(evidence) \(vetoText) \(pauseText)\n",
+        stderr
+    )
+
+    let sileroProbs = try sileroProbsPath.map(loadSileroProbs)
+    let sileroModel: CohereSileroVAD? = if sileroPause {
+        if let sileroModelPath {
+            try CohereSileroVAD(
+                modelURL: URL(fileURLWithPath: NSString(string: sileroModelPath).expandingTildeInPath)
+            )
+        } else {
+            try CohereSileroVAD()
+        }
+    } else {
+        nil
+    }
+
     let decoder = JSONDecoder()
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.sortedKeys]
 
-    let outDirURL = outDirPath.map { URL(fileURLWithPath: $0, isDirectory: true) }
+    // A variant writes into its own directory under --out-dir.
+    let outDirURL = outDirPath.map { path -> URL in
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        return variant.name.map { directory.appendingPathComponent($0, isDirectory: true) } ?? directory
+    }
     if let outDirURL {
         try FileManager.default.createDirectory(at: outDirURL, withIntermediateDirectories: true)
     }
@@ -1154,6 +1303,7 @@ func runLive(
         let summaryRow = LiveSummaryOutputRow(
             type: "summary",
             id: row.id,
+            variant: variant.name,
             language: row.language,
             mode: mode,
             audio_samples: samples.count,
@@ -1207,7 +1357,7 @@ func runLive(
         let p99Text = stopResult.metrics.stepP99Ms.map { String(format: "%.1fms", $0) } ?? "n/a"
         fputs(
             String(
-                format: "[CohereBench] live %d/%d %@ (audio=%.2fs decodes=%d first_commit=%@ p50=%@ p99=%@ batch=%.3fs)\n",
+                format: "[CohereBench] live\(tag) %d/%d %@ (audio=%.2fs decodes=%d first_commit=%@ p50=%@ p99=%@ batch=%.3fs)\n",
                 clipIndex + 1, lines.count, row.id, durationSec,
                 stopResult.metrics.decodeCount, firstSecText, p50Text, p99Text, batchProcSec
             ),
@@ -1226,7 +1376,7 @@ func runLive(
     let endMem = currentMemoryFootprint()
     fputs(
         String(
-            format: "[CohereBench] LIVE SUMMARY clips=%d audio=%.2fs decode_steps=%d step_p50=%.1fms step_p99=%.1fms resident=%.1f MiB phys_footprint=%.1f MiB peak_footprint=%.1f MiB\n",
+            format: "[CohereBench] LIVE SUMMARY\(tag) clips=%d audio=%.2fs decode_steps=%d step_p50=%.1fms step_p99=%.1fms resident=%.1f MiB phys_footprint=%.1f MiB peak_footprint=%.1f MiB\n",
             lines.count, totalAudioSec, allDecodeLatenciesMs.count, overallP50, overallP99,
             Double(resident) / (1024 * 1024),
             Double(endMem.current) / (1024 * 1024),
@@ -1415,7 +1565,7 @@ func runTestQ8Kernel(metallibPath: String?) throws {
 
 let args = Array(CommandLine.arguments.dropFirst())
 if args.isEmpty {
-    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>]\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>]\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n  CohereBench test-q8-kernel [--metallib <path>]\n", stderr)
+    fputs("Usage:\n  CohereBench convert <snapshot> <out>\n  CohereBench eval <model> <manifest.jsonl> <out.jsonl> [--mode verbatim|clean] [--metallib <path>] [--limit <N>]\n  CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>] [--variant <name> <setting flags>]...\n  CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>] [--variant <name> <setting flags>]...\n  CohereBench word-times <model> <manifest.jsonl> [--out <out.jsonl>] [--mode verbatim|clean] [--metallib <path>]\n  CohereBench encode-tokens <model-or-snapshot> <input.jsonl>\n  CohereBench eval-heads <model> <timing_hidden.bin> <boundary_hidden.bin> <features.bin> <enc_frames> <mel_frames> <valid_frames> <out_ts.bin> <out_bnd.bin>\n  CohereBench dump-mel <audio> <out.bin>\n  CohereBench test-q8-kernel [--metallib <path>]\n", stderr)
     exit(2)
 }
 
@@ -1544,14 +1694,14 @@ do {
         var argIndex: Int
         if args[0] == "--live" {
             guard args.count >= 2 else {
-                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>]\n", stderr)
+                fputs("Usage: CohereBench --live <manifest.jsonl> [--model <model>] [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>] [--variant <name> <setting flags>]...\n", stderr)
                 exit(2)
             }
             manifestPath = args[1]
             argIndex = 2
         } else {
             guard args.count >= 3 else {
-                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>]\n", stderr)
+                fputs("Usage: CohereBench live <model> <manifest.jsonl> [--mode verbatim|clean] [--out-dir <dir>] [--limit <N>] [--metallib <path>] [--speech-rms <threshold>] [--preferred <codes>] [--chunk-ms <n>] [--evidence] [--veto-step-ctc-window <T|off>] [--veto-word-ctc <T>] [--silero-probs <jsonl> --veto-silero <T>] [--silero-pause <on|off>] [--pause-pass <on|off>] [--silero-model <path>] [--pause-pre-roll-ms <n>] [--pause-off-frames <n>] [--pause-on-frames <n>] [--variant <name> <setting flags>]...\n", stderr)
                 exit(2)
             }
             modelPath = args[1]
@@ -1562,86 +1712,20 @@ do {
         var outDirPath: String?
         var metallibPath: String?
         var limit: Int?
-        var speechRMS = CohereLiveConfig.defaultSpeechRMSThreshold
-        var preferred: [String] = []
-        var chunkMilliseconds = 160
-        var evidence = false
-        var vetoStepCTCWindow: Double?
-        var vetoStepCTCWindowSet = false
-        var vetoWordCTC: Double?
-        var vetoSilero: Double?
-        var sileroProbsPath: String?
-        var sileroPause = true
-        var pausePass = false
-        var sileroModelPath: String?
-        var pauseDetection = CoherePauseDetection()
+        // Setting flags before the first --variant are shared; after one, they belong to it.
+        var shared = LiveSettings()
+        var variants: [LiveVariant] = []
         while argIndex < args.count {
             switch args[argIndex] {
-            case "--evidence":
-                evidence = true
-                argIndex += 1
-            case "--veto-step-ctc-window":
-                guard argIndex + 1 < args.count else { exit(2) }
-                if args[argIndex + 1] == "off" {
-                    vetoStepCTCWindow = nil
-                } else if let threshold = Double(args[argIndex + 1]) {
-                    vetoStepCTCWindow = threshold
-                } else {
+            case "--variant":
+                guard argIndex + 1 < args.count,
+                      isLiveVariantName(args[argIndex + 1]),
+                      !variants.contains(where: { $0.name == args[argIndex + 1] })
+                else {
+                    fputs("--variant needs a name, unique in this command, of letters, digits, '.', '_' or '-' that starts with a letter or digit\n", stderr)
                     exit(2)
                 }
-                vetoStepCTCWindowSet = true
-                argIndex += 2
-            case "--veto-word-ctc":
-                guard argIndex + 1 < args.count, let threshold = Double(args[argIndex + 1]) else { exit(2) }
-                vetoWordCTC = threshold
-                argIndex += 2
-            case "--veto-silero":
-                guard argIndex + 1 < args.count, let threshold = Double(args[argIndex + 1]) else { exit(2) }
-                vetoSilero = threshold
-                argIndex += 2
-            case "--silero-probs":
-                guard argIndex + 1 < args.count else { exit(2) }
-                sileroProbsPath = args[argIndex + 1]
-                argIndex += 2
-            case "--silero-pause":
-                guard argIndex + 1 < args.count else { exit(2) }
-                switch args[argIndex + 1] {
-                case "on": sileroPause = true
-                case "off": sileroPause = false
-                default: exit(2)
-                }
-                argIndex += 2
-            case "--pause-pass":
-                guard argIndex + 1 < args.count else { exit(2) }
-                switch args[argIndex + 1] {
-                case "on": pausePass = true
-                case "off": pausePass = false
-                default: exit(2)
-                }
-                argIndex += 2
-            case "--silero-model":
-                guard argIndex + 1 < args.count else { exit(2) }
-                sileroModelPath = args[argIndex + 1]
-                argIndex += 2
-            case "--pause-pre-roll-ms":
-                guard argIndex + 1 < args.count, let ms = Int(args[argIndex + 1]), ms >= 0 else { exit(2) }
-                pauseDetection.preRollSec = Double(ms) / 1_000.0
-                argIndex += 2
-            case "--pause-off-frames":
-                guard argIndex + 1 < args.count, let frames = Int(args[argIndex + 1]), frames > 0 else { exit(2) }
-                pauseDetection.offFrames = frames
-                argIndex += 2
-            case "--pause-on-frames":
-                guard argIndex + 1 < args.count, let frames = Int(args[argIndex + 1]), frames > 0 else { exit(2) }
-                pauseDetection.onFrames = frames
-                argIndex += 2
-            case "--chunk-ms":
-                guard argIndex + 1 < args.count, let ms = Int(args[argIndex + 1]), ms > 0 else { exit(2) }
-                chunkMilliseconds = ms
-                argIndex += 2
-            case "--preferred":
-                guard argIndex + 1 < args.count else { exit(2) }
-                preferred = args[argIndex + 1].split(separator: ",").map(String.init)
+                variants.append(LiveVariant(name: args[argIndex + 1], settings: shared))
                 argIndex += 2
             case "--model":
                 guard argIndex + 1 < args.count else { exit(2) }
@@ -1650,10 +1734,6 @@ do {
             case "--mode":
                 guard argIndex + 1 < args.count else { exit(2) }
                 mode = args[argIndex + 1]
-                argIndex += 2
-            case "--speech-rms":
-                guard argIndex + 1 < args.count, let threshold = Float(args[argIndex + 1]) else { exit(2) }
-                speechRMS = threshold
                 argIndex += 2
             case "--out-dir":
                 guard argIndex + 1 < args.count else { exit(2) }
@@ -1668,9 +1748,24 @@ do {
                 limit = n
                 argIndex += 2
             default:
-                fputs("Unknown option: \(args[argIndex])\n", stderr)
-                exit(2)
+                let next = variants.isEmpty
+                    ? applyLiveSetting(args, at: argIndex, to: &shared)
+                    : applyLiveSetting(args, at: argIndex, to: &variants[variants.count - 1].settings)
+                guard let next else {
+                    fputs("Unknown option: \(args[argIndex])\n", stderr)
+                    exit(2)
+                }
+                argIndex = next
             }
+        }
+        if !variants.isEmpty, outDirPath == nil {
+            fputs("--variant needs --out-dir: each variant writes its own directory there\n", stderr)
+            exit(2)
+        }
+        let passes = variants.isEmpty ? [LiveVariant(name: nil, settings: shared)] : variants
+        for pass in passes where pass.settings.vetoSilero != nil && pass.settings.sileroProbsPath == nil {
+            fputs("[CohereBench] --veto-silero needs --silero-probs <jsonl>\n", stderr)
+            exit(2)
         }
         try await runLive(
             modelPath: modelPath,
@@ -1679,19 +1774,7 @@ do {
             defaultMode: mode,
             metallibPath: metallibPath,
             limit: limit,
-            speechRMSThreshold: speechRMS,
-            preferredLanguages: preferred,
-            chunkMilliseconds: chunkMilliseconds,
-            evidence: evidence,
-            vetoStepCTCWindow: vetoStepCTCWindow,
-            vetoStepCTCWindowSet: vetoStepCTCWindowSet,
-            vetoWordCTC: vetoWordCTC,
-            vetoSilero: vetoSilero,
-            sileroProbsPath: sileroProbsPath,
-            sileroPause: sileroPause,
-            pausePass: pausePass,
-            sileroModelPath: sileroModelPath,
-            pauseDetection: pauseDetection
+            variants: passes
         )
     case "dump-mel":
         guard args.count == 3 else {
