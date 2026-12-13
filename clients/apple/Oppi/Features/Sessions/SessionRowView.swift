@@ -388,7 +388,7 @@ final class SessionRowView: UIView {
             blockedBadge.accessibilityIdentifier = content.map { "session.attentionBadge.\($0.presentation.session.id)" }
         }
         statusLabel.text = status.label
-        statusLabel.font = UIFont.scaled(.caption2, status.needsAttention ? .semibold : .medium)
+        statusLabel.font = UIFont.scaled(.caption1, status.needsAttention ? .semibold : .medium)
         statusLabel.textColor = tint
     }
 
@@ -542,10 +542,10 @@ final class SessionRowView: UIView {
         let font: UIFont
         let text: String
         if let started = currentTurnStartedAt {
-            font = UIFont.scaled(.caption2, monospacedDigits: true)
+            font = UIFont.scaled(.caption1, monospacedDigits: true)
             text = SessionFormatting.durationString(since: started, now: now)
         } else {
-            font = UIFont.scaled(.caption2)
+            font = UIFont.scaled(.caption1)
             text = (session.lastAgentReplyAt ?? session.lastActivity).relativeString(relativeTo: now)
         }
         // Skip sets that change nothing.

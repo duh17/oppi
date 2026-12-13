@@ -205,7 +205,7 @@ final class SessionListEntryContentView: UIView, UIContentView {
         return ThreadControl(control: control, slot: slot)
     }
 
-    static var verticalInset: CGFloat { 15 }
+    static var verticalInset: CGFloat { 12 }
     /// A pinned row's one line keeps a standard row's height at the smallest icon.
     static var pinnedVerticalInset: CGFloat { 4 }
 
