@@ -857,6 +857,46 @@ final class ChatRoutesUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
     }
 
+    /// A long session read from far up (an outline jump renders the whole history, so the rows
+    /// below are not measured yet): the jump-to-bottom button lands on the session's true end.
+    func testJumpToBottomFromFarUpLandsOnTheEnd() {
+        runJumpToBottomFromFarUpLandsOnTheEnd(environment: [:])
+    }
+
+    /// The same while a turn runs: a busy timeline has no idle pin to chase rows that size
+    /// after the jump's animation stops.
+    func testJumpToBottomFromFarUpLandsOnTheEndWhileBusy() {
+        runJumpToBottomFromFarUpLandsOnTheEnd(environment: ["CHAT_ROUTES_STATUS": "busy", "CHAT_ROUTES_LIVE_WORK": "1"])
+    }
+
+    private func runJumpToBottomFromFarUpLandsOnTheEnd(environment: [String: String]) {
+        launch(environment: environment.merging(["CHAT_ROUTES_LONG_TURNS": "175"]) { $1 })
+        let landing = app.staticTexts["chatRoutes.landing"]
+        let outlineButton = app.buttons["chat.toolbar.outline"]
+        outlineButton.tap()
+        let outline = app.navigationBars["Session Outline"]
+        XCTAssertTrue(outline.waitUntilExists(timeout: 5), "Outline did not open")
+        let search = outlineSearchField()
+        search.tap()
+        search.typeText("LONG_BASH_3")
+        let row = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "echo LONG_BASH_3 &&")).firstMatch
+        XCTAssertTrue(row.waitUntilExists(timeout: 5), "Search must list bash 3")
+        row.tap()
+        XCTAssertTrue(outline.waitUntilGone(timeout: 5), "Selecting a row must close the outline")
+        XCTAssertTrue(waitFor(text(of: landing).contains("top=long-bash-3@"), timeout: 5), "The jump landed: \(text(of: landing))")
+
+        let jump = app.buttons["chat.jumpToBottom"]
+        XCTAssertTrue(waitForSettledHittable(jump), "Far from the end, the jump button shows")
+        jump.tap()
+        hold(for: 2)
+        attachScreenshot("jump-to-bottom-from-far-up")
+        XCTAssertTrue(
+            waitFor(text(of: landing).contains(" end=1 "), timeout: 3),
+            "Jump to bottom must land on the end: \(text(of: landing))"
+        )
+        assertRunning()
+    }
+
     /// Queueing a follow-up during a busy turn: the send scrolls the chat to its bottom, and the
     /// queue pill brings the strip up above the composer while that scroll still moves
     /// (`chatRoutes.queueFollowUp`). The working row must end above the strip once it settles;

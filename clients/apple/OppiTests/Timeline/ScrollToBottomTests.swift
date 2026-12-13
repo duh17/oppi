@@ -1067,6 +1067,90 @@ struct ScrollToBottomTests {
                 "should remain at bottom after scroll command")
     }
 
+    // MARK: - Animated jump over rows that have not sized yet
+
+    /// Rows that arrived while the reader was up the timeline were never on screen, so the
+    /// jump's animation targets an end computed from their estimated heights. They size
+    /// themselves as the animation reveals them (and a busy tail keeps growing): the jump
+    /// must still come to rest on the true end, not on the end the animation started for.
+    @MainActor
+    @Test(arguments: [false, true])
+    func animatedJumpRestsOnTheTrueEndAfterRowsSizeMidAnimation(isBusy: Bool) async throws {
+        let windowed = makeWindowedTimelineHarness(sessionId: "session-jump-unsized-rows-\(isBusy)")
+        let collectionView = windowed.collectionView
+        let layout = try #require(collectionView.collectionViewLayout as? ChatTimelineCachedHeightLayout)
+        let streamingID: String? = isBusy ? "tall-29" : nil
+
+        var items: [ChatItem] = (0..<12).map { index in
+            .assistantMessage(id: "history-\(index)", text: "History \(index).", timestamp: Date())
+        }
+        windowed.applyItems(items, isBusy: isBusy, streamingID: nil)
+
+        // The reader goes to the top; rows land below while they read.
+        windowed.scrollController.detachFromBottomForUserScroll()
+        setTimelineUserScrollOffsetY(collectionView, -collectionView.adjustedContentInset.top)
+        items += (0..<30).map { index in
+            .assistantMessage(
+                id: "tall-\(index)",
+                text: String(repeating: "Row \(index) wraps across many lines of the column. ", count: 24),
+                timestamp: Date()
+            )
+        }
+        windowed.applyItems(items, isBusy: isBusy, streamingID: streamingID)
+        #expect(layout.cachedHeightForTesting(itemID: "tall-29") == nil, "precondition: the tail has not sized yet")
+
+        func apply(_ items: [ChatItem], scrollCommand: ChatTimelineScrollCommand?) {
+            windowed.coordinator.apply(
+                configuration: makeTimelineConfiguration(
+                    items: items,
+                    isBusy: isBusy,
+                    streamingAssistantID: streamingID,
+                    scrollCommand: scrollCommand,
+                    sessionId: windowed.sessionId,
+                    reducer: windowed.reducer,
+                    toolOutputStore: windowed.toolOutputStore,
+                    toolArgsStore: windowed.toolArgsStore,
+                    toolSegmentStore: windowed.toolSegmentStore,
+                    connection: windowed.connection,
+                    scrollController: windowed.scrollController,
+                    audioPlayer: windowed.audioPlayer
+                ),
+                to: collectionView
+            )
+        }
+
+        // What the jump button does: the owned clock answers with one animated bottom command.
+        windowed.scrollController.requestScrollToBottom()
+        let jump = ChatTimelineScrollCommand(id: "tall-29", anchor: .bottom, animated: true, nonce: 1)
+        apply(items, scrollCommand: jump)
+        #expect(collectionView.isScrollAnimating, "precondition: the jump animates")
+
+        // Awaits, not a spun run loop: the settle is a main-queue block, which a run loop
+        // spun inside this main-actor test never drains.
+        try await Task.sleep(for: .milliseconds(100))
+        if isBusy {
+            // The streaming tail grows while the animation runs.
+            items[items.count - 1] = .assistantMessage(
+                id: "tall-29",
+                text: String(repeating: "Streaming tail keeps growing past the old end. ", count: 60),
+                timestamp: Date()
+            )
+            apply(items, scrollCommand: jump)
+        }
+        let deadline = Date().addingTimeInterval(3)
+        while collectionView.isScrollAnimating, Date() < deadline {
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(!collectionView.isScrollAnimating, "the jump's animation ends")
+        // The settle after the animation, and the passes that size the rows it reveals.
+        try await Task.sleep(for: .milliseconds(300))
+        collectionView.layoutIfNeeded()
+
+        let gap = timelineMaxOffsetY(collectionView) - collectionView.contentOffset.y
+        #expect(abs(gap) < 1, "the jump came to rest \(gap)pt from the end")
+        #expect(windowed.scrollController.isCurrentlyNearBottom)
+    }
+
     // MARK: - Follow lock prevents detach during animated scroll
 
     @MainActor

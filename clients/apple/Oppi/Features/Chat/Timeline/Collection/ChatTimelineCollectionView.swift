@@ -633,9 +633,10 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
     /// The apply's `ChatTimelineConfiguration.liveRowIDs`, set before rows are built.
     var liveRowIDs: Set<String> = []
     var lastDistanceFromBottom: CGFloat = 0
-    /// The bottom inset grew while a scroll animation ran, so the tail is owed a settle when it
-    /// ends (`scrollViewDidEndScrollingAnimation`).
-    var owesBottomInsetSettle = false
+    /// The tail is owed a settle when the running scroll animation ends
+    /// (`scrollViewDidEndScrollingAnimation`): the animation is an animated jump to the bottom,
+    /// or the bottom inset grew while it ran. Either way it stops at an end computed before.
+    var owesTailSettleAfterScrollAnimation = false
     private var lastBusyAmbientScrollReconcileNs: UInt64 = 0
     let toolOutputLoader = ExpandedToolOutputLoader()
     let preparationRunway = ChatTimelinePreparationRunway()
@@ -1238,7 +1239,7 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
                 // cannot move, and the animation ends at the old bottom with the
                 // tail under the strip. Settle once it ends instead.
                 if collectionView.isScrollAnimating {
-                    owesBottomInsetSettle = true
+                    owesTailSettleAfterScrollAnimation = true
                 } else {
                     TimelineOffsetController.apply(
                         targetOffsetY: collectionView.contentOffset.y + delta,
@@ -2502,6 +2503,12 @@ final class ChatTimelineController: NSObject, UICollectionViewDelegate, UIGestur
         }
         guard performScroll(resolvedCommand, in: collectionView) else {
             return false
+        }
+        // The animation runs to the end the layout had when it started, which counts rows it
+        // has not shown yet at their estimated height. They size as it reveals them and a busy
+        // tail keeps growing, while every bottom correction waits for the animation to end.
+        if resolvedCommand.anchor == .bottom, resolvedCommand.animated, collectionView.isScrollAnimating {
+            owesTailSettleAfterScrollAnimation = true
         }
         lastHandledScrollCommandNonce = scrollCommand.nonce
         return true

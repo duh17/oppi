@@ -1061,8 +1061,8 @@ enum ChatRoutesFixture {
             lastArrival = "\(lit)/\(covered ? "covered" : "open")"
         }
         let y = top.isEmpty ? "-" : String(Int(topY.rounded()))
-        let atEnd = collection.contentOffset.y >= TimelineOffsetController.clampedOffsetY(.greatestFiniteMagnitude, in: collection) - 1
-        return "top=\(top)@\(y) arrived=\(lastArrival) inset=\(Int(insetTop)) end=\(atEnd ? 1 : 0)"
+        let gap = TimelineOffsetController.clampedOffsetY(.greatestFiniteMagnitude, in: collection) - collection.contentOffset.y
+        return "top=\(top)@\(y) arrived=\(lastArrival) inset=\(Int(insetTop)) end=\(gap <= 1 ? 1 : 0) gap=\(Int(gap.rounded()))"
     }
 
     private static func traceEvent(id: String, type: TraceEventType, text: String) -> TraceEvent {

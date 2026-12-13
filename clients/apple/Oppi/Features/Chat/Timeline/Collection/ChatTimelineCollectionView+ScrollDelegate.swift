@@ -9,7 +9,7 @@ extension ChatTimelineController {
         lastObservedContentOffsetY = scrollView.contentOffset.y
         earlierRowsRequestMark = nil
         // The finger owns the viewport now; an owed bottom settle would yank it.
-        owesBottomInsetSettle = false
+        owesTailSettleAfterScrollAnimation = false
 
         guard let collectionView = scrollView as? UICollectionView else { return }
         // A real drag owns follow state immediately. Sample the live geometry
@@ -42,13 +42,15 @@ extension ChatTimelineController {
         scrollController?.setUserInteracting(false)
     }
 
-    /// The bottom inset grew while this animation ran (`owesBottomInsetSettle`), and the
-    /// animation stopped at the old bottom: a timeline still on its tail settles to the new one,
-    /// so the last row ends above the footer instead of under its strip. UIKit still reports
-    /// the scroll as animating inside this callback, so the settle waits one turn.
+    /// An animated jump to the bottom, or one the bottom inset grew under
+    /// (`owesTailSettleAfterScrollAnimation`), stopped at the end it started for: rows it
+    /// revealed sized themselves on the way, a busy tail grew, or the footer's strip came up.
+    /// A timeline still on its tail settles to the true end, so the last row ends above the
+    /// footer. UIKit still reports the scroll as animating inside this callback, so the
+    /// settle waits one turn.
     func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
-        guard owesBottomInsetSettle, let collectionView = scrollView as? UICollectionView else { return }
-        owesBottomInsetSettle = false
+        guard owesTailSettleAfterScrollAnimation, let collectionView = scrollView as? UICollectionView else { return }
+        owesTailSettleAfterScrollAnimation = false
         DispatchQueue.main.async { [weak self, weak collectionView] in
             guard let self, let collectionView, self.scrollController?.isCurrentlyNearBottom ?? true else { return }
             self.pinAttachedTail(collectionView, toExactBottom: true)
