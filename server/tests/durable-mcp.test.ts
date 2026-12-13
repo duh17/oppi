@@ -178,6 +178,23 @@ async function promptText(manager: SessionManager, sessionId: string, key: strin
   return (section as { text: string }).text;
 }
 
+/** Wait until the session has `count` tools whose names start with `prefix`. */
+async function waitForToolNames(
+  manager: SessionManager,
+  sessionId: string,
+  prefix: string,
+  count: number,
+): Promise<void> {
+  const deadline = Date.now() + 15_000;
+  while (
+    (await contextStats(manager, sessionId)).tools.filter((tool) => tool.name.startsWith(prefix))
+      .length < count
+  ) {
+    if (Date.now() > deadline) throw new Error(`timed out waiting for ${count} ${prefix} tools`);
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  }
+}
+
 /** A server that lists `MCP_ECHO_CATALOG` tools besides `echo`, none of them to be in a prompt. */
 function catalogServer(marker: string, extra: Record<string, unknown> = {}) {
   return echoServer(marker, {
@@ -475,25 +492,161 @@ describe("server durable MCP (host)", () => {
       fauxAssistantMessage("NAMESPACES_DONE"),
     ]);
     await f.manager.startSession(f.session.id, f.workspace);
+    // The first prompt no longer waits for a codemode-only server; this test reads its tools.
+    await waitForToolNames(f.manager, f.session.id, "mcp__echo__", 1);
     await prompt(f.manager, f.session.id, "Which MCP namespaces are there?");
 
     // The configured description's first line, or a fixed one: never what a connection reports.
-    expect(prompts[0]).toContain("- mcp__echo: Echo text back.");
+    // A server the prompt did not wait for is listed as connecting until its namespace settles.
+    expect(prompts[0]).toMatch(/- mcp__echo( \(connecting:[^)]*\))?: Echo text back\./);
     expect(prompts[0]).not.toContain("A second line the prompt leaves out.");
-    expect(prompts[0]).toContain('- mcp__down: Tools of the MCP server \\"down\\".');
+    expect(prompts[0]).toMatch(
+      /- mcp__down( \(connecting:[^)]*\))?: Tools of the MCP server \\"down\\"\./,
+    );
     // The codemode section describes both servers, so the MCP server list does not again.
     expect(prompts[0]).not.toContain("<mcp_servers>");
-    // Nor does it repeat a declared tool whose script result is its text; it names it instead.
+    // Upstream leaves out the offered tools that resolve to their text, and names none of them.
     // `bash` returns an object, which the offered-tools line calls out.
-    expect(prompts[0]).toContain("`tools.bash()` to `{ output, truncated, fullOutputPath?, exitCode }`");
-    expect(prompts[0]).not.toContain("### `write`");
-    expect(prompts[0]).toMatch(
-      /declared to you directly; each resolves to its text output: [^"]*`write`/,
+    expect(prompts[0]).toContain(
+      "`tools.bash()` to `{ output, truncated, fullOutputPath?, exitCode }`",
     );
+    expect(prompts[0]).not.toContain("### `write`");
+    expect(prompts[0]).not.toContain("Also callable, declared to you directly");
     const result = (await toolResults(f.manager, f.session.id)).at(-1);
     expect(result).toContain(
       '{\\"echo\\":[\\"mcp__echo__echo\\"],\\"found\\":[\\"mcp__echo__echo\\"],\\"down\\":[]}',
     );
+  }, 30_000);
+
+  it("lists a connecting server as pending, waits for its tool in a script, and fails a failed server's call at once", async () => {
+    const marker = join(agentDir, "slow.marker");
+    // Held in `initialize` until the gate exists, so the first prompt runs while it connects.
+    const gate = join(agentDir, "slow.gate");
+    // Stays in its first connect until its gate exists, then exits, as a server that fails to start.
+    const failGate = join(agentDir, "fail.gate");
+    const failing = join(agentDir, "failing-server.mjs");
+    writeFileSync(
+      failing,
+      [
+        'import { existsSync } from "node:fs";',
+        "const wait = () =>",
+        "  existsSync(process.env.MCP_FAIL_GATE) ? process.exit(1) : setTimeout(wait, 10);",
+        "wait();",
+      ].join("\n"),
+    );
+    writeMcpJson(agentDir, {
+      slow: echoServer(marker, {
+        env: { MCP_ECHO_MARKER: marker, MCP_ECHO_CONNECT_GATE: gate },
+      }),
+      down: {
+        command: process.execPath,
+        args: [failing],
+        env: { MCP_FAIL_GATE: failGate },
+      },
+    });
+    const prompts: string[] = [];
+    const f = await fixture([
+      (context) => {
+        prompts.push(JSON.stringify(context));
+        return fauxAssistantMessage("FIRST_DONE");
+      },
+      (context) => {
+        prompts.push(JSON.stringify(context));
+        return fauxAssistantMessage(
+          [
+            fauxToolCall("codemode", {
+              code: [
+                'console.log(await tools.mcp__slow__echo({ text: "slow" }));',
+                "try {",
+                '  await tools.mcp__down__echo({ text: "down" });',
+                '  console.log("down called");',
+                "} catch (error) {",
+                '  console.log("down", error instanceof Error ? error.message : String(error));',
+                "}",
+              ].join("\n"),
+            }),
+          ],
+          { stopReason: "toolUse" },
+        );
+      },
+      fauxAssistantMessage("PENDING_DONE"),
+    ]);
+    await f.manager.startSession(f.session.id, f.workspace);
+    const before = Date.now();
+    await prompt(f.manager, f.session.id, "First");
+    // It did not wait for the server, which is still held in its first connect.
+    expect(Date.now() - before).toBeLessThan(5_000);
+    expect(prompts[0]).toContain("mcp__slow (connecting:");
+    expect(prompts[0]).not.toMatch(/### `mcp__slow__echo`/);
+
+    const projection = observe(f.manager, f.session.id);
+    const turn = prompt(f.manager, f.session.id, "Use the slow server");
+    // Open the gates only once the script's first call is parked on the connecting server: it
+    // then wakes as the server settles, and the failed one fails the call after it.
+    await waitFor(
+      () =>
+        projection.messages.some(
+          (message) =>
+            message.type === "tool_start" &&
+            message.parentToolCallId !== undefined &&
+            message.tool === "mcp__slow__echo",
+        ),
+      "the script's call to the connecting server",
+    );
+    writeFileSync(gate, "");
+    writeFileSync(failGate, "");
+    await turn;
+    projection.unsubscribe();
+    const results = await toolResults(f.manager, f.session.id);
+    expect(read(marker)).toContain('call echo {"text":"slow"}');
+    expect(results.at(-1)).toContain("echo:slow");
+    expect(results.at(-1)).toContain(
+      "down Tool mcp__down__echo is not available: mcp__down has no tools",
+    );
+  }, 30_000);
+
+  it("lists no resources from a server still connecting, instead of a failed resources/list", async () => {
+    const marker = join(agentDir, "resource-less.marker");
+    // Held in `initialize` until the resource tool is called and waiting for it.
+    const gate = join(agentDir, "resource-less.gate");
+    writeMcpJson(agentDir, {
+      plain: echoServer(marker, {
+        env: { MCP_ECHO_MARKER: marker, MCP_ECHO_CONNECT_GATE: gate },
+      }),
+    });
+    const f = await fixture([
+      fauxAssistantMessage(
+        [
+          fauxToolCall("codemode", {
+            code: 'console.log("LISTED " + JSON.stringify(JSON.parse(await tools.list_mcp_resources({}))));',
+          }),
+        ],
+        { stopReason: "toolUse" },
+      ),
+      fauxAssistantMessage("RESOURCE_DONE"),
+    ]);
+    await f.manager.startSession(f.session.id, f.workspace);
+    const projection = observe(f.manager, f.session.id);
+    const turn = prompt(f.manager, f.session.id, "List the resources");
+    // The listing waits for the server still connecting; settle it only then.
+    await waitFor(
+      () =>
+        projection.messages.some(
+          (message) =>
+            message.type === "tool_start" &&
+            message.parentToolCallId !== undefined &&
+            message.tool === "list_mcp_resources",
+        ),
+      "the script's resource listing",
+    );
+    writeFileSync(gate, "");
+    await turn;
+    projection.unsubscribe();
+
+    const result = (await toolResults(f.manager, f.session.id)).at(-1);
+    // The server has no resources: it is left out, not asked for a list it cannot give.
+    expect(result).toContain('LISTED {\\"resources\\":[]}');
+    expect(result).not.toContain("Method not found");
   }, 30_000);
 
   it("sends a codemode server's tools in no request, only its namespace, and Whole prompt is that prompt", async () => {
@@ -510,6 +663,8 @@ describe("server durable MCP (host)", () => {
       },
     ]);
     await f.manager.startSession(f.session.id, f.workspace);
+    // The first prompt no longer waits for a codemode-only server: let its tools register.
+    await waitForToolNames(f.manager, f.session.id, "mcp__catalog__", 41);
     await prompt(f.manager, f.session.id, "Which MCP tools are there?");
 
     const system = getCurrentSystemPrompt(sent[0]!.messages);
@@ -545,15 +700,7 @@ describe("server durable MCP (host)", () => {
     await f.manager.startSession(f.session.id, f.workspace);
     // The first prompt waits for no server reached through tool_search: let its tools register,
     // so the list could name them.
-    const deadline = Date.now() + 15_000;
-    while (
-      (await contextStats(f.manager, f.session.id)).tools.filter((tool) =>
-        tool.name.startsWith("mcp__lazy__"),
-      ).length < 41
-    ) {
-      if (Date.now() > deadline) throw new Error("timed out waiting for the lazy server's tools");
-      await new Promise((resolve) => setTimeout(resolve, 25));
-    }
+    await waitForToolNames(f.manager, f.session.id, "mcp__lazy__", 41);
     await prompt(f.manager, f.session.id, "Which MCP servers are there?");
 
     const sections = getCurrentSystemMessage(sent[0]!.messages)?.sections ?? {};
@@ -748,8 +895,9 @@ describe("server durable MCP (host)", () => {
     // Never connected with this config: no list to build from, so it connects at attach.
     await f.manager.startSession(f.session.id, f.workspace);
     await prompt(f.manager, f.session.id, "hi");
-    expect(spawns()).toBe(1);
-    expect(existsSync(cache)).toBe(true);
+    // The prompt did not wait for the connect, which fills the cache in the background.
+    await waitFor(() => spawns() === 1, "the server to spawn at attach");
+    await waitFor(() => existsSync(cache), "the tool cache");
 
     // Warm: the tool is in the catalog and a prompt runs without starting the server.
     f.faux.appendResponses([

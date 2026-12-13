@@ -1,5 +1,4 @@
 import { BACKGROUND_CONTEXT } from "@earendil-works/chord/context";
-import { toCodemodeIdentifier } from "@earendil-works/pi-codemode/declarations";
 import { AgentDoc, type Conversation, type Extension } from "@earendil-works/pi-durable";
 import { CODEMODE_TOOL_NAME } from "@earendil-works/pi-durable/codemode";
 import {
@@ -142,40 +141,11 @@ function splitLegacyInstructions(
 
 /**
  * pi-durable's `codemode` extension as durable sessions select it: its section renders only in a
- * request that offers codemode, and lists only the tools the request does not already declare.
+ * request that offers codemode. Upstream's section already leaves out the offered tools and says
+ * what the ones that do not resolve to their text return, so nothing else is wrapped here.
  */
 export function durableCodemode(extension: Extension): Extension {
-  return offeredSectionsOnly(withoutDirectTextTools(extension), CODEMODE_TOOL_NAME);
-}
-
-/**
- * The `codemode` section without the tools the request already declares to the model whose
- * script result is their text: the section would repeat their declaration word for word. A
- * declared tool with a structured result stays, since only the section says what a script gets
- * back. One line still names the left-out tools, so a script knows it can call them.
- */
-function withoutDirectTextTools(extension: Extension): Extension {
-  return {
-    ...extension,
-    sections: extension.sections?.map((section) => ({
-      ...section,
-      render: async (input, context) => {
-        const offered = new Set(input.agent.tools.map((tool) => tool.name));
-        const repeated = input.agent.callable.filter(
-          (tool) => offered.has(tool.name) && tool.structuredOutputSchema === undefined,
-        );
-        if (repeated.length === 0) return section.render(input, context);
-        const callable = input.agent.callable.filter((tool) => !repeated.includes(tool));
-        const text = await section.render(
-          { ...input, agent: { ...input.agent, callable } },
-          context,
-        );
-        const names = repeated.map((tool) => `\`${toCodemodeIdentifier(tool.name)}\``).join(", ");
-        const note = `Also callable, declared to you directly; each resolves to its text output: ${names}.`;
-        return text === undefined ? note : `${text}\n\n${note}`;
-      },
-    })),
-  };
+  return offeredSectionsOnly(extension, CODEMODE_TOOL_NAME);
 }
 
 /** `extension` whose prompt sections render only in a request that offers the tool `tool`. */

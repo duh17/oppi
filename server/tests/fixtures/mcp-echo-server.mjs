@@ -7,12 +7,21 @@
 // MCP_ECHO_SHOUT set it also lists a `shout` tool, which answers as `echo` does, so a test can
 // narrow a server to one of its tools. MCP_ECHO_CATALOG=<n> adds n more tools, `catalog_probe_<i>`,
 // each described as `Catalog probe <i>: …`, so a test can tell whether any tool is in a prompt.
-import { appendFileSync, readFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 
 const marker = process.env.MCP_ECHO_MARKER;
 const note = (line) => marker && appendFileSync(marker, `${line}\n`);
 note(`spawn ${process.pid}`);
+
+// MCP_ECHO_CONNECT_GATE: stay in `initialize` until this file exists, so a test can hold the
+// server in its first connect while a prompt and a codemode script run.
+const connectGate = process.env.MCP_ECHO_CONNECT_GATE;
+const whenGateOpen = (run) => {
+  if (!connectGate) return run();
+  const wait = () => (existsSync(connectGate) ? run() : setTimeout(wait, 10));
+  wait();
+};
 
 const send = (message) => process.stdout.write(`${JSON.stringify(message)}\n`);
 const reply = (id, result) => send({ jsonrpc: "2.0", id, result });
@@ -31,11 +40,13 @@ createInterface({ input: process.stdin }).on("line", (line) => {
   if (message.id === undefined) return; // notification
   switch (message.method) {
     case "initialize":
-      reply(message.id, {
-        protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
-        capabilities: { tools: {} },
-        serverInfo: { name: "echo", version: "1.0.0" },
-      });
+      whenGateOpen(() =>
+        reply(message.id, {
+          protocolVersion: message.params?.protocolVersion ?? "2025-06-18",
+          capabilities: { tools: {} },
+          serverInfo: { name: "echo", version: "1.0.0" },
+        }),
+      );
       break;
     case "tools/list":
       reply(message.id, {

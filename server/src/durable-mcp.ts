@@ -17,10 +17,12 @@
  *   with the round. As Pi does, a `codemode` server turns codemode on (unless `mcp.json` sets
  *   `autoEnableCodemode: false`) and a `deferred` one turns `tool_search` on.
  * - Each server's extension declares its codemode namespace (`mcp__<server>`), installed and
- *   selected at open, before the server has tools, so the `codemode` section lists it from the
- *   first request and stays the same as servers connect. Its one-line description is the
- *   owner's configured `description`; the server's own instructions are returned only by
- *   `describeNamespace()`.
+ *   selected at open, before the server has tools. While its first connection is still
+ *   running, the namespace is `pending`, so the `codemode` section lists it as connecting and a
+ *   script that calls one of its tools waits for it, a minute at most. Once the server connects
+ *   or fails, the namespace stops being pending, so the section lists it plainly and a missing
+ *   tool fails at once. Its one-line description is the owner's configured `description`; the
+ *   server's own instructions are returned only by `describeNamespace()`.
  * - A tool reruns after a crash only when the server marks it read-only or idempotent.
  * - A server reached only through codemode connects at its first call, not at session start:
  *   `mcp-tool-cache.ts` keeps the last list it reported, and the session builds the server's
@@ -79,7 +81,7 @@ import {
 
 const log = createLogger({ base: { component: "durable_mcp" } });
 
-/** How long the first prompt waits for the servers whose tools it offers, like Pi's MCP extension. */
+/** How long the first prompt waits for the servers whose tools it must declare; crash recovery waits the same. */
 export const DURABLE_MCP_STARTUP_WAIT_MS = 10_000;
 export const DURABLE_TOOL_SEARCH_NAME = "tool_search";
 /** Per-session MCP extension names start with this; a child conversation must not keep its parent's. */
@@ -100,6 +102,12 @@ interface Server {
    */
   snapshot?: McpServerSnapshot;
   connection?: McpServerConnection;
+  /**
+   * Its namespace's tools may still arrive: the server has no cached list and is in its first
+   * connect, which starts at attach. A script's call to one of them waits until the connect ends
+   * and the namespace is installed without `pending`.
+   */
+  pending?: boolean;
   /** Settles when the first connection attempt connected or failed; not set for a lazy server. */
   ready?: Promise<void>;
   /** When the first connection attempt began; undefined before it. */
@@ -244,13 +252,28 @@ function namespaceOf(
   internals: PiMcpInternals,
   entry: McpServerEntry,
   instructions: string | undefined,
+  pending: boolean,
 ): ToolNamespace {
   const summary = firstLine(entry.config.description?.trim() ?? "").trim();
   return {
     name: internals.mcpNamespace(entry.name),
     description: summary || `Tools of the MCP server "${entry.name}".`,
     ...(instructions ? { instructions } : {}),
+    ...(pending ? { pending: true } : {}),
   };
+}
+
+/**
+ * Whether a conversation tool name is one of a server's: Pi names tools `mcp__<server>__<tool>`
+ * with everything but `[A-Za-z0-9_]` replaced, and a name over 64 characters keeps its first 55
+ * plus `_<8 hex>`, which hides the rest of the server's name.
+ */
+function namesToolOf(name: string, server: string): boolean {
+  const prefix = `mcp__${server}__`.replace(/[^A-Za-z0-9_]/g, "_");
+  if (name.startsWith(prefix)) return true;
+  return (
+    name.length === 64 && /_[0-9a-f]{8}$/.test(name) && name.slice(0, 55) === prefix.slice(0, 55)
+  );
 }
 
 /** Starts a tool call its server may ask questions in; undefined when it may not. */
@@ -258,6 +281,9 @@ type OpenCall = (
   api: Parameters<ToolRegistration["execute"]>[1],
   context: Context,
 ) => EndCall | undefined;
+
+/** Runs before a tool's own work; the resource tools use it to wait for the servers they reach. */
+type BeforeExecute = (signal: AbortSignal | undefined) => Promise<void>;
 
 /**
  * A classic Pi tool definition as a pi-durable tool. MCP definitions use only signal and
@@ -267,6 +293,7 @@ function durableTool(
   definition: ToolDefinition,
   exposure: McpExposure,
   openCall?: OpenCall,
+  beforeExecute?: BeforeExecute,
 ): ToolRegistration {
   return {
     name: definition.name,
@@ -276,6 +303,7 @@ function durableTool(
     replay: replayOf(definition),
     ...(exposure === "direct" ? {} : { deferred: true }),
     async execute(args, api, context) {
+      await beforeExecute?.(context.abortSignal);
       // A question the server asks during the call shows until the call ends, Stop included.
       const end = openCall?.(api, context);
       try {
@@ -330,6 +358,8 @@ interface LiveMcp {
   connectionOf(server: string): McpServerConnection | undefined;
   elicitationOf(server: string): McpServerElicitation | undefined;
   resourceConnections(): McpServerConnection[];
+  /** Wait (bounded) for every server still in its first connect, so `resourceConnections` is complete. */
+  waitForResources(signal?: AbortSignal): Promise<void>;
   /** `listed`: namespaces the request's `codemode` section already describes. */
   renderServersSection(listed: ReadonlySet<string>): string | undefined;
   searchTools(
@@ -385,6 +415,10 @@ function liveResourceServers(live: LiveCell): () => McpServerConnection[] {
   return () => live.mcp?.resourceConnections() ?? [];
 }
 
+function liveResourceWait(live: LiveCell): BeforeExecute {
+  return (signal) => live.mcp?.waitForResources(signal) ?? Promise.resolve();
+}
+
 function liveCalls(live: LiveCell, server: string): OpenCall {
   return (api, context) => live.mcp?.elicitationOf(server)?.open(api, context);
 }
@@ -437,7 +471,7 @@ export class DurableMcp {
   private readonly discoveryTools: string[];
   private conversation?: Conversation;
   private startup?: Promise<void>;
-  private waitedForStartup = false;
+  private waitedForPromptServers = false;
   private offers: Promise<void> = Promise.resolve();
   /** The latest failed tool-list commit; cleared by the next commit that lands. */
   private offerError?: Error;
@@ -505,6 +539,12 @@ export class DurableMcp {
       elicitationOf: (server) =>
         this.servers.find((candidate) => candidate.entry.name === server)?.elicitation,
       resourceConnections: () => this.resourceConnections(),
+      waitForResources: (signal) =>
+        this.waitFor(
+          this.servers.filter((server) => server.pending),
+          DURABLE_MCP_STARTUP_WAIT_MS,
+          signal,
+        ),
       renderServersSection: (listed) => this.renderServersSection(listed),
       searchTools: (args, api, context) => this.searchTools(args, api, context),
     };
@@ -525,7 +565,7 @@ export class DurableMcp {
         key,
         cacheable,
         connectRecorded: false,
-        ...(snapshot ? { snapshot } : {}),
+        ...(snapshot ? { snapshot } : { pending: true }),
         ...(selected && selected !== "all" ? { tools: new Set(selected) } : {}),
       };
     });
@@ -629,7 +669,11 @@ export class DurableMcp {
       );
       readies.push(server.ready);
     }
-    if (lazy.length) this.registerTools(lazy);
+    // Each server without a cached list built its namespace pending at open, so a script that
+    // names one of its tools waits instead of the first prompt waiting for the server. Its
+    // resources are unknown until it connects, so the resource tools are registered now and
+    // connect it when one of them is called. Cached servers' tools land here.
+    this.registerTools(lazy);
     this.startup = Promise.all(readies).then(() => undefined);
     if (this.servers.some((server) => server.elicitation))
       withdrawStaleQuestions(conversation).catch((error: unknown) =>
@@ -667,14 +711,14 @@ export class DurableMcp {
   /**
    * Before a prompt: surface a failed tool-list commit, reconnect servers whose credentials
    * were stored since they needed a sign-in, and on the first prompt wait (bounded) for the
-   * servers whose tools the request offers. Direct servers always; every server when the
-   * conversation already loaded MCP or resource tools (with `tool_search` before a restart).
-   * A name cannot be mapped back to its server: Pi shortens long names with a hash, and
-   * resource tools reach every server with resources.
+   * servers whose tools the request must declare: those with `direct` tools, and those with a
+   * tool the conversation already loaded (`tool_search` before a restart). Other connecting
+   * servers do not hold up the prompt: a codemode script that calls one waits through the
+   * server's pending namespace.
    */
   async beforePrompt(): Promise<void> {
     await this.reconnectSignedIn();
-    await this.waitForPromptTools();
+    await this.waitForPromptServers();
     // Connections that settled during the waits chained their tool-list commits; land them
     // before admission so this request offers the tools.
     await this.offers;
@@ -686,10 +730,10 @@ export class DurableMcp {
     if (this.offerError) throw this.offerError;
   }
 
-  private async waitForPromptTools(): Promise<void> {
+  private async waitForPromptServers(): Promise<void> {
     const conversation = this.conversation;
-    if (this.waitedForStartup || !conversation) return;
-    this.waitedForStartup = true;
+    if (this.waitedForPromptServers || !conversation) return;
+    this.waitedForPromptServers = true;
     // Codemode and tool search, as `attach` offered them.
     await this.offers;
     // Loaded deferred tools are in `modelTools` (`control.addTools`), direct ones are not.
@@ -697,21 +741,11 @@ export class DurableMcp {
       const modelTools = (await tx.doc(AgentDoc, conversation.id)).modelTools;
       return Array.isArray(modelTools) ? [...modelTools] : [...(modelTools?.add ?? [])];
     }, BACKGROUND_CONTEXT);
-    // Offered, not only named: an exact Agent selection may leave the extension out.
-    const codemode = (await conversation.agent(BACKGROUND_CONTEXT)).tools.some(
-      (tool) => tool.name === CODEMODE_TOOL_NAME,
-    );
-    const resourceTools = new Set(this.internals.MCP_RESOURCE_TOOL_NAMES);
-    const loadedBefore = loaded.some((name) => name.startsWith("mcp__") || resourceTools.has(name));
-    // A codemode script runs on the tools its call started with: a server that connects during
-    // the call is too late for it. So with codemode, the first prompt waits for every server
-    // that connects at attach; one with a cached list already has its tools.
-    await this.waitFor(
-      loadedBefore || codemode
-        ? this.servers
-        : this.servers.filter((server) => configuredExposures(server.entry).has("direct")),
-      DURABLE_MCP_STARTUP_WAIT_MS,
-    );
+    const declared = this.servers.filter((server) => {
+      if (configuredExposures(server.entry).has("direct")) return true;
+      return loaded.some((name) => namesToolOf(name, server.entry.name));
+    });
+    await this.waitFor(declared, DURABLE_MCP_STARTUP_WAIT_MS);
   }
 
   async close(): Promise<void> {
@@ -781,6 +815,10 @@ export class DurableMcp {
 
   private onConnectionChange(server: Server, connection: McpServerConnection): void {
     this.recordFirstConnect(server, connection);
+    // A first connect that failed or needs a sign-in brings no tools: stop marking its
+    // namespace pending, so a script calling one of them fails at once instead of waiting.
+    if (connection.state === "failed" || connection.state === "needs-auth")
+      this.settlePending(server);
     // Pi reports a connect after it holds the new client and before any call can use it.
     const elicitation = server.elicitation;
     if (elicitation && connection.state === "connected")
@@ -805,13 +843,40 @@ export class DurableMcp {
 
   /** A connection reported its tools: a new list rebuilds the server's tools, and a cacheable one is saved. */
   private onTools(server: Server, connection: McpServerConnection): void {
+    const wasPending = server.pending === true;
     const snapshot = snapshotOf(connection);
     // A first connect after a cached list, or a refresh, that changed nothing leaves the tools as
     // built: rebuilding would reinstall the published extension mid-run for nothing.
-    if (JSON.stringify(snapshot) === JSON.stringify(server.snapshot)) return;
+    if (JSON.stringify(snapshot) === JSON.stringify(server.snapshot)) {
+      // A second report before the first settle waits for the commit that offers its tools, so
+      // settling now would wake a parked call without them.
+      if (wasPending) void this.offers.then(() => this.settlePending(server));
+      return;
+    }
     server.snapshot = snapshot;
     if (server.cacheable) this.options.toolCache.save(server.key, snapshot);
     this.registerTools([server]);
+    // A parked call resolves against the conversation's tool list, so the namespace keeps saying
+    // pending until the server's new names are offered. Then settling wakes the call, which finds
+    // both the tool and a namespace that no longer waits.
+    if (wasPending) void this.offers.then(() => this.settlePending(server));
+  }
+
+  /** Its first connect ended: its namespace is no longer pending, so a missing tool fails at once. */
+  private settlePending(server: Server): void {
+    if (!server.pending) return;
+    server.pending = false;
+    // Rebuild as settled: the namespace without `pending`, and the names it now offers (a policy
+    // may reach them only through codemode). A failed or resource-less server leaves the
+    // resource tools' reach with it.
+    this.registerTools([server]);
+  }
+
+  /** Build a server's extension from its namespace and tools, and install it in place. */
+  private installServerExtension(server: Server): void {
+    if (this.closed || !server.extension) return;
+    server.extension = this.buildServerExtension(server);
+    this.options.install(server.extension);
   }
 
   /** Build the servers' tools from their snapshots; publish and offer once for all of them. */
@@ -819,9 +884,7 @@ export class DurableMcp {
     if (this.closed) return;
     for (const server of servers) {
       this.setTools(server);
-      if (!server.extension) continue;
-      server.extension = this.buildServerExtension(server);
-      this.options.install(server.extension);
+      this.installServerExtension(server);
     }
     this.syncResourceTools();
     this.publish();
@@ -891,7 +954,11 @@ export class DurableMcp {
     return this.servers.find((candidate) => candidate.entry.name === server)?.connection;
   }
 
-  /** Servers with resources whose exposure is not `hidden`, which the resource tools reach. */
+  /**
+   * Servers the resource tools reach whose exposure is not `hidden`: those that reported
+   * resources. A resource tool waits for the servers still connecting first (`waitForResources`),
+   * so every server that settled has a snapshot and this is complete.
+   */
   private resourceConnections(): McpServerConnection[] {
     return this.servers.flatMap((server) =>
       server.connection && server.snapshot?.hasResources && exposureOf(server.entry) !== "hidden"
@@ -900,11 +967,19 @@ export class DurableMcp {
     );
   }
 
-  /** Resource tools take the widest exposure of the servers they reach; none without resources. */
+  /**
+   * Resource tools take the widest exposure of the servers they reach: those with resources, and
+   * those still connecting, which may have them; none without either.
+   */
   private syncResourceTools(): void {
     const exposures = new Set(
       this.servers
-        .filter((server) => server.snapshot?.hasResources)
+        .filter(
+          (server) =>
+            server.connection &&
+            exposureOf(server.entry) !== "hidden" &&
+            (server.snapshot ? server.snapshot.hasResources : server.pending === true),
+        )
         .map((server) => exposureOf(server.entry)),
     );
     const exposure = (["direct", "codemode", "deferred"] as const).find((candidate) =>
@@ -918,7 +993,7 @@ export class DurableMcp {
     this.resourceTools = this.internals
       .createMcpResourceToolDefinitions({ exposure, servers: liveResourceServers(this.live) })
       .map((definition) => ({
-        tool: durableTool(definition, exposure),
+        tool: durableTool(definition, exposure, undefined, liveResourceWait(this.live)),
         exposure,
         discovery: {
           name: definition.name,
@@ -944,7 +1019,12 @@ export class DurableMcp {
   private buildServerExtension(server: Server): Extension {
     return {
       name: `${this.extensionName}/${server.entry.name}`,
-      namespace: namespaceOf(this.internals, server.entry, server.snapshot?.instructions),
+      namespace: namespaceOf(
+        this.internals,
+        server.entry,
+        server.snapshot?.instructions,
+        server.pending === true,
+      ),
       tools: [...(this.serverTools.get(server.entry.name)?.values() ?? [])].map(
         (item) => item.tool,
       ),
