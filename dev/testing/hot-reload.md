@@ -4,7 +4,7 @@
 
 ## When to use it
 
-- Use it for method bodies: colors, text, cell `configure`, `updateProperties`, view-model logic, and SwiftUI `body` values whose view types stay the same (no Oppi file with a `body` passes the checks today). A layout constant reloads as a computed `static var inset: CGFloat { 16 }`, not as a `static let`.
+- Use it for method bodies: colors, text, cell `configure`, `updateProperties`, view-model logic, and SwiftUI `body` values whose view types stay the same (no Oppi file with a `body` passes the checks today). A layout constant reloads as a computed `static var inset: CGFloat { 16 }`, not as a `static let`, and shows only where code that runs again reads it: set a constraint's `constant` in `apply` or `configure`, not only where `init` builds the constraint. A cache a file must store (`private static var cache`) goes in a file of its own, so the file you polish holds no stored static.
 - Rebuild instead for a new file; a stored property, static or global; an enum case, signature or protocol requirement; adding, removing or renaming a non-`private` declaration, overloads and protocol witnesses included; async, launch or `init` code; assets, packages, `project.yml`. About 950 of the app's 1,400 Swift files always refuse (private or local types, stored statics, async functions, generic classes, `UIHostingController` subclasses); the refusal says so.
 - One hot-reload session per Oppi session: `launch` claims your session's iPhone simulator, and a second checkout's `launch` on that simulator is refused.
 
@@ -16,11 +16,11 @@ bun scripts/hot-reload.ts wait Oppi/Path/File.swift [--timeout 60]   # after eac
 bun scripts/hot-reload.ts stop                   # always: stops app and watcher, releases the claim
 ```
 
-`wait` exits 0 when the new code of that save is in place; 1 on a compile error (`file:line:col: error:`), a refusal, or an app that exited (it names `.build/hot-reload/app.log` and the crash report); 2 on a timeout or no session. Each compile and load is one line in `.build/hot-reload/events.jsonl`.
+`wait` exits 0 when the new code of that save is in place; 1 on a compile error (`file:line:col: error:`), a refusal, or an app that exited (it names `.build/hot-reload/app.log` and the crash report); 2 on a timeout or no session. Each compile and load is one line in `.build/hot-reload/events.jsonl`; `launch` empties it, so copy it first to keep a launch's record.
 
 ## Refusals
 
-A refusal patches nothing; the pill on the simulator and `wait` give the reason. Rebuild and relaunch unless the row says otherwise. The first four rows come from the watcher's object-file check and fail like a compile error: a fixed save reloads, and until then other files' saves are refused as stale. The rest, but the last, taint the launch: every later save is refused until `build` and `launch` run again.
+A refusal patches nothing; the pill on the simulator and `wait` give the reason. Rebuild and relaunch unless the row says otherwise. The first four rows come from the watcher's object-file check and fail like a compile error: a fixed save reloads, and until then other files' saves are refused as stale. The check reads the whole file, not your edit, so undoing the edit does not clear a private-type or stored-static refusal. The rest, but the last, taint the launch: every later save is refused until `build` and `launch` run again.
 
 | Reason | Cause |
 | --- | --- |

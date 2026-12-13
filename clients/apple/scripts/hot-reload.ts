@@ -225,6 +225,8 @@ function commandBuild(): void {
   for (const step of ["generate-project.sh", "ensure-prebuilt-frameworks.sh"]) {
     if (run("/bin/bash", [join(appleDir, "scripts", step)]).status !== 0) die(`${step} failed`, 1);
   }
+  // The app's architecture-check phase runs server/ tooling, so a fresh worktree needs server/node_modules (as sim-pool does).
+  if (run("node", [join(repoRoot, "server", "scripts", "ensure-installed-deps.mjs")]).status !== 0) die("server dependencies could not be installed", 1);
   buildEngine();
   // The shared SwiftPM checkout sim-pool resolved, when there is one; never its compilation cache.
   const cache = compilationCache(process.env, appleDir, derivedData, []);

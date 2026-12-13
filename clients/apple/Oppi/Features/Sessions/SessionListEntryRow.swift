@@ -100,7 +100,7 @@ final class SessionListEntryContentView: UIView, UIContentView {
     private let stack = UIStackView()
     private let rowView: SessionRowView
     /// One Thread control and the slot that carries it. Made on first use: most rows have neither.
-    private struct ThreadControl<Control: UIControl> {
+    struct ThreadControl<Control: UIControl> {
         let control: Control
         /// The full-width slot the control sits in. The list hides the slot, so a hidden control
         /// takes the stack's spacing with it.
@@ -114,6 +114,8 @@ final class SessionListEntryContentView: UIView, UIContentView {
     private var applied: SessionListEntryConfiguration
     /// Where the row starts: the list's margin plus the indent of a thread's child row.
     private var leadingConstraint: NSLayoutConstraint?
+    /// The row's vertical inset, top and bottom, set on each apply.
+    private var verticalInsets: [NSLayoutConstraint] = []
     private var identityObserver: NSObjectProtocol?
 
     var configuration: UIContentConfiguration {
@@ -150,11 +152,12 @@ final class SessionListEntryContentView: UIView, UIContentView {
         // tall proposed size would otherwise stretch them.
         let hug = heightAnchor.constraint(equalToConstant: 0)
         hug.priority = .defaultLow
-        let inset = configuration.row.layout == .full ? Self.verticalInset : Self.pinnedVerticalInset
-        NSLayoutConstraint.activate([
+        verticalInsets = [
+            stack.topAnchor.constraint(equalTo: topAnchor),
+            bottomAnchor.constraint(equalTo: stack.bottomAnchor),
+        ]
+        NSLayoutConstraint.activate(verticalInsets + [
             hug,
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: inset),
-            bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: inset),
             leading,
             stack.trailingAnchor.constraint(equalTo: margins.trailingAnchor),
         ])
@@ -202,9 +205,9 @@ final class SessionListEntryContentView: UIView, UIContentView {
         return ThreadControl(control: control, slot: slot)
     }
 
-    static let verticalInset: CGFloat = 15
+    static var verticalInset: CGFloat { 15 }
     /// A pinned row's one line keeps a standard row's height at the smallest icon.
-    static let pinnedVerticalInset: CGFloat = 4
+    static var pinnedVerticalInset: CGFloat { 4 }
 
     /// A cell keeps this view only for a row of the same layout: the row view is
     /// built for one.
@@ -231,6 +234,8 @@ final class SessionListEntryContentView: UIView, UIContentView {
     private func apply(_ configuration: SessionListEntryConfiguration) {
         applied = configuration
         applyIndent()
+        let inset = configuration.row.layout == .full ? Self.verticalInset : Self.pinnedVerticalInset
+        for constraint in verticalInsets { constraint.constant = inset }
         let row = configuration.row
         let entry = row.entry
         let session = entry.session
