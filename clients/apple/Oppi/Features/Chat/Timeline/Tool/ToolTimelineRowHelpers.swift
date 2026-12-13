@@ -11,6 +11,9 @@ enum ToolTimelineRowPresentationHelpers {
         debugNestedLayoutInvalidationCountForTesting = 0
     }
     static var anchoredRemeasureHookForTesting: ((UICollectionView, String) -> Void)?
+    /// A test's recheck interval for its own collection view's interaction-deferred
+    /// invalidations, in place of `interactionRetryIntervalMilliseconds`; nil for any other view.
+    static var interactionRetryIntervalHookForTesting: ((UICollectionView) -> Int?)?
     private static var timelineWideInvalidationCountsForTesting: [ObjectIdentifier: Int] = [:]
     static func debugTimelineWideInvalidationCountForTesting(
         _ collectionView: UICollectionView
@@ -475,25 +478,22 @@ enum ToolTimelineRowPresentationHelpers {
     // MARK: - Interaction-deferred invalidation
 
     /// The ordinary path rechecks every `interactionRetryIntervalMilliseconds` for at most this
-    /// many tries, then gives up; the forced path never gives up while the interaction lasts.
+    /// many tries (~2.9 s), then gives up; the forced path starts at the same interval and never
+    /// gives up while the interaction lasts.
     static let ordinaryInteractionRetryBudget = 180
     static let interactionRetryIntervalMilliseconds = 16
-    /// How long the ordinary path stays pending before giving up (~2.9 s).
-    static var ordinaryInteractionRetryWindow: Duration {
-        .milliseconds(ordinaryInteractionRetryBudget * interactionRetryIntervalMilliseconds)
-    }
 
     private static var pendingInteractionInvalidations: Set<ObjectIdentifier> = []
     private static var pendingForcedInteractionInvalidations: Set<ObjectIdentifier> = []
 
+    private static func interactionRetryInterval(for collectionView: UICollectionView) -> Int {
 #if DEBUG
-    // periphery:ignore - deterministic pending-policy coverage in ToolExpandedSurfaceHostTests
-    static func forcedInteractionInvalidationIsPendingForTesting(
-        _ collectionView: UICollectionView
-    ) -> Bool {
-        pendingForcedInteractionInvalidations.contains(ObjectIdentifier(collectionView))
-    }
+        if let interval = interactionRetryIntervalHookForTesting?(collectionView) {
+            return interval
+        }
 #endif
+        return interactionRetryIntervalMilliseconds
+    }
 
     private static func scheduleInvalidationWhenInteractionEnds(for collectionView: UICollectionView) {
         let identifier = ObjectIdentifier(collectionView)
@@ -524,7 +524,7 @@ enum ToolTimelineRowPresentationHelpers {
         }
 
         DispatchQueue.main.asyncAfter(
-            deadline: .now() + .milliseconds(interactionRetryIntervalMilliseconds)
+            deadline: .now() + .milliseconds(interactionRetryInterval(for: collectionView))
         ) { [weak collectionView] in
             guard let collectionView else {
                 pendingInteractionInvalidations.remove(identifier)
@@ -548,7 +548,7 @@ enum ToolTimelineRowPresentationHelpers {
         recheckForcedInteractionAndInvalidateWhenIdle(
             collectionView: collectionView,
             identifier: identifier,
-            delayMilliseconds: 16
+            delayMilliseconds: interactionRetryInterval(for: collectionView)
         )
     }
 

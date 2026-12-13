@@ -829,6 +829,14 @@ struct ToolExpandedSurfaceHostTests {
         collectionView.addSubview(secondSource)
         collectionView.layoutIfNeeded()
         await Task.yield()
+        // This view's deferred invalidations recheck every 1 ms instead of 16: the forced path
+        // starts there and doubles to its 250 ms cap, and 180 tries on the ordinary schedule
+        // would give up after 180 ms rather than 2.9 s.
+        let retryIntervalMilliseconds = 1
+        ToolTimelineRowPresentationHelpers.interactionRetryIntervalHookForTesting = { [weak collectionView] view in
+            view === collectionView ? retryIntervalMilliseconds : nil
+        }
+        defer { ToolTimelineRowPresentationHelpers.interactionRetryIntervalHookForTesting = nil }
 
         collectionView.testIsTracking = true
         let baselineInvalidations = layout.invalidationCount
@@ -843,15 +851,13 @@ struct ToolExpandedSurfaceHostTests {
         await Task.yield()
         #expect(recycledFirstSource == nil)
 
-        // Outlast the bounded ordinary retry (180 x 16 ms) with margin, so a pending request here
-        // can only be the forced path that never gives up while tracking.
-        try? await Task.sleep(for: ToolTimelineRowPresentationHelpers.ordinaryInteractionRetryWindow + .milliseconds(1_500))
-        #expect(
-            ToolTimelineRowPresentationHelpers.forcedInteractionInvalidationIsPendingForTesting(
-                collectionView
-            ),
-            "The collection-level reflow must outlive its first recycled source and the old retry window"
-        )
+        // Hold the interaction, with margin, past the point where 180 tries on the ordinary
+        // schedule give up: a forced path that gave up like the ordinary one leaves nothing to
+        // reflow when the hold ends. Nothing reflows under the finger meanwhile.
+        let ordinaryRetryMilliseconds = ToolTimelineRowPresentationHelpers.ordinaryInteractionRetryBudget
+            * retryIntervalMilliseconds
+        try? await Task.sleep(for: .milliseconds(ordinaryRetryMilliseconds + 600))
+        #expect(layout.invalidationCount == baselineInvalidations, "No reflow while the interaction lasts")
         collectionView.testIsTracking = false
 
         let invalidatedAfterInteraction = await waitForTimelineCondition(timeoutMs: 600) { @MainActor in
@@ -859,13 +865,12 @@ struct ToolExpandedSurfaceHostTests {
         }
         #expect(
             invalidatedAfterInteraction,
-            "One eventual full invalidation must cover both decoded rows after the long interaction"
+            "The collection-level reflow must outlive its first recycled source and the ordinary retry budget"
         )
-        let settledInvalidationCount = layout.invalidationCount
         try? await Task.sleep(for: .milliseconds(350))
         #expect(
-            layout.invalidationCount == settledInvalidationCount,
-            "The aggregated forced request must settle once without a hot loop"
+            layout.invalidationCount == baselineInvalidations + 1,
+            "One full invalidation covers both decoded rows and settles without a hot loop"
         )
     }
 

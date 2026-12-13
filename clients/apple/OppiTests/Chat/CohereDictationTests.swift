@@ -2835,19 +2835,18 @@ struct CohereSessionTests {
         #expect(await engine.recordedWindowCalls.isEmpty)
     }
 
-    /// A take's opening before anyone speaks, 3 s at 16 kHz in 100 ms tap buffers.
-    private static func silentOpening(_ kind: String) -> [[Float]] {
+    /// A take's opening before anyone speaks, 3 s at 16 kHz in 100 ms tap buffers: digital silence,
+    /// or room noise with every sound that has put words in an empty take over it.
+    private static func silentOpening(noisy: Bool) -> [[Float]] {
         var state: UInt64 = 0x2545_F491_4F6C_DD1D
         func noise() -> Float {
             state = state &* 6_364_136_223_846_793_005 &+ 1_442_695_040_888_963_407
             return Float(state >> 40) / Float(1 << 24) * 2 - 1
         }
-        var audio = (0 ..< 48_000).map { _ in kind == "silence" ? 0 : noise() * 0.000_866 } // -66 dBFS
-        if kind == "click" || kind == "all" {
+        var audio = (0 ..< 48_000).map { _ in noisy ? noise() * 0.000_866 : 0 } // -66 dBFS
+        if noisy {
             // The mic warming up: a 3 ms click 40 ms in, over the 0.003 gate in its buffer.
             for index in 0 ..< 48 { audio[640 + index] += index.isMultiple(of: 2) ? 0.06 : -0.06 }
-        }
-        if kind == "haptic" || kind == "all" {
             // The ready haptic on the built-in mic: two 50 ms Taptic pulses at 170 Hz as capture
             // goes live, one in each of the gate's first two slices.
             for start in [960, 3_200] {
@@ -2855,8 +2854,6 @@ struct CohereSessionTests {
                     audio[start + index] += 0.05 * sin(2 * Float.pi * 170 * Float(index) / 16_000)
                 }
             }
-        }
-        if kind == "burst" || kind == "all" {
             // The headset route switching: an 80 ms burst across two tap buffers, inside one
             // of the gate's 160 ms slices (one straddling two slices is the known residual).
             for index in 0 ..< 1_280 { audio[5_600 + index] += noise() * 0.02 }
@@ -2864,11 +2861,15 @@ struct CohereSessionTests {
         return stride(from: 0, to: audio.count, by: 1_600).map { Array(audio[$0 ..< $0 + 1_600]) }
     }
 
+    /// The noisy opening plays every sound at once, none overlapping another. The gate judges each
+    /// 160 ms slice by its own RMS and mutes the haptic's samples whatever they hold, so the mix
+    /// passes every slice that any one sound passes alone: a gate that lets one of them open the
+    /// take opens it here too.
     @Test(
-        "A take that opens on silence, room noise, a warm-up click, the ready haptic or a route-switch burst shows and commits no words",
-        arguments: ["silence", "room", "click", "haptic", "burst", "all"], [false, true]
+        "A take that opens on silence, or on room noise with a warm-up click, the ready haptic and a route-switch burst, shows and commits no words",
+        arguments: [false, true], [false, true]
     )
-    func silentOpeningShowsNoWords(opening: String, coldLoad: Bool) async throws {
+    func silentOpeningShowsNoWords(noisy: Bool, coldLoad: Bool) async throws {
         let dir = try makeTempDir(prefix: "cohere-silent-opening")
         defer { try? FileManager.default.removeItem(at: dir) }
         let store = try makeReadyStore(dir: dir)
@@ -2907,7 +2908,7 @@ struct CohereSessionTests {
 
         let (session, events) = try await startTake(provider)
         let capture = try #require(activeCapture)
-        for (index, buffer) in Self.silentOpening(opening).enumerated() {
+        for (index, buffer) in Self.silentOpening(noisy: noisy).enumerated() {
             if coldLoad, index == 8 {
                 // The first 0.8 s was recorded while the model loaded: live text starts from
                 // that backlog, then takes the rest as it comes.

@@ -1901,7 +1901,13 @@ struct VoiceInputManagerTests {
         #expect(events.first?.tags?["error_kind"] == expectedKind)
     }
 
-    @Test(arguments: [false, true], ["route", "overflow", "overflow_stop", "analyzer", "transport_stop"])
+    /// A failed take reaches a mounted composer one of two ways. The manager ends it (`route`, a
+    /// lost Bluetooth mic): the words come back through the take's interruption callbacks, as they
+    /// do for an engine, analyzer or overflow error mid-take. Or the person's own Stop from the
+    /// composer's mic fails (`transport_stop`): the composer's stop writes the words. Every error
+    /// kind is covered without the composer by `captureFailureKeepsTheTakeWhileItsStopFinishes`
+    /// and `failureDuringStopKeepsTheTextSoFar`.
+    @Test(arguments: [false, true], ["route", "transport_stop"])
     func mountedComposerKeepsTheFailedTakeAndShowsItsNotice(expanded: Bool, failureKind: String) async throws {
         resetVoicePreferences()
         defer { resetVoicePreferences() }
@@ -1968,13 +1974,6 @@ struct VoiceInputManagerTests {
         }
         #expect(previewed)
         switch failureKind {
-        case "overflow":
-            session.finishEvents(throwing: DictationAudioCapture.captureOverflowError)
-        case "overflow_stop":
-            session.stopHandler = { session.finishEvents(throwing: DictationAudioCapture.captureOverflowError) }
-            mic.sendActions(for: .touchUpInside)
-        case "analyzer":
-            session.finishEvents(throwing: TestVoiceError("Analyzer failed"))
         case "transport_stop":
             session.stopHandler = { session.finishEvents(throwing: URLError(.networkConnectionLost)) }
             mic.sendActions(for: .touchUpInside)
@@ -1993,7 +1992,7 @@ struct VoiceInputManagerTests {
         #expect(editors.contains { $0.text == "Keep draft keep these words" }, "Visible UIKit editor must match the kept draft")
         let owner: ComposerShared.VoiceInputOwner = expanded ? .expandedComposer : .inlineComposer
         let failure = try #require(ComposerShared.captureFailure(manager, owner: owner))
-        // Every kind ends in the same captureFailure state, so the view tree proves each one
+        // Both kinds end in this composer's captureFailure, so the view tree proves each one
         // shows the notice. Pixels (OCR) are checked once per presentation: that the notice
         // really paints, and stays legible at a large text size, does not depend on the kind.
         func visibleNotice() -> ComposerDictationFailureView? {
