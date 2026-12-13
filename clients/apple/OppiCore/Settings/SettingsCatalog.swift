@@ -212,7 +212,7 @@ enum SettingsCatalog {
         default: AppPreferenceStore.DictationCapture.modeDefault,
         copy: SettingCopy(
             title: String(localized: "Dictation Capture Mode"),
-            footer: String(localized: "Raw records the microphone as Oppi always has. Voice Processing runs the system's voice processing on the input, which removes other people's speech and the phone's own playback. Voice Isolation does the same and opens the microphone mode picker so the system's Voice Isolation is on. Internal builds only: it exists to compare how many phantom words each mode lets through.")
+            footer: String(localized: "Raw records the microphone as Oppi always has. Voice Processing runs the system's voice processing on the input, which removes other people's speech and the phone's own playback. Voice Isolation does the same and, while a take records, adds Microphone Mode to the microphone button's press-and-hold menu, where the system's Voice Isolation can be turned on. Internal builds only: it exists to compare how many phantom words each mode lets through.")
         )
     )
 

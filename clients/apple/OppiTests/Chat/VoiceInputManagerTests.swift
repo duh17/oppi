@@ -2956,6 +2956,42 @@ struct VoiceInputManagerTests {
         #expect(isolatedEnd.tags?["dictation_capture"] == "voice_processing_isolation")
     }
 
+    /// The system lists microphone modes only while voice processing captures. A take offers
+    /// the control once it records in the mode that offers it, not while it is still starting,
+    /// and only the composer that owns the take shows it.
+    @Test func aVoiceIsolationTakeOffersMicrophoneModesOnlyOnceItRecords() async throws {
+        resetVoicePreferences()
+        defer { resetVoicePreferences() }
+        defer { UserDefaults.standard.removeObject(forKey: AppPreferenceStore.DictationCapture.modeKey) }
+
+        let systemAccess = MockVoiceInputSystemAccess()
+        var session = MockVoiceSession()
+        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
+        provider.makeSessionHandler = { _, _ in session }
+        let manager = VoiceInputManager(
+            providerRegistry: VoiceProviderRegistry(providers: [provider]),
+            systemAccess: systemAccess
+        )
+        #expect(!manager.offersMicrophoneModes)
+
+        for mode in AppPreferenceStore.DictationCapture.Mode.allCases {
+            UserDefaults.standard.set(mode.rawValue, forKey: AppPreferenceStore.DictationCapture.modeKey)
+            session = MockVoiceSession()
+            var offeredWhileStarting = false
+            systemAccess.onActivateAudioSession = { offeredWhileStarting = manager.offersMicrophoneModes }
+
+            try await manager.startRecording(keyboardLanguage: "en-US", source: "inline_mic_tap")
+            let offers = mode == .voiceProcessingIsolation
+            #expect(!offeredWhileStarting, "\(mode): the take is still starting when its audio session activates")
+            #expect(manager.offersMicrophoneModes == offers, "\(mode)")
+            #expect(ComposerShared.offersMicrophoneModes(manager, owner: .inlineComposer) == offers, "\(mode)")
+            #expect(!ComposerShared.offersMicrophoneModes(manager, owner: .askCard), "\(mode): not this surface's take")
+
+            await manager.cancelRecording()
+            #expect(!manager.offersMicrophoneModes, "\(mode): the take is over")
+        }
+    }
+
     /// Server dictation auto-detects the spoken language, so its telemetry `locale` tag reports
     /// `"auto"` regardless of keyboard; Apple on-device dictation follows the keyboard locale.
     @Test func serverTelemetryLocaleIsAutoWhileAppleTelemetryLocaleFollowsKeyboard() async throws {

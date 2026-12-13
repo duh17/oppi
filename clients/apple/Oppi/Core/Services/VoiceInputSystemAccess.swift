@@ -130,13 +130,9 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
             preserveA2DPOutput: preserveA2DPOutput
         )
         Self.apply(plan, to: session)
-        // The picker is how a person turns Voice Isolation on; the take records in
-        // whatever mode they leave. Their saved mode says whether it is already on, where
-        // the active mode only reports one while voice processing is capturing.
-        if captureMode == .voiceProcessingIsolation,
-           Self.shouldPromptMicrophoneModes(preferred: AVCaptureDevice.preferredMicrophoneMode) {
-            AVCaptureDevice.showSystemUserInterface(.microphoneModes)
-        }
+        // Nothing opens the system's microphone mode control here: it lists modes only while
+        // voice processing captures, which starts after this returns, so opened now it is an
+        // empty overlay. `VoiceInputManager.showMicrophoneModes` opens it, on the person's tap.
         ClientLog.info("VoiceInput", "Dictation audio session activated", metadata: [
             "preserve_a2dp": preserveA2DPOutput ? "1" : "0",
             "capture_mode": captureMode.rawValue,
@@ -169,12 +165,6 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
         inAppPlaybackActive: Bool
     ) -> Bool {
         hasA2DPOutput && (externalAudioPlaying || inAppPlaybackActive)
-    }
-
-    /// Whether to show the system microphone mode picker: only while the person's saved
-    /// microphone mode is not Voice Isolation, since the picker is what turns it on.
-    static func shouldPromptMicrophoneModes(preferred: AVCaptureDevice.MicrophoneMode) -> Bool {
-        preferred != .voiceIsolation
     }
 
     /// The real configuration/activation sequence, with closures only at the

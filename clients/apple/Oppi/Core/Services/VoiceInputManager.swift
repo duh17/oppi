@@ -768,7 +768,7 @@ final class VoiceInputManager {
     private var activeTake: VoiceTakeTelemetry? { didSet { DictationMicWatch.shared.take(was: oldValue != nil, is: activeTake != nil) } }
     /// How the current take captures the microphone, read once when it starts so session
     /// activation, the microphone and `app.dictation_end` all use the same mode.
-    private var activeCaptureMode: AppPreferenceStore.DictationCapture.Mode = .raw
+    private(set) var activeCaptureMode: AppPreferenceStore.DictationCapture.Mode = .raw
     private var dictationSessionStart: ContinuousClock.Instant?
     private var recordingStart: ContinuousClock.Instant?
     private var resultUpdateCount = 0

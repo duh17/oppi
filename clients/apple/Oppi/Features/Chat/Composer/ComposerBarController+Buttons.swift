@@ -113,15 +113,13 @@ extension ComposerBarController {
         micButton.isEnabled = presentation.isEnabled
         micButton.accessibilityLabel = presentation.accessibilityLabel
         micButton.accessibilityValue = presentation.accessibilityValue
-        let offersLiveVoice = host.content.onLiveVoiceSelected != nil
-        micButton.isContextMenuInteractionEnabled = offersLiveVoice
-        // VoiceOver reaches the same owner action as the long-press menu.
-        micButton.accessibilityCustomActions = offersLiveVoice
-            ? [UIAccessibilityCustomAction(name: "Live Voice") { [weak self] _ in
-                self?.handleLiveVoiceChoice()
-                return true
-            }]
-            : nil
+        let liveVoice = liveVoiceEntry
+        let microphoneModes = microphoneModesEntry
+        micButton.isContextMenuInteractionEnabled = liveVoice != nil || microphoneModes != nil
+        micButton.accessibilityCustomActions = ComposerShared.voiceEntryAccessibilityActions(
+            onLiveVoice: liveVoice,
+            onMicrophoneModes: microphoneModes
+        )
     }
 
     /// No dictation here (another session's call has the microphone), but Live Voice is still
@@ -189,12 +187,23 @@ extension ComposerBarController {
     }
 
     func voiceEntryMenu() -> UIMenu? {
-        guard host?.content.onLiveVoiceSelected != nil else { return nil }
-        return ComposerShared.voiceEntryMenu(
+        ComposerShared.voiceEntryMenu(
             identifierPrefix: "chat",
-            onLiveVoice: { [weak self] in self?.handleLiveVoiceChoice() },
-            onDictation: { [weak self] in self?.handleMicTap() }
+            onLiveVoice: liveVoiceEntry,
+            onDictation: { [weak self] in self?.handleMicTap() },
+            onMicrophoneModes: microphoneModesEntry
         )
+    }
+
+    private var liveVoiceEntry: (() -> Void)? {
+        host?.content.onLiveVoiceSelected == nil ? nil : { [weak self] in self?.handleLiveVoiceChoice() }
+    }
+
+    /// Microphone Mode, while the take this composer owns offers the system's control.
+    private var microphoneModesEntry: (() -> Void)? {
+        guard let manager = host?.content.voiceInputManager,
+              ComposerShared.offersMicrophoneModes(manager, owner: .inlineComposer) else { return nil }
+        return { [weak manager] in manager?.showMicrophoneModes() }
     }
 
     /// Live Voice owns the microphone, so an in-progress dictation take ends first.

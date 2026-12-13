@@ -196,8 +196,8 @@ enum AppPreferenceStore {
             case raw
             /// `AVAudioEngine` voice processing on the input node, in the session's voice mode.
             case voiceProcessing = "voice_processing"
-            /// Voice processing, plus the system microphone mode picker so Voice Isolation
-            /// can be chosen.
+            /// Voice processing, plus the system's microphone mode control while the take
+            /// records, so Voice Isolation can be chosen.
             case voiceProcessingIsolation = "voice_processing_isolation"
 
             var label: String {
