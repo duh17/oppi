@@ -186,6 +186,146 @@ describe("OpenAI-compatible dictation", () => {
     expect(api.requests).toHaveLength(0);
   });
 
+  it("retries a segment after a 503 and a dropped connection, then commits its text", async () => {
+    const api = await fakeTranscription([
+      (res) => json(res, 503, { error: "busy" }),
+      (res) => res.socket?.destroy(),
+      (res) => json(res, 200, { text: "Third time lucky." }),
+    ]);
+    const provider = new OpenAiSttProvider({
+      baseUrl: api.baseUrl,
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+      uploadRetryBaseMs: 5,
+    });
+    await provider.start();
+    feed(provider, speech(400));
+    await expect(provider.stop()).resolves.toEqual({
+      text: "Third time lucky.",
+      committedText: "Third time lucky.",
+    });
+    expect(api.requests).toHaveLength(3);
+    expect(provider.audioRetries).toBe(2);
+  });
+
+  it("does not retry an upload that timed out", async () => {
+    let requests = 0;
+    const fetchFn = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      requests += 1;
+      return new Promise<Response>((_resolve, reject) => {
+        const signal = init?.signal;
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+    }) as typeof fetch;
+    const provider = new OpenAiSttProvider({
+      baseUrl: "https://host.test/v1",
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+      fetchFn,
+      transcriptionTimeoutMs: 20,
+      uploadRetryBaseMs: 5,
+    });
+    await provider.start();
+    feed(provider, speech(400));
+    await expect(provider.stop()).resolves.toEqual({
+      text: "",
+      committedText: "",
+      incomplete: "stt_audio_lost",
+    });
+    expect(requests).toBe(1);
+    expect(provider.audioRetries).toBe(0);
+  });
+
+  it("does not retry a 400, and marks the segment's audio as lost", async () => {
+    const api = await fakeTranscription([(res) => json(res, 400, { error: "bad audio" })]);
+    const provider = new OpenAiSttProvider({
+      baseUrl: api.baseUrl,
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+      uploadRetryBaseMs: 5,
+    });
+    await provider.start();
+    feed(provider, speech(400));
+    await expect(provider.stop()).resolves.toEqual({
+      text: "",
+      committedText: "",
+      incomplete: "stt_audio_lost",
+    });
+    expect(api.requests).toHaveLength(1);
+  });
+
+  it("gives up after its retries and keeps the rest of the take", async () => {
+    const api = await fakeTranscription([
+      (res) => json(res, 200, { text: "First part." }),
+      (res) => json(res, 500, {}),
+    ]);
+    const provider = new OpenAiSttProvider({
+      baseUrl: api.baseUrl,
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+      uploadRetryBaseMs: 5,
+      maxUploadRetries: 1,
+    });
+    await provider.start();
+    feed(provider, speech(400));
+    feed(provider, silence(900));
+    await waitForCondition(() => api.requests.length === 1, { description: "first upload" });
+    feed(provider, speech(400));
+    await expect(provider.stop()).resolves.toEqual({
+      text: "First part.",
+      committedText: "First part.",
+      incomplete: "stt_audio_lost",
+    });
+    // The first segment and the second one's two attempts.
+    expect(api.requests).toHaveLength(3);
+  });
+
+  it("leads each upload's prompt with the hints, then the text heard so far", async () => {
+    const api = await fakeTranscription([
+      (res) => json(res, 200, { text: "We moved the router into Oppi server." }),
+      (res) => json(res, 200, { text: "Next, the tests." }),
+    ]);
+    const provider = new OpenAiSttProvider({
+      baseUrl: api.baseUrl,
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+    });
+    const updates: string[] = [];
+    provider.onToken((update) => updates.push(update.text));
+    await provider.start({ contextualStrings: ["Oppi", "Yuwp"] });
+    feed(provider, speech(400));
+    feed(provider, silence(900));
+    await waitForCondition(() => updates.length === 1, { description: "first segment" });
+    feed(provider, speech(400));
+    await provider.stop();
+
+    expect(api.requests).toHaveLength(2);
+    const prompt = (body: string) => /name="prompt"\r\n\r\n([^\r]*)\r\n/.exec(body)?.[1];
+    expect(prompt(api.requests[0]?.body ?? "")).toBe("Oppi, Yuwp");
+    expect(prompt(api.requests[1]?.body ?? "")).toBe(
+      "Oppi, Yuwp. We moved the router into Oppi server.",
+    );
+  });
+
+  it("joins Chinese segments without a space", async () => {
+    const api = await fakeTranscription([
+      (res) => json(res, 200, { text: "今天先修这个问题" }),
+      (res) => json(res, 200, { text: "然后再跑测试。" }),
+    ]);
+    const provider = new OpenAiSttProvider({
+      baseUrl: api.baseUrl,
+      model: "whisper-test",
+      resolveApiKey: async () => "sk-host-test",
+    });
+    await provider.start();
+    feed(provider, speech(400));
+    feed(provider, silence(900));
+    feed(provider, speech(400));
+    await expect(provider.stop()).resolves.toMatchObject({
+      text: "今天先修这个问题然后再跑测试。",
+    });
+  });
+
   it("flushes the open tail on stop", async () => {
     const api = await fakeTranscription([(res) => json(res, 200, { text: "Last words." })]);
     const provider = new OpenAiSttProvider({

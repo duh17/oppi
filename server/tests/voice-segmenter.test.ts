@@ -125,4 +125,49 @@ describe("EnergyVoiceSegmenter", () => {
     segmenter.cut("call_stop");
     expect(utterances).toHaveLength(0);
   });
+
+  it("cuts a long run of speech at its quietest recent frame and keeps the rest open", () => {
+    const utterances: Array<{ pcm: Buffer; end: VoiceUtteranceEnd }> = [];
+    let speechStarts = 0;
+    const segmenter = new EnergyVoiceSegmenter(
+      { silenceDurationMs: 800, maxUtteranceMs: 2_000 },
+      {
+        speechStarted: () => {
+          speechStarts += 1;
+        },
+        utterance: (audio, end) => utterances.push({ pcm: audio, end }),
+      },
+    );
+    // 1.5 s of speech, a quieter 100 ms dip between words, then speech past the 2 s cap.
+    segmenter.feedAudio(Buffer.concat([speech(1_500), pcm(100, 300), speech(600)]));
+    expect(utterances).toHaveLength(1);
+    // The open tail starts a new utterance, so a live call re-arms its stall timer.
+    expect(speechStarts).toBe(2);
+    expect(utterances[0]?.end).toBe("max_duration");
+    // The cut lands inside the dip, not at the 2 s mark.
+    const sentMs = (utterances[0]?.pcm.length ?? 0) / 32;
+    expect(sentMs).toBeGreaterThan(1_500);
+    expect(sentMs).toBeLessThanOrEqual(1_600);
+    // What followed the dip is still open and goes out with the next close.
+    expect(segmenter.hasOpenUtterance).toBe(true);
+    segmenter.cut("call_stop");
+    expect(utterances).toHaveLength(2);
+    expect((utterances[1]?.pcm.length ?? 0) / 32).toBeGreaterThanOrEqual(400);
+  });
+
+  it("sends no silence-only utterance when speech stops right at the cap", () => {
+    const utterances: Array<{ pcm: Buffer; end: VoiceUtteranceEnd }> = [];
+    const segmenter = new EnergyVoiceSegmenter(
+      { silenceDurationMs: 800, maxUtteranceMs: 2_000 },
+      {
+        speechStarted: () => undefined,
+        utterance: (audio, end) => utterances.push({ pcm: audio, end }),
+      },
+    );
+    segmenter.feedAudio(Buffer.concat([speech(1_900), silence(1_500)]));
+    expect(utterances.map((utterance) => utterance.end)).toEqual(["max_duration"]);
+    expect(segmenter.hasOpenUtterance).toBe(false);
+    segmenter.cut("call_stop");
+    expect(utterances).toHaveLength(1);
+  });
 });

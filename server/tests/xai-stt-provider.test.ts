@@ -3,6 +3,7 @@ import { SttSessionCreateError, type SttTranscriptUpdate } from "../src/stt-prov
 import {
   joinXaiTranscript,
   mergeXaiStreamingTranscript,
+  xaiDoneText,
   XaiSttProvider,
   type SttWebSocket,
 } from "../src/xai-stt-provider.js";
@@ -98,7 +99,103 @@ describe("xAI transcript accumulation", () => {
       volatile: "testing now",
       text: "hello world this is a test testing now",
       snap: false,
+      utteranceBase: "",
     });
+  });
+
+  it("keeps a short utterance whose letters start or end the next one", () => {
+    expect(joinXaiTranscript("So.", "Something else.")).toBe("So. Something else.");
+    expect(joinXaiTranscript("I'm going home.", "Me.")).toBe("I'm going home. Me.");
+    expect(joinXaiTranscript("你好", "世界")).toBe("你好世界");
+    expect(joinXaiTranscript("我用", "Python 写")).toBe("我用 Python 写");
+  });
+
+  it("replaces a later utterance's chunk finals with its stitched speech_final", () => {
+    let state = { committed: "", volatile: "", utteranceBase: "" };
+    const texts: string[] = [];
+    const event = (incoming: string, isFinal: boolean, speechFinal: boolean) => {
+      const merged = mergeXaiStreamingTranscript({ ...state, incoming, isFinal, speechFinal });
+      state = {
+        committed: merged.committed,
+        volatile: merged.volatile,
+        utteranceBase: merged.utteranceBase,
+      };
+      texts.push(merged.text);
+    };
+    event("Hello there.", true, true);
+    event("so the next thing", false, false);
+    event("so the next thing is", true, false);
+    event("we should fix", true, false);
+    event("So the next thing is, we should fix it.", true, true);
+    expect(texts.at(-1)).toBe("Hello there. So the next thing is, we should fix it.");
+    expect(state.utteranceBase).toBe("Hello there. So the next thing is, we should fix it.");
+  });
+
+  it("replaces chunk finals whose words the utterance final corrects", () => {
+    let state = { committed: "", volatile: "", utteranceBase: "" };
+    const event = (incoming: string, isFinal: boolean, speechFinal: boolean) => {
+      const merged = mergeXaiStreamingTranscript({ ...state, incoming, isFinal, speechFinal });
+      state = {
+        committed: merged.committed,
+        volatile: merged.volatile,
+        utteranceBase: merged.utteranceBase,
+      };
+      return merged.text;
+    };
+    event("No.", true, true);
+    event("nobody knows", true, false);
+    expect(event("Nobody knows why.", true, true)).toBe("No. Nobody knows why.");
+    event("hello word this", true, false);
+    event("is a test", true, false);
+    expect(event("Hello world, this is a test.", true, true)).toBe(
+      "No. Nobody knows why. Hello world, this is a test.",
+    );
+    event("今天先修", true, false);
+    expect(event("今天先修这个问题。", true, true)).toBe(
+      "No. Nobody knows why. Hello world, this is a test. 今天先修这个问题。",
+    );
+  });
+
+  it("replaces chunk finals whose first word the utterance final corrects", async () => {
+    const sockets: FakeSttSocket[] = [];
+    const provider = makeProvider(sockets);
+    await provider.start();
+    await flush();
+    const partial = (text: string, speechFinal: boolean) =>
+      sockets[0]?.emitJson({
+        type: "transcript.partial",
+        text,
+        is_final: true,
+        speech_final: speechFinal,
+      });
+    partial("ok so let's", false);
+    partial("ship it", false);
+    partial("Okay, so let's ship it.", true);
+    const stopPromise = provider.stop();
+    await flush();
+    sockets[0]?.emitJson({ type: "transcript.done", text: "Okay, so let's ship it." });
+    await expect(stopPromise).resolves.toEqual({ text: "Okay, so let's ship it." });
+  });
+
+  it.each([
+    [
+      "Hello world, this is a test.",
+      "hello world this is a test",
+      "hello world this is a test",
+      "Hello world, this is a test.",
+    ],
+    [
+      "testing now",
+      "hello world this is a test testing now",
+      "testing now",
+      "hello world this is a test testing now",
+    ],
+    // A shorter done that is not the last utterance is a correction: it wins.
+    ["this is a test.", "So this is a test.", "So this is a test.", "this is a test."],
+    ["Completely rewritten.", "hello world", "hello world", "Completely rewritten."],
+    ["", "hello", "hello", "hello"],
+  ] as const)("xaiDoneText(%j, %j, %j)", (done, stitched, lastUtterance, expected) => {
+    expect(xaiDoneText(done, stitched, lastUtterance)).toBe(expected);
   });
 });
 
@@ -162,7 +259,7 @@ describe("XaiSttProvider", () => {
     await expect(stopPromise).resolves.toEqual({ text: "hello world final" });
   });
 
-  it("accumulates partial utterances but replaces them with authoritative done text", async () => {
+  it("keeps the stitched take when done carries only its last utterance", async () => {
     const sockets: FakeSttSocket[] = [];
     const provider = makeProvider(sockets);
     const tokens: Array<{ text: string; snap?: boolean }> = [];
@@ -208,7 +305,7 @@ describe("XaiSttProvider", () => {
     await flush();
     sockets[0]?.emitJson({ type: "transcript.done", text: "testing now" });
     await expect(stopPromise).resolves.toEqual({
-      text: "testing now",
+      text: "hello world this is a test testing now",
     });
   });
 
@@ -289,7 +386,7 @@ describe("XaiSttProvider", () => {
     await provider.dispose();
   });
 
-  it("returns the last partial if the socket closes before stop", async () => {
+  it("returns the last partial, marked as missing audio, if the socket closes mid-take", async () => {
     const sockets: FakeSttSocket[] = [];
     const provider = makeProvider(sockets);
     await provider.start();
@@ -301,7 +398,9 @@ describe("XaiSttProvider", () => {
       speech_final: false,
     });
     sockets[0]?.close();
-    await expect(provider.stop()).resolves.toEqual({ text: "hello" });
+    // Audio after the drop reaches nobody, so it is not queued for a socket that is gone.
+    provider.feedAudio(Buffer.alloc(3_200));
+    await expect(provider.stop()).resolves.toEqual({ text: "hello", incomplete: "stt_audio_lost" });
   });
 
   it("uses an async Pi auth resolver as the bearer token", async () => {

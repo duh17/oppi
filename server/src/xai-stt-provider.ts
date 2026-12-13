@@ -20,6 +20,10 @@ import {
   type SttStartResult,
   type SttTranscriptUpdate,
 } from "./stt-provider.js";
+import { joinTranscriptPieces, normalizedTranscript } from "./transcript-join.js";
+import { createLogger } from "./logger.js";
+
+const log = createLogger({ base: { component: "xai_stt_provider" } });
 
 export const DEFAULT_XAI_STT_ENDPOINT = "https://api.x.ai";
 export const DEFAULT_XAI_STT_MODEL = "grok-stt";
@@ -31,6 +35,12 @@ export interface XaiTranscriptMergeInput {
   incoming: string;
   isFinal: boolean;
   speechFinal: boolean;
+  /**
+   * Committed text from before the current utterance. A `speech_final` restates the
+   * utterance's chunk finals, so it replaces them from here instead of repeating them.
+   * Omitted: the utterance is assumed to start the take.
+   */
+  utteranceBase?: string;
 }
 
 export interface XaiTranscriptMergeResult {
@@ -38,6 +48,8 @@ export interface XaiTranscriptMergeResult {
   volatile: string;
   text: string;
   snap: boolean;
+  /** Committed text from before the next utterance. */
+  utteranceBase: string;
 }
 
 /**
@@ -53,7 +65,7 @@ export function joinXaiTranscript(stable: string, piece: string): string {
   if (!b) return a;
   if (b.startsWith(a)) return b;
   if (a.endsWith(b)) return a;
-  return `${a} ${b}`;
+  return joinTranscriptPieces(a, b);
 }
 
 export function mergeXaiStreamingTranscript(
@@ -62,22 +74,42 @@ export function mergeXaiStreamingTranscript(
   const incoming = input.incoming.trim();
   const committed = input.committed.trim();
   const volatile = input.volatile.trim();
+  const base = (input.utteranceBase ?? "").trim();
   if (!incoming) {
     return {
       committed,
       volatile,
       text: joinXaiTranscript(committed, volatile),
       snap: false,
+      utteranceBase: base,
     };
   }
 
-  if (input.speechFinal || input.isFinal) {
+  if (input.speechFinal) {
+    // The utterance's chunk finals so far, as committed after `base`.
+    const utteranceSoFar = committed.startsWith(base) ? committed.slice(base.length).trim() : "";
+    // xAI's utterance final is the whole stitched utterance, so it replaces the chunk
+    // finals, whatever words it re-cases, re-punctuates or corrects ("ok so", "Okay, so").
+    const nextCommitted = utteranceSoFar
+      ? joinTranscriptPieces(base, incoming)
+      : joinXaiTranscript(committed, incoming);
+    return {
+      committed: nextCommitted,
+      volatile: "",
+      text: nextCommitted,
+      snap: true,
+      utteranceBase: nextCommitted,
+    };
+  }
+
+  if (input.isFinal) {
     const nextCommitted = joinXaiTranscript(committed, incoming);
     return {
       committed: nextCommitted,
       volatile: "",
       text: nextCommitted,
       snap: true,
+      utteranceBase: base,
     };
   }
 
@@ -86,7 +118,28 @@ export function mergeXaiStreamingTranscript(
     volatile: incoming,
     text: joinXaiTranscript(committed, incoming),
     snap: false,
+    utteranceBase: base,
   };
+}
+
+/**
+ * The final text for `transcript.done`. It owns the take, corrections included, except
+ * when it repeats only the take's last utterance final: then it dropped earlier
+ * utterances, and the stitched text is the fuller record.
+ */
+export function xaiDoneText(done: string, stitched: string, lastUtterance: string): string {
+  const incoming = done.trim();
+  const known = stitched.trim();
+  if (!incoming) return known;
+  if (!known) return incoming;
+  const ni = normalizedTranscript(incoming);
+  if (
+    ni === normalizedTranscript(lastUtterance) &&
+    ni.length < normalizedTranscript(known).length
+  ) {
+    return known;
+  }
+  return incoming;
 }
 
 const START_TIMEOUT_MS = 10_000;
@@ -170,7 +223,12 @@ export class XaiSttProvider implements SttProvider {
   private ready = false;
   private committed = "";
   private volatile = "";
+  private utteranceBase = "";
+  /** The latest utterance final's text, to tell a `transcript.done` that carries only it. */
+  private lastUtterance = "";
   private lastText = "";
+  /** The socket closed mid-take: audio from here on reaches nobody. */
+  private socketLost = false;
   private contextApplied = false;
   private tokenCb: ((update: SttTranscriptUpdate) => void) | null = null;
   private startWait: {
@@ -238,7 +296,8 @@ export class XaiSttProvider implements SttProvider {
   }
 
   feedAudio(pcm: Buffer): void {
-    if (this.stopped) return;
+    // After a mid-take socket loss nothing can hear this audio; queueing would only grow memory.
+    if (this.stopped || this.socketLost) return;
     if (this.ready && this.socket && this.socket.readyState === 1) {
       this.socket.send(pcm);
       return;
@@ -261,7 +320,10 @@ export class XaiSttProvider implements SttProvider {
     const socket = this.socket;
     if (!socket || socket.readyState !== 1) {
       this.teardownSocket();
-      return { text: this.lastText };
+      // The socket dropped mid-take: speech after the drop was never heard.
+      return this.socketLost
+        ? { text: this.lastText, incomplete: "stt_audio_lost" }
+        : { text: this.lastText };
     }
 
     return new Promise<SttFinalTranscript>((resolve, reject) => {
@@ -320,7 +382,9 @@ export class XaiSttProvider implements SttProvider {
         incoming,
         isFinal: event.is_final === true,
         speechFinal: event.speech_final === true,
+        utteranceBase: this.utteranceBase,
       });
+      if (event.speech_final === true) this.lastUtterance = incoming;
       if (
         merged.text === this.lastText &&
         !merged.snap &&
@@ -331,6 +395,7 @@ export class XaiSttProvider implements SttProvider {
       }
       this.committed = merged.committed;
       this.volatile = merged.volatile;
+      this.utteranceBase = merged.utteranceBase;
       this.lastText = merged.text;
       this.tokenCb?.({
         text: merged.text,
@@ -342,8 +407,15 @@ export class XaiSttProvider implements SttProvider {
     }
     if (type === "transcript.done") {
       const incoming = typeof event.text === "string" ? event.text.trim() : "";
-      // done owns the full take, including corrections to earlier partials.
-      const text = incoming.length > 0 ? incoming : this.lastText;
+      // done owns the full take, including corrections to earlier partials, unless it
+      // carries only the last utterance of what was already committed.
+      const text = xaiDoneText(incoming, this.lastText, this.lastUtterance);
+      if (incoming && text !== incoming) {
+        log.warn("xai_stt.done.kept_stitched", {
+          doneChars: incoming.length,
+          stitchedChars: this.lastText.length,
+        });
+      }
       this.committed = text;
       this.volatile = "";
       this.lastText = text;
@@ -360,7 +432,7 @@ export class XaiSttProvider implements SttProvider {
       this.finishStop({ text: this.lastText, incomplete: "stt_final_incomplete" });
       return;
     }
-    this.teardownSocket();
+    this.loseSocketMidTake("error");
   }
 
   private handleSocketClose(): void {
@@ -371,6 +443,15 @@ export class XaiSttProvider implements SttProvider {
     if (this.stopWait) {
       this.finishStop({ text: this.lastText, incomplete: "stt_final_incomplete" });
       return;
+    }
+    this.loseSocketMidTake("close");
+  }
+
+  /** The socket ended while the take was still recording. */
+  private loseSocketMidTake(reason: "error" | "close"): void {
+    if (!this.stopped && this.ready) {
+      this.socketLost = true;
+      log.warn("xai_stt.socket_lost_mid_take", { reason, chars: this.lastText.length });
     }
     this.teardownSocket();
   }
@@ -450,7 +531,10 @@ export class XaiSttProvider implements SttProvider {
     this.stopped = false;
     this.committed = "";
     this.volatile = "";
+    this.utteranceBase = "";
+    this.lastUtterance = "";
     this.lastText = "";
+    this.socketLost = false;
     this.contextApplied = false;
     this.startWait = null;
     this.stopWait = null;
