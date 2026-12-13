@@ -67,14 +67,18 @@ const ask = defineTool({
     // The woken run already holds this turn's ask.
     if (api.wake === undefined) {
       const own = await api.getTask(api.taskId, context);
-      const assistant = (own?.input as { assistant: number }).assistant;
-      await api.commit(async (tx) => {
-        const turn = await tx.doc(AskTurn, api.conversationId);
-        if (turn.assistant === assistant && turn.task !== api.taskId)
-          throw new Error("Only one ask call per turn. Bundle all questions into a single call.");
-        turn.assistant = assistant;
-        turn.task = api.taskId;
-      }, context);
+      // A model-issued call names its turn's assistant entry; a nested call (a code-mode
+      // script's `tools.ask()`) does not, and asks as often as its script needs: the rule is
+      // about one model turn offering one ask card, not about a script's calls.
+      const assistant = (own?.input as { assistant?: number } | undefined)?.assistant;
+      if (typeof assistant === "number")
+        await api.commit(async (tx) => {
+          const turn = await tx.doc(AskTurn, api.conversationId);
+          if (turn.assistant === assistant && turn.task !== api.taskId)
+            throw new Error("Only one ask call per turn. Bundle all questions into a single call.");
+          turn.assistant = assistant;
+          turn.task = api.taskId;
+        }, context);
     }
     const asked = await requestUI(
       api,
