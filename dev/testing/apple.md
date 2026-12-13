@@ -55,15 +55,9 @@ bun clients/apple/scripts/unit-shards.ts     # whole suite, OPPI_UNIT_SHARDS (6)
 - Shard weights: after a full run, `bun clients/apple/scripts/unit-shards.ts --record` rewrites `unit-shard-seconds.json` from that run's per-test timings and prints how the shards split by the old and the new weights; commit the file. The gate prints a refresh hint when its longest shard runs more than 10% over the mean.
 - UI shards: `bun clients/apple/scripts/ui-shards.ts --profile iphone -- OppiUITests/<Suite> ...` (`--plan` prints the shards; `OPPI_UI_SHARDS` caps and `--shards N` forces the count; `--record <pool log>...` refreshes timings). A heavy class splits into methods plus a catch-all shard, so a method the scan missed still runs once; a shard fails when a planned test is missing from its xcresult. Counts come from the xcresult; one sim-pool could not read (it stops an xcodebuild that lingers after the summary) fails the shard as `result unreadable`. Gate formats: [Gate reports](README.md#gate-reports).
 
-## Warnings ratchet
+## Warnings are errors
 
-```bash
-bun scripts/apple-warnings.ts --latest clients/apple/.build/logs   # newest sim-pool build log, from the repo root
-bun scripts/apple-warnings.ts <build log> --update                 # lower the baseline
-```
-
-- The pre-push Apple lane runs it on its build log. Compiler, SwiftLint and SwiftPM warnings count separately per folder and per file. A count above `scripts/apple-warnings-baseline.json` in app, extension or package sources fails and prints the new warnings; test-target warnings print as a note without failing. Fix the warning; counts only go down.
-- It checks only what the build compiled. `--update` never raises a count and lowers one only from a complete log: build into fresh DerivedData, then commit the baseline with the fix.
+`project.yml` sets `SWIFT_TREAT_WARNINGS_AS_ERRORS` on the Oppi app and its four extensions, so a Swift compiler warning fails every build of them: the Debug build, the Release compile, and Catalyst. The SwiftLint phase's normal pass keeps warnings for `OppiTests`; a second `swiftlint lint --strict` pass over `Oppi`, `OppiDebugHarness` and `Shared` makes app-source lint warnings fail too. Test targets, `CohereBench` and local and remote Swift packages keep their compiler warnings. Fix a warning at its source: a deprecated API gets its replacement, not a suppression. The one exception is `Packages/PencilKitLegacy`, which holds the deprecated `PKToolPicker.selectedTool` because `selectedToolItem` cannot set a live picker's ink color; its warning stays a warning, in a package that does not treat them as errors.
 
 ## Swift Testing filters
 

@@ -1,5 +1,6 @@
 import PaperKit
 import PencilKit
+import PencilKitLegacy
 import UIKit
 
 /// Full-screen PaperKit markup host shared by the composer and viewers.
@@ -258,8 +259,8 @@ final class PaperMarkupCanvasHostController: UIViewController {
 
     func debugSelectInkingColorForTesting(_ color: UIColor) {
         guard let picker = toolPicker else { return }
-        let current = picker.selectedTool as? PKInkingTool
-        picker.selectedTool = PKInkingTool(
+        let current = picker.legacySelectedTool as? PKInkingTool
+        picker.legacySelectedTool = PKInkingTool(
             current?.inkType ?? .pen,
             color: color,
             width: current?.width ?? PKInkingTool.InkType.pen.defaultWidth
@@ -481,7 +482,7 @@ final class PaperMarkupCanvasHostController: UIViewController {
               let tool = PaperMarkupCanvasSession.LastInkingTool.load()
         else { return }
         isRestoringInkingTool = true
-        picker.selectedTool = tool
+        picker.legacySelectedTool = tool
         paperViewController?.drawingTool = tool
         isRestoringInkingTool = false
     }

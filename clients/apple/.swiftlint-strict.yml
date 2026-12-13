@@ -1,0 +1,4 @@
+# Stacked on .swiftlint.yml for the build phase's strict pass: app sources fail on
+# lint warnings; OppiTests keeps its warnings in the normal pass.
+excluded:
+  - OppiTests

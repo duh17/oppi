@@ -17,8 +17,6 @@ describe("pre-push gate planning", () => {
     ["accessibility id guard", ["scripts/ax-id-guard.ts", "scripts/ax-id-baseline.json"], ["none", "unit", false, false]],
     ["document edit guard", ["scripts/document-edit-guard.ts"], ["none", "unit", false, false]],
     ["Apple UI guardrails", ["scripts/duplication-scan.ts"], ["none", "unit", false, false]],
-    ["warnings ratchet", ["scripts/apple-warnings.ts", "scripts/apple-warnings.test.ts"], ["none", "unit", true, false]],
-    ["warnings baseline", ["scripts/apple-warnings-baseline.json"], ["none", "unit", false, false]],
     ["protocol", ["protocol/server-messages.json"], ["full", "unit", false, false]],
     ["server protocol model", ["server/src/types/protocol.ts"], ["full", "unit", false, false]],
     ["server session protocol model", ["server/src/types/session.ts"], ["full", "unit", false, false]],

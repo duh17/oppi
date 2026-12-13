@@ -1,6 +1,7 @@
 import Foundation
 import PaperKit
 import PencilKit
+import PencilKitLegacy
 import UIKit
 
 /// Shared PaperKit markup contract used by the composer and full-screen viewers.
@@ -85,13 +86,13 @@ enum PaperMarkupCanvasSession {
     static func drawingTool(from picker: PKToolPicker) -> any PKTool {
         // `selectedTool` carries the color we restore. `selectedToolItem` on a
         // fresh picker can still hold the theme default pen.
-        if let inking = picker.selectedTool as? PKInkingTool {
+        if let inking = picker.legacySelectedTool as? PKInkingTool {
             return inking
         }
         if let item = picker.selectedToolItem as? PKToolPickerInkingItem {
             return item.inkingTool
         }
-        return picker.selectedToolItem.tool ?? picker.selectedTool
+        return picker.selectedToolItem.tool ?? picker.legacySelectedTool
     }
 
     /// PencilKit's `stateAutosaveName` does not restore ink color onto a new

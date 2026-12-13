@@ -77,6 +77,9 @@ packages:
   # The Cohere Transcribe 2 engine, shared with Yuwp by vendoring this directory.
   CohereKit:
     path: Packages/CohereKit
+  # Holds the one deprecated PencilKit call, outside the targets that treat warnings as errors.
+  PencilKitLegacy:
+    path: Packages/PencilKitLegacy
 
 options:
   bundleIdPrefix: dev.chenda
@@ -185,6 +188,9 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi
         PRODUCT_NAME: Oppi
+        # A Swift compiler warning fails the build, here and in each extension below. Test
+        # targets and package dependencies keep theirs.
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
         # The Mac app is this target's Mac Catalyst build: the same bundle ID,
         # Apple silicon only, macOS 26 (from the iOS 26 deployment target), the
         # Mac idiom (device family 6: Mac controls at 100%). Not sandboxed
@@ -364,7 +370,7 @@ targets:
           needs_lint=0
           if [ ! -f "$STAMP_FILE" ]; then
             needs_lint=1
-          elif [ "$SRCROOT/.swiftlint.yml" -nt "$STAMP_FILE" ]; then
+          elif [ "$SRCROOT/.swiftlint.yml" -nt "$STAMP_FILE" ] || [ "$SRCROOT/.swiftlint-strict.yml" -nt "$STAMP_FILE" ]; then
             needs_lint=1
           else
             for dir in "${WATCH_DIRS[@]}"; do
@@ -380,9 +386,9 @@ targets:
             exit 0
           fi
 
-          # The stamp records a passing run only: a lint error fails the build and
-          # leaves the stamp alone, so every later build lints again until fixed.
-          # Without swiftlint nothing was checked, so no stamp either.
+          # The stamp records a passing run only: a lint error or app-source warning
+          # fails the build and leaves the stamp alone, so every later build lints
+          # again until fixed. Without swiftlint nothing was checked, so no stamp either.
           if ! command -v swiftlint >/dev/null 2>&1; then
             echo "note: SwiftLint not installed, lint not run (brew install swiftlint)"
             exit 0
@@ -390,8 +396,14 @@ targets:
 
           echo "note: SwiftLint running"
           if swiftlint lint --config "$SRCROOT/.swiftlint.yml" --quiet; then
-            touch "$STAMP_FILE"
-            echo "note: SwiftLint passed"
+            if swiftlint lint --strict --config "$SRCROOT/.swiftlint.yml" --config "$SRCROOT/.swiftlint-strict.yml" --quiet; then
+              touch "$STAMP_FILE"
+              echo "note: SwiftLint passed"
+            else
+              status=$?
+              echo "error: SwiftLint app-source warnings failed (exit $status); fix the violations above"
+              exit "$status"
+            fi
           else
             status=$?
             echo "error: SwiftLint failed (exit $status); fix the violations above"
@@ -502,6 +514,8 @@ targets:
       - sdk: PencilKit.framework
       - package: CohereKit
         product: CohereKit
+      - package: PencilKitLegacy
+        product: PencilKitLegacy
       - package: swift-cmark
         product: cmark-gfm
       - package: swift-cmark
@@ -611,6 +625,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi.ActivityExtension
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
         MARKETING_VERSION: "1.2.1"
         CURRENT_PROJECT_VERSION: 64
         CODE_SIGN_STYLE: Automatic
@@ -702,6 +717,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi.ShareExtension
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
         SUPPORTS_MACCATALYST: YES
         DERIVE_MACCATALYST_PRODUCT_BUNDLE_IDENTIFIER: NO
         "ARCHS[sdk=macosx*]": arm64
@@ -752,6 +768,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi.ControlWidget
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
         MARKETING_VERSION: "1.2.1"
         CURRENT_PROJECT_VERSION: 64
         CODE_SIGN_STYLE: Automatic
@@ -795,6 +812,7 @@ targets:
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.chenda.Oppi.NotificationService
+        SWIFT_TREAT_WARNINGS_AS_ERRORS: YES
         MARKETING_VERSION: "1.2.1"
         CURRENT_PROJECT_VERSION: 64
         CODE_SIGN_STYLE: Automatic
