@@ -164,6 +164,17 @@ struct ConnectionCoordinatorTests {
         #expect(coordinator.activeServerId == "sha256:restore-a")
     }
 
+    @Test func stagedServerHasItsIconCacheBeforeItsRoute() {
+        let (coordinator, _) = makeCoordinator()
+        let server = makeServer(id: "sha256:staged-icon-cache", name: "Studio")
+        coordinator.serverStore.addOrUpdate(server)
+
+        let connection = coordinator.activatePairedServerShell(server)
+
+        #expect(connection.apiClient == nil)
+        #expect(connection.iconAssetCache != nil, "a launch's cached rows draw before its route commits")
+    }
+
     @Test func offlinePairedShellRemainsSelectedAfterTransportFailure() async {
         let (coordinator, _) = makeCoordinator()
         let healthy = makeServer(id: "sha256:healthy", name: "Healthy")

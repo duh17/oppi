@@ -536,8 +536,8 @@ enum EntityIcon {
     private static var retries: [String: (task: Task<Void, Never>, attempts: Int)] = [:]
 
     private static func startLoad(assetId: String, size: CGFloat, assets: IconAssetCache) {
-        // One load per asset, size, and cache: a replaced cache is a different
-        // server's artwork, so it loads on its own.
+        // One load per asset, size, and cache: one cache per server, so its
+        // loads belong to that server's artwork alone.
         let request = "\(assetId):\(Int(size)):\(ObjectIdentifier(assets))"
         guard loadsInFlight.insert(request).inserted else { return }
         Task { @MainActor in
@@ -554,6 +554,25 @@ enum EntityIcon {
             }
             retries[retryKey(assetId: assetId, assets: assets)] = nil
             loadGeneration += 1
+            NotificationCenter.default.post(name: .oppiEntityIconDidLoad, object: assetId)
+        }
+    }
+
+    /// A route that can answer arrived: an icon whose load could not happen
+    /// before it is asked again now, instead of waiting out the ladder with the
+    /// new route already installed. The cache clears those failures, the retry
+    /// this cache was waiting on gives up its backoff, and every row that drew a
+    /// fallback redraws and fetches. An icon the server does not have stays missing.
+    static func retryAfterRouteChange(assets: IconAssetCache) {
+        let suffix = ":\(ObjectIdentifier(assets))"
+        for key in retries.keys.filter({ $0.hasSuffix(suffix) }) {
+            retries[key]?.task.cancel()
+            retries[key] = nil
+        }
+        let cleared = assets.clearRetryableFailures()
+        guard !cleared.isEmpty else { return }
+        loadGeneration += 1
+        for assetId in cleared {
             NotificationCenter.default.post(name: .oppiEntityIconDidLoad, object: assetId)
         }
     }

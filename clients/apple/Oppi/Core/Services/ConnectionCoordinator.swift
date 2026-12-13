@@ -710,6 +710,9 @@ final class ConnectionCoordinator {
         connection.askRequestStore.switchServer(to: serverId)
         connection.workspaceStore.switchServer(to: serverId)
         connection.serverResourceStore.switchServer(to: serverId)
+        // The server's artwork belongs to it, not to a route: a cold launch draws
+        // cached rows before its first API client exists.
+        connection.prepareIconAssetCache(for: serverId)
     }
 
     func prepareInactiveConnectionsReady(excluding selectedServerId: String) async {

@@ -318,9 +318,9 @@ private enum RouterModalSitesFixtures {
             connection.audioPlayer._setNowPlayingItemTitleForTesting("Fixture narration")
         }
         if lateIconCache {
-            // The route install below puts the connection's own cache back, so the
-            // unanswerable one is put again after it, and the real one lands once
-            // the rows are on screen.
+            // The connection's cache exists from staging; this capture swaps in a
+            // cache that cannot answer, then its real cache once the rows are on
+            // screen.
             let cache = IconAssetCache(apiClient: api, serverId: server.id)
             connection.setIconAssetCacheForTesting(pendingIconCache)
             Task { @MainActor in

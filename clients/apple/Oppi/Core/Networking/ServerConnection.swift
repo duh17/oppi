@@ -41,6 +41,7 @@ final class ServerConnection {
     // Networking
     private(set) var apiClient: APIClient?
     private(set) var iconAssetCache: IconAssetCache?
+    private var iconAssetCacheServerId: String?
     private(set) var wsClient: WebSocketClient?
     private var httpAuthSession: DeviceAuthSession?
     /// Where this connection's device key comes from; a test hands in its own.
@@ -564,6 +565,9 @@ final class ServerConnection {
 
         self.credentials = credentials
         self.currentServerId = credentials.normalizedServerFingerprint
+        if let serverId = credentials.normalizedServerFingerprint {
+            prepareIconAssetCache(for: serverId)
+        }
         // Bind the catalog stores before the app-event stream starts: its
         // events refresh the catalog, which is cached per server only.
         if let serverId = credentials.normalizedServerFingerprint {
@@ -608,12 +612,44 @@ final class ServerConnection {
         // No client means no route: the socket closes and its watches wait for the next one.
         if client != nil {
             PluginScreenStream.existing(for: self)?.reconnect()
+            // A route that can answer a fetch arrived: an icon that could not load
+            // before this route asks again now, not when its retry ladder next fires.
+            if let iconAssetCache {
+                EntityIcon.retryAfterRouteChange(assets: iconAssetCache)
+            }
         } else {
             PluginScreenStream.existing(for: self)?.disconnect()
         }
-        iconAssetCache?.removeAll()
-        let serverId = currentServerId
-        iconAssetCache = client.map { IconAssetCache(apiClient: $0, serverId: serverId) }
+    }
+
+    /// One cache per server, created as soon as the connection knows which server
+    /// it is and kept across every route rebuild. Its fetch reads the client
+    /// installed at the moment it asks, so a route change neither drops the
+    /// decoded tier nor points a later fetch at the old route, and a fetch made
+    /// for a server this connection no longer is throws instead of asking that
+    /// other server.
+    func prepareIconAssetCache(for serverId: String) {
+        guard iconAssetCacheServerId != serverId else { return }
+        iconAssetCacheServerId = serverId
+        iconAssetCache = IconAssetCache(
+            fetch: { [weak self] assetId in
+                guard let self else { throw CancellationError() }
+                return try await self.fetchIconAsset(assetId, for: serverId)
+            },
+            disk: IconAssetCache.DiskStore(serverId: serverId)
+        )
+    }
+
+    /// The client installed when the cache asks, not the one it had when the
+    /// cache was made: a route change points later fetches at the new route, and
+    /// a cache whose server is no longer this connection's asks nobody.
+    nonisolated private func fetchIconAsset(_ assetId: String, for serverId: String) async throws -> Data {
+        guard await currentServerId == serverId else { throw CancellationError() }
+        guard let client = await apiClient else {
+            // No route yet: asking again after one installs can draw it.
+            throw APIError.server(status: 503, message: "No route to the server")
+        }
+        return try await client.fetchIconAsset(assetId: assetId)
     }
 
     private func makeClientEnvironment(
@@ -2176,6 +2212,7 @@ final class ServerConnection {
     /// Set the server ID for screenshot preview harness (no real credentials needed).
     func setPreviewServerId(_ id: String) {
         currentServerId = id
+        prepareIconAssetCache(for: id)
         workspaceStore.setActiveServer(id)
     }
 

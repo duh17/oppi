@@ -916,19 +916,18 @@ struct IconAssetCacheTests {
         }
     }
 
-    @Test func serverConnectionOwnsACacheForItsConfiguredAPIClient() {
-        let configuration = URLSessionConfiguration.ephemeral
-        TestURLProtocol.install(in: configuration)
-        let client = APIClient(
-            baseURL: URL(string: "http://localhost:7749")!,
-            token: "sk_test",
-            configuration: configuration
-        )
+    @Test func serverConnectionOwnsOneCacheForItsServerAcrossAPIClients() {
         let connection = ServerConnection()
+        #expect(connection.iconAssetCache == nil, "no server, no artwork to key by")
 
-        connection.setAPIClientForTesting(client)
+        connection.setPreviewServerId("sha256:icon-cache-test")
+        let cache = connection.iconAssetCache
+        #expect(cache != nil, "the server knows its artwork before a route exists")
 
-        #expect(connection.iconAssetCache != nil)
+        connection.setAPIClientForTesting(makeTestURLProtocolClient())
+        #expect(connection.iconAssetCache === cache, "a route install keeps the server's cache")
+        connection.setAPIClientForTesting(nil)
+        #expect(connection.iconAssetCache === cache, "a route teardown keeps the server's cache")
     }
 
     @Test func decodedCacheCostUsesRasterBytesAndSaturatesOverflow() {
@@ -1165,28 +1164,6 @@ struct IconAssetCacheTests {
         }
     }
 
-    /// A cache keeps a failed asset failed, and a cleared cache (a reconnect)
-    /// gives it another chance.
-    @Test func aFailedAssetIsNotFetchedAgainUntilTheCacheIsCleared() async throws {
-        let assetId = "ia_" + String(repeating: "E", count: 43)
-        let counter = IconAssetFetchCounter()
-        let cache = IconAssetCache(
-            fetch: { _ in
-                await counter.increment()
-                throw APIError.server(status: 404, message: "no such icon")
-            },
-            decode: { _, _ in (decodedImage(), NSObject()) }
-        )
-
-        #expect(!cache.hasFailedLoad(assetId: assetId))
-        _ = try? await cache.image(assetId: assetId, size: 32)
-        #expect(cache.hasFailedLoad(assetId: assetId))
-        #expect(await counter.value() == 1)
-
-        cache.removeAll()
-        #expect(!cache.hasFailedLoad(assetId: assetId), "a new connection retries the asset")
-    }
-
     /// The owner's report: a row kept the person symbol for hours because one
     /// fetch never reached the server. The server's own "no such icon" is final,
     /// because the bytes are content-addressed and a later ask cannot draw it;
@@ -1221,6 +1198,30 @@ struct IconAssetCacheTests {
         let drawn = try await cache.image(assetId: unreachable, size: 32)
         #expect(drawn.size.width > 0)
         #expect(!cache.hasFailedLoad(assetId: unreachable))
+    }
+
+    /// A route that installs clears every failure asking again can draw, but an
+    /// icon the server does not have is not fetched again by each route install.
+    @Test func clearingRetryableFailuresKeepsTheServersMissingAnswer() async throws {
+        let missing = "ia_" + String(repeating: "M", count: 43)
+        let unreachable = "ia_" + String(repeating: "X", count: 43)
+        let cache = IconAssetCache(
+            fetch: { assetId in
+                guard assetId == unreachable else {
+                    throw APIError.server(status: 404, message: "no such icon")
+                }
+                throw APIError.server(status: 503, message: "No route to the server")
+            },
+            decode: { _, _ in (decodedImage(), NSObject()) }
+        )
+
+        _ = try? await cache.image(assetId: missing, size: 32)
+        _ = try? await cache.image(assetId: unreachable, size: 32)
+
+        #expect(cache.clearRetryableFailures() == [unreachable])
+        #expect(!cache.hasFailedLoad(assetId: unreachable), "the route asks again")
+        #expect(cache.failureIsFinal(assetId: missing), "a missing icon stays missing")
+        #expect(cache.clearRetryableFailures().isEmpty, "nothing retryable is left")
     }
 
     @Test func productionRemoteDecoderAcceptsVisibleGeneratedHEIF() throws {

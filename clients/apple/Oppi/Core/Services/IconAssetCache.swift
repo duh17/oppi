@@ -8,9 +8,10 @@ import UniformTypeIdentifiers
 /// bytes behind them on disk so an icon draws on the first frame after a
 /// relaunch or a reconnect instead of the fallback symbol.
 ///
-/// The disk tier is the same cache's, not a second one: `removeAll()` drops the
-/// decoded memory a new API client invalidates and leaves the device's bytes,
-/// and every read takes the same size and decode checks the network does.
+/// One server owns one of these for the life of its connection, so a route
+/// change never drops the decoded tier. The disk tier is the same cache's, not a
+/// second one, and every read takes the same size and decode checks the network
+/// does.
 @MainActor
 final class IconAssetCache {
     typealias Fetch = @Sendable (String) async throws -> Data
@@ -211,6 +212,18 @@ final class IconAssetCache {
         return true
     }
 
+    /// Forgets every failure asking again could clear, so a route that just
+    /// installed asks those assets now instead of drawing their fallbacks until
+    /// a retry ladder fires. A final failure stays: the server does not have that
+    /// icon, and a new route cannot draw it either. Returns the assets to ask.
+    @discardableResult
+    func clearRetryableFailures() -> [String] {
+        let retryable = failures.filter { !$0.value }.map(\.key)
+        guard !retryable.isEmpty else { return [] }
+        retryable.forEach { failures[$0] = nil }
+        return retryable
+    }
+
     /// Whether the server's answer means the asset will never come. Its bytes are
     /// content-addressed, so an asset the server holds is those bytes on every
     /// ask; one it does not have, or cannot store, never becomes one.
@@ -220,22 +233,6 @@ final class IconAssetCache {
             return status == 404 || status == 410 || status == 422
         default:
             return false
-        }
-    }
-
-    /// Drops what this cache decoded and fetched, for a new API client. The
-    /// device's bytes stay: they are what the next draw reads before it waits.
-    func removeAll() {
-        entries.removeAllObjects()
-        rawData.removeAllObjects()
-        failures.removeAll()
-        byteLoads.values.forEach { $0.cancel() }
-        byteLoads.removeAll()
-        let pending = inFlight.values
-        inFlight.removeAll()
-        for request in pending {
-            request.task.cancel()
-            request.waiters.values.forEach { $0.resume(throwing: CancellationError()) }
         }
     }
 
@@ -306,9 +303,8 @@ final class IconAssetCache {
             entries.setObject(entry, forKey: key as NSString, cost: entry.cost)
             request.waiters.values.forEach { $0.resume(returning: entry.image) }
         case .failure(let error):
-            // A cancel (a reconnect clears the cache) says nothing about the
-            // asset. Anything else is remembered, with whether a later ask could
-            // still draw it.
+            // A cancel says nothing about the asset. Anything else is
+            // remembered, with whether a later ask could still draw it.
             if !(error is CancellationError) {
                 failures[assetId] = Self.isFinalFailure(error)
             }
@@ -370,13 +366,15 @@ final class IconAssetCache {
     /// server, in the app's Caches. An asset id is the asset's own hash and
     /// never changes, so a stored entry never goes stale; the folder per server
     /// keeps two servers' artwork apart; and the bound keeps the whole device's
-    /// copy small, oldest first. The system may evict it like any cache.
+    /// copy small, least recently used first. The system may evict it like any cache.
     ///
     /// `nonisolated`: it is plain file I/O, so a write and its folder listing run
     /// off the main thread, while the draw path reads it synchronously.
     nonisolated struct DiskStore: Sendable {
-        /// What one server's entries may add up to before the oldest go.
-        static let maximumBytes = 8 * 1024 * 1024
+        /// What one server's entries may add up to before the least recently used
+        /// go. A server's whole artwork set fits: the owner's 105 Genmoji assets
+        /// are 18 MB, and 32 MB leaves room for a larger set than 8 MB did.
+        static let maximumBytes = 32 * 1024 * 1024
 
         let root: URL
         private let byteLimit: Int
@@ -442,7 +440,12 @@ final class IconAssetCache {
 
         func read(_ assetId: String) -> Data? {
             guard Self.isStorableAssetId(assetId) else { return nil }
-            return FileManager.default.contents(atPath: fileURL(assetId).path)
+            let url = fileURL(assetId)
+            guard let data = FileManager.default.contents(atPath: url.path) else { return nil }
+            // A draw is use: the next trim takes the least recently drawn, not
+            // the one written first.
+            try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+            return data
         }
 
         func write(assetId: String, data: Data) {
@@ -457,7 +460,7 @@ final class IconAssetCache {
             try? FileManager.default.removeItem(at: fileURL(assetId))
         }
 
-        /// Keeps the folder within its bound, least recently written first.
+        /// Keeps the folder within its bound, least recently used first.
         private func trim() {
             let keys: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey, .contentModificationDateKey]
             guard let entries = try? FileManager.default.contentsOfDirectory(

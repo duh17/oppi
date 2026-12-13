@@ -58,7 +58,7 @@ struct IconAssetDiskCacheTests {
     ) -> TestURLProtocol.RouteScope {
         TestURLProtocol.routeScope { request in
             let url = try #require(request.url)
-            requests.record(url.path)
+            requests.record(url)
             let response = try #require(HTTPURLResponse(
                 url: url,
                 statusCode: 200,
@@ -127,6 +127,110 @@ struct IconAssetDiskCacheTests {
         )
 
         #expect(try shows(icon, mostly: .systemPink), "the row drew the artwork, not the person symbol")
+    }
+
+    @Test func aServerKeepsItsArtworkThroughARouteTeardownAndReinstall() async throws {
+        let requests = IconAssetRequests()
+        let scope = iconRoute(artworkPNG(), requests: requests)
+        defer { scope.end() }
+        let serverId = Self.studio + "-route"
+        defer { IconAssetCache.DiskStore.removeBytes(for: serverId) }
+        let connection = ServerConnection()
+
+        // A launch lists cached rows before its first route commits.
+        connection.setPreviewServerId(serverId)
+        let cache = try #require(connection.iconAssetCache, "the server's artwork exists before its first client")
+        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "route-one.test"))
+        #expect(connection.iconAssetCache === cache, "a route install keeps the server's cache")
+
+        _ = try await cache.image(assetId: assetId, size: 32)
+        try await waitUntilStored(assetId, in: IconAssetCache.DiskStore(serverId: serverId))
+        #expect(requests.hosts == ["route-one.test"])
+
+        // Foreground recovery and network path changes tear the route down first.
+        connection.setAPIClientForTesting(nil)
+        #expect(connection.iconAssetCache === cache, "a teardown frame still draws from the server's cache")
+        #expect(cache.cachedImage(assetId: assetId, size: 41) != nil, "the device's bytes answer in that frame")
+
+        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "route-two.test"))
+        #expect(connection.iconAssetCache === cache)
+        #expect(cache.cachedImage(assetId: assetId, size: 32) != nil)
+        let secondAssetId = "ia_" + String(repeating: "B", count: 43)
+        _ = try await cache.image(assetId: secondAssetId, size: 32)
+        #expect(requests.hosts == ["route-one.test", "route-two.test"], "the cache asks the route installed when it fetches")
+        #expect(requests.count == 2, "no other route change fetched artwork")
+    }
+
+    /// A cold launch draws its cached rows before a route exists, so their
+    /// fetches fail with no client. The cache now outlives the route, so that
+    /// failure must not hold the row until its retry ladder next fires: the
+    /// route that installs asks the icon again at once.
+    @Test func installingARouteRetriesIconsThatCouldNotFetchBeforeIt() async throws {
+        let retriedAssetId = "ia_" + String(repeating: "K", count: 43)
+        let requests = IconAssetRequests()
+        let scope = iconRoute(artworkPNG(), requests: requests)
+        defer { scope.end() }
+        let serverId = Self.studio + "-cold-route"
+        defer { IconAssetCache.DiskStore.removeBytes(for: serverId) }
+        let connection = ServerConnection()
+        connection.setPreviewServerId(serverId)
+        let cache = try #require(connection.iconAssetCache)
+
+        await #expect(throws: (any Error).self) {
+            _ = try await cache.image(assetId: retriedAssetId, size: 32)
+        }
+        #expect(cache.hasFailedLoad(assetId: retriedAssetId))
+        #expect(cache.canRetryLoad(assetId: retriedAssetId), "no route yet is not a missing icon")
+        #expect(requests.count == 0, "no client meant no request")
+
+        let generation = EntityIcon.loadGeneration
+        try await confirmation("the route tells the rows that drew a fallback to redraw", expectedCount: 1) { redraw in
+            let observer = NotificationCenter.default.addObserver(
+                forName: .oppiEntityIconDidLoad,
+                object: retriedAssetId,
+                queue: nil
+            ) { _ in redraw() }
+            defer { NotificationCenter.default.removeObserver(observer) }
+            connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "route-after-launch.test"))
+        }
+
+        #expect(!cache.hasFailedLoad(assetId: retriedAssetId), "the route clears a failure asking again can fix")
+        #expect(EntityIcon.loadGeneration > generation, "the redraw is announced")
+
+        // The redraw's ask goes through the installed route, not the ladder.
+        let entity = IconEntity.agent(.image(assetId: retriedAssetId))
+        _ = EntityIcon.image(entity, size: 36, assets: cache)
+        for _ in 0..<200 where requests.count == 0 {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(requests.hosts == ["route-after-launch.test"], "the installed route answered at once")
+        try await waitUntilStored(retriedAssetId, in: IconAssetCache.DiskStore(serverId: serverId))
+    }
+
+    /// A cache that outlives the server it was made for never asks the next
+    /// server's route: its fetch is cancelled instead.
+    @Test func aCacheForOneServerNeverFetchesThroughAnothersClient() async throws {
+        let requests = IconAssetRequests()
+        let scope = iconRoute(artworkPNG(), requests: requests)
+        defer { scope.end() }
+        let leftServerId = Self.studio + "-left"
+        let joinedServerId = Self.studio + "-joined"
+        defer {
+            IconAssetCache.DiskStore.removeBytes(for: leftServerId)
+            IconAssetCache.DiskStore.removeBytes(for: joinedServerId)
+        }
+        let connection = ServerConnection()
+        connection.setPreviewServerId(leftServerId)
+        let leftCache = try #require(connection.iconAssetCache)
+
+        connection.setPreviewServerId(joinedServerId)
+        connection.setAPIClientForTesting(makeTestURLProtocolClient(host: "other-server.test"))
+
+        await #expect(throws: CancellationError.self) {
+            _ = try await leftCache.image(assetId: assetId, size: 32)
+        }
+        #expect(requests.count == 0, "the server it was made for is not the one asking")
+        #expect(try #require(connection.iconAssetCache) !== leftCache, "the new server has its own cache")
     }
 
     // MARK: - Damage and separation
@@ -202,6 +306,43 @@ struct IconAssetDiskCacheTests {
         #expect(disk.assetIds() == [ids[1], ids[2]])
     }
 
+    /// The owner's 25 session icons and 15 Agent icons are about 8.5 MB, over the
+    /// 8 MB the store used to keep, so active icons were dropped and fetched again.
+    @Test func theDefaultBoundHoldsAServersWholeArtworkSet() throws {
+        let caches = try temporaryCaches()
+        defer { try? FileManager.default.removeItem(at: caches) }
+        let disk = IconAssetCache.DiskStore(serverId: "sha256:whole-set", caches: caches)
+        let ids = (0..<9).map { "ia_" + String(repeating: String($0), count: 43) }
+
+        for assetId in ids {
+            disk.write(assetId: assetId, data: Data(repeating: 0, count: 1_048_576))
+        }
+
+        #expect(disk.assetIds().count == ids.count, "nine megabytes of artwork all stay")
+    }
+
+    /// A drawn icon is in use, so the next fetch's trim must not make it the one
+    /// that goes: reads refresh recency, not only writes.
+    @Test func aDrawnAssetIsNotTheNextOneEvicted() async throws {
+        let caches = try temporaryCaches()
+        defer { try? FileManager.default.removeItem(at: caches) }
+        let disk = store(in: caches, maximumBytes: 64 * 1024)
+        let ids = ["A", "B", "C"].map { "ia_" + String(repeating: $0, count: 43) }
+
+        disk.write(assetId: ids[0], data: Data(repeating: 0, count: 30_000))
+        try await Task.sleep(for: .milliseconds(20))
+        disk.write(assetId: ids[1], data: Data(repeating: 0, count: 30_000))
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(disk.read(ids[0]) != nil, "drawing A reads it")
+        try await Task.sleep(for: .milliseconds(20))
+
+        disk.write(assetId: ids[2], data: Data(repeating: 0, count: 30_000))
+
+        #expect(disk.read(ids[0]) != nil, "A was drawn, so B is the least recently used")
+        #expect(disk.read(ids[1]) == nil)
+        #expect(disk.read(ids[2]) != nil)
+    }
+
     // MARK: - Drawing
 
     private func shownImage(_ icon: IconChoiceUIView) -> UIImage? {
@@ -248,15 +389,19 @@ struct IconAssetDiskCacheTests {
     }
 }
 
-/// The icon routes a test's transport answered, counted where URLSession runs them.
+/// The hosts a test's icon requests reached, counted where URLSession runs them.
 private final class IconAssetRequests: @unchecked Sendable {
     private let answered = OSAllocatedUnfairLock(initialState: [String]())
 
-    func record(_ path: String) {
-        answered.withLock { $0.append(path) }
+    func record(_ url: URL) {
+        answered.withLock { $0.append(url.host ?? "") }
     }
 
     var count: Int {
         answered.withLock { $0.count }
+    }
+
+    var hosts: [String] {
+        answered.withLock { $0 }
     }
 }
