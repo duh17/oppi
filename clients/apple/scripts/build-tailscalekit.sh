@@ -48,16 +48,18 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # vendor/cache copies rebuild. The wg- suffix is a hash of the WireGuard files,
 # so any edit to them rebuilds on its own.
 WG_HASH="$(cat "$SCRIPT_DIR/tailscalekit-wireguard.go" "$SCRIPT_DIR/tailscalekit-wireguard.patch" | shasum | cut -c1-12)"
-BUILD_ID="$LIBTAILSCALE_COMMIT-omit-v2-mods-v1-dsym-v1-wg-$WG_HASH"
+BUILD_ID="$LIBTAILSCALE_COMMIT-omit-v2-mods-v2-dsym-v1-wg-$WG_HASH"
 
 # libtailscale d1dc45d still requires dependency versions with published Go
-# advisories (x/net HTTP/2 and html, klauspost/compress frame panic, x/crypto
-# openpgp). These are raised past libtailscale's go.mod after checkout; drop an
-# entry once the pinned libtailscale commit requires at least that version.
+# advisories (x/net HTTP/2, html and IDNA, klauspost/compress frame panic,
+# x/crypto openpgp, pkg/sftp request race). These are raised past libtailscale's
+# go.mod after checkout; drop an entry once the pinned libtailscale commit
+# requires at least that version.
 GO_MODULE_FIXES=(
-  golang.org/x/net@v0.62.0
-  golang.org/x/crypto@v0.58.1-0.20261009181718-2f1f834330b2
+  golang.org/x/net@v0.64.0
+  golang.org/x/crypto@v0.60.0
   github.com/klauspost/compress@v1.20.2
+  github.com/pkg/sftp@v1.13.13
 )
 
 # tailscale.com feature tags compiled out (ts_omit_<name>; list them with

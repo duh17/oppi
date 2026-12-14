@@ -123,7 +123,7 @@
     "@earendil-works/pi-schema": "1.10.0",
     "@earendil-works/pi-tui": "1.10.0",
     "jiti": "2.7.0",
-    "ws": "8.23.1",
+    "ws": "8.23.2",
     "yaml": "2.9.1"
   },
   "overrides": {
@@ -142,17 +142,17 @@
   },
   "devDependencies": {
     "@eslint/js": "10.0.1",
-    "@types/node": "26.6.11",
+    "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
     "@typescript/native": "npm:typescript@^7.0.2",
     "@vitest/coverage-v8": "5.1.2",
-    "eslint": "10.16.0",
-    "eslint-config-prettier": "^10.1.9",
-    "knip": "6.53.0",
-    "prettier": "3.10.2",
+    "eslint": "10.17.0",
+    "eslint-config-prettier": "10.2.0",
+    "knip": "6.56.0",
+    "prettier": "3.10.3",
     "tsx": "4.23.15",
     "typescript": "^6.0.3",
-    "typescript-eslint": "8.74.0",
+    "typescript-eslint": "8.75.0",
     "vitest": "5.1.2"
   },
   "knip": {

@@ -14,13 +14,13 @@ version, unchanged. gVisor has no NOTICE file at this version. When the pin in
 | `github.com/tailscale/wireguard-go` | v0.0.0-20260928213032-417aef361226 | MIT |
 | `gvisor.dev/gvisor` | v0.0.0-20260915211658-a6f909f08a72 | Apache-2.0 (some files MIT or BSD-3-Clause) |
 | Go standard library | go1.27.3 | BSD-3-Clause |
-| `golang.org/x/crypto` | v0.58.1-0.20261009181718-2f1f834330b2 | BSD-3-Clause |
+| `golang.org/x/crypto` | v0.60.0 | BSD-3-Clause |
 | `golang.org/x/exp` | v0.0.0-20260908205506-85c1c2202aba | BSD-3-Clause |
-| `golang.org/x/net` | v0.62.0 | BSD-3-Clause |
-| `golang.org/x/sync` | v0.24.0 | BSD-3-Clause |
-| `golang.org/x/sys` | v0.49.0 | BSD-3-Clause |
-| `golang.org/x/term` | v0.47.0 | BSD-3-Clause |
-| `golang.org/x/text` | v0.43.0 | BSD-3-Clause |
+| `golang.org/x/net` | v0.64.0 | BSD-3-Clause |
+| `golang.org/x/sync` | v0.25.0 | BSD-3-Clause |
+| `golang.org/x/sys` | v0.50.0 | BSD-3-Clause |
+| `golang.org/x/term` | v0.48.0 | BSD-3-Clause |
+| `golang.org/x/text` | v0.44.0 | BSD-3-Clause |
 | `golang.org/x/time` | v0.16.0 | BSD-3-Clause |
 | `filippo.io/edwards25519` | v1.2.0 | BSD-3-Clause |
 | `github.com/fxamacker/cbor/v2` | v2.9.3 | MIT |
@@ -393,7 +393,7 @@ Some files carry the "BSD" license, noted at the top of each file:
 
 ## Go standard library and golang.org/x modules
 
-One text covers the Go standard library (go1.27.3) and `golang.org/x/crypto` v0.58.1-0.20261009181718-2f1f834330b2, `golang.org/x/exp` v0.0.0-20260908205506-85c1c2202aba, `golang.org/x/net` v0.62.0, `golang.org/x/sync` v0.24.0, `golang.org/x/sys` v0.49.0, `golang.org/x/term` v0.47.0, `golang.org/x/text` v0.43.0, `golang.org/x/time` v0.16.0.
+One text covers the Go standard library (go1.27.3) and `golang.org/x/crypto` v0.60.0, `golang.org/x/exp` v0.0.0-20260908205506-85c1c2202aba, `golang.org/x/net` v0.64.0, `golang.org/x/sync` v0.25.0, `golang.org/x/sys` v0.50.0, `golang.org/x/term` v0.48.0, `golang.org/x/text` v0.44.0, `golang.org/x/time` v0.16.0.
 
 ```text
 Copyright 2009 The Go Authors.

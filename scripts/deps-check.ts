@@ -586,6 +586,11 @@ async function toolchainScan(): Promise<void> {
   const bunSrc = readFileSync(join(root, "clients/apple/scripts/bundle-mac-server-bun.ts"), "utf8");
   const pinnedBun = /PINNED_BUN_VERSION = "([\d.]+)"/.exec(bunSrc)?.[1];
   const goVer = /go(\d+\.\d+\.\d+)\.darwin/.exec(readFileSync(join(root, "clients/apple/ci_scripts/ci_post_clone.sh"), "utf8"))?.[1];
+  if (!goVer) gaps.push("Xcode Cloud Go toolchain: no `go<version>.darwin` tarball found in ci_post_clone.sh; Xcode Cloud TailscaleKit builds not checked");
+  // On a cache miss, the Go on PATH builds TailscaleKit for local and TestFlight builds (build-tailscalekit.sh sets GOTOOLCHAIN=local).
+  const localGo = spawnSync("go", ["env", "GOVERSION"], { cwd: root, encoding: "utf8", env: { ...process.env, GOTOOLCHAIN: "local" } });
+  const localGoVer = /^go(\d+\.\d+(?:\.\d+)?)/.exec(localGo.stdout ?? "")?.[1];
+  if (!localGoVer) gaps.push(`local Go toolchain: \`go env GOVERSION\` failed (${localGo.error?.message ?? (localGo.stderr.trim() || "no output")}); local TailscaleKit builds not checked`);
   const xcode = readFileSync(join(root, "clients/apple/scripts/xcode-toolchain.txt"), "utf8").trim();
   const ymlXcode = /xcodeVersion:\s*"([\d.]+)"/.exec(readFileSync(join(root, "clients/apple/project.yml"), "utf8"))?.[1];
   const wf = readFileSync(join(root, ".github/workflows/hygiene.yml"), "utf8");
@@ -596,7 +601,8 @@ async function toolchainScan(): Promise<void> {
 
   inventory.push(
     ["`clients/apple/scripts/bundle-mac-server-bun.ts` + `server/.bun-version`", "Bun (bundled in Mac app, zip SHA-256 pinned)", `v${pinnedBun}`, "downloaded from GitHub releases at build time"],
-    ["`clients/apple/ci_scripts/ci_post_clone.sh`", "Go toolchain (Xcode Cloud, downloads go.dev tarball)", `go${goVer}`, ""],
+    ["`clients/apple/ci_scripts/ci_post_clone.sh`", "Go toolchain (Xcode Cloud, downloads go.dev tarball)", goVer ? `go${goVer}` : "not found", ""],
+    ["`go` on PATH (`clients/apple/scripts/build-tailscalekit.sh`)", "Go toolchain (local TailscaleKit build, incl. local TestFlight)", localGoVer ? `go${localGoVer}` : "not found", "this machine only; not pinned; used only when no cached build matches"],
     ["`clients/apple/scripts/build-ghostty-vt.sh`", "Zig (downloaded from ziglang.org, SHA-256 checked)", zig ?? "", ""],
     ["`clients/apple/scripts/xcode-toolchain.txt` + `project.yml`", "Xcode", `${xcode.split("/").pop()}; project.yml xcodeVersion ${ymlXcode}`, "SWIFT_VERSION 6.0"],
     ["`server/Dockerfile`", "Node base image", `node:${dockerNode} (floating tag)`, "also apt packages, unpinned"],
@@ -624,11 +630,15 @@ async function toolchainScan(): Promise<void> {
   await guarded("go.dev releases", async () => {
     const rel: { version: string; stable: boolean }[] = await http("https://go.dev/dl/?mode=json");
     const latest = rel.find((r) => r.stable)?.version.slice(2);
-    if (latest && goVer && bump(goVer, latest) !== "current" && bump(goVer, latest) !== "ahead") {
-      outdated.push({ source: "toolchain", name: "Go (Xcode Cloud build)", current: goVer, latest, bump: bump(goVer, latest), scope: "build-time", note: "libtailscale needs go >= 1.27.1", stale: "" });
+    const builds: [string, string | undefined][] = [["Xcode Cloud", goVer], ["local TailscaleKit build", localGoVer]];
+    for (const [where, ver] of builds) {
+      if (!ver) continue;
+      if (latest && bump(ver, latest) !== "current" && bump(ver, latest) !== "ahead") {
+        outdated.push({ source: "toolchain", name: `Go (${where})`, current: ver, latest, bump: bump(ver, latest), scope: "build-time", note: "libtailscale needs go >= 1.27.1", stale: "" });
+      }
+      await osvScan([{ eco: "Go", name: "stdlib", version: ver, meta: { source: `toolchain:Go (${where})`, scope: "runtime" } }]);
+      coverage.push(`Go stdlib ${ver} (${where}): OSV (stdlib advisories apply to the TailscaleKit binary)`);
     }
-    await osvScan([{ eco: "Go", name: "stdlib", version: goVer!, meta: { source: "toolchain:Go", scope: "runtime" } }]);
-    coverage.push(`Go stdlib ${goVer}: OSV (stdlib advisories apply to the TailscaleKit binary)`);
   });
   await guarded("zig releases", async () => {
     const idx = await http("https://ziglang.org/download/index.json");

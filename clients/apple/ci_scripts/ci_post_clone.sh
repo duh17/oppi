@@ -86,10 +86,11 @@ go_is_new_enough() {
   minor="${BASH_REMATCH[2]}"
   patch="${BASH_REMATCH[4]:-0}"
   # libtailscale's go.mod requires go >= 1.27.1, and the vendor script sets
-  # GOTOOLCHAIN=local, so an older toolchain cannot upgrade itself. 1.27.4 is
+  # GOTOOLCHAIN=local, so an older toolchain cannot upgrade itself. 1.27.5 is
   # the floor because every earlier 1.27 release carries unpatched standard-library
-  # advisories (GO-2026-6859 before 1.27.4) that ship inside TailscaleKit.
-  [[ "$major" -gt 1 || "$minor" -gt 27 || ( "$minor" -eq 27 && "$patch" -ge 4 ) ]]
+  # advisories (GO-2026-7037/7038/7039/7049/7051/7052 before 1.27.5) that ship
+  # inside TailscaleKit.
+  [[ "$major" -gt 1 || "$minor" -gt 27 || ( "$minor" -eq 27 && "$patch" -ge 5 ) ]]
 }
 
 ensure_go() {
@@ -99,12 +100,12 @@ ensure_go() {
   local arch sha tarball url
   arch="$(host_arch)"
   case "$arch" in
-    arm64) sha=91a44a2b8a716600ad94a4f143e156116620db8828086a6e3602291be9bd0bb4 ;;
-    amd64) sha=2b799377704ef12db39bd254995d5c348c9cc8d86562ca817724390e56c38f43 ;;
+    arm64) sha=fc3e42ad253316ca380b8c79650e5949a2070035240bcba14020400eef19d2b0 ;;
+    amd64) sha=830cfc7aa9cac957f03908131bee2a0e0e5d5b22f1596e2b5dcdd8740e1ee597 ;;
   esac
-  tarball="go1.27.4.darwin-${arch}.tar.gz"
+  tarball="go1.27.5.darwin-${arch}.tar.gz"
   url="https://go.dev/dl/${tarball}"
-  echo "Installing Go 1.27.4"
+  echo "Installing Go 1.27.5"
   curl -fsSL "$url" -o "$TOOL_ROOT/$tarball"
   echo "$sha  $TOOL_ROOT/$tarball" | shasum -a 256 -c -
   rm -rf "$TOOL_ROOT/go"
