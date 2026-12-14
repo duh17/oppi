@@ -66,6 +66,8 @@ public actor CohereEngine: CohereLiveEngine {
     public private(set) var lastTimings = CohereStageTimings()
     /// Last transcription's greedy token ids, one array per 35 s chunk (for dev parity checks).
     public private(set) var lastTokenIDs: [[Int]] = []
+    /// Argmax masks built so far, one per set of suppressed scripts.
+    private var suppressionMasks: [CohereSuppressedScripts: MTLBuffer] = [:]
 
     /// Loads a packed model directory produced by `CohereConverter` and prebuilds
     /// every Metal 4 compute pipeline from the metallib at `metallibURL`.
@@ -169,14 +171,20 @@ public actor CohereEngine: CohereLiveEngine {
     ///   - samples: 16 kHz mono Float32 PCM samples.
     ///   - language: One of `ar de el en es fr it ja ko nl pl pt vi zh`, or `nil` (auto).
     ///   - mode: `"clean"` or `"verbatim"` prompt slot.
-    public func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
-        try transcription(samples: samples, language: language, mode: mode, scoring: false).text
+    ///   - suppressing: Scripts the decode may not write.
+    public func transcribe(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        suppressing: CohereSuppressedScripts
+    ) async throws -> String {
+        try transcription(samples: samples, language: language, mode: mode, scoring: false, suppressing: suppressing).text
     }
 
     /// `transcribe`, plus how confident the model was: the mean log-probability of the
     /// tokens it chose, the end-of-text token included (`CohereScoredTranscript`).
     public func transcribeScored(samples: [Float], language: String?, mode: String) async throws -> CohereScoredTranscript {
-        let result = try transcription(samples: samples, language: language, mode: mode, scoring: true)
+        let result = try transcription(samples: samples, language: language, mode: mode, scoring: true, suppressing: [])
         let score = result.logProbs.isEmpty
             ? -Double.infinity
             : result.logProbs.reduce(0) { $0 + Double($1) } / Double(result.logProbs.count)
@@ -187,7 +195,8 @@ public actor CohereEngine: CohereLiveEngine {
         samples: [Float],
         language: String?,
         mode: String,
-        scoring: Bool
+        scoring: Bool,
+        suppressing: CohereSuppressedScripts
     ) throws -> (text: String, logProbs: [Float]) {
         try Task.checkCancellation()
         let totalStart = CFAbsoluteTimeGetCurrent()
@@ -223,7 +232,8 @@ public actor CohereEngine: CohereLiveEngine {
                 maxNewTokens: nil,
                 stopOnRepetition: true,
                 captureActivations: false,
-                scoring: scoring
+                scoring: scoring,
+                suppressing: suppressing
             )
             logProbs += decoded.tokenLogProbs
             frontEndSec += decoded.timings.frontEndSeconds
@@ -269,7 +279,8 @@ public actor CohereEngine: CohereLiveEngine {
             maxNewTokens: maxNewTokens,
             stopOnRepetition: stopOnRepetition,
             captureActivations: captureActivations,
-            scoring: false
+            scoring: false,
+            suppressing: []
         )
     }
 
@@ -285,6 +296,7 @@ public actor CohereEngine: CohereLiveEngine {
     ///     blocks `word_timestamp_layer` and `word_boundary_layer` as fp32 alongside the log-mel features.
     ///   - scoring: When `true`, also returns each chosen token's log-probability in the result's
     ///     `tokenLogProbs`. Off by default: the per-token score costs extra GPU work.
+    ///   - suppressing: Scripts the decode may not write.
     public func decodeWindow(
         samples: [Float],
         language: String?,
@@ -292,7 +304,8 @@ public actor CohereEngine: CohereLiveEngine {
         maxNewTokens: Int?,
         stopOnRepetition: Bool,
         captureActivations: Bool,
-        scoring: Bool
+        scoring: Bool,
+        suppressing: CohereSuppressedScripts
     ) async throws -> CohereWindowResult {
         try decodeChunk(
             samples: samples,
@@ -301,8 +314,22 @@ public actor CohereEngine: CohereLiveEngine {
             maxNewTokens: maxNewTokens,
             stopOnRepetition: stopOnRepetition,
             captureActivations: captureActivations,
-            scoring: scoring
+            scoring: scoring,
+            suppressing: suppressing
         )
+    }
+
+    /// The argmax mask for `scripts`, built from the vocabulary on first use; nil when
+    /// nothing is suppressed.
+    private func suppressionMask(_ scripts: CohereSuppressedScripts) throws -> MTLBuffer? {
+        guard !scripts.isEmpty else { return nil }
+        if let mask = suppressionMasks[scripts] { return mask }
+        let ids = (0 ..< tokenizer.vocabSize).filter { id in
+            !tokenizer.isSpecialToken(id) && tokenizer.token(for: id).map(scripts.suppresses) == true
+        }
+        let mask = try decoderRunner.suppressionMask(ids)
+        suppressionMasks[scripts] = mask
+        return mask
     }
 
     private func decodeChunk(
@@ -312,7 +339,8 @@ public actor CohereEngine: CohereLiveEngine {
         maxNewTokens: Int?,
         stopOnRepetition: Bool,
         captureActivations: Bool,
-        scoring: Bool
+        scoring: Bool,
+        suppressing: CohereSuppressedScripts
     ) throws -> CohereWindowResult {
         try Task.checkCancellation()
         let totalStart = CFAbsoluteTimeGetCurrent()
@@ -323,6 +351,7 @@ public actor CohereEngine: CohereLiveEngine {
             let timings = CohereStageTimings(totalSeconds: CFAbsoluteTimeGetCurrent() - totalStart)
             return CohereWindowResult(text: "", tokens: [], activations: nil, timings: timings)
         }
+        let suppressed = try suppressionMask(suppressing)
 
         return try autoreleasepool {
             let feStart = CFAbsoluteTimeGetCurrent()
@@ -361,7 +390,8 @@ public actor CohereEngine: CohereLiveEngine {
                 commandQueue: commandQueue,
                 maxNewTokens: maxNewTokens,
                 stopOnRepetition: stopOnRepetition,
-                scoring: scoring
+                scoring: scoring,
+                suppressed: suppressed
             )
 
             let text = tokenizer.decode(tokens: decoded.tokens, skipSpecialTokens: true)

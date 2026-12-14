@@ -11,7 +11,8 @@ final class CohereLanguageSplit {
     /// Placeholder language code for a candidate stretch whose scoring has not finished.
     static let pendingLanguage = "pending"
 
-    private let candidates: [String]
+    /// The CJK-capable languages the take may be in; live steps write no other CJK script.
+    let candidates: [String]
     private var timedWords: [CohereTimedWord] = []
     private var skippedAudio = false
     /// The stretches' metadata, when the final pass split the take (never the transcript text).

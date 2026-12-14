@@ -211,7 +211,8 @@ kernel void cohere_dec_norm_matvec_swiglu_q8(
 
 // The final norm, the tied LM head and the argmax: each logit (without the
 // uniform positive RMS factor) rounded to bfloat16 and packed above its inverted
-// row, so `max` picks the larger logit and, on a tie, the lower id.
+// row, so `max` picks the larger logit and, on a tie, the lower id. A row whose
+// `suppressed` byte is set never competes, and leaves the scoring sums too.
 kernel void cohere_dec_norm_matvec_argmax_q8(
     const device uint4* w [[buffer(0)]],
     const device float* scales [[buffer(1)]],
@@ -219,6 +220,7 @@ kernel void cohere_dec_norm_matvec_argmax_q8(
     const device bfloat* norm_w [[buffer(3)]],
     device atomic_uint* y [[buffer(4)]],
     device float4* score_partials [[buffer(5), function_constant(COHERE_SCORE)]],
+    const device uchar* suppressed [[buffer(6)]],
     uint lane [[thread_index_in_simdgroup]],
     uint sgitg [[simdgroup_index_in_threadgroup]],
     uint sgs [[simdgroups_per_threadgroup]],
@@ -229,7 +231,7 @@ kernel void cohere_dec_norm_matvec_argmax_q8(
     uint best = 0;
     float logit = -INFINITY;
     float inv = 0.0f;
-    if (row < FC_N) {
+    if (row < FC_N && suppressed[row] == 0) {
         float acc = 0.0f, acc2 = 0.0f, ss = 0.0f;
         if (COHERE_SCORE) {
             dec_q8_rows<true, true, false>(w, x, norm_w, row, lane, acc, acc2, ss);

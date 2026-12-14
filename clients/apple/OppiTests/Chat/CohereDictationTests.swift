@@ -62,6 +62,7 @@ private actor FakeCohereEngine: CohereTranscribing {
         let language: String?
         let mode: String
         let captureActivations: Bool
+        let suppressing: CohereSuppressedScripts
     }
 
     let residentBytes: Int
@@ -91,7 +92,12 @@ private actor FakeCohereEngine: CohereTranscribing {
         self.windowHandler = windowHandler
     }
 
-    func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
+    func transcribe(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        suppressing: CohereSuppressedScripts
+    ) async throws -> String {
         let index = recordedCalls.count
         recordedCalls.append((samples, language, mode))
         if let batchHandler { return try batchHandler(index) }
@@ -114,11 +120,18 @@ private actor FakeCohereEngine: CohereTranscribing {
         maxNewTokens: Int?,
         stopOnRepetition: Bool,
         captureActivations: Bool,
-        scoring: Bool
+        scoring: Bool,
+        suppressing: CohereSuppressedScripts
     ) async throws -> CohereWindowResult {
         let index = recordedWindowCalls.count
         recordedWindowCalls.append(
-            WindowCall(sampleCount: samples.count, language: language, mode: mode, captureActivations: captureActivations)
+            WindowCall(
+                sampleCount: samples.count,
+                language: language,
+                mode: mode,
+                captureActivations: captureActivations,
+                suppressing: suppressing
+            )
         )
         if let windowHandler {
             return try windowHandler(index, samples)
@@ -4558,6 +4571,8 @@ extension CohereSessionTests {
         let windowCalls = await engine.recordedWindowCalls
         #expect(!windowCalls.isEmpty)
         #expect(windowCalls.allSatisfy { $0.language == nil })
+        // The device prefers zh, not ja or ko: live decodes write no kana or Hangul.
+        #expect(windowCalls.allSatisfy { $0.suppressing == [.kana, .hangul] })
         let batchCalls = await engine.recordedCalls
         #expect(batchCalls.count == 1)
         #expect(batchCalls.first?.language == nil)

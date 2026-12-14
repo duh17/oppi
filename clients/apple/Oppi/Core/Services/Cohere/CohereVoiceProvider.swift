@@ -978,14 +978,13 @@ final class CohereSession: VoiceTranscriptionSession {
         let voiceActivity = await Task.detached(priority: .userInitiated) { voiceActivityFactory() }.value
         guard !stopped else { return }
 
-        var config = liveConfig
-        config.pausePassEnabled = true
         let buffer = sampleBuffer
         let live = CohereLiveSession(
             engine: engine,
-            config: config,
+            config: liveConfig,
             language: nil,
             mode: Self.transcriptMode,
+            suppressedScripts: CohereSuppressedScripts(allowing: languageSplit.candidates),
             wordTimer: wordTimer,
             voiceActivity: voiceActivity,
             pauseAudio: { @Sendable start, end in buffer.samples(in: start ..< end) }

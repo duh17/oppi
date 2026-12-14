@@ -22,12 +22,15 @@
 // commits only the held-back units two decodes already agreed on; the rest stays
 // on screen but leaves agreement, and stop while paused decodes nothing.
 //
-// With `pausePassEnabled` and a `pauseAudio` source, entering a pause also decodes
-// the finished speech segment (from the resume that reopened the take, or the take
-// start) as one batch pass with auto language and the take's mode. Its text replaces
-// that segment in the displayed take only: agreement keeps its own text, and later
-// live words append after the revision. The app enables this from an internal-only
-// setting; the bench A/B is `--pause-pass on`.
+// With a `pauseAudio` source, entering a pause also decodes the finished speech segment
+// (from the resume that reopened the take, or the take start) as one batch pass with
+// auto language and the take's mode. Its text replaces that segment in the displayed
+// take only: agreement keeps its own text, and later live words append after the
+// revision.
+//
+// Live steps and pause passes decode without the scripts of languages the take cannot
+// be in (`CohereSuppressedScripts`): kana in a Chinese and English take, say. The
+// final pass decodes without that constraint.
 
 import Dispatch
 import Foundation
@@ -71,10 +74,17 @@ public protocol CohereLiveEngine: Actor {
     /// or nil when the model has none: live commits are then placed by draining at the cap.
     nonisolated var liveWordTimer: (any CohereLiveWordTiming)? { get }
 
-    func transcribe(samples: [Float], language: String?, mode: String) async throws -> String
+    /// One batch pass whose greedy decode never writes the `suppressing` scripts.
+    func transcribe(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        suppressing: CohereSuppressedScripts
+    ) async throws -> String
 
-    /// One bounded-window encode + greedy decode pass. When `scoring` is true, the result
-    /// also carries each chosen token's log-probability in `tokenLogProbs`.
+    /// One bounded-window encode + greedy decode pass that never writes the `suppressing`
+    /// scripts. When `scoring` is true, the result also carries each chosen token's
+    /// log-probability in `tokenLogProbs`.
     func decodeWindow(
         samples: [Float],
         language: String?,
@@ -82,13 +92,19 @@ public protocol CohereLiveEngine: Actor {
         maxNewTokens: Int?,
         stopOnRepetition: Bool,
         captureActivations: Bool,
-        scoring: Bool
+        scoring: Bool,
+        suppressing: CohereSuppressedScripts
     ) async throws -> CohereWindowResult
 }
 
 public extension CohereLiveEngine {
     nonisolated var liveExecutorQueue: DispatchSerialQueue? { nil }
     nonisolated var liveWordTimer: (any CohereLiveWordTiming)? { nil }
+
+    /// One batch pass that may write any script: the final pass.
+    func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
+        try await transcribe(samples: samples, language: language, mode: mode, suppressing: [])
+    }
 }
 
 /// The Silero pause decision: a two-state hysteresis over 36 ms speech probabilities.
@@ -153,9 +169,6 @@ public struct CohereLiveConfig: Sendable, Equatable {
     public var stepCTCBlankVeto: Double?
     /// The Silero pause rule. Inert unless the session has a `CohereLiveVoiceActivity`.
     public var pauseDetection: CoherePauseDetection
-    /// Re-transcribe each finished pause segment with a batch pass and show its text in
-    /// place. Off by default; the app enables it only from an internal-only setting.
-    public var pausePassEnabled: Bool
 
     public init(
         windowSec: Double = 2.0,
@@ -166,8 +179,7 @@ public struct CohereLiveConfig: Sendable, Equatable {
         minimumCommitSpeechSec: Double = 0.5,
         collectStepEvidence: Bool = false,
         stepCTCBlankVeto: Double? = Self.defaultStepCTCBlankVeto,
-        pauseDetection: CoherePauseDetection = CoherePauseDetection(),
-        pausePassEnabled: Bool = false
+        pauseDetection: CoherePauseDetection = CoherePauseDetection()
     ) {
         self.windowSec = windowSec
         self.contextSec = contextSec
@@ -178,7 +190,6 @@ public struct CohereLiveConfig: Sendable, Equatable {
         self.collectStepEvidence = collectStepEvidence
         self.stepCTCBlankVeto = stepCTCBlankVeto
         self.pauseDetection = pauseDetection
-        self.pausePassEnabled = pausePassEnabled
     }
 }
 
@@ -447,6 +458,8 @@ public actor CohereLiveSession {
     private let config: CohereLiveConfig
     private let language: String?
     private let mode: String
+    /// Scripts live steps and pause passes never write.
+    private let suppressedScripts: CohereSuppressedScripts
 
     private let stepSamples: Int
     private let windowSamples: Int
@@ -542,11 +555,17 @@ public actor CohereLiveSession {
         executorQueue.asUnownedSerialExecutor()
     }
 
+    /// - Parameter suppressedScripts: Scripts of languages the take cannot be in, from the
+    ///   CJK-capable candidates the final pass uses (`CohereSuppressedScripts(allowing:)`).
+    ///   Live steps and pause passes never write them.
+    /// - Parameter pauseAudio: The take's audio, for a batch pass over each finished
+    ///   pause segment; nil runs no pause passes.
     public init(
         engine: any CohereLiveEngine,
         config: CohereLiveConfig = CohereLiveConfig(),
         language: String?,
         mode: String = "clean",
+        suppressedScripts: CohereSuppressedScripts = [],
         wordTimer: (any CohereLiveWordTiming)? = nil,
         externalStepVeto: (any CohereLiveStepVeto)? = nil,
         voiceActivity: (any CohereLiveVoiceActivity)? = nil,
@@ -563,6 +582,7 @@ public actor CohereLiveSession {
         self.config = config
         self.language = language
         self.mode = mode
+        self.suppressedScripts = suppressedScripts
 
         let sampleRate = Double(CohereAudioFrontEnd.sampleRate)
         self.stepSamples = max(1, Int((config.stepSec * sampleRate).rounded()))
@@ -630,9 +650,9 @@ public actor CohereLiveSession {
         return pausePassReady || (pendingSamples >= stepSamples && pendingSamples >= 1_600)
     }
 
-    /// A finished segment waiting for its batch pass, with audio to decode and the feature on.
+    /// A finished segment waiting for its batch pass, with audio to decode.
     private var pausePassReady: Bool {
-        config.pausePassEnabled && pauseAudio != nil && pendingPassRange != nil
+        pauseAudio != nil && pendingPassRange != nil
     }
 
     /// Takes in the queued audio without stepping and without counting it as coalesced
@@ -809,7 +829,7 @@ public actor CohereLiveSession {
     /// agreement never sees the revised text.
     private func runPausePass() async throws -> CoherePausePassResult? {
         defer { pendingPassRange = nil }
-        guard config.pausePassEnabled, let pauseAudio, let range = pendingPassRange else {
+        guard let pauseAudio, let range = pendingPassRange else {
             return nil
         }
         let start = range.lowerBound
@@ -828,7 +848,12 @@ public actor CohereLiveSession {
         let began = CFAbsoluteTimeGetCurrent()
         let text: String
         do {
-            text = try await engine.transcribe(samples: samples, language: nil, mode: mode)
+            text = try await engine.transcribe(
+                samples: samples,
+                language: nil,
+                mode: mode,
+                suppressing: suppressedScripts
+            )
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -1022,7 +1047,7 @@ public actor CohereLiveSession {
                     // `segmentStartSample` before the pass runs. A pause entry whose pass
                     // never ran keeps its start, so one pass covers everything shown since
                     // the last revision.
-                    if config.pausePassEnabled, pauseAudio != nil {
+                    if pauseAudio != nil {
                         let entry = start + CohereSileroVAD.frameSamples
                         pendingPassRange = (pendingPassRange?.lowerBound ?? segmentStartSample) ..< entry
                     }
@@ -1238,7 +1263,8 @@ public actor CohereLiveSession {
             maxNewTokens: maxNewTokens,
             stopOnRepetition: true,
             captureActivations: wordTimer != nil,
-            scoring: config.collectStepEvidence
+            scoring: config.collectStepEvidence,
+            suppressing: suppressedScripts
         )
         try Task.checkCancellation()
         let hypothesis = decoded.text

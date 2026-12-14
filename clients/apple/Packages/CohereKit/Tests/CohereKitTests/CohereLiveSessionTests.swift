@@ -13,6 +13,7 @@ private actor FakeLiveEngine: CohereLiveEngine {
         let maxNewTokens: Int?
         let captureActivations: Bool
         let scoring: Bool
+        let suppressing: CohereSuppressedScripts
         let firstSample: Float?
     }
 
@@ -20,7 +21,7 @@ private actor FakeLiveEngine: CohereLiveEngine {
     var batchResult: Result<String, Error>
     var batchHandler: (@Sendable (Int, [Float]) async throws -> String)?
     private(set) var windowCalls: [WindowCall] = []
-    private(set) var batchCalls: [(sampleCount: Int, language: String?, mode: String)] = []
+    private(set) var batchCalls: [(sampleCount: Int, language: String?, mode: String, suppressing: CohereSuppressedScripts)] = []
 
     init(
         batchResult: Result<String, Error> = .success("final batch text"),
@@ -32,9 +33,14 @@ private actor FakeLiveEngine: CohereLiveEngine {
         self.windowHandler = windowHandler
     }
 
-    func transcribe(samples: [Float], language: String?, mode: String) async throws -> String {
+    func transcribe(
+        samples: [Float],
+        language: String?,
+        mode: String,
+        suppressing: CohereSuppressedScripts
+    ) async throws -> String {
         let index = batchCalls.count
-        batchCalls.append((samples.count, language, mode))
+        batchCalls.append((samples.count, language, mode, suppressing))
         if let batchHandler { return try await batchHandler(index, samples) }
         return try batchResult.get()
     }
@@ -46,7 +52,8 @@ private actor FakeLiveEngine: CohereLiveEngine {
         maxNewTokens: Int?,
         stopOnRepetition: Bool,
         captureActivations: Bool,
-        scoring: Bool
+        scoring: Bool,
+        suppressing: CohereSuppressedScripts
     ) async throws -> CohereWindowResult {
         let index = windowCalls.count
         windowCalls.append(
@@ -57,6 +64,7 @@ private actor FakeLiveEngine: CohereLiveEngine {
                 maxNewTokens: maxNewTokens,
                 captureActivations: captureActivations,
                 scoring: scoring,
+                suppressing: suppressing,
                 firstSample: samples.first
             )
         )
@@ -202,6 +210,32 @@ struct CohereSileroVADTests {
             for: [Float](repeating: 0, count: CohereSileroVAD.frameSamples)
         )
         #expect(probability >= 0 && probability < 0.5)
+    }
+}
+
+// MARK: - Suppressed scripts
+
+@Suite("Cohere suppressed scripts")
+struct CohereSuppressedScriptsTests {
+    @Test("A take's CJK languages allow their own scripts; none configured allows every script")
+    func allowedLanguagesPickTheScripts() {
+        #expect(CohereSuppressedScripts(allowing: []) == [])
+        #expect(CohereSuppressedScripts(allowing: ["zh"]) == [.kana, .hangul])
+        #expect(CohereSuppressedScripts(allowing: ["zh", "ja"]) == [.hangul])
+        #expect(CohereSuppressedScripts(allowing: ["ko"]) == [.kana])
+        #expect(CohereSuppressedScripts(allowing: ["zh", "ja", "ko"]) == [])
+    }
+
+    @Test("Kana and Hangul tokens are suppressed; Han, Latin and byte-fallback tokens are not")
+    func tokensByScript() {
+        let scripts: CohereSuppressedScripts = [.kana, .hangul]
+        #expect(scripts.suppresses("です"))
+        #expect(scripts.suppresses("▁カ"))
+        #expect(scripts.suppresses("한국"))
+        #expect(!scripts.suppresses("中文"))
+        #expect(!scripts.suppresses("▁hello"))
+        #expect(!scripts.suppresses("<0xE3>"))
+        #expect(!CohereSuppressedScripts.hangul.suppresses("です"))
     }
 }
 
@@ -1394,11 +1428,11 @@ struct CohereLiveSessionTests {
         let session = CohereLiveSession(
             engine: engine,
             config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: true
+                pauseDetection: CoherePauseDetection(offFrames: 15)
             ),
             language: "en",
             mode: "clean",
+            suppressedScripts: CohereSuppressedScripts(allowing: ["zh"]),
             voiceActivity: ToneVoiceActivity(),
             pauseAudio: { start, end in
                 let lower = max(0, start)
@@ -1429,6 +1463,9 @@ struct CohereLiveSessionTests {
         #expect(await engine.batchCalls.count == 1)
         #expect(await engine.batchCalls.first?.language == nil, "the pause pass uses auto language")
         #expect(await engine.batchCalls.first?.mode == "clean")
+        #expect(await engine.batchCalls.first?.suppressing == [.kana, .hangul],
+                "the pause pass writes no script the live steps may not")
+        #expect(await engine.windowCalls.allSatisfy { $0.suppressing == [.kana, .hangul] })
         let metrics = await session.metricsSnapshot()
         #expect(metrics.pausePassCount == 1)
         #expect(metrics.pausePassFailures == 0)
@@ -1466,8 +1503,7 @@ struct CohereLiveSessionTests {
         let session = CohereLiveSession(
             engine: engine,
             config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: true
+                pauseDetection: CoherePauseDetection(offFrames: 15)
             ),
             language: "en",
             mode: "clean",
@@ -1524,8 +1560,7 @@ struct CohereLiveSessionTests {
         let session = CohereLiveSession(
             engine: engine,
             config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: true
+                pauseDetection: CoherePauseDetection(offFrames: 15)
             ),
             language: "en",
             mode: "clean",
@@ -1562,38 +1597,28 @@ struct CohereLiveSessionTests {
                 "the pass decoded the speech segment, not the silence before it")
     }
 
-    @Test("With the pause pass off, a pause decodes nothing and the live text is unchanged")
-    func pausePassOffLeavesTheLiveTextAlone() async throws {
+    @Test("Without pause audio, a pause decodes nothing and the live text is unchanged")
+    func noPauseAudioLeavesTheLiveTextAlone() async throws {
         let loud = makeToneSamples(count: 2_560, amplitude: 0.2)
         let quiet = [Float](repeating: 0, count: 2_560)
-        let take = Array(repeating: loud, count: 6).flatMap { $0 } + Array(repeating: quiet, count: 8).flatMap { $0 }
         let engine = FakeLiveEngine { _, _ in CohereWindowResult(text: "hello world", tokens: [1, 2]) }
         let session = CohereLiveSession(
             engine: engine,
-            config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: false
-            ),
+            config: CohereLiveConfig(pauseDetection: CoherePauseDetection(offFrames: 15)),
             language: "en",
             mode: "clean",
-            voiceActivity: ToneVoiceActivity(),
-            pauseAudio: { start, end in
-                let lower = max(0, start)
-                let upper = min(take.count, end)
-                guard upper > lower else { return nil }
-                return Array(take[lower ..< upper])
-            }
+            voiceActivity: ToneVoiceActivity()
         )
         for _ in 0 ..< 6 {
             _ = try await session.processChunk(loud)
         }
         let speaking = try await session.processChunk(quiet)
         #expect(speaking.committedText == "hello")
-        #expect(speaking.activeText == "world", "setting off keeps agreement's shown tail")
+        #expect(speaking.activeText == "world", "no pass keeps agreement's shown tail")
         for _ in 0 ..< 4 {
             _ = try await session.processChunk(quiet)
         }
-        #expect(await engine.batchCalls.isEmpty, "setting off must not run a pause pass")
+        #expect(await engine.batchCalls.isEmpty, "no pause audio must run no pause pass")
         #expect(await session.finalText() == "hello world")
         #expect(await session.committedSegmentText() == "hello world")
     }
@@ -1613,8 +1638,7 @@ struct CohereLiveSessionTests {
         let session = CohereLiveSession(
             engine: engine,
             config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: true
+                pauseDetection: CoherePauseDetection(offFrames: 15)
             ),
             language: "en",
             mode: "clean",
@@ -1666,8 +1690,7 @@ struct CohereLiveSessionTests {
         let session = CohereLiveSession(
             engine: engine,
             config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: true
+                pauseDetection: CoherePauseDetection(offFrames: 15)
             ),
             language: "en",
             mode: "clean",
@@ -1733,8 +1756,7 @@ struct CohereLiveSessionTests {
         let session = CohereLiveSession(
             engine: engine,
             config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: true
+                pauseDetection: CoherePauseDetection(offFrames: 15)
             ),
             language: "en",
             mode: "clean",
@@ -1809,8 +1831,7 @@ struct CohereLiveSessionTests {
         let session = CohereLiveSession(
             engine: engine,
             config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: true
+                pauseDetection: CoherePauseDetection(offFrames: 15)
             ),
             language: "en",
             mode: "clean",
@@ -1872,8 +1893,7 @@ struct CohereLiveSessionTests {
         let session = CohereLiveSession(
             engine: engine,
             config: CohereLiveConfig(
-                pauseDetection: CoherePauseDetection(offFrames: 15),
-                pausePassEnabled: true
+                pauseDetection: CoherePauseDetection(offFrames: 15)
             ),
             language: "en",
             mode: "clean",

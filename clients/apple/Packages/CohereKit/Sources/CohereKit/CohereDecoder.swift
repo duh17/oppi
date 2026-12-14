@@ -81,6 +81,8 @@ final class CohereDecoderRunner: @unchecked Sendable {
     /// decodes, one block of `scoreGroups` per ring slot.
     private let scorePartialsBuf: MTLBuffer
     private let scoreGroups: Int
+    /// One byte per vocabulary row, all zero: the argmax mask of a decode that suppresses nothing.
+    private let noSuppression: MTLBuffer
 
     // Prebuilt compute pipelines: the step.
     private let embedNormQKVPSO: MTLComputePipelineState
@@ -199,10 +201,12 @@ final class CohereDecoderRunner: @unchecked Sendable {
         self.positionsBuf = try alloc((maxSequenceLength + 2) * Self.posSlotStride)
         self.scoreGroups = (vocabSize + Self.argmaxSimdgroups - 1) / Self.argmaxSimdgroups
         self.scorePartialsBuf = try alloc(Self.scoreRing * scoreGroups * MemoryLayout<SIMD4<Float>>.stride)
+        self.noSuppression = try alloc(vocabSize)
+        memset(noSuppression.contents(), 0, noSuppression.length)
 
         self.residentScratchBytes = [
             cacheKeys, cacheValues, hiddenBufA, hiddenBufB, normBuf, qkvBuf, attOutBuf, gateUpBuf, swiGLUBuf,
-            tokensBuf, positionsBuf, scorePartialsBuf,
+            tokensBuf, positionsBuf, scorePartialsBuf, noSuppression,
         ].reduce(0) { $0 + $1.length }
         self.attentionTGBytes = (config.headDim + Self.attentionSimdgroups * (config.headDim + 2)) * 4
 
@@ -295,6 +299,20 @@ final class CohereDecoderRunner: @unchecked Sendable {
         return try device.makeComputePipelineState(function: fn)
     }
 
+    /// An argmax mask that never picks `tokenIDs`: one byte per vocabulary row, nonzero for
+    /// a suppressed token.
+    func suppressionMask(_ tokenIDs: [Int]) throws -> MTLBuffer {
+        guard let mask = device.makeBuffer(length: max(vocabSize, 256), options: .storageModeShared) else {
+            throw CohereError.bufferAllocationFailed(vocabSize)
+        }
+        let bytes = mask.contents().assumingMemoryBound(to: UInt8.self)
+        memset(bytes, 0, mask.length)
+        for id in tokenIDs where id >= 0 && id < vocabSize {
+            bytes[id] = 1
+        }
+        return mask
+    }
+
     private func scoringArgmaxPSO() throws -> MTLComputePipelineState {
         if let existing = normArgmaxScorePSO { return existing }
         let pso = try Self.makePSO(
@@ -315,6 +333,7 @@ final class CohereDecoderRunner: @unchecked Sendable {
     /// every layer's `(heads, encodedFrames, headDim)` keys and values, contiguous.
     /// `scoring` also returns each chosen token's log-probability (log-softmax of its logit
     /// over the vocabulary), the end-of-text token included when the decode reaches it.
+    /// `suppressed` (`suppressionMask`) names tokens the argmax never picks.
     func decode(
         prompt: [Int],
         crossKeys: CohereBufferSlice,
@@ -323,7 +342,8 @@ final class CohereDecoderRunner: @unchecked Sendable {
         commandQueue: MTLCommandQueue,
         maxNewTokens: Int? = nil,
         stopOnRepetition: Bool = true,
-        scoring: Bool = false
+        scoring: Bool = false,
+        suppressed: MTLBuffer? = nil
     ) throws -> (tokens: [Int], decoderSeconds: Double, logProbs: [Float]) {
         try Task.checkCancellation()
         let startTime = CFAbsoluteTimeGetCurrent()
@@ -336,6 +356,7 @@ final class CohereDecoderRunner: @unchecked Sendable {
         }
         precondition(prompt.count <= maxPromptTokens, "prompt longer than the model's prompt template")
         let argmaxPSO = scoring ? try scoringArgmaxPSO() : normArgmaxPSO
+        let suppressed = suppressed ?? noSuppression
 
         // Zero token slots so atomic_fetch_max starts from 0 for every generated slot.
         // Slot `prompt.count + k` holds generated token `k`.
@@ -378,7 +399,8 @@ final class CohereDecoderRunner: @unchecked Sendable {
             crossValues: crossValues,
             frames: encodedFrames,
             argmaxPSO: argmaxPSO,
-            scoring: scoring
+            scoring: scoring,
+            suppressed: suppressed
         )
         promptEnc.endEncoding()
         promptCmd.commit()
@@ -421,7 +443,8 @@ final class CohereDecoderRunner: @unchecked Sendable {
                     crossValues: crossValues,
                     frames: encodedFrames,
                     argmaxPSO: argmaxPSO,
-                    scoring: scoring
+                    scoring: scoring,
+                    suppressed: suppressed
                 )
                 stepEnc.endEncoding()
                 stepCmd.commit()
@@ -500,7 +523,8 @@ final class CohereDecoderRunner: @unchecked Sendable {
         crossValues: CohereBufferSlice,
         frames: Int,
         argmaxPSO: MTLComputePipelineState,
-        scoring: Bool
+        scoring: Bool,
+        suppressed: MTLBuffer
     ) {
         var curHidden = hiddenBufA
         var nextHidden = hiddenBufB
@@ -541,7 +565,8 @@ final class CohereDecoderRunner: @unchecked Sendable {
             offset: (rows - 1) * config.hiddenSize * 2,
             outputTokenSlot: rows,
             argmaxPSO: argmaxPSO,
-            scoring: scoring
+            scoring: scoring,
+            suppressed: suppressed
         )
     }
 
@@ -593,7 +618,8 @@ final class CohereDecoderRunner: @unchecked Sendable {
         crossValues: CohereBufferSlice,
         frames: Int,
         argmaxPSO: MTLComputePipelineState,
-        scoring: Bool
+        scoring: Bool,
+        suppressed: MTLBuffer
     ) {
         var curHidden = hiddenBufA
         var nextHidden = hiddenBufB
@@ -663,7 +689,8 @@ final class CohereDecoderRunner: @unchecked Sendable {
             offset: 0,
             outputTokenSlot: outputTokenSlot,
             argmaxPSO: argmaxPSO,
-            scoring: scoring
+            scoring: scoring,
+            suppressed: suppressed
         )
     }
 
@@ -732,13 +759,15 @@ final class CohereDecoderRunner: @unchecked Sendable {
         offset: Int,
         outputTokenSlot: Int,
         argmaxPSO: MTLComputePipelineState,
-        scoring: Bool
+        scoring: Bool,
+        suppressed: MTLBuffer
     ) {
         enc.setComputePipelineState(argmaxPSO)
         bindQuantized(enc, lmHead)
         enc.setBuffer(hidden, offset: offset, index: 2)
         enc.setBuffer(finalNorm.buffer, offset: finalNorm.offset, index: 3)
         enc.setBuffer(tokensBuf, offset: outputTokenSlot * Self.tokenSlotStride, index: 4)
+        enc.setBuffer(suppressed, offset: 0, index: 6)
         if scoring {
             let blockBytes = scoreGroups * MemoryLayout<SIMD4<Float>>.stride
             enc.setBuffer(scorePartialsBuf, offset: (outputTokenSlot % Self.scoreRing) * blockBytes, index: 5)
