@@ -112,36 +112,47 @@ struct RexDirectTests {
         #expect(store.url(for: host) == nil, "serving off forgets it")
     }
 
-    /// Direct only with a remembered URL and a tailnet route, not again in an
-    /// open that already failed, and not for any open of the host while the
-    /// failure is held.
+    /// Direct only with a remembered URL for the host as saved and a possible
+    /// tailnet route, not again in an open that already failed, and not for
+    /// any open of the host while the failure is held. A bridge says why.
     @Test func directIsTriedOnlyWithAnAddressARouteAndNoRecentFailure() {
         let now = ContinuousClock.now
         let url = Self.rexURL
-        #expect(RexRoutePlan.choose(remembered: url, tailnetUsable: true, failedThisOpen: false, heldUntil: nil, now: now) == url)
-        #expect(RexRoutePlan.choose(remembered: nil, tailnetUsable: true, failedThisOpen: false, heldUntil: nil, now: now) == nil)
-        #expect(RexRoutePlan.choose(remembered: url, tailnetUsable: false, failedThisOpen: false, heldUntil: nil, now: now) == nil)
-        #expect(RexRoutePlan.choose(remembered: url, tailnetUsable: true, failedThisOpen: true, heldUntil: nil, now: now) == nil)
-        #expect(RexRoutePlan.choose(remembered: url, tailnetUsable: true, failedThisOpen: false, heldUntil: now + .seconds(1), now: now) == nil)
-        #expect(RexRoutePlan.choose(remembered: url, tailnetUsable: true, failedThisOpen: false, heldUntil: now - .seconds(1), now: now) == url)
+        func choose(
+            remembered: URL? = url, isCurrent: Bool = true, tailnetPossible: Bool = true, failedThisOpen: Bool = false,
+            heldUntil: ContinuousClock.Instant? = nil
+        ) -> RexRouteChoice {
+            RexRoutePlan.choose(
+                remembered: remembered, isCurrent: isCurrent, tailnetPossible: tailnetPossible,
+                failedThisOpen: failedThisOpen, heldUntil: heldUntil, now: now
+            )
+        }
+        #expect(choose() == .direct(url))
+        #expect(choose(remembered: nil) == .bridge(.noAddress))
+        #expect(choose(isCurrent: false) == .bridge(.hostChanged))
+        #expect(choose(tailnetPossible: false) == .bridge(.noTailnet))
+        #expect(choose(failedThisOpen: true) == .bridge(.directFailed))
+        #expect(choose(failedThisOpen: true, heldUntil: now + .seconds(1)) == .bridge(.directFailed), "this open's own failure")
+        #expect(choose(heldUntil: now + .seconds(1)) == .bridge(.held))
+        #expect(choose(heldUntil: now - .seconds(1)) == .direct(url))
 
         // With no SSH to fall back to, a held host is still tried over Tailscale.
         let heldStore = Self.store()
         let heldHost = RexDirectHost(profile: Self.profile())
         heldStore.apply(.available(url: url, hostID: Self.rexHostID), for: heldHost)
-        RexRoutePlan(host: heldHost, store: heldStore, tailnetUsable: { true }, isCurrent: { true }).directFailed()
-        #expect(RexRoutePlan(host: heldHost, store: heldStore, tailnetUsable: { true }, isCurrent: { true }).directCandidate() == nil)
-        let only = RexRoutePlan(host: heldHost, store: heldStore, tailnetUsable: { true }, isCurrent: { true }, tailscaleOnly: true)
+        RexRoutePlan(host: heldHost, store: heldStore, tailnet: .fixed(true), isCurrent: { true }).directFailed()
+        #expect(RexRoutePlan(host: heldHost, store: heldStore, tailnet: .fixed(true), isCurrent: { true }).directCandidate() == nil)
+        let only = RexRoutePlan(host: heldHost, store: heldStore, tailnet: .fixed(true), isCurrent: { true }, tailscaleOnly: true)
         only.directFailed()
         #expect(only.directCandidate() == url)
-        #expect(RexRoutePlan(host: heldHost, store: heldStore, tailnetUsable: { false }, isCurrent: { true }, tailscaleOnly: true).directCandidate() == nil)
+        #expect(RexRoutePlan(host: heldHost, store: heldStore, tailnet: .fixed(false), isCurrent: { true }, tailscaleOnly: true).directCandidate() == nil)
 
         // A host edited after the screen opened does not reach the old Rex.
         let store = Self.store()
         let host = RexDirectHost(profile: Self.profile())
         store.apply(.available(url: url, hostID: Self.rexHostID), for: host)
-        #expect(RexRoutePlan(host: host, store: store, tailnetUsable: { true }, isCurrent: { false }).directCandidate() == nil)
-        #expect(RexRoutePlan(host: host, store: store, tailnetUsable: { true }, isCurrent: { true }).directCandidate() == url)
+        #expect(RexRoutePlan(host: host, store: store, tailnet: .fixed(true), isCurrent: { false }).directCandidate() == nil)
+        #expect(RexRoutePlan(host: host, store: store, tailnet: .fixed(true), isCurrent: { true }).directCandidate() == url)
     }
 
     /// The first open has no address: it goes over the bridge, which reads
@@ -155,7 +166,7 @@ struct RexDirectTests {
         let direct = FakeRex()
         let opened = Mutex<[URL]>([])
         func plan() -> RexRoutePlan {
-            RexRoutePlan(host: host, store: store, tailnetUsable: { true }, isCurrent: { true }, openDirect: { url, _, _, sink in
+            RexRoutePlan(host: host, store: store, tailnet: .fixed(true), isCurrent: { true }, openDirect: { url, _, _, sink in
                 opened.withLock { $0.append(url) }
                 return direct.open(sink)
             })
@@ -200,7 +211,7 @@ struct RexDirectTests {
             let bridge = FakeRex()
             let (link, control) = try await RexLink.connect(
                 plan: RexRoutePlan(
-                    host: host, store: store, tailnetUsable: { true }, isCurrent: { true },
+                    host: host, store: store, tailnet: .fixed(true), isCurrent: { true },
                     openDirect: { _, _, _, sink in impostor.open(sink) }
                 ),
                 openStream: { _, _, sink in bridge.open(sink) }, run: nil
@@ -233,7 +244,7 @@ struct RexDirectTests {
         // The production deadline is `RexRoutePlan.directTimeout`; a short one keeps the test fast.
         let deadline = Duration.milliseconds(400)
         let plan = RexRoutePlan(
-            host: host, store: store, tailnetUsable: { true }, isCurrent: { true }, directDeadline: deadline,
+            host: host, store: store, tailnet: .fixed(true), isCurrent: { true }, directDeadline: deadline,
             openDirect: { _, _, _, sink in
                 // A stream that ignores cancellation and arrives after the deadline.
                 await withCheckedContinuation { continuation in
@@ -261,7 +272,7 @@ struct RexDirectTests {
         let host = RexDirectHost(profile: Self.profile())
         store.apply(.available(url: Self.rexURL, hostID: Self.rexHostID), for: host)
         let attempts = Mutex(0)
-        let plan = RexRoutePlan(host: host, store: store, tailnetUsable: { true }, isCurrent: { true }, openDirect: { _, _, _, _ in
+        let plan = RexRoutePlan(host: host, store: store, tailnet: .fixed(true), isCurrent: { true }, openDirect: { _, _, _, _ in
             attempts.withLock { $0 += 1 }
             throw RexWebSocketCodec.Failure.upgradeRefused("HTTP/1.1 403 Forbidden")
         })
@@ -278,7 +289,74 @@ struct RexDirectTests {
         #expect(again.route == .ssh && attempts.withLock { $0 } == 1)
         againControl.close()
         // Another open of the same host while the failure is held does too.
-        #expect(RexRoutePlan(host: host, store: store, tailnetUsable: { true }, isCurrent: { true }).directCandidate() == nil)
+        #expect(RexRoutePlan(host: host, store: store, tailnet: .fixed(true), isCurrent: { true }).directCandidate() == nil)
+    }
+
+    /// Oppi's own Tailscale node that is on but brings no route up within the
+    /// deadline fails the direct attempt without dialing: the open goes over
+    /// SSH, holds the host, and says why.
+    @Test func aTailnetRouteThatNeverComesUpFallsBackWithoutDialing() async throws {
+        let store = Self.store()
+        let host = RexDirectHost(profile: Self.profile())
+        store.apply(.available(url: Self.rexURL, hostID: Self.rexHostID), for: host)
+        let dials = Mutex(0)
+        let waits = Mutex<[Duration]>([])
+        let deadline = Duration.milliseconds(300)
+        let plan = RexRoutePlan(
+            host: host, store: store,
+            tailnet: RexTailnetGate(possible: { true }, ready: { limit in
+                waits.withLock { $0.append(limit) }
+                return false
+            }),
+            isCurrent: { true }, directDeadline: deadline,
+            openDirect: { _, _, _, _ in
+                dials.withLock { $0 += 1 }
+                throw RexClientError.connectionClosed
+            }
+        )
+        #expect(plan.directCandidate() == Self.rexURL)
+        let direct = try await plan.attemptDirect(openStream: RexTailnetTransport.noBridge, onWritable: nil)
+        #expect(direct == nil)
+        #expect(dials.withLock { $0 } == 0)
+        #expect(waits.withLock { $0 } == [deadline])
+        #expect(plan.bridgeReason == .directFailed)
+        #expect(RexRoutePlan(host: host, store: store, tailnet: .fixed(true), isCurrent: { true }).choice() == .bridge(.held))
+    }
+
+    /// A route that comes up while the open waits (Oppi's node starting after
+    /// a resume) is used: the open reaches Rex over Tailscale and never opens
+    /// the SSH bridge.
+    @Test func aTailnetRouteThatComesUpInTimeIsUsed() async throws {
+        let store = Self.store()
+        let host = RexDirectHost(profile: Self.profile())
+        store.apply(.available(url: Self.rexURL, hostID: Self.rexHostID), for: host)
+        let direct = FakeRex()
+        let dials = Mutex(0)
+        let bridges = Mutex(0)
+        let plan = RexRoutePlan(
+            host: host, store: store,
+            tailnet: RexTailnetGate(possible: { true }, ready: { _ in
+                try? await Task.sleep(for: .milliseconds(100))
+                return true
+            }),
+            isCurrent: { true },
+            openDirect: { _, _, _, sink in
+                dials.withLock { $0 += 1 }
+                return direct.open(sink)
+            }
+        )
+        let (link, control) = try await RexLink.connect(
+            plan: plan,
+            openStream: { _, _, _ in
+                bridges.withLock { $0 += 1 }
+                throw SSHConnectionError.notConnected
+            },
+            run: nil
+        )
+        #expect(link.route == .tailscale(Self.rexURL))
+        #expect(dials.withLock { $0 } == 1)
+        #expect(bridges.withLock { $0 } == 0)
+        control.close()
     }
 
     /// A saved host's Rex terminal opened over Tailscale with no SSH sign-in
@@ -297,7 +375,7 @@ struct RexDirectTests {
         func plan(tailscaleOnly: Bool) -> @Sendable () -> RexRoutePlan {
             {
                 RexRoutePlan(
-                    host: host, store: store, tailnetUsable: { true }, isCurrent: { true }, tailscaleOnly: tailscaleOnly,
+                    host: host, store: store, tailnet: .fixed(true), isCurrent: { true }, tailscaleOnly: tailscaleOnly,
                     openDirect: { _, _, _, sink in
                         attempts.withLock { $0 += 1 }
                         guard answers.withLock({ $0 }) else { throw RexClientError.lost("offline") }
@@ -335,7 +413,7 @@ struct RexDirectTests {
         let host = RexDirectHost(profile: Self.profile())
         let direct = FakeRex()
         let commands = Mutex<[String]>([])
-        let plan = RexRoutePlan(host: host, store: store, tailnetUsable: { true }, isCurrent: { true }, openDirect: { _, _, _, sink in
+        let plan = RexRoutePlan(host: host, store: store, tailnet: .fixed(true), isCurrent: { true }, openDirect: { _, _, _, sink in
             direct.open(sink)
         })
         // A host whose bridge is already gone: the exit status and the close reach the client
@@ -364,7 +442,7 @@ struct RexDirectTests {
 
         // Without Tailscale serving, the host still has no way in.
         let off = Self.store()
-        let offPlan = RexRoutePlan(host: host, store: off, tailnetUsable: { true }, isCurrent: { true }, openDirect: { _, _, _, sink in direct.open(sink) })
+        let offPlan = RexRoutePlan(host: host, store: off, tailnet: .fixed(true), isCurrent: { true }, openDirect: { _, _, _, sink in direct.open(sink) })
         await #expect(throws: RexClientError.bridgeMissing) {
             _ = try await RexLink.connect(
                 plan: offPlan,

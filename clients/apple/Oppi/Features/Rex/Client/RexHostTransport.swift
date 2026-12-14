@@ -143,8 +143,9 @@ final class RexHostTransport: RexTransport {
     }
 
     /// Rex over Tailscale with no SSH sign-in, when `plan` has a route there
-    /// and Rex welcomes this device; nil otherwise (the caller signs in over
-    /// SSH, as before). Side commands sign in with `signIn` when first needed.
+    /// (waiting briefly for Oppi's own Tailscale node to bring one up) and Rex
+    /// welcomes this device; nil otherwise (the caller signs in over SSH, as
+    /// before). Side commands sign in with `signIn` when first needed.
     static func openOverTailnet(
         plan: RexRoutePlan,
         signIn: @escaping SignIn,

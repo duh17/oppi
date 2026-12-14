@@ -90,20 +90,19 @@ final class SSHTerminalConnectSession {
     /// How a Rex reached over Tailscale alone is dialed (`RexTLSStream.open`);
     /// tests pass a stand-in Rex.
     @ObservationIgnored private let openRexDirect: RexLink.OpenDirect
-    /// Whether this device has a route onto the tailnet (`RexTailnetPath`);
-    /// tests pin it.
-    @ObservationIgnored private let rexTailnetUsable: @Sendable () -> Bool
+    /// How a Rex open reaches the tailnet (`RexTailnetGate`); tests pin it.
+    @ObservationIgnored private let rexTailnet: RexTailnetGate
 
     init(
         registry: SSHTerminalRegistry = .shared,
         profileStore: @escaping @Sendable () -> SSHTerminalProfileStore = { SSHTerminalProfileStore() },
         openRexDirect: @escaping RexLink.OpenDirect = RexTLSStream.open,
-        rexTailnetUsable: @escaping @Sendable () -> Bool = { RexTailnetPath.usable() }
+        rexTailnet: RexTailnetGate = .device
     ) {
         self.registry = registry
         self.profileStore = profileStore
         self.openRexDirect = openRexDirect
-        self.rexTailnetUsable = rexTailnetUsable
+        self.rexTailnet = rexTailnet
     }
 
     /// Which hosts Rex was seen on, in the store this session's hosts live in.
@@ -383,7 +382,7 @@ final class SSHTerminalConnectSession {
             registry: registry,
             profileStore: profileStore,
             openRexDirect: openRexDirect,
-            rexTailnetUsable: rexTailnetUsable
+            rexTailnet: rexTailnet
         )
     }
 
@@ -477,8 +476,10 @@ final class SSHTerminalConnectSession {
 
     /// A Rex pane of a saved SSH host whose Rex is reached over Tailscale: no
     /// SSH sign-in, password, Face ID, or host-key trust to open it. Side
-    /// commands sign in when first needed (`RexHostTransport`). If Rex does
-    /// not answer there, the same pane opens over SSH (`overSSH`), as before.
+    /// commands sign in when first needed (`RexHostTransport`). Oppi's own
+    /// Tailscale node, on but not routing yet, gets a moment to come up. If
+    /// it does not, or Rex does not answer there, the same pane opens over
+    /// SSH (`overSSH`), as before.
     private func connectRexOverTailnet(
         _ value: SSHTerminalProfile, pane rexPane: RexPaneTarget, plan: RexRoutePlan,
         reconnecting: Bool, onSaved: ((SSHTerminalProfile) -> Void)?
@@ -549,11 +550,11 @@ final class SSHTerminalConnectSession {
     private func planMaker(for value: SSHTerminalProfile, tailscaleOnly: Bool = false) -> @Sendable () -> RexRoutePlan {
         let makeStore = profileStore
         let host = RexDirectHost(profile: value)
-        let tailnetUsable = rexTailnetUsable
+        let tailnet = rexTailnet
         let openDirect = openRexDirect
         return {
             RexRoutePlan(
-                host: host, store: makeStore().rexDirect, tailnetUsable: tailnetUsable,
+                host: host, store: makeStore().rexDirect, tailnet: tailnet,
                 isCurrent: { makeStore().profile(id: host.id).map { RexDirectHost(profile: $0) == host } ?? false },
                 tailscaleOnly: tailscaleOnly, openDirect: openDirect
             )

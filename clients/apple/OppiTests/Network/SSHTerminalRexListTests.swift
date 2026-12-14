@@ -1281,7 +1281,7 @@ struct SSHTerminalRexSectionTests {
         hosts.store().rexDirect.apply(.available(url: rexURL, hostID: "host-1"), for: RexDirectHost(profile: host))
         let store = hosts.store
         let plan = RexRoutePlan(
-            host: RexDirectHost(profile: host), store: store().rexDirect, tailnetUsable: { true }, isCurrent: { true },
+            host: RexDirectHost(profile: host), store: store().rexDirect, tailnet: .fixed(true), isCurrent: { true },
             openDirect: { _, _, _, sink in world.host().open(sink: sink) }
         )
         let built = Built()
@@ -1289,7 +1289,7 @@ struct SSHTerminalRexSectionTests {
             let follower = SSHTerminalRexFollower(
                 profile: profile, promptsAutomatically: false,
                 session: SSHTerminalConnectSession(
-                    registry: registry, profileStore: store, openRexDirect: fake.openDirect(), rexTailnetUsable: { true }
+                    registry: registry, profileStore: store, openRexDirect: fake.openDirect(), rexTailnet: .fixed(true)
                 ),
                 monitor: RexMonitor(
                     directHost: RexDirectHost(profile: profile), publishDelay: .milliseconds(20),

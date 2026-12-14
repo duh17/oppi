@@ -37,6 +37,35 @@ enum RexTailnetPath {
         TunnelRoute.proxy(for: .tailnet) != nil || hasTailscaleAddress()
     }
 
+    /// A route is up, or Oppi's own node is turned on and can bring one up:
+    /// its route is withdrawn while it is stopped or being recreated (a
+    /// resume), which says nothing about whether Rex is reachable.
+    static func possible() -> Bool {
+        usable() || inAppNodeOn
+    }
+
+    private static var inAppNodeOn: Bool {
+        PlatformCapabilities.inAppTailnet && AppPreferences.Tailnet.isEnabled
+    }
+
+    /// True once a route is up, within `limit`: at once with one, else, while
+    /// Oppi's own node is on, after starting it if it is stopped and waiting
+    /// for its route. False at the deadline, on cancellation, or when the
+    /// node fails.
+    static func ready(within limit: Duration) async -> Bool {
+        if usable() { return true }
+        guard inAppNodeOn else { return false }
+        await MainActor.run { TailnetNodeController.shared.startIfEnabled() }
+        let deadline = ContinuousClock.now.advanced(by: limit)
+        while !Task.isCancelled {
+            if usable() { return true }
+            guard ContinuousClock.now < deadline else { return false }
+            if case .failed = await MainActor.run(body: { TailnetNodeController.shared.state }) { return false }
+            try? await Task.sleep(for: .milliseconds(50))
+        }
+        return false
+    }
+
     /// A tunnel interface (`utun*`) that is up holds a Tailscale (CGNAT) IPv4 address.
     static func hasTailscaleAddress() -> Bool {
         var list: UnsafeMutablePointer<ifaddrs>?
@@ -60,14 +89,57 @@ enum RexTailnetPath {
     }
 }
 
+/// How a Rex open reaches the tailnet (`RexTailnetPath`): whether it
+/// `possible`ly can now, and whether a route is `ready` within a time,
+/// which may start Oppi's own node and wait for it. Tests pin both.
+struct RexTailnetGate: Sendable {
+    let possible: @Sendable () -> Bool
+    let ready: @Sendable (Duration) async -> Bool
+
+    static let device = Self(
+        possible: { RexTailnetPath.possible() }, ready: { await RexTailnetPath.ready(within: $0) }
+    )
+
+    static func fixed(_ reachable: Bool) -> Self {
+        Self(possible: { reachable }, ready: { _ in reachable })
+    }
+}
+
+/// Why an open of a saved host went over the SSH bridge, for the route
+/// breadcrumb.
+enum RexBridgeReason: String, Sendable {
+    /// Nothing remembered for the host as it signs in now.
+    case noAddress
+    /// The saved host was edited since this open began.
+    case hostChanged
+    /// No tailnet route, and no Oppi node turned on to bring one up.
+    case noTailnet
+    /// Another open's direct failure holds the host on the bridge.
+    case held
+    /// This open's direct attempt, or its wait for a route, failed.
+    case directFailed
+}
+
+enum RexRouteChoice: Equatable, Sendable {
+    case direct(URL)
+    case bridge(RexBridgeReason)
+}
+
 /// One open's choice of route to a host's Rex (a terminal with its pane
 /// switches, or one Rex list's subscriptions): Tailscale first when the host's
-/// Rex said it serves there and this device has a tailnet route, else the SSH
-/// bridge. A direct attempt that fails falls back to the bridge and is not
-/// tried again in this open, nor by any open of the host for `failureHold`;
-/// the next open after that tries again. Every bridge connection reads
-/// `server.status` to learn, update, or forget the URL.
+/// Rex said it serves there and this device can reach the tailnet, else the
+/// SSH bridge. Oppi's own Tailscale node, turned on but stopped or coming back
+/// at the open, gets `directDeadline` to bring its route up before the attempt
+/// counts as failed. A direct attempt that fails falls back to the bridge and
+/// is not tried again in this open, nor by any open of the host for
+/// `failureHold`; the next open after that tries again. Every bridge
+/// connection reads `server.status` to learn, update, or forget the URL.
 final class RexRoutePlan: Sendable {
+    private struct State {
+        var failed = false
+        var bridgeReason: RexBridgeReason?
+    }
+
     /// From the socket's open to Rex's welcome.
     static let directTimeout: Duration = .seconds(4)
     static let failureHold: Duration = .seconds(30)
@@ -86,9 +158,9 @@ final class RexRoutePlan: Sendable {
     /// it off Tailscale: the next try goes straight there again.
     let tailscaleOnly: Bool
     private let store: RexDirectStore
-    private let tailnetUsable: @Sendable () -> Bool
+    private let tailnet: RexTailnetGate
     private let isCurrent: @Sendable () -> Bool
-    private let failedHere = Mutex(false)
+    private let state = Mutex(State())
 
     /// `isCurrent` says the saved host still signs in to the same target: a
     /// screen opened before Edit Host changed it must not reach the old
@@ -96,7 +168,7 @@ final class RexRoutePlan: Sendable {
     init(
         host: RexDirectHost,
         store: RexDirectStore = RexDirectStore(),
-        tailnetUsable: @escaping @Sendable () -> Bool = { RexTailnetPath.usable() },
+        tailnet: RexTailnetGate = .device,
         isCurrent: (@Sendable () -> Bool)? = nil,
         directDeadline: Duration = RexRoutePlan.directTimeout,
         tailscaleOnly: Bool = false,
@@ -106,7 +178,7 @@ final class RexRoutePlan: Sendable {
         self.directDeadline = directDeadline
         self.tailscaleOnly = tailscaleOnly
         self.store = store
-        self.tailnetUsable = tailnetUsable
+        self.tailnet = tailnet
         self.isCurrent = isCurrent ?? {
             SSHTerminalProfileStore().profile(id: host.id).map { RexDirectHost(profile: $0) == host } ?? false
         }
@@ -115,27 +187,44 @@ final class RexRoutePlan: Sendable {
 
     /// The URL to try first, or nil for the bridge.
     func directCandidate(now: ContinuousClock.Instant = .now) -> URL? {
-        guard let remembered = store.url(for: host), isCurrent() else { return nil }
+        guard case .direct(let url) = choice(now: now) else { return nil }
+        return url
+    }
+
+    func choice(now: ContinuousClock.Instant = .now) -> RexRouteChoice {
+        let remembered = store.url(for: host)
         return Self.choose(
             remembered: remembered,
-            tailnetUsable: tailnetUsable(),
-            failedThisOpen: !tailscaleOnly && failedHere.withLock { $0 },
+            isCurrent: remembered != nil && isCurrent(),
+            tailnetPossible: tailnet.possible(),
+            failedThisOpen: !tailscaleOnly && state.withLock { $0.failed },
             heldUntil: tailscaleOnly ? nil : Self.held.withLock { $0[host.id] },
             now: now
         )
     }
 
     static func choose(
-        remembered: URL?, tailnetUsable: Bool, failedThisOpen: Bool,
+        remembered: URL?, isCurrent: Bool, tailnetPossible: Bool, failedThisOpen: Bool,
         heldUntil: ContinuousClock.Instant?, now: ContinuousClock.Instant
-    ) -> URL? {
-        guard let remembered, tailnetUsable, !failedThisOpen else { return nil }
-        if let heldUntil, now < heldUntil { return nil }
-        return remembered
+    ) -> RexRouteChoice {
+        guard let remembered else { return .bridge(.noAddress) }
+        guard isCurrent else { return .bridge(.hostChanged) }
+        guard !failedThisOpen else { return .bridge(.directFailed) }
+        guard tailnetPossible else { return .bridge(.noTailnet) }
+        if let heldUntil, now < heldUntil { return .bridge(.held) }
+        return .direct(remembered)
+    }
+
+    /// Why the last `attemptDirect` of this open gave the bridge, if it did.
+    var bridgeReason: RexBridgeReason? {
+        state.withLock { $0.bridgeReason }
     }
 
     func directFailed(now: ContinuousClock.Instant = .now) {
-        failedHere.withLock { $0 = true }
+        state.withLock {
+            $0.failed = true
+            $0.bridgeReason = .directFailed
+        }
         Self.held.withLock { $0[host.id] = now.advanced(by: Self.failureHold) }
     }
 
@@ -168,11 +257,29 @@ final class RexRoutePlan: Sendable {
     /// A control connection Rex welcomed over Tailscale within
     /// `directDeadline`, and whose `server.status` says it is this host's Rex
     /// (`verify`) before anyone uses it; nil when this open does not try
-    /// (`directCandidate`) or the attempt failed, which is remembered.
+    /// (`choice`) or the attempt failed, which is remembered. It dials once
+    /// this device has a tailnet route (`RexTailnetGate.ready`, which may
+    /// start Oppi's own node), and a route that does not come up within
+    /// `directDeadline` fails the attempt.
     func attemptDirect(
         openStream: @escaping RexLink.OpenStream, onWritable: (@Sendable (Bool) -> Void)?, reconnectToken: String? = nil
     ) async throws -> (RexLink, RexControl)? {
-        guard let url = directCandidate() else { return nil }
+        let url: URL
+        switch choice() {
+        case .direct(let remembered): url = remembered
+        case .bridge(let reason):
+            state.withLock { $0.bridgeReason = reason }
+            return nil
+        }
+        let waited = ContinuousClock.now
+        guard await tailnet.ready(directDeadline) else {
+            try Task.checkCancellation()
+            directFailed()
+            RexRouteLog.directFailed(
+                RexClientError.noTailnetRoute, milliseconds: Int((ContinuousClock.now - waited) / .milliseconds(1))
+            )
+            return nil
+        }
         let link = RexLink(route: .tailscale(url), openStream: openStream, openDirect: openDirect)
         let started = ContinuousClock.now
         do {
@@ -269,7 +376,7 @@ extension RexLink {
         do {
             let control = try await bridge.connect(onWritable: onWritable, reconnectToken: reconnectToken)
             if let plan {
-                RexRouteLog.chosen(.ssh)
+                RexRouteLog.chosen(.ssh, reason: plan.bridgeReason)
                 Task { await plan.discover(over: control) }
             }
             return (bridge, control)
@@ -287,10 +394,11 @@ extension RexLink {
 /// The route breadcrumb: which way Rex was reached, how long a direct attempt
 /// took, and why one fell back. No host names.
 enum RexRouteLog {
-    static func chosen(_ route: RexRoute, directMs: Int? = nil) {
+    static func chosen(_ route: RexRoute, directMs: Int? = nil, reason: RexBridgeReason? = nil) {
         var metadata = ["route": route.tag, "tailnetProxy": TunnelRoute.proxy(for: .tailnet) == nil ? "system" : "in-app"]
         if let directMs { metadata["directMs"] = String(directMs) }
-        logger.info("Rex route \(route.tag, privacy: .public) directMs=\(directMs ?? -1, privacy: .public)")
+        if let reason { metadata["reason"] = reason.rawValue }
+        logger.info("Rex route \(route.tag, privacy: .public) directMs=\(directMs ?? -1, privacy: .public) reason=\(reason?.rawValue ?? "-", privacy: .public)")
         ClientLog.info("Network", "Rex route", metadata: metadata)
     }
 

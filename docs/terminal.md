@@ -143,7 +143,7 @@ Oppi reaches a Rex in two ways:
 | Through a saved SSH host | Save the host under **Terminal**. Set **Multiplexer** to **Rex** to make tapping the host open its sessions. |
 | Straight over Tailscale, without SSH | On the Rex computer run `rex server tailscale on`; `rex server tailscale pair` shows its name. Then add the name with **Add Rex by Tailscale Name…** in **Settings → Terminal → Rex on Your Tailnet**, or turn on **Find Rex on Your Tailnet** there. This device must be on the tailnet as the Tailscale account Rex admits. |
 
-After Oppi has reached a saved host's Rex over SSH once, it uses that Rex's Tailscale address when there is one, with no SSH sign-in, and falls back to SSH when Tailscale does not answer.
+After Oppi has reached a saved host's Rex over SSH once, it uses that Rex's Tailscale address when there is one, with no SSH sign-in, and falls back to SSH when Tailscale does not answer. If Oppi's own Tailscale is on but not connected yet, it waits a few seconds for it to connect first.
 
 - A saved host that needs a password, Face ID, or a trust decision shows **Tap to connect**. The screen never asks by itself.
 - If Rex is installed but not running, the section offers **Start Rex**. Listing sessions never starts it.

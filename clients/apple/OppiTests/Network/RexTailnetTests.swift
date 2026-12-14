@@ -203,7 +203,7 @@ struct RexTailnetTests {
         profiles().rexDirect.apply(.available(url: Self.rex.url, hostID: "host-1"), for: RexDirectHost(profile: host))
         fake.setStatus(url: Self.rex.url, hostID: "host-1")
         let session = SSHTerminalConnectSession(
-            registry: registry, profileStore: profiles, openRexDirect: fake.openDirect(), rexTailnetUsable: { true }
+            registry: registry, profileStore: profiles, openRexDirect: fake.openDirect(), rexTailnet: .fixed(true)
         )
         session.rexPane = RexPaneTarget(sessionID: "session:1", blockID: "b1", label: "zsh")
         session.connect(profile: host)
@@ -233,7 +233,7 @@ struct RexTailnetTests {
         store.apply(.available(url: Self.rex.url, hostID: "host-1"), for: RexDirectHost(profile: profile))
         world.setStatus(url: Self.rex.url, hostID: "host-1")
         let plan = RexRoutePlan(
-            host: RexDirectHost(profile: profile), store: store, tailnetUsable: { true }, isCurrent: { true },
+            host: RexDirectHost(profile: profile), store: store, tailnet: .fixed(true), isCurrent: { true },
             openDirect: { _, _, _, sink in world.host().open(sink: sink) }
         )
         let session = SSHTerminalConnectSession(registry: Self.registry(), profileStore: Self.profiles())
@@ -266,11 +266,11 @@ struct RexTailnetTests {
         world.setStatus(url: Self.rex.url, hostID: "host-1")
         fake.setStatus(url: Self.rex.url, hostID: "host-1")
         let plan = RexRoutePlan(
-            host: RexDirectHost(profile: host), store: profiles().rexDirect, tailnetUsable: { true }, isCurrent: { true },
+            host: RexDirectHost(profile: host), store: profiles().rexDirect, tailnet: .fixed(true), isCurrent: { true },
             openDirect: { _, _, _, sink in world.host().open(sink: sink) }
         )
         let session = SSHTerminalConnectSession(
-            registry: registry, profileStore: profiles, openRexDirect: fake.openDirect(), rexTailnetUsable: { true }
+            registry: registry, profileStore: profiles, openRexDirect: fake.openDirect(), rexTailnet: .fixed(true)
         )
         let follower = SSHTerminalRexFollower(
             profile: host, promptsAutomatically: false, session: session,
@@ -296,7 +296,7 @@ struct RexTailnetTests {
         store.apply(.available(url: Self.rex.url, hostID: "host-1"), for: RexDirectHost(profile: profile))
         fake.setStatus(url: Self.rex.url, hostID: "host-1")
         let plan = RexRoutePlan(
-            host: RexDirectHost(profile: profile), store: store, tailnetUsable: { true }, isCurrent: { true },
+            host: RexDirectHost(profile: profile), store: store, tailnet: .fixed(true), isCurrent: { true },
             openDirect: fake.openDirect()
         )
         var fds: [Int32] = [0, 0]
