@@ -364,6 +364,40 @@ describe("voice backend health in GET /server/info", () => {
     expect(fetchFn).not.toHaveBeenCalled();
   });
 
+  it("offers Fish Realtime only while its local socket answers, and says how to start it", async () => {
+    const dead = await deadEndpoint();
+    const fishAt = (port: number): VoiceConfig => ({
+      asr: {
+        liveVoiceBackend: "fish-realtime",
+        fishRealtimeEndpoint: `ws://127.0.0.1:${port}/v1/realtime`,
+      },
+    });
+    const down = health({ loaded: {}, voice: fishAt(dead.port) });
+    await down.refresh();
+    const downInfo = await serverInfo(down);
+    expect(feature(downInfo, "liveVoice")).toMatchObject({
+      state: "unreachable",
+      target: dead.url,
+      detail: expect.stringMatching(
+        new RegExp(
+          `^Fish Realtime is not running at ${dead.url} \\(.*ECONNREFUSED.*\\)\\. Start it with \`yuwp-tts serve --transport http --port 7938 --model <Drama 3 model dir>\`\\.$`,
+        ),
+      ),
+    });
+    expect(downInfo.capabilities).toEqual({});
+
+    // No credential is involved: a running server is enough.
+    const fish = await backend((_req, res) => {
+      res.statusCode = 426;
+      res.end();
+    });
+    const up = health({ loaded: {}, voice: fishAt(fish.port) }, { getAuth: signedOut });
+    await up.refresh();
+    const upInfo = await serverInfo(up);
+    expect(feature(upInfo, "liveVoice")).toMatchObject({ state: "ready", target: fish.url });
+    expect(upInfo.capabilities).toEqual({ liveVoice: { version: 1 } });
+  });
+
   it("offers OpenAI dictation and speech exactly while their model provider has a credential", async () => {
     vi.stubEnv("OPENROUTER_API_KEY", "");
     let auth: VoiceBackendHealthDeps["getAuth"] = signedOut;

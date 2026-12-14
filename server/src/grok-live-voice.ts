@@ -1,8 +1,11 @@
 /**
- * Grok Voice as the Live Voice media backend.
+ * Realtime speech-to-speech as the Live Voice media backend: Grok Voice (xAI) or Fish
+ * Realtime (Yuwp's local Drama 3 server), which speak the same protocol. The backend
+ * (`RealtimeVoiceBackend`) sets the endpoint, auth, model, default voice and start timeout;
+ * everything below is shared.
  *
- * One xAI realtime session (`wss://api.x.ai/v1/realtime`) per attached call. Grok owns
- * listening, turn-taking, and barge-in. Anything about the user's work goes to the call's
+ * One realtime session (e.g. `wss://api.x.ai/v1/realtime`) per attached call. The voice model
+ * owns listening, turn-taking, and barge-in. Anything about the user's work goes to the call's
  * Pi session when Grok calls `delegate_to_pi`; transcripts never become prompts on their
  * own. What Pi says with its `speak` tool comes back through `speak` and Grok says it.
  *
@@ -29,9 +32,7 @@ const INPUT_BYTES_PER_MS = (INPUT_SAMPLE_RATE * 2) / 1000;
 /** Output gaps longer than this are a pause between replies, not network jitter. */
 const REPLY_GAP_MS = 1_000;
 const OUTPUT_BYTES_PER_MS = (OUTPUT_SAMPLE_RATE * 2) / 1000;
-const START_TIMEOUT_MS = 10_000;
 const DELEGATE_TOOL = "delegate_to_pi";
-const ENDED_BEFORE_READY = "Live Voice ended before Grok Voice connected";
 /** Marks this adapter's responses in the metadata xAI echoes back on `response.created`. */
 const RESPONSE_SOURCE_KEY = "oppi_source";
 const OWN_RESPONSE_SOURCE = "pi_update";
@@ -52,6 +53,47 @@ export const GROK_VOICE_INSTRUCTIONS = [
   "You cannot approve permission requests. If Pi is blocked on an approval, tell the user to answer it on screen.",
 ].join(" ");
 
+/** What differs between realtime speech-to-speech servers; the protocol is the same. */
+export interface RealtimeVoiceBackend {
+  /** Names the backend in errors and the call summary. */
+  label: string;
+  endpoint: string;
+  /** Sent as `?model=`; absent for a server that serves one model. */
+  model?: string;
+  /** The voice when the call names none; absent lets the server pick its own. */
+  defaultVoice?: string;
+  /** How long connecting may take, including a server loading its model on first use. */
+  startTimeoutMs: number;
+  /** Appended when the socket cannot connect at all: how to start a local server. */
+  connectFailureHint?: string;
+}
+
+export const GROK_VOICE_BACKEND: RealtimeVoiceBackend = {
+  label: "Grok Voice",
+  endpoint: GROK_VOICE_ENDPOINT,
+  model: GROK_VOICE_DEFAULT_MODEL,
+  defaultVoice: GROK_VOICE_DEFAULT_VOICE,
+  startTimeoutMs: 10_000,
+};
+
+export const FISH_REALTIME_LABEL = "Fish Realtime";
+export const FISH_REALTIME_DEFAULT_ENDPOINT = "ws://127.0.0.1:7938/v1/realtime";
+export const FISH_REALTIME_START_COMMAND =
+  "yuwp-tts serve --transport http --port 7938 --model <Drama 3 model dir>";
+
+/**
+ * Yuwp's local Fish Realtime1 socket: no auth, one model. The first connection after the server
+ * starts waits while it loads the Thinker, which takes tens of seconds.
+ */
+export function fishRealtimeBackend(endpoint?: string): RealtimeVoiceBackend {
+  return {
+    label: FISH_REALTIME_LABEL,
+    endpoint: endpoint ?? FISH_REALTIME_DEFAULT_ENDPOINT,
+    startTimeoutMs: 120_000,
+    connectFailureHint: `Start it with \`${FISH_REALTIME_START_COMMAND}\`.`,
+  };
+}
+
 /**
  * Grok's voice for a call: the read-aloud voice when read aloud also speaks through Grok,
  * so replies and calls sound the same. An http voice (a Yuwp name) means nothing to xAI.
@@ -59,6 +101,25 @@ export const GROK_VOICE_INSTRUCTIONS = [
 export function grokVoiceFromTts(tts: ServerConfig["tts"]): string {
   const voice = tts?.voice?.trim();
   return voice && resolveTtsProvider(tts) === "xai" ? voice : GROK_VOICE_DEFAULT_VOICE;
+}
+
+/**
+ * Fish Realtime's voice for a call: the saved Yuwp voice read aloud uses, so replies and calls
+ * sound the same. Any other provider's voice means nothing to Yuwp: the server picks its own.
+ */
+export function fishRealtimeVoiceFromTts(tts: ServerConfig["tts"]): string | undefined {
+  return resolveTtsProvider(tts) === "yuwp" ? tts?.voice?.trim() || undefined : undefined;
+}
+
+/** Fish Realtime for one call: no credential, read aloud's Yuwp voice. */
+export function createFishRealtimeVoice({
+  asr,
+  tts,
+}: Pick<ServerConfig, "asr" | "tts">): GrokVoiceMediaAdapter {
+  return new GrokVoiceMediaAdapter({
+    backend: fishRealtimeBackend(asr?.fishRealtimeEndpoint),
+    voice: fishRealtimeVoiceFromTts(tts),
+  });
 }
 
 /** The subset of a `ws` socket the adapter uses; tests supply a fake. */
@@ -73,11 +134,14 @@ export interface GrokVoiceSocket {
 }
 
 export interface GrokVoiceOptions {
-  /** xAI bearer: the owner's Grok sign-in or API key. Resolved per call. */
-  resolveApiKey: () => Promise<string | undefined>;
-  model?: string;
+  /** Defaults to Grok Voice. */
+  backend?: RealtimeVoiceBackend;
+  /**
+   * xAI bearer: the owner's Grok sign-in or API key, resolved per call. Absent for a local
+   * server without auth: the socket opens with no Authorization header.
+   */
+  resolveApiKey?: () => Promise<string | undefined>;
   voice?: string;
-  endpoint?: string;
   createSocket?: (url: string, headers: Record<string, string>) => GrokVoiceSocket;
   now?: () => number;
 }
@@ -172,8 +236,15 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
     turnEndedAt: 0,
   };
 
+  private readonly backend: RealtimeVoiceBackend;
+
   constructor(private readonly options: GrokVoiceOptions) {
     this.now = options.now ?? Date.now;
+    this.backend = options.backend ?? GROK_VOICE_BACKEND;
+  }
+
+  private get endedBeforeReady(): string {
+    return `Live Voice ended before ${this.backend.label} connected`;
   }
 
   setPlaybackSink(sendAudio: (pcm: Buffer) => void): void {
@@ -182,19 +253,23 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
 
   async start(handler: VoiceMediaEventHandler): Promise<void> {
     this.handler = handler;
-    const apiKey = (await this.options.resolveApiKey())?.trim();
-    if (!apiKey) throw new Error("Grok Voice needs an xAI sign-in or API key");
-    if (this.stopped) throw new Error(ENDED_BEFORE_READY);
-    const model = this.options.model ?? GROK_VOICE_DEFAULT_MODEL;
-    const url = `${this.options.endpoint ?? GROK_VOICE_ENDPOINT}?model=${encodeURIComponent(model)}`;
+    const { label, endpoint, model } = this.backend;
+    const headers: Record<string, string> = {};
+    if (this.options.resolveApiKey) {
+      const apiKey = (await this.options.resolveApiKey())?.trim();
+      if (!apiKey) throw new Error(`${label} needs an xAI sign-in or API key`);
+      headers.Authorization = `Bearer ${apiKey}`;
+    }
+    if (this.stopped) throw new Error(this.endedBeforeReady);
+    const url = model ? `${endpoint}?model=${encodeURIComponent(model)}` : endpoint;
     const createSocket = this.options.createSocket ?? defaultCreateSocket;
-    const socket = createSocket(url, { Authorization: `Bearer ${apiKey}` });
+    const socket = createSocket(url, headers);
     this.socket = socket;
 
     await new Promise<void>((resolve, reject) => {
       const timer = setTimeout(
-        () => fail(new Error("Grok Voice did not start in time")),
-        START_TIMEOUT_MS,
+        () => fail(new Error(`${label} did not start in time`)),
+        this.backend.startTimeoutMs,
       );
       let settled = false;
       const fail = (error: Error): void => {
@@ -230,7 +305,7 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
           } else if (event.type === "error") {
             fail(
               new Error(
-                `Grok Voice rejected the session: ${event.error?.message ?? "unknown error"}`,
+                `${label} rejected the session: ${event.error?.message ?? "unknown error"}`,
               ),
             );
           }
@@ -240,24 +315,26 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
       });
       socket.on("error", (error) => {
         if (this.socket !== socket) return;
-        if (!this.ready) fail(new Error(`Grok Voice connection failed: ${error.message}`));
-        else log.warn("grok_voice.socket_error", { error: error.message });
+        if (!this.ready) {
+          const hint = this.backend.connectFailureHint;
+          fail(new Error(`${label} connection failed: ${error.message}${hint ? `. ${hint}` : ""}`));
+        } else log.warn("grok_voice.socket_error", { error: error.message });
       });
       socket.on("close", (code) => {
         if (this.socket !== socket) return;
         if (!this.ready) {
-          fail(new Error(`Grok Voice closed before it was ready (${code})`));
+          fail(new Error(`${label} closed before it was ready (${code})`));
           return;
         }
         this.socket = undefined;
         if (!this.stopped) {
-          this.endFromRemote(`Grok Voice disconnected (${code})`).catch((error: unknown) =>
+          this.endFromRemote(`${label} disconnected (${code})`).catch((error: unknown) =>
             logEventFailure("close", error),
           );
         }
       });
     });
-    if (this.stopped) throw new Error(ENDED_BEFORE_READY);
+    if (this.stopped) throw new Error(this.endedBeforeReady);
   }
 
   feedAudio(pcm: Buffer): void {
@@ -301,7 +378,7 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
     if (this.stopped) return;
     this.stopped = true;
     this.logCallSummary("stopped");
-    this.abortStart?.(new Error(ENDED_BEFORE_READY));
+    this.abortStart?.(new Error(this.endedBeforeReady));
     this.clearResponseTimer();
     this.closeSocket();
     const handler = this.handler;
@@ -316,7 +393,7 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
         type: "session.update",
         session: {
           instructions: GROK_VOICE_INSTRUCTIONS,
-          voice: this.options.voice ?? GROK_VOICE_DEFAULT_VOICE,
+          voice: this.options.voice ?? this.backend.defaultVoice,
           turn_detection: { type: "server_vad", silence_duration_ms: TURN_SILENCE_MS },
           audio: {
             input: {
@@ -628,6 +705,7 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
   private logCallSummary(ended: string): void {
     const st = this.stats;
     log.info("grok_voice.call_summary", {
+      backend: this.backend.label,
       ended,
       connectedMs: st.readyAt > 0 ? this.now() - st.readyAt : 0,
       inputMs: Math.round(st.inputBytes / INPUT_BYTES_PER_MS),

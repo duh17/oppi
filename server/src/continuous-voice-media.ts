@@ -65,6 +65,8 @@ export function selectLiveVoiceMediaAdapter(input: {
   createTranscription?: () => LiveTranscription;
   tts?: LiveVoiceTtsPort;
   createGrokVoice?: () => VoiceMediaAdapter;
+  /** Yuwp's local realtime speech-to-speech socket. */
+  createFishRealtimeVoice?: () => VoiceMediaAdapter;
   /** OpenRouter transcription in, OpenRouter speech out. */
   createOpenRouterVoice?: () => VoiceMediaAdapter;
   /** The call this adapter serves; local-route telemetry is tagged with it. */
@@ -74,6 +76,10 @@ export function selectLiveVoiceMediaAdapter(input: {
   if (backend === "grok-voice") {
     if (!input.createGrokVoice) throw new Error("Grok Voice is unavailable");
     return input.createGrokVoice();
+  }
+  if (backend === "fish-realtime") {
+    if (!input.createFishRealtimeVoice) throw new Error("Fish Realtime is unavailable");
+    return input.createFishRealtimeVoice();
   }
   if (backend === "openrouter") {
     if (!input.createOpenRouterVoice) throw new Error("OpenRouter Live Voice is unavailable");

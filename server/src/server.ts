@@ -163,7 +163,11 @@ import {
   resolveSttBearerToken,
   type SttGetAuth,
 } from "./create-stt-provider.js";
-import { GrokVoiceMediaAdapter, grokVoiceFromTts } from "./grok-live-voice.js";
+import {
+  createFishRealtimeVoice,
+  GrokVoiceMediaAdapter,
+  grokVoiceFromTts,
+} from "./grok-live-voice.js";
 import { OpenRouterLiveTranscription, OpenRouterLiveVoiceTts } from "./openrouter-live-voice.js";
 import { VoiceBackendHealth } from "./voice-backend-health.js";
 import { HostFacilityReader } from "./host-facilities.js";
@@ -1733,6 +1737,7 @@ export class Server {
           voice: grokVoiceFromTts(tts),
           resolveApiKey: () => resolveSttBearerToken("xai", { getAuth }),
         }),
+      createFishRealtimeVoice: () => createFishRealtimeVoice({ asr, tts }),
       // The OpenRouter credential models use; this server detects the pauses that end turns.
       createOpenRouterVoice: () => {
         const resolveApiKey = (): Promise<string | undefined> =>

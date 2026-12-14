@@ -487,7 +487,11 @@ const HELP_TOPICS: HelpTopic[] = [
       },
       {
         name: "asr.liveVoiceBackend",
-        summary: "string; Live Voice media: yuwp, grok-voice, or openrouter",
+        summary: "string; Live Voice media: yuwp, grok-voice, fish-realtime, or openrouter",
+      },
+      {
+        name: "asr.fishRealtimeEndpoint",
+        summary: "string; Fish Realtime ws(s) socket (default ws://127.0.0.1:7938/v1/realtime)",
       },
       { name: "images.autoResize", summary: "boolean; resize large image uploads" },
       {

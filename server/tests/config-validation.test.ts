@@ -498,6 +498,33 @@ describe("Storage config validation", () => {
     expect(result.config?.asr).toEqual({ liveVoiceBackend: "openrouter" });
   });
 
+  it("accepts asr.liveVoiceBackend fish-realtime with a ws(s) endpoint only", () => {
+    const raw = {
+      ...Storage.getDefaultConfig(dir),
+      asr: {
+        liveVoiceBackend: "fish-realtime",
+        fishRealtimeEndpoint: " ws://127.0.0.1:7938/v1/realtime ",
+      },
+    };
+    const result = Storage.validateConfig(raw, dir, true);
+    expect(result.valid).toBe(true);
+    expect(result.config?.asr).toEqual({
+      liveVoiceBackend: "fish-realtime",
+      fishRealtimeEndpoint: "ws://127.0.0.1:7938/v1/realtime",
+    });
+
+    const http = Storage.validateConfig(
+      {
+        ...raw,
+        asr: { liveVoiceBackend: "fish-realtime", fishRealtimeEndpoint: "http://127.0.0.1:7938" },
+      },
+      dir,
+      true,
+    );
+    expect(http.valid).toBe(false);
+    expect(http.errors).toContain("config.asr.fishRealtimeEndpoint: expected ws(s) URL");
+  });
+
   it("rejects an unknown asr.liveVoiceBackend in strict mode", () => {
     const raw = {
       ...Storage.getDefaultConfig(dir),
@@ -510,7 +537,7 @@ describe("Storage config validation", () => {
     const result = Storage.validateConfig(raw, dir, true);
     expect(result.valid).toBe(false);
     expect(result.errors).toContain(
-      "config.asr.liveVoiceBackend: expected yuwp, grok-voice, or openrouter",
+      "config.asr.liveVoiceBackend: expected yuwp, grok-voice, fish-realtime, or openrouter",
     );
   });
 

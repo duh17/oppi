@@ -9,6 +9,8 @@
  * - HTTP backends are probed with one request to the endpoint origin. Any HTTP response is
  *   reachable (a 404 from a wrong path still answers); a network error or timeout is
  *   `unreachable`. Results are cached per probed URL and stay fresh for `ttlMs`.
+ * - Fish Realtime is a local ws(s) socket: its origin gets the same HTTP probe, so a server that
+ *   is not running reads `unreachable` with how to start it.
  * - Local Live Voice listens on Yuwp's realtime route, which Yuwp added after its dictation
  *   API, so its ASR probe is a plain GET of that route instead of the origin: a Yuwp that has
  *   it answers 426 (upgrade required), one from before it answers 404 and is not ready.
@@ -23,6 +25,11 @@
 
 import { hasVoiceProviderCredential, type SttGetAuth } from "./create-stt-provider.js";
 import { isDictationStreamEnabled, resolveAsrProvider } from "./dictation-types.js";
+import {
+  FISH_REALTIME_DEFAULT_ENDPOINT,
+  FISH_REALTIME_LABEL,
+  FISH_REALTIME_START_COMMAND,
+} from "./grok-live-voice.js";
 import { httpOrigin } from "./http-origin.js";
 import { realtimeTranscriptionRoute } from "./realtime-transcription.js";
 import {
@@ -142,12 +149,15 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
   async refresh(): Promise<void> {
     const loaded = this.deps.loadedConfig();
     const voice = this.deps.voiceConfig();
-    const localLiveVoice = (voice.asr?.liveVoiceBackend ?? "yuwp") === "yuwp";
+    const liveVoiceBackend = voice.asr?.liveVoiceBackend ?? "yuwp";
     const probes = [
       rootProbeUrl(httpAsrEndpoint(loaded.asr)),
       rootProbeUrl(httpTtsEndpoint(loaded.tts)),
-      ...(localLiveVoice
+      ...(liveVoiceBackend === "yuwp"
         ? [realtimeProbeUrl(voice.asr?.sttEndpoint), rootProbeUrl(httpTtsEndpoint(voice.tts))]
+        : []),
+      ...(liveVoiceBackend === "fish-realtime"
+        ? [rootProbeUrl(fishRealtimeHttpEndpoint(voice.asr))]
         : []),
     ];
     const urls = new Set(probes.flatMap((url) => url ?? []));
@@ -265,6 +275,7 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
   private async liveVoiceHealth({ asr, tts }: VoiceConfig): Promise<BackendHealth> {
     const backend = asr?.liveVoiceBackend ?? "yuwp";
     if (backend === "grok-voice") return this.xaiHealth();
+    if (backend === "fish-realtime") return this.fishRealtimeHealth(asr);
     if (backend === "openrouter") return this.openRouterHealth();
     if (backend !== "yuwp") {
       return { state: "not_configured", detail: `Unknown Live Voice backend "${String(backend)}"` };
@@ -295,6 +306,16 @@ export class VoiceBackendHealth implements SpeechBackendObserver {
           target: XAI_TARGET,
           detail: "Sign in to xAI or set an API key",
         };
+  }
+
+  /** Yuwp's local realtime socket: reachable when anything answers HTTP on its origin. */
+  private fishRealtimeHealth(asr: VoiceConfig["asr"]): BackendHealth {
+    const health = this.httpHealth(fishRealtimeHttpEndpoint(asr));
+    if (health.state !== "unreachable" || !health.target) return health;
+    return {
+      ...health,
+      detail: `${FISH_REALTIME_LABEL} is not running at ${health.target} (${health.detail}). Start it with \`${FISH_REALTIME_START_COMMAND}\`.`,
+    };
   }
 
   private async openRouterHealth(): Promise<BackendHealth> {
@@ -427,6 +448,14 @@ function httpTtsEndpoint(tts: VoiceConfig["tts"]): string | undefined {
   if (provider === "yuwp") return tts?.endpoint;
   if (provider === "openai" && !tts?.modelProvider?.trim()) return tts?.endpoint;
   return undefined;
+}
+
+/** Fish Realtime's ws(s) socket as the http(s) URL its server also answers on. */
+function fishRealtimeHttpEndpoint(asr: VoiceConfig["asr"]): string {
+  // Config loading keeps only a valid ws(s) URL.
+  const url = new URL(asr?.fishRealtimeEndpoint ?? FISH_REALTIME_DEFAULT_ENDPOINT);
+  url.protocol = url.protocol === "wss:" ? "https:" : "http:";
+  return url.toString();
 }
 
 /** The origin probe for an http(s) endpoint; the cache key real requests report under. */

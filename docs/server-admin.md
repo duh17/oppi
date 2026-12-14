@@ -76,7 +76,7 @@ Three features use a voice backend. The app offers each only while its backend i
 |---|---|---|
 | Server dictation | `asr.provider`, `asr.modelProvider`, `asr.sttEndpoint`, `asr.sttModel`, `asr.language` | A Yuwp-compatible streaming endpoint, `asr.provider: xai` with your xAI credential, or `asr.provider: openai` with any OpenAI-compatible host (OpenRouter, OpenAI, Groq, a local speaches/mlx-audio server) |
 | Read aloud | `tts.provider`, `tts.modelProvider`, `tts.endpoint`, `tts.model`, `tts.voice`, `tts.language`, `tts.sampleRate`, `tts.responseFormat` | `yuwp`, `openai` (OpenAI-compatible `POST /audio/speech`, streamed PCM or a decoded WAV), or `xai` |
-| Live Voice | `asr.liveVoiceBackend` | `yuwp` (uses `asr.sttEndpoint` and `tts`), `grok-voice`, or `openrouter` |
+| Live Voice | `asr.liveVoiceBackend`, `asr.fishRealtimeEndpoint` | `yuwp` (uses `asr.sttEndpoint` and `tts`), `grok-voice`, `fish-realtime` (Yuwp's local realtime socket), or `openrouter` |
 
 ```bash
 # Dictation: choose one backend

@@ -973,6 +973,7 @@ function normalizeConfig(
       "sttModel",
       "language",
       "liveVoiceBackend",
+      "fishRealtimeEndpoint",
     ]);
     const retiredAsrKeys = new Set(["extension"]);
 
@@ -1056,12 +1057,23 @@ function normalizeConfig(
       if (
         asr.liveVoiceBackend === "yuwp" ||
         asr.liveVoiceBackend === "grok-voice" ||
+        asr.liveVoiceBackend === "fish-realtime" ||
         asr.liveVoiceBackend === "openrouter"
       ) {
         asrConfig.liveVoiceBackend = asr.liveVoiceBackend;
       } else {
-        errors.push("config.asr.liveVoiceBackend: expected yuwp, grok-voice, or openrouter");
+        errors.push(
+          "config.asr.liveVoiceBackend: expected yuwp, grok-voice, fish-realtime, or openrouter",
+        );
       }
+    }
+    const fishEndpoint =
+      typeof asr.fishRealtimeEndpoint === "string" ? asr.fishRealtimeEndpoint.trim() : undefined;
+    if (fishEndpoint && isWebSocketUrl(fishEndpoint)) {
+      asrConfig.fishRealtimeEndpoint = fishEndpoint;
+    } else if (asr.fishRealtimeEndpoint !== undefined && fishEndpoint !== "") {
+      errors.push("config.asr.fishRealtimeEndpoint: expected ws(s) URL");
+      changed = true;
     }
     if (asrConfig.provider === "openai" && !asrConfig.sttEndpoint && !asrConfig.modelProvider) {
       errors.push("config.asr.sttEndpoint: required for provider openai without modelProvider");

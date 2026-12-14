@@ -370,10 +370,13 @@ export interface ServerConfig {
     /** BCP-47 language for openai transcription, when known. */
     language?: string;
     /**
-     * Live Voice media: local Yuwp ASR + TTS, Grok Voice (xAI realtime speech), or
-     * OpenRouter (HTTP transcription and speech with the OpenRouter model credential).
+     * Live Voice media: local Yuwp ASR + TTS, Grok Voice (xAI realtime speech), Fish Realtime
+     * (Yuwp's local realtime speech), or OpenRouter (HTTP transcription and speech with the
+     * OpenRouter model credential).
      */
-    liveVoiceBackend?: "yuwp" | "grok-voice" | "openrouter";
+    liveVoiceBackend?: "yuwp" | "grok-voice" | "fish-realtime" | "openrouter";
+    /** Fish Realtime's ws(s) realtime socket. Defaults to ws://127.0.0.1:7938/v1/realtime. */
+    fishRealtimeEndpoint?: string;
   };
 
   /** Image attachment preprocessing performed by clients before upload. */

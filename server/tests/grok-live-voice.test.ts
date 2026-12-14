@@ -3,6 +3,8 @@ import { describe, expect, it, vi } from "vitest";
 import { VoiceCallController } from "../src/continuous-voice-call.js";
 import { VoiceCallMediaCoordinator } from "../src/continuous-voice-media.js";
 import {
+  fishRealtimeBackend,
+  fishRealtimeVoiceFromTts,
   GrokVoiceMediaAdapter,
   grokVoiceFromTts,
   type GrokVoiceSocket,
@@ -44,6 +46,10 @@ class FakeXaiSocket implements GrokVoiceSocket {
 
   serverAudio(pcm: Buffer): void {
     for (const listener of this.listeners.get("message") ?? []) listener(pcm, true);
+  }
+
+  serverError(error: Error): void {
+    for (const listener of this.listeners.get("error") ?? []) listener(error);
   }
 
   serverClose(code: number): void {
@@ -641,6 +647,72 @@ describe("Grok Voice media", () => {
     socket.server({ type: "session.updated" });
     await starting;
     expect(socket.json[0].session.voice).toBe("rex");
+  });
+
+  it("runs Fish Realtime on its local socket with no credential and the Yuwp read-aloud voice", async () => {
+    vi.useFakeTimers();
+    try {
+      const sockets: FakeXaiSocket[] = [];
+      const adapter = new GrokVoiceMediaAdapter({
+        backend: fishRealtimeBackend("ws://127.0.0.1:7999/v1/realtime"),
+        voice: fishRealtimeVoiceFromTts({ provider: "yuwp", voice: "elena" }),
+        createSocket: (url, headers) => {
+          const socket = new FakeXaiSocket(url, headers);
+          sockets.push(socket);
+          return socket;
+        },
+      });
+      const starting = adapter.start(async () => {});
+      await vi.advanceTimersByTimeAsync(0);
+      const [socket] = sockets;
+      expect(socket.url).toBe("ws://127.0.0.1:7999/v1/realtime");
+      expect(socket.headers).toEqual({});
+      socket.server({ type: "session.created" });
+      expect(socket.json[0].session.voice).toBe("elena");
+      expect(socket.json[0].session.tools[0].name).toBe("delegate_to_pi");
+      // The server loads its model on the first connection: far longer than xAI takes.
+      await vi.advanceTimersByTimeAsync(60_000);
+      socket.server({ type: "session.updated" });
+      await expect(starting).resolves.toBeUndefined();
+      await adapter.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // Another provider's voice means nothing to Yuwp: the server picks its own.
+    expect(fishRealtimeVoiceFromTts({ provider: "xai", voice: "rex" })).toBeUndefined();
+    const socket = new FakeXaiSocket("ws://127.0.0.1:7938/v1/realtime", {});
+    const adapter = new GrokVoiceMediaAdapter({
+      backend: fishRealtimeBackend(),
+      voice: fishRealtimeVoiceFromTts(undefined),
+      createSocket: () => socket,
+    });
+    const starting = adapter.start(async () => {});
+    await flush();
+    socket.server({ type: "session.created" });
+    expect(socket.json[0].session).not.toHaveProperty("voice");
+    socket.server({ type: "session.updated" });
+    await starting;
+    await adapter.stop();
+  });
+
+  it("says Fish Realtime is not running and how to start it when nothing listens", async () => {
+    let url = "";
+    const socket = new FakeXaiSocket("", {});
+    const adapter = new GrokVoiceMediaAdapter({
+      backend: fishRealtimeBackend(),
+      createSocket: (opened) => {
+        url = opened;
+        return socket;
+      },
+    });
+    const starting = adapter.start(async () => {});
+    await flush();
+    expect(url).toBe("ws://127.0.0.1:7938/v1/realtime");
+    socket.serverError(new Error("connect ECONNREFUSED 127.0.0.1:7938"));
+    await expect(starting).rejects.toThrow(
+      "Fish Realtime connection failed: connect ECONNREFUSED 127.0.0.1:7938. Start it with `yuwp-tts serve --transport http --port 7938 --model <Drama 3 model dir>`.",
+    );
   });
 
   it("ends the call and tells the phone when xAI hangs up mid-call", async () => {

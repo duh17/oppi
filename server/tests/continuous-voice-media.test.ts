@@ -405,6 +405,18 @@ describe("continuous voice media", () => {
     expect(() => selectLiveVoiceMediaAdapter({ liveVoiceBackend: "grok-voice", ...yuwp })).toThrow(
       "Grok Voice is unavailable",
     );
+    const fish = { start: vi.fn(), speak: vi.fn(), stop: vi.fn() } as VoiceMediaAdapter;
+    expect(
+      selectLiveVoiceMediaAdapter({
+        liveVoiceBackend: "fish-realtime",
+        ...yuwp,
+        createGrokVoice: () => grok,
+        createFishRealtimeVoice: () => fish,
+      }),
+    ).toBe(fish);
+    expect(() =>
+      selectLiveVoiceMediaAdapter({ liveVoiceBackend: "fish-realtime", ...yuwp }),
+    ).toThrow("Fish Realtime is unavailable");
     expect(() => selectLiveVoiceMediaAdapter({ liveVoiceBackend: "gpt-live", ...yuwp })).toThrow(
       "Unknown Live Voice media backend",
     );

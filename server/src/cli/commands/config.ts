@@ -143,7 +143,11 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
   },
   "asr.liveVoiceBackend": {
     type: "string",
-    desc: "Live Voice media backend: yuwp, grok-voice, or openrouter",
+    desc: "Live Voice media backend: yuwp, grok-voice, fish-realtime, or openrouter",
+  },
+  "asr.fishRealtimeEndpoint": {
+    type: "string",
+    desc: "Fish Realtime ws(s) socket (default ws://127.0.0.1:7938/v1/realtime)",
   },
   images: { type: "json", desc: "Image attachment preprocessing config JSON object" },
   "images.autoResize": { type: "boolean", desc: "Resize large image attachments before upload" },
