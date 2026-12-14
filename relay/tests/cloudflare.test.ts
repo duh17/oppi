@@ -9,9 +9,8 @@ import { generateKeyPairSync } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { Miniflare } from "miniflare";
+import { Miniflare, Response } from "miniflare";
 import { afterAll, beforeAll } from "vitest";
 import {
   APP_ID,
@@ -56,41 +55,60 @@ async function startHarness(): Promise<RelayHarness> {
   const apnsRequests: CapturedApnsRequest[] = [];
   const logs: string[] = [];
   let handler: (request: CapturedApnsRequest) => ApnsAnswer | Promise<ApnsAnswer> = () => ({ status: 200 });
+  const workerName = "oppi-push-relay";
   const mf = new Miniflare({
-    modules: true,
-    modulesRoot: bundleDir,
-    scriptPath: join(bundleDir, "worker.js"),
-    // The newest date this Miniflare's workerd supports; the Worker needs no newer flags.
-    compatibilityDate: "2025-07-01",
-    durableObjects: {
-      REGISTRATIONS: { className: "RegistrationObject", useSQLite: true },
-      APNS_TOKENS: { className: "ApnsTokenObject", useSQLite: true },
-    },
-    bindings: {
-      APP_ID,
-      BUNDLE_ID,
-      APNS_KEY_P8: apnsKeyP8,
-      APNS_KEY_ID: "KEYID12345",
-      APNS_TEAM_ID: "TESTTEAM01",
-    },
-    durableObjectsPersist: persistDir,
-    stripCfConnectingIp: false,
-    handleRuntimeStdio: (stdout: Readable, stderr: Readable) => {
-      for (const stream of [stdout, stderr]) stream.on("data", (chunk: Buffer) => logs.push(chunk.toString()));
-    },
-    outboundService: async (request: Request) => {
-      const url = new URL(request.url);
-      const headers: Record<string, string> = {};
-      request.headers.forEach((value, name) => {
-        if (name.startsWith("apns-")) headers[name] = value;
-      });
-      const captured = { host: url.host, path: url.pathname, headers, payload: await request.text() };
-      apnsRequests.push(captured);
-      const result = await handler(captured);
-      return new Response(result.reason ? JSON.stringify({ reason: result.reason }) : "", {
-        status: result.status,
-      });
-    },
+    // Durable Object storage lands under `<persistDir>/do`, which storageText() reads.
+    resourcePersistencePath: persistDir,
+    // Keep this instance out of the machine-wide dev registry that Miniflare 5 enables by default.
+    enableDevRegistry: false,
+    // Every workerd stdout/stderr line, the Worker's console output included.
+    handleStructuredLogs: ({ message }) => logs.push(message),
+    workers: [
+      {
+        config: {
+          name: workerName,
+          // As in wrangler.toml.
+          compatibilityDate: "2026-10-01",
+          manifest: {
+            mainModule: "worker.js",
+            modulesRoot: bundleDir,
+            modules: { "worker.js": { type: "esm", contents: readFileSync(join(bundleDir, "worker.js"), "utf8") } },
+          },
+          exports: {
+            RegistrationObject: { type: "durable-object", storage: "sqlite" },
+            ApnsTokenObject: { type: "durable-object", storage: "sqlite" },
+          },
+          env: {
+            REGISTRATIONS: { type: "durable-object", worker: workerName, exportName: "RegistrationObject" },
+            APNS_TOKENS: { type: "durable-object", worker: workerName, exportName: "ApnsTokenObject" },
+            APP_ID: { type: "text", value: APP_ID },
+            BUNDLE_ID: { type: "text", value: BUNDLE_ID },
+            APNS_KEY_P8: { type: "text", value: apnsKeyP8 },
+            APNS_KEY_ID: { type: "text", value: "KEYID12345" },
+            APNS_TEAM_ID: { type: "text", value: "TESTTEAM01" },
+          },
+        },
+        dev: {
+          stripCfConnectingIp: false,
+          outboundService: {
+            type: "fetcher",
+            handler: async (request) => {
+              const url = new URL(request.url);
+              const headers: Record<string, string> = {};
+              request.headers.forEach((value, name) => {
+                if (name.startsWith("apns-")) headers[name] = value;
+              });
+              const captured = { host: url.host, path: url.pathname, headers, payload: await request.text() };
+              apnsRequests.push(captured);
+              const result = await handler(captured);
+              return new Response(result.reason ? JSON.stringify({ reason: result.reason }) : "", {
+                status: result.status,
+              });
+            },
+          },
+        },
+      },
+    ],
   });
   const url = (await mf.ready).toString().replace(/\/$/, "");
   return {

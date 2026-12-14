@@ -918,6 +918,7 @@ export function defineRelaySuite(name: string, start: () => Promise<RelayHarness
       const stored = await harness.storageText();
       const logged = harness.logs.join("\n");
       expect(stored).toContain(registration.registrationId);
+      expect(logged).toContain("relay.push_delivered");
       for (const secret of [envelope, envelope.slice(100, 140), sendToken.split(".")[3] ?? "", registration.registrationSecret, address]) {
         expect(stored).not.toContain(secret);
         expect(logged).not.toContain(secret);

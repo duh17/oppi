@@ -16,14 +16,9 @@
   },
   "devDependencies": {
     "@types/node": "26.6.12",
-    "miniflare": "4.20260730.0",
+    "miniflare": "5.20261208.1",
     "typescript": "7.0.2",
     "vitest": "5.1.2",
     "wrangler": "4.173.1"
-  },
-  "overrides": {
-    "sharp": "0.35.5",
-    "undici": "7.30.2",
-    "ws": "8.23.1"
   }
 }

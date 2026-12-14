@@ -35,10 +35,12 @@ async function toRequest(req: IncomingMessage, origin: string): Promise<Request>
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of req) {
-    size += (chunk as Buffer).length;
-    // The core enforces the 8 KiB body cap; this only stops unbounded reads.
-    if (size > MAX_REQUEST_BYTES) break;
+    // The core enforces the 8 KiB body cap; this only stops unbounded reads. The chunk that
+    // crosses the limit stays, so the core sees an oversized body and refuses it: dropping it
+    // could hand the core an empty body (one read can return everything buffered so far).
     chunks.push(chunk as Buffer);
+    size += (chunk as Buffer).length;
+    if (size > MAX_REQUEST_BYTES) break;
   }
   const headers = new Headers();
   for (const [name, value] of Object.entries(req.headers)) {
