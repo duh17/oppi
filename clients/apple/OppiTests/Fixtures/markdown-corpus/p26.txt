@@ -1,0 +1,13 @@
+p26 math next to code, emphasis, links and strikethrough
+@@@@ source
+`code`$x$ and *em*$y$ and [link](https://e.x)$z$
+
+**$a$**$b$ then ~~$c$~~$d$
+
+<https://e.x>$w$ and $p$`q`
+@@@@ tree
+P: CODE(code)MATH(x)T( and )EM[T(em)]MATH(y)T( and )LINK[T(link)→https://e.x]MATH(z)
+P: B[MATH(a)]MATH(b)T( then )S[MATH(c)]MATH(d)
+P: LINK[T(https://e.x)→https://e.x]MATH(w)T( and )MATH(p)CODE(q)
+@@@@ render
+TEXT: <code>code</code>⟦x⟧ and <i>em</i>⟦y⟧ and <a>link</a>⟦z⟧⏎⏎⟦a⟧⟦b⟧ then ⟦c⟧⟦d⟧⏎⏎<a>https://e.x</a>⟦w⟧ and ⟦p⟧<code>q</code>

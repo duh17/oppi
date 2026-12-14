@@ -1,0 +1,22 @@
+p24 backslash hard breaks: paragraph, before math, list items
+@@@@ source
+First line\
+second line
+
+Energy\
+$E = mc^2$ follows.
+
+- Item one\
+  continued
+- Item $a$\
+  $b$ after
+@@@@ tree
+P: T(First line)⏎⏎T(second line)
+P: T(Energy)⏎⏎MATH(E = mc^2)T( follows.)
+UL
+  •
+    P: T(Item one)⏎⏎T(continued)
+  •
+    P: T(Item )MATH(a)⏎⏎MATH(b)T( after)
+@@@@ render
+TEXT: First line⏎second line⏎⏎Energy⏎⟦E = mc^2⟧ follows.⏎⏎  • Item one⏎    continued⏎  • Item ⟦a⟧⏎    ⟦b⟧ after

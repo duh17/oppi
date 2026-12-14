@@ -1,0 +1,13 @@
+p25 strikethrough edges: single, triple, unclosed, spaced, nested
+@@@@ source
+~~struck~~ and ~single~ and ~~~triple~~~
+
+~~unclosed and a~~b~~c
+
+~~ spaced ~~ and ~~**bold** inside~~ and ~~$x$~~
+@@@@ tree
+P: S[T(struck)]T( and ~single~ and ~~~triple~~~)
+P: S[T(unclosed and a)]T(b~~c)
+P: T(~~ spaced ~~ and )S[B[T(bold)]T( inside)]T( and )S[MATH(x)]
+@@@@ render
+TEXT: <s>struck</s> and ~single~ and ~~~triple~~~⏎⏎<s>unclosed and a</s>b~~c⏎⏎~~ spaced ~~ and <b><s>bold</s></b><s> inside</s> and ⟦x⟧
