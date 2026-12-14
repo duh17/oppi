@@ -66,6 +66,11 @@ export interface RealtimeVoiceBackend {
   startTimeoutMs: number;
   /** Appended when the socket cannot connect at all: how to start a local server. */
   connectFailureHint?: string;
+  /**
+   * xAI repeats the turns committed since the voice last spoke in each new transcript and
+   * `delegate_to_pi` request; the adapter strips them. Other servers send each turn's own words.
+   */
+  repeatsEarlierTurns?: boolean;
 }
 
 export const GROK_VOICE_BACKEND: RealtimeVoiceBackend = {
@@ -74,6 +79,7 @@ export const GROK_VOICE_BACKEND: RealtimeVoiceBackend = {
   model: GROK_VOICE_DEFAULT_MODEL,
   defaultVoice: GROK_VOICE_DEFAULT_VOICE,
   startTimeoutMs: 10_000,
+  repeatsEarlierTurns: true,
 };
 
 export const FISH_REALTIME_LABEL = "Fish Realtime";
@@ -644,6 +650,7 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
   }
 
   private earlierWords(itemId: string): string | undefined {
+    if (!this.backend.repeatsEarlierTurns) return undefined;
     const earlier = this.earlierItems.get(itemId);
     return earlier ? this.transcripts.get(earlier) : undefined;
   }

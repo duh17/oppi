@@ -8,6 +8,7 @@ import {
   GrokVoiceMediaAdapter,
   grokVoiceFromTts,
   type GrokVoiceSocket,
+  type RealtimeVoiceBackend,
 } from "../src/grok-live-voice.js";
 import { DeterministicVoiceCallFrontend } from "./helpers/deterministic-voice-call-frontend.js";
 
@@ -255,10 +256,11 @@ describe("Grok Voice media", () => {
 
   describe("xAI repeating earlier turns in a new item's transcript", () => {
     /** The adapter alone, with what it tells the call recorded in order. */
-    async function direct() {
+    async function direct(backend?: RealtimeVoiceBackend) {
       const events: Array<{ type: string; text?: string }> = [];
       let socket!: FakeXaiSocket;
       const adapter = new GrokVoiceMediaAdapter({
+        backend,
         resolveApiKey: async () => "xai-token",
         createSocket: (url, headers) => (socket = new FakeXaiSocket(url, headers)),
       });
@@ -351,6 +353,22 @@ describe("Grok Voice media", () => {
         "partial: 把测试跑一下。",
         "partial: 然后看看日志。",
         "requested: 把测试跑一下。",
+      ]);
+      await h.adapter.stop();
+    });
+
+    it("keeps Fish Realtime's words whole: its captions and requests carry only their own turn", async () => {
+      const h = await direct(fishRealtimeBackend());
+      await h.turn("item-1", ["Look at the server tests."]);
+      await h.delegate("Look at the server tests.");
+      // The voice stays silent after delegating; the user says it again with more.
+      await h.turn("item-2", ["Look at the server tests, then run lint."]);
+      await h.delegate("Look at the server tests, then run lint.");
+      expect(h.heard()).toEqual([
+        "partial: Look at the server tests.",
+        "requested: Look at the server tests.",
+        "partial: Look at the server tests, then run lint.",
+        "requested: Look at the server tests, then run lint.",
       ]);
       await h.adapter.stop();
     });
