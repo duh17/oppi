@@ -205,11 +205,20 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     /// Conversation chrome only: an agent card that can fold spans the row in
     /// both states, so folding never changes its width.
     private var agentCardFullWidthConstraint: NSLayoutConstraint?
-    private var conversationImageStripWidthConstraint: NSLayoutConstraint?
-    /// Unwrapped width of a single-text-view body, or nil when the bubble
-    /// holds a table, badges, or path pills and takes the full bubble width.
-    private var conversationNaturalTextWidth: CGFloat?
+    /// Conversation chrome only: lets the image strip hug its thumbnails up to
+    /// the row width so `outerStack.alignment = .trailing` keeps them flush with
+    /// the bubble, while overflowing strips cap at row width and scroll horizontally.
+    private var conversationImageStripMaxWidthConstraint: NSLayoutConstraint?
+    private var conversationImageStripHugWidthConstraint: NSLayoutConstraint?
+    private var imageStackLeadingConstraint: NSLayoutConstraint?
+    private var imageStripHeightConstraint: NSLayoutConstraint?
+    private var needsScrollImageStripToTrailingEdge = false
+    /// Unwrapped width of the bubble's content, or nil when the bubble holds
+    /// a table, extra markdown blocks, context cards, or an ask recap and takes
+    /// the full bubble width.
+    private var conversationNaturalContentWidth: CGFloat?
     private let attachmentBadgeRow = UIStackView()
+    private let attachmentBadgeSpacer = UIView()
     private let pathPillRow = UIStackView()
     private let contextCardStack = UIStackView()
     private let askRecapView = AskAnswerRecapView()
@@ -227,8 +236,12 @@ final class UserTimelineRowContentView: UIView, UIContentView {
 
     /// The sender's identity mark beside its name in the card header.
     static let agentCardIconSize: CGFloat = 18
-    private static let thumbnailSize: CGFloat = 80
+    private static let standardThumbnailSize: CGFloat = 80
+    private static let conversationSingleThumbnailSize: CGFloat = 200
+    private static let conversationMultiThumbnailSize: CGFloat = 120
     private static let thumbnailCornerRadius: CGFloat = TimelineBubbleStyle.thumbnailCornerRadius
+    private static let conversationThumbnailCornerRadius: CGFloat = 14
+    private static let standardImageStripLeadingInset: CGFloat = 24
     private static let maxDisplayCharacters = 12_000
     private static let maxDisplayLines = 220
     private static let truncatedDisplaySuffix = "\n\n… message truncated for display. Use Copy for full content."
@@ -258,6 +271,10 @@ final class UserTimelineRowContentView: UIView, UIContentView {
 
     private var isReviewCommentSelectionEnabled: Bool {
         currentConfiguration.interactionContext?.reviewCommentSelectionContext != nil
+    }
+
+    private var isConversationUser: Bool {
+        currentConfiguration.chromeStyle == .conversation && currentConfiguration.agentMessage == nil
     }
 
     init(configuration: UserTimelineRowConfiguration) {
@@ -309,13 +326,21 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         imageStack.spacing = 8
         imageStrip.addSubview(imageStack)
 
+        let imageStackLeading = imageStack.leadingAnchor.constraint(
+            equalTo: imageStrip.contentLayoutGuide.leadingAnchor,
+            constant: Self.standardImageStripLeadingInset
+        )
+        let imageStripHeight = imageStrip.heightAnchor.constraint(equalToConstant: Self.standardThumbnailSize)
+        imageStackLeadingConstraint = imageStackLeading
+        imageStripHeightConstraint = imageStripHeight
+
         NSLayoutConstraint.activate([
             imageStack.topAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.topAnchor),
-            imageStack.leadingAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.leadingAnchor, constant: 24),
+            imageStackLeading,
             imageStack.trailingAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.trailingAnchor),
             imageStack.bottomAnchor.constraint(equalTo: imageStrip.contentLayoutGuide.bottomAnchor),
             imageStack.heightAnchor.constraint(equalTo: imageStrip.frameLayoutGuide.heightAnchor),
-            imageStrip.heightAnchor.constraint(equalToConstant: Self.thumbnailSize),
+            imageStripHeight,
         ])
 
         // Bubble container — elevated user card; the fill marks it.
@@ -344,6 +369,9 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         attachmentBadgeRow.axis = .horizontal
         attachmentBadgeRow.alignment = .leading
         attachmentBadgeRow.spacing = 6
+
+        attachmentBadgeSpacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
+        attachmentBadgeSpacer.setContentCompressionResistancePriority(.fittingSizeLevel, for: .horizontal)
 
         pathPillRow.translatesAutoresizingMaskIntoConstraints = false
         pathPillRow.axis = .vertical
@@ -469,7 +497,14 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         bubbleStackEdges = edges
         conversationBubbleWidthConstraint = bubbleContainer.widthAnchor.constraint(equalToConstant: 0)
         agentCardFullWidthConstraint = bubbleContainer.widthAnchor.constraint(equalTo: outerStack.widthAnchor)
-        conversationImageStripWidthConstraint = imageStrip.widthAnchor.constraint(equalTo: outerStack.widthAnchor)
+        conversationImageStripMaxWidthConstraint = imageStrip.widthAnchor.constraint(
+            lessThanOrEqualTo: outerStack.widthAnchor
+        )
+        let imageStripHugWidth = imageStrip.frameLayoutGuide.widthAnchor.constraint(
+            equalTo: imageStrip.contentLayoutGuide.widthAnchor
+        )
+        imageStripHugWidth.priority = .defaultHigh
+        conversationImageStripHugWidthConstraint = imageStripHugWidth
         NSLayoutConstraint.activate(edges.all + [
             accentBar.leadingAnchor.constraint(equalTo: bubbleContainer.leadingAnchor),
             accentBar.topAnchor.constraint(equalTo: bubbleContainer.topAnchor),
@@ -501,7 +536,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         addSubview(outerStack)
 
         // An image-only row has nothing that can stretch (the strip and its
-        // thumbnails are fixed at 80 pt), so in a frame taller than the row the
+        // thumbnails have a fixed height), so in a frame taller than the row the
         // bottom pin gives way and the row sits at the top instead of breaking
         // the thumbnails' size. Self-sizing still fits the row to the stack.
         let bottomPin = outerStack.bottomAnchor.constraint(equalTo: bottomAnchor)
@@ -556,7 +591,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         iconLabel.isHidden = !content.showsTextRow
             || configuration.chromeStyle == .conversation
             || configuration.agentMessage != nil
-        applyChromeGeometry(content: content)
+        applyChromeGeometry()
 
         updateReviewCommentSelectionPolicy()
 
@@ -571,8 +606,10 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         let attachmentFetchChanged = previousConfiguration.fetchSessionAttachment == nil
             && configuration.fetchSessionAttachment != nil
         let paletteChanged = previousThemeID != currentThemeID
+        let chromeStyleChanged = previousConfiguration.chromeStyle != configuration.chromeStyle
+            || (previousConfiguration.agentMessage != nil) != (configuration.agentMessage != nil)
         let shouldRefreshImages = !hasAppliedConfiguration || imagesChanged || inlineImagePillsChanged
-            || fetchChanged || attachmentFetchChanged || paletteChanged
+            || fetchChanged || attachmentFetchChanged || paletteChanged || chromeStyleChanged
         if shouldRefreshImages {
             updateImageStrip(
                 images: configuration.images,
@@ -796,7 +833,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     /// Standard rows are a full-width card with a `\u{276F}` prompt glyph.
     /// Conversation rows are a trailing bubble that hugs short text and wraps
     /// at `ChatTimelineChromeStyle.userBubbleMaxWidth`.
-    private func applyChromeGeometry(content: UserTimelineBubbleContent) {
+    private func applyChromeGeometry() {
         let style = currentConfiguration.chromeStyle
         let isConversation = style == .conversation
         let bubble = style.userBubble
@@ -811,48 +848,55 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         // A card that fits may hug, so one that folds — or that holds a table or code
         // block — is held at the full width in both states and never changes width.
         let isAgentCard = currentConfiguration.agentMessage != nil
+        let isConversationUser = self.isConversationUser
         let hasBlocks = !extraMarkdownTextViews.isEmpty || !tableBlockViews.isEmpty
-        let spansRow = isAgentCard
-            && (currentConfiguration.agentMessage?.canExpand == true || hasBlocks)
-        let capsWidth = isConversation && !isAgentCard
-        if !capsWidth {
+        let spansRow = isAgentCard && (currentConfiguration.agentMessage?.canExpand == true || hasBlocks)
+        if !isConversationUser {
             conversationBubbleWidthConstraint?.isActive = false
         }
         agentCardFullWidthConstraint?.isActive = isConversation && spansRow
-        conversationImageStripWidthConstraint?.isActive = isConversation
-        conversationNaturalTextWidth = capsWidth
-            ? Self.naturalTextWidth(
-                textView: messageTextView,
-                hasExtraBlocks: !extraMarkdownTextViews.isEmpty || !tableBlockViews.isEmpty
-                    || !currentConfiguration.context.isEmpty
-                    || currentConfiguration.askRecap != nil,
-                content: content
-            )
-            : nil
+        conversationImageStripMaxWidthConstraint?.isActive = isConversation
+        conversationImageStripHugWidthConstraint?.isActive = isConversation
+        imageStackLeadingConstraint?.constant = isConversationUser ? 0 : Self.standardImageStripLeadingInset
+        imageStrip.clipsToBounds = isConversationUser
+        attachmentBadgeSpacer.isHidden = !isConversationUser
+        let hasExtraBlocks = hasBlocks || !currentConfiguration.context.isEmpty || currentConfiguration.askRecap != nil
+        conversationNaturalContentWidth = isConversationUser ? naturalConversationContentWidth(hasExtraBlocks: hasExtraBlocks) : nil
         if isConversation {
             updateConversationBubbleWidth(rowWidth: bounds.width)
         }
     }
 
-    private static func naturalTextWidth(
-        textView: UITextView,
-        hasExtraBlocks: Bool,
-        content: UserTimelineBubbleContent
-    ) -> CGFloat? {
-        guard !hasExtraBlocks,
-              !content.showsBadgeRow,
-              content.nonImagePathPills.isEmpty,
-              let text = textView.attributedText,
-              text.length > 0 else {
-            return nil
+    private func naturalConversationContentWidth(hasExtraBlocks: Bool) -> CGFloat? {
+        guard !hasExtraBlocks else { return nil }
+        var maxWidth: CGFloat = 0
+        if !textRow.isHidden, let text = messageTextView.attributedText, text.length > 0 {
+            let rect = text.boundingRect(
+                with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
+                options: [.usesLineFragmentOrigin, .usesFontLeading],
+                context: nil
+            )
+            // One point of slack so rounding never wraps the last word.
+            maxWidth = max(maxWidth, rect.width.rounded(.up) + 1)
         }
-        let bounds = text.boundingRect(
-            with: CGSize(width: CGFloat.greatestFiniteMagnitude, height: .greatestFiniteMagnitude),
-            options: [.usesLineFragmentOrigin, .usesFontLeading],
-            context: nil
-        )
-        // One point of slack so rounding never wraps the last word.
-        return bounds.width.rounded(.up) + 1
+        if !pathPillRow.isHidden {
+            for pill in pathPillRow.arrangedSubviews where !pill.isHidden {
+                maxWidth = max(maxWidth, pill.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width.rounded(.up) + 1)
+            }
+        }
+        if !attachmentBadgeRow.isHidden {
+            let badges = attachmentBadgeRow.arrangedSubviews.filter { $0 !== attachmentBadgeSpacer && !$0.isHidden }
+            if !badges.isEmpty {
+                let width = badges.reduce(CGFloat(0)) {
+                    $0 + $1.systemLayoutSizeFitting(UIView.layoutFittingCompressedSize).width.rounded(.up)
+                } + CGFloat(max(0, badges.count - 1)) * attachmentBadgeRow.spacing
+                maxWidth = max(maxWidth, width + 1)
+            }
+        }
+        if !youCaption.isHidden {
+            maxWidth = max(maxWidth, youCaption.intrinsicContentSize.width.rounded(.up) + 1)
+        }
+        return maxWidth > 0 ? maxWidth : nil
     }
 
     private func updateConversationBubbleWidth(rowWidth: CGFloat) {
@@ -865,7 +909,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             return
         }
         let width: CGFloat
-        if let natural = conversationNaturalTextWidth {
+        if let natural = conversationNaturalContentWidth {
             let padding = style.userBubble.padding
             width = min(maxWidth, natural + padding.leading + padding.trailing)
         } else {
@@ -895,6 +939,24 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     override func layoutSubviews() {
         updateConversationBubbleWidth(rowWidth: bounds.width)
         super.layoutSubviews()
+        scrollImageStripToTrailingEdgeIfNeeded()
+    }
+
+    private func scrollImageStripToTrailingEdgeIfNeeded() {
+        guard needsScrollImageStripToTrailingEdge,
+              !imageStrip.isHidden,
+              bounds.width > 0 else {
+            return
+        }
+        imageStrip.layoutIfNeeded()
+        guard imageStrip.bounds.width > 0 else { return }
+        needsScrollImageStripToTrailingEdge = false
+        let targetX: CGFloat = effectiveUserInterfaceLayoutDirection == .rightToLeft
+            ? 0
+            : max(0, imageStrip.contentSize.width - imageStrip.bounds.width)
+        if abs(imageStrip.contentOffset.x - targetX) > 0.5 {
+            imageStrip.contentOffset = CGPoint(x: targetX, y: 0)
+        }
     }
 
     fileprivate static func displayText(for rawText: String) -> (text: String, wasTruncated: Bool) {
@@ -1121,20 +1183,25 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         attachmentBadgeRow.isHidden = badges.isEmpty
         guard !badges.isEmpty else { return }
 
+        var lastBadge: UIView?
         for badge in badges {
-            attachmentBadgeRow.addArrangedSubview(
-                makeCapsuleView(
-                    prefix: nil,
-                    text: badge.label,
-                    symbolName: badge.symbolName,
-                    tint: palette.ui.userMessageText.withAlphaComponent(0.72),
-                    background: palette.ui.bg.withAlphaComponent(0.35),
-                    textColor: palette.ui.userMessageText.withAlphaComponent(0.9),
-                    font: AppFont.systemSmall,
-                    monospaced: false
-                )
+            let badgeView = makeCapsuleView(
+                prefix: nil,
+                text: badge.label,
+                symbolName: badge.symbolName,
+                tint: palette.ui.userMessageText.withAlphaComponent(0.72),
+                background: palette.ui.bg.withAlphaComponent(0.35),
+                textColor: palette.ui.userMessageText.withAlphaComponent(0.9),
+                font: AppFont.systemSmall,
+                monospaced: false
             )
+            badgeView.setContentHuggingPriority(.required, for: .horizontal)
+            attachmentBadgeRow.addArrangedSubview(badgeView)
+            lastBadge = badgeView
         }
+        if let lastBadge { attachmentBadgeRow.setCustomSpacing(0, after: lastBadge) }
+        attachmentBadgeRow.addArrangedSubview(attachmentBadgeSpacer)
+        attachmentBadgeSpacer.isHidden = !isConversationUser
     }
 
     private func updatePathPills(_ pathPills: [UserMessagePathPill], palette: ThemePalette) {
@@ -1296,6 +1363,11 @@ final class UserTimelineRowContentView: UIView, UIContentView {
 
     // MARK: - Image strip
 
+    private static func thumbnailSize(isConversationUser: Bool, count: Int) -> CGFloat {
+        guard isConversationUser else { return standardThumbnailSize }
+        return count <= 1 ? conversationSingleThumbnailSize : conversationMultiThumbnailSize
+    }
+
     private func updateImageStrip(
         images: [ImageAttachment],
         inlineImagePathPills: [UserMessagePathPill],
@@ -1313,14 +1385,23 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         thumbnailViews.removeAll()
         pathPillTapHandlers.removeAll()
 
-        let hasAnyInlineMedia = !images.isEmpty || !inlineImagePathPills.isEmpty
+        let isConversationUser = self.isConversationUser
+        let totalMediaCount = images.count + inlineImagePathPills.count
+        let hasAnyInlineMedia = totalMediaCount > 0
         imageStrip.isHidden = !hasAnyInlineMedia
+        let thumbnailSize = Self.thumbnailSize(isConversationUser: isConversationUser, count: totalMediaCount)
+        if imageStripHeightConstraint?.constant != thumbnailSize {
+            imageStripHeightConstraint?.constant = thumbnailSize
+        }
+        needsScrollImageStripToTrailingEdge = isConversationUser && hasAnyInlineMedia
+        if !needsScrollImageStripToTrailingEdge { imageStrip.contentOffset = .zero }
         guard hasAnyInlineMedia else { return }
 
         let borderColor = palette.ui.comment.withAlphaComponent(TimelineBubbleStyle.thumbnailBorderAlpha).cgColor
 
         for (index, attachment) in images.enumerated() {
             let container = makeThumbnailContainer(
+                size: thumbnailSize,
                 borderColor: borderColor,
                 accessibilityIdentifier: "chat.user.thumbnail.\(index)",
                 accessibilityLabel: "Attached image \(index + 1)",
@@ -1344,21 +1425,13 @@ final class UserTimelineRowContentView: UIView, UIContentView {
                     for: attachmentID,
                     sessionId: ownerSession
                 ) {
-                    installStoredThumbnail(
-                        content: .image(cached),
-                        in: container,
-                        attachment: attachment
-                    )
+                    installStoredThumbnail(content: .image(cached), in: container, attachment: attachment)
                     continue
                 }
                 guard let fetch = currentConfiguration.fetchSessionAttachment else {
                     // No API client yet: the row keeps its slot and says the image is
                     // unavailable rather than spinning forever.
-                    installUnavailableThumbnail(
-                        in: container,
-                        palette: palette,
-                        symbolName: "photo.badge.exclamationmark"
-                    )
+                    installUnavailableThumbnail(in: container, palette: palette, symbolName: "photo.badge.exclamationmark")
                     continue
                 }
                 let mimeType = attachment.mimeType
@@ -1372,17 +1445,9 @@ final class UserTimelineRowContentView: UIView, UIContentView {
                         guard !Task.isCancelled, let self, let container else { return }
                         // Keep the small decoded image, never the downloaded bytes.
                         if case .image(let image) = content {
-                            ImageDecodeCache.storeStoredAttachmentThumbnail(
-                                image,
-                                for: attachmentID,
-                                sessionId: ownerSession
-                            )
+                            ImageDecodeCache.storeStoredAttachmentThumbnail(image, for: attachmentID, sessionId: ownerSession)
                         }
-                        self.installStoredThumbnail(
-                            content: content,
-                            in: container,
-                            attachment: attachment
-                        )
+                        self.installStoredThumbnail(content: content, in: container, attachment: attachment)
                     } catch {
                         guard !Task.isCancelled, let self, let container else { return }
                         self.installUnavailableThumbnail(in: container, palette: palette)
@@ -1401,6 +1466,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
 
         for (offset, pill) in inlineImagePathPills.enumerated() {
             let container = makeThumbnailContainer(
+                size: thumbnailSize,
                 borderColor: borderColor,
                 accessibilityIdentifier: "chat.user.inline-path-thumbnail.\(offset)",
                 accessibilityLabel: pill.label
@@ -1435,11 +1501,13 @@ final class UserTimelineRowContentView: UIView, UIContentView {
             }
             decodeTasks.append(task)
         }
+
+        if needsScrollImageStripToTrailingEdge { setNeedsLayout() }
     }
 
     private func installThumbnail(data: Data, mimeType: String, in container: UIView, allowsFullscreen: Bool) {
         container.subviews.forEach { $0.removeFromSuperview() }
-        let thumbnail = UserTimelineImageThumbnailView()
+        let thumbnail = UserTimelineImageThumbnailView(fillsBounds: isConversationUser)
         thumbnail.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(thumbnail)
         pinThumbnailContent(thumbnail, in: container)
@@ -1461,7 +1529,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         attachment: ImageAttachment
     ) {
         container.subviews.forEach { $0.removeFromSuperview() }
-        let thumbnail = UserTimelineImageThumbnailView()
+        let thumbnail = UserTimelineImageThumbnailView(fillsBounds: isConversationUser)
         thumbnail.translatesAutoresizingMaskIntoConstraints = false
         container.addSubview(thumbnail)
         pinThumbnailContent(thumbnail, in: container)
@@ -1476,10 +1544,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
                 Task { [weak thumbnail] in
                     guard let data = try? await fetch(attachmentID, ownerSession),
                           let thumbnail else { return }
-                    if ChatReaderOpenLookup.open(
-                        .imageData(data, mimeType: mimeType),
-                        from: thumbnail
-                    ) {
+                    if ChatReaderOpenLookup.open(.imageData(data, mimeType: mimeType), from: thumbnail) {
                         return
                     }
                     FullScreenImageDataPreviewPresenter.present(data: data, mimeType: mimeType, near: thumbnail)
@@ -1489,11 +1554,7 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         thumbnail.apply(content, onTap: onTap)
     }
 
-    private func installUnavailableThumbnail(
-        in container: UIView,
-        palette: ThemePalette,
-        symbolName: String = "photo"
-    ) {
+    private func installUnavailableThumbnail(in container: UIView, palette: ThemePalette, symbolName: String = "photo") {
         container.subviews.forEach { $0.removeFromSuperview() }
         let fallback = UIImageView(image: UIImage(systemName: symbolName))
         fallback.translatesAutoresizingMaskIntoConstraints = false
@@ -1504,14 +1565,18 @@ final class UserTimelineRowContentView: UIView, UIContentView {
     }
 
     private func makeThumbnailContainer(
+        size: CGFloat,
         borderColor: CGColor,
         accessibilityIdentifier: String,
         accessibilityLabel: String,
         aspectRatio: CGFloat? = nil
     ) -> UIView {
+        let cornerRadius = isConversationUser ? Self.conversationThumbnailCornerRadius : Self.thumbnailCornerRadius
+        let cornerCurve: CALayerCornerCurve = isConversationUser ? .continuous : .circular
         let container = UIView()
         container.translatesAutoresizingMaskIntoConstraints = false
-        container.layer.cornerRadius = Self.thumbnailCornerRadius
+        container.layer.cornerRadius = cornerRadius
+        container.layer.cornerCurve = cornerCurve
         container.layer.borderWidth = 1
         container.layer.borderColor = borderColor
         container.clipsToBounds = true
@@ -1520,22 +1585,20 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         container.accessibilityIdentifier = accessibilityIdentifier
         container.accessibilityLabel = accessibilityLabel
         if let aspectRatio {
-            // Image aspect inside the fixed 80 pt slot: width 80, height 80/ratio (clamped).
+            // Image aspect inside the fixed thumbnail slot: width `size`, height `size/ratio` (clamped).
             let placeholder = UIView()
             placeholder.translatesAutoresizingMaskIntoConstraints = false
-            placeholder.backgroundColor = ThemeRuntimeState.currentPalette().bg
-                .withAlphaComponent(0.35)
-            placeholder.layer.cornerRadius = Self.thumbnailCornerRadius
+            placeholder.backgroundColor = ThemeRuntimeState.currentPalette().bg.withAlphaComponent(0.35)
+            placeholder.layer.cornerRadius = cornerRadius
+            placeholder.layer.cornerCurve = cornerCurve
             placeholder.isUserInteractionEnabled = false
             container.addSubview(placeholder)
-            let height = Self.thumbnailSize / max(aspectRatio, 0.01)
+            let height = size / max(aspectRatio, 0.01)
             NSLayoutConstraint.activate([
                 placeholder.centerXAnchor.constraint(equalTo: container.centerXAnchor),
                 placeholder.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-                placeholder.widthAnchor.constraint(equalToConstant: Self.thumbnailSize),
-                placeholder.heightAnchor.constraint(
-                    equalToConstant: min(Self.thumbnailSize, height)
-                ),
+                placeholder.widthAnchor.constraint(equalToConstant: size),
+                placeholder.heightAnchor.constraint(equalToConstant: min(size, height)),
             ])
         }
         let spinner = UIActivityIndicatorView(style: .medium)
@@ -1545,10 +1608,8 @@ final class UserTimelineRowContentView: UIView, UIContentView {
         NSLayoutConstraint.activate([
             spinner.centerXAnchor.constraint(equalTo: container.centerXAnchor),
             spinner.centerYAnchor.constraint(equalTo: container.centerYAnchor),
-        ])
-        NSLayoutConstraint.activate([
-            container.widthAnchor.constraint(equalToConstant: Self.thumbnailSize),
-            container.heightAnchor.constraint(equalToConstant: Self.thumbnailSize),
+            container.widthAnchor.constraint(equalToConstant: size),
+            container.heightAnchor.constraint(equalToConstant: size),
         ])
         return container
     }
@@ -1578,10 +1639,12 @@ private final class UserTimelineImageThumbnailView: UIView {
         }
     }
 
+    private let fillsBounds: Bool
     private var onTap: (() -> Void)?
 
-    override init(frame: CGRect) {
-        super.init(frame: frame)
+    init(fillsBounds: Bool = false) {
+        self.fillsBounds = fillsBounds
+        super.init(frame: .zero)
         let spinner = UIActivityIndicatorView(style: .medium)
         install(spinner)
         spinner.startAnimating()
@@ -1658,10 +1721,13 @@ private final class UserTimelineImageThumbnailView: UIView {
         switch content {
         case .image(let image):
             let imageView = UIImageView(image: image)
-            imageView.contentMode = .scaleAspectFit
+            imageView.contentMode = fillsBounds ? .scaleAspectFill : .scaleAspectFit
+            imageView.clipsToBounds = fillsBounds
             install(imageView)
         case .animatedRaster(let bytes):
             let player = InlineAnimatedRasterView(frame: .zero)
+            player.contentMode = fillsBounds ? .scaleAspectFill : .scaleAspectFit
+            player.clipsToBounds = fillsBounds
             player.display(data: bytes, maxPixelSize: 512)
             install(player)
         case .web(let dataURL):

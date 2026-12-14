@@ -2078,6 +2078,179 @@ struct UserTimelineRowContentTests {
     }
 
     @MainActor
+    @Test("conversation chrome trail-aligns user images, sizes single larger than multi, and scrolls overflowing strips to the trailing end")
+    func conversationChromeTrailAlignsUserImagesAndSizesThumbnails() async throws {
+        let png = try #require(makeTestImage().pngData())
+        let image = ImageAttachment(data: png.base64EncodedString(), mimeType: "image/png")
+
+        func layOut(_ view: UserTimelineRowContentView, width: CGFloat) {
+            let fitted = view.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            )
+            view.frame = CGRect(x: 0, y: 0, width: width, height: fitted.height)
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+
+        // 1. Single photo + text on iPhone (361pt) and iPad mini (712pt) widths.
+        for width in [CGFloat(361), 712] {
+            let view = UserTimelineRowContentView(configuration: UserTimelineRowConfiguration(
+                text: "Does this look like a good cover photo?",
+                images: [image],
+                canFork: false,
+                onFork: nil,
+                chromeStyle: .conversation
+            ))
+            layOut(view, width: width)
+
+            let bubble = try #require(userMessageBubbleContainer(in: view))
+            let strip = try #require(
+                Mirror(reflecting: view).children.first { $0.label == "imageStrip" }?.value as? UIScrollView
+            )
+            let thumb = try #require(firstSubview(withAccessibilityIdentifier: "chat.user.thumbnail.0", in: view))
+
+            let bubbleFrame = bubble.convert(bubble.bounds, to: view)
+            let stripFrame = strip.convert(strip.bounds, to: view)
+            let thumbFrame = thumb.convert(thumb.bounds, to: view)
+
+            #expect(abs(thumb.bounds.width - 200) < 0.5)
+            #expect(abs(thumb.bounds.height - 200) < 0.5)
+            #expect(abs(bubbleFrame.maxX - width) < 0.5)
+            #expect(abs(stripFrame.maxX - bubbleFrame.maxX) < 0.5)
+            #expect(abs(thumbFrame.maxX - bubbleFrame.maxX) < 0.5)
+
+            let decoded = await waitForTimelineCondition(timeoutMs: 1_400) { @MainActor in
+                firstSubview(ofType: UIActivityIndicatorView.self, in: thumb) == nil
+                    && firstSubview(ofType: UIImageView.self, in: thumb)?.image != nil
+            }
+            #expect(decoded)
+            let imageView = try #require(firstSubview(ofType: UIImageView.self, in: thumb))
+            #expect(imageView.contentMode == .scaleAspectFill)
+            let tapOwner = try #require(thumb.subviews.first)
+            #expect(tapOwner.isUserInteractionEnabled)
+            #expect(tapOwner.gestureRecognizers?.count == 1)
+        }
+
+        // 2. Four photos + text: overflows on iPhone (scrolls to trailing end), fits flush right on iPad mini.
+        let fourImages = [image, image, image, image]
+        let iphoneMulti = UserTimelineRowContentView(configuration: UserTimelineRowConfiguration(
+            text: "Four shots from the trip",
+            images: fourImages,
+            canFork: false,
+            onFork: nil,
+            chromeStyle: .conversation
+        ))
+        layOut(iphoneMulti, width: 361)
+        let iphoneBubble = try #require(userMessageBubbleContainer(in: iphoneMulti))
+        let iphoneStrip = try #require(
+            Mirror(reflecting: iphoneMulti).children.first { $0.label == "imageStrip" }?.value as? UIScrollView
+        )
+        let lastThumb = try #require(firstSubview(withAccessibilityIdentifier: "chat.user.thumbnail.3", in: iphoneMulti))
+        #expect(abs(lastThumb.bounds.width - 120) < 0.5)
+        #expect(abs(lastThumb.bounds.height - 120) < 0.5)
+        #expect(iphoneStrip.contentSize.width > iphoneStrip.bounds.width)
+        let expectedOffset = iphoneStrip.contentSize.width - iphoneStrip.bounds.width
+        #expect(abs(iphoneStrip.contentOffset.x - expectedOffset) < 1)
+        #expect(
+            abs(lastThumb.convert(lastThumb.bounds, to: iphoneMulti).maxX
+                - iphoneBubble.convert(iphoneBubble.bounds, to: iphoneMulti).maxX) < 1
+        )
+
+        let ipadMulti = UserTimelineRowContentView(configuration: UserTimelineRowConfiguration(
+            text: "Four shots from the trip",
+            images: fourImages,
+            canFork: false,
+            onFork: nil,
+            chromeStyle: .conversation
+        ))
+        layOut(ipadMulti, width: 712)
+        let ipadBubble = try #require(userMessageBubbleContainer(in: ipadMulti))
+        let ipadStrip = try #require(
+            Mirror(reflecting: ipadMulti).children.first { $0.label == "imageStrip" }?.value as? UIScrollView
+        )
+        let ipadLastThumb = try #require(firstSubview(withAccessibilityIdentifier: "chat.user.thumbnail.3", in: ipadMulti))
+        #expect(abs(ipadStrip.contentOffset.x) < 0.5)
+        #expect(
+            abs(ipadLastThumb.convert(ipadLastThumb.bounds, to: ipadMulti).maxX
+                - ipadBubble.convert(ipadBubble.bounds, to: ipadMulti).maxX) < 0.5
+        )
+
+        // 3. Photo-only (no text): bubble hidden, thumbnail still trail-aligned.
+        let photoOnly = UserTimelineRowContentView(configuration: UserTimelineRowConfiguration(
+            text: "",
+            images: [image],
+            canFork: false,
+            onFork: nil,
+            chromeStyle: .conversation
+        ))
+        layOut(photoOnly, width: 361)
+        #expect(userMessageBubbleContainer(in: photoOnly)?.isHidden == true)
+        let soloThumb = try #require(firstSubview(withAccessibilityIdentifier: "chat.user.thumbnail.0", in: photoOnly))
+        #expect(abs(soloThumb.convert(soloThumb.bounds, to: photoOnly).maxX - 361) < 0.5)
+
+        // 4. Standard chrome stays untouched (80pt square, 24pt leading inset), and switching styles updates cleanly.
+        photoOnly.configuration = UserTimelineRowConfiguration(
+            text: "",
+            images: [image],
+            canFork: false,
+            onFork: nil,
+            chromeStyle: .standard
+        )
+        layOut(photoOnly, width: 361)
+        let standardThumb = try #require(firstSubview(withAccessibilityIdentifier: "chat.user.thumbnail.0", in: photoOnly))
+        #expect(abs(standardThumb.bounds.width - 80) < 0.5)
+        #expect(abs(standardThumb.bounds.height - 80) < 0.5)
+        #expect(abs(standardThumb.convert(standardThumb.bounds, to: photoOnly).minX - 24) < 0.5)
+    }
+
+    @MainActor
+    @Test("conversation chrome hugs file pills and upload badges tightly at the trailing edge")
+    func conversationChromeHugsFilePillsAndUploadBadgesAtTrailingEdge() throws {
+        func layOut(_ view: UserTimelineRowContentView, width: CGFloat) {
+            let fitted = view.systemLayoutSizeFitting(
+                CGSize(width: width, height: UIView.layoutFittingCompressedSize.height),
+                withHorizontalFittingPriority: .required,
+                verticalFittingPriority: .fittingSizeLevel
+            )
+            view.frame = CGRect(x: 0, y: 0, width: width, height: fitted.height)
+            view.setNeedsLayout()
+            view.layoutIfNeeded()
+        }
+
+        // File-only message on iPad width hugs the pill instead of stretching to 82% row width.
+        let fileOnly = UserTimelineRowContentView(configuration: UserTimelineRowConfiguration(
+            text: "Attached files:\n- spec.md: .pi/attachments/demo/spec.md",
+            images: [],
+            canFork: false,
+            onFork: nil,
+            chromeStyle: .conversation
+        ))
+        layOut(fileOnly, width: 712)
+        let fileBubble = try #require(userMessageBubbleContainer(in: fileOnly))
+        let fileBubbleFrame = fileBubble.convert(fileBubble.bounds, to: fileOnly)
+        #expect(abs(fileBubbleFrame.maxX - 712) < 0.5)
+        #expect(fileBubbleFrame.width < 260, "File-only bubble stretched to \(fileBubbleFrame.width)pt on iPad")
+
+        // Upload badge + longer text stays compact (does not stretch badge to full bubble width).
+        let withBadge = UserTimelineRowContentView(configuration: UserTimelineRowConfiguration(
+            text: "[[oppi-attachments:b:uploadedFiles=2]]\nPlease compare these two uploaded reports in detail and list every difference.",
+            images: [],
+            canFork: false,
+            onFork: nil,
+            chromeStyle: .conversation
+        ))
+        layOut(withBadge, width: 712)
+        let badgeBubble = try #require(userMessageBubbleContainer(in: withBadge))
+        let badgeBubbleFrame = badgeBubble.convert(badgeBubble.bounds, to: withBadge)
+        #expect(abs(badgeBubbleFrame.maxX - 712) < 0.5)
+        let badgeLabel = try #require(allSubviews(ofType: UILabel.self, in: withBadge).first { $0.text == "2 uploads" })
+        let badgeCapsule = try #require(badgeLabel.superview?.superview)
+        #expect(badgeCapsule.bounds.width < badgeBubbleFrame.width * 0.5, "Upload badge stretched to \(badgeCapsule.bounds.width)pt")
+    }
+
+    @MainActor
     private func makeTestImage() -> UIImage {
         let size = CGSize(width: 120, height: 80)
         let renderer = UIGraphicsImageRenderer(size: size)
