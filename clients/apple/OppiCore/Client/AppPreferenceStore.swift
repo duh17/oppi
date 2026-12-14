@@ -184,52 +184,6 @@ enum AppPreferenceStore {
         }
     }
 
-    // MARK: - Dictation Capture
-
-    /// How a dictation take captures the microphone, from the shared `DictationMicrophone`
-    /// every engine records through. An internal A/B: `raw` is today's path, and the two
-    /// voice-processing modes ask the system to suppress other people's speech at capture.
-    /// The row that writes it shows only in an internal build (`SettingsCatalog.dictationCapture`).
-    enum DictationCapture {
-        enum Mode: String, CaseIterable, Sendable, Codable {
-            /// The plain input node: what every take records through today.
-            case raw
-            /// `AVAudioEngine` voice processing on the input node, in the session's voice mode.
-            case voiceProcessing = "voice_processing"
-            /// Voice processing, plus the system's microphone mode control while the take
-            /// records, so Voice Isolation can be chosen.
-            case voiceProcessingIsolation = "voice_processing_isolation"
-
-            var label: String {
-                switch self {
-                case .raw: String(localized: "Raw")
-                case .voiceProcessing: String(localized: "Voice Processing")
-                case .voiceProcessingIsolation: String(localized: "Voice Isolation")
-                }
-            }
-        }
-
-        static let modeKey = "\(AppIdentifiers.subsystem).dictationCapture.mode"
-        /// What nothing stored means: today's capture, unchanged. `SettingsCatalog.dictationCapture`
-        /// uses this same constant.
-        static let modeDefault = Mode.raw
-
-        static func mode(in defaults: UserDefaults = .standard) -> Mode {
-            defaults.string(forKey: modeKey).flatMap(Mode.init(rawValue:)) ?? modeDefault
-        }
-    }
-
-    /// Re-transcribe each finished Cohere pause segment with a batch pass. An internal
-    /// A/B (`SettingsCatalog.coherePausePass`); every other build reads off.
-    enum CoherePausePass {
-        static let enabledKey = "\(AppIdentifiers.subsystem).dictationCoherePausePass.enabled"
-        static let enabledDefault = false
-
-        static func isEnabled(in defaults: UserDefaults = .standard) -> Bool {
-            defaults.object(forKey: enabledKey) as? Bool ?? enabledDefault
-        }
-    }
-
     // MARK: - Screen Awake
 
     /// Keep the display awake while a session is working. Key matches iOS

@@ -21,8 +21,6 @@ struct VoiceProviderContext {
     /// Hints for a take that started without waiting for the dictionary; filled if the fetch
     /// finishes during the take.
     let lateContextualStrings: DictationLateHints?
-    /// How this take captures the microphone, read once when the take started.
-    let captureMode: AppPreferenceStore.DictationCapture.Mode
 
     init(
         locale: Locale,
@@ -30,8 +28,7 @@ struct VoiceProviderContext {
         serverCredentials: ServerCredentials? = nil,
         serverConnection: ServerConnection? = nil,
         contextualStrings: [String] = [],
-        lateContextualStrings: DictationLateHints? = nil,
-        captureMode: AppPreferenceStore.DictationCapture.Mode = .raw
+        lateContextualStrings: DictationLateHints? = nil
     ) {
         self.locale = locale
         self.source = source
@@ -39,7 +36,6 @@ struct VoiceProviderContext {
         self.serverConnection = serverConnection
         self.contextualStrings = contextualStrings
         self.lateContextualStrings = lateContextualStrings
-        self.captureMode = captureMode
     }
 }
 
@@ -179,8 +175,8 @@ struct VoiceSessionLiveMetrics: Sendable, Equatable {
     let speechRatio: Double?
     /// Live decode steps the whole-window CTC blank veto suppressed.
     let liveVetoedSteps: Int?
-    /// Pause passes attempted (internal-only Cohere pause pass), how many failed, and
-    /// each pass's wall time.
+    /// Pause passes attempted (the Cohere pause pass), how many failed, and each pass's
+    /// wall time.
     let pausePassCount: Int?
     let pausePassFailures: Int?
     let pausePassP50Ms: Double?

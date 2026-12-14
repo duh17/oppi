@@ -775,14 +775,8 @@ private final class PreviewScriptedVoiceProvider: VoiceTranscriptionProvider {
 private struct PreviewVoiceSystemAccess: VoiceInputSystemAccessing {
     var hasMicPermission: Bool { true }
     func requestMicPermission() async -> Bool { true }
-    func activateAudioSession(
-        inAppPlaybackActive: Bool,
-        captureMode: AppPreferenceStore.DictationCapture.Mode
-    ) throws {}
-    func activateBuiltInAudioSession(
-        inAppPlaybackActive: Bool,
-        captureMode: AppPreferenceStore.DictationCapture.Mode
-    ) throws {}
+    func activateAudioSession(inAppPlaybackActive: Bool) throws {}
+    func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws {}
     func deactivateAudioSession() {}
     func allowSystemAlertInterruptions() {}
     func allowServerDictation(to recipient: AISharingConsent.Recipient, serverId: String?) async -> Bool { true }

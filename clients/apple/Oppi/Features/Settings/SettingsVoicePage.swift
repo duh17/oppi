@@ -13,15 +13,9 @@ import UIKit
 final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewController.Section, SettingsVoiceViewController.Item> {
     typealias OnDeviceModel = AppPreferences.Voice.OnDeviceModel
 
-    enum Section: Hashable, Sendable { case replies, engine, models, dictation, capture, server, sendHints }
+    enum Section: Hashable, Sendable { case replies, engine, models, dictation, server, sendHints }
     enum Item: Hashable, Sendable {
         case replies, engine, model(OnDeviceModel), finalPassChanges, animation, micPreview, sendHints
-        /// How a take captures the microphone; an internal build's row (`SettingsCatalog.dictationCapture`).
-        case captureMode
-        /// Re-transcribe each finished Cohere pause segment; an internal build's row.
-        case pausePass
-        /// The failure line under the declared setting with this id.
-        case failure(String)
         /// A server plugin's page on this topic (`ServerConnection.settingsEntries(topic:)`), by entry id.
         case plugin(String)
     }
@@ -29,10 +23,6 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     private let root: AppRootEnvironment
     private let modelStore: CohereModelStore
     private let showsCohere: Bool
-    /// Whether the capture-mode and pause-pass rows show: internal builds only, so a
-    /// release Settings has no row that changes how dictation records or shows.
-    private let showsCaptureMode: Bool
-    private let showsPausePass: Bool
 
     /// The speech provider the window's server dictates through, once read; nil while it
     /// has none (server dictation off) or before the read.
@@ -41,15 +31,11 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
     init(
         root: AppRootEnvironment,
         modelStore: CohereModelStore = .shared,
-        showsCohere: Bool = PlatformCapabilities.cohereDictation,
-        showsCaptureMode: Bool = TelemetryMode.current == .internalDiagnostics,
-        showsPausePass: Bool = TelemetryMode.current == .internalDiagnostics
+        showsCohere: Bool = PlatformCapabilities.cohereDictation
     ) {
         self.root = root
         self.modelStore = modelStore
         self.showsCohere = showsCohere
-        self.showsCaptureMode = showsCaptureMode
-        self.showsPausePass = showsPausePass
         super.init(
             title: String(localized: "Voice & Dictation"),
             listIdentifier: "settings.voice.list",
@@ -205,7 +191,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
             footer: String(localized: "Show Final-Pass Changes marks words the final pass changed, with Undo. The preview shows the animation only; it does not use the microphone."),
             items: [.finalPassChanges, .animation, .micPreview]
         ))
-        guard let server else { return sectionsWithCapture(sections) }
+        guard let server else { return sections }
         if !entries.isEmpty {
             sections.append(ListSection(.server, scope: .server(server.name), items: entries.map { .plugin($0.id) }))
         }
@@ -217,30 +203,7 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                 items: [.sendHints]
             ))
         }
-        return sectionsWithCapture(sections)
-    }
-
-    /// The internal rows go last: levers for comparing how takes record and read, not
-    /// something a person reads alongside their server's pages.
-    private func sectionsWithCapture(_ sections: [ListSection<Section, Item>]) -> [ListSection<Section, Item>] {
-        var items: [Item] = []
-        var footers: [String] = []
-        if showsCaptureMode {
-            items += settingRows(SettingsCatalog.dictationCapture, .captureMode) { .failure($0) }
-            if let footer = SettingsCatalog.dictationCapture.copy.footer { footers.append(footer) }
-        }
-        // The pause pass only applies to a Cohere take this device can run.
-        if showsPausePass, canRunCohere {
-            items += settingRows(SettingsCatalog.coherePausePass, .pausePass) { .failure($0) }
-            if let footer = SettingsCatalog.coherePausePass.copy.footer { footers.append(footer) }
-        }
-        guard !items.isEmpty else { return sections }
-        return sections + [ListSection(
-            .capture,
-            header: String(localized: "Internal"),
-            footer: footers.joined(separator: " "),
-            items: items
-        )]
+        return sections
     }
 
     /// On a device that cannot run Cohere the dimmed row gives the reason, so the section
@@ -318,9 +281,6 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         case .animation: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .micPreview: AnyHashable(AppPreferences.Appearance.dictationIndicatorStyle)
         case .finalPassChanges: settingInputs(SettingsCatalog.showFinalPassChanges)
-        case .captureMode: settingInputs(SettingsCatalog.dictationCapture)
-        case .pausePass: settingInputs(SettingsCatalog.coherePausePass)
-        case .failure(let id): settingFailureInputs(id)
         case .plugin(let id): AnyHashable([AnyHashable(entries.first { $0.id == id }), AnyHashable(server?.id)])
         case .sendHints:
             AnyHashable(server.flatMap { server in
@@ -363,10 +323,6 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                     }
                 }
             )
-        case .captureMode:
-            settingChoiceRow(cell, SettingsCatalog.dictationCapture, choices: AppPreferenceStore.DictationCapture.Mode.allCases.map {
-                SettingChoice(value: $0, title: $0.label)
-            })
         default:
             cell.configure(
                 title: String(localized: "Dictation Animation"),
@@ -437,12 +393,11 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
-        case .replies, .engine, .animation, .captureMode: collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
+        case .replies, .engine, .animation: collectionView.dequeueConfiguredReusableCell(using: menuRow, for: indexPath, item: item)
         case .micPreview: collectionView.dequeueConfiguredReusableCell(using: previewRow, for: indexPath, item: item)
         case .model: collectionView.dequeueConfiguredReusableCell(using: modelRow, for: indexPath, item: item)
         case .plugin: collectionView.dequeueConfiguredReusableCell(using: pluginRow, for: indexPath, item: item)
-        case .failure(let id): dequeueSettingFailure(id, at: indexPath)
-        case .finalPassChanges, .sendHints, .pausePass: super.dequeue(item, at: indexPath)
+        case .finalPassChanges, .sendHints: super.dequeue(item, at: indexPath)
         }
     }
 
@@ -450,8 +405,6 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         switch item {
         case .finalPassChanges:
             settingToggleRow(cell, SettingsCatalog.showFinalPassChanges)
-        case .pausePass:
-            settingToggleRow(cell, SettingsCatalog.coherePausePass)
         case .sendHints:
             guard let server, let provider else { return }
             toggleRow(

@@ -152,44 +152,6 @@ enum AppPreferences {
         }
     }
 
-    // MARK: - Dictation Capture
-
-    /// How a take captures the microphone (`SettingsCatalog.dictationCapture`). Its row is
-    /// internal-only, and so is the stored value: every other build reads `raw`, so a mode
-    /// left on the device by an internal build cannot change how a release build records.
-    enum DictationCapture {
-        typealias Mode = AppPreferenceStore.DictationCapture.Mode
-
-        static var mode: Mode {
-            mode(telemetryMode: .current)
-        }
-
-        /// The stored mode in an internal build, `raw` in every other build.
-        static func mode(telemetryMode: TelemetryMode, defaults: UserDefaults = .standard) -> Mode {
-            guard telemetryMode == .internalDiagnostics else {
-                return AppPreferenceStore.DictationCapture.modeDefault
-            }
-            return AppPreferenceStore.DictationCapture.mode(in: defaults)
-        }
-    }
-
-    // MARK: - Cohere Pause Pass
-
-    /// Re-transcribe each finished Cohere pause segment with a batch pass
-    /// (`SettingsCatalog.coherePausePass`). Internal-only, and so is the stored value:
-    /// every other build reads off, so a value left by an internal build cannot change
-    /// what a release build shows.
-    enum CoherePausePass {
-        static var isEnabled: Bool {
-            isEnabled(telemetryMode: .current)
-        }
-
-        static func isEnabled(telemetryMode: TelemetryMode, defaults: UserDefaults = .standard) -> Bool {
-            guard telemetryMode == .internalDiagnostics else { return false }
-            return AppPreferenceStore.CoherePausePass.isEnabled(in: defaults)
-        }
-    }
-
     // MARK: - Keyboard Language
 
     /// Persisted keyboard language for voice input locale detection.

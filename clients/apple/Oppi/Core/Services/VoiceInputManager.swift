@@ -639,9 +639,9 @@ final class VoiceInputManager {
     /// Set once the take resolves its engine and kept through Stop's final pass.
     private(set) var takeDraftLook: VoiceTakeDraftLook?
     /// How many characters of a whole-take draft have finished and paint solid. Cohere
-    /// paints the whole take until its final text, except that an internal pause pass
-    /// advances this offset for each finished segment it revised; the rest stays draft.
-    /// Advanced by an internal pause pass; the final pass and teardown clear it.
+    /// paints the whole take until its final text, except that a pause pass advances this
+    /// offset for each finished segment it revised; the rest stays draft.
+    /// Advanced by a pause pass; the final pass and teardown clear it.
     var wholeTakeDraftSettledPrefixLength = 0
 
     /// Source UI that owns the active recording session.
@@ -766,9 +766,6 @@ final class VoiceInputManager {
 
     /// What the current take reports about itself; grows as setup learns the model path, STT backend, and route.
     private var activeTake: VoiceTakeTelemetry? { didSet { DictationMicWatch.shared.take(was: oldValue != nil, is: activeTake != nil) } }
-    /// How the current take captures the microphone, read once when it starts so session
-    /// activation, the microphone and `app.dictation_end` all use the same mode.
-    private(set) var activeCaptureMode: AppPreferenceStore.DictationCapture.Mode = .raw
     private var dictationSessionStart: ContinuousClock.Instant?
     private var recordingStart: ContinuousClock.Instant?
     private var resultUpdateCount = 0
@@ -1180,8 +1177,6 @@ final class VoiceInputManager {
         onInterrupted: (@MainActor (String) -> Void)? = nil
     ) async throws {
         try validateStartAdmission()
-        let captureMode = AppPreferences.DictationCapture.mode
-        activeCaptureMode = captureMode
         captureFailure = nil
         clearFinalPass()
         clearPausePass()
@@ -1364,8 +1359,7 @@ final class VoiceInputManager {
                 selected: frozenTake.selected, engine: engine,
                 sendToServer: frozenTake.sendToServer, provider: frozenTake.provider
             ),
-            lateContextualStrings: lateHints,
-            captureMode: captureMode
+            lateContextualStrings: lateHints
         )
         var modelPath = TelemetryTag.ModelPath.warmCache
 
@@ -1761,7 +1755,7 @@ final class VoiceInputManager {
         bindSessionMonitor(session)
 
         let audioSessionStart = ContinuousClock.now
-        try setupAudioSession(captureMode: context.captureMode)
+        try setupAudioSession()
         timings.phases.audioSessionMs = audioSessionStart.elapsedMs()
         let sessionTimings: VoiceSessionStartTimings
         do {
@@ -1792,8 +1786,7 @@ final class VoiceInputManager {
             // The failed engine has released hardware. Reconfigure the still-active
             // mixed session directly so surviving playback is not deactivated.
             try systemAccess.activateBuiltInAudioSession(
-                inAppPlaybackActive: hasActiveInAppPlayback,
-                captureMode: context.captureMode
+                inAppPlaybackActive: hasActiveInAppPlayback
             )
             // Preferred-input/data-source changes can reconfigure hardware.
             // Build the new engine only after the reset's settling interval.
@@ -1889,10 +1882,9 @@ final class VoiceInputManager {
     /// from AVAudioSession.category (which persists after deactivation).
     var ownsCaptureAudioSession: Bool { state.ownsCaptureAudioSession }
 
-    private func setupAudioSession(captureMode: AppPreferenceStore.DictationCapture.Mode) throws {
+    private func setupAudioSession() throws {
         try systemAccess.activateAudioSession(
-            inAppPlaybackActive: hasActiveInAppPlayback,
-            captureMode: captureMode
+            inAppPlaybackActive: hasActiveInAppPlayback
         )
     }
 
@@ -2516,8 +2508,6 @@ final class VoiceInputManager {
                 resultUpdates: resultUpdateCount,
                 previewFinalDeltaRatio: Self.previewFinalDelta(preview: previewTranscript, final: finalTranscript),
                 inputLevelPeakRatio: Double(inputLevelPeak),
-                captureMode: activeCaptureMode,
-                microphoneMode: DictationAudioCapture.microphoneModeTag(),
                 liveMetrics: liveMetrics
             ),
             sessionId: activeSessionId

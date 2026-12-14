@@ -2238,8 +2238,7 @@ struct CohereSessionTests {
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         capture: @escaping (FakeCohereCapture) -> Void,
         preferredLanguages: [String] = [],
-        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
-        pausePassEnabled: @escaping @MainActor () -> Bool = { false }
+        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil }
     ) -> CohereVoiceProvider {
         CohereVoiceProvider(
             modelStore: store,
@@ -2263,8 +2262,7 @@ struct CohereSessionTests {
                 return cap
             },
             preferredLanguages: { preferredLanguages },
-            voiceActivityFactory: voiceActivityFactory,
-            pausePassEnabled: pausePassEnabled
+            voiceActivityFactory: voiceActivityFactory
         )
     }
 
@@ -2435,8 +2433,7 @@ struct CohereSessionTests {
             load: { engine },
             apple: { _ in Issue.record("Apple's pass should not run") },
             capture: { activeCapture = $0 },
-            voiceActivityFactory: { AudibleFrameVoiceActivity() },
-            pausePassEnabled: { true }
+            voiceActivityFactory: { AudibleFrameVoiceActivity() }
         )
         let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
         let session = try provider.makeSession(context: context, preparation: try await provider.prepareSession(context: context))
@@ -4042,9 +4039,9 @@ struct CohereSessionTests {
         // Every pushed chunk was loud, and the live text only grew.
         #expect(endEvent.fields["speech_ratio"] == 1)
         #expect(endEvent.fields["live_retracted_words"] == 0)
-        // The pause pass is off for this take: its fields stay absent, as in main.
-        #expect(endEvent.fields["pause_pass_count"] == nil)
-        #expect(endEvent.fields["pause_pass_failures"] == nil)
+        // Every Cohere take runs the pause pass and reports it; this take never paused.
+        #expect(endEvent.fields["pause_pass_count"] == 0)
+        #expect(endEvent.fields["pause_pass_failures"] == 0)
         #expect(endEvent.tags?["live_final_pass"] == "stop")
         // "ship it" was committed live, and the final pass kept both words.
         #expect(endEvent.fields["live_committed_words"] == 2)

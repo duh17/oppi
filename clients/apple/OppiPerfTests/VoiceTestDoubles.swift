@@ -15,21 +15,15 @@ final class MockVoiceInputSystemAccess: VoiceInputSystemAccessing {
         return requestMicPermissionResult
     }
 
-    func activateAudioSession(
-        inAppPlaybackActive _: Bool,
-        captureMode _: AppPreferenceStore.DictationCapture.Mode
-    ) throws {
+    func activateAudioSession(inAppPlaybackActive _: Bool) throws {
         activateAudioSessionCallCount += 1
         if let activateAudioSessionError {
             throw activateAudioSessionError
         }
     }
 
-    func activateBuiltInAudioSession(
-        inAppPlaybackActive: Bool,
-        captureMode: AppPreferenceStore.DictationCapture.Mode
-    ) throws {
-        try activateAudioSession(inAppPlaybackActive: inAppPlaybackActive, captureMode: captureMode)
+    func activateBuiltInAudioSession(inAppPlaybackActive: Bool) throws {
+        try activateAudioSession(inAppPlaybackActive: inAppPlaybackActive)
     }
 
     func deactivateAudioSession() {

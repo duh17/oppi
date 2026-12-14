@@ -209,7 +209,6 @@
  "DictationAudioCaptureOwnerTests": 0.016,
  "DictationCaptureBoundedWaitTests": 0.492,
  "DictationCaptureConversionTests": 0.043,
- "DictationCaptureModeTests": 0.015,
  "DictationCaptureStartupTests": 0.05,
  "DictationClientMessageEncodingTests": 0.001,
  "DictationContextualStringBoundsTests": 0,

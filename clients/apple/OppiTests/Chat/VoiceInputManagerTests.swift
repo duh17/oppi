@@ -737,7 +737,7 @@ struct VoiceInputManagerTests {
     @Test func recordingAudioSessionPolicySupportsBidirectionalBluetoothHFP() {
         #if os(iOS)
         #expect(VoiceInputSystemAccess.recordingCategory == .playAndRecord)
-        #expect(AppPreferenceStore.DictationCapture.Mode.raw.sessionMode == .default)
+        #expect(VoiceInputSystemAccess.recordingMode == .default)
         let options = VoiceInputSystemAccess.recordingCategoryOptions
         #expect(options.contains(.allowBluetoothHFP))
         #expect(options.contains(.mixWithOthers))
@@ -2893,102 +2893,6 @@ struct VoiceInputManagerTests {
         let mic = ComposerShared.micButtonPresentation(for: manager, owner: .inlineComposer)
         #expect(mic.engineBadge == .remote)
         #expect(mic.accessibilityValue == "Server")
-    }
-
-    /// A take reports how it captured the microphone, so the owner's A/B can tell a raw
-    /// take from a voice-processed one in `app.dictation_end` without reading device logs.
-    @Test func aTakeReportsItsDictationCaptureMode() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-        UserDefaults.standard.removeObject(forKey: AppPreferenceStore.DictationCapture.modeKey)
-        defer { UserDefaults.standard.removeObject(forKey: AppPreferenceStore.DictationCapture.modeKey) }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        var session = MockVoiceSession()
-        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        provider.makeSessionHandler = { _, _ in session }
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [provider]),
-            systemAccess: systemAccess
-        )
-
-        // Nothing stored: today's capture, named in the take's own event. The mode is read
-        // once when the take starts; a change while it prepares or records is the next
-        // take's business, so the session, microphone and end event keep this one.
-        provider.prepareSessionHandler = { _ in
-            UserDefaults.standard.set(
-                AppPreferenceStore.DictationCapture.Mode.voiceProcessingIsolation.rawValue,
-                forKey: AppPreferenceStore.DictationCapture.modeKey
-            )
-            return VoiceProviderPreparation(audioFormat: nil, modelPath: .cold)
-        }
-        let rawCapture = TelemetryCapture()
-        try await rawCapture.run {
-            try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
-            session.yieldEvent(.partialTranscript("hello"))
-            #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
-                !manager.currentTranscript.isEmpty
-            })
-            _ = await manager.stopRecording()
-        }
-        #expect(systemAccess.lastCaptureMode == .raw)
-        let rawEnd = try #require(rawCapture.events(named: "app.dictation_end").last)
-        #expect(rawEnd.tags?["dictation_capture"] == "raw")
-        #expect(rawEnd.tags?["microphone_mode"] != nil)
-
-        UserDefaults.standard.set(
-            AppPreferenceStore.DictationCapture.Mode.voiceProcessingIsolation.rawValue,
-            forKey: AppPreferenceStore.DictationCapture.modeKey
-        )
-        // A finished session cannot take again: the next take gets its own.
-        session = MockVoiceSession()
-        let isolatedCapture = TelemetryCapture()
-        try await isolatedCapture.run {
-            try await manager.startRecording(keyboardLanguage: "en-US", source: "composer_mic")
-            session.yieldEvent(.partialTranscript("hello again"))
-            #expect(await waitForMainActorCondition(timeout: .seconds(2)) {
-                !manager.currentTranscript.isEmpty
-            })
-            _ = await manager.stopRecording()
-        }
-        let isolatedEnd = try #require(isolatedCapture.events(named: "app.dictation_end").last)
-        #expect(isolatedEnd.tags?["dictation_capture"] == "voice_processing_isolation")
-    }
-
-    /// The system lists microphone modes only while voice processing captures. A take offers
-    /// the control once it records in the mode that offers it, not while it is still starting,
-    /// and only the composer that owns the take shows it.
-    @Test func aVoiceIsolationTakeOffersMicrophoneModesOnlyOnceItRecords() async throws {
-        resetVoicePreferences()
-        defer { resetVoicePreferences() }
-        defer { UserDefaults.standard.removeObject(forKey: AppPreferenceStore.DictationCapture.modeKey) }
-
-        let systemAccess = MockVoiceInputSystemAccess()
-        var session = MockVoiceSession()
-        let provider = MockVoiceProvider(id: .appleClassicDictation, engine: .classicDictation)
-        provider.makeSessionHandler = { _, _ in session }
-        let manager = VoiceInputManager(
-            providerRegistry: VoiceProviderRegistry(providers: [provider]),
-            systemAccess: systemAccess
-        )
-        #expect(!manager.offersMicrophoneModes)
-
-        for mode in AppPreferenceStore.DictationCapture.Mode.allCases {
-            UserDefaults.standard.set(mode.rawValue, forKey: AppPreferenceStore.DictationCapture.modeKey)
-            session = MockVoiceSession()
-            var offeredWhileStarting = false
-            systemAccess.onActivateAudioSession = { offeredWhileStarting = manager.offersMicrophoneModes }
-
-            try await manager.startRecording(keyboardLanguage: "en-US", source: "inline_mic_tap")
-            let offers = mode == .voiceProcessingIsolation
-            #expect(!offeredWhileStarting, "\(mode): the take is still starting when its audio session activates")
-            #expect(manager.offersMicrophoneModes == offers, "\(mode)")
-            #expect(ComposerShared.offersMicrophoneModes(manager, owner: .inlineComposer) == offers, "\(mode)")
-            #expect(!ComposerShared.offersMicrophoneModes(manager, owner: .askCard), "\(mode): not this surface's take")
-
-            await manager.cancelRecording()
-            #expect(!manager.offersMicrophoneModes, "\(mode): the take is over")
-        }
     }
 
     /// Server dictation auto-detects the spoken language, so its telemetry `locale` tag reports

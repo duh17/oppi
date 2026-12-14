@@ -95,8 +95,13 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         finalLimit: @escaping @Sendable (_ audioSeconds: Double) -> Duration = OppiDictationSession.finalLimit(audioSeconds:),
         engineStopLimit: Duration = DictationAudioCapture.defaultEngineStopLimit,
         appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
-        captureMode: AppPreferenceStore.DictationCapture.Mode = .raw,
-        captureFactory: ((DictationServerPCMSink) throws -> any DictationCaptureEngine)? = nil
+        captureFactory: @escaping (DictationServerPCMSink) throws -> any DictationCaptureEngine = { sink in
+            try DictationMicrophone.start(voiceEngine: .server) { inputFormat in
+                try DictationPCMFeed(
+                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
+                )
+            }
+        }
     ) {
         self.transport = transport
         self.readinessTask = readinessTask
@@ -106,13 +111,7 @@ final class OppiDictationSession: VoiceTranscriptionSession {
         self.contextualStrings = contextualStrings
         self.finalLimit = finalLimit
         self.appleOfflineFallback = appleOfflineFallback
-        self.captureFactory = captureFactory ?? { sink in
-            try DictationMicrophone.start(voiceEngine: .server, captureMode: captureMode) { inputFormat in
-                try DictationPCMFeed(
-                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
-                )
-            }
-        }
+        self.captureFactory = captureFactory
 
         let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self)
         self.events = events

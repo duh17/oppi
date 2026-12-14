@@ -164,10 +164,7 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
 
     static let defaultIdleUnloadTimeout: Duration = .seconds(120)
 
-    static let shared = CohereVoiceProvider(
-        voiceActivityFactory: { cohereSileroModel?.makeStream() },
-        pausePassEnabled: { AppPreferences.CoherePausePass.isEnabled }
-    )
+    static let shared = CohereVoiceProvider(voiceActivityFactory: { cohereSileroModel?.makeStream() })
 
     private let modelStore: CohereModelStore
     private let factory: CohereEngineFactory
@@ -179,14 +176,12 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
     private let appleOfflineFallback: AppleOfflineFallback
     private let stopLimits: CohereSession.StopLimits
     private let idleUnloadTimeout: Duration
-    private let captureFactory: ((CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine)?
+    private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
     /// The device's preferred languages: what a mixed take's final pass may try for CJK speech.
     private let preferredLanguages: @Sendable () -> [String]
     /// A new pause-scoring stream for each take; nil keeps decoding through pauses (tests, an
     /// unavailable model). The app's shared provider streams the bundled Silero VAD.
     private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
-    /// The internal-only pause pass, read once per take. Tests default to off.
-    private let pausePassEnabled: @MainActor () -> Bool
 
     private var loadedEngine: (any CohereTranscribing)?
     private var loadedModelDirectory: URL?
@@ -208,10 +203,16 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         appleOfflineFallback: @escaping AppleOfflineFallback = AppleOfflineSpeechTranscriber.fallback,
         stopLimits: CohereSession.StopLimits = CohereSession.StopLimits(),
         idleUnloadTimeout: Duration = CohereVoiceProvider.defaultIdleUnloadTimeout,
-        captureFactory: ((CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine)? = nil,
+        captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine = { buffer, events in
+            let sink = CohereTakeSink(sampleBuffer: buffer, events: events)
+            return try DictationMicrophone.start(voiceEngine: .cohere, openerFallback: .readyAtMic) { inputFormat in
+                try DictationPCMFeed(
+                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
+                )
+            }
+        },
         preferredLanguages: @escaping @Sendable () -> [String] = { Locale.preferredLanguages },
-        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
-        pausePassEnabled: @escaping @MainActor () -> Bool = { false }
+        voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil }
     ) {
         self.modelStore = modelStore
         self.factory = factory
@@ -226,27 +227,9 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
         self.captureFactory = captureFactory
         self.preferredLanguages = preferredLanguages
         self.voiceActivityFactory = voiceActivityFactory
-        self.pausePassEnabled = pausePassEnabled
 
         modelStore.onWillDeleteModel = { [weak self] in
             self?.unloadEngine(reason: "model_deleted")
-        }
-    }
-
-    /// The live capture every take uses unless a test supplies one; the take's mode is fixed
-    /// when its session is made, so a mid-take Settings change cannot reach it.
-    private static func liveCaptureFactory(
-        captureMode: AppPreferenceStore.DictationCapture.Mode
-    ) -> (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine {
-        { buffer, events in
-            let sink = CohereTakeSink(sampleBuffer: buffer, events: events)
-            return try DictationMicrophone.start(
-                voiceEngine: .cohere, captureMode: captureMode, openerFallback: .readyAtMic
-            ) { inputFormat in
-                try DictationPCMFeed(
-                    from: inputFormat, to: DictationAudioCapture.speechFormat(), sink: sink, level: .converted
-                )
-            }
         }
     }
 
@@ -325,9 +308,8 @@ final class CohereVoiceProvider: VoiceTranscriptionProvider {
             waitUntilAppActive: waitUntilAppActive,
             appleOfflineFallback: appleOfflineFallback,
             stopLimits: stopLimits,
-            captureFactory: captureFactory ?? Self.liveCaptureFactory(captureMode: context.captureMode),
+            captureFactory: captureFactory,
             voiceActivityFactory: voiceActivityFactory,
-            pausePassEnabled: pausePassEnabled(),
             onSessionEnded: { [weak self] in
                 self?.sessionDidEnd()
             }
@@ -621,8 +603,6 @@ final class CohereSession: VoiceTranscriptionSession {
     private let appleOfflineFallback: AppleOfflineFallback
     private let captureFactory: (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine
     private let voiceActivityFactory: @Sendable () -> (any CohereLiveVoiceActivity)?
-    /// Internal-only: re-transcribe each finished pause segment with a batch pass.
-    private let pausePassEnabled: Bool
     private let onSessionEnded: @MainActor () -> Void
 
     private let sampleBuffer = CohereTakeSampleBuffer()
@@ -696,7 +676,6 @@ final class CohereSession: VoiceTranscriptionSession {
         stopLimits: StopLimits,
         captureFactory: @escaping (CohereTakeSampleBuffer, AsyncThrowingStream<VoiceSessionEvent, Error>.Continuation) throws -> any DictationCaptureEngine,
         voiceActivityFactory: @escaping @Sendable () -> (any CohereLiveVoiceActivity)? = { nil },
-        pausePassEnabled: Bool = false,
         onSessionEnded: @escaping @MainActor () -> Void
     ) {
         self.locale = locale
@@ -712,7 +691,6 @@ final class CohereSession: VoiceTranscriptionSession {
         self.stopLimits = stopLimits
         self.captureFactory = captureFactory
         self.voiceActivityFactory = voiceActivityFactory
-        self.pausePassEnabled = pausePassEnabled
         self.onSessionEnded = onSessionEnded
 
         let (events, eventContinuation) = AsyncThrowingStream.makeStream(of: VoiceSessionEvent.self)
@@ -811,9 +789,8 @@ final class CohereSession: VoiceTranscriptionSession {
                 liveRetractedWords: liveSnapshot?.retractedWords,
                 speechRatio: liveSnapshot?.speechRatio,
                 liveVetoedSteps: liveSnapshot?.vetoedSteps,
-                // No pause pass, no pause-pass fields: the setting off looks like main.
-                pausePassCount: pausePassEnabled ? liveSnapshot?.pausePassCount : nil,
-                pausePassFailures: pausePassEnabled ? liveSnapshot?.pausePassFailures : nil,
+                pausePassCount: liveSnapshot?.pausePassCount,
+                pausePassFailures: liveSnapshot?.pausePassFailures,
                 pausePassP50Ms: liveSnapshot?.pausePassP50Ms,
                 pausePassP95Ms: liveSnapshot?.pausePassP95Ms,
                 pausePassMaxMs: liveSnapshot?.pausePassMaxMs,
@@ -1002,11 +979,8 @@ final class CohereSession: VoiceTranscriptionSession {
         guard !stopped else { return }
 
         var config = liveConfig
-        config.pausePassEnabled = pausePassEnabled
+        config.pausePassEnabled = true
         let buffer = sampleBuffer
-        let pauseAudio: CoherePauseAudio? = pausePassEnabled
-            ? { @Sendable start, end in buffer.samples(in: start ..< end) }
-            : nil
         let live = CohereLiveSession(
             engine: engine,
             config: config,
@@ -1014,7 +988,7 @@ final class CohereSession: VoiceTranscriptionSession {
             mode: Self.transcriptMode,
             wordTimer: wordTimer,
             voiceActivity: voiceActivity,
-            pauseAudio: pauseAudio
+            pauseAudio: { @Sendable start, end in buffer.samples(in: start ..< end) }
         )
         let (wakeupStream, wakeupContinuation) = AsyncStream.makeStream(
             of: Void.self,

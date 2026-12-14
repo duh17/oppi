@@ -1019,49 +1019,6 @@ struct ComposerBarTests {
         #expect(controller.placeholderLabel.text == "Comment…")
     }
 
-    @Test("The mic's press-and-hold menu offers Microphone Mode only while a Voice Isolation take records")
-    func micMenuOffersMicrophoneModeOnlyWhileAVoiceIsolationTakeRecords() async throws {
-        AppPreferences.Voice.setEngineSelection(.init(mode: .onDevice, onDeviceModel: .apple))
-        defer { AppPreferences.Voice.setEngineSelection(.init(mode: .remote, onDeviceModel: .apple)) }
-        let key = AppPreferenceStore.DictationCapture.modeKey
-        let stored = UserDefaults.standard.string(forKey: key)
-        defer {
-            if let stored {
-                UserDefaults.standard.set(stored, forKey: key)
-            } else {
-                UserDefaults.standard.removeObject(forKey: key)
-            }
-        }
-        UserDefaults.standard.set(AppPreferenceStore.DictationCapture.Mode.voiceProcessingIsolation.rawValue, forKey: key)
-
-        let (manager, _) = try await makeRecordingVoiceInputManager(source: .inlineComposer)
-        let controller = ComposerBarController()
-        let host = ComposerBarTestHost()
-        host.content.voiceInputManager = manager
-        controller.host = host
-        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
-        window.rootViewController = controller
-        window.makeKeyAndVisible()
-        defer {
-            hideTestWindow(window)
-            window.rootViewController = nil
-        }
-        func menuTitles() -> [String]? {
-            controller.micButton.menuProvider?()?.children.compactMap { ($0 as? UIAction)?.title }
-        }
-
-        controller.apply()
-        #expect(controller.micButton.isContextMenuInteractionEnabled)
-        #expect(menuTitles() == ["Microphone Mode"])
-        #expect(controller.micButton.accessibilityCustomActions?.map(\.name) == ["Microphone Mode"])
-
-        await manager.cancelRecording()
-        controller.apply()
-        #expect(!controller.micButton.isContextMenuInteractionEnabled)
-        #expect(menuTitles() == nil)
-        #expect(controller.micButton.accessibilityCustomActions == nil)
-    }
-
     @Test("Review comment placeholder includes staged count")
     func reviewCommentPlaceholderIncludesStagedCount() {
         let singular = ComposerPolicy.composerPlaceholder(

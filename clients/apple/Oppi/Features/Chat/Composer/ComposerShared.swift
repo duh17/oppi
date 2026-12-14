@@ -97,12 +97,6 @@ enum ComposerShared {
         return owner.isMessageComposer && VoiceInputOwner(rawValue: activeSource)?.isMessageComposer == true
     }
 
-    /// Whether the mic of the composer `owner` offers Microphone Mode: the take it owns
-    /// offers the system's microphone mode control.
-    static func offersMicrophoneModes(_ manager: VoiceInputManager?, owner: VoiceInputOwner) -> Bool {
-        manager?.offersMicrophoneModes == true && ownsVoiceInput(manager, owner: owner)
-    }
-
     static func captureFailure(
         _ manager: VoiceInputManager?, owner: VoiceInputOwner
     ) -> VoiceCaptureFailure? {
@@ -910,57 +904,24 @@ enum ComposerShared {
         return true
     }
 
-    /// The mic's long-press menu: Live Voice and Dictation wherever a composer can start Live
-    /// Voice, and Microphone Mode while the take it owns offers the system's control. Nil
-    /// when it has neither.
+    /// The mic's long-press menu wherever a composer can start Live Voice.
     static func voiceEntryMenu(
         identifierPrefix: String,
-        onLiveVoice: (() -> Void)?,
-        onDictation: @escaping () -> Void,
-        onMicrophoneModes: (() -> Void)?
-    ) -> UIMenu? {
-        var actions: [UIAction] = []
-        if let onLiveVoice {
-            actions.append(UIAction(
+        onLiveVoice: @escaping () -> Void,
+        onDictation: @escaping () -> Void
+    ) -> UIMenu {
+        UIMenu(title: "Voice", children: [
+            UIAction(
                 title: "Live Voice",
                 image: UIImage(systemName: "waveform"),
                 identifier: UIAction.Identifier("\(identifierPrefix).voiceEntry.liveVoice")
-            ) { _ in onLiveVoice() })
-            actions.append(UIAction(
+            ) { _ in onLiveVoice() },
+            UIAction(
                 title: "Dictation",
                 image: UIImage(systemName: "mic"),
                 identifier: UIAction.Identifier("\(identifierPrefix).voiceEntry.dictation")
-            ) { _ in onDictation() })
-        }
-        if let onMicrophoneModes {
-            actions.append(UIAction(
-                title: "Microphone Mode",
-                image: UIImage(systemName: "waveform.and.mic"),
-                identifier: UIAction.Identifier("\(identifierPrefix).voiceEntry.microphoneModes")
-            ) { _ in onMicrophoneModes() })
-        }
-        return actions.isEmpty ? nil : UIMenu(title: "Voice", children: actions)
-    }
-
-    /// VoiceOver reaches the same owner actions as the mic's long-press menu.
-    static func voiceEntryAccessibilityActions(
-        onLiveVoice: (() -> Void)?,
-        onMicrophoneModes: (() -> Void)?
-    ) -> [UIAccessibilityCustomAction]? {
-        var actions: [UIAccessibilityCustomAction] = []
-        if let onLiveVoice {
-            actions.append(UIAccessibilityCustomAction(name: "Live Voice") { _ in
-                onLiveVoice()
-                return true
-            })
-        }
-        if let onMicrophoneModes {
-            actions.append(UIAccessibilityCustomAction(name: "Microphone Mode") { _ in
-                onMicrophoneModes()
-                return true
-            })
-        }
-        return actions.isEmpty ? nil : actions
+            ) { _ in onDictation() },
+        ])
     }
 
     /// The dictation a composer near `view` offers: none while the app's Live Voice call holds
