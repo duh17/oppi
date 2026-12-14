@@ -89,7 +89,8 @@ go_is_new_enough() {
   # GOTOOLCHAIN=local, so an older toolchain cannot upgrade itself. 1.27.5 is
   # the floor because every earlier 1.27 release carries unpatched standard-library
   # advisories (GO-2026-7037/7038/7039/7049/7051/7052 before 1.27.5) that ship
-  # inside TailscaleKit.
+  # inside TailscaleKit. build-tailscalekit.sh's GO_MIN_VERSION keeps the same
+  # floor for local builds; bump both together.
   [[ "$major" -gt 1 || "$minor" -gt 27 || ( "$minor" -eq 27 && "$patch" -ge 5 ) ]]
 }
 

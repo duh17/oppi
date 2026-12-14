@@ -1,7 +1,7 @@
 # TailscaleKit licences
 
 On iOS, Oppi embeds `TailscaleKit.framework`, built by `clients/apple/scripts/build-tailscalekit.sh`
-from libtailscale d1dc45d (tailscale.com v1.104.1) with Go 1.27.3. The framework is a Go
+from libtailscale d1dc45d (tailscale.com v1.104.1) with Go 1.27.5. The framework is a Go
 c-archive: it links the Go standard library and the Go modules below. The module list is
 `go version -m` on the built framework, and each text is the module's own licence file at that
 version, unchanged. gVisor has no NOTICE file at this version. When the pin in
@@ -13,7 +13,7 @@ version, unchanged. gVisor has no NOTICE file at this version. When the pin in
 | `tailscale.com` | v1.104.1 | BSD-3-Clause |
 | `github.com/tailscale/wireguard-go` | v0.0.0-20260928213032-417aef361226 | MIT |
 | `gvisor.dev/gvisor` | v0.0.0-20260915211658-a6f909f08a72 | Apache-2.0 (some files MIT or BSD-3-Clause) |
-| Go standard library | go1.27.3 | BSD-3-Clause |
+| Go standard library | go1.27.5 | BSD-3-Clause |
 | `golang.org/x/crypto` | v0.60.0 | BSD-3-Clause |
 | `golang.org/x/exp` | v0.0.0-20260908205506-85c1c2202aba | BSD-3-Clause |
 | `golang.org/x/net` | v0.64.0 | BSD-3-Clause |
@@ -393,7 +393,7 @@ Some files carry the "BSD" license, noted at the top of each file:
 
 ## Go standard library and golang.org/x modules
 
-One text covers the Go standard library (go1.27.3) and `golang.org/x/crypto` v0.60.0, `golang.org/x/exp` v0.0.0-20260908205506-85c1c2202aba, `golang.org/x/net` v0.64.0, `golang.org/x/sync` v0.25.0, `golang.org/x/sys` v0.50.0, `golang.org/x/term` v0.48.0, `golang.org/x/text` v0.44.0, `golang.org/x/time` v0.16.0.
+One text covers the Go standard library (go1.27.5) and `golang.org/x/crypto` v0.60.0, `golang.org/x/exp` v0.0.0-20260908205506-85c1c2202aba, `golang.org/x/net` v0.64.0, `golang.org/x/sync` v0.25.0, `golang.org/x/sys` v0.50.0, `golang.org/x/term` v0.48.0, `golang.org/x/text` v0.44.0, `golang.org/x/time` v0.16.0.
 
 ```text
 Copyright 2009 The Go Authors.

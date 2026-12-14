@@ -48,7 +48,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # vendor/cache copies rebuild. The wg- suffix is a hash of the WireGuard files,
 # so any edit to them rebuilds on its own.
 WG_HASH="$(cat "$SCRIPT_DIR/tailscalekit-wireguard.go" "$SCRIPT_DIR/tailscalekit-wireguard.patch" | shasum | cut -c1-12)"
-BUILD_ID="$LIBTAILSCALE_COMMIT-omit-v2-mods-v2-dsym-v1-wg-$WG_HASH"
+# mods-v3 forced a rebuild after the Go 1.27.5 upgrade (net/http, encoding/json,
+# mime/multipart fixes); a build below that floor fails (see GO_MIN_VERSION).
+BUILD_ID="$LIBTAILSCALE_COMMIT-omit-v2-mods-v3-dsym-v1-wg-$WG_HASH"
 
 # libtailscale d1dc45d still requires dependency versions with published Go
 # advisories (x/net HTTP/2, html and IDNA, klauspost/compress frame panic,
@@ -178,6 +180,16 @@ if [[ $force -eq 0 ]]; then
 fi
 
 command -v go >/dev/null 2>&1 || fail "Go is required to build libtailscale (cgo c-archive)."
+# The framework links Go's standard library, and BUILD_ID does not name the Go
+# version, so an older Go would stamp an unpatched build as current. Every Go
+# before this floor carries standard-library advisories; ci_post_clone.sh keeps
+# the same floor for Xcode Cloud. Bump both together.
+GO_MIN_VERSION="1.27.5"
+go_version="$(GOTOOLCHAIN=local go env GOVERSION)"
+[[ "$go_version" =~ ^go([0-9]+)\.([0-9]+)(\.([0-9]+))? ]] || fail "cannot read the Go version ($go_version); need Go >= $GO_MIN_VERSION."
+IFS=. read -r min_major min_minor min_patch <<<"$GO_MIN_VERSION"
+(( BASH_REMATCH[1] * 1000000 + BASH_REMATCH[2] * 1000 + ${BASH_REMATCH[4]:-0} >= min_major * 1000000 + min_minor * 1000 + min_patch )) \
+  || fail "$go_version is older than Go $GO_MIN_VERSION, whose standard library would ship in TailscaleKit with known advisories; upgrade Go."
 # shellcheck source=xcode-toolchain.sh
 source "$SCRIPT_DIR/xcode-toolchain.sh"
 oppi_use_xcode_toolchain
