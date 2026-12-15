@@ -290,6 +290,9 @@ describe("Grok Voice media", () => {
       return {
         adapter,
         socket,
+        /** Every caption the call was shown, clears included. */
+        captions: () =>
+          events.filter((e) => e.type === "user_transcript_partial").map((e) => e.text),
         /** What reached the call for text-bearing events, e.g. `requested: hello`. */
         heard: () =>
           events
@@ -367,6 +370,60 @@ describe("Grok Voice media", () => {
         "partial: 然后看看日志。",
         "requested: 把测试跑一下。",
       ]);
+      await h.adapter.stop();
+    });
+
+    it("shows Fish Realtime's final words after the turn ends, until the voice answers", async () => {
+      const h = await direct(fishRealtimeBackend());
+      const completed = (item: string, transcript: string) =>
+        h.socket.server({
+          type: "conversation.item.input_audio_transcription.completed",
+          item_id: item,
+          transcript,
+        });
+
+      // The relay's live text trails; the last word comes in `.completed`, after the commit.
+      await h.turn("item-1", ["What is the capital of"]);
+      // The reply the user talked over ends after the commit: that is not an answer.
+      h.socket.server({ type: "response.done", response: { status: "cancelled" } });
+      completed("item-1", "What is the capital of Italy?");
+      await flush();
+      expect(h.captions()).toEqual(["…", "What is the capital of", "What is the capital of Italy?"]);
+      // The voice answers: the caption gives way, and an empty one never cuts its audio.
+      h.socket.serverAudio(Buffer.alloc(960));
+      h.socket.serverAudio(Buffer.alloc(960));
+      await flush();
+      expect(h.captions().slice(3)).toEqual([""]);
+
+      // A reply that only hands the turn to Pi answers it too.
+      await h.turn("item-2", ["Run the"]);
+      completed("item-2", "Run the tests.");
+      await h.delegate("Run the tests.");
+      expect(h.captions().slice(4)).toEqual(["…", "Run the", "Run the tests.", ""]);
+
+      // A final text that comes once the voice is already speaking would cut it off.
+      await h.turn("item-3", ["Thanks"]);
+      h.socket.serverAudio(Buffer.alloc(960));
+      completed("item-3", "Thanks a lot.");
+      // A turn with nothing said: its "…" goes once its empty final text arrives.
+      await h.turn("item-4", []);
+      completed("item-4", "");
+      await flush();
+      expect(h.captions().slice(8)).toEqual(["…", "Thanks", "", "…", ""]);
+      await h.adapter.stop();
+    });
+
+    it("clears Grok's caption at the commit and shows no later transcript of the turn", async () => {
+      const h = await direct();
+      await h.turn("item-1", ["What is the capital of Italy"]);
+      h.socket.server({
+        type: "conversation.item.input_audio_transcription.completed",
+        item_id: "item-1",
+        transcript: "What is the capital of Italy?",
+      });
+      h.socket.serverAudio(Buffer.alloc(960));
+      await flush();
+      expect(h.captions()).toEqual(["…", "What is the capital of Italy", ""]);
       await h.adapter.stop();
     });
 

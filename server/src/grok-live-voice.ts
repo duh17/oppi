@@ -92,6 +92,12 @@ export interface RealtimeVoiceBackend {
   instructions: string;
   /** The `delegate_to_pi` tool description, matching what `instructions` hands to Pi. */
   delegateDescription: string;
+  /**
+   * A turn's final transcript (`.completed`) arrives only after its commit: Yuwp transcribes
+   * the committed turn on its dictation server. The caption keeps the turn's words through the
+   * commit and shows that final text until the voice answers or the user talks again.
+   */
+  finalTranscriptAfterCommit?: boolean;
 }
 
 export const GROK_VOICE_BACKEND: RealtimeVoiceBackend = {
@@ -123,6 +129,7 @@ export function fishRealtimeBackend(endpoint?: string): RealtimeVoiceBackend {
     instructions: FISH_REALTIME_INSTRUCTIONS,
     delegateDescription:
       "Hand a request to Pi, the coding agent on the user's computer: anything about the user's work, sessions, code, files, notebook, computer or personal data, anything current (time, date, weather, news), and follow-ups to what Pi said. Pi answers with [Pi says] messages.",
+    finalTranscriptAfterCommit: true,
   };
 }
 
@@ -218,6 +225,12 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
   /** The latest committed item since Grok last spoke; a spoken reply resets xAI's transcript. */
   private lastCommittedItem: string | undefined;
   private readonly committedItems = new Set<string>();
+  /**
+   * `finalTranscriptAfterCommit`: a committed turn's caption is still on screen, and the item
+   * whose later transcripts still show in it until its `.completed`.
+   */
+  private captionHeld = false;
+  private heldItem: string | undefined;
   /** Between `speech_started` and the turn commit; Grok must not start talking over it. */
   private userSpeaking = false;
   /**
@@ -472,6 +485,8 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
         this.playbackEndsAt = this.now();
         this.userSpeaking = true;
         this.stats.userTurns += 1;
+        this.captionHeld = false;
+        this.heldItem = undefined;
         await handler({ type: "user_transcript_partial", text: "…" });
         return;
       case "input_audio_buffer.speech_stopped":
@@ -482,14 +497,26 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
         return;
       case "conversation.item.input_audio_transcription.updated":
       case "conversation.item.input_audio_transcription.completed": {
+        const item = event.item_id;
+        if (!item) return;
         const text = event.transcript?.trim();
-        if (!text || !event.item_id) return;
-        this.noteItem(event.item_id);
-        this.transcripts.set(event.item_id, text);
+        const held = item === this.heldItem;
+        if (held && event.type === "conversation.item.input_audio_transcription.completed") {
+          this.heldItem = undefined;
+          // Nothing was said after all (a cough): the held "…" goes.
+          if (!text) {
+            this.captionHeld = false;
+            await handler({ type: "user_transcript_partial", text: "" });
+            return;
+          }
+        }
+        if (!text) return;
+        this.noteItem(item);
+        this.transcripts.set(item, text);
         // A committed item's later corrections stay on record for the next item's repeated
-        // words, and are not shown as new speech.
-        if (this.committedItems.has(event.item_id)) return;
-        const fresh = this.newWords(event.item_id, text);
+        // words, and are not shown as new speech, unless its caption is still held.
+        if (this.committedItems.has(item) && !held) return;
+        const fresh = this.newWords(item, text);
         if (fresh) await handler({ type: "user_transcript_partial", text: fresh });
         return;
       }
@@ -502,6 +529,11 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
         // xAI's own reply to this turn is coming (it may already be active); a held
         // Pi update follows its response.done.
         if (!this.responseActive) this.awaitTurnReply();
+        if (this.backend.finalTranscriptAfterCommit) {
+          this.captionHeld = true;
+          this.heldItem = event.item_id;
+          return;
+        }
         await handler({ type: "user_transcript_partial", text: "" });
         return;
       }
@@ -535,6 +567,9 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
         await this.handleFunctionCall(event);
         return;
       case "response.done":
+        // A reply that only handed the turn to Pi, or said nothing, still answered it. A
+        // cancelled one is the reply the user talked over, which Fish ends after the commit.
+        if (event.response?.status !== "cancelled") this.releaseHeldCaption();
         this.responseActive = false;
         // A reply that only called a tool must not stretch the latency to a later reply.
         this.stats.turnEndedAt = 0;
@@ -559,6 +594,7 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
     this.lastCommittedItem = undefined;
     // xAI still said it, but the caller talked over it and the phone stopped it.
     if (this.dropResponseAudio) return;
+    this.releaseHeldCaption();
     const now = this.now();
     this.stats.outputBytes += pcm.length;
     const gap = now - this.stats.lastOutputAt;
@@ -667,6 +703,22 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
     this.ownCreateId = undefined;
     if (this.ownCreateTimer) clearTimeout(this.ownCreateTimer);
     this.ownCreateTimer = undefined;
+  }
+
+  /**
+   * The voice answered the held turn: its caption gives way to the call's status. An empty
+   * partial never stops the phone's playback; a changed one would, so a final text that comes
+   * after the reply started is not shown.
+   */
+  private releaseHeldCaption(): void {
+    this.heldItem = undefined;
+    if (!this.captionHeld) return;
+    this.captionHeld = false;
+    const handler = this.handler;
+    if (!handler) return;
+    Promise.resolve(handler({ type: "user_transcript_partial", text: "" })).catch(
+      (error: unknown) => logEventFailure("caption_release", error),
+    );
   }
 
   /** Remembers which earlier turns xAI will repeat in this item's transcript. */
