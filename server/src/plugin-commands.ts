@@ -8,7 +8,7 @@ import type { Extension } from "@earendil-works/pi-durable";
 
 /** A prompt-expanding slash command declared by a durable plugin extension. */
 export interface PluginCommand {
-  /** Slash command name, without the leading `/`: lowercase letters, digits and `-` (`"handoff"`). */
+  /** Slash command name, without the leading `/`: lowercase letters, digits and `-` (`"review"`). */
   readonly name: string;
   /** One-line description shown in the composer's slash command list. */
   readonly description: string;

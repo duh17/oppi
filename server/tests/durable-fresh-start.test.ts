@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { BACKGROUND_CONTEXT as context } from "@earendil-works/chord/context";
 import { ModelRuntime, SettingsManager } from "@earendil-works/pi-coding-agent";
@@ -36,9 +36,21 @@ afterEach(async () => {
   else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 });
 
-async function fixture(responses: FauxResponseStep[] = []) {
+/** An owner plugin in `<agentDir>/plugins/<name>/`: its `server.ts` source. */
+type OwnerPlugins = Record<string, string>;
+
+async function fixture(responses: FauxResponseStep[] = [], ownerPlugins: OwnerPlugins = {}) {
   const dir = makeTempDir("oppi-fresh-start-");
   process.env.PI_CODING_AGENT_DIR = join(dir, "agent");
+  for (const [name, source] of Object.entries(ownerPlugins)) {
+    const root = join(dir, "agent", "plugins", name);
+    mkdirSync(root, { recursive: true });
+    writeFileSync(
+      join(root, "package.json"),
+      JSON.stringify({ name, type: "module", files: ["server.ts", "package.json"] }),
+    );
+    writeFileSync(join(root, "server.ts"), source);
+  }
   const models = await ModelRuntime.create({
     authPath: join(dir, "auth.json"),
     modelsPath: null,
@@ -293,7 +305,7 @@ describe("fresh-start plugin", () => {
     await f.manager.stopSession(session.id);
   }, 30_000);
 
-  it("lists /handoff only when selected and expands it with or without a note into fresh_start", async () => {
+  it("no longer offers /handoff itself; an owner plugin's /handoff lists only where named and expands into fresh_start", async () => {
     const requests: TranscriptContext[] = [];
     const record =
       (step: (request: TranscriptContext) => ReturnType<typeof fauxAssistantMessage>) =>
@@ -301,28 +313,51 @@ describe("fresh-start plugin", () => {
         requests.push(structuredClone(request));
         return step(request);
       };
-    const f = await fixture([
-      // 1. Unselected session: `/handoff note` reaches the model verbatim.
-      record(() => fauxAssistantMessage("Verbatim.")),
-      // 2-3. Selected session: `/handoff focus on auth` expands -> model calls fresh_start ->
-      //      model answers in the new context.
-      record(() =>
-        fauxAssistantMessage(
-          [fauxToolCall("fresh_start", { handoff: "Auth migration halfway done." })],
-          { stopReason: "toolUse" },
+    const f = await fixture(
+      [
+        // 1. Unselected session: `/handoff note` reaches the model verbatim.
+        record(() => fauxAssistantMessage("Verbatim.")),
+        // 2-3. Selected session: `/handoff focus on auth` expands -> model calls fresh_start ->
+        //      model answers in the new context.
+        record(() =>
+          fauxAssistantMessage(
+            [fauxToolCall("fresh_start", { handoff: "Auth migration halfway done." })],
+            { stopReason: "toolUse" },
+          ),
         ),
-      ),
-      record(() => fauxAssistantMessage("Continuing with auth.")),
-      // 4. Selected session: `/handoff` with no note expands without `The owner adds:`.
-      record(() => fauxAssistantMessage("Ready to hand off.")),
-    ]);
+        record(() => fauxAssistantMessage("Continuing with auth.")),
+        // 4. Selected session: `/handoff` with no note expands without `The owner adds:`.
+        record(() => fauxAssistantMessage("Ready to hand off.")),
+      ],
+      {
+        // An owner plugin shaped like the owner's own `handoff` extension: `/handoff` is no longer
+        // a built-in's, so this one loads (a built-in's command of the same name would refuse it).
+        "owner-handoff": [
+          'import { defineCommand, defineExtension, definePlugin } from "oppi/v1";',
+          "const handoff = defineCommand({",
+          '  name: "handoff",',
+          '  description: "Start fresh with a hand-off the agent writes",',
+          "  prompt(args) {",
+          '    const base = "Write a hand-off and call the `fresh_start` tool with it. Once you have started fresh, this request is done.";',
+          "    return args ? `${base}\\n\\nThe owner adds: ${args}` : base;",
+          "  },",
+          "});",
+          "export default definePlugin({",
+          '  extension: defineExtension({ name: "owner-handoff", runtimes: ["host"], selection: "named", commands: [handoff] }),',
+          "});",
+        ].join("\n"),
+      },
+    );
 
     const agents = f.storage.getAgentDefinitionStore();
     const standing = agents.createAgent({
       name: "Standing",
+      capabilities: { plugins: ["fresh-start", "owner-handoff"] },
+    });
+    const other = agents.createAgent({
+      name: "Other",
       capabilities: { plugins: ["fresh-start"] },
     });
-    const other = agents.createAgent({ name: "Other", capabilities: { plugins: [] } });
 
     const runTurn = async (sessionId: string, text: string) => {
       const ended = new Promise<void>((resolve) => {
@@ -338,7 +373,7 @@ describe("fresh-start plugin", () => {
 
     type CommandList = { commands: Array<{ name: string; description?: string; source: string }> };
 
-    // Plain session: fresh-start is off by default, so /handoff is neither listed nor expanded.
+    // Plain session: the owner plugin is named-only, so /handoff is neither listed nor expanded.
     const plain = hostSession(f);
     await f.manager.startSession(plain.session.id, plain.workspace);
     const plainCommands = (await f.manager.runCommand(plain.session.id, {
@@ -349,7 +384,7 @@ describe("fresh-start plugin", () => {
     expect(userTexts(requests[0]!)).toEqual(["/handoff ignored when unselected"]);
     await f.manager.stopSession(plain.session.id);
 
-    // Saved Agent without fresh-start: also does not list /handoff.
+    // Saved Agent with fresh-start alone: the built-in provides no /handoff.
     const without = hostSession(f, other.id);
     await f.manager.startSession(without.session.id, without.workspace);
     const withoutCommands = (await f.manager.runCommand(without.session.id, {
@@ -358,7 +393,7 @@ describe("fresh-start plugin", () => {
     expect(withoutCommands.commands.map((c) => c.name)).not.toContain("handoff");
     await f.manager.stopSession(without.session.id);
 
-    // Saved Agent with fresh-start: lists /handoff with source "extension" and expands it.
+    // Saved Agent naming both: lists the owner's /handoff with source "extension" and expands it.
     const selected = hostSession(f, standing.id);
     await f.manager.startSession(selected.session.id, selected.workspace);
     const selectedCommands = (await f.manager.runCommand(selected.session.id, {
