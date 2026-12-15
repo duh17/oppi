@@ -3,8 +3,9 @@ import WebKit
 
 /// A web page in a pane (`PaneRoute.browser`): a `WKWebView` under the pane's
 /// own bar, laid out as Safari's on iPad: Back and Forward, the address field
-/// (`BrowserAddressField`, with Reload or Stop in it), then Share and Open in
-/// Safari, which fold into a … menu in a narrow pane. The page's title names
+/// (`BrowserAddressField`, with Reload or Stop in it), then Find on Page, Share
+/// and Open in Safari, which fold into a … menu in a narrow pane. Find is the
+/// system find bar over the page (`FindHosting`: ⌘F, ⌘G, ⇧⌘G too). The page's title names
 /// the pane (its grip). The grip closes it. `SFSafariViewController` cannot
 /// be a pane: Apple allows it only as a modal, which is how a compact window
 /// still opens a tapped link.
@@ -32,12 +33,12 @@ import WebKit
 ///   view `PaneHostController.parkedViewLifetime` later, so web content
 ///   processes count toward the live-pane cap; it reloads its page when it
 ///   shows again.
-final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving {
+final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving, FindHosting {
     /// The page moved on by itself (a link, a redirect, Back): the leaf's
     /// entry follows, so a relaunch shows this page.
     var onNavigate: ((URL) -> Void)?
 
-    /// Below this width Share and Open in Safari fold into one … menu, so
+    /// Below this width Find on Page, Share and Open in Safari fold into one … menu, so
     /// the address field keeps room in a 375 pt pane.
     static let foldedBarWidth: CGFloat = 500
 
@@ -69,10 +70,13 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
     private lazy var backItem = barItem("chevron.backward", String(localized: "Back"), "browser.back") { $0.webView?.goBack() }
     private lazy var forwardItem = barItem("chevron.forward", String(localized: "Forward"), "browser.forward") { $0.webView?.goForward() }
     private lazy var shareItem = barItem("square.and.arrow.up", String(localized: "Share"), "browser.share") { $0.share() }
+    private lazy var findItem = barItem("magnifyingglass", String(localized: "Find on Page"), "browser.find") {
+        $0.performFind(forward: nil)
+    }
     private lazy var safariItem = barItem("safari", String(localized: "Open in Safari"), "browser.openInSafari") {
         $0.openInSafari()
     }
-    /// Share and Open in Safari in a narrow pane.
+    /// Find on Page, Share and Open in Safari in a narrow pane.
     private lazy var moreItem: UIBarButtonItem = {
         let item = UIBarButtonItem(
             title: String(localized: "More"), image: UIImage(systemName: "ellipsis"),
@@ -133,6 +137,7 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
     /// the keyboard.
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
+        claimFindFocus()
         guard editsAddressOnAppear else { return }
         editsAddressOnAppear = false
         addressField.beginEditing()
@@ -146,7 +151,7 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
         updateTrailingItems()
     }
 
-    /// Cancel while the address is edited; else Share and Open in Safari,
+    /// Cancel while the address is edited; else Find on Page, Share and Open in Safari,
     /// or their … menu in a narrow pane.
     private func updateTrailingItems() {
         let items: [UIBarButtonItem] = if addressField.isEditing {
@@ -154,16 +159,19 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
         } else if isBarFolded == true {
             [moreItem]
         } else {
-            [safariItem, shareItem]
+            [safariItem, shareItem, findItem]
         }
         guard navigationItem.rightBarButtonItems != items else { return }
         navigationItem.rightBarButtonItems = items
     }
 
-    /// Share and Open in Safari, shown unavailable until the pane has a page.
+    /// Find on Page, Share and Open in Safari, shown unavailable until the pane has a page.
     private func moreActions(hasPage: Bool) -> [UIMenuElement] {
         let attributes: UIMenuElement.Attributes = hasPage ? [] : .disabled
         return [
+            UIAction(title: String(localized: "Find on Page"), image: UIImage(systemName: "magnifyingglass"), attributes: attributes) { [weak self] _ in
+                self?.performFind(forward: nil)
+            },
             UIAction(title: String(localized: "Share"), image: UIImage(systemName: "square.and.arrow.up"), attributes: attributes) { [weak self] _ in
                 self?.share()
             },
@@ -259,6 +267,7 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
         webView.navigationDelegate = self
         webView.uiDelegate = self
         webView.accessibilityIdentifier = "browser.webView"
+        webView.isFindInteractionEnabled = true
         webView.translatesAutoresizingMaskIntoConstraints = false
         view.insertSubview(webView, belowSubview: stateView)
         NSLayoutConstraint.activate([
@@ -301,6 +310,18 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
         webView = nil
         updateBar()
     }
+
+    var findableContent: (any FindableContent)? { webView }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        canPerformFind(action) ?? super.canPerformAction(action, withSender: sender)
+    }
+
+    override func find(_ sender: Any?) { performFind(forward: nil) }
+    override func findNext(_ sender: Any?) { performFind(forward: true) }
+    override func findPrevious(_ sender: Any?) { performFind(forward: false) }
 
     // MARK: Visibility
 
@@ -347,6 +368,7 @@ final class BrowserPaneViewController: UIViewController, PaneVisibilityObserving
         backItem.isEnabled = webView?.canGoBack == true
         forwardItem.isEnabled = webView?.canGoForward == true
         shareItem.isEnabled = url != nil
+        findItem.isEnabled = url != nil
         safariItem.isEnabled = url != nil
         // Only when it changes: a menu replaced while open would close.
         if menuHasPage != (url != nil) {

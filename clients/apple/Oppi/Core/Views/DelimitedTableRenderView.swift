@@ -6,7 +6,7 @@ import UIKit
 /// scrolls. A tap on a header sorts by that column (`sortColumn`) and draws the
 /// sorted order over the table's own: a linked row stays highlighted where it
 /// moved, and copy takes the order on screen. In the full-screen viewer a tap on
-/// a body cell opens its whole text.
+/// a body cell opens its whole text, and Find searches the cells (`installFind`).
 final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UICollectionViewDelegate, ReaderBody {
     private let plan: DelimitedTableViewerPlan
     private let themeID: ThemeID
@@ -21,6 +21,17 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     private var textScale: CGFloat = 1
     /// Numeric columns read from their trailing edge, as in a Markdown table.
     private var alignments: [MarkdownTableColumnAlignment] = []
+    /// Find's bar over the cells, where the grid is the page (`installFind`).
+    private(set) var activeFindInteraction: UIFindInteraction?
+    /// The cells as Find searches them, built once per drawn order.
+    private let findTextCache = FindTextCache<DelimitedTableFindIndex>()
+    /// The cells as the last search read them, which its matches are ranges of.
+    private var searchedFindIndex: DelimitedTableFindIndex?
+    /// Every match Find found, as ranges of the whole, and by the cell holding it.
+    private var findMatches: [NSRange] = []
+    private var findMarks: [DelimitedTableFindIndex.Cell: [NSRange]] = [:]
+    /// The cell holding the match Find is on, and the match within its text.
+    private var findCurrent: (cell: DelimitedTableFindIndex.Cell, range: NSRange)?
 
     /// A tap on a cell opens its full text. Set only where the grid owns taps:
     /// the full-screen viewer. Inline in a tool row, a tap opens that viewer.
@@ -131,6 +142,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         rowOrder = sort?.order(rowCount: rows.count) { row in
             column < rows[row].count ? rows[row][column] : ""
         } ?? Array(0 ..< rows.count)
+        findTextCache.invalidate()
         // The sorted header shows its glyph past its name, which the column's
         // width has to hold.
         reloadMetrics()
@@ -187,6 +199,55 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         let maxOffset = max(0, collectionView.contentSize.height - collectionView.bounds.height + collectionView.adjustedContentInset.bottom)
         let target = min(max(0, rowTop - layout.headerHeight - (visible - layout.rowHeight) / 2), maxOffset)
         collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: target - collectionView.adjustedContentInset.top), animated: false)
+    }
+
+    /// Turns on Find over the cells: the full-screen viewer, where the grid is
+    /// the page. Inline in a tool row or a note the page around it finds.
+    func installFind() {
+        guard activeFindInteraction == nil else { return }
+        let interaction = UIFindInteraction(sessionDelegate: self)
+        addInteraction(interaction)
+        activeFindInteraction = interaction
+    }
+
+    /// The drawn grid item showing `cell`: the header row is 0, body rows follow in the drawn order.
+    private func item(showing cell: DelimitedTableFindIndex.Cell) -> Int? {
+        let row: Int
+        if let dataRow = cell.dataRow {
+            guard let position = rowOrder.firstIndex(of: dataRow) else { return nil }
+            row = position + 1
+        } else {
+            row = 0
+        }
+        return row * max(plan.table.columnCount, 1) + cell.column
+    }
+
+    /// Scrolls the grid so `item` shows whole: beside the columns in view, and
+    /// for a body cell below the pinned header and above the keyboard and the
+    /// find bar riding on it. A cell already in view stays where it is.
+    private func revealFindItem(_ item: Int) {
+        guard let frame = layout.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame else { return }
+        let inset = collectionView.adjustedContentInset
+        let bounds = collectionView.bounds
+        var offset = collectionView.contentOffset
+        let left = offset.x + inset.left
+        let width = bounds.width - inset.left - inset.right
+        if frame.minX < left || frame.maxX > left + width {
+            offset.x = frame.minX - inset.left - max(0, (width - frame.width) / 2)
+        }
+        if item >= max(plan.table.columnCount, 1) {
+            // The keyboard's top, in the grid's visible frame.
+            let keyboardTop = keyboardLayoutGuide.layoutFrame.minY - collectionView.frame.minY
+            let bandTop = inset.top + layout.headerHeight
+            let bandBottom = min(bounds.height - inset.bottom, keyboardTop)
+            if frame.minY < offset.y + bandTop || frame.maxY > offset.y + bandBottom {
+                offset.y = frame.minY - bandTop - max(0, bandBottom - bandTop - frame.height) / 3
+            }
+        }
+        let content = collectionView.contentSize
+        offset.x = min(max(-inset.left, offset.x), max(-inset.left, content.width - bounds.width + inset.right))
+        offset.y = min(max(-inset.top, offset.y), max(-inset.top, content.height - bounds.height + inset.bottom))
+        collectionView.setContentOffset(offset, animated: false)
     }
 
     func displays(_ other: DelimitedTableViewerPlan) -> Bool {
@@ -386,13 +447,16 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         }
         let item = cellContent(at: indexPath.item)
         let column = indexPath.item % max(plan.table.columnCount, 1)
+        let shownCell = DelimitedTableFindIndex.Cell(dataRow: item.dataRow, column: column)
         cell.apply(
             text: item.text,
             row: item.row,
             dataRow: item.dataRow,
             alignment: column < alignments.count ? alignments[column] : .leading,
             palette: palette,
-            font: cellFont(isHeader: item.isHeader)
+            font: cellFont(isHeader: item.isHeader),
+            findMatches: findMarks[shownCell] ?? [],
+            currentFindMatch: findCurrent.flatMap { $0.cell == shownCell ? $0.range : nil }
         )
         let title = columnTitle(of: item, at: indexPath)
         cell.accessibilityIdentifier = nil
@@ -470,6 +534,122 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     }
 }
 
+// MARK: - Find
+
+extension DelimitedTableRenderView: SegmentedFindable, UIFindInteractionDelegate {
+    func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
+        SegmentedFindSession(body: self)
+    }
+
+    func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) {
+        markFindMatches([])
+    }
+
+    /// The find bar rides on the first responder (`presentFind`).
+    override var canBecomeFirstResponder: Bool { activeFindInteraction != nil || super.canBecomeFirstResponder }
+
+    /// The cells in the order drawn: the header, then the body rows as sorted.
+    func findText(then: @escaping @MainActor (SegmentedFindText) -> Void) {
+        let table = plan.table
+        let order = rowOrder
+        findTextCache.value(building: {
+            DelimitedTableFindIndex(headers: table.headers, rows: table.rows, order: order, columnCount: table.columnCount)
+        }, then: { [weak self] index in
+            self?.searchedFindIndex = index
+            then(index.text)
+        })
+    }
+
+    func markFindMatches(_ matches: [NSRange]) {
+        var marks: [DelimitedTableFindIndex.Cell: [NSRange]] = [:]
+        if let index = searchedFindIndex {
+            for match in matches {
+                guard let found = index.cell(at: match) else { continue }
+                marks[found.cell, default: []].append(found.range)
+            }
+        }
+        findMatches = matches
+        findMarks = marks
+        findCurrent = nil
+        collectionView.reconfigureItems(at: collectionView.indexPathsForVisibleItems)
+    }
+
+    func showFindMatch(at index: Int) {
+        guard findMatches.indices.contains(index) else { return }
+        let previous = findCurrent.flatMap { item(showing: $0.cell) }
+        findCurrent = searchedFindIndex?.cell(at: findMatches[index])
+        let current = findCurrent.flatMap { item(showing: $0.cell) }
+        if let current { revealFindItem(current) }
+        let changed = Set([previous, current].compactMap { $0 }).map { IndexPath(item: $0, section: 0) }
+        let visible = Set(collectionView.indexPathsForVisibleItems)
+        collectionView.reconfigureItems(at: changed.filter(visible.contains))
+    }
+}
+
+/// A table's cells as find searches them: one run of text, cell after cell in
+/// the order drawn (the header, then the body rows as sorted, left to right).
+/// Each cell starts one past the end of the one before, so no match spans two
+/// cells and every match maps back to the one cell that holds it.
+struct DelimitedTableFindIndex: Sendable {
+    /// A cell by what it shows, which a sort does not change: its body row
+    /// (nil for the header) and its column.
+    struct Cell: Hashable, Sendable {
+        let dataRow: Int?
+        let column: Int
+    }
+
+    /// Each cell's text and its start in the whole. Empty cells are left out.
+    let text: SegmentedFindText
+    private let lengths: [Int]
+    private let cells: [Cell]
+
+    /// `order[position]` is the body row drawn at `position`.
+    init(headers: [String], rows: [[String]], order: [Int], columnCount: Int) {
+        var starts: [Int] = []
+        var texts: [String] = []
+        var lengths: [Int] = []
+        var cells: [Cell] = []
+        var start = 0
+        func add(_ row: [String], dataRow: Int?) {
+            for column in 0 ..< min(row.count, columnCount) where !row[column].isEmpty {
+                let length = row[column].utf16.count
+                starts.append(start)
+                texts.append(row[column])
+                lengths.append(length)
+                cells.append(Cell(dataRow: dataRow, column: column))
+                start += length + 1
+            }
+        }
+        add(headers, dataRow: nil)
+        for dataRow in order where rows.indices.contains(dataRow) {
+            add(rows[dataRow], dataRow: dataRow)
+        }
+        text = SegmentedFindText(starts: starts, texts: texts)
+        self.lengths = lengths
+        self.cells = cells
+    }
+
+    /// The cell holding `range` of the whole, and the range within its text;
+    /// nil when no one cell holds it.
+    func cell(at range: NSRange) -> (cell: Cell, range: NSRange)? {
+        let starts = text.starts
+        var low = 0
+        var high = starts.count - 1
+        while low <= high {
+            let middle = (low + high) / 2
+            if range.location < starts[middle] {
+                high = middle - 1
+            } else if range.location > starts[middle] + lengths[middle] {
+                low = middle + 1
+            } else {
+                let local = NSRange(location: range.location - starts[middle], length: range.length)
+                return NSMaxRange(local) <= lengths[middle] ? (cells[middle], local) : nil
+            }
+        }
+        return nil
+    }
+}
+
 /// The grid's scroll view. Inside a vertically scrolling page it never takes a
 /// vertical swipe, which moves the page instead: Apple's guidance is not to
 /// nest scroll views of one direction, and a swipe down a note that lands on a
@@ -536,15 +716,36 @@ private final class DelimitedTableCell: UICollectionViewCell {
         dataRow: Int?,
         alignment: MarkdownTableColumnAlignment,
         palette: ThemePalette,
-        font: UIFont
+        font: UIFont,
+        findMatches: [NSRange] = [],
+        currentFindMatch: NSRange? = nil
     ) {
         self.row = row
         self.dataRow = dataRow
         let isHeader = row == 0
-        label.text = text
         label.font = font
         label.textAlignment = alignment == .trailing ? .right : .natural
-        label.textColor = isHeader ? palette.ui.cyan : palette.ui.fg
+        let ink = isHeader ? palette.ui.cyan : palette.ui.fg
+        label.textColor = ink
+        // Find's matches, marked as a text view marks them. The current
+        // one's cell is outlined too, since a long cell can clip its words.
+        let length = (text as NSString).length
+        let marks = findMatches.filter { NSMaxRange($0) <= length }
+        if marks.isEmpty {
+            label.text = text
+        } else {
+            let marked = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink])
+            for range in marks {
+                marked.addAttributes(FindMatchStyle.attributes(current: range == currentFindMatch), range: range)
+            }
+            label.attributedText = marked
+        }
+        if currentFindMatch != nil {
+            contentView.layer.borderColor = UIColor.systemYellow.cgColor
+            contentView.layer.borderWidth = 2
+        } else {
+            contentView.layer.borderWidth = 0
+        }
         setHighlighted(false, palette: palette)
         divider.isHidden = !isHeader
         divider.backgroundColor = palette.ui.comment.withAlphaComponent(0.25)

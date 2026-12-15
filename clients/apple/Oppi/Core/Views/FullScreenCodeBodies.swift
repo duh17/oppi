@@ -442,7 +442,6 @@ final class NativeFullScreenMarkdownBody: UIView, UICollectionViewDataSource, UI
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        claimFindFocusIfWanted()
         if needsDocumentLayoutPreparation
             || preparedCanonicalWidth.map({ abs($0 - canonicalContentWidth) > 0.5 }) == true {
             prepareLazyDocumentLayout(layoutReason: pendingDocumentLayoutReason)

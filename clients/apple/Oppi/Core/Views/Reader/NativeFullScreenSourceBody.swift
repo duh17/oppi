@@ -67,6 +67,7 @@ final class NativeFullScreenSourceBody: UIView, UITextViewDelegate {
         textView.textContainerInset = UIEdgeInsets(top: 12, left: 14, bottom: 12, right: 14)
         textView.delegate = self
         textView.text = content
+        textView.isFindInteractionEnabled = true
         textView.configureReviewCommentSelection(
             router: reviewCommentSelectionRouter,
             sourceContext: reviewCommentSourceContext

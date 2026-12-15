@@ -31,7 +31,12 @@ struct ReaderFindIndex: Sendable {
         self.sections = sections
     }
 
-    /// Every match, in reading order.
+    /// Text with no sections to fold: a source file, an output, a table.
+    init(texts: [String?]) {
+        self.init(texts: texts, sections: Array(repeating: nil, count: texts.count))
+    }
+
+    /// Every match, in reading order; none once the task running the search is cancelled.
     func matches(for query: String, options: Options = Options()) -> [ReaderFindMatch] {
         guard !query.isEmpty else { return [] }
         let compare: NSString.CompareOptions = options.caseSensitive ? [] : [.caseInsensitive, .diacriticInsensitive]
@@ -41,6 +46,7 @@ struct ReaderFindIndex: Sendable {
             let string = text as NSString
             var cursor = 0
             while cursor < string.length {
+                guard !Task.isCancelled else { return [] }
                 let range = string.range(of: query, options: compare, range: NSRange(location: cursor, length: string.length - cursor))
                 guard range.location != NSNotFound else { break }
                 cursor = range.upperBound

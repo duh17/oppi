@@ -61,6 +61,21 @@ final class PDFReviewCommentUITests: XCTestCase, PreviewUITestCase {
         assertRunning()
     }
 
+    /// iPad keyboard: one ⌘F on an open PDF shows the find bar.
+    func testOneCommandFOpensFindOverThePDF() throws {
+        try XCTSkipUnless(UIDevice.current.userInterfaceIdiom == .pad, "Command-F is the iPad's keyboard path")
+        openPDF()
+        // The simulator drops the first key press after a launch, whatever it
+        // is: an unbound key goes first, so the ⌘F below is the one that counts.
+        app.typeKey("x", modifierFlags: [])
+        hold()
+        let fields = app.searchFields.count
+        app.typeKey("f", modifierFlags: .command)
+        let opened = waitFor(app.searchFields.count > fields)
+        attachScreenshot("pdf-command-f-once")
+        XCTAssertTrue(opened, "one ⌘F opens the find bar over the PDF")
+    }
+
     private func openPDF() {
         XCUIDevice.shared.orientation = .portrait
         var environment = ["CHAT_ROUTES_REVIEW_COMMENT": "none"]

@@ -87,6 +87,7 @@ final class NativeFullScreenDiffBody: UIView {
         diffTextView.textContainer.widthTracksTextView = false
         diffTextView.textContainer.size = CGSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         diffTextView.delegate = self
+        diffTextView.isFindInteractionEnabled = true
         diffTextView.configureReviewCommentSelection(
             router: reviewCommentSelectionRouter,
             sourceContext: reviewCommentSourceContext

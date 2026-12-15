@@ -30,7 +30,7 @@ final class ReaderFindSession: UIFindSession {
 
     override func performSearch(query: String, options: UITextSearchOptions?) {
         self.query = query
-        self.options = Self.options(from: options)
+        self.options = ReaderFindIndex.Options(options)
         generation += 1
         let mine = generation
         guard !query.isEmpty else {
@@ -67,18 +67,5 @@ final class ReaderFindSession: UIFindSession {
         guard matches.indices.contains(cursor.index) else { return }
         body?.revealFindMatch(matches[cursor.index])
         body?.updateFindResultCount()
-    }
-
-    private static func options(from options: UITextSearchOptions?) -> ReaderFindIndex.Options {
-        guard let options else { return ReaderFindIndex.Options() }
-        let words: ReaderFindIndex.Options.Words = switch options.wordMatchMethod {
-        case .startsWith: .startsWith
-        case .fullWord: .fullWord
-        default: .contains
-        }
-        return ReaderFindIndex.Options(
-            caseSensitive: !options.stringCompareOptions.contains(.caseInsensitive),
-            words: words
-        )
     }
 }

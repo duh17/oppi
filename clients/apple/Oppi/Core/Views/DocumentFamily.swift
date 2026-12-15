@@ -155,6 +155,7 @@ enum DocumentFamily: Equatable {
             view.applyReaderPreferences(readerPreferences)
             view.allowsCellDetail = true
             view.bouncesVertically = true
+            view.installFind()
             view.accessibilityIdentifier = "full-screen.delimited-table.body"
             return view
 

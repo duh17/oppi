@@ -1,80 +1,5 @@
 import UIKit
 
-private final class CodeLineNumberGutterView: UIView {
-    struct Row: Equatable {
-        let text: String
-        let y: CGFloat
-        let height: CGFloat
-        let isHighlighted: Bool
-        let showsHighlightMarker: Bool
-    }
-
-    var font: UIFont = AppFont.monoMedium {
-        didSet { setNeedsDisplay() }
-    }
-
-    var textColor: UIColor = .secondaryLabel {
-        didSet { setNeedsDisplay() }
-    }
-
-    var rows: [Row] = [] {
-        didSet { setNeedsDisplay() }
-    }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        backgroundColor = .clear
-        isOpaque = false
-        isUserInteractionEnabled = false
-        contentMode = .redraw
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { nil }
-
-    override func draw(_ rect: CGRect) {
-        guard !rows.isEmpty else { return }
-
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.alignment = .right
-        paragraph.lineBreakMode = .byClipping
-        let attributes: [NSAttributedString.Key: Any] = [
-            .font: font,
-            .foregroundColor: textColor,
-            .paragraphStyle: paragraph,
-        ]
-
-        for row in rows {
-            let rowRect = CGRect(x: 0, y: row.y, width: bounds.width, height: row.height)
-            guard rowRect.intersects(rect) else { continue }
-            if row.isHighlighted && row.showsHighlightMarker {
-                let markerRect = CGRect(
-                    x: 1,
-                    y: row.y + max(0, (row.height - font.lineHeight) / 2),
-                    width: min(8, bounds.width),
-                    height: font.lineHeight
-                )
-                let markerAttributes: [NSAttributedString.Key: Any] = [
-                    .font: font,
-                    .foregroundColor: textColor,
-                ]
-                ("▸" as NSString).draw(
-                    with: markerRect,
-                    options: [.usesLineFragmentOrigin],
-                    attributes: markerAttributes,
-                    context: nil
-                )
-            }
-            (row.text as NSString).draw(
-                with: rowRect,
-                options: [.usesLineFragmentOrigin],
-                attributes: attributes,
-                context: nil
-            )
-        }
-    }
-}
-
 private struct FullScreenCodeChunk: Sendable {
     let sourceUTF16Range: Range<Int>
     let startLine: Int
@@ -458,12 +383,19 @@ final class NativeFullScreenCodeBody: UIView, UIScrollViewDelegate, UICollection
     private var highlightTask: Task<Void, Never>?
     private var lineAnchorFocusTask: Task<Void, Never>?
     private var lineAnchorFocusPending = false
-    private var virtualizedIndex: FullScreenCodeChunkIndex?
+    private var virtualizedIndex: FullScreenCodeChunkIndex? {
+        didSet { findTextCache.invalidate() }
+    }
     private var virtualizedGeneration = 0
     private var attributedChunkCache: [Int: NSAttributedString] = [:]
     private var attributedChunkLRU: [Int] = []
     private var chunkRenderTasks: [Int: Task<Void, Never>] = [:]
     private var lastVirtualizedLayoutSize: CGSize = .zero
+    /// Find's bar over a virtualized file, searched chunk by chunk
+    /// (`SegmentedFindSession`); a file in one text view finds with its own.
+    private(set) var activeFindInteraction: UIFindInteraction?
+    private let findTextCache = FindTextCache<SegmentedFindText>()
+    private var findMarks = ChunkedFindMarks()
     #if DEBUG
     nonisolated(unsafe) static var highlightDelayForTesting: Duration?
     private(set) var debugHighlightWorkCountForTesting = 0
@@ -606,8 +538,13 @@ final class NativeFullScreenCodeBody: UIView, UIScrollViewDelegate, UICollection
         codeTextView.textContainerInset = UIEdgeInsets(top: 8, left: 4, bottom: 8, right: 8)
         codeTextView.textContainer.lineFragmentPadding = 0
         applyWrapMode()
-        if !usesVirtualizedRendering {
+        if usesVirtualizedRendering {
+            let interaction = UIFindInteraction(sessionDelegate: self)
+            addInteraction(interaction)
+            activeFindInteraction = interaction
+        } else {
             codeTextView.text = content
+            codeTextView.isFindInteractionEnabled = true
         }
         codeTextView.delegate = self
         codeTextView.configureReviewCommentSelection(
@@ -1152,7 +1089,7 @@ final class NativeFullScreenCodeBody: UIView, UIScrollViewDelegate, UICollection
         let installStart = DispatchTime.now().uptimeNanoseconds
         cell.configure(
             chunk: chunk,
-            attributedText: attributedChunkCache[indexPath.item],
+            attributedText: findMarked(attributedChunkCache[indexPath.item], chunk: indexPath.item),
             font: codeFont,
             gutterWidth: currentGutterWidth,
             wrapsText: readerPreferences.wrapsText,
@@ -1256,7 +1193,7 @@ final class NativeFullScreenCodeBody: UIView, UIScrollViewDelegate, UICollection
                     at: IndexPath(item: chunkIndex, section: 0)
                 ) as? FullScreenCodeChunkCell {
                     let installStart = DispatchTime.now().uptimeNanoseconds
-                    cell.installAttributedText(attributed)
+                    cell.installAttributedText(self.findMarked(attributed, chunk: chunkIndex) ?? attributed)
                     cell.layoutIfNeeded()
                     self.focusVirtualizedLineAnchorIfNeeded()
                     #if DEBUG
@@ -1446,6 +1383,61 @@ extension NativeFullScreenCodeBody: ReaderBody {
         applyWrapMode()
         invalidateIntrinsicContentSize()
         setNeedsLayout()
+    }
+}
+
+// MARK: - Find in a virtualized file
+
+extension NativeFullScreenCodeBody: SegmentedFindable, UIFindInteractionDelegate {
+    func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
+        SegmentedFindSession(body: self)
+    }
+
+    func findInteraction(_ interaction: UIFindInteraction, didEnd session: UIFindSession) { markFindMatches([]) }
+
+    /// The find bar rides on the first responder (`presentFind`).
+    override var canBecomeFirstResponder: Bool { activeFindInteraction != nil || super.canBecomeFirstResponder }
+
+    /// Each chunk's text and its start in the file; none until the chunks are built.
+    func findText(then: @escaping @MainActor (SegmentedFindText) -> Void) {
+        let chunks = virtualizedIndex?.chunks ?? []
+        findTextCache.value(building: {
+            SegmentedFindText(starts: chunks.map(\.sourceUTF16Range.lowerBound), texts: chunks.map(\.text))
+        }, then: then)
+    }
+
+    func markFindMatches(_ matches: [NSRange]) {
+        findMarks.mark(matches)
+        applyFindMarksToVisibleChunks()
+    }
+
+    func showFindMatch(at index: Int) {
+        findMarks.select(index)
+        guard let match = findMarks.currentMatch,
+              let chunk = virtualizedIndex?.chunks.firstIndex(where: { $0.sourceUTF16Range.contains(match.location) })
+        else { return }
+        virtualizedCollectionView.scrollToItem(at: IndexPath(item: chunk, section: 0), at: .centeredVertically, animated: false)
+        virtualizedCollectionView.layoutIfNeeded()
+        applyFindMarksToVisibleChunks()
+        if let cell = virtualizedCollectionView.cellForItem(at: IndexPath(item: chunk, section: 0)) as? FullScreenCodeChunkCell,
+           let chunks = virtualizedIndex?.chunks {
+            findMarks.reveal(in: virtualizedCollectionView, textView: cell.textView, chunk: chunks[chunk].sourceUTF16Range)
+        }
+    }
+
+    /// Installs the drawn chunks' text again, with the marks as they are now.
+    private func applyFindMarksToVisibleChunks() {
+        for path in virtualizedCollectionView.indexPathsForVisibleItems {
+            guard let cell = virtualizedCollectionView.cellForItem(at: path) as? FullScreenCodeChunkCell,
+                  let marked = findMarked(attributedChunkCache[path.item], chunk: path.item) else { continue }
+            cell.installAttributedText(marked)
+        }
+    }
+
+    /// A chunk's drawn text with Find's marks on it.
+    private func findMarked(_ text: NSAttributedString?, chunk: Int) -> NSAttributedString? {
+        guard let text, let chunks = virtualizedIndex?.chunks, chunks.indices.contains(chunk) else { return text }
+        return findMarks.marking(text, chunk: chunks[chunk].sourceUTF16Range)
     }
 }
 

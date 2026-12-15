@@ -16,7 +16,7 @@ import UIKit
 /// text changed, so inline players survive; a missing or denied file replaces
 /// stale text.
 @MainActor
-final class FileViewerViewController: UIViewController, NavigationBarHiding {
+final class FileViewerViewController: UIViewController, NavigationBarHiding, FindHosting {
     struct Configuration {
         let workspaceId: String
         var worktreeId: String? = nil
@@ -206,6 +206,16 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
 #endif
     private lazy var previousFileItem = makeAdjacentItem(.previous)
     private lazy var nextFileItem = makeAdjacentItem(.next)
+    /// Find for a page this viewer shows itself (a PDF); a reader offers its own.
+    private lazy var findItem: UIBarButtonItem = {
+        let item = UIBarButtonItem(
+            title: ReaderBarAction.find.label,
+            image: UIImage(systemName: ReaderBarAction.find.systemImage),
+            primaryAction: UIAction { [weak self] _ in self?.performFind(forward: nil) }
+        )
+        item.accessibilityIdentifier = "fileViewer.find.button"
+        return item
+    }()
     private let stashButton = ReviewCommentStashFloatingButton()
 
     // Bar items, kept while their inputs hold.
@@ -242,6 +252,23 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
     }
 
     var fileAccess: FileViewerFileAccess { configuration.fileAccess }
+
+    var findableContent: (any FindableContent)? { pageView.findableContent }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        claimFindFocus()
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        canPerformFind(action) ?? super.canPerformAction(action, withSender: sender)
+    }
+
+    override func find(_ sender: Any?) { performFind(forward: nil) }
+    override func findNext(_ sender: Any?) { performFind(forward: true) }
+    override func findPrevious(_ sender: Any?) { performFind(forward: false) }
 
     // MARK: Lifecycle
 
@@ -489,6 +516,8 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding {
         // only this viewer read.
         let readerSharesText: Bool = if holder == .reader, case .text = content { true } else { false }
         if !readerSharesText, let share = shareBarItem() { offers[.share] = [share] }
+        // A page the viewer mounts itself finds through its own bar.
+        if holder == .viewer, offers[.find] == nil, findableContent != nil { offers[.find] = [findItem] }
         return (offers, menu)
     }
 

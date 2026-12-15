@@ -112,6 +112,20 @@ final class BrowserPaneUITests: XCTestCase, PreviewUITestCase {
         attachScreenCapture("web-link-after-fold-portrait")
     }
 
+    /// One ⌘F on a page opened in a pane shows the find bar.
+    func testOneCommandFOpensFindOverThePage() throws {
+        try startPages()
+        openChat(orientation: .landscapeLeft)
+        openFromLauncher(pages.url("one").absoluteString)
+        XCTAssertTrue(app.webViews.staticTexts["First fixture page"].waitUntilExists(timeout: 15), "The page loaded")
+        // The shell's own search fields are there already: the find bar adds one.
+        let fields = app.searchFields.count
+        app.typeKey("f", modifierFlags: .command)
+        let opened = waitFor(app.searchFields.count > fields)
+        attachScreenCapture("browser-command-f-once")
+        XCTAssertTrue(opened, "one ⌘F opens the find bar over the page")
+    }
+
     /// The launcher's Web Page opens a typed address; Back, Forward, the
     /// address field and the grip's Close Pane work on it.
     func testTheLauncherOpensAPageAndTheBarGoesBackAndForward() throws {

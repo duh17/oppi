@@ -3,7 +3,7 @@ import UIKit
 /// A full-screen reader body: the view `FullScreenCodeContent.makeFullScreenBody`
 /// builds and `FullScreenCodeViewController` installs under its chrome. Each
 /// requirement is a question the controller asks the installed body, even when
-/// only one body answers it (Outline and Find are the Markdown body's); the
+/// only one body answers it (Outline is the Markdown body's); the
 /// extension below gives every other body the empty answer, so asking needs no
 /// cast to a concrete body.
 @MainActor
@@ -64,11 +64,6 @@ protocol ReaderBody: UIView {
     /// Lists the headings, presented from `sourceItem`; choosing one scrolls to it.
     func presentOutline(from host: UIViewController, sourceItem: UIBarButtonItem)
 
-    /// Whether the body finds text in its whole document (the system find bar).
-    var supportsFind: Bool { get }
-
-    func presentFind()
-
     /// Room past the document's last line, so it can scroll clear of the
     /// floating controls the reader and its host draw over the bottom corners.
     func setBottomContentInset(_ inset: CGFloat)
@@ -113,10 +108,6 @@ extension ReaderBody {
     }
 
     func presentOutline(from host: UIViewController, sourceItem: UIBarButtonItem) {}
-
-    var supportsFind: Bool { false }
-
-    func presentFind() {}
 
     func setBottomContentInset(_ inset: CGFloat) {}
 

@@ -1,7 +1,7 @@
 import PDFKit
 import UIKit
 
-/// A PDF in a vertical, continuous `PDFView`.
+/// A PDF in a vertical, continuous `PDFView`, which Find searches.
 final class PDFFileRenderer: FileRenderer {
     private let data: Data
     private let file: FileRenderInput
@@ -38,6 +38,7 @@ final class PDFFileRenderer: FileRenderer {
         pdf.displayDirection = .vertical
         pdf.backgroundColor = .clear
         pdf.documentAwaitingSize = document
+        pdf.isFindInteractionEnabled = true
         pdf.accessibilityIdentifier = "fileViewer.pdf"
         if let selection = host.readerSelectionContext {
             pdf.reviewCommentRouter = selection.dispatcher
@@ -51,9 +52,12 @@ final class PDFFileRenderer: FileRenderer {
         pdf.translatesAutoresizingMaskIntoConstraints = false
         page.addSubview(pdf)
         let safe = page.safeAreaLayoutGuide
+        // The page ends at the keyboard (with Find's bar on it), so Find's
+        // scroll to a match lands above them; without one it runs to the bottom edge.
+        page.keyboardLayoutGuide.usesBottomSafeArea = false
         NSLayoutConstraint.activate([
             pdf.topAnchor.constraint(equalTo: safe.topAnchor),
-            pdf.bottomAnchor.constraint(equalTo: page.bottomAnchor),
+            pdf.bottomAnchor.constraint(equalTo: page.keyboardLayoutGuide.topAnchor),
             pdf.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
             pdf.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
         ])

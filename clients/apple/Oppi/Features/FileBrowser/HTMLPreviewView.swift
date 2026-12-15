@@ -199,6 +199,8 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         wv.backgroundColor = .clear
         wv.scrollView.backgroundColor = .clear
         wv.configureReviewCommentRouter(reviewCommentRouter, sourceContext: sourceContext)
+        // The reader's page: Find searches it.
+        wv.isFindInteractionEnabled = true
         self.webView = wv
         self.pickController = HTMLDOMPickController(webView: wv)
 

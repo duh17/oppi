@@ -1058,6 +1058,29 @@ final class FullScreenReviewCommentTextView: UITextView, ReviewCommentSourceLine
         }
     }
 
+    /// Find shows its match here: with room around it, clear of the keyboard
+    /// and the find bar riding on it. A view that does not scroll (its reader's
+    /// page scrolls it) moves that page instead.
+    override func scrollRangeToVisible(_ range: UITextRange, inDocument document: (any NSCopying & NSObjectProtocol)?) {
+        var page: UIView? = isScrollEnabled && !isScrollingOnlyForSizing ? self : superview
+        while let view = page, !((view as? UIScrollView)?.isScrollEnabled ?? false) { page = view.superview }
+        guard let scroller = page as? UIScrollView else { return }
+        var rect = convert(firstRect(for: range), to: scroller).insetBy(dx: -24, dy: -80)
+        // The guide's frame is in the scroller's bounds, which move as it scrolls.
+        let covered = scroller.bounds.maxY - scroller.keyboardLayoutGuide.layoutFrame.minY
+        if covered > 0 { rect.size.height += covered }
+        scroller.scrollRectToVisible(rect, animated: true)
+    }
+
+    /// Find selects the match it shows. Its marks clear as a new search starts
+    /// and as Find ends: the selection goes with them, so a search that finds
+    /// nothing leaves no old match selected.
+    override func clearAllDecoratedFoundText() {
+        super.clearAllDecoratedFoundText()
+        guard selectedRange.length > 0 else { return }
+        selectedRange = NSRange(location: selectedRange.location, length: 0)
+    }
+
     override init(frame: CGRect, textContainer: NSTextContainer?) {
         super.init(frame: frame, textContainer: textContainer)
         addInteraction(reviewCommentEditMenuInteraction)
@@ -1336,7 +1359,10 @@ final class FullScreenReviewCommentTextView: UITextView, ReviewCommentSourceLine
         let hasRawSelection = selectedRange.location != NSNotFound
             && selectedRange.length > 0
             && NSMaxRange(selectedRange) <= (attributedText?.string ?? text ?? "" as String).utf16.count
-        guard window != nil, hasRawSelection else {
+        // Find marks its match by selecting it: a menu over it would take the
+        // focus from the find bar and close it.
+        let isFinding = findInteraction?.isFindNavigatorVisible == true
+        guard window != nil, hasRawSelection, !isFinding else {
             currentEditMenuTargetRect = nil
             reviewCommentEditMenuInteraction.dismissMenu()
             return

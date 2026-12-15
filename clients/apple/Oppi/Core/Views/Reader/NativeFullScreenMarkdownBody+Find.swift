@@ -13,8 +13,6 @@ struct ReaderFindState {
     /// The segment and range of the current match. The one source of its mark:
     /// every cell shown takes its mark from this (`findMark(forSegment:)`).
     var marked: (segment: MarkdownReaderSegmentID, range: NSRange)?
-    /// The reader arrived and has not yet become the first responder.
-    var wantsFocus = false
     /// Extra room under the page while the keyboard and find bar cover its end.
     var keyboardInset: CGFloat = 0
     /// Where the keyboard (with the find bar on it) stands, in the reader's
@@ -27,8 +25,12 @@ struct ReaderFindState {
     var current: ReaderFindMatch?
 }
 
-extension NativeFullScreenMarkdownBody: UIFindInteractionDelegate {
+/// Find searches the whole document, folded sections included
+/// (`ReaderFindSession`); a reader's tool output, with no file behind it, has none.
+extension NativeFullScreenMarkdownBody: UIFindInteractionDelegate, FindableContent {
     var supportsFind: Bool { offersHeadingNavigation }
+
+    var activeFindInteraction: UIFindInteraction? { findState.interaction }
 
     func installFindInteraction() {
         guard supportsFind, findState.interaction == nil else { return }
@@ -76,12 +78,6 @@ extension NativeFullScreenMarkdownBody: UIFindInteractionDelegate {
         findState.keyboardInset = overlap
     }
 
-    func presentFind() {
-        // The find bar rides on the first responder.
-        becomeFirstResponder()
-        findState.interaction?.presentFindNavigator(showingReplace: false)
-    }
-
     func updateFindResultCount() {
         findState.interaction?.updateResultCount()
     }
@@ -101,36 +97,9 @@ extension NativeFullScreenMarkdownBody: UIFindInteractionDelegate {
         updateFindKeyboardInset()
     }
 
-    // MARK: ⌘F and its neighbours
-
+    /// The find bar rides on the first responder (`presentFind`). ⌘F, ⌘G and
+    /// ⇧⌘G reach this body through its screen (`FindHosting`).
     override var canBecomeFirstResponder: Bool { supportsFind || super.canBecomeFirstResponder }
-
-    /// The find command goes to the first responder, and nothing in a reader
-    /// is one until a text view is touched: take it, so ⌘F works on arrival.
-    /// The reader is not yet in a visible window when it moves into one, so the
-    /// claim is tried again as it lays out, until it holds. Never from a field
-    /// someone is typing in (the composer beside the reader).
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        findState.wantsFocus = window != nil && supportsFind
-        claimFindFocusIfWanted()
-    }
-
-    func claimFindFocusIfWanted() {
-        guard findState.wantsFocus, window != nil, !bounds.isEmpty else { return }
-        if isFirstResponder || isTypingElsewhere || becomeFirstResponder() { findState.wantsFocus = false }
-    }
-
-    private var isTypingElsewhere: Bool {
-        guard let window, let current = window.firstResponderDescendant else { return false }
-        return current is UITextInput && !current.isDescendant(of: self)
-    }
-
-    override func find(_ sender: Any?) { presentFind() }
-
-    override func findNext(_ sender: Any?) { findState.interaction?.findNext() }
-
-    override func findPrevious(_ sender: Any?) { findState.interaction?.findPrevious() }
 
     // MARK: Index
 

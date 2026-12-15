@@ -73,9 +73,11 @@ extension ReaderBarAction {
     /// has, exhaustive with no `default`, so a new `FullScreenCodeContent` case
     /// has to answer here.
     ///
-    /// `hasOutline` and `supportsFind` come from the installed body
-    /// (`ReaderBody`): a Markdown file lists an Outline once it finds headings,
-    /// and a Markdown tool output, which has no file behind it, has neither.
+    /// `hasOutline` comes from the installed body (`ReaderBody`): a Markdown
+    /// file lists an Outline once it finds headings, and a Markdown tool
+    /// output, which has no file behind it, has none. `supportsFind` says the
+    /// body carries content the system find bar searches (`findableContent`),
+    /// whatever kind it is.
     /// Edit, Previous and Next File, and the side rail's Annotate and Staged
     /// Comments are not here: the screen that hosts the reader offers those for
     /// the file it shows.
@@ -85,11 +87,17 @@ extension ReaderBarAction {
         hasOutline: Bool,
         supportsFind: Bool
     ) -> Set<Self> {
+        var actions = contentActions(in: content, hasOutline: hasOutline)
+        if supportsFind { actions.insert(.find) }
+        return actions
+    }
+
+    @MainActor
+    private static func contentActions(in content: FullScreenCodeContent, hasOutline: Bool) -> Set<Self> {
         switch content {
         case .markdown, .orgMode:
             var actions: Set<Self> = [.copy, .share, .sourceToggle, .viewingOptions]
             if hasOutline { actions.insert(.outline) }
-            if supportsFind { actions.insert(.find) }
             return actions
         case .code:
             // A file too large to highlight opens as its plain text, with a way
@@ -105,7 +113,7 @@ extension ReaderBarAction {
                 ? [.copy, .share, .sourceToggle, .viewingOptions]
                 : [.copy, .share, .viewingOptions]
         case .terminal:
-            return [.find, .copy, .share, .viewingOptions]
+            return [.copy, .share, .viewingOptions]
         case .document(let family):
             // A map ignores reader preferences, so it has no Viewing Options.
             return family.readerFamily == nil
@@ -121,7 +129,7 @@ extension ReaderBarAction {
         case .plainText, .thinking, .graphviz, .markdownTable, .notebook:
             return [.copy, .share, .viewingOptions]
         case .liveSource(let trace, _):
-            return available(in: trace.snapshot.readerContent, hasOutline: hasOutline, supportsFind: supportsFind)
+            return contentActions(in: trace.snapshot.readerContent, hasOutline: hasOutline)
         }
     }
 

@@ -70,30 +70,62 @@ final class LiveKeyboardCommandSurface {
 
     // MARK: Find
 
-    /// The front screen's search: the one that is active, else the first.
-    private var frontSearch: (search: UISearchController, screen: UIViewController)? {
-        guard isInteractive else { return nil }
-        // The window's panes come first, as they hold the focus: the focused leaf's
-        // screen, then the other leaf's (a Files panel beside a chat that has no
-        // search of its own, which `FrontScreens` does not reach: the panel's
-        // browser is a child it descends into). A drawer's or split view's sidebar
-        // search answers only when no pane has one.
+    /// The screens Find asks, in order: the focused pane's screen first, then
+    /// the other leaves' (a Files panel beside a chat that has no search of its
+    /// own, which `FrontScreens` does not reach: the panel's browser is a child
+    /// it descends into). A drawer's or split view's sidebar answers only when
+    /// no pane does.
+    private var findScreens: [UIViewController] {
+        guard isInteractive else { return [] }
         var screens = FrontScreens.screens(in: window)
         if topPresented == nil {
             screens.insert(contentsOf: Router.paneScreens(in: window), at: 0)
             if let focused = Router.focusedScreen(in: window) { screens.insert(focused, at: 0) }
         }
-        let searches = screens.compactMap { screen in
-            ScreenSearchController.search(on: screen).map { (search: $0, screen: screen) }
-        }
-        return searches.first { $0.search.isActive } ?? searches.first
+        return screens
     }
 
-    /// The system Find, for a search bar in front. A bar scrolled out of sight
-    /// is brought back and focused, so Find is available whenever a screen has one.
+    /// What the system Find opens.
+    @MainActor
+    enum FindTarget {
+        /// A screen's search bar, brought back and focused if it scrolled out of sight.
+        case search(UISearchController, on: UIViewController)
+        /// Content a screen shows (`FindHosting`: a file, a page).
+        case content(any FindableContent)
+
+        func run() {
+            switch self {
+            case .search(let search, let screen): ScreenSearchController.begin(search, on: screen)
+            case .content(let content): content.presentFind()
+            }
+        }
+    }
+
+    /// The target of the first of `screens` that has one. A screen answers
+    /// with the search the person is in, else the content it shows (a file
+    /// pane beside the focused chat holds the chat's), else its search bar: so
+    /// the focused pane's search bar wins over a file in the other pane.
+    static func findTarget(in screens: [UIViewController]) -> FindTarget? {
+        for screen in screens {
+            let search = ScreenSearchController.search(on: screen)
+            if let search, search.isActive { return .search(search, on: screen) }
+            if let content = screen.shownFindableContent { return .content(content) }
+            if let search { return .search(search, on: screen) }
+        }
+        return nil
+    }
+
+    /// The system Find, in the first screen that answers (`findTarget`).
     func find() -> (@MainActor () -> Void)? {
-        guard let (search, screen) = frontSearch else { return nil }
-        return { ScreenSearchController.begin(search, on: screen) }
+        guard let target = Self.findTarget(in: findScreens) else { return nil }
+        return { target.run() }
+    }
+
+    /// Find Next or Find Previous, in the content of the first screen that shows some.
+    func findAgain(forward: Bool) -> (@MainActor () -> Void)? {
+        guard let content = findScreens.lazy.compactMap(\.shownFindableContent).first,
+              let interaction = content.activeFindInteraction else { return nil }
+        return { forward ? interaction.findNext() : interaction.findPrevious() }
     }
 
     // MARK: Commands
@@ -212,7 +244,7 @@ final class LiveKeyboardCommandSurface {
     /// makes, so it asks as it does there; an alert is not closed from the keyboard.
     private func close() -> (@MainActor () -> Void)? {
         guard isInteractive else { return nil }
-        if let (search, _) = frontSearch, search.isActive {
+        if let search = findScreens.lazy.compactMap(ScreenSearchController.search(on:)).first(where: \.isActive) {
             return { Router.endSearch(search) }
         }
         if let presented = topPresented {

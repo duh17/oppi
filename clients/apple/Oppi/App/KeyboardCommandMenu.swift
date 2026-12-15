@@ -103,16 +103,27 @@ final class AppWindow: UIWindow {
 
     // MARK: Find
 
-    /// The system Edit > Find reaches the window when no focused text view
-    /// has a find of its own: it drives the search bar in front.
+    /// The system Edit > Find, Find Next and Find Previous reach the window
+    /// when no focused view has a find of its own: they search the content in
+    /// front, or drive its search bar.
     override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
-        if action == #selector(UIResponder.find(_:)) {
-            return commandSurface?.find() != nil
+        switch action {
+        case #selector(UIResponder.find(_:)): commandSurface?.find() != nil
+        case #selector(UIResponder.findNext(_:)): commandSurface?.findAgain(forward: true) != nil
+        case #selector(UIResponder.findPrevious(_:)): commandSurface?.findAgain(forward: false) != nil
+        default: super.canPerformAction(action, withSender: sender)
         }
-        return super.canPerformAction(action, withSender: sender)
     }
 
     override func find(_ sender: Any?) {
         commandSurface?.find()?()
+    }
+
+    override func findNext(_ sender: Any?) {
+        commandSurface?.findAgain(forward: true)?()
+    }
+
+    override func findPrevious(_ sender: Any?) {
+        commandSurface?.findAgain(forward: false)?()
     }
 }

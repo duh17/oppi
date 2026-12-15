@@ -176,6 +176,66 @@ struct NativeFullScreenTerminalWindowTests {
         #expect(copied == "working 100%\n")
     }
 
+    /// With the find bar showing, new output drops the marks without searching
+    /// or scrolling; the next Next searches the new output, and a search after
+    /// the output grows into chunks finds every match in them.
+    @Test func findAfterTheOutputChangesSearchesTheNewOutput() async throws {
+        let body = NativeFullScreenTerminalBody(content: "alpha needle\n", command: nil, isStreaming: true,
+            palette: ThemeRuntimeState.currentThemeID().palette,
+            reviewCommentSelectionRouter: nil, reviewCommentSourceContext: nil)
+        let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let root = UIViewController()
+        window.rootViewController = root
+        let previousKey = scene.keyWindow
+        window.makeKeyAndVisible()
+        defer {
+            hideTestWindow(window)
+            window.rootViewController = nil
+            previousKey?.makeKey()
+        }
+        body.frame = root.view.bounds
+        root.view.addSubview(body)
+        root.view.layoutIfNeeded()
+        let interaction = try #require(body.activeFindInteraction)
+        #expect(body.becomeFirstResponder())
+        interaction.presentFindNavigator(showingReplace: false)
+        let session = try #require(interaction.activeFindSession as? SegmentedFindSession)
+
+        // The search starts once its text is built off the main thread.
+        session.performSearch(query: "needle", options: nil)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { session.resultCount == 1 })
+        #expect(Self.marksNeedle(in: body))
+
+        body.apply(TerminalSnapshot(output: "alpha needle\nbeta needle\n", command: nil, isDone: false))
+        #expect(!Self.marksNeedle(in: body), "new output drops the old marks")
+        #expect(session.search == nil, "new output starts no search, so nothing scrolls")
+
+        session.highlightNextResult(in: .forward)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { session.resultCount == 2 },
+                "Next searches the new output")
+
+        let long = (0..<4_000).map { "line \($0) needle\n" }.joined()
+        body.apply(TerminalSnapshot(output: long, command: nil, isDone: false))
+        let chunked = await waitForMainActorCondition(timeout: .seconds(5)) {
+            (body.virtualizationDiagnosticsForTesting()?.chunkCount ?? 0) > 1
+        }
+        #expect(chunked)
+        session.performSearch(query: "needle", options: nil)
+        #expect(await waitForMainActorCondition(timeout: .seconds(5)) { session.resultCount == 4_000 },
+                "a search after the switch to chunks reads them")
+    }
+
+    /// Whether a shown text view marks a "needle" as a Find match.
+    private static func marksNeedle(in body: UIView) -> Bool {
+        textViews(in: body).contains { view in
+            let range = (view.textStorage.string as NSString).range(of: "needle")
+            return range.location != NSNotFound
+                && view.textStorage.attribute(.backgroundColor, at: range.location, effectiveRange: nil) != nil
+        }
+    }
+
     private static func visibleTextViews(in collection: UICollectionView) -> [UITextView] {
         collection.visibleCells.flatMap { textViews(in: $0) }
     }

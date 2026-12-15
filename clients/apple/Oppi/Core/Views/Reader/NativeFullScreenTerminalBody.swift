@@ -101,11 +101,15 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
 
     private var latestSnapshot: Frame
     private var renderedSnapshot: Frame?
-    private var renderedOutputText = ""
+    private var renderedOutputText = "" {
+        didSet { if renderedOutputText != oldValue { findContentDidChange() } }
+    }
     private var renderedOutputAttributedBase: NSAttributedString?
     private var stackWidthConstraint: NSLayoutConstraint?
     private var virtualizedSource = ""
-    private var virtualizedIndex: ANSIParser.TerminalChunkIndex?
+    private var virtualizedIndex: ANSIParser.TerminalChunkIndex? {
+        didSet { findContentDidChange() }
+    }
     private var virtualizedCommand: NSAttributedString?
     // Identity of the mounted index, not the serialized replay in progress.
     // Starting a replay must not invalidate paints for the still-visible index.
@@ -144,11 +148,10 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
         virtualizedCollectionView.isHidden ? standardTailFollowCoordinator : virtualizedTailFollowCoordinator
     }
 
-    /// Find's bar, made the first time Find opens.
-    var findInteraction: UIFindInteraction?
-    /// The match find shows, as a range of the whole output, and where it is marked now.
-    var findMatch: NSRange?
-    var findMarked: (view: UITextView, range: NSRange)?
+    /// Find's bar over the whole output (`SegmentedFindSession`).
+    private(set) var activeFindInteraction: UIFindInteraction?
+    private let findTextCache = FindTextCache<SegmentedFindText>()
+    private var findMarks = ChunkedFindMarks()
 
     private var sidecarSource: ToolOutputSidecarWindowSource?
     private var sidecarTerminalResolved = false
@@ -182,6 +185,9 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
 
         super.init(frame: .zero)
         setup()
+        let interaction = UIFindInteraction(sessionDelegate: self)
+        addInteraction(interaction)
+        activeFindInteraction = interaction
         tailFollowCoordinator.shouldAutoFollowTail = !initialSnapshot.isDone
         render(snapshot: initialSnapshot)
         startSidecarLoadingIfNeeded()
@@ -732,10 +738,8 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
         outputView.font = codeFont
         guard let attributedText = renderedOutputAttributedBase ?? outputView.attributedText,
               attributedText.length > 0 else { return }
-        outputView.attributedText = fullScreenAttributedCodeText(
-            from: attributedText,
-            font: codeFont
-        )
+        let text = fullScreenAttributedCodeText(from: attributedText, font: codeFont)
+        outputView.attributedText = findMarks.marking(text, chunk: 0 ..< text.length)
     }
 
     private func updateWrappingLayout() {
@@ -885,8 +889,7 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
                 )
                 cacheAttributedChunk(attributed, at: chunkIndex)
             }
-            cell.install(attributedChunkCache[chunkIndex])
-            applyFindMark(to: cell, chunk: chunkIndex)
+            cell.install(findMarked(attributedChunkCache[chunkIndex], chunk: chunkIndex))
         }
         return cell
     }
@@ -964,8 +967,7 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
                 if let cell = self.virtualizedCollectionView.cellForItem(
                     at: IndexPath(item: item, section: 0)
                 ) as? FullScreenTerminalChunkCell {
-                    cell.install(attributed)
-                    self.applyFindMark(to: cell, chunk: chunkIndex)
+                    cell.install(self.findMarked(attributed, chunk: chunkIndex))
                 }
             }
         }
@@ -1015,78 +1017,82 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
 
 // MARK: - Find
 
-extension NativeFullScreenTerminalBody {
+extension NativeFullScreenTerminalBody: SegmentedFindable {
     /// The output as find searches it: each part's displayed text and its UTF-16 start in the
     /// whole. One part while the output is one text view, one a chunk once it is virtualized.
-    var findSegments: [(start: Int, text: NSString)] {
-        guard let index = virtualizedIndex, !virtualizedCollectionView.isHidden else {
-            return [(0, outputView.textStorage.string as NSString)]
-        }
-        return index.chunks.map { ($0.displayedUTF16Range.lowerBound, ANSIParser.strip($0.rawText) as NSString) }
-    }
-
-    /// Scrolls to the match at `range` of the whole output and marks it; nil clears the mark. A
-    /// match the reader goes to stops it following the newest line.
-    func markFindMatch(_ range: NSRange?) {
-        if let marked = findMarked, NSMaxRange(marked.range) <= marked.view.textStorage.length {
-            marked.view.textStorage.removeAttribute(.backgroundColor, range: marked.range)
-        }
-        findMarked = nil
-        findMatch = range
-        guard let range else { return }
-        tailFollowCoordinator.shouldAutoFollowTail = false
-        let textView: UITextView
-        if let index = virtualizedIndex, !virtualizedCollectionView.isHidden {
-            guard let chunk = index.chunks.firstIndex(where: { $0.displayedUTF16Range.contains(range.location) }) else { return }
-            let item = IndexPath(item: virtualizedCommandItemCount + chunk, section: 0)
-            virtualizedCollectionView.scrollToItem(at: item, at: .centeredVertically, animated: false)
-            virtualizedCollectionView.layoutIfNeeded()
-            guard let cell = virtualizedCollectionView.cellForItem(at: item) as? FullScreenTerminalChunkCell else { return }
-            applyFindMark(to: cell, chunk: chunk)
-            textView = cell.textView
+    /// Built off the main thread once per output, so a long output is stripped once, not per keystroke.
+    func findText(then: @escaping @MainActor (SegmentedFindText) -> Void) {
+        if let index = virtualizedIndex {
+            let chunks = index.chunks
+            findTextCache.value(building: {
+                SegmentedFindText(
+                    starts: chunks.map(\.displayedUTF16Range.lowerBound),
+                    texts: chunks.map { ANSIParser.strip($0.rawText) }
+                )
+            }, then: then)
         } else {
-            guard NSMaxRange(range) <= outputView.textStorage.length else { return }
-            outputView.textStorage.addAttribute(.backgroundColor, value: findMarkColor, range: range)
-            findMarked = (outputView, range)
-            textView = outputView
+            let output = renderedOutputText
+            findTextCache.value(building: { SegmentedFindText(starts: [0], texts: [output]) }, then: then)
         }
-        guard let marked = findMarked, marked.view === textView else { return }
-        let glyphs = textView.layoutManager.glyphRange(forCharacterRange: marked.range, actualCharacterRange: nil)
-        let rect = textView.layoutManager.boundingRect(forGlyphRange: glyphs, in: textView.textContainer)
-            .offsetBy(dx: textView.textContainerInset.left, dy: textView.textContainerInset.top)
-        let scroller = activeTerminalScrollView
-        scroller.scrollRectToVisible(textView.convert(rect, to: scroller).insetBy(dx: -24, dy: -80), animated: true)
     }
 
-    /// Marks the current match in a chunk's cell when the match is in that chunk: again each time
-    /// the cell gets its text, which replaces the mark.
-    func applyFindMark(to cell: FullScreenTerminalChunkCell, chunk: Int) {
-        guard let match = findMatch, let index = virtualizedIndex, index.chunks.indices.contains(chunk) else { return }
-        let start = index.chunks[chunk].displayedUTF16Range.lowerBound
-        guard index.chunks[chunk].displayedUTF16Range.contains(match.location) else { return }
-        let local = NSRange(location: match.location - start, length: match.length)
-        guard NSMaxRange(local) <= cell.textView.textStorage.length else { return }
-        cell.textView.textStorage.addAttribute(.backgroundColor, value: findMarkColor, range: local)
-        findMarked = (cell.textView, local)
+    func markFindMatches(_ matches: [NSRange]) {
+        findMarks.mark(matches)
+        applyFindMarksToShownText()
     }
 
-    private var findMarkColor: UIColor { palette.ui.yellow.withAlphaComponent(0.45) }
+    /// The output changed under the marks, which no longer fit it: they go,
+    /// and the next search reads the new output. Nothing scrolls.
+    private func findContentDidChange() {
+        findTextCache.invalidate()
+        if !findMarks.matches.isEmpty { markFindMatches([]) }
+        (activeFindInteraction?.activeFindSession as? SegmentedFindSession)?.contentDidChange()
+    }
+
+    /// Scrolls to the match and marks it. A match the reader goes to stops it
+    /// following the newest line.
+    func showFindMatch(at index: Int) {
+        findMarks.select(index)
+        guard let match = findMarks.currentMatch else { return }
+        tailFollowCoordinator.shouldAutoFollowTail = false
+        guard let index = virtualizedIndex, !virtualizedCollectionView.isHidden else {
+            applyOutputFont()
+            findMarks.reveal(in: scrollView, textView: outputView, chunk: 0 ..< outputView.textStorage.length)
+            return
+        }
+        guard let chunk = index.chunks.firstIndex(where: { $0.displayedUTF16Range.contains(match.location) }) else { return }
+        let item = IndexPath(item: virtualizedCommandItemCount + chunk, section: 0)
+        virtualizedCollectionView.scrollToItem(at: item, at: .centeredVertically, animated: false)
+        virtualizedCollectionView.layoutIfNeeded()
+        applyFindMarksToShownText()
+        if let cell = virtualizedCollectionView.cellForItem(at: item) as? FullScreenTerminalChunkCell {
+            findMarks.reveal(in: virtualizedCollectionView, textView: cell.textView, chunk: index.chunks[chunk].displayedUTF16Range)
+        }
+    }
+
+    /// Installs the shown text again with the marks as they are now: the
+    /// output view's, or the drawn chunks'.
+    private func applyFindMarksToShownText() {
+        guard virtualizedIndex != nil, !virtualizedCollectionView.isHidden else {
+            applyOutputFont()
+            return
+        }
+        for path in virtualizedCollectionView.indexPathsForVisibleItems {
+            guard let chunk = chunkIndex(for: path.item),
+                  let text = attributedChunkCache[chunk],
+                  let cell = virtualizedCollectionView.cellForItem(at: path) as? FullScreenTerminalChunkCell else { continue }
+            cell.install(findMarked(text, chunk: chunk))
+        }
+    }
+
+    /// A chunk's drawn text with Find's marks on it.
+    private func findMarked(_ text: NSAttributedString?, chunk: Int) -> NSAttributedString? {
+        guard let text, let chunks = virtualizedIndex?.chunks, chunks.indices.contains(chunk) else { return text }
+        return findMarks.marking(text, chunk: chunks[chunk].displayedUTF16Range)
+    }
 }
 
 extension NativeFullScreenTerminalBody: ReaderBody {
-    var supportsFind: Bool { true }
-
-    func presentFind() {
-        if findInteraction == nil {
-            let interaction = UIFindInteraction(sessionDelegate: self)
-            addInteraction(interaction)
-            findInteraction = interaction
-        }
-        // The find bar rides on the first responder.
-        becomeFirstResponder()
-        findInteraction?.presentFindNavigator(showingReplace: false)
-    }
-
     func applyReaderPreferences(_ preferences: FullScreenReaderPreferences) {
         guard preferences != readerPreferences else { return }
         let textSizeChanged = preferences.textScale != readerPreferences.textScale

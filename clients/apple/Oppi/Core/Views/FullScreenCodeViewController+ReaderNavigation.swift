@@ -1,8 +1,26 @@
 import UIKit
 
 /// Find and Outline: the bar items a file reader shows, and what they do. The
-/// body owns both (`ReaderBody`); the reader only places the buttons.
-extension FullScreenCodeViewController {
+/// body owns both (its `findableContent`, `ReaderBody`); the reader only places
+/// the buttons.
+extension FullScreenCodeViewController: FindHosting {
+    var findableContent: (any FindableContent)? { installedBodyView?.findableContent }
+
+    override var canBecomeFirstResponder: Bool { true }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        claimFindFocus()
+    }
+
+    override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+        canPerformFind(action) ?? super.canPerformAction(action, withSender: sender)
+    }
+
+    override func find(_ sender: Any?) { performFind(forward: nil) }
+    override func findNext(_ sender: Any?) { performFind(forward: true) }
+    override func findPrevious(_ sender: Any?) { performFind(forward: false) }
+
     /// Find and Outline for the reader's bar, or the embedding screen's
     /// (`barOffers`), where `available` (`ReaderBarAction.available`) says the
     /// content and the installed body offer them.
@@ -12,9 +30,12 @@ extension FullScreenCodeViewController {
     ) -> [ReaderBarAction: [UIBarButtonItem]] {
         var items: [ReaderBarAction: [UIBarButtonItem]] = [:]
         if available.contains(.find) {
-            let find = railItem(symbol: "magnifyingglass", title: String(localized: "Find"), action: #selector(showFind))
+            // One item for every bar pass: a pass that runs as the button is
+            // touched (a pane taking focus) keeps the touched button and its tap.
+            let find = findBarItem ?? railItem(symbol: "magnifyingglass", title: String(localized: "Find"), action: #selector(showFind))
             find.accessibilityIdentifier = "fileViewer.find.button"
             find.tintColor = palette.ui.fgDim
+            findBarItem = find
             items[.find] = [find]
         }
         outlineBarItem = nil
@@ -45,7 +66,7 @@ extension FullScreenCodeViewController {
     }
 
     @objc private func showFind() {
-        installedBodyView?.presentFind()
+        performFind(forward: nil)
     }
 
     @objc private func showOutline() {

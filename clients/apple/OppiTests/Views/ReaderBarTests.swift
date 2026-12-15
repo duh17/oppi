@@ -164,13 +164,6 @@ struct ReaderBarAvailabilityTests {
         ], "its Source is code, which does")
     }
 
-    /// Command output keeps Find, which searches the whole terminal read.
-    @Test func commandOutputKeepsFind() {
-        #expect(available(.terminal(content: "$ make\n", command: "make", trace: nil, sidecarSource: nil)) == [
-            .find, .copy, .share, .viewingOptions,
-        ])
-    }
-
     /// A map and a rendered diagram ignore reader preferences, so they have no
     /// Viewing Options; both still show their Source.
     @Test func aMapAndADiagramHaveNoViewingOptions() {

@@ -107,8 +107,8 @@ final class FullScreenCodeViewController: UIViewController {
     private var completeRawText: String?
     private var rawSidecarTask: Task<Void, Never>?
     private var copyButton: UIBarButtonItem?
-    /// The reader's Outline bar item, the popover's anchor (`FullScreenCodeViewController+ReaderNavigation`).
-    var outlineBarItem: UIBarButtonItem?
+    /// The reader's Outline (the popover's anchor) and Find bar items (`FullScreenCodeViewController+ReaderNavigation`).
+    var outlineBarItem: UIBarButtonItem?, findBarItem: UIBarButtonItem?
     private weak var viewingOptionsController: FullScreenViewingOptionsController?
     private(set) weak var contentHostController: UIViewController?
     private var viewingOptionsBarItem: UIBarButtonItem?
@@ -706,7 +706,7 @@ final class FullScreenCodeViewController: UIViewController {
             showing: content.bodyContent(showingSource: showSource, completeRaw: completeRawText),
             of: content,
             hasOutline: installedBodyView?.hasOutline == true,
-            supportsFind: installedBodyView?.supportsFind == true
+            supportsFind: findableContent != nil
         )
         var offers = makeReaderNavigationItems(palette: palette, available: available)
             .merging(hostOffers) { own, _ in own }
