@@ -1,1 +1,0 @@
-- **Client:** Jump to bottom in a long chat lands on the last row, also while a turn is running, instead of stopping short of it.

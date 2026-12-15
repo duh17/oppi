@@ -1,1 +1,0 @@
-- **Client:** Pulling down a plugin page in a chat drawer no longer fires pull-to-refresh and its haptic over and over. Drawer pages update live and have no pull-to-refresh; full-screen and pane plugin pages keep it.

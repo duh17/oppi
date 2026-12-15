@@ -16,6 +16,47 @@ To write an entry, see [Changelog fragments](changelog/README.md).
 ## [Unreleased]
 <!-- Entries for the next release are fragments in changelog/; the release cut moves them here. Don't add entries to this section. -->
 
+## [0.60.0] - 2026-12-15
+
+Target: iOS `1.2.1` Build `65`, `oppi-server@0.60.0`, and `oppi-mirror@0.60.0` (Pi and pi-durable 1.10.0).
+
+Cohere Nano dictation re-reads each phrase when you pause, keeps its live words grey until the final pass, stops transcribing in pauses and makes up fewer words over background noise, and the ready haptic comes as soon as the microphone delivers audio. Session rows are denser, photos line up with your Chat-style bubble, and jump to bottom reaches the end of long chats. Plugins can add their own slash commands, Rex panes wait for Oppi's own Tailscale instead of falling back to SSH, a fresh server on a tailnet with HTTPS certificates pairs over Tailscale by itself, and the server runs on Pi 1.10.0.
+
+### Added
+
+- **Server:** Plugins can declare slash commands (`defineCommand` in `oppi/v1`). A durable session lists its plugins' commands in the composer and expands `/name args` into the prompt the plugin returns. The built-in plugins declare none, so a command such as `/handoff` comes from your own plugin.
+
+### Changed
+
+- **Client:** In the Chat style, photos on your messages line up with your bubble's right edge. One photo shows larger; several share a row that scrolls sideways from the right when they do not fit.
+- **Client:** While Cohere Nano dictates, the words it adds show in soft grey with no blue box; the final pass turns them solid and marks the words it changed. Apple's on-device engine keeps its blue box.
+- **Client:** Cohere dictation re-reads each phrase when you pause: it replaces that phrase's live words with a fuller pass and turns it solid, while later words stay draft. Stop still runs the final pass over the whole take.
+- **Client:** Cohere Nano stops transcribing during pauses in speech and keeps the first words after one, makes up fewer words over background noise, and writes no Japanese or Korean letters into live text unless the take's languages include Japanese or Korean.
+- **Client:** The dictation ready haptic comes as soon as the microphone delivers its first audio, instead of after at least 100 ms.
+- **Compatibility:** The installer now refuses `oppi-server` older than 0.57.0, the app's floor, instead of 0.54.0.
+- **Docs:** Get started now leads with the Tailscale quick path, puts same Wi-Fi and its restart second, explains the app's **Enter manually → Link** field, and lists `openssl`, Linux lingering, and the iOS Local Network setting.
+- **Server:** `oppi extensions disable` on one of your plugins now unloads its code until re-enabled. A plugin that crashes the server is turned off on restart with a push alert and `/server/info` warning, Agents naming held-back plugins refuse to start, and `OPPI_SAFE_MODE=1 oppi serve` skips your plugins.
+- **Server:** Runs on Pi 1.10.0, adding GPT-6.3 Astra (`gpt-6.3-astra`) on OpenAI and OpenAI Codex. Code mode no longer waits for MCP servers that are still connecting: a call waits for the server it names. Extensions no longer see the previous model after a switch; `AGENTS.md` files and extensions no longer load twice.
+- **Client:** Session rows show the time and status at the cost line's size and have less padding, so the list shows more sessions.
+- **Client:** Terminal **Dictate** now collects speech in a growing bubble above the bar with final-pass highlights, **Show**, and **Undo**, instead of typing into the shell while you speak. After stopping, tap **Insert** (no Return), **Send**, **Copy**, or dismiss with **Undo** ([Terminal](docs/terminal.md#type-and-touch)).
+- **Client:** What's New shows once per page: a later TestFlight build that keeps the same page does not show it again.
+- **Server:** Oppi-managed worktrees now inherit the saved project trust decision of their workspace's main checkout instead of asking again. When a session starts untrusted and skips protected project resources, it shows a session warning listing what was not loaded. See [Project trust](docs/mcp.md#project-trust).
+
+### Fixed
+
+- **Server:** A code-mode script in a durable session can call `ask`. The one-ask-per-turn rule applies only to the model's own calls, so each script call shows its own card.
+- **Client:** Pulling down a plugin page in a chat drawer no longer fires pull-to-refresh and its haptic over and over. Drawer pages update live and have no pull-to-refresh; full-screen and pane plugin pages keep it.
+- **Server:** `oppi config set` prints the restart hint for settings that need one in human output too, and every message that points at `oppi config set host 0.0.0.0` now includes `oppi server restart`.
+- **Server:** `oppi doctor` fails when no address a phone can use exists (no `host`, no `publicUrl`, and no Tailscale HTTPS name on a bind that serves the tailnet), with the same exact steps `oppi pair` gives. A loopback bind no longer claims a `*.ts.net` address, and a server with paired devices warns instead of failing because they keep the address they paired on.
+- **Server:** The installer shows the pairing QR only when `oppi pair` can mint one, otherwise the exact steps. On Linux, only an SSH-only install with no local session fails for lingering; every other install warns with the same `loginctl enable-linger` command. `oppi server install` warns instead of aborting when Tailscale is down and its saved certificate is unusable.
+- **Client:** Jump to bottom in a long chat lands on the last row, also while a turn is running, instead of stopping short of it.
+- **Server:** Pi `enabledModels` patterns now scope only the providers they name. Models from a provider without a matching pattern, such as one connected after the patterns were set, appear in the model picker and can be selected without editing Pi settings. A new session starts on Pi's starred default when its provider is one of them.
+- **Client:** Opening a Rex pane on a saved host whose Rex serves on Tailscale waits a few seconds for Oppi's own Tailscale to connect, instead of falling back to SSH and Face ID, as it did after returning to the app.
+- **Server:** Server dictation keeps more of a long take. xAI no longer repeats words or drops the start of a take, a lost xAI or Yuwp connection keeps what was already heard, OpenAI-compatible uploads retry brief errors, and Chinese and Japanese pieces join without stray spaces.
+- **Client:** Session rows draw a saved Agent's Genmoji or imported picture on the first frame again, including after a relaunch, a reconnect, or returning to the app, instead of showing the person symbol until it loads.
+- **Server:** A fresh server on a tailnet with HTTPS Certificates on enables `tls.mode=tailscale` by itself and `oppi pair` gives a `*.ts.net` invite. A server still on the self-signed mode its first run chose switches on a later start once certificates are on, on the default bind with no device paired or invite pending. A mode you set, or a paired device, stays.
+- **Client:** The in-app Tailscale connection is now built with Go 1.27.5 and an updated `golang.org/x/net`, fixing published security advisories in Go's `net/http`, `encoding/json` and `mime/multipart` and in IDNA handling.
+
 ## [0.59.0] - 2026-12-10
 
 Target: iOS `1.2` Build `63` (the first App Store release), `oppi-server@0.59.0`, and `oppi-mirror@0.59.0` (Pi and pi-durable 1.9.1).

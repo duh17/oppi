@@ -1,1 +1,0 @@
-- **Client:** The in-app Tailscale connection is now built with Go 1.27.5 and an updated `golang.org/x/net`, fixing published security advisories in Go's `net/http`, `encoding/json` and `mime/multipart` and in IDNA handling.

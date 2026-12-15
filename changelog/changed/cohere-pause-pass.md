@@ -1,1 +1,0 @@
-- **Client:** Cohere dictation re-reads each phrase when you pause: it replaces that phrase's live words with a fuller pass and turns it solid, while later words stay draft. Stop still runs the final pass over the whole take.

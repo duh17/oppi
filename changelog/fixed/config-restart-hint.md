@@ -1,1 +1,0 @@
-- **Server:** `oppi config set` prints the restart hint for settings that need one in human output too, and every message that points at `oppi config set host 0.0.0.0` now includes `oppi server restart`.

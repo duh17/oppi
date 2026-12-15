@@ -1,1 +1,0 @@
-- **Server:** Pi `enabledModels` patterns now scope only the providers they name. Models from a provider without a matching pattern, such as one connected after the patterns were set, appear in the model picker and can be selected without editing Pi settings. A new session starts on Pi's starred default when its provider is one of them.

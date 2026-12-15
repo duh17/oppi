@@ -1,1 +1,0 @@
-- **Server:** The installer shows the pairing QR only when `oppi pair` can mint one, otherwise the exact steps. On Linux, only an SSH-only install with no local session fails for lingering; every other install warns with the same `loginctl enable-linger` command. `oppi server install` warns instead of aborting when Tailscale is down and its saved certificate is unusable.

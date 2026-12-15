@@ -1,1 +1,0 @@
-- **Server:** `oppi extensions disable` on one of your plugins now unloads its code until re-enabled. A plugin that crashes the server is turned off on restart with a push alert and `/server/info` warning, Agents naming held-back plugins refuse to start, and `OPPI_SAFE_MODE=1 oppi serve` skips your plugins.

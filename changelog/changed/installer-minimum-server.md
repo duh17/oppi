@@ -1,1 +1,0 @@
-- **Compatibility:** The installer now refuses `oppi-server` older than 0.57.0, the app's floor, instead of 0.54.0.

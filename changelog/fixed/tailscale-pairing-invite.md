@@ -1,1 +1,0 @@
-- **Server:** A fresh server on a tailnet with HTTPS Certificates on enables `tls.mode=tailscale` by itself and `oppi pair` gives a `*.ts.net` invite. A server still on the self-signed mode its first run chose switches on a later start once certificates are on, on the default bind with no device paired or invite pending. A mode you set, or a paired device, stays.

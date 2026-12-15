@@ -1,1 +1,0 @@
-- **Client:** Session rows draw a saved Agent's Genmoji or imported picture on the first frame again, including after a relaunch, a reconnect, or returning to the app, instead of showing the person symbol until it loads.
