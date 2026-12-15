@@ -1,0 +1,1 @@
+- **Server:** Plugins can declare slash commands (`defineCommand` in `oppi/v1`). A durable session lists its plugins' commands in the composer and expands `/name args` into the prompt the plugin returns. The built-in plugins declare none, so a command such as `/handoff` comes from your own plugin.

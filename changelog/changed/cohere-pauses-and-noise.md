@@ -1,0 +1,1 @@
+- **Client:** Cohere Nano stops transcribing during pauses in speech and keeps the first words after one, makes up fewer words over background noise, and writes no Japanese or Korean letters into live text unless the take's languages include Japanese or Korean.

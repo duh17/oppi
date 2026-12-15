@@ -1,0 +1,1 @@
+- **Client:** The dictation ready haptic comes as soon as the microphone delivers its first audio, instead of after at least 100 ms.

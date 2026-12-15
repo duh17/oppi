@@ -1,0 +1,1 @@
+- **Client:** What's New shows once per page: a later TestFlight build that keeps the same page does not show it again.

@@ -1,0 +1,1 @@
+- **Client:** In the Chat style, photos on your messages line up with your bubble's right edge. One photo shows larger; several share a row that scrolls sideways from the right when they do not fit.

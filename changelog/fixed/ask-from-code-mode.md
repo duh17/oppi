@@ -1,0 +1,1 @@
+- **Server:** A code-mode script in a durable session can call `ask`. The one-ask-per-turn rule applies only to the model's own calls, so each script call shows its own card.

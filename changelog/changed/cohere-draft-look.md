@@ -1,0 +1,1 @@
+- **Client:** While Cohere Nano dictates, the words it adds show in soft grey with no blue box; the final pass turns them solid and marks the words it changed. Apple's on-device engine keeps its blue box.

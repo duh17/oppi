@@ -1,0 +1,1 @@
+- **Client:** Session rows show the time and status at the cost line's size and have less padding, so the list shows more sessions.

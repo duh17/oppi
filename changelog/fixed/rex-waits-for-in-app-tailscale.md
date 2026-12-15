@@ -1,0 +1,1 @@
+- **Client:** Opening a Rex pane on a saved host whose Rex serves on Tailscale waits a few seconds for Oppi's own Tailscale to connect, instead of falling back to SSH and Face ID, as it did after returning to the app.

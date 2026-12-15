@@ -8,7 +8,7 @@ enum WhatsNewManager {
     /// once to a user upgrading from an earlier build; later TestFlight builds
     /// that keep the same page do not show it again. `scripts/release/preflight.ts`
     /// checks it against `release/intent.json`.
-    static let releaseBuild = 63
+    static let releaseBuild = 65
 
     /// Current marketing version plus build number from the bundle.
     static var currentVersion: String {
@@ -116,34 +116,33 @@ final class WhatsNewViewController: UIViewController, RouterModalContainer {
     private var rows: [FeatureRow] = []
     private var hasAppeared = false
 
-    /// Build 63 · Changes since Build 62. The server row shows only where both
-    /// Oppi’s own Tailscale and WireGuard run (not on the Mac), and the dictation
-    /// row names Cohere Nano only where it can dictate.
-    private static let features: [WhatsNewFeature] = ([
+    /// Build 65 · Changes since Build 63. The dictation row names Cohere Nano
+    /// only where it can dictate.
+    private static let features: [WhatsNewFeature] = [
         WhatsNewFeature(
             id: "dictation",
             icon: .symbol("waveform.circle"),
             iconColor: \.purple,
             title: String(localized: "Dictation"),
             description: PlatformCapabilities.cohereDictation
-                ? String(localized: "Cohere Nano dictates on your iPhone or iPad with live text and detects the language you speak, even when you mix languages. Final-pass changes show as a word diff, and in the terminal dictation fills a growing bubble.")
-                : String(localized: "Final-pass changes show as a word diff, and in the terminal dictation fills a growing bubble.")
+                ? String(localized: "Cohere Nano re-reads each phrase when you pause, keeps live text soft grey until the final pass, stops transcribing in pauses and makes up fewer words over background noise. The mic is ready sooner after you tap it.")
+                : String(localized: "The mic is ready sooner after you tap it, and server dictation keeps more of a long take.")
         ),
-        !(PlatformCapabilities.inAppTailnet && PlatformCapabilities.inAppWireGuard) ? nil : WhatsNewFeature(
-            id: "reach-server",
-            icon: .symbol("point.3.connected.trianglepath.dotted"),
+        WhatsNewFeature(
+            id: "chats",
+            icon: .symbol("bubble.left.and.text.bubble.right"),
             iconColor: \.blue,
-            title: String(localized: "Headscale and WireGuard"),
-            description: String(localized: "Reach your server through your own Headscale control server or a WireGuard configuration.")
+            title: String(localized: "Chats and Sessions"),
+            description: String(localized: "The session list fits more rows, photos you send line up with your bubble in the Chat style, jump to bottom reaches the end of long chats, and plugins can add their own slash commands.")
         ),
         WhatsNewFeature(
             id: "fixes",
             icon: .symbol("checkmark.shield"),
             iconColor: \.green,
             title: String(localized: "Improvements and Fixes"),
-            description: String(localized: "Switch model after a failed run, Agent fallback models, faster reconnects, lighter chats, Google AI Ultra sign-in and plugin views, plus fixes for waking servers, revoked devices and pairing. Most of this needs oppi-server 0.59.0.")
+            description: String(localized: "Pair over Tailscale without the Tailscale app, Pi 1.10, and fixes for pull-to-refresh in chat drawers, Agent pictures in the session list, Rex panes asking for Face ID and questions from code mode. Most of this needs oppi-server 0.60.0.")
         ),
-    ] as [WhatsNewFeature?]).compactMap { $0 }
+    ]
 
     /// `onContinue` runs after the build is marked seen; it closes the screen.
     init(onContinue: @escaping (WhatsNewViewController) -> Void) {
