@@ -3,8 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { VoiceCallController } from "../src/continuous-voice-call.js";
 import { VoiceCallMediaCoordinator } from "../src/continuous-voice-media.js";
 import {
+  FISH_REALTIME_INSTRUCTIONS,
   fishRealtimeBackend,
   fishRealtimeVoiceFromTts,
+  GROK_VOICE_INSTRUCTIONS,
   GrokVoiceMediaAdapter,
   grokVoiceFromTts,
   type GrokVoiceSocket,
@@ -166,6 +168,17 @@ describe("Grok Voice media", () => {
     expect(update.session.tools.map((tool: { name: string }) => tool.name)).toEqual([
       "delegate_to_pi",
     ]);
+    // Grok hands everything about the user's work to Pi and stays silent after.
+    expect(update.session.instructions).toBe(
+      "You are the voice of Pi, the user's coding agent, on a phone call. Pi does the thinking and the work; you are its ears and mouth. " +
+        "You cannot see files, sessions, or anything on the computer, and you do not know what Pi knows. " +
+        'Pass everything the user asks, tells, or wants done to Pi with delegate_to_pi, in the user\'s own words: questions about their work, code, sessions, status, plans, and follow-ups to what Pi said. After you pass something to Pi, say nothing at all: no "okay", no "on it". Pi answers out loud itself. Only answer yourself for a greeting or a pure social reply. ' +
+        "Messages that begin with [Pi says] are Pi talking to the user. Say that text to the user as written, in your voice, without adding to it. Never pass [Pi says] text, or anything else Pi said, to Pi: only the user's own spoken words go to Pi. " +
+        "You cannot approve permission requests. If Pi is blocked on an approval, tell the user to answer it on screen.",
+    );
+    expect(update.session.tools[0].description).toBe(
+      "Pass what the user said to Pi, the coding agent on the user's computer. Pi answers with [Pi says] messages.",
+    );
 
     // Not ready until xAI confirms the configuration: mic audio is not forwarded yet.
     h.coordinator.feedAudio("connection-1", Buffer.from([1, 2]));
@@ -688,6 +701,10 @@ describe("Grok Voice media", () => {
       socket.server({ type: "session.created" });
       expect(socket.json[0].session.voice).toBe("elena");
       expect(socket.json[0].session.tools[0].name).toBe("delegate_to_pi");
+      // Fish answers what needs no access to the user's work itself, and acknowledges a hand-off.
+      expect(socket.json[0].session.instructions).toBe(FISH_REALTIME_INSTRUCTIONS);
+      expect(FISH_REALTIME_INSTRUCTIONS).not.toBe(GROK_VOICE_INSTRUCTIONS);
+      expect(socket.json[0].session.tools[0].description).toMatch(/^Hand a request to Pi/);
       // The server loads its model on the first connection: far longer than xAI takes.
       await vi.advanceTimersByTimeAsync(60_000);
       socket.server({ type: "session.updated" });

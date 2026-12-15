@@ -1,7 +1,8 @@
 /**
  * Realtime speech-to-speech as the Live Voice media backend: Grok Voice (xAI) or Fish
  * Realtime (Yuwp's local realtime server), which speak the same protocol. The backend
- * (`RealtimeVoiceBackend`) sets the endpoint, auth, model, default voice and start timeout;
+ * (`RealtimeVoiceBackend`) sets the endpoint, auth, model, default voice, start timeout and
+ * instructions (what the voice answers itself and what it hands to Pi);
  * everything below is shared.
  *
  * One realtime session (e.g. `wss://api.x.ai/v1/realtime`) per attached call. The voice model
@@ -45,12 +46,28 @@ const TURN_REPLY_WAIT_MS = 5_000;
  */
 const TURN_SILENCE_MS = 1_500;
 
+/** How every backend treats what Pi says back, and approvals it cannot give. */
+const PI_SAYS_RULES = [
+  "Messages that begin with [Pi says] are Pi talking to the user. Say that text to the user as written, in your voice, without adding to it. Never pass [Pi says] text, or anything else Pi said, to Pi: only the user's own spoken words go to Pi.",
+  "You cannot approve permission requests. If Pi is blocked on an approval, tell the user to answer it on screen.",
+];
+
 export const GROK_VOICE_INSTRUCTIONS = [
   "You are the voice of Pi, the user's coding agent, on a phone call. Pi does the thinking and the work; you are its ears and mouth.",
   "You cannot see files, sessions, or anything on the computer, and you do not know what Pi knows.",
   `Pass everything the user asks, tells, or wants done to Pi with ${DELEGATE_TOOL}, in the user's own words: questions about their work, code, sessions, status, plans, and follow-ups to what Pi said. After you pass something to Pi, say nothing at all: no "okay", no "on it". Pi answers out loud itself. Only answer yourself for a greeting or a pure social reply.`,
-  "Messages that begin with [Pi says] are Pi talking to the user. Say that text to the user as written, in your voice, without adding to it. Never pass [Pi says] text, or anything else Pi said, to Pi: only the user's own spoken words go to Pi.",
-  "You cannot approve permission requests. If Pi is blocked on an approval, tell the user to answer it on screen.",
+  ...PI_SAYS_RULES,
+].join(" ");
+
+/**
+ * Fish Realtime answers what it can itself: its Thinker is local and quick, while a hand-off
+ * waits a whole agent turn. It acknowledges a hand-off out loud first, so the caller hears it.
+ */
+export const FISH_REALTIME_INSTRUCTIONS = [
+  "You are the voice on a phone call with the user. Pi, the user's coding agent, works on their computer.",
+  "Answer these yourself, directly, in a sentence or two: greetings, small talk, arithmetic, and general knowledge you know for certain.",
+  `You cannot see the user's sessions, code, files, notebook, computer or personal data, and you have no clock, internet or memory of earlier calls. Hand everything else to Pi with ${DELEGATE_TOOL}, in the user's own words: their work, status, notes, running or changing something, anything current (time, date, weather, news), anything about their life or data (mail, calendar, health), and follow-ups to what Pi said. Before you call it, say a very short acknowledgment of a few words, varied, like "Let me check." or "One sec." Never guess about their work. After the call, say nothing more: Pi answers out loud itself.`,
+  ...PI_SAYS_RULES,
 ].join(" ");
 
 /** What differs between realtime speech-to-speech servers; the protocol is the same. */
@@ -71,6 +88,10 @@ export interface RealtimeVoiceBackend {
    * `delegate_to_pi` request; the adapter strips them. Other servers send each turn's own words.
    */
   repeatsEarlierTurns?: boolean;
+  /** The session instructions: what the voice answers itself and what it hands to Pi. */
+  instructions: string;
+  /** The `delegate_to_pi` tool description, matching what `instructions` hands to Pi. */
+  delegateDescription: string;
 }
 
 export const GROK_VOICE_BACKEND: RealtimeVoiceBackend = {
@@ -80,6 +101,9 @@ export const GROK_VOICE_BACKEND: RealtimeVoiceBackend = {
   defaultVoice: GROK_VOICE_DEFAULT_VOICE,
   startTimeoutMs: 10_000,
   repeatsEarlierTurns: true,
+  instructions: GROK_VOICE_INSTRUCTIONS,
+  delegateDescription:
+    "Pass what the user said to Pi, the coding agent on the user's computer. Pi answers with [Pi says] messages.",
 };
 
 export const FISH_REALTIME_LABEL = "Fish Realtime";
@@ -96,6 +120,9 @@ export function fishRealtimeBackend(endpoint?: string): RealtimeVoiceBackend {
     endpoint: endpoint ?? FISH_REALTIME_DEFAULT_ENDPOINT,
     startTimeoutMs: 120_000,
     connectFailureHint: `Start it with \`${FISH_REALTIME_START_COMMAND}\`.`,
+    instructions: FISH_REALTIME_INSTRUCTIONS,
+    delegateDescription:
+      "Hand a request to Pi, the coding agent on the user's computer: anything about the user's work, sessions, code, files, notebook, computer or personal data, anything current (time, date, weather, news), and follow-ups to what Pi said. Pi answers with [Pi says] messages.",
   };
 }
 
@@ -397,7 +424,7 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
       JSON.stringify({
         type: "session.update",
         session: {
-          instructions: GROK_VOICE_INSTRUCTIONS,
+          instructions: this.backend.instructions,
           voice: this.options.voice ?? this.backend.defaultVoice,
           turn_detection: { type: "server_vad", silence_duration_ms: TURN_SILENCE_MS },
           audio: {
@@ -416,8 +443,7 @@ export class GrokVoiceMediaAdapter implements VoiceMediaAdapter {
             {
               type: "function",
               name: DELEGATE_TOOL,
-              description:
-                "Pass what the user said to Pi, the coding agent on the user's computer. Pi answers with [Pi says] messages.",
+              description: this.backend.delegateDescription,
               parameters: {
                 type: "object",
                 properties: {
