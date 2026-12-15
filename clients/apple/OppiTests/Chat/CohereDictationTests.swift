@@ -150,10 +150,13 @@ private final class FakeCohereCapture: DictationCaptureEngine {
     /// Records through the phone's own mic with haptics on, so the ready haptic reaches it.
     var hearsReadyHaptic = false
     private(set) var stopFlushValues: [Bool] = []
+    /// What the converter still holds back: a flushing stop delivers it, as the real resampler does.
+    private let tail: [Float]
 
-    init(sampleBuffer: CohereTakeSampleBuffer, samplesToDeliver: [Float]) {
+    init(sampleBuffer: CohereTakeSampleBuffer, samplesToDeliver: [Float], tail: [Float] = []) {
         self.sampleBuffer = sampleBuffer
         self.samplesToDeliver = samplesToDeliver
+        self.tail = tail
         let (stream, continuation) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
         self.audioLevels = stream
         self.levelContinuation = continuation
@@ -171,6 +174,7 @@ private final class FakeCohereCapture: DictationCaptureEngine {
     func stop(flush: Bool) {
         isRunning = false
         stopFlushValues.append(flush)
+        if flush, !tail.isEmpty { sampleBuffer.append(tail) }
         levelContinuation.finish()
     }
 }
@@ -2095,6 +2099,51 @@ struct CohereSessionTests {
         #expect(calls.first?.samples == expectedSamples)
         #expect(calls.first?.language == nil)
         #expect(calls.first?.mode == "clean")
+    }
+
+    @Test("A mid-take capture rebuild keeps the old engine's converter tail ahead of the new engine's audio")
+    func rebuildKeepsTheConverterTail() async throws {
+        let dir = try makeTempDir(prefix: "cohere-rebuild-tail")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let store = try makeReadyStore(dir: dir)
+        let fakeEngine = FakeCohereEngine(result: .success("kept"))
+        let attempts = Mutex(0)
+        let provider = CohereVoiceProvider(
+            modelStore: store,
+            factory: CohereEngineFactory(
+                support: { (metal4: true, physicalMemory: 8 * 1024 * 1024 * 1024) },
+                load: { _ in fakeEngine },
+                convert: { _, _, _ in }
+            ),
+            availableMemoryBytes: { 2 * 1024 * 1024 * 1024 },
+            thermalState: { .nominal },
+            isAppActive: { true },
+            waitUntilAppActive: {},
+            appleOfflineFallback: { _, _, _ in
+                Issue.record("Apple fallback should not run")
+                return ""
+            },
+            captureFactory: { buffer, _ in
+                let attempt = attempts.withLock { $0 += 1; return $0 }
+                return attempt == 1
+                    ? FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [0.1, 0.2], tail: [0.3])
+                    : FakeCohereCapture(sampleBuffer: buffer, samplesToDeliver: [0.4])
+            }
+        )
+        let context = VoiceProviderContext(locale: Locale(identifier: "en-US"), source: "test")
+        try await provider.prewarm(context: context)
+        let session = try provider.makeSession(
+            context: context, preparation: try await provider.prepareSession(context: context)
+        )
+        _ = try await session.start()
+        // A route change mid-take: the ready haptic has played, so every sample heard since stays.
+        try await session.rebuildAudioCapture()
+        let drain = Task { for try await _ in session.events {} }
+        await session.stop()
+        try await drain.value
+
+        let calls = await fakeEngine.recordedCalls
+        #expect(calls.first?.samples == [0.1, 0.2, 0.3, 0.4])
     }
 
     @Test("Choosing Cohere, loading its model and prewarming never open the mic or publish text")

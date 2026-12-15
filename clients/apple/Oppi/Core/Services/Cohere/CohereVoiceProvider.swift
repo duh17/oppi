@@ -736,7 +736,8 @@ final class CohereSession: VoiceTranscriptionSession {
         guard !stopped else {
             throw VoiceInputError.audioCaptureUnavailable
         }
-        await capture.stop(flush: false)
+        // The old engine's converter tail is audio the take heard: keep it ahead of the new engine's.
+        await capture.stop(flush: true)
         _ = try await startAudioCapture(waitForPreferredRoute: false)
     }
 

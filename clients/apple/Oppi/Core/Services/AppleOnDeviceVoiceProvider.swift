@@ -438,8 +438,9 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
         guard !stopped, analyzer != nil, inputBuilder != nil else {
             throw VoiceInputError.audioCaptureUnavailable
         }
-        // Keep the analyzer sequence open: the rebuild feeds the same input.
-        await capture.stop(flush: false)
+        // Keep the analyzer sequence open: the rebuild feeds the same input, after the old
+        // engine's converter tail.
+        await capture.stop(flush: true)
         guard let inputBuilder else {
             throw VoiceInputError.internalError("Input builder not initialized")
         }
