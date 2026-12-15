@@ -7,7 +7,7 @@
  *   bun scripts/release/apple/app-store-version.ts rename   --from 1.1.2 --to 1.2 [--build 62] [--apply]
  *   bun scripts/release/apple/app-store-version.ts recreate --from 1.1.2 --to 1.2 [--build 62] [--apply]
  *   bun scripts/release/apple/app-store-version.ts attach   --version 1.2 --build 62 [--apply]
- *   bun scripts/release/apple/app-store-version.ts submit   --version 1.2.1 --build 64 [--release-at <iso>] [--apply]
+ *   bun scripts/release/apple/app-store-version.ts submit   --version 1.2.1 --build 64 [--release-at <iso> | --release-after-approval] [--apply]
  *   bun scripts/release/apple/app-store-version.ts hold-release --version 1.2.1 [--apply]
  *
  * `show` is read-only: every App Store version of the app, the build attached to
@@ -26,7 +26,8 @@
  * which runs only on the owner's explicit go; never run any `--apply` yourself.
  * Before submitting it sets the version's release option to "after approval, no
  * earlier than" (releaseType SCHEDULED) the next Tuesday 09:00 America/Los_Angeles,
- * or `--release-at`. Phased release is never turned on here.
+ * or `--release-at`; `--release-after-approval` instead releases it as soon as App Review
+ * approves it (releaseType AFTER_APPROVAL). Phased release is never turned on here.
  *
  * `hold-release` is the Wednesday 18:00 guard: a submitted version that App Review
  * has not approved yet is switched to manual release, so it cannot go out late in
@@ -601,13 +602,22 @@ async function cmdSubmit(bundleId: string, platform: string, options: Options, a
     hasItem = items.data.some((item: Json) => item.relationships?.appStoreVersion?.data?.id === version.id);
   }
 
+  const afterApproval = options.options["release-after-approval"] === true;
   const releaseAt = typeof options.options["release-at"] === "string" ? new Date(options.options["release-at"]) : null;
+  if (afterApproval && releaseAt) die("Pass --release-at or --release-after-approval, not both.");
   if (releaseAt && !(releaseAt.getTime() > Date.now())) die("--release-at must be a future ISO date-time.");
-  const earliestReleaseDate = releaseAt ? releaseAt.toISOString().replace(".000Z", "Z") : nextReleaseSlot(new Date());
+  const earliestReleaseDate = afterApproval
+    ? null
+    : releaseAt
+      ? releaseAt.toISOString().replace(".000Z", "Z")
+      : nextReleaseSlot(new Date());
+  const releaseWhen = earliestReleaseDate
+    ? `release after approval, no earlier than ${earliestReleaseDate}`
+    : "release as soon as App Review approves it";
   const releaseStep = releaseOptionStep(
     version.id,
-    { releaseType: "SCHEDULED", earliestReleaseDate },
-    `release after approval, no earlier than ${earliestReleaseDate}`,
+    earliestReleaseDate ? { releaseType: "SCHEDULED", earliestReleaseDate } : { releaseType: "AFTER_APPROVAL", earliestReleaseDate: null },
+    releaseWhen,
   );
 
   const placeholder = "<id from the POST above>";
@@ -657,7 +667,7 @@ async function cmdSubmit(bundleId: string, platform: string, options: Options, a
   process.stdout.write(`PATCH /v1/reviewSubmissions/${reviewSubmissionId} (submit) … `);
   await asc("PATCH", `/v1/reviewSubmissions/${reviewSubmissionId}`, reviewSubmissionSubmitBody(reviewSubmissionId));
   console.log("ok");
-  console.log(`Submitted ${versionString} (build ${buildNumber}) for App Review; it releases after approval, no earlier than ${earliestReleaseDate}.`);
+  console.log(`Submitted ${versionString} (build ${buildNumber}) for App Review; ${releaseWhen}.`);
 }
 
 async function cmdHoldRelease(bundleId: string, platform: string, options: Options, apply: boolean): Promise<void> {
@@ -695,7 +705,7 @@ const HELP = `Usage:
   bun scripts/release/apple/app-store-version.ts rename --from <current> --to <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts recreate --from <current> --to <next> [--build N] [--apply]
   bun scripts/release/apple/app-store-version.ts attach --version <v> --build N [--apply]
-  bun scripts/release/apple/app-store-version.ts submit --version <v> --build N [--release-at <iso>] [--apply]
+  bun scripts/release/apple/app-store-version.ts submit --version <v> --build N [--release-at <iso> | --release-after-approval] [--apply]
   bun scripts/release/apple/app-store-version.ts hold-release --version <v> [--apply]
 
 Print the requests and write nothing unless --apply is passed. Never run --apply
