@@ -535,6 +535,31 @@ struct DictationAudioCaptureOwnerTests {
         #expect(engine.stops == [false])
     }
 
+    /// Cancelling a take that waits on a silent engine wakes the first-audio wait at once,
+    /// not after its timer: the cancellation handler must hop to the MainActor to resume it.
+    @Test func cancellingWhileWaitingForFirstAudioWakesTheWait() async throws {
+        let capture = DictationAudioCapture(hfpRoute: { .notPreferred })
+        let engine = FakeCaptureEngine()
+        var outcome: String?
+        let start = Task { @MainActor in
+            do {
+                try await capture.start(waitForPreferredRoute: false, isCancelled: { false }, makeEngine: { engine })
+                outcome = "returned"
+            } catch is CancellationError {
+                outcome = "cancelled"
+            } catch {
+                outcome = "\(error)"
+            }
+        }
+        // Let the start reach its wait.
+        for _ in 0..<20 { await Task.yield() }
+        start.cancel()
+        let deadline = ContinuousClock.now + .seconds(1)
+        while outcome == nil, ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(5)) }
+        #expect(outcome == "cancelled")
+        capture.finish()
+    }
+
     @Test func silentEngineIsRetriedOnceThenFailsWithEveryAttemptReleased() async {
         let capture = DictationAudioCapture(hfpRoute: { .notPreferred })
         var engines: [FakeCaptureEngine] = []
@@ -719,6 +744,201 @@ struct DictationAudioCaptureOwnerTests {
         for await frame in capture.levels { levels.append(frame.level) }
         #expect(levels.first == 0.1)
         #expect(levels.last == 0.2)
+    }
+}
+
+// MARK: - Input queue
+
+@Suite("Dictation input queue")
+struct DictationInputQueueTests {
+    /// 1 kHz mono: a 100 ms chunk is 100 frames.
+    private static let format = AVAudioFormat(standardFormatWithSampleRate: 1_000, channels: 1)!
+
+    private final class Deliveries: @unchecked Sendable {
+        private let state = Mutex<(buffers: [AVAudioPCMBuffer], chunks: [[[Float]]], times: [AVAudioTime])>(([], [], []))
+        let arrived = DispatchSemaphore(value: 0)
+        /// Each chunk's first channel, copied when it was delivered.
+        var chunks: [[Float]] { state.withLock { $0.chunks.map { $0[0] } } }
+        /// Each delivered buffer's first channel as it reads now.
+        var buffersNow: [[Float]] { state.withLock { $0.buffers.map { Deliveries.samples(of: $0)[0] } } }
+        var times: [AVAudioTime] { state.withLock { $0.times } }
+
+        /// Every delivered sample of `channel`, in order.
+        func samples(_ channel: Int) -> [Float] { state.withLock { $0.chunks.flatMap { $0[channel] } } }
+
+        func record(_ chunk: AVAudioPCMBuffer, _ time: AVAudioTime) {
+            state.withLock {
+                $0.buffers.append(chunk)
+                $0.chunks.append(Self.samples(of: chunk))
+                $0.times.append(time)
+            }
+            arrived.signal()
+        }
+
+        /// Waits until at least `frames` frames arrived.
+        func wait(forFrames frames: Int) -> Bool {
+            while samples(0).count < frames {
+                guard arrived.wait(timeout: .now() + 2) == .success else { return false }
+            }
+            return true
+        }
+
+        private static func samples(of chunk: AVAudioPCMBuffer) -> [[Float]] {
+            (0..<Int(chunk.format.channelCount)).map {
+                Array(UnsafeBufferPointer(start: chunk.floatChannelData![$0], count: Int(chunk.frameLength)))
+            }
+        }
+    }
+
+    /// One I/O cycle of `count` frames counting up from `first` (channel `c` adds `c / 2`),
+    /// or silent, stamped as the engine whose first cycle had `sampleTime` and `hostTime`.
+    private func cycle(
+        _ queue: DictationInputQueue,
+        format: AVAudioFormat = Self.format,
+        from first: Int,
+        count: Int,
+        silent: Bool = false,
+        sampleTime: Double = 0,
+        hostTime: UInt64 = 1
+    ) {
+        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(count))!
+        buffer.frameLength = AVAudioFrameCount(count)
+        for channel in 0..<Int(format.channelCount) {
+            for index in 0..<count {
+                buffer.floatChannelData![channel][index] = silent ? 0 : Float(first + index) + Float(channel) / 2
+            }
+        }
+        queue.receive(
+            buffer.audioBufferList,
+            frames: count,
+            sampleTime: sampleTime + Double(first),
+            hostTime: hostTime + ticks(first)
+        )
+    }
+
+    private func ticks(_ frames: Int) -> UInt64 {
+        AVAudioTime.hostTime(forSeconds: Double(frames) / Self.format.sampleRate)
+    }
+
+    private func ramp(_ range: Range<Int>) -> [Float] { range.map(Float.init) }
+
+    @Test func firstCycleWithSoundIsKeptAtOnceThenWholeChunksAndTheRestOnDrain() throws {
+        let deliveries = Deliveries()
+        let queue = try DictationInputQueue(format: Self.format, deliver: deliveries.record, lost: { _ in
+            Issue.record("Nothing overflowed")
+        })
+        let host: UInt64 = 1_000_000
+        cycle(queue, from: 0, count: 10, sampleTime: 512, hostTime: host)
+        #expect(deliveries.arrived.wait(timeout: .now() + 2) == .success)
+        #expect(deliveries.chunks == [ramp(0..<10)], "The first cycle must not wait for a chunk")
+
+        cycle(queue, from: 10, count: 50, sampleTime: 512, hostTime: host)
+        cycle(queue, from: 60, count: 60, sampleTime: 512, hostTime: host)
+        #expect(deliveries.arrived.wait(timeout: .now() + 2) == .success)
+        #expect(deliveries.chunks.last == ramp(10..<110))
+
+        queue.finish(drain: true)
+        #expect(deliveries.chunks == [ramp(0..<10), ramp(10..<110), ramp(110..<120)])
+        #expect(deliveries.buffersNow == deliveries.chunks, "A delivered chunk must never be reused")
+        #expect(deliveries.times.map(\.sampleTime) == [512, 522, 622])
+        #expect(deliveries.times.map(\.hostTime) == [host, host + ticks(10), host + ticks(110)])
+        #expect(queue.firstCaptureHostTime == host)
+    }
+
+    /// Digital silence while the input warms up is not first audio: it waits for a whole
+    /// chunk, and the cycle that brings sound goes at once with what is held before it.
+    @Test func silenceWaitsForAWholeChunkUntilSoundArrives() throws {
+        let deliveries = Deliveries()
+        let queue = try DictationInputQueue(format: Self.format, deliver: deliveries.record, lost: { _ in
+            Issue.record("Nothing overflowed")
+        })
+        cycle(queue, from: 0, count: 60, silent: true)
+        #expect(deliveries.arrived.wait(timeout: .now() + 0.3) == .timedOut, "Silence alone is not first audio")
+
+        cycle(queue, from: 60, count: 50, silent: true)
+        #expect(deliveries.arrived.wait(timeout: .now() + 2) == .success)
+        #expect(deliveries.chunks == [Array(repeating: 0, count: 100)])
+
+        cycle(queue, from: 110, count: 5)
+        #expect(deliveries.arrived.wait(timeout: .now() + 2) == .success, "Sound must not wait for a chunk")
+        queue.finish(drain: true)
+        #expect(deliveries.chunks == [Array(repeating: 0, count: 100), Array(repeating: 0, count: 10) + ramp(110..<115)])
+    }
+
+    /// A rebuild's engine starts its own input timeline: each chunk carries its engine's
+    /// sample time, restarting from that engine's first cycle as the input tap's did, and
+    /// host times that keep running across the rebuild.
+    @Test func chunkTimesFollowEachEnginesTimelineAcrossARebuild() throws {
+        let start: UInt64 = 1_000_000
+        let rebuilt = start + ticks(500)
+        var times: [AVAudioTime] = []
+        for host in [start, rebuilt] {
+            let deliveries = Deliveries()
+            let queue = try DictationInputQueue(format: Self.format, deliver: deliveries.record, lost: { _ in
+                Issue.record("Nothing overflowed")
+            })
+            cycle(queue, from: 0, count: 10, hostTime: host)
+            #expect(deliveries.arrived.wait(timeout: .now() + 2) == .success)
+            cycle(queue, from: 10, count: 110, hostTime: host)
+            queue.finish(drain: true)
+            times += deliveries.times
+        }
+        #expect(times.map(\.sampleTime) == [0, 10, 110, 0, 10, 110])
+        #expect(times.map(\.hostTime) == [0, 10, 110].map { start + ticks($0) } + [0, 10, 110].map { rebuilt + ticks($0) })
+        #expect(times.allSatisfy { $0.isSampleTimeValid && $0.isHostTimeValid && $0.sampleRate == Self.format.sampleRate })
+    }
+
+    /// Both channels read back whole while cycles and chunks straddle the ring's wrap.
+    @Test func twoChannelsReadBackWholeAcrossTheRingsWrap() throws {
+        let format = AVAudioFormat(standardFormatWithSampleRate: 1_000, channels: 2)!
+        let deliveries = Deliveries()
+        let queue = try DictationInputQueue(format: format, deliver: deliveries.record, lost: { _ in
+            Issue.record("Nothing overflowed")
+        })
+        let total = queue.capacity + 600
+        var first = 0
+        while first < total {
+            let count = min(37, total - first)
+            cycle(queue, format: format, from: first, count: count)
+            first += count
+            // Keep the consumer within the ring: it must wrap, not overflow.
+            if first % 1_000 < 37 { #expect(deliveries.wait(forFrames: first - 100)) }
+        }
+        queue.finish(drain: true)
+        #expect(deliveries.samples(0) == ramp(0..<total))
+        #expect(deliveries.samples(1) == ramp(0..<total).map { $0 + 0.5 })
+    }
+
+    @Test func discardingFinishDeliversNothingMore() throws {
+        let deliveries = Deliveries()
+        let queue = try DictationInputQueue(format: Self.format, deliver: deliveries.record, lost: { _ in })
+        cycle(queue, from: 0, count: 10)
+        #expect(deliveries.arrived.wait(timeout: .now() + 2) == .success)
+        cycle(queue, from: 10, count: 20)
+        queue.finish(drain: false)
+        #expect(deliveries.chunks == [ramp(0..<10)])
+    }
+
+    /// Audio that does not fit behind a stalled consumer fails the take instead of vanishing.
+    @Test func overflowBehindAStalledConsumerIsReportedOnce() throws {
+        let release = DispatchSemaphore(value: 0)
+        let stalled = Atomic(false)
+        let losses = Mutex<[String]>([])
+        let queue = try DictationInputQueue(
+            format: Self.format,
+            // The consumer stalls on its first chunk until the ring has overflowed.
+            deliver: { _, _ in
+                if !stalled.exchange(true, ordering: .relaxed) { release.wait() }
+            },
+            lost: { error in losses.withLock { $0.append(String(describing: error)) } }
+        )
+        cycle(queue, from: 0, count: 10)
+        for start in stride(from: 10, to: queue.capacity + 200, by: 100) {
+            cycle(queue, from: start, count: 100)
+        }
+        release.signal()
+        queue.finish(drain: true)
+        #expect(losses.withLock { $0 } == [String(describing: VoiceInputError.captureBufferOverflow)])
     }
 }
 

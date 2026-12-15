@@ -327,5 +327,9 @@ final class SpeechConverterFeed: DictationCaptureFeed {
             AnalyzerInputSink.fail(inputBuilder, with: error, flushing: true)
         }
     }
+
+    func captureLost(_ error: Error) {
+        AnalyzerInputSink.fail(inputBuilder, with: error, flushing: false)
+    }
 }
 #endif

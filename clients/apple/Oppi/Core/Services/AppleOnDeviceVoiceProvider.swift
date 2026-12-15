@@ -452,7 +452,7 @@ final class AppleOnDeviceVoiceSession: VoiceTranscriptionSession {
     /// A failed attempt stops its engine but keeps the analyzer input open for the retry.
     func startAudioCapture(
         makeCapture: () throws -> any DictationCaptureEngine,
-        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: ((Duration) async throws -> Void)? = nil
     ) async throws {
         try await capture.start(
             waitForPreferredRoute: false,

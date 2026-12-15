@@ -57,6 +57,7 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
 
     private func activateAudioSession(preferBuiltIn: Bool, inAppPlaybackActive: Bool) throws {
         #if os(iOS)
+        let steps = SessionSteps()
         let session = AVAudioSession.sharedInstance()
         // Snapshot before changing category: once HFP is offered it outranks A2DP,
         // erasing the signal that media was already playing through AirPods.
@@ -73,13 +74,19 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
         } catch {
             logger.warning("Could not prefer no system-alert interruptions: \(error.localizedDescription, privacy: .public)")
         }
+        steps.mark("prelude_ms")
         let usedBuiltInFallback = try Self.configureAndActivate(
             preferBuiltIn: preferBuiltIn,
             preserveA2DPOutput: preserveA2DPOutput,
             setCategory: { category, mode, options in
+                steps.mark("haptics_ms")
                 try session.setCategory(category, mode: mode, options: options)
+                steps.mark("category_ms")
             },
-            setActive: { active, options in try session.setActive(active, options: options) },
+            setActive: { active, options in
+                try session.setActive(active, options: options)
+                steps.mark("activate_ms")
+            },
             setAllowHaptics: { try session.setAllowHapticsAndSystemSoundsDuringRecording($0) }
         )
         // Apple requires category + mode + activation before preferred-input
@@ -109,17 +116,34 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
             availableInputs: availableInputs,
             preserveA2DPOutput: preserveA2DPOutput
         )
+        steps.mark("inputs_ms")
         Self.apply(plan, to: session)
-        ClientLog.info("VoiceInput", "Dictation audio session activated", metadata: [
+        steps.mark("route_ms")
+        ClientLog.info("VoiceInput", "Dictation audio session activated", metadata: steps.metadata.merging([
             "preserve_a2dp": preserveA2DPOutput ? "1" : "0",
             "preferred_input_port": plan.preferredInputUID.flatMap { uid in
                 availableInputs.first(where: { $0.uid == uid })?.portType.rawValue
             } ?? "system",
             "input_ports": session.currentRoute.inputs.map { $0.portType.rawValue }.joined(separator: ","),
             "output_ports": session.currentRoute.outputs.map { $0.portType.rawValue }.joined(separator: ","),
-        ])
+        ]) { _, new in new })
         #endif
     }
+
+    #if os(iOS)
+    /// How long each step of activation took, for the activated log.
+    private final class SessionSteps {
+        private var last = ContinuousClock.now
+        private(set) var metadata: [String: String] = [:]
+
+        func mark(_ step: String) {
+            let now = ContinuousClock.now
+            let elapsed = last.duration(to: now).components
+            metadata[step] = String(Int((Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15).rounded()))
+            last = now
+        }
+    }
+    #endif
 
     func deactivateAudioSession() {
         #if os(iOS)
@@ -192,7 +216,8 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
         }
     }
 
-    // setPreferredPolarPattern, then setPreferredDataSource.
+    // setPreferredPolarPattern, then setPreferredDataSource. A data source or polar pattern
+    // already selected is not set again: each set can reconfigure the hardware.
     private static func apply(_ plan: VoiceInputAudioRoutePlan, to session: AVAudioSession) {
         guard let uid = plan.preferredInputUID else { return }
         guard let port = session.availableInputs?.first(where: { $0.uid == uid }) else {
@@ -215,7 +240,7 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
             )
             return
         }
-        if let polar = plan.preferredPolarPattern {
+        if let polar = plan.preferredPolarPattern, dataSource.selectedPolarPattern != polar {
             do {
                 try dataSource.setPreferredPolarPattern(polar)
             } catch {
@@ -224,6 +249,7 @@ struct VoiceInputSystemAccess: VoiceInputSystemAccessing {
                 )
             }
         }
+        guard resolvedPort.selectedDataSource?.dataSourceID != dataSource.dataSourceID else { return }
         do {
             try resolvedPort.setPreferredDataSource(dataSource)
         } catch {

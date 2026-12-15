@@ -35,6 +35,8 @@ final class DictationAudioCapture {
     private var engine: (any DictationCaptureEngine)?
     private var levelTask: Task<Void, Never>?
     private var hasAudio = false
+    /// A start's wait between first-audio checks; the first audio ends it at once.
+    private var audioWaiter: CheckedContinuation<Void, Never>?
     #if os(iOS)
     /// Counts `AVAudioSession` route changes while a first start lets a pending headset arrive.
     private let notificationCenter: NotificationCenter
@@ -63,7 +65,7 @@ final class DictationAudioCapture {
         isCancelled: () -> Bool,
         makeEngine: () throws -> any DictationCaptureEngine,
         abandonAttempt: () -> Void = {},
-        sleep: (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
+        sleep: ((Duration) async throws -> Void)? = nil
     ) async throws -> CaptureStartTimings {
         #if os(iOS)
         // A route change counted since capture began, other than `.categoryChange`, means
@@ -94,7 +96,7 @@ final class DictationAudioCapture {
             isCancelled: isCancelled,
             waitForPreferredRoute: waitForPreferredRoute,
             hfpRoute: route,
-            sleep: sleep
+            sleep: sleep ?? { [self] in try await waitForAudio(upTo: $0) }
         )
         metadata = engine?.metadata
         ClientLog.info("VoiceInput", "Dictation audio engine started", metadata: metadata ?? [:])
@@ -134,6 +136,31 @@ final class DictationAudioCapture {
         levelContinuation.finish()
     }
 
+    /// Sleeps up to `limit`, or until the first audio arrives: the haptic that follows
+    /// should not wait out a poll interval. With no engine (a retry's backoff) nothing ends it early.
+    private func waitForAudio(upTo limit: Duration) async throws {
+        guard !hasAudio else { return }
+        // A cancelled timer wakes nothing: a late wake would cut short a later wait.
+        let timer = Task { [weak self] in
+            guard (try? await Task.sleep(for: limit)) != nil else { return }
+            self?.wakeAudioWaiter()
+        }
+        await withTaskCancellationHandler {
+            await withCheckedContinuation { audioWaiter = $0 }
+        } onCancel: {
+            timer.cancel()
+            // Runs after the waiter is stored: this hop waits for the MainActor job storing it.
+            Task { @MainActor [weak self] in self?.wakeAudioWaiter() }
+        }
+        timer.cancel()
+        try Task.checkCancellation()
+    }
+
+    private func wakeAudioWaiter() {
+        audioWaiter?.resume()
+        audioWaiter = nil
+    }
+
     private func bridgeLevels(of started: any DictationCaptureEngine) {
         levelTask?.cancel()
         let levels = started.audioLevels
@@ -141,6 +168,7 @@ final class DictationAudioCapture {
             for await level in levels {
                 guard !Task.isCancelled, let self else { return }
                 hasAudio = true
+                wakeAudioWaiter()
                 levelContinuation.yield(level)
             }
             // A failed attempt can end its levels before the retry; only `finish()` ends ours.
@@ -191,8 +219,8 @@ extension DictationAudioCapture {
 // MARK: - First audio, headset settle and retry
 
 extension DictationAudioCapture {
-    /// Fallback wait if first PCM is not latched after yielding MainActor.
-    /// 50ms buckets sat on the 350ms warm dictation setup SLO.
+    /// Longest wait between checks of the engine and route while first audio is awaited; the
+    /// first audio itself ends the wait at once (`waitForAudio`).
     nonisolated static let firstAudioPollInterval: Duration = .milliseconds(10)
     nonisolated static let firstAudioPollAttempts = 100
 
@@ -620,7 +648,7 @@ extension DictationCaptureEngine {
     var hearsReadyHaptic: Bool { false }
 }
 
-/// The live `AVAudioEngine`. Its tap is built here, outside any actor: the closure runs on
+/// The live `AVAudioEngine`. Its sink is built here, outside any actor: the closure runs on
 /// the real-time audio thread, and one that inherits MainActor isolation crashes libdispatch
 /// (`EXC_BREAKPOINT: Block was expected to execute on queue [com.apple.main-thread]`).
 final class DictationMicrophone: DictationCaptureEngine {
@@ -639,86 +667,167 @@ final class DictationMicrophone: DictationCaptureEngine {
     }()
     private let engine: AVAudioEngine
     private let feed: any DictationCaptureFeed
+    private let queue: DictationInputQueue
     private let levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation
     private let micOpen: DictationMicWatch.Open?
+    private let startSteps: StartSteps
+    private let firstDelivery: FirstDelivery
     private var stopped = false
 
     var isRunning: Bool { engine.isRunning }
-    var metadata: [String: String] { DictationAudioCapture.captureMetadata(engine: engine) }
+    var metadata: [String: String] {
+        var metadata = DictationAudioCapture.captureMetadata(engine: engine)
+        metadata.merge(startSteps.metadata) { _, new in new }
+        if let captured = queue.firstCaptureHostTime, let delivered = firstDelivery.hostTime {
+            metadata["first_capture_ms"] = Self.ms(from: startSteps.startedAt, to: captured)
+            metadata["first_delivery_ms"] = Self.ms(from: captured, to: delivered)
+        }
+        return metadata
+    }
+
+    /// How long each step of `start` took, for the started log: with the first audio's
+    /// capture and delivery times, they split `engine_start` and `first_audio_wait`.
+    struct StartSteps {
+        var buildMs = 0.0
+        var feedMs = 0.0
+        var prepareMs = 0.0
+        var startMs = 0.0
+        /// Host time `engine.start()` returned.
+        var startedAt: UInt64 = 0
+
+        var metadata: [String: String] {
+            [
+                "build_ms": String(Int(buildMs.rounded())),
+                "feed_ms": String(Int(feedMs.rounded())),
+                "prepare_ms": String(Int(prepareMs.rounded())),
+                "start_ms": String(Int(startMs.rounded())),
+            ]
+        }
+    }
+
+    /// Host time the feed first kept audio.
+    final class FirstDelivery: Sendable {
+        private let time = Atomic<UInt64>(0)
+        var hostTime: UInt64? {
+            let time = time.load(ordering: .acquiring)
+            return time == 0 ? nil : time
+        }
+
+        func record() {
+            guard time.load(ordering: .relaxed) == 0 else { return }
+            time.store(mach_absolute_time(), ordering: .releasing)
+        }
+    }
+
+    private static func ms(from: UInt64, to: UInt64) -> String {
+        String(Int(((AVAudioTime.seconds(forHostTime: to) - AVAudioTime.seconds(forHostTime: from)) * 1_000).rounded()))
+    }
 
     private init(
         engine: AVAudioEngine,
         feed: any DictationCaptureFeed,
+        queue: DictationInputQueue,
         audioLevels: AsyncStream<VoiceSpectrumFrame>,
         levelContinuation: AsyncStream<VoiceSpectrumFrame>.Continuation,
-        micOpen: DictationMicWatch.Open?
+        micOpen: DictationMicWatch.Open?,
+        startSteps: StartSteps,
+        firstDelivery: FirstDelivery
     ) {
         self.engine = engine
         self.feed = feed
+        self.queue = queue
         self.audioLevels = audioLevels
         self.levelContinuation = levelContinuation
         self.micOpen = micOpen
+        self.startSteps = startSteps
+        self.firstDelivery = firstDelivery
     }
 
-    /// Builds the engine, installs one 1,024-frame tap in the input's native format and starts
-    /// it. A start failure releases the tap and hardware before throwing, so a fallback can
-    /// take the microphone.
+    /// Builds the engine, connects its input to a sink in the input's native format and starts
+    /// it. `DictationInputQueue` hands the feed 100 ms chunks, and the first audio with sound at once.
+    /// A start failure releases the hardware before throwing, so a fallback can take the
+    /// microphone.
     static func start(
         voiceEngine: TelemetryTag.VoiceEngine,
         openerFallback: DictationMicWatch.Opener = .unknown,
         makeFeed: (_ inputFormat: AVAudioFormat) throws -> any DictationCaptureFeed
     ) throws -> DictationMicrophone {
+        var steps = StartSteps()
+        var stepStart = ContinuousClock.now
+        func endStep() -> Double {
+            let now = ContinuousClock.now
+            defer { stepStart = now }
+            let elapsed = stepStart.duration(to: now).components
+            return Double(elapsed.seconds) * 1_000 + Double(elapsed.attoseconds) / 1e15
+        }
         let engine = AVAudioEngine()
         let inputNode = engine.inputNode
         let inputFormat = inputNode.outputFormat(forBus: 0)
+        steps.buildMs = endStep()
         try DictationAudioCapture.validateInputFormat(inputFormat)
         let feed = try makeFeed(inputFormat)
 
         let (levelStream, levelContinuation) = AsyncStream.makeStream(of: VoiceSpectrumFrame.self)
         let spectrum = try VoiceSpectrumAnalyzer()
+        let firstDelivery = FirstDelivery()
 
-        inputNode.installTap(onBus: 0, bufferSize: 1024, format: inputFormat) { buffer, time in
-            guard buffer.frameLength > 0 else { return }
-            // Spectrum always comes from the native-rate tap; levels follow delivered audio.
-            var frame = spectrum.analyze(buffer)
-            guard let level = feed.feed(buffer, at: time, nativeLevel: frame.level) else { return }
+        let queue = try DictationInputQueue(format: inputFormat, deliver: { chunk, time in
+            // Spectrum always comes from the native-rate input; levels follow delivered audio.
+            var frame = spectrum.analyze(chunk)
+            guard let level = feed.feed(chunk, at: time, nativeLevel: frame.level) else { return }
+            firstDelivery.record()
             frame.level = level
             levelContinuation.yield(frame)
+        }, lost: { feed.captureLost($0) })
+        let sink = AVAudioSinkNode { timestamp, frameCount, bufferList in
+            queue.receive(
+                bufferList,
+                frames: Int(frameCount),
+                sampleTime: timestamp.pointee.mSampleTime,
+                hostTime: timestamp.pointee.mHostTime
+            )
+            return noErr
         }
+        engine.attach(sink)
+        engine.connect(inputNode, to: sink, format: inputFormat)
+        steps.feedMs = endStep()
 
         engine.prepare()
-        ClientLog.info(
-            "VoiceInput",
-            "Dictation audio engine starting",
-            metadata: DictationAudioCapture.captureMetadata(engine: engine)
-        )
+        steps.prepareMs = endStep()
         do {
             try engine.start()
+            steps.startMs = endStep()
+            steps.startedAt = mach_absolute_time()
         } catch {
             var metadata = DictationAudioCapture.captureMetadata(engine: engine)
             metadata["error_domain"] = (error as NSError).domain
             metadata["error_code"] = String((error as NSError).code)
             ClientLog.error("VoiceInput", "Dictation audio engine start failed", metadata: metadata)
-            inputNode.removeTap(onBus: 0)
             engine.stop()
+            queue.finish(drain: false)
             levelContinuation.finish()
             throw error
         }
         return DictationMicrophone(
             engine: engine,
             feed: feed,
+            queue: queue,
             audioLevels: levelStream,
             levelContinuation: levelContinuation,
-            micOpen: DictationMicWatch.shared.micOpened(voiceEngine: voiceEngine, fallback: openerFallback)
+            micOpen: DictationMicWatch.shared.micOpened(voiceEngine: voiceEngine, fallback: openerFallback),
+            startSteps: steps,
+            firstDelivery: firstDelivery
         )
     }
 
     func stop(flush: Bool) {
         guard !stopped else { return }
         stopped = true
-        engine.inputNode.removeTap(onBus: 0)
         engine.stop()
         DictationMicWatch.shared.micClosed(micOpen)
+        // The engine no longer calls the sink: what the queue holds goes to the feed, then
+        // the converter's tail.
+        queue.finish(drain: flush)
         if flush {
             feed.flush()
         }
@@ -727,9 +836,9 @@ final class DictationMicrophone: DictationCaptureEngine {
 
     deinit {
         if !stopped {
-            engine.inputNode.removeTap(onBus: 0)
             engine.stop()
             DictationMicWatch.shared.micClosed(micOpen)
+            queue.finish(drain: false)
         }
         levelContinuation.finish()
     }
@@ -743,6 +852,8 @@ protocol DictationCaptureFeed: AnyObject {
     /// The level to show for this tap buffer, or nil when none of its audio reached the consumer.
     func feed(_ buffer: AVAudioPCMBuffer, at time: AVAudioTime?, nativeLevel: Float) -> Float?
     func flush()
+    /// Audio was lost before it reached `feed` (the input queue overflowed): the take fails.
+    func captureLost(_ error: Error)
 }
 
 /// Where converted audio goes: the server stream, Cohere's take buffer, Apple's analyzer input.
@@ -808,6 +919,10 @@ final class DictationPCMFeed: DictationCaptureFeed {
         } catch {
             sink.flushFailed(error)
         }
+    }
+
+    func captureLost(_ error: Error) {
+        sink.conversionFailed(error)
     }
 }
 
