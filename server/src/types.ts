@@ -23,7 +23,6 @@ export * from "./types/server-update.js";
 export type * from "./types/push.js";
 export type * from "./types/invite.js";
 export type * from "./types/mcp.js";
-export type * from "./types/layout.js";
 export type * from "./types/screens.js";
 export type * from "./types/pins.js";
 export type * from "./types/live-streams.js";

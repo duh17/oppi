@@ -25,7 +25,6 @@ import {
   parseAppEventResumeRequest,
   type AppEventResumeRequest,
 } from "./app-event-stream.js";
-import { LayoutFiles } from "./layout-files.js";
 import { BoundSessionStreamMux, DictationStreamMux } from "./stream.js";
 import { WsConnectionRegistry } from "./ws-connection-registry.js";
 import { HttpRequestGate, logUnauthorized, writeJsonError } from "./http-request-gate.js";
@@ -767,7 +766,6 @@ export class Server {
       events: this.appEventStreamMux,
       authModule: this.authModule,
     });
-    this.sessions.layoutFiles = new LayoutFiles(this.storage, this.appEventStreamMux);
     this.screensStreamMux = new ScreensStreamMux({
       views: () => this.sessions.pluginViews(),
       features: () => serverFeatures(this.storage.getConfig()),

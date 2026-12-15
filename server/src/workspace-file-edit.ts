@@ -16,9 +16,8 @@
  * (`createsIn`), and only on `If-None-Match: *`: the bytes are written and
  * fsynced to a temp beside the target and then `link`ed into place, so the
  * final name never holds a partial document and a file another writer created
- * first is a 412. Pi's own allowlisted files and a workspace checkout's pane
- * layouts (`.oppi/layouts/<name>.json`) create; no other workspace file and no
- * Skill file does.
+ * first is a 412. Pi's own allowlisted files and Oppi's prompt texts create; no
+ * workspace file and no Skill file does.
  *
  * Residual race, same-user only: `O_NOFOLLOW` and the containment checks cover
  * the path this request resolves, not a parent directory swapped for a link
@@ -48,7 +47,7 @@ export const WORKSPACE_FILE_EDIT_MAX_BYTES = MAX_WORKSPACE_FILE_EDIT_BYTES;
 /**
  * Response header on the editor's read of a file that does not exist yet: the
  * body is empty, there is no ETag, and a `PUT` with `If-None-Match: *` creates
- * it. Only Pi's own allowlisted files and a checkout's pane layouts answer it.
+ * it. Only Pi's own allowlisted files and Oppi's prompt texts answer it.
  */
 export const FILE_EDIT_CREATABLE_HEADER = "X-Oppi-Creatable";
 
@@ -84,7 +83,7 @@ export type FileEditInspection =
    * The file does not exist, and this target may create it: the parent is the
    * real directory the target names, so a first save can put the file there.
    * `createDirectories` are the parent's missing directories, outermost first,
-   * made with the file (`prompts/`, or `.oppi/` and `.oppi/layouts/`).
+   * made with the file (`prompts/`).
    */
   | {
       kind: "creatable";
@@ -262,8 +261,7 @@ function inspectionError(inspection: FileEditInspection): PutEditedFileResult | 
  * one, and only inside the real directory that would hold it: the parent is
  * built from the real root one directory at a time, so a link anywhere on the
  * way is refused before anything is created. The directories of the parent the
- * target names that are missing (`prompts/`, or `.oppi/` and `.oppi/layouts/`)
- * are created with the first file.
+ * target names that are missing (`prompts/`) are created with the first file.
  */
 async function inspectCreatable(
   input: FileEditTarget,

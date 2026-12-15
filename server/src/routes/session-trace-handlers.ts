@@ -411,10 +411,7 @@ export function createSessionTraceRouteHandlers(
       helpers.error(res, 409, "Session trace is not synchronized with the active tree leaf");
       return;
     }
-    // The cards this page's tracked layouts writes make, derived again on every load.
-    const layoutProposals =
-      (await ctx.sessions.layoutFiles?.proposalsForTrace(session, result.trace)) ?? [];
-    helpers.json(res, layoutProposals.length > 0 ? { ...result, layoutProposals } : result);
+    helpers.json(res, result);
   }
 
   async function handleGetSessionTraceOutlineForSession(

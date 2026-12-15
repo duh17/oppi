@@ -56,7 +56,7 @@ export const fileRouteSpecs = [
     surface: "core",
     auth: "owner",
     description:
-      "Guarded write of a text file. origin=workspace, origin=skill (an editable Skill's own file), origin=pi (Pi's own agent files), or origin=host (a home file no other origin owns, outside the refusal list); requires one concrete If-Match, or If-None-Match: * to create a missing Pi agent file or a checkout's pane layout (origin=workspace, path .oppi/layouts/<name>.json). No other workspace file, and no Skill or host file, is ever created.",
+      "Guarded write of a text file. origin=workspace, origin=skill (an editable Skill's own file), origin=pi (Pi's own agent files), or origin=host (a home file no other origin owns, outside the refusal list); requires one concrete If-Match, or If-None-Match: * to create a missing Pi agent file. No workspace, Skill or host file is ever created.",
   },
   {
     method: "GET",

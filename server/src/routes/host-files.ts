@@ -504,7 +504,7 @@ export function createHostFileRoutes(
             extraHeaders: {
               [FILE_EDIT_CREATABLE_HEADER]: "1",
               // A missing file has no canonical path: the origin that offers to
-              // create it (Pi's own files, a checkout's pane layouts) is the one
+              // create it (Pi's own files, Oppi's prompt texts) is the one
               // that writes it.
               ...(asksForEditOrigin(req) && request.origin.kind === "pi"
                 ? {

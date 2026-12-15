@@ -1,6 +1,5 @@
 /**
- * Access lifetime of live device WebSockets, and its in-band renewal (`auth_renew`,
- * `capabilities.streamAuthRenewal`).
+ * Access lifetime of live device WebSockets, and its in-band renewal (`auth_renew`).
  *
  * A socket opened with an expiring device token closes `CLOCK_SKEW_MS` after that token
  * expires, unless it is renewed first. `SocketAccessDeadlines` owns those deadlines; each

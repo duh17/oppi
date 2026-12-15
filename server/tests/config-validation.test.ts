@@ -1198,6 +1198,33 @@ describe("Storage config validation", () => {
     expect(onDisk.port).toBe(9123);
   });
 
+  it("loads a config with retired feature switches and saves it without them, once", () => {
+    const configPath = join(dir, "config.json");
+    writeFileSync(
+      configPath,
+      JSON.stringify({
+        ...Storage.getDefaultConfig(dir),
+        features: { mcp: false, godotPane: true, browserPane: false, agents: true },
+      }),
+    );
+
+    // `oppi config validate` is strict; a file written by an older server must still pass it.
+    const strict = Storage.validateConfigFile(configPath, dir);
+    expect(strict.valid).toBe(true);
+    expect(strict.warnings).toContain(
+      "config.features: retired switches ignored; Oppi no longer reads them",
+    );
+
+    const storage = new Storage(dir);
+    expect(storage.getConfig().features).toEqual({ mcp: false });
+    const rewritten = readFileSync(configPath, "utf-8");
+    expect(JSON.parse(rewritten).features).toEqual({ mcp: false });
+
+    // The next load finds nothing to migrate and leaves the file as it is.
+    expect(new Storage(dir).getConfig().features).toEqual({ mcp: false });
+    expect(readFileSync(configPath, "utf-8")).toBe(rewritten);
+  });
+
   it("survives round-trip through Storage constructor with asr config", () => {
     const configPath = join(dir, "config.json");
     writeFileSync(

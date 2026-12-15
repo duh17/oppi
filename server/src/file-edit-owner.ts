@@ -35,7 +35,6 @@ import { homedir } from "node:os";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
 import { isWorkspaceEditorTextPath } from "./file-serving-policy.js";
-import { LAYOUT_FILE_NAME, LAYOUTS_FOLDER } from "./layout-validation.js";
 import {
   hasHomeCredentialName,
   isCredentialPath,
@@ -534,23 +533,13 @@ export function fileEditTargetForOwner(
   }
 }
 
-/**
- * A file in a workspace checkout (its mount or a worktree). The one kind of file it creates is a
- * pane layout, `.oppi/layouts/<name>.json` at the checkout's top, where Save Layout… puts a new
- * one; the folders are made with it. Every other workspace file only ever overwrites.
- */
+/** A file in a workspace checkout (its mount or a worktree): it only ever overwrites. */
 export function workspaceFileEditTarget(
   workspace: Workspace,
   root: string,
   path: string,
 ): FileEditTarget {
-  return {
-    workspace,
-    root,
-    requestedPath: path,
-    createsIn: (parentRelativeToRealRoot, fileName) =>
-      parentRelativeToRealRoot === LAYOUTS_FOLDER && LAYOUT_FILE_NAME.test(fileName),
-  };
+  return { workspace, root, requestedPath: path };
 }
 
 /** Pi's agent directory: the allowlist again after symlinks, and where its files are created. */

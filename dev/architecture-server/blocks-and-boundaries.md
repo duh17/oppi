@@ -43,7 +43,7 @@ Part of [Oppi server architecture](../architecture-server.md).
 - `X-Oppi-Edit-Resolve: 1` returns `X-Oppi-Edit-Origin` + content-hash `ETag`, or `X-Oppi-Edit-Refusal` (a refused read's `ETag` is version-only, never an edit tag).
 - `PUT ?origin=host` requires owner or `at_` device (403 refused, 409 narrower owner). `origin=skill` resolves through `ServerResourceService.skillEditRoot`; `origin=pi` and `origin=oppi` allowlist through `pi-agent-files.ts` and `oppi-prompt-texts.ts` on canonical paths.
 - Reads never filter by credential name; only exports (`X-Oppi-Exclude-Credentials: 1`, `FileShareService.exportReads`) return 403 `credential_file` on `isCredentialPath`.
-- Missing allowlisted Pi files (`X-Oppi-Creatable: 1`) and `.oppi/layouts/*.json` create via `PUT` with `If-None-Match: *` and fsynced temp `link` (412 if raced). Writes serialize in-process per canonical file and verify tag/inode before rename; same-host external writers remain an accepted race.
+- Missing allowlisted Pi files (`X-Oppi-Creatable: 1`) create via `PUT` with `If-None-Match: *` and fsynced temp `link` (412 if raced). Writes serialize in-process per canonical file and verify tag/inode before rename; same-host external writers remain an accepted race.
 
 ## WebSocket upgrades
 

@@ -11,7 +11,6 @@ import { deviceKeyThumbprint } from "../device-pairing.js";
 import { normalizeDeviceName, parseDevicePublicKey } from "../storage/device-auth.js";
 import { inviteHostForTlsMode, proveSameTailscaleUser } from "../tailscale-whois.js";
 import { SourceRateLimiter } from "../source-rate-limit.js";
-import { EXTENSION_NATIVE_UI_SERVER_CAPABILITIES } from "../extension-ui-contract.js";
 import { internalUrlViewSchemes } from "../internal-urls.js";
 import { defaultSessionEngine } from "../agent-launch-service.js";
 import { readyVoiceFeatures } from "../voice-backend-health.js";
@@ -538,10 +537,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // (`oppi session dismiss`) clears it: the session reads idle. A client offers Dismiss and
         // lists stopped errors with the live ones only when this is here.
         sessionDismiss: { version: 1 },
-        // `GET /schedules/calendar`: past runs with their sessions' outcomes, and upcoming
-        // occurrences expanded from each schedule's trigger.
-        scheduleCalendar: { version: 1 },
-        currentFiles: { version: 1 },
         // Saved Agents state capabilities (tools, plugins, MCP servers, Skills, context) instead
         // of Pi tool lists and extension IDs. An older app writes the old shape and an older
         // server cannot read the new one, so both sides gate on this. v2: an Agent's tools are a
@@ -580,9 +575,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // v2: a socket opened with `resume=1` gets numbered frames, and one reopened with
         // `streamEpoch` and `afterCursor` replays what it missed (`AppEventStreamMux`).
         appEventStream: { version: 2 },
-        // `auth_renew` on the app-event, focused session, and dictation streams moves the
-        // socket's access deadline to a fresh token's, so token rotation never reconnects.
-        streamAuthRenewal: { version: 1 },
         dictationStream: voiceReady.has("dictation") ? { version: 1 } : undefined,
         // `POST /speech` reads messages aloud with the configured `tts` provider.
         speech: voiceReady.has("speech") ? { version: 1 } : undefined,
@@ -606,10 +598,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // v3: `attach { previewBytes }` sends finished tool output as a preview in snapshots,
         // resume updates and `older` pages; `GET …/tool-output/:toolCallId` has the rest.
         conversationStream: { version: 3 },
-        // Pane layout files: `GET /workspaces/{id}/layouts[/{name}]`, `workspace_layouts_changed`,
-        // `layout_proposal` cards on every session stream, and Save Layout…
-        // creating `.oppi/layouts/<name>.json` through the file editor.
-        paneLayouts: { version: 1 },
         // `prompt`/`steer`/`follow_up` take `context` items
         // (`prompt-context.ts`). An app sends staged comments only to a server that says so:
         // an older one would drop them and acknowledge the send.
@@ -626,10 +614,6 @@ export function createIdentityRoutes(ctx: RouteContext, helpers: RouteHelpers): 
         // `WS /screens/stream`, one integer for the whole vocabulary. `entries` names every view
         // the stream serves now, listed or not.
         screens: { v: SCREENS_VERSION, entries: views.entries },
-        extensionNativeUI: {
-          version: 1,
-          capabilities: [...EXTENSION_NATIVE_UI_SERVER_CAPABILITIES],
-        },
         // Relay mode: paired apps that opt in register with this relay, then PUT
         // /me/push-registration (protocol/push/spec.md, section 5).
         pushNotifications: pushRelayCapability(),

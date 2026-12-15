@@ -920,8 +920,7 @@ struct ServerMessageTests {
     // MARK: - Continuous Voice Control
 
     @Test func decodesVoiceCallStateWithoutProviderDetails() throws {
-        // The server still sends `pendingApprovals`, empty; decoding ignores it.
-        let json = #"{"type":"voice_call_state","callId":"call-1","controlSessionId":"control-1","lifecycle":"active","frontend":"detached","controllerLeaseEpoch":4,"controllerLeaseExpiresAt":5000,"eventSeq":12,"startedAt":1000,"updatedAt":4000,"delegations":[{"delegationId":"delegation-1","utteranceId":"utterance-1","request":"Run tests","state":"working","createdAt":1200,"latestText":"Running"}],"pendingApprovals":[]}"#
+        let json = #"{"type":"voice_call_state","callId":"call-1","controlSessionId":"control-1","lifecycle":"active","frontend":"detached","controllerLeaseEpoch":4,"controllerLeaseExpiresAt":5000,"eventSeq":12,"startedAt":1000,"updatedAt":4000,"delegations":[{"delegationId":"delegation-1","utteranceId":"utterance-1","request":"Run tests","state":"working","createdAt":1200,"latestText":"Running"}]}"#
         let msg = try ServerMessage.decode(from: json)
         guard case .voiceCallState(let state) = msg else {
             Issue.record("Expected .voiceCallState")

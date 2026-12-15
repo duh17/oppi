@@ -582,10 +582,6 @@ describe("identity module", () => {
         uploadProtocol: { version: number; maxFileBytes?: number; maxTurnBytes?: number };
         images: { autoResize: boolean };
         capabilities: {
-          extensionNativeUI: {
-            version: number;
-            capabilities: string[];
-          };
           workspaceFileEditing: { version: number; maxBytes: number };
           skillFileEditing: { version: number; maxBytes: number };
           piFileEditing: { version: number; maxBytes: number };
@@ -597,15 +593,6 @@ describe("identity module", () => {
       // Apps offer Dismiss on a stopped error only where this is advertised.
       expect(body.capabilities.sessionDismiss).toEqual({ version: 1 });
       expect(body.images).toEqual({ autoResize: true });
-      expect(body.capabilities.extensionNativeUI).toEqual({
-        version: 1,
-        capabilities: [
-          "extension-native-ui:v1:text-fallback",
-          "extension-native-ui:v1:prompt-native",
-          "extension-native-ui:v1:surface-native",
-          "extension-native-ui:v1:osc8-links",
-        ],
-      });
       expect(body.capabilities.workspaceFileEditing).toEqual({
         version: 1,
         maxBytes: 1_048_576,

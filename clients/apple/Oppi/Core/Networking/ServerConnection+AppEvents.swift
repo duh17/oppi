@@ -96,10 +96,6 @@ extension ServerConnection {
             invalidateWorkspaceCaches(workspaceId: workspaceId, worktreeId: worktreeId)
             refreshWorkspaceSidebarGitSummary(workspaceId: workspaceId, worktreeId: worktreeId)
 
-        case .workspaceLayoutsChanged:
-            // No screen lists layouts yet; the Layouts list that reads the route owns this event.
-            break
-
         case .workspacesChanged:
             // A workspace made or changed elsewhere (another device, the CLI, a
             // mirrored terminal) is named in panes, pins and session rows at once.

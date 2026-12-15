@@ -170,19 +170,8 @@ describe("settings through a running server", () => {
 
     const events = await openAppEvents();
     try {
-      // An older app's Plain Pi sends every switch it knows, the retired ones too.
       const allOff = { schedules: false, mcp: false, liveStreams: false, providerAuth: false };
-      const plain = await request("PUT", "/server/features", {
-        ...allOff,
-        agents: false,
-        skills: false,
-        extensions: false,
-        terminal: false,
-        rex: false,
-        herdr: false,
-        browserPane: false,
-        godotPane: false,
-      });
+      const plain = await request("PUT", "/server/features", allOff);
       expect(await plain.json()).toEqual(allOff);
       expect(await info()).toEqual(allOff);
       await events.next("features_changed");

@@ -33,7 +33,6 @@ import type { PromptContextItem, Session } from "../src/types.js";
 import { renderPromptContext } from "../src/prompt-context.js";
 import type { ProgramStatusSync } from "../src/program-status.js";
 import type { ServerTelemetry } from "../src/telemetry/server-telemetry.js";
-import { LayoutFiles } from "../src/layout-files.js";
 import { DurableClassicEvents, type ClassicFrame } from "../src/durable-classic-events.js";
 import { DurableAsk } from "../plugins/ask/server.js";
 import { makeTempDir } from "./harness/temp-dir.js";
@@ -1345,7 +1344,7 @@ describe("server durable managed runtime: prompts, navigation, and program statu
     });
   });
 
-  it("records turn telemetry, change stats, git status and layout cards for its tool calls", async () => {
+  it("records turn telemetry, change stats and git status for its tool calls", async () => {
     const repo = makeTempDir("oppi-server-durable-repo-");
     execFileSync("git", ["init", "-q"], { cwd: repo });
     const metrics: string[] = [];
@@ -1365,7 +1364,7 @@ describe("server durable managed runtime: prompts, navigation, and program statu
         call("edit", { path: "note.txt", edits: [{ oldText: "hello", newText: "world" }] }, "edit"),
         call("edit", { path: "note.txt", edits: [{ oldText: "absent", newText: "x" }] }, "miss"),
         call("bash", { command: "echo hi" }, "bash"),
-        call("write", { path: ".oppi/layouts/board.json", content: "{}" }, "layout"),
+        call("write", { path: "board.json", content: "{}" }, "board"),
         fauxAssistantMessage([fauxThinking("Done thinking."), fauxText("DONE")]),
         fauxAssistantMessage("", { stopReason: "error", errorMessage: "429 overloaded" }),
         fauxAssistantMessage("RECOVERED"),
@@ -1373,12 +1372,9 @@ describe("server durable managed runtime: prompts, navigation, and program statu
       ],
       { settings: compactionSettings, hostMount: repo, metrics: telemetry },
     );
-    f.manager.layoutFiles = new LayoutFiles(f.storage, { emitWorkspaceLayoutsChanged() {} });
     await f.manager.startSession(f.session.id, f.workspace);
     const observed = observe(f.manager, f.session.id);
-    const layout = observed.next((message) => message.type === "layout_proposal");
     await answer(f, observed, "work");
-    await layout;
     await observed.next((message) => message.type === "git_status");
     await answer(f, observed, "retry");
     const compacted = observed.next((message) => message.type === "compaction_end");
@@ -1407,7 +1403,7 @@ describe("server durable managed runtime: prompts, navigation, and program statu
       tool("edit", "error"),
       usage(7),
       tool("bash", "ok"),
-      usage(14),
+      usage(11),
       tool("write", "ok"),
       ttft,
       usage(5),
@@ -1419,7 +1415,7 @@ describe("server durable managed runtime: prompts, navigation, and program statu
       `server.turn {"duration_ms":"ms","tool_calls":0} ${tags},"status":"ok"}`,
       `server.compaction {"duration_ms":"ms"} ${tags},"status":"ok"}`,
     ]);
-    const changedFiles = ["note.txt", ".oppi/layouts/board.json"];
+    const changedFiles = ["note.txt", "board.json"];
     expect(f.manager.getActiveSession(f.session.id)?.changeStats).toEqual({
       changedFiles,
       compactionCount: 1,
@@ -1448,22 +1444,11 @@ describe("server durable managed runtime: prompts, navigation, and program statu
       status: {
         isGitRepo: true,
         files: [
-          { path: ".oppi/", status: "??" },
+          { path: "board.json", status: "??" },
           { path: "note.txt", status: "??", addedLines: 1 },
         ],
       },
     });
-    expect(observed.messages.filter((message) => message.type === "layout_proposal")).toMatchObject(
-      [
-        {
-          toolCallId: "layout",
-          name: "board",
-          path: ".oppi/layouts/board.json",
-          worktreeId: "main",
-          file: { state: "invalid" },
-        },
-      ],
-    );
     observed.unsubscribe();
   });
 });

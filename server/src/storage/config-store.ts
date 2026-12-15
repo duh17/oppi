@@ -58,6 +58,17 @@ const MINIMAL_DEFAULTS_CONFIG_VERSION = 3;
  * `durable-plugin-catalog.ts`).
  */
 const FORMERLY_DEFAULT_EXTENSIONS = ["ask", "background-jobs", "oppi.sessions", "sql-explorer"];
+/** Feature switches an earlier server had (`normalizeConfig` drops them). */
+const RETIRED_FEATURES: ReadonlySet<string> = new Set([
+  "godotPane",
+  "agents",
+  "skills",
+  "extensions",
+  "terminal",
+  "rex",
+  "herdr",
+  "browserPane",
+]);
 const RETIRED_DEFAULT_MAX_FILE_BYTES = 50 * 1024 * 1024;
 const RETIRED_DEFAULT_MAX_TURN_BYTES = 100 * 1024 * 1024;
 
@@ -467,8 +478,22 @@ function normalizeConfig(
   };
 
   if (obj.features !== undefined) {
+    // Switches an earlier server had: `godotPane` switched the removed Godot pane, the rest only
+    // hid app surfaces that are now always there. Older files keep validating, even strictly;
+    // load drops them on rewrite.
+    let rawFeatures = obj.features;
+    if (
+      isRecord(rawFeatures) &&
+      Object.keys(rawFeatures).some((key) => RETIRED_FEATURES.has(key))
+    ) {
+      rawFeatures = Object.fromEntries(
+        Object.entries(rawFeatures).filter(([key]) => !RETIRED_FEATURES.has(key)),
+      );
+      warnings.push("config.features: retired switches ignored; Oppi no longer reads them");
+      changed = true;
+    }
     // A switch this server does not have (written by a newer one) is dropped unless strict.
-    const features = parseFeaturePatch(obj.features, strictUnknown ? "refuse" : "drop");
+    const features = parseFeaturePatch(rawFeatures, strictUnknown ? "refuse" : "drop");
     if (typeof features === "string") {
       errors.push(`config.features: ${features}`);
     } else {

@@ -4,7 +4,6 @@ import { join } from "node:path";
 
 import { HttpStatusError } from "../http-status-error.js";
 import { isRecord } from "../json-shape.js";
-import { cleanLabel, isLoopbackHost } from "../layout-validation.js";
 import { LIVE_STREAM_NAME_PATTERN } from "../live-streams/store.js";
 import type { Pin, PinRoute } from "../types.js";
 import { writeFileAtomic } from "./atomic-file.js";
@@ -85,7 +84,37 @@ function isInternalURL(value: unknown): value is string {
   return isName(value) && /^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(value);
 }
 
-/** A web page a pin may name: the rules a layout's `web` and a browser link follow. */
+/**
+ * A label as it is shown: control and bidirectional formatting characters removed, line breaks
+ * and tabs as spaces, trimmed. One line of plain text, never Markdown.
+ */
+function cleanLabel(text: string): string {
+  return (
+    text
+      // Line and paragraph breaks and tabs keep the words apart.
+      .replace(/[\t\n\v\f\r\u0085\u2028\u2029]+/g, " ")
+      // C0 and C1 controls, and the bidi embedding, override, isolate, and mark characters.
+      // eslint-disable-next-line no-control-regex
+      .replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, "")
+      .trim()
+  );
+}
+
+/** Loopback as a URL parser leaves it: `localhost`, `*.localhost`, 127.0.0.0/8, `[::1]`. */
+function isLoopbackHost(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/\.$/, "");
+  if (host === "localhost" || host.endsWith(".localhost")) return true;
+  if (/^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(host)) return true;
+  if (host === "[::1]") return true;
+  // IPv4-mapped IPv6 of 127.0.0.0/8, which the parser writes in hex: [::ffff:7f00:1].
+  return /^\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]$/.test(host);
+}
+
+/**
+ * A web page a pin may name, by the rules a browser link follows (the app's `PaneWebAddress`):
+ * http or https, no user name or password, at most 2 KiB, and not loopback, which is a different
+ * machine on each device.
+ */
 export function isPinnableURL(value: unknown): value is string {
   if (typeof value !== "string" || Buffer.byteLength(value, "utf8") > MAX_PIN_URL_BYTES) {
     return false;
@@ -347,6 +376,27 @@ export class PinsStore {
   constructor(dataDir: string) {
     this.directory = join(dataDir, "settings");
     this.path = join(this.directory, "pins.json");
+    this.dropGodotPins();
+  }
+
+  /**
+   * One-time migration of a file from before Godot was removed: its pins of the Godot pane's games
+   * (`kind: "godot"`) leave the file, which keeps its revision, since no device lists them. A file
+   * this cannot read or rewrite is left alone; `read` leaves its Godot pins out all the same.
+   */
+  private dropGodotPins(): void {
+    try {
+      if (!lstatSync(this.path).isFile()) return;
+      const value: unknown = JSON.parse(readFileSync(this.path, "utf8"));
+      if (!isRecord(value) || !Array.isArray(value.pins)) return;
+      const pins = value.pins.filter(
+        (pin: unknown) => !(isRecord(pin) && isRecord(pin.target) && pin.target.kind === "godot"),
+      );
+      if (pins.length === value.pins.length) return;
+      writeFileAtomic(this.path, JSON.stringify({ ...value, pins }), { durable: true });
+    } catch {
+      // Missing, unreadable, or not writable: nothing to migrate here.
+    }
   }
 
   list(): { revision: number; pins: Pin[] } {

@@ -433,8 +433,6 @@ export class VoiceCallController {
       ...(call.partialTranscript !== undefined
         ? { partialTranscript: call.partialTranscript }
         : {}),
-      // Installed phones decode this non-optionally and never see a challenge.
-      pendingApprovals: [],
     };
   }
 

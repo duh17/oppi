@@ -70,5 +70,3 @@ With a hardware keyboard, these commands are in the iPad menu bar and in the lis
 | ⇧⌘↩ | Zoom the focused pane, or restore the others |
 
 The [code editor](viewers.md#edit-files) and the [terminal](terminal.md#hardware-keyboard) have their own keys.
-
-To let an agent propose an arrangement of panes, see [Pane layouts](layouts.md).

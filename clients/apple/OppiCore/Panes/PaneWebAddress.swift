@@ -2,8 +2,9 @@ import Foundation
 
 /// The rules for a web page a link or a layout names (build plan §1.10): an
 /// `oppi://browser?url=` link and a layout's `web` leaf. The server checks a
-/// layout file's `web` field by the same rules (`server/src/layout-validation.ts`),
-/// and both pass the web vectors of `protocol/layouts/vectors.json`.
+/// link's or pin's page by the same rules (`isPinnableURL` in
+/// `server/src/storage/pins-store.ts`), and the browser vectors of
+/// `protocol/links.json` hold the app to them.
 ///
 /// A page the person opens directly (a link tapped in a chat, an address
 /// typed into a pane, see `PaneTypedAddress`) only has to be http or https: it

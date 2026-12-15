@@ -40,23 +40,6 @@ export const SERVER_FEATURE_DEFAULTS: Readonly<ServerFeatureSwitches> = Object.f
   SERVER_FEATURES.map((feature) => [feature, !OFF_BY_DEFAULT.has(feature)]),
 ) as ServerFeatureSwitches;
 
-/**
- * Switches an earlier server had, skipped wherever switches are read, even strictly, so an older
- * config file or app still saves (an older app's Plain Pi and Turn All On send every switch it
- * knows): `godotPane` switched the removed Godot pane; the rest only hid app surfaces, which are
- * now always there.
- */
-const RETIRED_FEATURES: ReadonlySet<string> = new Set([
-  "godotPane",
-  "agents",
-  "skills",
-  "extensions",
-  "terminal",
-  "rex",
-  "herdr",
-  "browserPane",
-]);
-
 export function isServerFeature(value: unknown): value is ServerFeature {
   return typeof value === "string" && (SERVER_FEATURES as readonly string[]).includes(value);
 }
@@ -75,7 +58,7 @@ export function featureOn(config: Pick<ServerConfig, "features">, feature: Serve
 /**
  * `value` as switches to save: an object of feature names to booleans. Returns the reason when it
  * is not one. `unknown: "drop"` skips names this server does not have (a config file a newer
- * server wrote); `"refuse"` reports the first. A retired switch is skipped either way.
+ * server wrote); `"refuse"` reports the first.
  */
 export function parseFeaturePatch(
   value: unknown,
@@ -84,7 +67,6 @@ export function parseFeaturePatch(
   if (!isRecord(value)) return "expected an object of feature switches";
   const patch: ServerFeaturePatch = {};
   for (const [key, on] of Object.entries(value)) {
-    if (RETIRED_FEATURES.has(key)) continue;
     if (!isServerFeature(key)) {
       if (unknown === "refuse") {
         return `unknown feature ${JSON.stringify(key)}; features are ${SERVER_FEATURES.join(", ")}`;

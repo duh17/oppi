@@ -4,7 +4,6 @@ import type {
 } from "@earendil-works/pi-ai";
 import type { PairingMethod } from "./config.js";
 import type { GitStatus } from "./git.js";
-import type { LayoutProposal } from "./layout.js";
 import type { RenderSettledOutcome } from "./render-preview.js";
 import type { Session, SessionSummary } from "./session.js";
 import type { StyledSegment } from "./shared.js";
@@ -186,14 +185,6 @@ export interface VoiceCallDelegationSnapshot {
   latestText?: string;
 }
 
-export interface VoiceCallApprovalPresentation {
-  challengeId: string;
-  requestId: string;
-  summary: string;
-  targetRefs: string[];
-  expiresAt: number;
-}
-
 export interface VoiceCallStateSnapshot {
   callId: string;
   controlSessionId: string;
@@ -205,8 +196,6 @@ export interface VoiceCallStateSnapshot {
   startedAt: number;
   updatedAt: number;
   delegations: VoiceCallDelegationSnapshot[];
-  /** Always empty: installed phones still decode it. Spoken approval is gone. */
-  pendingApprovals: VoiceCallApprovalPresentation[];
   partialTranscript?: string;
 }
 
@@ -634,11 +623,6 @@ export type AppEventMessage =
       sessionId?: string;
       reason?: string;
     })
-  | (AppEventBase & {
-      /** A layouts folder of this workspace changed: re-read `GET /workspaces/{id}/layouts`. */
-      type: "workspace_layouts_changed";
-      workspaceId: string;
-    })
   | (AppEventBase & { type: "workspaces_changed" }) // a workspace was created, changed or deleted: re-read `GET /workspaces`
   | (AppEventBase & { type: "pins_changed"; revision: number }) // re-read `GET /pins`
   | (AppEventBase & { type: "features_changed" }) // re-read `/server/info`: its `features`, or which views its `serverMenu` lists
@@ -911,9 +895,6 @@ export type ServerMessage =
         worktreeId?: string;
         status: GitStatus;
       }
-    // ── Pane layouts ──
-    /** A tracked `write`/`edit` of this session left a file in a layouts folder. */
-    | ({ type: "layout_proposal" } & LayoutProposal)
     // ── Continuous voice control ──
     | ({ type: "voice_call_state" } & VoiceCallStateSnapshot)
     | VoiceDelegationUpdateMessage

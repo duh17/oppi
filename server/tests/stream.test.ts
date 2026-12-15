@@ -754,30 +754,6 @@ describe("BoundSessionStreamMux", () => {
     expect(ws.sent).toEqual([expected]);
   });
 
-  it("answers nothing to a panel tap from an app that still draws panels", async () => {
-    const session = makeSession("sess-bound", "w1");
-    const { ctx } = createMockContext([session]);
-    const mux = new BoundSessionStreamMux(ctx);
-    const ws = new FakeWebSocket();
-    await mux.handleWebSocket("w1", "sess-bound", ws as unknown as WebSocket);
-    await drain();
-
-    ws.sent.length = 0;
-    const tap = {
-      type: "extension_ui_action",
-      surfaceId: "background-jobs",
-      compositeId: "jobs",
-      actionId: "stop",
-      revision: 3,
-      requestId: "req-tap",
-    };
-    ws.emit("message", Buffer.from(JSON.stringify(tap)), false);
-    await drain();
-
-    expect(ctx.handleClientMessage).not.toHaveBeenCalled();
-    expect(ws.sent).toEqual([]);
-  });
-
   it("serializes commands that arrive while an earlier stream command is in flight", async () => {
     const session = makeSession("sess-command-race", "w1");
     const { ctx } = createMockContext([session]);

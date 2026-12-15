@@ -909,12 +909,6 @@ export class BoundSessionStreamMux {
               );
             }
 
-            // A tap on an extension panel from an app of build 59 or older, still open across the
-            // upgrade that removed panels: it gets no answer, so that app shows no error row for a
-            // panel it still draws until it relaunches. Drop this case once those builds are no
-            // longer supported (protocol/README.md, Older app builds).
-            if (decoded.ok && decoded.record.type === "extension_ui_action") return;
-
             const parsed = parseIncomingSessionCommand(decoded);
             if (!parsed.ok) {
               // Malformed required fields without requestId stay on the

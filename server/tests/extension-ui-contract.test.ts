@@ -9,7 +9,6 @@ import {
   buildExtensionUISettledMessage,
   createExtensionUINativeRenderContext,
   EXTENSION_NATIVE_UI_RENDER_NATIVE_CAPABILITIES,
-  EXTENSION_NATIVE_UI_SERVER_CAPABILITIES,
   EXTENSION_UI_FIRE_AND_FORGET_METHODS,
   EXTENSION_UI_NATIVE_SURFACE_MAX_ACTIVITY_ROWS,
   EXTENSION_UI_NATIVE_SURFACE_MAX_BLOCKS,
@@ -130,23 +129,11 @@ describe("extension UI contract", () => {
     expect(isExtensionUIFireAndForgetMethod("ask")).toBe(false);
   });
 
-  it("advertises only implemented native UI capability levels", () => {
-    expect([...EXTENSION_NATIVE_UI_SERVER_CAPABILITIES]).toEqual([
-      "extension-native-ui:v1:text-fallback",
-      "extension-native-ui:v1:prompt-native",
-      "extension-native-ui:v1:surface-native",
-      "extension-native-ui:v1:osc8-links",
-    ]);
+  it("gives renderNative only the implemented native UI capability levels", () => {
     expect([...EXTENSION_NATIVE_UI_RENDER_NATIVE_CAPABILITIES]).toEqual([
       "extension-native-ui:v1:text-fallback",
       "extension-native-ui:v1:surface-native",
     ]);
-    expect(EXTENSION_NATIVE_UI_SERVER_CAPABILITIES).not.toContain(
-      "extension-native-ui:v1:interactive-native",
-    );
-    expect(EXTENSION_NATIVE_UI_SERVER_CAPABILITIES).not.toContain(
-      "extension-native-ui:v1:timeline-native",
-    );
   });
 
   it("gives renderNative its context and accepts a plain-object surface unchanged", () => {

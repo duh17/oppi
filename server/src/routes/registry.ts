@@ -1230,25 +1230,6 @@ const rawApiRouteSpecs = [
 
   {
     method: "GET",
-    path: "/workspaces/{workspaceId}/layouts",
-    operationId: "listWorkspaceLayouts",
-    surface: "core",
-    auth: "owner",
-    description:
-      "Pane layout files in .oppi/layouts/ of the workspace root and each worktree: name, checkout, title, leaf count, source, first problem or newer version, and hash.",
-  },
-  {
-    method: "GET",
-    path: "/workspaces/{workspaceId}/layouts/{name}",
-    operationId: "getWorkspaceLayout",
-    surface: "core",
-    auth: "owner",
-    description:
-      "One layout file, read now: the canonical document and its warnings, or its problems. worktree names the checkout (default main).",
-  },
-
-  {
-    method: "GET",
     path: "/workspaces/{workspaceId}/quick-actions",
     operationId: "listWorkspaceQuickActions",
     surface: "core",

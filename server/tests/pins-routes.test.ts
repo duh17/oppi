@@ -216,6 +216,11 @@ describe("pins routes", () => {
       { kind: "commit", workspace: "ws-1", sha: "9f86d08" },
       { kind: "browser", url: "ftp://example.com/" },
       { kind: "browser", url: "http://localhost:5173/" },
+      // Loopback in the spellings a URL parser leaves.
+      { kind: "browser", url: "http://app.localhost/" },
+      { kind: "browser", url: "http://LOCALHOST./" },
+      { kind: "browser", url: "http://127.1:5173/" },
+      { kind: "browser", url: "http://[::ffff:127.0.0.1]/" },
       { kind: "browser", url: "https://user:secret@example.com/" },
       { kind: "browser", url: `https://example.com/${"a".repeat(2048)}` },
       // The removed Godot pane's game.
@@ -496,7 +501,7 @@ describe("session pins", () => {
   });
 });
 
-describe("Git, commit, and game pins an earlier server saved", () => {
+describe("Git and commit pins an earlier server saved", () => {
   it("leaves them out of the list and drops them on disk with the next change", async () => {
     const server = makeServer();
     server.writeRecord({
@@ -513,12 +518,6 @@ describe("Git, commit, and game pins an earlier server saved", () => {
           id: "pin_Commit000003",
           target: { kind: "commit", workspace: "ws-1", sha: "9f86d08" },
           createdAt: 3,
-        },
-        // A game of the removed Godot pane.
-        {
-          id: "pin_SwordLab0004",
-          target: { kind: "godot", project: "sword-lab-3fa9c2b1" },
-          createdAt: 4,
         },
       ],
     });
@@ -537,6 +536,54 @@ describe("Git, commit, and game pins an earlier server saved", () => {
     expect(
       JSON.parse(readFileSync(file, "utf8")).pins.map((pin: { id: string }) => pin.id),
     ).toEqual(["pin_Notebook0002"]);
+  });
+});
+
+describe("pins of the removed Godot pane", () => {
+  const notebook = { id: "pin_Notebook0002", target: homeFolder("~/notebook"), createdAt: 2 };
+  const record = {
+    version: 2,
+    revision: 5,
+    pins: [
+      {
+        id: "pin_SwordLab0001",
+        target: { kind: "godot", project: "sword-lab-3fa9c2b1" },
+        createdAt: 1,
+      },
+      notebook,
+    ],
+  };
+
+  it("leave the file once when the server loads it, and the revision stays", async () => {
+    const server = makeServer();
+    server.writeRecord(record);
+    const call = server.start();
+    const file = join(server.dataDir, "settings", "pins.json");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({
+      version: 2,
+      revision: 5,
+      pins: [notebook],
+    });
+
+    const list = await call<PinsResponse>("GET");
+    expect(list.status).toBe(200);
+    expect(list.json.revision).toBe(5);
+    expect(list.json.pins.map((pin) => pin.id)).toEqual(["pin_Notebook0002"]);
+  });
+
+  it("are left out of the list when the file cannot be rewritten", async () => {
+    const server = makeServer();
+    server.writeRecord(record);
+    const settings = join(server.dataDir, "settings");
+    chmodSync(settings, 0o500);
+    try {
+      const list = await server.start()<PinsResponse>("GET");
+      expect(list.status).toBe(200);
+      expect(list.json.pins.map((pin) => pin.id)).toEqual(["pin_Notebook0002"]);
+      expect(JSON.parse(readFileSync(join(settings, "pins.json"), "utf8"))).toEqual(record);
+    } finally {
+      chmodSync(settings, 0o700);
+    }
   });
 });
 
