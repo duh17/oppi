@@ -2,7 +2,7 @@
   "$comment": "Desired App Store Connect listing for the iOS app. `bun scripts/release/apple/asc-listing.ts plan` diffs it against App Store Connect; `apply` writes only the differences. Text fields may be a string or an array of lines (joined with \\n). Fields not named here are left alone, including the review contact and the attached build. `<FILL: ...>` markers must be replaced before Submit for Review.",
   "bundleId": "dev.chenda.Oppi",
   "platform": "IOS",
-  "versionString": "1.2",
+  "versionString": "1.2.1",
   "locale": "en-US",
   "app": {
     "contentRightsDeclaration": "USES_THIRD_PARTY_CONTENT"
@@ -49,6 +49,14 @@
     "copyright": "2026 Chaos Donkey"
   },
   "appStoreVersionLocalization": {
+    "whatsNew": [
+      "• Dictation: Cohere Nano re-reads each phrase when you pause, keeps live text soft grey until the final pass, stops transcribing in pauses and makes up fewer words over background noise. The mic is ready sooner after you tap it.",
+      "• Sessions: the session list fits more rows, and Agent pictures show at once.",
+      "• Chats: in the Chat style, photos you send line up with your bubble, and jump to bottom reaches the end of long chats.",
+      "• Plugins can add their own slash commands to the composer.",
+      "• Pair over Tailscale without installing the Tailscale app.",
+      "• Fixes: Rex panes wait for Oppi's own Tailscale instead of asking for Face ID, pull-to-refresh in chat drawers no longer repeats, and the built-in Tailscale includes Go security fixes. Most of this needs oppi-server 0.60.0."
+    ],
     "keywords": "pi,ai,agent,coding,terminal,automation,ssh,llm,developer,code review,git,self-hosted,shell,scheduler",
     "promotionalText": "Your Pi agents, in your pocket. Start a task on your own computer, step away, then answer, review and steer it from your iPhone or iPad.",
     "supportUrl": "https://github.com/duh17/oppi/blob/main/docs/support.md",
