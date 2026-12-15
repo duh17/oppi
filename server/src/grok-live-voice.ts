@@ -1,6 +1,6 @@
 /**
  * Realtime speech-to-speech as the Live Voice media backend: Grok Voice (xAI) or Fish
- * Realtime (Yuwp's local Drama 3 server), which speak the same protocol. The backend
+ * Realtime (Yuwp's local realtime server), which speak the same protocol. The backend
  * (`RealtimeVoiceBackend`) sets the endpoint, auth, model, default voice and start timeout;
  * everything below is shared.
  *
@@ -83,9 +83,8 @@ export const GROK_VOICE_BACKEND: RealtimeVoiceBackend = {
 };
 
 export const FISH_REALTIME_LABEL = "Fish Realtime";
-export const FISH_REALTIME_DEFAULT_ENDPOINT = "ws://127.0.0.1:7938/v1/realtime";
-export const FISH_REALTIME_START_COMMAND =
-  "yuwp-tts serve --transport http --port 7938 --model <Drama 3 model dir>";
+export const FISH_REALTIME_DEFAULT_ENDPOINT = "ws://127.0.0.1:7939/v1/realtime";
+export const FISH_REALTIME_START_COMMAND = "yuwp-tts serve --realtime --port 7939";
 
 /**
  * Yuwp's local Fish Realtime1 socket: no auth, one model. The first connection after the server

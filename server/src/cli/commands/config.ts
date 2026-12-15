@@ -147,7 +147,7 @@ export const SETTABLE_CONFIG_KEYS: Record<string, SettableConfigPath> = {
   },
   "asr.fishRealtimeEndpoint": {
     type: "string",
-    desc: "Fish Realtime ws(s) socket (default ws://127.0.0.1:7938/v1/realtime)",
+    desc: "Fish Realtime ws(s) socket (default ws://127.0.0.1:7939/v1/realtime)",
   },
   images: { type: "json", desc: "Image attachment preprocessing config JSON object" },
   "images.autoResize": { type: "boolean", desc: "Resize large image attachments before upload" },

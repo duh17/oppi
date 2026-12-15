@@ -491,7 +491,7 @@ const HELP_TOPICS: HelpTopic[] = [
       },
       {
         name: "asr.fishRealtimeEndpoint",
-        summary: "string; Fish Realtime ws(s) socket (default ws://127.0.0.1:7938/v1/realtime)",
+        summary: "string; Fish Realtime ws(s) socket (default ws://127.0.0.1:7939/v1/realtime)",
       },
       { name: "images.autoResize", summary: "boolean; resize large image uploads" },
       {

@@ -699,7 +699,7 @@ describe("Grok Voice media", () => {
 
     // Another provider's voice means nothing to Yuwp: the server picks its own.
     expect(fishRealtimeVoiceFromTts({ provider: "xai", voice: "rex" })).toBeUndefined();
-    const socket = new FakeXaiSocket("ws://127.0.0.1:7938/v1/realtime", {});
+    const socket = new FakeXaiSocket("ws://127.0.0.1:7939/v1/realtime", {});
     const adapter = new GrokVoiceMediaAdapter({
       backend: fishRealtimeBackend(),
       voice: fishRealtimeVoiceFromTts(undefined),
@@ -726,10 +726,10 @@ describe("Grok Voice media", () => {
     });
     const starting = adapter.start(async () => {});
     await flush();
-    expect(url).toBe("ws://127.0.0.1:7938/v1/realtime");
-    socket.serverError(new Error("connect ECONNREFUSED 127.0.0.1:7938"));
+    expect(url).toBe("ws://127.0.0.1:7939/v1/realtime");
+    socket.serverError(new Error("connect ECONNREFUSED 127.0.0.1:7939"));
     await expect(starting).rejects.toThrow(
-      "Fish Realtime connection failed: connect ECONNREFUSED 127.0.0.1:7938. Start it with `yuwp-tts serve --transport http --port 7938 --model <Drama 3 model dir>`.",
+      "Fish Realtime connection failed: connect ECONNREFUSED 127.0.0.1:7939. Start it with `yuwp-tts serve --realtime --port 7939`.",
     );
   });
 

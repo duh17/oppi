@@ -375,7 +375,7 @@ export interface ServerConfig {
      * OpenRouter model credential).
      */
     liveVoiceBackend?: "yuwp" | "grok-voice" | "fish-realtime" | "openrouter";
-    /** Fish Realtime's ws(s) realtime socket. Defaults to ws://127.0.0.1:7938/v1/realtime. */
+    /** Fish Realtime's ws(s) realtime socket. Defaults to ws://127.0.0.1:7939/v1/realtime. */
     fishRealtimeEndpoint?: string;
   };
 

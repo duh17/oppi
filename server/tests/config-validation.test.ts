@@ -503,20 +503,20 @@ describe("Storage config validation", () => {
       ...Storage.getDefaultConfig(dir),
       asr: {
         liveVoiceBackend: "fish-realtime",
-        fishRealtimeEndpoint: " ws://127.0.0.1:7938/v1/realtime ",
+        fishRealtimeEndpoint: " ws://127.0.0.1:7939/v1/realtime ",
       },
     };
     const result = Storage.validateConfig(raw, dir, true);
     expect(result.valid).toBe(true);
     expect(result.config?.asr).toEqual({
       liveVoiceBackend: "fish-realtime",
-      fishRealtimeEndpoint: "ws://127.0.0.1:7938/v1/realtime",
+      fishRealtimeEndpoint: "ws://127.0.0.1:7939/v1/realtime",
     });
 
     const http = Storage.validateConfig(
       {
         ...raw,
-        asr: { liveVoiceBackend: "fish-realtime", fishRealtimeEndpoint: "http://127.0.0.1:7938" },
+        asr: { liveVoiceBackend: "fish-realtime", fishRealtimeEndpoint: "http://127.0.0.1:7939" },
       },
       dir,
       true,

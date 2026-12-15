@@ -380,7 +380,7 @@ describe("voice backend health in GET /server/info", () => {
       target: dead.url,
       detail: expect.stringMatching(
         new RegExp(
-          `^Fish Realtime is not running at ${dead.url} \\(.*ECONNREFUSED.*\\)\\. Start it with \`yuwp-tts serve --transport http --port 7938 --model <Drama 3 model dir>\`\\.$`,
+          `^Fish Realtime is not running at ${dead.url} \\(.*ECONNREFUSED.*\\)\\. Start it with \`yuwp-tts serve --realtime --port 7939\`\\.$`,
         ),
       ),
     });
