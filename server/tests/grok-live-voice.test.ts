@@ -758,10 +758,10 @@ describe("Grok Voice media", () => {
       socket.server({ type: "session.created" });
       expect(socket.json[0].session.voice).toBe("elena");
       expect(socket.json[0].session.tools[0].name).toBe("delegate_to_pi");
-      // Fish answers what needs no access to the user's work itself, and acknowledges a hand-off.
+      // Fish gets its own instructions: it answers small talk itself and hands the rest to Pi.
       expect(socket.json[0].session.instructions).toBe(FISH_REALTIME_INSTRUCTIONS);
       expect(FISH_REALTIME_INSTRUCTIONS).not.toBe(GROK_VOICE_INSTRUCTIONS);
-      expect(socket.json[0].session.tools[0].description).toMatch(/^Hand a request to Pi/);
+      expect(socket.json[0].session.tools[0].description).toMatch(/^Hand the user's request to Pi/);
       // The server loads its model on the first connection: far longer than xAI takes.
       await vi.advanceTimersByTimeAsync(60_000);
       socket.server({ type: "session.updated" });

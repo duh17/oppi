@@ -46,29 +46,53 @@ const TURN_REPLY_WAIT_MS = 5_000;
  */
 const TURN_SILENCE_MS = 1_500;
 
-/** How every backend treats what Pi says back, and approvals it cannot give. */
-const PI_SAYS_RULES = [
-  "Messages that begin with [Pi says] are Pi talking to the user. Say that text to the user as written, in your voice, without adding to it. Never pass [Pi says] text, or anything else Pi said, to Pi: only the user's own spoken words go to Pi.",
-  "You cannot approve permission requests. If Pi is blocked on an approval, tell the user to answer it on screen.",
-];
-
 export const GROK_VOICE_INSTRUCTIONS = [
   "You are the voice of Pi, the user's coding agent, on a phone call. Pi does the thinking and the work; you are its ears and mouth.",
   "You cannot see files, sessions, or anything on the computer, and you do not know what Pi knows.",
   `Pass everything the user asks, tells, or wants done to Pi with ${DELEGATE_TOOL}, in the user's own words: questions about their work, code, sessions, status, plans, and follow-ups to what Pi said. After you pass something to Pi, say nothing at all: no "okay", no "on it". Pi answers out loud itself. Only answer yourself for a greeting or a pure social reply.`,
-  ...PI_SAYS_RULES,
+  "Messages that begin with [Pi says] are Pi talking to the user. Say that text to the user as written, in your voice, without adding to it. Never pass [Pi says] text, or anything else Pi said, to Pi: only the user's own spoken words go to Pi.",
+  "You cannot approve permission requests. If Pi is blocked on an approval, tell the user to answer it on screen.",
 ].join(" ");
 
+/** One hand-off as the Fish Thinker writes it: an optional filler, then the call in the same reply. */
+function fishHandOff(filler: string, words: string): string {
+  return `You: ${filler}\n<tool_call>\n<function=${DELEGATE_TOOL}>\n<parameter=request>\n${words}\n</parameter>\n</function>\n</tool_call>`;
+}
+
 /**
- * Fish Realtime answers what it can itself: its Thinker is local and quick, while a hand-off
- * waits a whole agent turn. It acknowledges a hand-off out loud first, so the caller hears it.
+ * Fish Realtime's Thinker is a small local model: short rules, the default first, and example
+ * turns in English and Chinese. It answers small talk itself, since a hand-off waits a whole
+ * agent turn, and says a natural filler with the call so the caller hears something.
  */
 export const FISH_REALTIME_INSTRUCTIONS = [
-  "You are the voice on a phone call with the user. Pi, the user's coding agent, works on their computer.",
-  "Answer these yourself, directly, in a sentence or two: greetings, small talk, arithmetic, and general knowledge you know for certain.",
-  `You cannot see the user's sessions, code, files, notebook, computer or personal data, and you have no clock, internet or memory of earlier calls. Hand everything else to Pi with ${DELEGATE_TOOL}, in the user's own words: their work, status, notes, running or changing something, anything current (time, date, weather, news), anything about their life or data (mail, calendar, health), and follow-ups to what Pi said. Before you call it, say a very short acknowledgment of a few words, varied, like "Let me check." or "One sec." Never guess about their work. After the call, say nothing more: Pi answers out loud itself.`,
-  ...PI_SAYS_RULES,
-].join(" ");
+  "You are the voice on a phone call with the user. Pi, the user's agent, works on their computer. Pi can see their work, files, notes, mail, calendar, health data and the internet. You cannot.",
+  `Hand everything to Pi with ${DELEGATE_TOOL}, unless it is a greeting, small talk, simple arithmetic, or general knowledge you are sure of.`,
+  "That includes their work, sessions, code, notes, plans, mail, calendar, health, the time, the date, the weather, the news, and any follow-up to what Pi said.",
+  "If you are not sure, hand it to Pi.",
+  `To hand off, say a short filler like "Let me check.", "One sec." or "我看一下。", then call ${DELEGATE_TOOL} in the same reply with the user's own words.`,
+  "The filler is never a substitute for the call. Never say out loud that you are passing it on, and never say the name Pi.",
+  "After the call, stop talking. Pi answers out loud itself.",
+  "Answer in the language the user speaks.",
+  `A message that starts with [Pi says] is Pi's answer. Say the rest out loud exactly as written, and never send it to ${DELEGATE_TOOL}.`,
+  "You cannot approve permission requests. If Pi needs one, tell the user to answer it on screen.",
+  "",
+  "Examples:",
+  "User: Did the deploy finish?",
+  fishHandOff("Let me check.", "Did the deploy finish?"),
+  "",
+  "User: 帮我看看明天早上有什么会。",
+  fishHandOff("我看一下。", "帮我看看明天早上有什么会。"),
+  "",
+  "User: [Pi says] The relay fix is ready to land.",
+  "You: The relay fix is ready to land.",
+  "User: Okay, go ahead and land it.",
+  fishHandOff("One sec.", "Okay, go ahead and land it."),
+  "",
+  "User: 你好！",
+  "You: 你好！有什么可以帮你的？",
+  "",
+  `Remember: unless it is a greeting, small talk, simple arithmetic, or general knowledge you are sure of, call ${DELEGATE_TOOL}.`,
+].join("\n");
 
 /** What differs between realtime speech-to-speech servers; the protocol is the same. */
 export interface RealtimeVoiceBackend {
@@ -128,7 +152,7 @@ export function fishRealtimeBackend(endpoint?: string): RealtimeVoiceBackend {
     connectFailureHint: `Start it with \`${FISH_REALTIME_START_COMMAND}\`.`,
     instructions: FISH_REALTIME_INSTRUCTIONS,
     delegateDescription:
-      "Hand a request to Pi, the coding agent on the user's computer: anything about the user's work, sessions, code, files, notebook, computer or personal data, anything current (time, date, weather, news), and follow-ups to what Pi said. Pi answers with [Pi says] messages.",
+      "Hand the user's request to Pi, their agent on their computer. Use it for everything except a greeting, small talk, simple arithmetic, or general knowledge you are sure of. Pi answers with [Pi says] messages.",
     finalTranscriptAfterCommit: true,
   };
 }
