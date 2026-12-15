@@ -78,7 +78,8 @@ extension Confirmation {
 /// accessibility activation. The strip folds the thread open and closed, and the
 /// link opens the thread's root chat; each is a control of its own, so a swipe
 /// on it cancels the tap. A child row listed under an open thread is an ordinary
-/// row, indented by its depth.
+/// row, one column in; a lead's own sessions, at any depth, fold into a card under
+/// it and list, once it is open, as compact rows on one tree guide.
 struct SessionListEntryConfiguration: UIContentConfiguration {
     let row: SessionListRowContent
     let display: SessionRowDisplay
@@ -114,9 +115,21 @@ final class SessionListEntryContentView: UIView, UIContentView {
     private var applied: SessionListEntryConfiguration
     /// Where the row starts: the list's margin plus the indent of a thread's child row.
     private var leadingConstraint: NSLayoutConstraint?
+    /// The tree guide through a compact row's icon, from the lead's card above. Made on first use.
+    private var guide: TreeGuide?
+    /// The tree guide a lead with an open card drops from its icon to its rows. Made on first use.
+    private var trunk: UIView?
     /// The row's vertical inset, top and bottom, set on each apply.
     private var verticalInsets: [NSLayoutConstraint] = []
-    private var identityObserver: NSObjectProtocol?
+    private var observers: [NSObjectProtocol] = []
+
+    /// A guide line and its two possible ends: the cell's bottom, or the icon's center on the last row
+    /// under its parent.
+    struct TreeGuide {
+        let line: UIView
+        let toBottom: NSLayoutConstraint
+        let toIcon: NSLayoutConstraint
+    }
 
     var configuration: UIContentConfiguration {
         get { applied }
@@ -128,7 +141,7 @@ final class SessionListEntryContentView: UIView, UIContentView {
 
     init(configuration: SessionListEntryConfiguration) {
         applied = configuration
-        rowView = SessionRowView(combinesAccessibility: true, layout: configuration.row.layout)
+        rowView = SessionRowView(combinesAccessibility: true, layout: configuration.row.rowLayout)
         super.init(frame: .zero)
         rowView.accessibilityTraits = .button
         rowView.onActivate = { [weak self] in
@@ -164,19 +177,32 @@ final class SessionListEntryContentView: UIView, UIContentView {
         rowView.widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
         // A thread's children move in past the wider column where they are, so a
         // deepened icon never leaves a child row hanging off its parent's grid.
-        identityObserver = NotificationCenter.default.addObserver(
+        observers.append(NotificationCenter.default.addObserver(
             forName: AppPreferenceStore.Appearance.sessionIconSizeDidChangeNotification,
             object: nil,
             queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.applyIndent() }
+        })
+        // Settings › Session Rows › Row Detail: a compact row on screen shows the new detail where it is.
+        if configuration.row.rowLayout == .compact {
+            observers.append(NotificationCenter.default.addObserver(
+                forName: AppPreferenceStore.Appearance.sessionRowDetailDidChangeNotification,
+                object: nil,
+                queue: .main
+            ) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.apply(self.applied)
+                }
+            })
         }
         apply(configuration)
     }
 
     isolated deinit {
-        if let identityObserver {
-            NotificationCenter.default.removeObserver(identityObserver)
+        for observer in observers {
+            NotificationCenter.default.removeObserver(observer)
         }
     }
 
@@ -208,11 +234,13 @@ final class SessionListEntryContentView: UIView, UIContentView {
     static var verticalInset: CGFloat { 12 }
     /// A pinned row's one line keeps a standard row's height at the smallest icon.
     static var pinnedVerticalInset: CGFloat { 4 }
+    static var compactVerticalInset: CGFloat { 5 }
+    private static var guideWidth: CGFloat { 1.5 }
 
     /// A cell keeps this view only for a row of the same layout: the row view is
     /// built for one.
     func supports(_ configuration: any UIContentConfiguration) -> Bool {
-        (configuration as? SessionListEntryConfiguration)?.row.layout == applied.row.layout
+        (configuration as? SessionListEntryConfiguration)?.row.rowLayout == applied.row.rowLayout
     }
 
     /// The separator starts under the title, past the identity icon.
@@ -234,13 +262,18 @@ final class SessionListEntryContentView: UIView, UIContentView {
     private func apply(_ configuration: SessionListEntryConfiguration) {
         applied = configuration
         applyIndent()
-        let inset = configuration.row.layout == .full ? Self.verticalInset : Self.pinnedVerticalInset
+        let inset = switch configuration.row.rowLayout {
+        case .full: Self.verticalInset
+        case .pinned: Self.pinnedVerticalInset
+        case .compact: Self.compactVerticalInset
+        }
         for constraint in verticalInsets { constraint.constant = inset }
         let row = configuration.row
         let entry = row.entry
         let session = entry.session
         let style = SessionRowStyle.for(configuration.themeID)
         let status = row.status(of: session)
+        applyGuides(entry, color: style.colors.comment.withAlphaComponent(0.35))
 
         rowView.apply(
             SessionRowView.Content(
@@ -248,7 +281,8 @@ final class SessionListEntryContentView: UIView, UIContentView {
                 lockBadge: row.lockBadge(of: session),
                 hidesDetails: row.lockBadge(of: session) == .locked,
                 isDurable: row.isDurable,
-                callBadge: row.callBadge
+                callBadge: row.callBadge,
+                compactDetail: AppPreferenceStore.Appearance.sessionRowDetail
             ),
             display: configuration.display,
             themeID: configuration.themeID,
@@ -261,14 +295,20 @@ final class SessionListEntryContentView: UIView, UIContentView {
             let strip = strip ?? addThreadControl(SessionThreadStripView()) { $0.toggleThread() }
             self.strip = strip
             strip.slot.setHiddenIfChanged(false)
-            strip.control.accessibilityIdentifier = "thread.nav.\(thread.root.id)"
+            // A lead's card inside an open thread has an id of its own, so the top-level card keeps
+            // `thread.nav.<root>`.
+            let isBranch = entry.depth >= 1
+            strip.control.accessibilityIdentifier = isBranch
+                ? "thread.branch.\(thread.root.id)"
+                : "thread.nav.\(thread.root.id)"
             strip.control.apply(
                 SessionThreadStripView.Content(
                     rollup: thread,
                     askCounts: row.askCounts,
                     hidesDetails: row.lockBadge(of: thread.root) == .locked,
                     hidesCost: thread.members.contains { row.lockBadge(of: $0) == .locked },
-                    isExpanded: entry.isExpanded
+                    isExpanded: entry.isExpanded,
+                    isBranch: isBranch
                 ),
                 display: configuration.display,
                 style: style,
@@ -296,6 +336,60 @@ final class SessionListEntryContentView: UIView, UIContentView {
         if let strip, strip.isShown { elements.append(strip.control) }
         if let link, link.isShown { elements.append(link.control) }
         accessibilityElements = elements
+    }
+
+    /// The tree guides, drawn behind the row: on a compact row, a line through its icon that continues the
+    /// guide its lead drops, ending at the icon on the last row in that lead's card; on a lead whose card is
+    /// open, a line from its icon down to its first listed row.
+    private func applyGuides(_ entry: SessionListEntry, color: UIColor) {
+        let showsGuide = entry.depth >= 2
+        if showsGuide || guide != nil {
+            let guide = guide ?? makeGuide()
+            self.guide = guide
+            guide.line.setHiddenIfChanged(!showsGuide)
+            guide.line.backgroundColor = color
+            guide.toBottom.isActive = !entry.isLastSibling
+            guide.toIcon.isActive = entry.isLastSibling
+        }
+        let showsTrunk = entry.depth == 1 && entry.isExpanded && entry.thread != nil
+        if showsTrunk || trunk != nil {
+            let trunk = trunk ?? makeTrunk()
+            self.trunk = trunk
+            trunk.setHiddenIfChanged(!showsTrunk)
+            trunk.backgroundColor = color
+        }
+    }
+
+    private func makeGuideLine() -> UIView {
+        let line = UIView()
+        line.translatesAutoresizingMaskIntoConstraints = false
+        line.isUserInteractionEnabled = false
+        line.isAccessibilityElement = false
+        insertSubview(line, at: 0)
+        NSLayoutConstraint.activate([
+            line.widthAnchor.constraint(equalToConstant: Self.guideWidth),
+            line.centerXAnchor.constraint(equalTo: rowView.iconCenterXAnchor),
+        ])
+        return line
+    }
+
+    private func makeGuide() -> TreeGuide {
+        let line = makeGuideLine()
+        line.topAnchor.constraint(equalTo: topAnchor).isActive = true
+        return TreeGuide(
+            line: line,
+            toBottom: line.bottomAnchor.constraint(equalTo: bottomAnchor),
+            toIcon: line.bottomAnchor.constraint(equalTo: rowView.iconCenterYAnchor)
+        )
+    }
+
+    private func makeTrunk() -> UIView {
+        let line = makeGuideLine()
+        NSLayoutConstraint.activate([
+            line.topAnchor.constraint(equalTo: rowView.iconBottomAnchor),
+            line.bottomAnchor.constraint(equalTo: bottomAnchor),
+        ])
+        return line
     }
 
     private func toggleThread() {

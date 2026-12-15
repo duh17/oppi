@@ -93,6 +93,12 @@ extension SettingsStore {
                     name: AppPreferenceStore.Appearance.sessionIconSizeDidChangeNotification,
                     object: nil
                 )
+            case SettingsCatalog.sessionRowDetail.id:
+                // Compact rows on screen redraw with the new detail where they are.
+                NotificationCenter.default.post(
+                    name: AppPreferenceStore.Appearance.sessionRowDetailDidChangeNotification,
+                    object: nil
+                )
             default:
                 break
             }

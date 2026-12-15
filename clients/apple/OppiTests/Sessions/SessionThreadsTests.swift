@@ -231,10 +231,26 @@ struct SessionThreadsTests {
         ).rows
     }
 
-    /// A row's id, with the Stopped fold written `fold(<count>)` or `fold(<count>, open)`.
+    /// A stopped member that stopped on an error it still holds.
+    private func failed(_ id: String, parent: String, created: TimeInterval, last: TimeInterval) -> Session {
+        var member = session(id, parent: parent, created: created, last: last)
+        member.programStatus = ProgramStatus(state: .error, message: "429 quota", since: Date(timeIntervalSince1970: last))
+        return member
+    }
+
+    /// A row's id, with the Stopped fold written `fold(<count>)` or `fold(<count>, open)`, `<count> other`
+    /// when other stopped members list in leads' cards, and `<n> error` for the members that stopped on one.
     private func label(_ row: SessionListEntry) -> String {
         guard let fold = row.stoppedFold else { return row.id }
-        return "fold(\(fold.count)\(fold.isOpen ? ", open" : ""))"
+        let errors = fold.errors > 0 ? ", \(fold.errors) error" : ""
+        return "fold(\(fold.count)\(fold.othersInCards ? " other" : "")\(errors)\(fold.isOpen ? ", open" : ""))"
+    }
+
+    /// The count of `bucket` a thread card's counts line shows for `rollup`.
+    private func cardCount(_ bucket: SessionThreadStripSummary.Bucket, _ rollup: SessionThreadRollup?) -> Int {
+        guard let rollup else { return 0 }
+        let summary = SessionThreadStripSummary(rollup: rollup) { SessionListPresentation.classify($0) }
+        return summary.counts.first { $0.bucket == bucket }?.count ?? 0
     }
 
     /// The fold states the list would settle for these sessions, as an owner keeps them.
@@ -409,9 +425,13 @@ struct SessionThreadsTests {
         #expect(Set(rows.map(\.id)).count == rows.count, "Each fold row has an id of its own")
     }
 
-    /// Depth counts listed ancestors: a live child under a live parent keeps its place under it, and
-    /// a live member whose parents are stopped hangs off its nearest listed ancestor.
-    @Test func depthIsRelativeToTheNearestListedAncestor() {
+    /// A lead's card holds its whole branch, three and four levels below the root too: open, it lists every
+    /// session flat at depth 2 in depth-first order, each once. A stopped member under a live one stays in
+    /// that branch, and a live member whose parents are stopped hangs off its nearest listed ancestor. The
+    /// thread's fold says "other" when some stopped members sit in leads' cards, and counts a
+    /// member that stopped on an error as an error, as the card does, so both counts add up: thread card =
+    /// fold + leads' cards.
+    @Test func aLeadsCardFlattensItsWholeBranchDepthFirst() throws {
         let sessions = [
             session("root", status: .ready, created: 0),
             live("parent", .done, parent: "root", created: 10),
@@ -421,19 +441,78 @@ struct SessionThreadsTests {
             session("stopped-top", parent: "root", created: 14, last: 30),
             live("under-stopped-top", .idle, parent: "stopped-top", created: 15),
             session("stopped-leaf", parent: "stopped-mid", created: 16, last: 10),
+            failed("failed-mid", parent: "child", created: 17, last: 5),
+            failed("failed-top", parent: "root", created: 18, last: 25),
         ]
 
-        let rows = expand(sessions, folds: ["root": true])
+        // Only the root open: `parent`'s branch is one card, closed. `stopped-mid`, `stopped-leaf` and
+        // `failed-mid` sit under the live `child`, so only `stopped-top` and `failed-top` are left for the
+        // thread's fold.
+        let closed = expand(sessions, folds: ["root": true])
+        #expect(closed.map(label) == [
+            "root", "under-stopped-top", "parent", "fold(1 other, 1 error, open)", "stopped-top", "failed-top",
+        ])
+        let card = try #require(closed.first { $0.id == "parent" })
+        #expect(card.thread?.descendants.map(\.id) == ["child", "stopped-mid", "under-stopped", "stopped-leaf", "failed-mid"])
+        #expect(!card.isExpanded, "A lead's card starts closed")
 
+        let rows = expand(sessions, roots: ["root", "parent"], folds: ["root": true])
         #expect(rows.map(label) == [
             "root",
             "under-stopped-top",       // idle, parent stopped: nothing listed above it
             // The branch below sorts by its newest wait, which is `under-stopped`'s.
-            "parent", "child", "under-stopped",  // done, under the stopped mid: nearest listed ancestor is `child`
-            "fold(3, open)",
-            "stopped-top", "stopped-mid", "stopped-leaf",
+            "parent", "child", "stopped-mid",
+            "under-stopped",           // done, under the stopped mid, live before its stopped sibling
+            "stopped-leaf",
+            "failed-mid",              // stopped on an error, under the live `child`
+            "fold(1 other, 1 error, open)",
+            "stopped-top",
+            "failed-top",
         ])
-        #expect(rows.map(\.depth) == [0, 1, 1, 2, 3, 1, 1, 1, 2])
+        #expect(rows.map(\.depth) == [0, 1, 1, 2, 2, 2, 2, 2, 1, 1, 1])
+        #expect(rows.map { $0.thread != nil } == [true, false, true, false, false, false, false, false, false, false, false])
+        #expect(rows.filter(\.isLastSibling).map(\.id) == ["failed-mid"])
+        let listed = rows.filter { $0.stoppedFold == nil }.map(\.session.id)
+        #expect(listed.sorted() == sessions.map(\.id).sorted(), "Every session lists exactly once")
+
+        // No card opens inside a card: the ids of deeper sessions change nothing.
+        let deeper = expand(sessions, roots: ["root", "parent", "child", "stopped-mid"], folds: ["root": true])
+        #expect(deeper.map(label) == rows.map(label))
+
+        // Thread card: 3 stopped = the fold's 1 other + the lead card's 2, and 2 errors = the fold's 1 + the
+        // lead card's 1.
+        let thread = try #require(rows.first?.thread)
+        let leadCard = rows.first { $0.id == "parent" }?.thread
+        let fold = try #require(rows.compactMap(\.stoppedFold).first)
+        #expect(cardCount(.stopped, thread) == 3)
+        #expect(cardCount(.stopped, leadCard) == 2)
+        #expect(fold.count == 1)
+        #expect(cardCount(.error, thread) == 2)
+        #expect(cardCount(.error, leadCard) == 1)
+        #expect(fold.errors == 1)
+    }
+
+    /// A lead's card counts and lists its stopped sessions too, and folded stopped members roll up the same
+    /// way: a stopped lead's stopped workers are one card inside the thread's fold.
+    @Test func leadsRollUpTheirSessionsInTheFoldToo() {
+        let sessions = [
+            session("root", status: .ready, created: 0),
+            live("lead", .working, parent: "root", created: 10),
+            live("worker", .working, parent: "lead", created: 11),
+            session("worker-done", parent: "lead", created: 12, last: 50),
+            session("old-lead", parent: "root", created: 1, last: 40),
+            session("old-worker", parent: "old-lead", created: 2, last: 30),
+        ]
+
+        let rows = expand(sessions, folds: ["root": true])
+        // The fold counts both stopped sessions, though the old lead's worker is inside its card.
+        #expect(rows.map(label) == ["root", "lead", "fold(2 other, open)", "old-lead"])
+        #expect(rows[1].thread?.descendants.map(\.id) == ["worker", "worker-done"])
+        #expect(rows[3].thread?.descendants.map(\.id) == ["old-worker"])
+
+        let open = expand(sessions, roots: ["root", "lead", "old-lead"], folds: ["root": true])
+        #expect(open.map(label) == ["root", "lead", "worker", "worker-done", "fold(2 other, open)", "old-lead", "old-worker"])
+        #expect(open.map(\.depth) == [0, 1, 2, 2, 1, 1, 2])
     }
 
     /// A branch lists where its first member would, so a tree's rows stay together in the section that
@@ -451,7 +530,8 @@ struct SessionThreadsTests {
             live("work-solo", .working, parent: "root", created: 35),
         ]
 
-        let rows = expand(sessions)
+        #expect(expand(sessions).map(\.id) == ["root", "wait-parent", "wait-solo", "work-parent", "work-solo"])
+        let rows = expand(sessions, roots: ["root", "wait-parent", "work-parent"])
 
         #expect(rows.map(\.id) == [
             "root",
@@ -488,10 +568,11 @@ struct SessionThreadsTests {
         ).rows
 
         // All stopped, so nothing live lists first and there is no fold to open. The newest member's
-        // tree lists first, a parent before its child.
-        #expect(rows.map(label) == ["root", "remote", "remote-child", "local"])
-        #expect(rows.map(\.depth) == [0, 1, 2, 1])
-        #expect(rows.dropFirst().map(\.session.workspaceId) == ["b", "b", "a"])
+        // tree lists first, its child in its card.
+        #expect(rows.map(label) == ["root", "remote", "local"])
+        #expect(rows.map(\.depth) == [0, 1, 1])
+        #expect(rows.dropFirst().map(\.session.workspaceId) == ["b", "a"])
+        #expect(rows[1].thread?.descendants.map(\.workspaceId) == ["b"])
     }
 
     @Test func outlineListsEveryDescendantOnceEvenAroundAParentCycle() {

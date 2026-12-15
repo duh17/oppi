@@ -24,7 +24,7 @@ The server switcher at the top changes servers and opens **Model Providers**, **
 | **Text** | **Message Text Size**, **Code Font**, **Code Text Size**, **Monospaced Messages** |
 | **Editor** | [Code editor](viewers.md#edit-files): keybindings (Vim), indentation, wrapping, **Auto-Save**, **Customize Keys**, **Reader Bar** |
 | **Chat** | **Style**, **Animations**, **Busy Animation**, **Top Bar**, **Quick Comments** ([below](#chat)) |
-| **Session Rows** | Row details, icon size, and **Agent Summary** thread strip |
+| **Session Rows** | Row details, icon size, **Agent Summary** thread strip, and **Row Detail** (what a lead's compact rows show) |
 | **Panes** | Default placement for new [panes](panes.md) (wide windows only) |
 | **Voice & Dictation** | **Voice Replies**, **Dictation Engine** (**On-device** or **Server**), **On-Device Model** (**Apple**, or **Cohere Nano** once downloaded; iPhone and iPad), **Show Final-Pass Changes**, animation, server **Dictation Dictionary**, and sending phrases to server dictation ([below](#voice--dictation)) |
 | **Tailscale** | In-app Tailscale connection and **Set Up a Mac or Linux Computer** |

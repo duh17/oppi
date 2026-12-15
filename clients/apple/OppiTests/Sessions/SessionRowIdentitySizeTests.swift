@@ -99,27 +99,23 @@ struct SessionRowIdentitySizeTests {
         }
     }
 
-    /// A thread's children take one title column per level, and the widest size
-    /// never pushes a row in past the deepest indent a small icon draws: a large
-    /// icon may not leave less room for the words than today's deepest thread.
-    @Test func threadIndentsFollowTheSizeAndStopAtTheDeepest() {
-        let small = SessionRowIdentity(size: .small)
-        #expect(small.indent(forDepth: 0) == 0)
-        #expect(small.indent(forDepth: 1) == 44)
-        #expect(small.indent(forDepth: 4) == 176)
-        #expect(small.indent(forDepth: 9) == 176)
-
-        let medium = SessionRowIdentity(size: .medium)
-        #expect(medium.indent(forDepth: 1) == 56)
-        #expect(medium.indent(forDepth: 2) == 112)
-        #expect(medium.indent(forDepth: 3) == 168)
-
-        let large = SessionRowIdentity(size: .large)
-        #expect(large.indent(forDepth: 1) == 68)
-        #expect(large.indent(forDepth: 2) == 136)
-        #expect(large.indent(forDepth: 3) == SessionRowIdentity.deepestIndent)
-        #expect(large.indent(forDepth: 4) == SessionRowIdentity.deepestIndent)
-        #expect(SessionRowIdentity.deepestIndent == 176)
+    /// A lead starts one title column in. The compact rows under its card center
+    /// their 60 % circle on the lead's icon, where its tree guide drops.
+    @Test func threadIndentsHangCompactRowsOnTheLeadsIcon() {
+        let table: [(SessionIconSize, compactSide: CGFloat, indents: [CGFloat])] = [
+            (.small, 19, [0, 44, 51]),
+            (.medium, 26, [0, 56, 65]),
+            (.large, 34, [0, 68, 79]),
+        ]
+        for (size, compactSide, indents) in table {
+            let identity = SessionRowIdentity(size: size)
+            #expect(identity.scaled(SessionRowIdentity.compactScale).side == compactSide, "\(size) compact circle")
+            #expect((0...2).map { identity.indent(forDepth: $0) } == indents, "\(size) indents")
+            // The compact circle's center is the lead's: the guide runs through both.
+            let compact = identity.scaled(SessionRowIdentity.compactScale)
+            let leadCenter = identity.indent(forDepth: 1) + identity.columnWidth / 2
+            #expect(abs(identity.indent(forDepth: 2) + compact.columnWidth / 2 - leadCenter) <= 0.5, "\(size) guide")
+        }
     }
 
     @Test func everyRowDrawsTheCirclePastTheSameTextBox() {

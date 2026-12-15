@@ -6,8 +6,8 @@ import Foundation
 /// root row above the strip already shows its own status.
 ///
 /// Both read the list's own classification of a member, without this device's seen state
-/// (`SessionListPresentation.classify`). A member counts as stopped exactly when the thread's own listing
-/// folds it into stopped (`SessionThreadRollup.listing`) and it did not stop on an error, which counts as
+/// (`SessionListPresentation.classify`). A member counts as stopped exactly when the list classifies it as
+/// stopped (in the thread's stopped fold, or under its lead's card) and it did not stop on an error, which counts as
 /// an error until it is dismissed; every other member is live and reads as needs you (any blocked kind), error, working, or idle. Opening
 /// or seeing a member therefore never changes the strip, and a settled outcome is idle here whether or not
 /// the person has seen it: the strip has no "done".
@@ -76,8 +76,8 @@ struct SessionThreadStripSummary: Equatable, Sendable {
     /// Active members past `maxDots`.
     let hiddenDotCount: Int
 
-    /// `classify` is the list's classification of a member, so the stopped count is the thread's stopped
-    /// fold's count and nothing here depends on this device's seen state.
+    /// `classify` is the list's classification of a member, so the stopped count is every stopped member
+    /// the list shows and nothing here depends on this device's seen state.
     init(rollup: SessionThreadRollup, classify: (Session) -> SessionListClassification) {
         self.init(descendants: rollup.descendants, classify: classify)
     }

@@ -17,10 +17,23 @@ struct SessionListFoldRow: Equatable {
     let closedHint: String
 
     /// The last row of an open thread. A stopped member is history, so it stays
-    /// behind this row until asked for; the live members list above it.
+    /// behind this row until asked for; the live members list above it. It counts its members as the thread
+    /// card does: one that stopped on an error is an error ("2 Stopped · 1 Error"). When some stopped members
+    /// list in live leads' cards, the row says "Other", so the thread card's stopped and error counts each
+    /// read as this row's plus the leads' cards'.
     static func stoppedMembers(_ fold: SessionThreadStoppedFold, depth: Int) -> Self {
-        Self(
-            title: String(localized: "\(fold.count) Stopped"),
+        var parts: [String] = []
+        // swiftlint:disable:next empty_count - SessionThreadStoppedFold.count is a tally, not a collection
+        if fold.count > 0 {
+            parts.append(fold.othersInCards
+                ? String(localized: "\(fold.count) Other Stopped")
+                : String(localized: "\(fold.count) Stopped"))
+        }
+        if fold.errors > 0 {
+            parts.append(fold.errors == 1 ? String(localized: "1 Error") : String(localized: "\(fold.errors) Errors"))
+        }
+        return Self(
+            title: parts.joined(separator: " · "),
             isOpen: fold.isOpen,
             depth: depth,
             accessibilityIdentifier: "thread.stopped.\(fold.rootId)",

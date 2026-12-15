@@ -3,8 +3,9 @@ import UIKit
 @testable import Oppi
 
 /// A thread's rows share one column grid with the row above them: the strip and the stopped fold start
-/// on the thread root's title column and end on its trailing text column, and each child row starts one
-/// title column further in. The list is the real one, so the cells' own margins are in the measurement.
+/// on the thread root's title column and end on its trailing text column, a first-level row starts one
+/// title column in, and a lead's compact rows hang on its icon's center line. The list is the real one,
+/// so the cells' own margins are in the measurement.
 @MainActor
 @Suite("Session row grid")
 struct SessionRowGridTests {
@@ -34,8 +35,8 @@ struct SessionRowGridTests {
         )
     }
 
-    /// An open thread with a live child, its own working child, and a stopped child, so the strip, a
-    /// first-level row, a second-level row, and the stopped fold all draw.
+    /// An open thread with a live child whose card is open on its own working child, and a stopped child,
+    /// so the strip, a first-level row, a compact row, and the stopped fold all draw.
     private var entries: [SessionListEntry] {
         let sessions = [
             session(rootId, "Plan the router migration", status: .ready, minutesAgo: 60),
@@ -45,7 +46,7 @@ struct SessionRowGridTests {
         ]
         return SessionListEntries.expanded(
             SessionListEntries.threads(listed: sessions, loaded: []),
-            expandedRoots: [rootId],
+            expandedRoots: [rootId, "child-working"],
             stoppedFolds: [:],
             attention: { _ in .none }
         ).rows
@@ -161,23 +162,21 @@ struct SessionRowGridTests {
         )
     }
 
-    /// Each level steps in by one title column, and the stopped fold sits at the first level's, level
-    /// with the thread's child rows.
-    @Test func eachLevelStepsInOneTitleColumn() throws {
+    /// A lead's compact row centers its smaller icon on the lead's icon, where the tree guide drops, and
+    /// the stopped fold sits at the first level, level with the thread's child rows.
+    @Test func compactRowsHangOnTheLeadsIcon() throws {
         let (list, window, rows) = makeList()
         defer { window.isHidden = true }
         #expect(rows.map(\.id) == items, "Not the rows this test measures")
+        #expect(rows[1].thread != nil && rows[1].isExpanded, "The lead's card is open")
 
-        let rootRow = try #require(try frames(SessionRowView.self, ofItem: 0, in: list).first)
-        let rootTitle = try #require(try labels(ofItem: 0, in: list).first { $0.text == rows[0].session.displayTitle })
         let child = try #require(try frames(SessionRowView.self, ofItem: 1, in: list).first)
-        let grandchild = try #require(try frames(SessionRowView.self, ofItem: 2, in: list).first)
+        let leadIcon = try #require(try frames(SessionGridBadgeView.self, ofItem: 1, in: list).first)
+        let compactIcon = try #require(try frames(SessionGridBadgeView.self, ofItem: 2, in: list).first)
         let fold = try #require(try frames(SessionListFoldControl.self, ofItem: 3, in: list).first)
-        // The root row's own step from its leading edge to its title: the one step every level takes.
-        let column = rootTitle.frame.minX - rootRow.minX
 
-        #expect(column > 0)
-        #expect(abs((grandchild.minX - child.minX) - column) < 0.5, "A level did not step one title column")
+        #expect(compactIcon.width < leadIcon.width, "The compact row's icon is smaller")
+        #expect(abs(compactIcon.midX - leadIcon.midX) <= 0.5, "The compact icon is off the lead's center line")
         #expect(abs(fold.minX - child.minX) < 0.5, "The fold sat at another depth than the thread's children")
     }
 }

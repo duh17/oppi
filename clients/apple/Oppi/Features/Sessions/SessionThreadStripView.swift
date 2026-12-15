@@ -12,8 +12,8 @@ import UIKit
 /// summary, and the VoiceOver child count all cover the thread's other sessions,
 /// so they add up. The root row above already shows its own status. Both the dots
 /// and the counts read the list's own classification of a member, without this
-/// device's seen state, so the stopped count is the count of the thread's stopped
-/// fold and opening a member never changes the strip.
+/// device's seen state, so the stopped count is every stopped member the list
+/// shows and opening a member never changes the strip.
 ///
 /// The strip starts a line only for what the thread needs. It names a blocked
 /// child, so the person knows where to answer, and never lists the working ones,
@@ -40,6 +40,9 @@ final class SessionThreadStripView: UIControl {
         var hidesCost = false
         /// The thread's child rows are listed under the root.
         var isExpanded = false
+        /// A lead's card inside an open thread: its dots stay still (the top-level card's dots pulse as they
+        /// always have).
+        var isBranch = false
 
         func classification(_ session: Session) -> SessionListClassification {
             SessionListPresentation.classify(
@@ -125,6 +128,7 @@ final class SessionThreadStripView: UIControl {
             headline.attributedText = nil
         }
 
+        dots.pulsesWorking = !content.isBranch
         dots.apply(statusSummary.dots, hiddenCount: statusSummary.hiddenDotCount, style: style)
 
         let showsAgents = display.showsThreadAgentSummary && !content.hidesDetails
@@ -412,6 +416,8 @@ final class SessionThreadStatusDotsView: UIView {
     private var applied: (buckets: [SessionThreadStripSummary.Bucket], hiddenCount: Int, style: SessionRowStyle)?
     /// Whether the person turned Reduce Motion on: working dots then stay still. Tests set it directly.
     var reducesMotion = UIAccessibility.isReduceMotionEnabled
+    /// Working dots pulse; a lead's card inside an open thread keeps them still.
+    var pulsesWorking = true
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -463,7 +469,7 @@ final class SessionThreadStatusDotsView: UIView {
             layer.addSublayer(dot)
             dotLayers.append(dot)
         }
-        let pulses = !reducesMotion && window != nil
+        let pulses = pulsesWorking && !reducesMotion && window != nil
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         for (index, dot) in dotLayers.enumerated() {

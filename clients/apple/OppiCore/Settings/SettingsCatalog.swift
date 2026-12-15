@@ -238,6 +238,19 @@ enum SettingsCatalog {
         )
     )
 
+    /// What a compact row (a thread's child under a lead's card) shows beside its status. A device
+    /// setting on the `AppPreferenceStore` key the list rows read, so every compact row shows one value.
+    static let sessionRowDetail = SettingDeclaration<SessionRowDetail>(
+        id: "settings.sessionRows.rowDetail",
+        key: AppPreferenceStore.Appearance.sessionRowDetailKey,
+        storage: .device(perServer: false),
+        default: AppPreferenceStore.Appearance.sessionRowDetailDefault,
+        copy: SettingCopy(
+            title: String(localized: "Row Detail"),
+            footer: String(localized: "A lead's sessions fold into a card under it. Open the card to list them as compact rows: icon, name, status, time, and the one detail Row Detail picks.")
+        )
+    )
+
     // MARK: - Appearance (this device)
 
     /// How the Pi mark is drawn everywhere: the official colors, or the theme
@@ -495,6 +508,7 @@ enum SettingsCatalog {
         showFinalPassChanges.descriptor,
         motion.descriptor,
         sessionIconSize.descriptor,
+        sessionRowDetail.descriptor,
         piIcon.descriptor,
         terminalTapMode.descriptor,
         terminalFindsTailnetRex.descriptor,

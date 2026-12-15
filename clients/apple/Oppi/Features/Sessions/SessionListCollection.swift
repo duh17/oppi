@@ -30,6 +30,11 @@ struct SessionListRowContent: Equatable {
     /// One line for a pinned session's row in Pinned; every detail elsewhere.
     var layout = SessionRowView.Layout.full
 
+    /// The layout the row draws: a full row listed in a lead's card (depth 2) is compact.
+    var rowLayout: SessionRowView.Layout {
+        layout == .full && entry.depth >= 2 ? .compact : layout
+    }
+
     func status(of session: Session) -> SessionStatusKind {
         statuses[session.id] ?? SessionStatusKind.resolve(session: session, seenAt: nil)
     }

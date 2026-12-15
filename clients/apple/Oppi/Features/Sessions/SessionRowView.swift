@@ -8,42 +8,49 @@ import UIKit
 /// same text block at any size.
 struct SessionRowIdentity: Equatable {
     let size: SessionIconSize
+    /// The share of the size's circle a row draws: a compact row's is `compactScale`.
+    var scale: CGFloat = 1
 
     /// The gap between the column and the text.
     static var spacing: CGFloat { 8 }
     /// The column's slack around the circle, per side.
     private static var slack: CGFloat { 2 }
-    /// Thread children stop indenting at this depth, so a deep thread keeps its width.
-    static var maxIndentLevels: Int { 4 }
+    /// A compact row's circle, as a share of the size Settings holds.
+    static var compactScale: CGFloat { 0.6 }
 
     /// The size Settings holds now.
     static var current: Self { Self(size: AppPreferenceStore.Appearance.sessionIconSize) }
 
     /// The circle's side.
     var side: CGFloat {
-        switch size {
+        let full: CGFloat = switch size {
         case .small: 32
         case .medium: 44
         case .large: 56
         }
+        return (full * scale).rounded()
+    }
+
+    /// This identity drawn at `scale` of its size.
+    func scaled(_ scale: CGFloat) -> Self {
+        var scaled = self
+        scaled.scale = scale
+        return scaled
     }
 
     /// The column holding the circle, and where the text starts past it.
     var columnWidth: CGFloat { side + Self.slack * 2 }
     var textInset: CGFloat { columnWidth + Self.spacing }
 
-    /// The furthest a thread's child row indents: four title columns of the
-    /// smallest size, which is as deep as a thread has ever indented. A larger
-    /// icon stops adding a column here, so no child row is narrower than a deep
-    /// one is with small icons: beyond that, the deepest children share an
-    /// indent as they already did past `maxIndentLevels`.
-    static var deepestIndent: CGFloat { Self(size: .small).textInset * CGFloat(maxIndentLevels) }
-
-    /// Where a thread's child row at `depth` starts: one title column per level,
-    /// so its icon sits where its parent's title starts, and never past
-    /// `deepestIndent`.
+    /// Where a thread's row at `depth` starts, for this identity's size. A
+    /// first-level child starts one title column in, its icon where the root's
+    /// title starts. A compact row (depth 2, listed in a lead's card at any
+    /// depth below it) centers its smaller circle on its lead's icon, where the
+    /// lead's tree guide drops.
     func indent(forDepth depth: Int) -> CGFloat {
-        min(CGFloat(min(depth, Self.maxIndentLevels)) * textInset, Self.deepestIndent)
+        guard depth >= 2 else { return CGFloat(depth) * textInset }
+        let compact = scaled(Self.compactScale)
+        return textInset + ((columnWidth - compact.columnWidth) / 2).rounded()
     }
 }
 
@@ -70,10 +77,16 @@ struct SessionRowIdentity: Equatable {
 /// facts (`combinesAccessibility`); the preview keeps each fact its own
 /// element so its checks can find them.
 final class SessionRowView: UIView {
-    /// How much the row shows: every detail, or one line for a pinned session.
+    /// How much the row shows: every detail, one line for a pinned session, or
+    /// the two short lines of a compact row.
     enum Layout: Equatable, Sendable {
         case full
         case pinned
+        /// A thread's child listed under a lead's card: a smaller circle
+        /// (`SessionRowIdentity.compactScale`), the name on its own line, then the
+        /// one detail Settings › Session Rows › Row Detail picks, the session
+        /// that started it when that is not the lead, the status, and the time.
+        case compact
     }
 
     struct Content: Equatable {
@@ -86,6 +99,8 @@ final class SessionRowView: UIView {
         var isDurable = false
         /// The session has the app's live Live Voice call.
         var callBadge: SessionRowCallBadge?
+        /// What a compact row shows beside its status; other layouts ignore it.
+        var compactDetail = AppPreferenceStore.Appearance.sessionRowDetailDefault
     }
 
     /// Accessibility activation of a list row: the same open as a tap on the cell.
@@ -93,6 +108,10 @@ final class SessionRowView: UIView {
     /// Where the title and details start, past the identity icon, and how far in
     /// that is: a thread's child rows take their indent from it.
     var textLeadingAnchor: NSLayoutXAxisAnchor { column.leadingAnchor }
+    /// The circle's center, where a thread's tree guide runs through a row.
+    var iconCenterXAnchor: NSLayoutXAxisAnchor { iconContainer.centerXAnchor }
+    var iconCenterYAnchor: NSLayoutYAxisAnchor { iconContainer.centerYAnchor }
+    var iconBottomAnchor: NSLayoutYAxisAnchor { iconContainer.bottomAnchor }
     var textInset: CGFloat { identity.textInset }
     /// Where the row's text ends: the time in the title row, the status under the details.
     var textTrailingAnchor: NSLayoutXAxisAnchor { column.trailingAnchor }
@@ -140,6 +159,8 @@ final class SessionRowView: UIView {
     private let mirrorIndicator = TerminalMirrorIndicatorUIView()
 
     private let metricsCluster = UIStackView()
+    /// A compact row's one detail (`SessionRowDetail`), at the start of its second line.
+    private let compactDetail = UIStackView()
     private let gauge = SessionContextGaugeView()
     private let incognitoBadge = InsetLabel(insets: UIEdgeInsets(top: 1, left: 6, bottom: 1, right: 6), capsule: true)
     private let costLabel = UILabel()
@@ -184,7 +205,7 @@ final class SessionRowView: UIView {
         self.content = content
         self.display = display
         // A reused row takes the size Settings holds now, not the one it was built with.
-        applyIdentity(.current)
+        applyIdentity(currentIdentity)
         let presentation = content.presentation
         let session = presentation.session
         let status = presentation.statusKind
@@ -196,14 +217,14 @@ final class SessionRowView: UIView {
             agentIcon: session.launch?.agentIcon,
             iconAssetCache: iconAssetCache
         )
-        if layout == .full {
+        if layout != .pinned {
             announceAttention(needsAttention: status.needsAttention, sessionId: session.id)
         }
         attentionDot.isHidden = !status.needsAttention
         attentionDot.backgroundColor = style.tint(status)
 
         lastApplied = (display, themeID, iconAssetCache)
-        column.spacing = 3
+        column.spacing = layout == .compact ? 2 : 3
         topPadding?.constant = 2
         bottomPadding?.constant = 2
         trailingPadding?.constant = -Self.trailingInset
@@ -217,17 +238,19 @@ final class SessionRowView: UIView {
         durableLabel.attributedText = SessionRowText.symbol("infinity", style: .caption2, weight: .semibold, color: colors.comment)
         durableLabel.accessibilityIdentifier = "session.durableMarker.\(session.id)"
         applyCallBadge(content.callBadge, sessionId: session.id)
-        guard layout == .full else {
+        if layout == .pinned {
             // One line: the status where the time would be, and nothing that ticks.
             applyStatus(status)
             setNeedsLayout()
             return
         }
-        timeLabel.setHiddenIfChanged(!display.showsTime)
+        timeLabel.setHiddenIfChanged(!showsTime)
         timeLabel.textColor = colors.comment
         updateTime()
 
-        if content.hidesDetails {
+        if layout == .compact {
+            applyCompact(presentation, status: status, detail: content.hidesDetails ? nil : content.compactDetail)
+        } else if content.hidesDetails {
             applyLocked(status: status, isIncognito: session.ephemeral == true)
         } else {
             applyDetails(presentation, status: status)
@@ -254,6 +277,41 @@ final class SessionRowView: UIView {
         iconWidth?.constant = next.side
         iconHeight?.constant = next.side
         setNeedsLayout()
+    }
+
+    /// Whether the row shows its time: as Details › Time says, except on a compact row whose Row Detail is
+    /// Time, the one detail that row shows.
+    private var showsTime: Bool {
+        display.showsTime || (layout == .compact && content?.compactDetail == .time)
+    }
+
+    /// The size this row draws at now: Settings' size, at the compact share on a compact row.
+    private var currentIdentity: SessionRowIdentity {
+        layout == .compact ? SessionRowIdentity.current.scaled(SessionRowIdentity.compactScale) : .current
+    }
+
+    /// A compact row's second line: `detail` (none on a locked row), then the status and the
+    /// time. Time as the detail moves the time to the front of the line instead of showing it twice.
+    private func applyCompact(_ presentation: SessionRowPresentation, status: SessionStatusKind, detail: SessionRowDetail?) {
+        let session = presentation.session
+        let colors = style.colors
+        let timeLeads = detail == .time
+        if timeLeads, timeLabel.superview !== compactDetail {
+            compactDetail.addArrangedSubview(timeLabel)
+        } else if !timeLeads, timeLabel.superview !== secondRow {
+            secondRow.addArrangedSubview(timeLabel)
+        }
+
+        let percent = detail == .context ? SessionContextUsage.fraction(of: session) : nil
+        gauge.setHiddenIfChanged(percent == nil)
+        if let percent { gauge.apply(percent: percent, colors: colors) }
+        applyCost(detail == .cost ? session.cost : 0)
+        applyModel(detail == .model ? presentation.visibleModelSummaries.first : nil)
+        let workspace = detail == .workspace ? presentation.workspaceContext ?? session.workspaceName : nil
+        workspaceLabel.setHiddenIfChanged(workspace?.isEmpty != false)
+        if let workspace, !workspace.isEmpty { workspaceLabel.apply(workspace, color: colors.fgDim) }
+        applyFiles(detail == .files ? (session.changeStats?.filesChanged ?? 0) : 0, session: session)
+        applyStatus(status)
     }
 
     private func applyLocked(status: SessionStatusKind, isIncognito: Bool) {
@@ -297,19 +355,7 @@ final class SessionRowView: UIView {
             workspaceLabel.setHiddenIfChanged(true)
         }
 
-        let model = display.showsModel ? presentation.visibleModelSummaries.first : nil
-        modelStack.setHiddenIfChanged(model == nil)
-        if let model {
-            providerIcon.setHiddenIfChanged(model.provider.isEmpty)
-            if !model.provider.isEmpty {
-                providerIcon.image = EntityIcon.image(.provider(model.provider), size: 11)
-                providerIcon.accessibilityLabel = providerLogoAssetName(model.provider) == nil
-                    ? providerMonogram(model.provider)
-                    : nil
-            }
-            modelLabel.text = model.label
-            modelLabel.textColor = colors.fgDim
-        }
+        applyModel(display.showsModel ? presentation.visibleModelSummaries.first : nil)
 
         let compactions = display.showsCompactions ? (session.changeStats?.compactionCount ?? 0) : 0
         compactionLabel.setHiddenIfChanged(compactions == 0)
@@ -345,38 +391,58 @@ final class SessionRowView: UIView {
         if let mirror { mirrorIndicator.apply(mirror) }
 
         // Metrics: context usage, Incognito, cost, files touched.
-        let percent = display.showsContextUsage ? contextPercent(session) : nil
+        let percent = display.showsContextUsage ? SessionContextUsage.fraction(of: session) : nil
         gauge.setHiddenIfChanged(percent == nil)
         if let percent { gauge.apply(percent: percent, colors: colors) }
 
         incognitoBadge.setHiddenIfChanged(session.ephemeral != true)
         applyIncognito()
 
-        let showsCost = display.showsCost && session.cost > 0
-        costLabel.setHiddenIfChanged(!showsCost)
-        if showsCost {
-            costLabel.text = SessionFormatting.costString(session.cost)
-            costLabel.textColor = colors.fgDim
-        }
-
-        let files = display.showsFilesTouched ? (session.changeStats?.filesChanged ?? 0) : 0
-        filesLabel.setHiddenIfChanged(files == 0)
-        if files > 0 {
-            filesLabel.attributedText = SessionRowText.symbolAndText(
-                "doc", "\(files)", style: .caption2, textStyle: .caption1, symbolWeight: .semibold,
-                textWeight: .regular, monospacedDigits: true, color: Self.changeColor(files, colors: colors)
-            )
-            // A main-checkout session shares its checkout: its count is the
-            // tool calls' record, so it says so.
-            let worktreeId = session.worktreeId ?? ""
-            filesLabel.accessibilityLabel = SessionRowMetricsFormatting.filesTouchedAccessibilityLabel(
-                files,
-                approximate: worktreeId.isEmpty || worktreeId == WorkspaceWorktree.mainId
-            )
-        }
+        applyCost(display.showsCost ? session.cost : 0)
+        applyFiles(display.showsFilesTouched ? (session.changeStats?.filesChanged ?? 0) : 0, session: session)
         metricsCluster.setHiddenIfChanged(metricsCluster.arrangedSubviews.allSatisfy(\.isHidden))
 
         applyStatus(status)
+    }
+
+    /// The model's provider mark and name; nil hides them.
+    private func applyModel(_ model: SessionModelSummary?) {
+        modelStack.setHiddenIfChanged(model == nil)
+        guard let model else { return }
+        providerIcon.setHiddenIfChanged(model.provider.isEmpty)
+        if !model.provider.isEmpty {
+            providerIcon.image = EntityIcon.image(.provider(model.provider), size: 11)
+            providerIcon.accessibilityLabel = providerLogoAssetName(model.provider) == nil
+                ? providerMonogram(model.provider)
+                : nil
+        }
+        modelLabel.text = model.label
+        modelLabel.textColor = style.colors.fgDim
+    }
+
+    /// The cost; unknown or zero is absent, never "$0.00".
+    private func applyCost(_ cost: Double) {
+        costLabel.setHiddenIfChanged(cost <= 0)
+        guard cost > 0 else { return }
+        costLabel.text = SessionFormatting.costString(cost)
+        costLabel.textColor = style.colors.fgDim
+    }
+
+    /// The files the session touched; none hides the count.
+    private func applyFiles(_ files: Int, session: Session) {
+        filesLabel.setHiddenIfChanged(files == 0)
+        guard files > 0 else { return }
+        filesLabel.attributedText = SessionRowText.symbolAndText(
+            "doc", "\(files)", style: .caption2, textStyle: .caption1, symbolWeight: .semibold,
+            textWeight: .regular, monospacedDigits: true, color: Self.changeColor(files, colors: style.colors)
+        )
+        // A main-checkout session shares its checkout: its count is the
+        // tool calls' record, so it says so.
+        let worktreeId = session.worktreeId ?? ""
+        filesLabel.accessibilityLabel = SessionRowMetricsFormatting.filesTouchedAccessibilityLabel(
+            files,
+            approximate: worktreeId.isEmpty || worktreeId == WorkspaceWorktree.mainId
+        )
     }
 
     private func applyStatus(_ status: SessionStatusKind) {
@@ -419,13 +485,6 @@ final class SessionRowView: UIView {
         )
         incognitoBadge.backgroundColor = purple.withAlphaComponent(0.14)
         incognitoBadge.accessibilityLabel = "Incognito session"
-    }
-
-    private func contextPercent(_ session: Session) -> Double? {
-        guard let used = session.contextTokens,
-              let window = session.contextWindow ?? inferContextWindow(from: session.model ?? ""),
-              window > 0 else { return nil }
-        return min(max(Double(used) / Double(window), 0), 1)
     }
 
     private static func changeColor(_ filesChanged: Int, colors: ComposerThemeColors) -> UIColor {
@@ -477,7 +536,7 @@ final class SessionRowView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         // A pinned row has no time and plays no burst.
-        guard layout == .full else { return }
+        guard layout != .pinned else { return }
         if window == nil {
             clock?.invalidate()
             clock = nil
@@ -513,7 +572,7 @@ final class SessionRowView: UIView {
 
     /// Running turns tick every second; finished ones every minute.
     private func startClock() {
-        let interval: TimeInterval? = display.showsTime && content != nil
+        let interval: TimeInterval? = showsTime && content != nil
             ? (currentTurnStartedAt == nil ? 60 : 1)
             : nil
         // A reconfigure with the same cadence keeps the running clock.
@@ -607,7 +666,7 @@ final class SessionRowView: UIView {
         iconContainer.addSubview(attentionDot)
         addSubview(iconContainer)
 
-        titleLabel.font = UIFont.scaled(.body)
+        titleLabel.font = UIFont.scaled(layout == .compact ? .subheadline : .body)
         titleLabel.adjustsFontForContentSizeCategory = true
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -625,9 +684,13 @@ final class SessionRowView: UIView {
         titleRow.alignment = layout == .full ? .firstBaseline : .center
         titleRow.spacing = 8
         callLabel.isHidden = true
-        // A pinned row's status sits where the time would.
-        let titleTrailing: UIView = layout == .full ? timeLabel : statusCluster
-        [titleLabel, lockLabel, durableLabel, callLabel, titleSpacer, titleTrailing].forEach(titleRow.addArrangedSubview)
+        // A pinned row's status sits where the time would; a compact row's name has its line to itself.
+        let titleTrailing: [UIView] = switch layout {
+        case .full: [timeLabel]
+        case .pinned: [statusCluster]
+        case .compact: []
+        }
+        ([titleLabel, lockLabel, durableLabel, callLabel, titleSpacer] + titleTrailing).forEach(titleRow.addArrangedSubview)
 
         snippetLabel.numberOfLines = 2
         snippetLabel.adjustsFontForContentSizeCategory = true
@@ -656,7 +719,10 @@ final class SessionRowView: UIView {
         contextCluster.axis = .horizontal
         contextCluster.alignment = .center
         contextCluster.spacing = Self.detailSpacing
-        [workspaceLabel, modelStack, compactionLabel, worktreeIcon, attentionLabel].forEach(contextCluster.addArrangedSubview)
+        if layout != .compact {
+            [workspaceLabel, modelStack, compactionLabel, worktreeIcon, attentionLabel]
+                .forEach(contextCluster.addArrangedSubview)
+        }
 
         // Metrics cluster: caption, dimmed, one line.
         costLabel.font = UIFont.scaled(.caption1, monospacedDigits: true)
@@ -665,7 +731,9 @@ final class SessionRowView: UIView {
         metricsCluster.axis = .horizontal
         metricsCluster.alignment = .center
         metricsCluster.spacing = Self.detailSpacing
-        [gauge, incognitoBadge, costLabel, filesLabel].forEach(metricsCluster.addArrangedSubview)
+        if layout != .compact {
+            [gauge, incognitoBadge, costLabel, filesLabel].forEach(metricsCluster.addArrangedSubview)
+        }
 
         // Status cluster: a blocked session's badge, then the status word ("Working" in blue while it works).
         blockedBadge.isAccessibilityElement = false
@@ -682,21 +750,33 @@ final class SessionRowView: UIView {
         }
         metricsCluster.setContentCompressionResistancePriority(.required, for: .horizontal)
         statusCluster.setContentCompressionResistancePriority(.required, for: .horizontal)
-        for row in [firstRow, secondRow] {
+        for row in [firstRow, secondRow, compactDetail] {
             row.axis = .horizontal
             row.alignment = .center
             row.spacing = Self.detailSpacing
+        }
+        // A compact row's second line: the one detail it shows (a long model or workspace name truncates),
+        // then the status and the time, which always fit.
+        if layout == .compact {
+            [gauge, costLabel, filesLabel, modelStack, workspaceLabel].forEach(compactDetail.addArrangedSubview)
+            compactDetail.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+            [compactDetail, secondSpacer, statusCluster, timeLabel].forEach(secondRow.addArrangedSubview)
         }
 
         column.axis = .vertical
         column.alignment = .fill
         column.translatesAutoresizingMaskIntoConstraints = false
-        let lines: [UIView] = layout == .full ? [titleRow, snippetLabel, firstRow, secondRow] : [titleRow]
+        let lines: [UIView] = switch layout {
+        case .full: [titleRow, snippetLabel, firstRow, secondRow]
+        case .pinned: [titleRow]
+        case .compact: [titleRow, secondRow]
+        }
         lines.forEach(column.addArrangedSubview)
         addSubview(column)
 
         // The full row hangs its lines from the top beside the icon; a pinned
-        // row's one line centers on it, and the row is as tall as the taller.
+        // row's line and a compact row's two center on it, and the row is as
+        // tall as the taller.
         let vertical: [NSLayoutConstraint]
         if layout == .full {
             let top = column.topAnchor.constraint(equalTo: topAnchor, constant: 2)
@@ -759,7 +839,10 @@ final class SessionRowView: UIView {
             object: nil,
             queue: .main
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.applyIdentity(.current) }
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.applyIdentity(self.currentIdentity)
+            }
         }
         // Glyphs and spacing are drawn at the text size they were applied with.
         registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (row: Self, _) in
@@ -841,6 +924,18 @@ final class SessionRowSpacer: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { nil }
+}
+
+/// How full a session's context window is, as a share from 0 to 1.
+enum SessionContextUsage {
+    /// Nil when the session reports no context use or its window is unknown.
+    static func fraction(of session: Session) -> Double? {
+        guard let used = session.contextTokens,
+              let window = session.contextWindow ?? inferContextWindow(from: session.model ?? ""),
+              window > 0 else { return nil }
+        return min(max(Double(used) / Double(window), 0), 1)
+    }
+
 }
 
 /// Compact context usage indicator: a 24 × 4 capsule track and the percentage.

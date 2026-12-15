@@ -99,13 +99,14 @@ struct SessionThreadStoppedFoldRowTests {
         let before = try control(at: 0, in: list)
         #expect(before.accessibilityValue == "Collapsed")
 
-        // The same item now stands for another thread's open fold.
-        let next = SessionThreadStoppedFold(rootId: "root-b", count: 8, isOpen: true)
+        // The same item now stands for another thread's open fold, whose other stopped sessions sit in its
+        // leads' cards, and which holds two that stopped on an error: counted apart, as the thread card does.
+        let next = SessionThreadStoppedFold(rootId: "root-b", count: 8, errors: 2, isOpen: true, othersInCards: true)
         apply([next], to: list, in: window)
 
         let after = try control(at: 0, in: list)
         #expect(after.accessibilityIdentifier == "thread.stopped.root-b")
-        #expect(after.accessibilityLabel == "8 Stopped")
+        #expect(after.accessibilityLabel == "8 Other Stopped · 2 Errors")
         #expect(after.accessibilityValue == "Expanded")
         #expect(after.accessibilityActivate())
         #expect(toggled == [next], "Activation acts on what the row shows now, not on its first thread")

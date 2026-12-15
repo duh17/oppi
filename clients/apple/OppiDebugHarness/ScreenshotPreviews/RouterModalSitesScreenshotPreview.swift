@@ -356,6 +356,9 @@ private enum RouterModalSitesFixtures {
     /// route to the server), and `fail-once` refuses each asset's first ask, as a phone whose route
     /// was not up yet does.
     private static var threadSessions: [Session] {
+        if ProcessInfo.processInfo.environment["SCREENSHOT_THREAD_FIXTURE"] == "orchestrator" {
+            return OrchestratorThreadFixture.sessions
+        }
         let now = Date()
         let icons = ProcessInfo.processInfo.environment["SCREENSHOT_SESSION_ICONS"] == "1"
         func session(
@@ -524,6 +527,91 @@ private enum RouterModalSitesFixtures {
             createdAt: Date(timeIntervalSince1970: 1_700_000_000),
             updatedAt: Date(timeIntervalSince1970: 1_700_000_000)
         )
+    }
+}
+
+/// `SCREENSHOT_THREAD_FIXTURE=orchestrator`: a crew five levels deep, as an orchestrator runs one. The
+/// root has two working leads, each with one working, one done, and one stopped worker (the first lead's
+/// working worker runs a sub-worker, which runs one of its own), plus a long tail
+/// of stopped workers and reviewers across two workspaces; every session comes from a saved Agent
+/// with its icon. The modal sites list it (open it with `SCREENSHOT_THREAD_FOCUS=orch`), and
+/// `workspace-shell` lists it too.
+enum OrchestratorThreadFixture {
+    static var sessions: [Session] {
+        let now = Date()
+        let orchestrator: (id: String, icon: IconChoice) = ("agent-orchestrator", .emoji("🎛️"))
+        let lead: (id: String, icon: IconChoice) = ("agent-lead", .emoji("🧭"))
+        let worker: (id: String, icon: IconChoice) = ("agent-worker", .emoji("🛠️"))
+        let reviewer: (id: String, icon: IconChoice) = ("agent-reviewer", .emoji("🔬"))
+        func session(
+            _ id: String, _ name: String, parent: String?, agent: (id: String, icon: IconChoice),
+            status: SessionStatusKind, minutesAgo: Double, cost: Double, context: Double = 0,
+            workspace: String = "oppi", model: String = "anthropic/claude-opus-5-5"
+        ) -> Session {
+            let lifecycle: SessionStatus = switch status {
+            case .working: .busy
+            case .stopped: .stopped
+            default: .ready
+            }
+            var session = Session(
+                id: id,
+                workspaceId: workspace,
+                workspaceName: workspace,
+                name: name,
+                status: lifecycle,
+                createdAt: now.addingTimeInterval(-minutesAgo * 60),
+                lastActivity: now.addingTimeInterval(-minutesAgo * 20),
+                currentTurnStartedAt: status == .working ? now.addingTimeInterval(-minutesAgo * 9) : nil,
+                model: model,
+                messageCount: 24,
+                tokens: TokenUsage(input: 180_000, output: 22_000),
+                cost: cost,
+                parentSessionId: parent
+            )
+            session.launch = SessionLaunchMetadata(agentId: agent.id, agentIcon: agent.icon)
+            if status == .done {
+                session.programStatus = ProgramStatus(state: .done, since: now.addingTimeInterval(-minutesAgo * 20))
+                session.lastAgentReplyAt = now.addingTimeInterval(-minutesAgo * 20)
+            }
+            if context > 0 {
+                session.contextTokens = Int(context * 200_000)
+                session.contextWindow = 200_000
+            }
+            return session
+        }
+        let workspaces = ["oppi", "kypu"]
+        let tail = (0..<36).map { index in
+            session(
+                "orch-old-\(index)", index % 5 == 0 ? "review-pass-\(index + 1)" : "worker-sweep-\(index + 1)",
+                parent: "orch", agent: index % 5 == 0 ? reviewer : worker, status: .stopped,
+                minutesAgo: 300 + Double(index) * 7, cost: 0.4 + Double(index % 7) * 0.9,
+                workspace: workspaces[index % workspaces.count]
+            )
+        }
+        return tail + [
+            session("orch", "Orchestrator", parent: nil, agent: orchestrator, status: .working,
+                    minutesAgo: 600, cost: 48.20, context: 0.41),
+            session("lead-cleanup", "lead-find-and-cleanup", parent: "orch", agent: lead, status: .working,
+                    minutesAgo: 95, cost: 12.85, context: 0.62),
+            session("w-dead-code", "worker-dead-code-sweep-server", parent: "lead-cleanup", agent: worker,
+                    status: .working, minutesAgo: 40, cost: 3.41, context: 0.48),
+            session("s-dead-ios", "worker-dead-code-sweep-ios", parent: "w-dead-code", agent: worker,
+                    status: .working, minutesAgo: 22, cost: 1.36, context: 0.39),
+            session("s-dead-ios-proof", "review-dead-code-ios-proof", parent: "s-dead-ios", agent: reviewer,
+                    status: .done, minutesAgo: 14, cost: 0.74, context: 0.27),
+            session("w-empty-states", "worker-find-empty-states", parent: "lead-cleanup", agent: worker,
+                    status: .done, minutesAgo: 38, cost: 1.92, context: 0.71, workspace: "kypu"),
+            session("w-find-proof", "worker-find-everywhere-proof", parent: "lead-cleanup", agent: reviewer,
+                    status: .stopped, minutesAgo: 30, cost: 2.37, context: 0.35),
+            session("lead-release", "lead-release-65", parent: "orch", agent: lead, status: .working,
+                    minutesAgo: 80, cost: 18.40, context: 0.83),
+            session("w-notes", "worker-release-notes-65", parent: "lead-release", agent: worker,
+                    status: .done, minutesAgo: 55, cost: 0.88, context: 0.22),
+            session("w-review-fish", "worker-review-fish-live-voice", parent: "lead-release", agent: reviewer,
+                    status: .working, minutesAgo: 25, cost: 4.10, context: 0.57),
+            session("w-bump", "worker-bump-version-65", parent: "lead-release", agent: worker,
+                    status: .stopped, minutesAgo: 12, cost: 0.64, context: 0.18),
+        ]
     }
 }
 

@@ -96,6 +96,30 @@ struct SettingsStoreTests {
         #expect(store.read(SettingsCatalog.sessionIconSize) == .value(.large, revision: nil))
     }
 
+    @Test("Saving Row Detail stores it and posts the change compact rows follow")
+    func sessionRowDetailWritePostsTheChange() async throws {
+        let defaults = try makeSettingsDefaults()
+        let store = SettingsStore(
+            serverId: nil,
+            device: DeviceAdapter(defaults: defaults),
+            server: ServerAdapter { _ in nil },
+            afterWrite: SettingsStore.liveAfterWrite(screenAwake: .shared)
+        )
+        #expect(store.read(SettingsCatalog.sessionRowDetail) == .value(.context, revision: nil))
+        await confirmation("compact rows hear the new detail", expectedCount: 1) { confirm in
+            let token = NotificationCenter.default.addObserver(
+                forName: AppPreferenceStore.Appearance.sessionRowDetailDidChangeNotification,
+                object: nil,
+                queue: nil
+            ) { _ in confirm() }
+            defer { NotificationCenter.default.removeObserver(token) }
+
+            _ = await store.set(SettingsCatalog.sessionRowDetail, .cost).value
+        }
+        // The rows read the stored value through the preference the declaration names.
+        #expect(AppPreferenceStore.Appearance.sessionRowDetail(in: defaults) == .cost)
+    }
+
     @Test("A refused value is not written, and the row says why")
     func validationRefusesBeforeAnyWrite() async {
         let transport = FakeSettingsTransport()

@@ -1,0 +1,1 @@
+- **Client:** In an open thread, a lead's sessions fold into a card with their status, Agents and cost; open it to list every session below the lead as compact rows. **Settings → Session Rows → Row Detail** picks the detail those rows show.

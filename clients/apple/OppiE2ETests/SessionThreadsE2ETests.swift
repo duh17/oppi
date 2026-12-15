@@ -14,8 +14,10 @@ final class SessionThreadsE2ETests: E2ETestCase {
     nonisolated private static let orchestratorKey = "d0dd7892-8366-4793-b923-debbc77c7ad3"
     private static let donkeyMasterKey = "0562cb98-a36a-432f-8ddd-48eed410ab73"
     private static let finishedFixKey = "7422b7a7-fe4c-4a8f-a41b-41562a6f2182"
-    /// Busy child of the Donkey Master: a live member listed under its live parent.
+    /// Busy child of the Donkey Master: a live member listed in its live lead's card.
     private static let liveReviewerKey = "058ed8f8-9061-42c3-b6bd-27fb4d2c12e9"
+    /// Stopped child of the Donkey Master: listed in its live lead's card, not behind the thread's Stopped row.
+    private static let leadWorkerKey = "d14dae33-307c-4bd9-b410-9812de16f328"
     private static let reviewCleanupKey = "f7741ae5-2491-47a3-bb68-c0a0e57d32c0"
     /// A stopped root with stopped children: history-only from both inbox targets.
     private static let stoppedRootKey = "145f0dcd-266a-42fe-9f97-2f8e58672536"
@@ -138,12 +140,14 @@ final class SessionThreadsE2ETests: E2ETestCase {
     }
 
     /// Folding is the default: a thread is one strip under its root, and tapping the strip lists
-    /// its live members as indented rows, each with its status, swipes, and its own chat. Its
-    /// stopped members sit behind one "N Stopped" row after them, which lists them when tapped.
+    /// its live members as indented rows, each with its status, swipes, and its own chat. A lead's
+    /// own sessions fold into its card, closed until tapped. The thread's other stopped members sit
+    /// behind one "N Other Stopped" row after them, which lists them when tapped.
     func testThreadStripExpandsLiveMembersFirstAndFoldsStoppedOnesBehindOneRow() throws {
         let orchestrator = try id(Self.orchestratorKey)
         let donkeyMaster = try id(Self.donkeyMasterKey)
         let liveReviewer = try id(Self.liveReviewerKey)
+        let leadWorker = try id(Self.leadWorkerKey)
         let finishedFix = try id(Self.finishedFixKey)
         let inbox = app.collectionViews["workspace.sessionList"]
         XCTAssertTrue(inbox.waitForExistence(timeout: 20), "Inbox missing")
@@ -173,16 +177,29 @@ final class SessionThreadsE2ETests: E2ETestCase {
         XCTAssertTrue(working.label.contains("Donkey Master"), working.label)
         XCTAssertGreaterThan(working.frame.minX, rootMinX + 8, "Child rows are indented under their root")
 
-        // The live child under its live parent, then the one fold row for every stopped member:
-        // eight workers and reviewers that finished stay out of the way.
+        // The working lead's own sessions fold into its card, closed until tapped.
         let reviewer = app.buttons["session.nav.\(liveReviewer)"]
+        let worker = app.buttons["session.nav.\(leadWorker)"]
+        let leadCard = app.buttons["thread.branch.\(donkeyMaster)"]
+        XCTAssertTrue(reveal(leadCard, in: inbox), "The working lead's card is missing")
+        XCTAssertEqual(leadCard.value as? String, "Collapsed", "A lead's card starts closed")
+        XCTAssertFalse(reviewer.exists, "A closed lead's card keeps its sessions folded")
+        leadCard.tap()
+        XCTAssertTrue(waitForValue(leadCard, "Expanded"), "Lead card did not report Expanded")
+
+        // The open card lists the lead's live session, then its finished one; then the one fold row
+        // for the thread's other stopped members: seven workers and reviewers stay out of the way.
         let stoppedFold = app.buttons["thread.stopped.\(orchestrator)"]
         XCTAssertTrue(reveal(stoppedFold, in: inbox), "The thread's Stopped row is missing")
-        XCTAssertTrue(working.exists && reviewer.exists, "Live members list before the Stopped row")
-        XCTAssertGreaterThan(reviewer.frame.minY, working.frame.minY, "A live child lists under its live parent")
-        XCTAssertGreaterThan(reviewer.frame.minX, working.frame.minX + 8, "A live child keeps its depth under its live parent")
-        XCTAssertGreaterThan(stoppedFold.frame.minY, reviewer.frame.minY, "The Stopped row ends the thread's list")
-        XCTAssertEqual(stoppedFold.label, "8 Stopped")
+        XCTAssertTrue(
+            working.exists && reviewer.exists && worker.exists,
+            "Live members and the lead's card list before the Stopped row"
+        )
+        XCTAssertGreaterThan(reviewer.frame.minY, working.frame.minY, "A live child lists under its live lead")
+        XCTAssertGreaterThan(reviewer.frame.minX, working.frame.minX, "A live child lists inside its lead's card")
+        XCTAssertGreaterThan(worker.frame.minY, reviewer.frame.minY, "A lead's live session lists before its stopped one")
+        XCTAssertGreaterThan(stoppedFold.frame.minY, worker.frame.minY, "The Stopped row ends the thread's list")
+        XCTAssertEqual(stoppedFold.label, "7 Other Stopped")
         XCTAssertEqual(stoppedFold.value as? String, "Collapsed")
         XCTAssertFalse(
             app.buttons["session.nav.\(finishedFix)"].exists,

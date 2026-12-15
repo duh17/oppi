@@ -574,5 +574,21 @@ enum AppPreferenceStore {
         static func sessionIconSize(in defaults: UserDefaults) -> SessionIconSize {
             defaults.string(forKey: sessionIconSizeKey).flatMap(SessionIconSize.init(rawValue:)) ?? sessionIconSizeDefault
         }
+
+        // MARK: Compact row detail
+
+        static let sessionRowDetailKey = "\(AppIdentifiers.subsystem).appearance.sessionRowDetail"
+        /// Posted by `SettingsStore` when Settings › Session Rows › Row Detail saves, so compact rows on
+        /// screen redraw with the new detail in place.
+        static let sessionRowDetailDidChangeNotification = Notification.Name(
+            "\(AppIdentifiers.subsystem).appearance.sessionRowDetailDidChange"
+        )
+        static let sessionRowDetailDefault = SessionRowDetail.context
+
+        static var sessionRowDetail: SessionRowDetail { sessionRowDetail(in: .standard) }
+
+        static func sessionRowDetail(in defaults: UserDefaults) -> SessionRowDetail {
+            defaults.string(forKey: sessionRowDetailKey).flatMap(SessionRowDetail.init(rawValue:)) ?? sessionRowDetailDefault
+        }
     }
 }

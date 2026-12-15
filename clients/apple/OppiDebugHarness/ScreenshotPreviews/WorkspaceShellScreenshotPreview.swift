@@ -7,7 +7,9 @@ import UIKit
 /// drives it). `SCREENSHOT_ORIENTATION` poses the Duo. With
 /// `SCREENSHOT_LIVE_STREAMS=1` and `SCREENSHOT_FEATURES_ON=liveStreams`, two of
 /// the server's streams are live (`LiveStreamsFixtureURLProtocol`), so the
-/// switcher wears its live indicator.
+/// switcher wears its live indicator. `SCREENSHOT_THREAD_FIXTURE=orchestrator` lists the orchestrator's
+/// crew instead (`OrchestratorThreadFixture`), so a change made in the shell's own
+/// Settings shows on its thread rows in the same run.
 final class WorkspaceShellPreviewController: PreviewRootController {
     init() {
         let root = AppRootEnvironment.preview(coordinator: Self.makeCoordinator())
@@ -69,6 +71,10 @@ final class WorkspaceShellPreviewController: PreviewRootController {
         ])
         connection.workspaceStore.upsert(workspace, serverId: server.id)
         connection.sessionStore.switchServer(to: server.id)
+        if ProcessInfo.processInfo.environment["SCREENSHOT_THREAD_FIXTURE"] == "orchestrator" {
+            connection.sessionStore.sessions = OrchestratorThreadFixture.sessions
+            return coordinator
+        }
         connection.sessionStore.sessions = [
             session(id: "rail-1", name: "Fill the Duo side rail", status: .busy, minutesAgo: 2),
             session(id: "rail-2", name: "Keep Message on the phone bar", status: .ready, minutesAgo: 18),

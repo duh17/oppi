@@ -149,6 +149,7 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
 
     enum Item: Hashable, Sendable {
         case iconSize
+        case rowDetail
         case toggle(Toggle)
         case restore
     }
@@ -371,6 +372,7 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
 
     override func sections() -> [ListSection<Section, Item>] {
         _ = settingInputs(SettingsCatalog.sessionIconSize)
+        _ = settingInputs(SettingsCatalog.sessionRowDetail)
         return [
             ListSection(.icons, footer: SettingsCatalog.sessionIconSize.copy.footer, items: [.iconSize]),
             ListSection(
@@ -382,8 +384,8 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
             ListSection(
                 .thread,
                 header: String(localized: "Thread Rows"),
-                footer: String(localized: "The Thread control, a child's question, who is working, the status dots, and the status counts always show. Cost in the Thread row follows Cost above."),
-                items: [.toggle(.agentSummary)]
+                footer: String(localized: "The Thread control, a child's question, who is working, the status dots, and the status counts always show. Cost in the Thread row follows Cost above.") + " " + (SettingsCatalog.sessionRowDetail.copy.footer ?? ""),
+                items: [.toggle(.agentSummary), .rowDetail]
             ),
             ListSection(.restore, items: [.restore]),
         ]
@@ -402,6 +404,7 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
     override func inputs(of item: Item) -> AnyHashable {
         switch item {
         case .iconSize: AnyHashable(settingInputs(SettingsCatalog.sessionIconSize))
+        case .rowDetail: AnyHashable(settingInputs(SettingsCatalog.sessionRowDetail))
         case .toggle(let toggle): AnyHashable(draft[keyPath: toggle.keyPath])
         case .restore: AnyHashable(draft != .standard)
         }
@@ -418,14 +421,25 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
         })
     }
 
+    /// Row Detail is a menu row too: one choice for every compact row.
+    private lazy var rowDetailCell = UICollectionView.CellRegistration<SettingsMenuRowCell, Item> { [weak self] cell, _, _ in
+        guard let self else { return }
+        settingChoiceRow(cell, SettingsCatalog.sessionRowDetail, choices: SessionRowDetail.allCases.map {
+            SettingChoice(value: $0, title: $0.displayName)
+        })
+    }
+
     override func prepareRegistrations() {
         _ = iconSizeCell
+        _ = rowDetailCell
     }
 
     override func dequeue(_ item: Item, at indexPath: IndexPath) -> UICollectionViewCell {
         switch item {
         case .iconSize:
             collectionView.dequeueConfiguredReusableCell(using: iconSizeCell, for: indexPath, item: item)
+        case .rowDetail:
+            collectionView.dequeueConfiguredReusableCell(using: rowDetailCell, for: indexPath, item: item)
         case .toggle, .restore:
             cardCell(for: item, at: indexPath)
         }
@@ -433,7 +447,7 @@ final class SessionRowDisplayEditorViewController: ListScreenController<
 
     override func configureCard(_ cell: SidebarListCell, item: Item) {
         switch item {
-        case .iconSize:
+        case .iconSize, .rowDetail:
             break
         case .toggle(let toggle):
             configureToggleRow(cell, toggle: toggle)
