@@ -40,8 +40,7 @@ oppi pair --json    # the invite URL plus the server fingerprint
 
 The QR code and the printed link carry the same signed invite: the server's address, a one-time pairing token, and the server's identity fingerprint. The app verifies the signature before it pairs.
 
-- Treat an invite as a secret until it expires or is used.
-- An invite works once and lasts 90 seconds unless you pass `--ttl <duration>` (up to 30 days).
+- Treat an invite as a secret until it is used or expires ([Pair a device](onboarding.md#pair-a-device) gives its lifetime).
 - Running `oppi pair` again replaces the pending invite.
 
 ## Workspace links

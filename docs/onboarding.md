@@ -43,7 +43,21 @@ The SSH sign-in is password only; an account with only a key cannot use **Set Up
 
 ## Reach the server from the phone
 
-Your phone pairs with a name it can reach. Tailscale is the quick path: with HTTPS certificates on for your tailnet, a new server enables `tls.mode=tailscale` on its first start, and `oppi pair` hands the app a `*.ts.net` invite. Oppi connects to it through its own in-app Tailscale connection, so the Tailscale VPN app is not needed.
+Your phone pairs with a name it can reach. Without one, `oppi pair` prints the exact steps to make one instead of an invite the app cannot use.
+
+| Network | Works when | Pair with |
+|---|---|---|
+| Tailscale | The phone and the server are on the same tailnet, through Oppi's in-app connection or the Tailscale app ([Tailscale](#tailscale)). | `oppi pair`; **Set Up a Computer** also works ([Headscale](#headscale-or-another-control-server)) |
+| Same Wi-Fi | The server listens on the local network. A default bind serves only loopback and this machine's Tailscale address: run `oppi config set host 0.0.0.0 && oppi server restart`. | `oppi pair` |
+| WireGuard | The server is reachable by IP address through a WireGuard peer you run or subscribe to. | Add a configuration in **Settings → WireGuard**, then `oppi pair --host <ip>` ([WireGuard](#wireguard)) |
+| Public HTTPS URL | A reverse proxy you run serves Oppi at a public hostname. | `oppi pair` after setting `publicUrl` ([Reverse proxy](server-admin.md#reverse-proxy)) |
+
+- `--host` takes a hostname or IP only, with no scheme or port. The invite uses the server's `port` (`oppi config get port`).
+- When the macOS firewall asks whether `node` may accept incoming connections, choose **Allow**.
+
+### Tailscale
+
+Tailscale is the quick path. Oppi connects through its own in-app Tailscale connection, so the Tailscale VPN app is not needed. The invite names the server by its `*.ts.net` name, which needs Tailscale TLS (`tls.mode=tailscale`), because iOS rejects a self-signed certificate on a Tailscale name.
 
 1. In the [Tailscale admin console under DNS](https://login.tailscale.com/admin/dns), turn on **HTTPS Certificates** for your tailnet.
 2. Install the server, then run `oppi pair`:
@@ -52,36 +66,21 @@ Your phone pairs with a name it can reach. Tailscale is the quick path: with HTT
    oppi pair
    ```
 
-   A true first run (no owner credentials yet) picks Tailscale TLS when the tailnet reports HTTPS certificates, so the command prints a `*.ts.net` invite. A server set up by 0.59.1 or later on the default bind, with no device paired, switches to Tailscale TLS on its next start once certificates are on; installing or restarting the server is that start. For a server from 0.59.0 or earlier, one with an explicit `host`, or a TLS mode you set yourself, run the `oppi config set tls.mode tailscale && oppi server restart` steps `oppi pair` prints.
+   If `oppi pair` can't read the tailnet name, pass it: `oppi pair --host <name>.ts.net`.
 
-On a server that already has a paired device, a start leaves TLS as it is, because switching would break the address those devices paired with. When you move it over, every paired device must pair again:
+The server turns on Tailscale TLS by itself in two cases:
+
+- A true first run (no owner credentials yet) chooses Tailscale TLS when the tailnet reports HTTPS certificates and `tailscale cert` can issue one, and a self-signed certificate otherwise.
+- A server set up by 0.59.1 or later on the default bind, with no device paired, switches a self-signed first-run choice to Tailscale TLS on its next start once certificates are on. Installing or restarting the server is that start.
+
+Switch any other server yourself: one from 0.59.0 or earlier, one with an explicit `host`, one whose TLS mode you set yourself, or one with a paired device.
 
 ```bash
 oppi config set tls.mode tailscale && oppi server restart
 oppi pair
 ```
 
-To keep the current address, pair through the Tailscale VPN app instead: `oppi pair --host <tailscale-ip>`. That invite works over the VPN app, which routes the `100.x` address the app's in-app connection cannot use.
-
-Without HTTPS certificates, `oppi pair` prints those exact steps instead of an invite the app cannot use.
-
-| Network | Works when | Pair with |
-|---|---|---|
-| Tailscale | The phone and the server are on the same tailnet, through Oppi's in-app connection or the Tailscale app. With HTTPS certificates on, a true first run picks Tailscale TLS by itself, and a server set up by 0.59.1 or later on the default bind switches a self-signed first-run choice on its next start. | `oppi pair`; **Set Up a Computer** also works ([Headscale](#headscale-or-another-control-server)) |
-| Same Wi-Fi | The server listens on the local network. It does not by default: run `oppi config set host 0.0.0.0 && oppi server restart`. | `oppi pair` |
-| WireGuard | The server is reachable by IP address through a WireGuard peer you run or subscribe to. | Add a configuration in **Settings → WireGuard**, then `oppi pair --host <ip>` ([WireGuard](#wireguard)) |
-| Public HTTPS URL | A reverse proxy you run serves Oppi at a public hostname. | `oppi pair` after setting `publicUrl` ([Reverse proxy](server-admin.md#reverse-proxy)) |
-
-- `--host` takes a hostname or IP only, with no scheme or port.
-- A default bind serves loopback and this machine's Tailscale address, not the local network. An automatic invite for that bind is a Tailscale name; `oppi pair` never advertises the `100.x` IP, because Oppi's in-app connection routes tailnet names and not IP literals. To pair through the Tailscale VPN app instead, pass the IP yourself: `oppi pair --host <tailscale-ip>`. That invite pins the certificate, as before.
-- A `*.ts.net` name needs Tailscale TLS, because iOS rejects a self-signed certificate on a Tailscale name. Enable HTTPS certificates for your tailnet. A true first run (no owner credentials yet) chooses Tailscale TLS by itself when the tailnet reports HTTPS certificates and `tailscale cert` can issue one, and a self-signed certificate otherwise; a self-signed choice made by 0.59.1 or later on the default bind switches to Tailscale TLS on a later start once certificates are on, while no device is paired. To switch a mode you set yourself, a server from 0.59.0 or earlier, one with an explicit `host`, or a server with a paired device:
-
-  ```bash
-  oppi config set tls.mode tailscale
-  oppi server restart
-  oppi pair --host <your-host>.ts.net
-  ```
-- When the macOS firewall asks whether `node` may accept incoming connections, choose **Allow**.
+A server with a paired device never switches on a start, because switching would break the address those devices paired with; once you switch it, every paired device must pair again. To keep the current address, pair through the Tailscale VPN app instead: `oppi pair --host <tailscale-ip>`. `oppi pair` never advertises the `100.x` IP by itself, because Oppi's in-app connection routes tailnet names and not IP literals; the VPN app routes it. That invite pins the certificate.
 
 ### Headscale or another control server
 
@@ -136,7 +135,7 @@ When you cannot scan or send a link, type a code instead. The server needs an HT
 1. On the server, run `oppi pair --code`. It prints the server address and a code like `7K3M-Q9TD-2XHP`.
 2. In Oppi, choose **Enter manually**, switch to **Code**, and type the address and the code. Case, spaces and dashes do not matter, and `O`, `I` and `L` read as `0`, `1` and `1`.
 
-A code works once: it is used up when the server accepts the pairing or queues it for approval. `--max-uses <n>` (up to 10) lets one code pair that many devices, each with its own identity; once a device is paired, each one waits for approval unless the code is `--preapproved`. `oppi status` shows the uses left. It expires after 10 minutes, whatever uses are left; `--ttl` sets another lifetime, up to 30 days. `--name <label>` lists the device under that label. A new code replaces the previous code, but not an invite link, and the reverse. `oppi pair --code --revoke` clears the code, and so does revoking a device it paired or `oppi token rotate`; devices it already paired stay paired after `--revoke`. The code prints only in a terminal; `--json` writes `{code, address, expiresAt, preapproved, maxUses}`.
+A code pairs one device and expires after 10 minutes. [Pairing codes](server-admin.md#pairing-codes) covers codes for more devices, other lifetimes, preapproval, labels, revoking, and JSON output.
 
 ## Connect a model provider
 
@@ -151,6 +150,10 @@ Sessions need at least one Pi model provider on the server.
   oppi server restart
   ```
 
+  A foreground `oppi serve` reads the variable straight from your shell.
+
+`oppi doctor` warns when no provider has credentials.
+
 ## Keep it running
 
 ```bash
@@ -162,7 +165,7 @@ oppi server uninstall  # the service only
 
 - **macOS:** the LaunchAgent `dev.chaosdonkey.oppi` starts Oppi at login and restarts it after a crash. Logs go to `~/.config/oppi/server.log`; finished days are kept beside it for 14 days.
 - **Oppi on the Mac *(Mac Catalyst build, in progress — not yet shipped publicly)*:** the Mac app bundles its own server. **Settings → Server on This Mac → Turn On** registers it under **System Settings → General → Login Items** using the same `~/.config/oppi` data and logs (if macOS shows **Needs Approval**, enable Oppi in Login Items). Only one server runs per Mac: if `oppi server install` is already installed, run `oppi server uninstall` first to switch. Grant **Full Disk Access** to `Oppi.app/Contents/Helpers/bun` once if sessions need protected folders such as Photos.
-- **Linux:** the systemd user service restarts Oppi after a crash. Logs: `journalctl --user -u oppi`. The installer turns on lingering (`loginctl enable-linger`) so Oppi runs after you log out. If that needs an admin, an SSH install with no other local session stops with the exact command; any other install warns, and Oppi stops when your last session ends until someone runs `sudo loginctl enable-linger <user>`.
+- **Linux:** the systemd user service restarts Oppi after a crash. Logs: `journalctl --user -u oppi`. The installer turns on lingering (`loginctl enable-linger`) so Oppi starts at boot and keeps running after you log out. If that needs an admin, an SSH install with no other local session stops with the exact command; any other install warns, and Oppi stops when your last session ends until someone runs `sudo loginctl enable-linger <user>`.
 - **No systemd** (most containers): the installer starts `oppi serve` in the background and logs to `~/.oppi/serve.log`. Run `oppi serve` under your own supervisor to keep it running.
 
 ## More devices
@@ -183,6 +186,6 @@ Run `oppi pair` again for each device.
 
 - **The installer stopped.** The last `oppi-install: error` line names the failing step. If another program holds the server port, stop it or run `oppi config set port <n>`. On Linux, a missing `openssl` stops the service step with the message instead of waiting for a start timeout. Fix the cause and run the installer again.
 - **The invite expired or was used.** Run `oppi pair` again.
-- **`oppi pair` prints steps instead of a code.** The server has no address the app can pair with. Tailscale: turn on HTTPS Certificates in the admin console, then restart the server so it can switch (`oppi server restart`) and run `oppi pair`; a server from 0.59.0 or earlier, one with an explicit `host`, or a mode you set yourself needs the two commands `oppi pair` prints. Same Wi-Fi: run `oppi config set host 0.0.0.0 && oppi server restart`.
+- **`oppi pair` prints steps instead of a code.** The server has no address the app can pair with. Follow the printed steps; [Reach the server from the phone](#reach-the-server-from-the-phone) explains each network.
 - **The app cannot reach the server.** Run `oppi status` and `oppi doctor` on the host. `oppi doctor` fails, with the same steps `oppi pair` gives, when no phone-reachable address exists and no device is paired; with paired devices it warns instead, because they keep the address they paired on. Check that the phone is on the network you paired over: an invite for the local network does not work from outside it. On macOS, check that the firewall allows `node`.
 - **iOS asks for Local Network access.** Allow it; Oppi needs it to find and pair with a server on the same Wi-Fi. If it was denied, open **Settings → Privacy & Security → Local Network** on the phone and turn on **Oppi**.

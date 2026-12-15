@@ -39,6 +39,6 @@ Pi owns the extension API ([Pi extensions](https://github.com/earendil-works/pi/
 
 ## Reference
 
-[Deep links](deeplinks.md) · [Pane layouts](layouts.md) · [Custom themes](themes.md) · [Provider quotas](provider-quotas.md) · [Screenshots](https://github.com/duh17/oppi/tree/main/docs/demo)
+[Deep links](deeplinks.md) · [Pane layouts](layouts.md) · [Custom themes](themes.md) · [Provider quotas](provider-quotas.md) · [Demo](https://github.com/duh17/oppi/tree/main/docs/demo)
 
 [Support](support.md) · [Privacy](privacy.md)

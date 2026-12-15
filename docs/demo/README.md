@@ -1,4 +1,6 @@
-# Demos
+# Demo
+
+## Clips
 
 Each clip is one completed action. Mirror clips put the terminal on the left and the iPhone on the right.
 
@@ -12,52 +14,52 @@ Each clip is one completed action. Mirror clips put the terminal on the left and
 
 ![Ask for three reviews and the session lists them as working.](subagents-extension.webp)
 
-# Screenshots
+## Screenshots
 
-## Session with file context and fuzzy search
+### Session with file context and fuzzy search
 
 ![Session and search](session-combined.webp)
 
-## Session timeline and files
+### Session timeline and files
 
 ![Timeline and files](timeline-combined.webp)
 
-## Markdown with Mermaid and ANSI terminal output
+### Markdown with Mermaid and ANSI terminal output
 
 ![Markdown and bash](markdown-bash-combined.webp)
 
-## Edit and file diff
+### Edit and file diff
 
 ![Diff](diff-combined.webp)
 
-## Ask tool
+### Ask tool
 
 ![Ask](ask-combined.webp)
 
-## Extension UI support
+### Extension UI support
 
 ![Extension UI support](extension-ui-support-combined.webp)
 
-## Workspace editor and context inspector
+### Workspace editor and context inspector
 
 ![Workspace and context](workspace-context-combined.webp)
 
-## Git context bar and commit detail
+### Git context bar and commit detail
 
 ![Context bar and commit](context-commit-combined.webp)
 
-## Model providers with quota windows, and the model picker
+### Model providers with quota windows, and the model picker
 
 ![Model providers and model picker](server-combined.webp)
 
-## HTML and markdown rendering
+### HTML and markdown rendering
 
 ![Rendering](rendering-combined.webp)
 
-## Rex Panes: agents in terminal panes, with live status
+### Rex Panes: agents in terminal panes, with live status
 
 ![Rex Panes](rex-panes-combined.webp)
 
-## Native charts: a training dashboard
+### Native charts: a training dashboard
 
 ![Training dashboard](charts-combined.webp)

@@ -10,7 +10,7 @@ Oppi has three settings screens:
 
 ## The sidebar
 
-The sidebar (drawer on iPhone) lists **All Sessions**, **Pinned**, **Agents**, **Schedules**, **Skills**, **Extensions**, **MCP Servers**, **Terminal**, **Rex**, your workspaces, and **App Settings**. **Schedules** and **MCP Servers** appear only when enabled on the server. Tap **Edit Sidebar** (sliders icon) to hide or reorder items on this device.
+The sidebar (drawer on iPhone) lists **All Sessions**, **Pinned**, **Agents**, **Schedules**, **Skills**, **Extensions**, **MCP Servers**, **Terminal**, **Rex**, your workspaces, and **App Settings**. **Schedules** and **MCP Servers** appear only when enabled on the server. Tap the **Workspaces** heading to fold or unfold your workspaces, and **Edit Sidebar** (sliders icon) to hide or reorder items on this device.
 
 The server switcher at the top changes servers and opens **Model Providers**, **Usage** (cost, tokens, and sessions by model/workspace), **Server Metrics** (when enabled), and **Server Settings**.
 
@@ -141,7 +141,7 @@ A saved [Agent](agents.md) receives every plugin it names even if disabled here.
 
 ## Edit with Oppi
 
-Instead of filling out a form, describe the change to start a normal session in a host workspace (using `oppi` CLI commands for Agents, schedules, and workspaces, or editing the target file directly):
+Instead of filling out a form (the native forms stay in the same sheets), describe the change. Each request starts an ordinary session on the server's default engine, in a host workspace. Its first message is your request, after a prompt that tells it to use `oppi` CLI commands (for Agents, schedules, and workspaces) or to edit the target file:
 
 | Target | Entry point |
 |---|---|

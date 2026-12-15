@@ -6,7 +6,7 @@ A session is one conversation with an agent inside a workspace (a folder on your
 
 ## The session list
 
-**All Sessions** shows every session on the active server:
+**All Sessions** shows every session on the active server, each with its workspace's name:
 
 - **Pinned:** Sessions you [pinned](#pins), in your chosen order (more than six fold behind **N More**; **Edit** reorders or unpins).
 - **Your Turn:** Sessions waiting on you for an answer, approval, sign-in, or unread result (blocked first), and top-level sessions that stopped on an error, with the error's first line under the name until you dismiss it. A subagent that stopped on an error counts as an error on its thread's strip instead.
@@ -45,7 +45,7 @@ A session that spawned subagents shows a summary strip under its row (active chi
 
 ## Start a session
 
-Open **Quick Session** from the bottom bar of a session list, ⌘N, Control Center, the Action Button, or Shortcuts (**New Session**). Pick:
+Open **Quick Session** from the bottom bar of a session list, ⌘N, Control Center, the Action Button, Spotlight, or Shortcuts (**New Session**) to start a session without opening a workspace first. Pick:
 
 - workspace and worktree;
 - a saved [Agent](agents.md), or none for plain Pi;
@@ -71,7 +71,7 @@ Tap a tool row to inspect command, output, diff, or file; double-tap for full sc
 ## Siri, Shortcuts, and the share sheet
 
 - **Siri:** Say `"Start a session in Oppi"` (optionally `"in <workspace>"`) and confirm. Name a saved Agent to target it directly: `"Talk to Coder in Oppi"` / `"Call Coder in Oppi"` starts [Live Voice](#voice); `"New Coder session in Oppi"` / `"Open Coder in Oppi"` opens Quick Session. Give Agents distinct names across servers so Siri can tell them apart.
-- **Shortcuts:** **New Session** opens Quick Session (optional mode, Agent, workspace, text, image). **Ask Pi** starts a session in the background.
+- **Shortcuts:** **New Session** opens Quick Session (optional mode: Message, Dictation, or Live Voice; Agent, workspace, text, image). **Ask Pi** starts a session in the background.
 - **Share sheet:** Share text, URLs, images, or files to Oppi and pick a workspace.
 
 None of these send to a model provider until you have allowed that provider in the app ([Privacy](privacy.md#ai-sharing-consent)).
@@ -135,7 +135,7 @@ oppi view show oppi.pinned --page segment/<id>   # one segment; ids from oppi vi
 
 ## Voice
 
-- **Dictation:** Tap the composer mic. **Settings → Voice & Dictation → Dictation Engine** is **On-device**, where **On-Device Model** chooses **Apple** or, on iPhone and iPad, **Cohere Nano** once downloaded (it shows text while you speak and detects the language), or **Server** via your [STT backend](server-admin.md#voice) ([Voice & Dictation](settings.md#voice--dictation)). When the final pass changes words you saw while speaking, the composer marks them and offers **Show** and **Undo**. An answered call or another interruption stops recording and keeps your text, and a notice says when the headset or another app took the microphone.
+- **Dictation:** Tap the composer mic. [Voice & Dictation](settings.md#voice--dictation) chooses the engine (on-device **Apple** or **Cohere Nano**, or your server's [STT backend](server-admin.md#voice)) and how the final pass shows the words it changed. An answered call or another interruption stops recording and keeps your text, and a notice says when the headset or another app took the microphone.
 - **Read aloud:** Finished replies show a speaker button when a [TTS backend](server-admin.md#voice) is configured.
 - **Live Voice** (**Settings → Experiments → Live Voice**): Starts an in-app voice call (continues locked or in the background; pauses for phone calls or Siri; pauses dictation and read aloud). Launch from Control Center, the Action Button, or Siri.
 

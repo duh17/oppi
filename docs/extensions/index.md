@@ -182,4 +182,4 @@ Emit again whenever the count changes, and emit `count: 0` from `session_shutdow
 
 The packages in [`server/plugins/`](https://github.com/duh17/oppi/tree/main/server/plugins) each hold a classic Pi extension and its durable plugin: `ask` (`ctx.ui.ask()` with a terminal fallback), `subagents` (a launch tool with a status widget), `background-jobs` (jobs and the pending wake channel), and `auto-name` (a hook). Link one into `~/.pi/agent/extensions/` or run `pi -e <path>`.
 
-Live-stream plugins in [`pi-extensions/`](https://github.com/duh17/oppi/tree/main/pi-extensions) (link into `~/.pi/agent/plugins/`): [`live-browser`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-browser) streams a browser driven by Chrome DevTools MCP or `agent-browser`, and [`live-blender`](https://github.com/duh17/oppi/tree/main/pi-extensions/live-blender) streams Blender's 3D viewport via Blender MCP. Both use `ToolTask` hooks and `oppiHost().sessionLiveStreams`.
+The live-stream plugins `live-browser` and `live-blender` are listed in [Plugins](plugins.md#examples); both use [`ToolTask` hooks and `oppiHost().sessionLiveStreams`](plugins.md#show-work-you-watch).

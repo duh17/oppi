@@ -6,215 +6,65 @@
 
 <p align="center">
   Use <a href="https://github.com/earendil-works/pi">pi</a> from iPhone and iPad.<br />
-  <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight</a> · <a href="docs/demo/#demos">See it</a> · <a href="docs/demo/#screenshots">Screenshots</a>
+  <a href="https://apps.apple.com/app/id6759307154">App Store</a> · <a href="https://testflight.apple.com/join/Sqvvyhwk">TestFlight beta</a> · <a href="docs/demo/">Demo</a>
 </p>
 
 <p align="center">
-  <a href="docs/demo/oppi-tour.mp4"><img src="docs/demo/oppi-tour.webp" width="720" alt="On-device dictation in English and Chinese with the final pass's corrections, then a diff, chart, math, map, 3D model and video drawn natively, split panes with live status pills, Claude Code, agy, Codex and pi in Rex panes, and a terminal pi session mirrored as a native chat." /></a>
+  <a href="docs/demo/oppi-tour.mp4"><img src="docs/demo/oppi-tour.webp" width="520" alt="On-device dictation in English and Chinese with the final pass's corrections, then a diff, chart, math, map, 3D model and video drawn natively, split panes with live status pills, Claude Code, agy, Codex and pi in Rex panes, and a terminal pi session mirrored as a native chat." /></a>
 </p>
 
-There are many clankers, and this one is mine. Oppi pairs an iPhone and iPad client with a server you run yourself for [Pi](https://github.com/earendil-works/pi) coding sessions.
-
-Oppi keeps Pi's messages, tool calls, and extension UI visible on iOS. You can review and steer sessions from native iPhone and iPad views.
-
-## Get the app
-
-- [App Store](https://apps.apple.com/app/id6759307154): the stable release.
-- [TestFlight](https://testflight.apple.com/join/Sqvvyhwk): beta builds ahead of the App Store release.
+There are many clankers, and this one is mine. Oppi pairs an iPhone and iPad app with a server you run yourself for [Pi](https://github.com/earendil-works/pi) coding sessions, so you can review and steer them from native views.
 
 ## How it works
 
-Oppi supports two session paths:
-
-- **SDK sessions:** `oppi-server` embeds the Pi SDK in-process for tool execution, event streaming, and standard Pi extension UI.
-- **TUI bridge:** the `oppi-mirror` extension mirrors a terminal-owned Pi session in Oppi.
-
-Oppi renders extension prompts, confirmations, editor requests, status, widgets, and plugin views as native iOS cards, sheets, and drawers. Pi continues to own extension behavior, tools, providers, and session files.
-
-```
-┌─────────────────────┐
-│   iPhone / iPad     │
-│        Oppi         │
-└──────────┬──────────┘
-           │ HTTPS / WSS (Tailscale supported)
-           │ session stream + Pi extension UI
-┌──────────▼──────────┐
-│     oppi-server     │
-│       Node.js       │
-└──────────┬──────────┘
-           │ pi SDK / TUI
-┌──────────▼──────────┐
-│    LLM provider     │
-│      + tools        │
-└─────────────────────┘
-```
-
-## Using Oppi
-
-The Workspaces tab opens **All Sessions** for the active server. It keeps **Your Turn** and **Working** at the top, groups recent stopped sessions by day, and shows each workspace name. Use the sidebar or drawer to manage saved Agents and schedules, collapse the workspace list, open App Settings, or browse a workspace's sessions, files, and settings.
-
-**Edit with Oppi** (and the create composers for Agents, schedules, themes, and workspaces) starts an ordinary session for each request, on the server's default engine, in a host workspace (a server with none gets one named Home). Its first message is your request after a prompt that tells it to use the `oppi` CLI or edit the named file. See [Edit with Oppi](docs/settings.md#edit-with-oppi). You can also use the native forms in the same sheets.
-
-**Quick Session** starts a session without opening a workspace first. Launch it from Oppi, Control Center, the Action Button, Spotlight, Siri, or Shortcuts. The **Live Voice** control starts a new session straight into a Live Voice call, and the Shortcuts **New Session** action picks the mode (Message, Dictation, Live Voice), Agent, workspace, text, and image.
-
-The iOS share extension accepts text, URLs, images, and files. Choose a paired-server workspace in its Quick Session composer, then start the session from the share sheet.
+`oppi-server` runs on your Mac or Linux machine and embeds the Pi SDK, which executes tools, streams events, and serves standard Pi extension UI. Pi still owns extension behavior, tools, providers, and session files. The app connects over authenticated HTTPS/WSS (Tailscale supported), shows Pi's messages and tool calls, and draws extension prompts, confirmations, editor requests, status, widgets, and plugin views as native cards, sheets, and drawers. The [`oppi-mirror`](docs/oppi-mirror.md) extension mirrors a Pi session you run in a terminal into Oppi.
 
 ## Quick start
 
-On a Mac or Linux machine, install the server, start it as a background service, and pair your phone. The installer needs no `sudo` and downloads Node.js 22 if the machine has no Node.js 22.19+:
+You need a Mac or Linux machine that stays on ([requirements](docs/onboarding.md)), with `openssl` on Linux for the self-signed certificate. [Sandbox workspaces](docs/sandbox.md) also need QEMU.
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/duh17/oppi/main/install.sh | sh
-```
+1. The quick path is [Tailscale](https://tailscale.com): with the server's machine on your tailnet, turn on **HTTPS Certificates** in the [admin console under DNS](https://login.tailscale.com/admin/dns). Oppi has its own in-app Tailscale connection, so the phone needs no Tailscale app. The same Wi-Fi, WireGuard, and a public HTTPS URL also work ([Reach the server from the phone](docs/onboarding.md#reach-the-server-from-the-phone)).
+2. Install the server:
 
-Run it again to upgrade. [Get started](docs/onboarding.md) lists what it changes and how to do the same from the iPhone over SSH. Sessions need at least one model provider: add one in the app under **Server Settings → Model Providers**, or see [Connect a model provider](docs/onboarding.md#connect-a-model-provider). The background service does not read your shell's environment, so a provider API key variable such as `ANTHROPIC_API_KEY` reaches it only through `runtimeEnv`; it applies directly to a foreground `oppi serve`. `oppi doctor` warns when no provider has credentials. Sandbox workspaces also need QEMU. Self-signed TLS on Linux also requires `openssl` on PATH.
+   ```bash
+   curl -fsSL https://raw.githubusercontent.com/duh17/oppi/main/install.sh | sh
+   ```
 
-To manage Node.js 22.19+ yourself, install with npm instead:
+   The installer runs as your user and never asks for `sudo`. It uses Node.js 22.19+ from your `PATH` or downloads Node.js 22, starts Oppi as a background service, and prints a pairing QR code when the phone can reach the server. Run it again to upgrade. [Install](docs/onboarding.md#install) lists what it changes.
+3. In the app, choose **Scan QR Code**. An invite works once and expires after 90 seconds: `oppi pair` prints a new one or, when the server has no address the phone can reach, the steps to give it one. [Pair a device](docs/onboarding.md#pair-a-device) lists the other ways to pair.
+4. Connect a model provider in **Server Settings → Model Providers**. The background service does not read your shell's environment: set an API key variable such as `ANTHROPIC_API_KEY` with `oppi config set runtimeEnv.ANTHROPIC_API_KEY <key>`, then run `oppi server restart` ([Connect a model provider](docs/onboarding.md#connect-a-model-provider)).
 
-```bash
-npm install -g oppi-server
-oppi serve
-```
+Other ways to install:
 
-On first run, `oppi serve` creates `~/.config/oppi/`, generates owner credentials, and starts local HTTPS/WSS. On a tailnet with HTTPS certificates, or with an explicit `host`, it also prints a pairing QR code and invite link; without a phone-reachable address it prints the exact steps instead. In the iOS app, choose **Set Up a Computer**, **Scan QR Code**, or **Enter manually**. **Enter manually** has **Code** and **Link**: **Link** is what `oppi pair` gives, pasted as the QR code's contents or the `oppi://connect` link; **Code** is for `oppi pair --code`. **Set Up a Computer** opens the in-app Tailscale connection, which does not sign in by itself; its **Set Up a Mac or Linux Computer** row installs and pairs over SSH. You can also open the printed `oppi://connect` link on your phone. Keep `oppi serve` running while you pair: Ctrl+C stops the server. The code is valid for 90 seconds; run `oppi pair` in another terminal for a new one. Until a device has enrolled, `oppi serve` in a terminal prints a fresh code unless an invite is still pending. A background service prints none: run `oppi pair`.
+- **From the app:** **Set Up a Computer** runs the same installer over SSH on a machine on your tailnet, then pairs the phone ([Install from the app over SSH](docs/onboarding.md#install-from-the-app-over-ssh)).
+- **With npm,** when you manage Node.js 22.19+ yourself: `npm install -g oppi-server`, then `oppi server install` for the background service. `oppi serve` runs the server in the foreground instead and prints the QR code when the phone can reach the server; keep it running while you pair.
+- **From source or with Docker:** [server/README.md](server/README.md).
 
-To run an npm install as a background service (macOS LaunchAgent or Linux systemd user service; the installer does this for you):
-
-```bash
-oppi server install
-oppi server status
-```
-
-Upgrade an installer install by running the installer again. Upgrade or uninstall an npm install with npm:
-
-```bash
-oppi update                 # same check the iPhone Server screen uses
-npm install -g oppi-server@latest
-npm uninstall -g oppi-server
-```
-
-On iPhone, **Server Settings** can update a globally installed `oppi-server` with one tap and reconnect after the process restarts. Other install kinds show the host command to copy; for an installer install that is the installer command. See [Update](docs/server-admin.md#update).
-
-The phone must reach the server over Tailscale HTTPS, the local network after an explicit `host`, or a public hostname. On a default bind, `oppi pair` names only a `*.ts.net` name; to pair through the Tailscale VPN app by IP, or another address, include the host in the invite:
-
-```bash
-oppi pair --host <hostname-or-ip>
-```
-
-Supported remote access is authenticated HTTPS/WSS, including through Tailscale.
-
-Notes:
-
-- `--host` expects host/IP only (no `https://`, no `:port`).
-- Invites are single-use and short-lived (90 seconds by default; `oppi pair --ttl <1s to 30d>` changes it). If pairing fails, generate a fresh invite.
-- Invite port comes from server config (`oppi config get port`).
-
-To include your Tailscale host in the first QR code from `serve`, run:
-
-```bash
-oppi serve --host <your-host>.ts.net
-```
-
-### Source checkout (development)
-
-Use a source checkout only when developing Oppi or testing unreleased server changes:
-
-```bash
-git clone https://github.com/duh17/oppi.git
-cd oppi/server
-bash setup.sh
-```
-
-The root `install.sh` is the managed installer from [Get started](docs/onboarding.md#install); it installs the published package, not the checkout.
-
-For regular use, use the installer from [Quick start](#quick-start), or npm.
-
-### Background service
-
-The installer and `oppi server install` set up a background service that restarts the server after a crash: a LaunchAgent on macOS (starts at login), a systemd user service on Linux (starts at boot when lingering is on; see [Keep it running](docs/onboarding.md#keep-it-running)). Manage it with:
-
-```bash
-oppi server status     # check if running
-oppi server restart    # restart
-oppi server uninstall  # remove the service
-```
-
-To remove Oppi and everything it added to the machine, run `oppi uninstall` ([Uninstall](docs/server-admin.md#uninstall)).
+The Mac app, which bundles its own server as a login item, is in progress and not shipped yet. On a Mac, use the installer.
 
 ## Commands
 
-Common CLI flows (run `oppi --help` or `oppi <command> --help` / `oppi <noun> help --json` for the full, generated reference):
+Run `oppi` on the server's machine. It uses the owner credentials that setup created, so it works before you pair a phone.
 
 ```bash
-oppi serve [--host <h>]             # start server in foreground
-oppi pair [--host <h>] [--ttl <d>]  # generate pairing QR + invite link
-oppi status | doctor                # server status and environment checks
-oppi server install|status|restart  # manage background service (launchd / systemd)
-oppi config show|get|set|validate   # inspect and edit config
-oppi workspace | session | agent    # manage workspaces, sessions, and saved Agents
-oppi schedule | extensions | mcp    # manage schedules, plugins/extensions, and MCP
-oppi stream | datasource | view     # live streams, data sources, and plugin views
-oppi render <file>                  # check charts, tables, maps, and live docs
-oppi quota | models | update        # provider quota, models, and npm updates
+oppi pair [--host <h>] [--ttl <d>]           # new pairing QR + invite link
+oppi status | doctor                         # server status and environment checks
+oppi server install|status|restart|uninstall # background service (launchd / systemd)
+oppi serve [--host <h>]                      # run the server in the foreground
+oppi config show|get|set|validate            # inspect and edit config
+oppi update                                  # update a global npm install
+oppi uninstall                               # remove Oppi and everything it added
 ```
 
-Manage saved Agents (reusable models, instructions, tools, and custom icons—see [Agents and schedules](docs/agents.md)) and `at`/`every`/`cron` schedules from the sidebar or CLI. See [server/README.md](server/README.md) for Docker and development commands.
-
-## On a Mac
-
-The Mac Catalyst build of Oppi (which bundles its own server as a login item) is in progress and not yet shipped publicly. Until then, run the server with the CLI ([Quick start](#quick-start), [Background service](#background-service)) and pair your iPhone or iPad with it.
-
-`oppi init`, local status, and pairing work before you pair a phone. Workspace, session, Agent, and schedule commands use the local owner credentials created during setup.
+`--host` takes a hostname or IP only; pass it to pair through the Tailscale VPN app or another address ([Reach the server from the phone](docs/onboarding.md#reach-the-server-from-the-phone)). `oppi --help`, `oppi <command> --help`, and `oppi <noun> help --json` print the full reference, and [server/README.md](server/README.md#commands) groups every command. [Running the server](docs/server-admin.md) covers config, voice backends, updates from the phone, and uninstalling.
 
 ## Docs
 
-Start at [docs/index.md](docs/index.md). Pi slash commands, skills, compaction, and the TUI stay in [Pi's usage guide](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/usage.md).
+[docs/index.md](docs/index.md) lists every page. Start with [Get started](docs/onboarding.md) and [Sessions](docs/sessions.md): start a session from the app, Control Center, the Action Button, Spotlight, Siri, Shortcuts, or the share sheet, steer it while it works, and review what it changed. [Settings](docs/settings.md) lists every screen, including [Edit with Oppi](docs/settings.md#edit-with-oppi): describe a change to an Agent, schedule, workspace, or theme, and a session makes it. [Extensions in Oppi](docs/extensions/index.md) is for extension authors.
 
-### Daily use
+## Contributing
 
-- [Get started](docs/onboarding.md): install, connect a provider, pair
-- [Sessions](docs/sessions.md): prompt, steer, follow up, stop, review changes, durable sessions
-- [Settings](docs/settings.md): every settings screen
-- [Agents and schedules](docs/agents.md)
-- [Notifications](docs/notifications.md)
-- [MCP servers](docs/mcp.md)
-- [Sandbox workspaces](docs/sandbox.md)
-- [Panes and keyboard](docs/panes.md)
-- [Viewers and the editor](docs/viewers.md)
-- [Live streams](docs/live-streams.md)
-- [Terminal](docs/terminal.md)
-- [Oppi Mirror](docs/oppi-mirror.md)
-- [Running the server](docs/server-admin.md): config, voice, reverse proxy, updates, uninstall
-- Reference: [deep links](docs/deeplinks.md), [pane layouts](docs/layouts.md), [custom themes](docs/themes.md), [provider quotas](docs/provider-quotas.md)
-- [Support](docs/support.md) and [Privacy](docs/privacy.md)
-- [Screenshots](docs/demo/)
-
-### Extension authoring
-
-- [Extensions in Oppi](docs/extensions/index.md): what loads, tool output, event channels; Pi owns the tool API
-- [Native UI](docs/extensions/native-ui.md)
-- [Attachments](docs/extensions/attachments.md)
-- [Plugins](docs/extensions/plugins.md)
-- [Views](docs/extensions/views.md)
-- [Data sources](docs/extensions/data-sources.md)
-- [Pi extensions](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md)
-
-## Contributor docs
-
-- [Contributor docs](dev/README.md) — architecture, networking, telemetry, and testing
-- [Architecture](dev/architecture.md)
-- [Testing](dev/testing/README.md)
-- [Telemetry](dev/telemetry.md)
-- [Contributing](CONTRIBUTING.md)
-- [Changelog](CHANGELOG.md)
-- [Server README](server/README.md)
-- [Config schema](server/docs/config-schema.md)
-- [Dictation / ASR](server/docs/asr.md)
-- [Voice replies / TTS](server/docs/tts.md)
-- [Model selection](server/docs/model-selection.md)
-- [Session tree semantics](server/docs/session-tree-semantics.md)
-- [Protocol snapshots](protocol/README.md)
-- [Security](SECURITY.md)
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before you open a pull request. [dev/README.md](dev/README.md) indexes the contributor docs (architecture, networking, telemetry, testing). [server/README.md](server/README.md) covers server development, [server/docs/](server/docs/) the config schema, dictation, voice replies, model selection, and session trees, and [protocol/README.md](protocol/README.md) the protocol snapshots. See also the [changelog](CHANGELOG.md) and the [security policy](SECURITY.md).
 
 ## License
 

@@ -79,7 +79,7 @@ Oppi attributes every stream and publish so you always know what your Mac is str
 - **A session:** `oppi stream add` or `oppi stream show` from a tool call (via `OPPI_CALLER_SESSION_ID`), including producer reconnects within 1 minute.
 - **A plugin:** published from a session's tool or hook.
 
-Attribution is informational, not a security lock. While any stream is live, the server pill shows a red dot and lists **Live Now** (with origin and a one-tap **Stop**). When a session or plugin begins streaming, paired devices with [push](notifications.md) get **Live Stream Started** once per session and stream; streams you start never alert.
+Attribution is informational, not a security lock. While any stream is live, the server pill shows a red dot and lists **Live Now** (with origin and a one-tap **Stop**). When a session or plugin begins streaming, paired devices with push get a [**Live Stream Started**](notifications.md#what-you-get) alert.
 
 ## Watch
 
