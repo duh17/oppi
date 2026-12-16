@@ -19,9 +19,40 @@ protocol GeoFormatAdapter: FormatAdapter {
     static func adapt(_ text: String) throws(FormatAdapterFailure) -> Data
 }
 
-/// A table format read as the grid's rows, at the grid's display limits.
+/// A table format read as the grid's rows, bounded for inline previews or
+/// row-indexed over UTF-8 bytes for large full-screen tables.
 protocol TableFormatAdapter: FormatAdapter {
+    static var separator: Character { get }
     static func adapt(_ text: String) -> DelimitedTable
+    static func adapt(_ text: String, limits: DelimitedTable.Limits) -> DelimitedTable
+    static func adaptIndexed(_ text: String, limits: DelimitedTable.Limits) -> IndexedDelimitedTable
+    static func adaptIndexedIfNotCancelled(
+        _ text: String,
+        limits: DelimitedTable.Limits,
+        isCancelled: () -> Bool
+    ) -> IndexedDelimitedTable?
+}
+
+extension TableFormatAdapter {
+    static func adapt(_ text: String) -> DelimitedTable {
+        adapt(text, limits: .display)
+    }
+
+    static func adapt(_ text: String, limits: DelimitedTable.Limits) -> DelimitedTable {
+        DelimitedTable.parse(text, separator: separator, limits: limits)
+    }
+
+    static func adaptIndexed(_ text: String, limits: DelimitedTable.Limits) -> IndexedDelimitedTable {
+        IndexedDelimitedTable.parse(text, separator: separator, limits: limits)
+    }
+
+    static func adaptIndexedIfNotCancelled(
+        _ text: String,
+        limits: DelimitedTable.Limits,
+        isCancelled: () -> Bool
+    ) -> IndexedDelimitedTable? {
+        IndexedDelimitedTable.parseIfNotCancelled(text, separator: separator, limits: limits, isCancelled: isCancelled)
+    }
 }
 
 /// Why text does not read as its format: the reason the renderer shows.
@@ -56,18 +87,12 @@ enum FormatAdapters {
 
 enum CSVAdapter: TableFormatAdapter {
     static let format = FormatID.csv
-
-    static func adapt(_ text: String) -> DelimitedTable {
-        DelimitedTable.parse(text, separator: ",")
-    }
+    static let separator: Character = ","
 }
 
 enum TSVAdapter: TableFormatAdapter {
     static let format = FormatID.tsv
-
-    static func adapt(_ text: String) -> DelimitedTable {
-        DelimitedTable.parse(text, separator: "\t")
-    }
+    static let separator: Character = "\t"
 }
 
 /// GeoJSON is the map's own model: its bytes as they are, once they parse.

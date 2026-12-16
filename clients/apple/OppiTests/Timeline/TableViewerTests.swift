@@ -257,4 +257,442 @@ struct TableViewerTests {
         let measure = try #require(grid.cellForItem(at: IndexPath(item: 0, section: 0)))
         #expect(measure.accessibilityTraits.contains(.button), "The names sort A→Z")
     }
+
+    // MARK: Large tables, filtering, and frozen first column
+
+    @Test func large20000RowTableLoadsOffMainThreadAndVirtualizesCells() async throws {
+        let csv = DelimitedTableTests.makeSyntheticCSV(rows: 20_000, columns: 20)
+        let view = DelimitedTableRenderView(
+            source: csv,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        #expect(view.isLoading, "A 20,000-row CSV (~1.5 MB) parses off the main thread")
+
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+        let grid = try #require(timelineAllViews(in: view).compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+
+        #expect(!view.isLoading)
+        #expect(view.totalBodyRowCount == 20_000)
+        #expect(view.displayedBodyRowCount == 20_000)
+
+        let rowCount = try #require(timelineAllViews(in: view).compactMap { $0 as? UILabel }.first {
+            $0.accessibilityIdentifier == "dataTable.rowCount"
+        })
+        #expect(rowCount.text == "20,000 rows")
+        #expect(grid.visibleCells.count < 300, "20,001 × 20 (400,020 cells) must mount only visible cells (\(grid.visibleCells.count))")
+
+        // Scroll deep into the table (around row 15,000) and verify cells render with headers.
+        let deepY = grid.contentSize.height * 0.75
+        grid.contentOffset = CGPoint(x: 0, y: deepY)
+        grid.layoutIfNeeded()
+
+        let labels = grid.visibleCells.compactMap(\.accessibilityLabel)
+        let rowNumbers = labels.compactMap { label -> Int? in
+            guard let range = label.range(of: ", row ") else { return nil }
+            return Int(label[range.upperBound...].prefix { $0.isNumber })
+        }
+        #expect((rowNumbers.min() ?? 0) > 14_000, "Scrolled to 75%, got rows \(rowNumbers.min() ?? 0)...")
+        #expect(labels.contains { $0.hasPrefix("id, row ") && $0.contains("ROW-") }, "VoiceOver reads cells with their column header")
+    }
+
+    @Test func filterBarFiltersCaseInsensitivelyWithDebounceAndShowsNOfMRows() async throws {
+        let csv = DelimitedTableTests.makeSyntheticCSV(rows: 1_000, columns: 6)
+        let view = DelimitedTableRenderView(
+            source: csv,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        view.filterDebounce = .milliseconds(20)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+
+        let filterField = try #require(timelineAllViews(in: view).compactMap { $0 as? UISearchTextField }.first {
+            $0.accessibilityIdentifier == "dataTable.filter"
+        })
+        let rowCount = try #require(timelineAllViews(in: view).compactMap { $0 as? UILabel }.first {
+            $0.accessibilityIdentifier == "dataTable.rowCount"
+        })
+        let emptyLabel = try #require(timelineAllViews(in: view).compactMap { $0 as? UILabel }.first {
+            $0.accessibilityIdentifier == "dataTable.empty"
+        })
+        #expect(rowCount.text == "1,000 rows")
+        #expect(emptyLabel.isHidden)
+
+        // Filter case-insensitively across cells (200 of 1,000 rows are eu-west-1).
+        filterField.text = "EU-WEST-1"
+        filterField.sendActions(for: .editingChanged)
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+
+        #expect(view.displayedBodyRowCount == 200)
+        #expect(rowCount.text == "200 of 1,000 rows")
+        #expect(emptyLabel.isHidden)
+
+        // Filter matching nothing shows 0 of 1,000 rows and "No matching rows".
+        filterField.text = "no-such-value-xyz"
+        filterField.sendActions(for: .editingChanged)
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+
+        #expect(view.displayedBodyRowCount == 0)
+        #expect(rowCount.text == "0 of 1,000 rows")
+        #expect(!emptyLabel.isHidden)
+        #expect(emptyLabel.text == "No matching rows")
+
+        // Clearing restores all rows immediately.
+        filterField.text = ""
+        filterField.sendActions(for: .editingChanged)
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+
+        #expect(view.displayedBodyRowCount == 1_000)
+        #expect(rowCount.text == "1,000 rows")
+        #expect(emptyLabel.isHidden)
+    }
+
+    @Test func frozenFirstColumnStaysPinnedWhileScrollingHorizontallyAndVertically() async throws {
+        let csv = DelimitedTableTests.makeSyntheticCSV(rows: 200, columns: 20)
+        let view = DelimitedTableRenderView(
+            source: csv,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+        let grid = try #require(timelineAllViews(in: view).compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+
+        // Scroll both horizontally and vertically.
+        grid.contentOffset = CGPoint(x: 520, y: 600)
+        grid.layoutIfNeeded()
+
+        let expectedX = grid.contentOffset.x + grid.adjustedContentInset.left
+        let expectedHeaderY = grid.contentOffset.y + grid.adjustedContentInset.top
+
+        // Top-left corner (row 0, col 0) stays pinned at both x and y with top z-order.
+        let corner = try #require(grid.cellForItem(at: IndexPath(item: 0, section: 0)))
+        #expect(abs(corner.frame.minX - expectedX) < 0.5, "Frozen header corner minX \(corner.frame.minX) != \(expectedX)")
+        #expect(abs(corner.frame.minY - expectedHeaderY) < 0.5, "Frozen header corner minY \(corner.frame.minY) != \(expectedHeaderY)")
+        #expect(corner.accessibilityLabel == "id")
+
+        // A visible body cell in column 0 stays pinned at expectedX, while later columns scroll.
+        let frozenBody = try #require(grid.visibleCells.first { cell in
+            guard let path = grid.indexPath(for: cell) else { return false }
+            return path.item >= 20 && path.item % 20 == 0
+        })
+        #expect(abs(frozenBody.frame.minX - expectedX) < 0.5, "Frozen body cell minX \(frozenBody.frame.minX) != \(expectedX)")
+        #expect(frozenBody.accessibilityLabel?.hasPrefix("id, row ") == true)
+        #expect(frozenBody.backgroundColor != nil, "Frozen cell keeps opaque base background to prevent bleed-through")
+
+        let scrolledHeader = try #require(grid.visibleCells.first { cell in
+            guard let path = grid.indexPath(for: cell) else { return false }
+            return path.item > 0 && path.item < 20
+        })
+        let scrolledBody = try #require(grid.visibleCells.first { cell in
+            guard let path = grid.indexPath(for: cell) else { return false }
+            return path.item >= 20 && path.item % 20 != 0
+        })
+        #expect(corner.layer.zPosition > scrolledHeader.layer.zPosition)
+        #expect(scrolledHeader.layer.zPosition > frozenBody.layer.zPosition)
+        #expect(frozenBody.layer.zPosition > scrolledBody.layer.zPosition)
+    }
+
+    @Test func inlineTableKeepsCompactFormWithoutFilterBarOrFrozenColumn() throws {
+        let (view, _, window) = try makeGrid(rows: 5)
+        defer { window.isHidden = true }
+
+        #expect(!view.freezesFirstColumn)
+        let filter = timelineAllViews(in: view).first { $0.accessibilityIdentifier == "dataTable.filter" }
+        #expect(filter == nil)
+    }
+
+    @Test func inlineEmptyTableKeepsEmptyLabelVisibleInsideFittedHeight() throws {
+        let plan = DelimitedTableViewerPlan.parsing("", as: .csv)
+        let view = DelimitedTableRenderView(plan: plan, palette: palette)
+        let fitted = view.systemLayoutSizeFitting(
+            CGSize(width: 320, height: 0),
+            withHorizontalFittingPriority: .required,
+            verticalFittingPriority: .fittingSizeLevel
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 320, height: fitted.height))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        view.layoutIfNeeded()
+
+        let emptyLabel = try #require(timelineAllViews(in: view).compactMap { $0 as? UILabel }.first {
+            $0.accessibilityIdentifier == "dataTable.empty"
+        })
+        #expect(!emptyLabel.isHidden)
+        #expect(emptyLabel.text == "Empty table")
+        #expect(emptyLabel.frame.minY >= 0 && emptyLabel.frame.maxY <= fitted.height + 0.5,
+                "Empty label \(emptyLabel.frame) clipped inside fitted height \(fitted.height)")
+    }
+
+    @Test func frozenColumnCullsHiddenColumnsAndHitTestsInZOrder() async throws {
+        let csv = DelimitedTableTests.makeSyntheticCSV(rows: 100, columns: 20)
+        let view = DelimitedTableRenderView(
+            source: csv,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+        let grid = try #require(timelineAllViews(in: view).compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+
+        // Scroll right so several early non-zero columns sit completely behind frozen column 0.
+        grid.contentOffset = CGPoint(x: 520, y: 200)
+        grid.layoutIfNeeded()
+
+        let corner = try #require(grid.cellForItem(at: IndexPath(item: 0, section: 0)))
+        let frozenTrailing = corner.frame.maxX
+
+        // Every mounted non-zero cell must extend past the frozen column's trailing edge.
+        for cell in grid.visibleCells {
+            guard let path = grid.indexPath(for: cell) else { continue }
+            let col = path.item % 20
+            if col > 0 {
+                #expect(cell.frame.maxX > frozenTrailing - 0.5,
+                        "Hidden column \(col) (maxX=\(cell.frame.maxX)) must be culled behind frozen edge \(frozenTrailing)")
+            }
+        }
+
+        // Hit-testing on the frozen corner hits the corner cell, never a scrolled header behind it.
+        let cornerPoint = CGPoint(x: corner.frame.midX, y: corner.frame.midY)
+        let cornerHit = grid.hitTest(cornerPoint, with: nil)
+        #expect(cornerHit?.isDescendant(of: corner) == true, "Corner hit must land on frozen corner cell")
+
+        // Hit-testing on a frozen column-0 body cell hits that cell, never a peeking column behind it.
+        let frozenBody = try #require(grid.visibleCells.first { cell in
+            guard let path = grid.indexPath(for: cell) else { return false }
+            return path.item >= 20 && path.item % 20 == 0
+        })
+        let bodyPoint = CGPoint(x: frozenBody.frame.maxX - 4, y: frozenBody.frame.midY)
+        let bodyHit = grid.hitTest(bodyPoint, with: nil)
+        #expect(bodyHit?.isDescendant(of: frozenBody) == true, "Frozen column body cell must win hitTest over overlapping scrolled cell")
+    }
+
+    @Test func rapidTypingCancelsSupersededFilterAndRowCountWaitsForResult() async throws {
+        let csv = DelimitedTableTests.makeSyntheticCSV(rows: 500, columns: 6)
+        let view = DelimitedTableRenderView(
+            source: csv,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        view.filterDebounce = .milliseconds(40)
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await view.waitForPendingWorkForTesting()
+        let filterField = try #require(timelineAllViews(in: view).compactMap { $0 as? UISearchTextField }.first {
+            $0.accessibilityIdentifier == "dataTable.filter"
+        })
+        let rowCount = try #require(timelineAllViews(in: view).compactMap { $0 as? UILabel }.first {
+            $0.accessibilityIdentifier == "dataTable.rowCount"
+        })
+
+        // Rapidly type three queries without waiting between them.
+        filterField.text = "us-west-2"
+        filterField.sendActions(for: .editingChanged)
+        // Before debounce finishes, label stays unfiltered (keyed on filteredRows != nil).
+        #expect(rowCount.text == "500 rows")
+
+        filterField.text = "ap-northeast-1"
+        filterField.sendActions(for: .editingChanged)
+        filterField.text = "ROW-00042"
+        filterField.sendActions(for: .editingChanged)
+
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+
+        #expect(view.displayedBodyRowCount == 1)
+        #expect(rowCount.text == "1 of 500 rows")
+    }
+
+    @Test func filterAndSortComposeCleanlyAndAsyncSortCommitsOnCompletion() async throws {
+        // 2,500 rows (> asyncSortRowThreshold) exercises async sort + pendingSort commit.
+        let csv = DelimitedTableTests.makeSyntheticCSV(rows: 2_500, columns: 4)
+        let view = DelimitedTableRenderView(
+            source: csv,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        await view.waitForPendingWorkForTesting()
+        #expect(view.sort == nil)
+
+        // Tap column 0 (id, words -> ascending first), then tap again (-> descending) before awaiting.
+        #expect(view.sortColumn(0))
+        #expect(view.sort == nil, "Async sort must not claim sorted before rows are reordered")
+        #expect(view.sortColumn(0))
+        await view.waitForPendingWorkForTesting()
+        #expect(view.sort == TableSort(column: 0, direction: .descending, kind: .text))
+
+        // Filter while sorted: order stays descending within the matching subset.
+        view.setFilterQuery("eu-west-1", immediate: true)
+        await view.waitForPendingWorkForTesting()
+        view.layoutIfNeeded()
+        #expect(view.displayedBodyRowCount == 500)
+
+        let grid = try #require(timelineAllViews(in: view).compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+        let firstRowCell = try #require(grid.cellForItem(at: IndexPath(item: 4, section: 0)))
+        #expect(firstRowCell.accessibilityLabel == "id, row 1, ROW-02498", "Highest eu-west-1 row comes first when sorted descending")
+
+        // Clearing filter keeps the active sort.
+        view.setFilterQuery("", immediate: true)
+        await view.waitForPendingWorkForTesting()
+        #expect(view.displayedBodyRowCount == 2_500)
+        #expect(view.sort == TableSort(column: 0, direction: .descending, kind: .text))
+    }
+
+    @Test func findClearsStaleMarksAfterFilterAndRoutesLargeTableToFilterField() async throws {
+        // Small table: Find searches cells, and filtering clears stale marks and notifies session.
+        let smallCSV = "id,region\n1,eu-west-1\n2,us-east-1\n3,eu-west-1\n"
+        let smallView = DelimitedTableRenderView(
+            source: smallCSV,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        smallView.frame = window.bounds
+        window.addSubview(smallView)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+
+        #expect(!smallView.routesFindToFilterField)
+        let session = SegmentedFindSession(body: smallView)
+        session.performSearch(query: "eu-west-1", options: nil)
+        let foundInitial = await waitForMainActorCondition(timeout: .seconds(5)) {
+            session.resultCount == 2
+        }
+        #expect(foundInitial, "Find over small table should find both eu-west-1 rows (got \(session.resultCount))")
+
+        smallView.setFilterQuery("us-east-1", immediate: true)
+        await smallView.waitForPendingWorkForTesting()
+        session.contentDidChange()
+        session.highlightNextResult(in: .forward)
+        let clearedAfterFilter = await waitForMainActorCondition(timeout: .seconds(5)) {
+            session.resultCount == 0
+        }
+        #expect(clearedAfterFilter, "After filtering out eu-west-1, Find over the filtered rows finds 0 matches")
+
+        // Large 20,000-row table (> findCellBudget): presentFind routes to filterField instead of OOM indexing.
+        let largeCSV = DelimitedTableTests.makeSyntheticCSV(rows: 20_000, columns: 20)
+        let largeView = DelimitedTableRenderView(
+            source: largeCSV,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        largeView.frame = window.bounds
+        window.addSubview(largeView)
+        await largeView.waitForPendingWorkForTesting()
+        largeView.layoutIfNeeded()
+
+        #expect(largeView.routesFindToFilterField)
+        let filterField = try #require(timelineAllViews(in: largeView).compactMap { $0 as? UISearchTextField }.first {
+            $0.accessibilityIdentifier == "dataTable.filter"
+        })
+        largeView.presentFind()
+        #expect(filterField.isFirstResponder, "Find on a large table focuses the filter field")
+        filterField.resignFirstResponder()
+    }
+
+    @Test func copyMenuReflectsLiveLoadingAndFilteredState() async throws {
+        let csv = DelimitedTableTests.makeSyntheticCSV(rows: 3_000, columns: 6)
+        let view = DelimitedTableRenderView(
+            source: csv,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        #expect(view.isLoading)
+        let loadingActions = view.copyMenuActions(didCopy: { _ in }).compactMap { $0 as? UIAction }
+        #expect(loadingActions.allSatisfy { $0.attributes.contains(.disabled) && $0.subtitle == "Loading…" })
+
+        await view.waitForPendingWorkForTesting()
+        let loadedActions = view.copyMenuActions(didCopy: { _ in }).compactMap { $0 as? UIAction }
+        #expect(loadedActions.allSatisfy { !$0.attributes.contains(.disabled) && $0.subtitle == nil })
+
+        view.setFilterQuery("eu-west-1", immediate: true)
+        await view.waitForPendingWorkForTesting()
+        let filteredActions = view.copyMenuActions(didCopy: { _ in }).compactMap { $0 as? UIAction }
+        #expect(filteredActions.allSatisfy { $0.subtitle == "Filtered rows only" })
+    }
+
+    @Test func emptyCellsStayStaticTextAndAccessibilitySizeStacksFilterBar() throws {
+        let csv = "a,b\nval,\n"
+        let view = DelimitedTableRenderView(
+            source: csv,
+            format: .csv,
+            palette: palette,
+            configuration: .fullScreen
+        )
+        let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 700))
+        view.frame = window.bounds
+        window.addSubview(view)
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        view.layoutIfNeeded()
+
+        let grid = try #require(timelineAllViews(in: view).compactMap { $0 as? UICollectionView }.first)
+        grid.layoutIfNeeded()
+        let filledCell = try #require(grid.cellForItem(at: IndexPath(item: 2, section: 0)))
+        let emptyCell = try #require(grid.cellForItem(at: IndexPath(item: 3, section: 0)))
+        #expect(filledCell.accessibilityTraits.contains(.button))
+        #expect(!emptyCell.accessibilityTraits.contains(.button))
+        #expect(emptyCell.accessibilityTraits.contains(.staticText))
+
+        let stack = try #require(timelineAllViews(in: view).compactMap { $0 as? UIStackView }.first)
+        #expect(stack.axis == .horizontal)
+
+        view.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        view.layoutIfNeeded()
+        #expect(stack.axis == .vertical, "Accessibility text sizes stack the filter bar vertically so the search field is not crushed")
+    }
 }

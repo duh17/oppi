@@ -70,6 +70,9 @@ struct DocumentFamily: Equatable {
     /// Reader-preference family; nil when the rendered view ignores preferences.
     var readerFamily: FullScreenReaderContentFamily? { renderer.readerFamily }
 
+    /// Largest UTF-8 text size this family opens rendered before falling back to plain text.
+    var formattedTextByteLimit: Int { renderer.formattedTextByteLimit }
+
     // MARK: - Export
 
     func shareableContent(fileName: String?) -> FileShareService.ShareableContent {
@@ -106,6 +109,8 @@ protocol NativeDocumentRenderer: ContentRenderer {
     static var minInlineViewportHeight: CGFloat { get }
     /// Reader-preference family; nil when the rendered view ignores preferences.
     static var readerFamily: FullScreenReaderContentFamily? { get }
+    /// Largest UTF-8 text size this family opens rendered before falling back to plain text.
+    static var formattedTextByteLimit: Int { get }
     static func sourceToggleTitle(showingSource: Bool) -> String
     /// Whether it draws `format`, a row of its family, natively: whether an
     /// adapter reads the format as the family's model (`FormatAdapters`).
@@ -128,6 +133,8 @@ protocol NativeDocumentRenderer: ContentRenderer {
 /// A file of a format the renderer draws renders as its document everywhere;
 /// any other text of its family shows as plain text.
 extension NativeDocumentRenderer {
+    static var formattedTextByteLimit: Int { FullScreenCodeContent.formattedTextByteLimit }
+
     static func readerContent(
         text: String,
         filePath: String?,
@@ -169,6 +176,7 @@ enum TableContentRenderer: NativeDocumentRenderer {
     static let kindName = "delimitedTable"
     static let minInlineViewportHeight: CGFloat = 1
     static let readerFamily: FullScreenReaderContentFamily? = .table
+    static let formattedTextByteLimit = FullScreenCodeContent.tableTextByteLimit
 
     static func sourceToggleTitle(showingSource: Bool) -> String {
         showingSource ? String(localized: "Table") : String(localized: "Source")
@@ -203,11 +211,13 @@ enum TableContentRenderer: NativeDocumentRenderer {
         palette: ThemePalette,
         readerPreferences: FullScreenReaderPreferences
     ) -> any ReaderBody {
-        let view = DelimitedTableRenderView(plan: plan(of: document), palette: palette)
+        let view = DelimitedTableRenderView(
+            source: document.text,
+            format: document.format,
+            palette: palette,
+            configuration: .fullScreen
+        )
         view.applyReaderPreferences(readerPreferences)
-        view.allowsCellDetail = true
-        view.bouncesVertically = true
-        view.installFind()
         view.accessibilityIdentifier = "full-screen.delimited-table.body"
         return view
     }

@@ -15,10 +15,19 @@ import UIKit
 /// `OPPI_UI_VALIDATE_READY`.
 final class DataTablePreviewController: PreviewRootController {
     init(root: AppRootEnvironment) {
+        let page = ProcessInfo.processInfo.environment["SCREENSHOT_TABLE_PAGE"]
+        let content: UIViewController = if page == "large" {
+            LargeTablePreviewContent(
+                filter: ProcessInfo.processInfo.environment["SCREENSHOT_TABLE_FILTER"],
+                scrollX: ProcessInfo.processInfo.environment["SCREENSHOT_TABLE_SCROLL_X"].flatMap(Double.init)
+            )
+        } else {
+            DataTablePreviewContent(page: page)
+        }
         super.init(
             root: root,
             themeStore: root.themeStore,
-            content: DataTablePreviewContent(page: ProcessInfo.processInfo.environment["SCREENSHOT_TABLE_PAGE"])
+            content: content
         )
     }
 
@@ -253,6 +262,135 @@ private final class DataTablePreviewContent: UIViewController {
         | --- | :---: | ---: |
         \(markdownRows.joined(separator: "\n"))
         """
+    }
+}
+
+/// `SCREENSHOT_SCREEN=data-tables` with `SCREENSHOT_TABLE_PAGE=large`:
+/// opens a synthetic 20,000-row × 20-column CSV in the real full-screen viewer.
+/// Supports `SCREENSHOT_TABLE_FILTER` and `SCREENSHOT_TABLE_SCROLL_X`, then
+/// publishes `dataTable.largeReady` once async parsing, filtering, and horizontal
+/// scroll have settled.
+@MainActor
+private final class LargeTablePreviewContent: UIViewController {
+    private let initialFilter: String?
+    private let initialScrollX: Double?
+    private var reader: FullScreenCodeViewController?
+    private var setupTask: Task<Void, Never>?
+    private var didPrepare = false
+
+    init(filter: String?, scrollX: Double?) {
+        self.initialFilter = filter
+        self.initialScrollX = scrollX
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { nil }
+
+    deinit {
+        setupTask?.cancel()
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = ThemeRuntimeState.currentPalette().ui.bgDark
+        let csv = Self.makeSyntheticCSV(rowCount: 20_000)
+        let controller = FullScreenCodeViewController(
+            content: .fromText(csv, filePath: "telemetry-20k.csv"),
+            presentationMode: .pane(title: "telemetry-20k.csv", onDismiss: {})
+        )
+        reader = controller
+        addChild(controller)
+        controller.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(controller.view)
+        NSLayoutConstraint.activate([
+            controller.view.topAnchor.constraint(equalTo: view.topAnchor),
+            controller.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            controller.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            controller.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        controller.didMove(toParent: self)
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        guard !didPrepare else { return }
+        didPrepare = true
+        setupTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.view.layoutIfNeeded()
+            guard let tableView = Self.find(DelimitedTableRenderView.self, in: self.view) else { return }
+            await tableView.waitForPendingWorkForTesting()
+            if let filter = self.initialFilter, !filter.isEmpty {
+                tableView.setFilterQuery(filter, immediate: true)
+                await tableView.waitForPendingWorkForTesting()
+            }
+            self.view.layoutIfNeeded()
+            if let scrollX = self.initialScrollX,
+               let grid = Self.find(UICollectionView.self, in: tableView) {
+                grid.layoutIfNeeded()
+                let maxX = max(0, grid.contentSize.width - grid.bounds.width)
+                grid.setContentOffset(CGPoint(x: min(CGFloat(scrollX), maxX), y: grid.contentOffset.y), animated: false)
+                grid.layoutIfNeeded()
+            }
+            let marker = UIView(frame: CGRect(x: 0, y: 0, width: 2, height: 2))
+            marker.alpha = 0.02
+            marker.isUserInteractionEnabled = false
+            marker.isAccessibilityElement = true
+            marker.accessibilityIdentifier = "dataTable.largeReady"
+            marker.accessibilityLabel = "ready"
+            self.view.addSubview(marker)
+        }
+    }
+
+    private static func find<T: UIView>(_ type: T.Type, in root: UIView) -> T? {
+        if let match = root as? T { return match }
+        for subview in root.subviews {
+            if let match = find(type, in: subview) { return match }
+        }
+        return nil
+    }
+
+    private static func makeSyntheticCSV(rowCount: Int) -> String {
+        let services = ["gateway", "ledger", "indexer", "worker", "billing", "search", "notify", "cache"]
+        let regions = ["us-west-2", "us-east-1", "eu-west-1", "eu-central-1", "ap-northeast-1"]
+        let envs = ["prod", "stage", "canary"]
+        let methods = ["GET", "POST", "PUT", "PATCH", "DELETE"]
+        let owners = ["platform", "data-eng", "payments", "core-api", "infra"]
+        let notes = [
+            "steady state",
+            "\"burst, autoscaled\"",
+            "warm cache hit",
+            "\"retry, recovered\"",
+            "canary check",
+        ]
+
+        var lines: [String] = []
+        lines.reserveCapacity(rowCount + 1)
+        lines.append("id,service,region,env,method,status,p50_ms,p95_ms,p99_ms,rps,errors,err_pct,cpu_pct,mem_mb,disk_gb,net_mbps,pod,version,owner,note")
+        for i in 1 ... rowCount {
+            let service = services[i % services.count]
+            let region = regions[(i / 3) % regions.count]
+            let env = envs[(i / 7) % envs.count]
+            let method = methods[i % methods.count]
+            let status = (i % 29 == 0) ? 503 : ((i % 13 == 0) ? 429 : 200)
+            let p50 = 12 + (i * 7) % 85
+            let p95 = p50 + 25 + (i * 11) % 140
+            let p99 = p95 + 40 + (i * 13) % 210
+            let rps = 120 + (i * 19) % 4_800
+            let errors = status == 200 ? (i % 4) : (12 + i % 45)
+            let errPct = String(format: "%.2f", Double(errors) / Double(max(rps, 1)) * 100.0)
+            let cpu = 18 + (i * 5) % 74
+            let mem = 256 + (i * 17) % 3_584
+            let disk = 10 + (i * 3) % 240
+            let net = 45 + (i * 23) % 920
+            let pod = "\(service)-\(i % 24)"
+            let version = "v2.\((i / 500) % 9).\(i % 12)"
+            let owner = owners[(i / 5) % owners.count]
+            let note = notes[i % notes.count]
+            lines.append("EVT-\(String(format: "%05d", i)),\(service),\(region),\(env),\(method),\(status),\(p50),\(p95),\(p99),\(rps),\(errors),\(errPct),\(cpu),\(mem),\(disk),\(net),\(pod),\(version),\(owner),\(note)")
+        }
+        return lines.joined(separator: "\n") + "\n"
     }
 }
 #endif

@@ -6,8 +6,8 @@ import Foundation
 /// View state only. The rows keep the order the file or the message gave them,
 /// and a viewer draws them through this; nothing rewrites the source, and copy
 /// or a full-screen open takes whatever order the reader is looking at.
-struct TableSort: Equatable {
-    enum Direction: Equatable {
+struct TableSort: Equatable, Sendable {
+    enum Direction: Equatable, Sendable {
         case ascending
         case descending
     }
@@ -127,10 +127,24 @@ struct TableSort: Equatable {
         context: TableValueContext = .current,
         cell: (Int) -> String
     ) -> [Int] {
+        order(rowCount: rowCount, context: context, isCancelled: { false }, cell: cell) ?? Array(0 ..< rowCount)
+    }
+
+    /// Cancellable variant of `order(rowCount:context:cell:)`: checks `isCancelled`
+    /// every 1,024 rows while building sort keys and before sorting. Returns `nil`
+    /// if cancelled.
+    func order(
+        rowCount: Int,
+        context: TableValueContext = .current,
+        isCancelled: () -> Bool,
+        cell: (Int) -> String
+    ) -> [Int]? {
+        guard !isCancelled() else { return nil }
         let reader = TableValueReaders.reader(for: kind)
         var placements: [Placement] = []
         placements.reserveCapacity(rowCount)
         for row in 0 ..< rowCount {
+            if row & 1023 == 0, isCancelled() { return nil }
             let text = cell(row)
             if MarkdownTableColumnAlignment.kind(of: text) == .empty {
                 placements.append(.blank)
@@ -140,6 +154,7 @@ struct TableSort: Equatable {
                 placements.append(.unreadable)
             }
         }
+        guard !isCancelled() else { return nil }
         let rows = Array(0 ..< rowCount)
         return rows.sorted { (left: Int, right: Int) -> Bool in
             switch (placements[left], placements[right]) {

@@ -15,12 +15,16 @@ struct LargeFileReaderTests {
     @Test func formatsUpToItsLimitAndOpensPlainOneByteOver() {
         let markdownLimit = FullScreenCodeContent.formattedTextByteLimit
         let codeLimit = FullScreenCodeContent.highlightedCodeByteLimit
+        let tableLimit = FullScreenCodeContent.tableTextByteLimit
         let cases: [(FullScreenCodeContent, Bool, String)] = [
             (.fromText(Self.text(bytes: markdownLimit), filePath: "notes.md"), false, "Markdown at the limit"),
             (.fromText(Self.text(bytes: markdownLimit + 1), filePath: "notes.md"), true, "Markdown over it"),
             (.fromText(Self.text(bytes: markdownLimit + 1), filePath: "plan.org"), true, "Org over it"),
             (.fromText(Self.text(bytes: codeLimit), filePath: "events.jsonl"), false, "code at its own limit"),
             (.fromText(Self.text(bytes: codeLimit + 1), filePath: "events.jsonl"), true, "code over it"),
+            (.fromText("a,b\n" + Self.text(bytes: markdownLimit + 1), filePath: "large.csv"), false, "CSV over 1 MB still opens as a table"),
+            (.fromText("a\tb\n" + Self.text(bytes: markdownLimit + 1), filePath: "large.tsv"), false, "TSV over 1 MB still opens as a table"),
+            (.fromText(Self.text(bytes: tableLimit + 1), filePath: "huge.csv"), true, "CSV over table limit opens plain"),
             (.fromText(Self.text(bytes: codeLimit + 1), filePath: "server.log"), false, "plain text is never limited"),
         ]
         for (content, opensPlain, label) in cases {

@@ -11,6 +11,9 @@ import WebKit
 protocol FindableContent: UIView {
     /// The interaction the find bar drives; nil while Find is off.
     var activeFindInteraction: UIFindInteraction? { get }
+    /// Shows the find bar (or a view-specific search control, such as a large
+    /// table's filter field) over this content.
+    func presentFind()
 }
 
 extension UITextView: FindableContent {

@@ -146,6 +146,10 @@ extension FullScreenCodeContent {
     /// Largest source file the reader highlights when it opens. 10 MB of JSONL
     /// took 2.1 s to first paint and 25 MB 10.6 s.
     static let highlightedCodeByteLimit = 5_000_000
+    /// Largest CSV/TSV file the reader opens directly as a virtualized table.
+    /// Indexed UTF-8 parsing runs off the main thread with bounded memory (~1×
+    /// raw bytes + 16 bytes/row), so 20,000+ row tables open smoothly.
+    static let tableTextByteLimit = 50_000_000
 
     /// The text formatting or highlighting would draw, for the kinds that
     /// have a limit.
@@ -166,7 +170,11 @@ extension FullScreenCodeContent {
     /// toggle formats it anyway.
     var opensPlain: Bool {
         guard let text = formattableText else { return false }
-        let limit = if case .code = self { Self.highlightedCodeByteLimit } else { Self.formattedTextByteLimit }
+        let limit: Int = switch self {
+        case .code: Self.highlightedCodeByteLimit
+        case .document(let family): family.formattedTextByteLimit
+        default: Self.formattedTextByteLimit
+        }
         return text.utf8.count > limit
     }
 

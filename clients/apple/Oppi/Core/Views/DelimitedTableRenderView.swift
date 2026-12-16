@@ -1,24 +1,78 @@
 import UIKit
 
-/// Read-only CSV/TSV grid. Cells are clipped to the parser bounds; source bytes stay elsewhere.
+/// Read-only CSV/TSV grid. Cells are virtualized so 20,000+ row tables scroll
+/// smoothly with bounded memory.
 ///
 /// The grid lays out only the cells in view and pins the header row while it
-/// scrolls. A tap on a header sorts by that column (`sortColumn`) and draws the
-/// sorted order over the table's own: a linked row stays highlighted where it
-/// moved, and copy takes the order on screen. In the full-screen viewer a tap on
-/// a body cell opens its whole text, and Find searches the cells (`installFind`).
-final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UICollectionViewDelegate, ReaderBody {
-    private let plan: DelimitedTableViewerPlan
+/// scrolls. In the full-screen viewer it also freezes the first column while
+/// scrolling horizontally, offers a debounced off-main-thread filter bar with
+/// live row count ("N of M rows"), opens full cell text on tap, and supports
+/// Find (`installFind`). A tap on a header sorts by that column (`sortColumn`)
+/// and draws the sorted order over the table's own: a linked row stays
+/// highlighted where it moved, and copy takes the order on screen.
+final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UICollectionViewDelegate, UITextFieldDelegate, ReaderBody {
+    struct Configuration: Equatable, Sendable {
+        var showsFilterBar = false
+        var freezesFirstColumn = false
+        var allowsCellDetail = false
+        var bouncesVertically = false
+        var installsFind = false
+
+        static let inline = Self()
+        static let fullScreen = Self(
+            showsFilterBar: true,
+            freezesFirstColumn: true,
+            allowsCellDetail: true,
+            bouncesVertically: true,
+            installsFind: true
+        )
+    }
+
+    /// Files up to this UTF-8 byte count parse synchronously so small tables
+    /// render on frame 0 without a loading flicker; larger files parse off the
+    /// main thread.
+    static let syncParseByteThreshold = 64_000
+    /// Row count threshold above which column sorting runs off the main thread.
+    private static let asyncSortRowThreshold = 2_000
+    /// Row count threshold above which Copy formats off the main thread.
+    private static let asyncCopyRowThreshold = 1_000
+    /// Displayed cell ceiling for `SegmentedFindSession` indexing; above this,
+    /// Find routes directly to the filter field to keep memory bounded.
+    static let findCellBudget = 50_000
+    /// Maximum decoded rows kept in the LRU cache for indexed tables.
+    private static let maxCachedRows = 128
+
+    private let identityFormat: FormatID
+    private let identitySource: String
+    private let materializedPlan: DelimitedTableViewerPlan?
+    private let configuration: Configuration
     private let themeID: ThemeID
+    private var data: DelimitedTableData
+    private var cachedSamplePrefix: [[String]]?
+
+    private let filterBarContainer = UIView()
+    private let filterBarStack = UIStackView()
+    private let filterField = UISearchTextField()
+    private let rowCountLabel = UILabel()
+    private let filterBarDivider = UIView()
+    private var filterBarDividerHeight: NSLayoutConstraint?
+
     private let summaryLabel = UILabel()
     private let layout = DelimitedTableGridLayout()
-    private let collectionView: GridCollectionView
+    private let collectionView: DelimitedTableGridCollectionView
     private let emptyLabel = UILabel()
+    private var emptyLabelTopConstraint: NSLayoutConstraint?
+    private let loadingLabel = UILabel()
     /// Covers the strip between the grid's top edge and its pinned header (the
     /// floating bars' inset), so rows scrolled past the header do not show above it.
     private let headerBackdrop = UIView()
+    /// Subtle drop shadow along the trailing edge of the frozen first column
+    /// while scrolled horizontally.
+    private let frozenColumnShadow = FrozenColumnShadowView()
     private var palette: ThemePalette
     private var textScale: CGFloat = 1
+    /// Unclamped column widths from header + prefix measurement.
+    private var rawColumnWidths: [CGFloat] = []
     /// Numeric columns read from their trailing edge, as in a Markdown table.
     private var alignments: [MarkdownTableColumnAlignment] = []
     /// Find's bar over the cells, where the grid is the page (`installFind`).
@@ -33,29 +87,70 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// The cell holding the match Find is on, and the match within its text.
     private var findCurrent: (cell: DelimitedTableFindIndex.Cell, range: NSRange)?
 
+    /// Bounded LRU cache of decoded body rows for `.indexed` data.
+    private var decodedRowCache: [Int: [String]] = [:]
+    private var decodedRowLRU: [Int] = []
+
     /// A tap on a cell opens its full text. Set only where the grid owns taps:
     /// the full-screen viewer. Inline in a tool row, a tap opens that viewer.
     var allowsCellDetail = false
+
+    /// Keeps column 0 pinned to the viewport's leading edge while scrolling horizontally.
+    var freezesFirstColumn: Bool {
+        get { layout.freezesFirstColumn }
+        set {
+            guard layout.freezesFirstColumn != newValue else { return }
+            layout.freezesFirstColumn = newValue
+            applyColumnWidths(forceInvalidate: true)
+            collectionView.reloadData()
+            updateFrozenColumnShadow()
+        }
+    }
+
+    /// True while a large CSV/TSV is being indexed off the main thread.
+    private(set) var isLoading = false
+
+    /// Called once when an off-main-thread parse completes.
+    var onLoadComplete: (() -> Void)?
+
+    /// Debounce interval for typing in the filter search field.
+    var filterDebounce: Duration = .milliseconds(150)
+
+    /// Active filter query (empty when unfiltered).
+    private(set) var filterQuery = ""
 
     /// Body rows (from 0) drawn highlighted: the rows another block shares (`VegaLiteLinking`).
     private(set) var highlightedRows: Set<Int> = []
 
     /// The column the grid is sorted by and which way, from a header tap; nil
-    /// draws the table's own order. The rows themselves never move.
+    /// draws the table's own order. Committed only after an async sort lands.
     private(set) var sort: TableSort?
-    /// What each column reads as, and nil where a header sort would mean
-    /// nothing. Read once, on the first header that asks: the rows do not change
-    /// under a sort.
-    private lazy var columnKinds: [TableValueKind?] = (0 ..< plan.table.columnCount).map { column in
-        let context = TableValueContext()
-        return TableSort.kind(
-            of: plan.table.rows.map { column < $0.count ? $0[column] : "" },
-            header: column < plan.table.headers.count ? plan.table.headers[column] : nil,
-            context: context
-        )
+    /// In-flight async sort target, so rapid header taps cycle cleanly while
+    /// `sort` keeps reflecting the rows actually on screen.
+    private var pendingSort: TableSort?
+    /// Precomputed or lazily inferred sort kinds per column.
+    private var resolvedColumnKinds: [TableValueKind?]?
+    private var columnKinds: [TableValueKind?] {
+        if let resolved = resolvedColumnKinds { return resolved }
+        let computed = Self.inferColumnKinds(headers: data.headers, sampleRows: data.sampleRows(maxCount: 256), columnCount: data.columnCount)
+        resolvedColumnKinds = computed
+        return computed
     }
-    /// `rowOrder[position]` is the body row drawn at `position`.
-    private var rowOrder: [Int]
+
+    /// Full permutation of `0 ..< data.bodyRowCount` when sorted, else nil.
+    private var sortedOrder: [Int]?
+    /// Ascending list of body-row indices matching `filterQuery`, else nil.
+    private var filteredRows: [Int]?
+    /// Drawn body-row order (`nil` means identity `0 ..< data.bodyRowCount`).
+    private var displayedRows: [Int]?
+
+    private var loadTask: Task<Void, Never>?
+    private var filterTask: Task<Void, Never>?
+    private var filterGeneration: UInt64 = 0
+    private var sortTask: Task<Void, Never>?
+    private var sortGeneration: UInt64 = 0
+    private var copyTask: Task<Void, Never>?
+
     /// The grid drew again (a header tap changed the sort): the host's card width
     /// and height may have changed with it.
     var onSortChange: (() -> Void)?
@@ -91,20 +186,192 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         }
     }
 
-    init(plan: DelimitedTableViewerPlan, palette: ThemePalette? = nil) {
-        self.plan = plan
+    init(
+        plan: DelimitedTableViewerPlan,
+        palette: ThemePalette? = nil,
+        configuration: Configuration = .inline
+    ) {
+        self.identityFormat = plan.format
+        self.identitySource = plan.source
+        self.materializedPlan = plan
+        self.configuration = configuration
         self.themeID = ThemeRuntimeState.currentThemeID()
         self.palette = palette ?? ThemeRuntimeState.currentPalette()
-        rowOrder = Array(0 ..< plan.table.rows.count)
-        collectionView = GridCollectionView(frame: .zero, collectionViewLayout: layout)
+        self.data = .materialized(plan.table)
+        collectionView = DelimitedTableGridCollectionView(frame: .zero, collectionViewLayout: layout)
         super.init(frame: .zero)
+        allowsCellDetail = configuration.allowsCellDetail
+        layout.freezesFirstColumn = configuration.freezesFirstColumn
         configure()
+        if configuration.bouncesVertically {
+            bouncesVertically = true
+        }
+        if configuration.installsFind {
+            installFind()
+        }
         reloadMetrics()
+        updateRowCountLabel()
+    }
+
+    /// Full-screen / large-file initializer: indexes UTF-8 bytes directly with
+    /// unlimited rows. Small inputs parse synchronously on frame 0; inputs past
+    /// `syncParseByteThreshold` parse off the main thread without blocking UI.
+    init(
+        source: String,
+        format: FormatID,
+        palette: ThemePalette? = nil,
+        configuration: Configuration = .fullScreen
+    ) {
+        guard let adapter = FormatAdapters.table(for: format) else {
+            preconditionFailure("no grid reads \(format)")
+        }
+        self.identityFormat = format
+        self.identitySource = source
+        self.materializedPlan = nil
+        self.configuration = configuration
+        self.themeID = ThemeRuntimeState.currentThemeID()
+        self.palette = palette ?? ThemeRuntimeState.currentPalette()
+        collectionView = DelimitedTableGridCollectionView(frame: .zero, collectionViewLayout: layout)
+
+        if source.utf8.count <= Self.syncParseByteThreshold {
+            let indexed = adapter.adaptIndexed(source, limits: .unlimited)
+            self.data = .indexed(indexed)
+            self.isLoading = false
+            super.init(frame: .zero)
+            allowsCellDetail = configuration.allowsCellDetail
+            layout.freezesFirstColumn = configuration.freezesFirstColumn
+            configure()
+            if configuration.bouncesVertically { bouncesVertically = true }
+            if configuration.installsFind { installFind() }
+            reloadMetrics()
+            updateRowCountLabel()
+        } else {
+            self.data = .empty
+            self.isLoading = true
+            super.init(frame: .zero)
+            allowsCellDetail = configuration.allowsCellDetail
+            layout.freezesFirstColumn = configuration.freezesFirstColumn
+            configure()
+            if configuration.bouncesVertically { bouncesVertically = true }
+            if configuration.installsFind { installFind() }
+            updateLoadingUI()
+            startBackgroundParse(source: source, adapter: adapter)
+        }
+    }
+
+    deinit {
+        loadTask?.cancel()
+        filterTask?.cancel()
+        sortTask?.cancel()
+        copyTask?.cancel()
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    // MARK: - Background parsing
+
+    private struct PreparedIndex: Sendable {
+        let indexed: IndexedDelimitedTable
+        let prefixRows: [[String]]
+        let alignments: [MarkdownTableColumnAlignment]
+        let columnKinds: [TableValueKind?]
+    }
+
+    private func startBackgroundParse(source: String, adapter: any TableFormatAdapter.Type) {
+        loadTask?.cancel()
+        loadTask = Task { [weak self] in
+            let prepared = await withCancellableDetachedTask(priority: .userInitiated) { () -> PreparedIndex? in
+                guard let indexed = adapter.adaptIndexedIfNotCancelled(
+                    source,
+                    limits: .unlimited,
+                    isCancelled: { Task.isCancelled }
+                ) else { return nil }
+                guard !Task.isCancelled else { return nil }
+                let prefix = indexed.prefixRows(40)
+                let sampled = indexed.sampleRows(maxCount: 256)
+                let alignments = Self.detectAlignments(sampleRows: sampled, columnCount: indexed.columnCount)
+                let kinds = Self.inferColumnKinds(headers: indexed.headers, sampleRows: sampled, columnCount: indexed.columnCount)
+                guard !Task.isCancelled else { return nil }
+                return PreparedIndex(indexed: indexed, prefixRows: prefix, alignments: alignments, columnKinds: kinds)
+            }
+            guard !Task.isCancelled, let self, let prepared else { return }
+            self.finishBackgroundParse(prepared)
+        }
+    }
+
+    private func finishBackgroundParse(_ prepared: PreparedIndex) {
+        isLoading = false
+        data = .indexed(prepared.indexed)
+        cachedSamplePrefix = prepared.prefixRows
+        alignments = prepared.alignments
+        resolvedColumnKinds = prepared.columnKinds
+        clearDecodedRowCache()
+        sort = nil
+        pendingSort = nil
+        sortedOrder = nil
+        filteredRows = nil
+        displayedRows = nil
+        invalidateFindState()
+        updateLoadingUI()
+        reloadMetrics()
+        updateRowCountLabel()
+        collectionView.reloadData()
+        updateFrozenColumnShadow()
+        if !filterQuery.isEmpty {
+            scheduleFilter(query: filterQuery, immediate: true)
+        }
+        onLoadComplete?()
+    }
+
+    /// Number of body rows currently shown (after filtering).
+    var displayedBodyRowCount: Int {
+        displayedRows?.count ?? data.bodyRowCount
+    }
+
+    /// Total body rows in the parsed table (before filtering).
+    var totalBodyRowCount: Int {
+        data.bodyRowCount
+    }
+
+    /// Header + displayed body rows.
+    private var gridRowCount: Int {
+        guard data.columnCount > 0 else { return 0 }
+        return 1 + displayedBodyRowCount
+    }
+
+    private func bodyRowIndex(at position: Int) -> Int {
+        if let displayedRows {
+            return displayedRows.indices.contains(position) ? displayedRows[position] : position
+        }
+        return position
+    }
+
+    private func decodedRow(at bodyRow: Int) -> [String] {
+        switch data {
+        case .materialized(let table):
+            guard table.rows.indices.contains(bodyRow) else { return [] }
+            return table.rows[bodyRow]
+        case .indexed(let indexed):
+            if let cached = decodedRowCache[bodyRow] {
+                return cached
+            }
+            let row = indexed.row(at: bodyRow)
+            decodedRowCache[bodyRow] = row
+            decodedRowLRU.append(bodyRow)
+            if decodedRowLRU.count > Self.maxCachedRows {
+                let evicted = decodedRowLRU.removeFirst()
+                decodedRowCache.removeValue(forKey: evicted)
+            }
+            return row
+        }
+    }
+
+    private func clearDecodedRowCache() {
+        decodedRowCache.removeAll(keepingCapacity: true)
+        decodedRowLRU.removeAll(keepingCapacity: true)
     }
 
     /// What the columns need: their measured widths, and room for the one-line
@@ -113,7 +380,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// and the grid scrolls sideways (`NativeDataTableBlockView.cardWidth`).
     var contentWidth: CGFloat {
         let columns = layout.columnWidths.reduce(0, +)
-        let caption = plan.truncationSummary != nil ? summaryLabel : emptyLabel
+        let caption = data.truncationSummary != nil ? summaryLabel : emptyLabel
         guard !caption.isHidden else { return columns }
         return max(columns, ceil(caption.intrinsicContentSize.width) + 24)
     }
@@ -121,12 +388,179 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// The displayed table as copied text.
     func copyText(_ format: TableCopyFormat) -> String { drawnTable.copyText(format) }
 
-    /// The table as the reader sees it: every row, in the drawn order, so a
-    /// sorted grid copies and opens sorted.
+    /// The table as the reader sees it: the shown rows in their drawn order, so
+    /// a sorted or filtered grid copies what is on screen.
     private var drawnTable: DelimitedTable {
-        guard sort != nil else { return plan.table }
-        return plan.table.reordered(rowOrder)
+        data.materialize(order: displayedRows)
     }
+
+    // MARK: - Filtering
+
+    /// Formats the row count caption shown next to the filter field.
+    static func formatRowCount(shown: Int, total: Int, isFiltered: Bool) -> String {
+        if isFiltered {
+            return "\(shown.formatted()) of \(total.formatted()) rows"
+        }
+        return total == 1 ? "1 row" : "\(total.formatted()) rows"
+    }
+
+    /// Sets the filter query programmatically (used by previews and tests).
+    func setFilterQuery(_ query: String, immediate: Bool = false) {
+        if filterField.text != query {
+            filterField.text = query
+        }
+        scheduleFilter(query: query, immediate: immediate)
+    }
+
+    /// Waits for any in-flight background parse, filter, sort, or copy task to finish.
+    func waitForPendingWorkForTesting() async {
+        while true {
+            if let task = loadTask {
+                await task.value
+                loadTask = nil
+                continue
+            }
+            if let task = filterTask {
+                await task.value
+                filterTask = nil
+                continue
+            }
+            if let task = sortTask {
+                await task.value
+                sortTask = nil
+                continue
+            }
+            if let task = copyTask {
+                await task.value
+                copyTask = nil
+                continue
+            }
+            break
+        }
+    }
+
+    @objc private func filterFieldDidChange() {
+        scheduleFilter(query: filterField.text ?? "", immediate: false)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        textField.resignFirstResponder()
+        return true
+    }
+
+    func textFieldShouldClear(_ textField: UITextField) -> Bool {
+        scheduleFilter(query: "", immediate: true)
+        return true
+    }
+
+    private func scheduleFilter(query: String, immediate: Bool) {
+        if query.isEmpty, filteredRows == nil, filterTask == nil, !isLoading {
+            filterQuery = ""
+            return
+        }
+        filterQuery = query
+        filterGeneration &+= 1
+        let generation = filterGeneration
+        filterTask?.cancel()
+        filterTask = nil
+
+        guard !isLoading else { return }
+
+        if query.isEmpty {
+            filteredRows = nil
+            recomputeDisplayedRows()
+            applyDisplayedRowsChange(resetVerticalScroll: true)
+            return
+        }
+
+        let delay = immediate ? .zero : filterDebounce
+        let currentData = data
+        filterTask = Task { [weak self] in
+            if delay > .zero {
+                try? await Task.sleep(for: delay)
+            }
+            guard !Task.isCancelled else { return }
+            let matches = await withCancellableDetachedTask(priority: .userInitiated) {
+                currentData.filterRows(matching: query, isCancelled: { Task.isCancelled })
+            }
+            guard !Task.isCancelled, let self, self.filterGeneration == generation, let matches else { return }
+            self.filteredRows = matches
+            self.recomputeDisplayedRows()
+            self.applyDisplayedRowsChange(resetVerticalScroll: true)
+        }
+    }
+
+    private func recomputeDisplayedRows() {
+        switch (sortedOrder, filteredRows) {
+        case (nil, nil):
+            displayedRows = nil
+        case (nil, let filtered?):
+            displayedRows = filtered
+        case (let sorted?, nil):
+            displayedRows = sorted
+        case (let sorted?, let filtered?):
+            let total = data.bodyRowCount
+            var mask = [Bool](repeating: false, count: total)
+            for row in filtered where row >= 0 && row < total {
+                mask[row] = true
+            }
+            displayedRows = sorted.filter { $0 >= 0 && $0 < total && mask[$0] }
+        }
+    }
+
+    private func applyDisplayedRowsChange(resetVerticalScroll: Bool) {
+        invalidateFindState()
+        updateRowCountLabel()
+        updateEmptyLabel()
+        collectionView.reloadData()
+        if resetVerticalScroll {
+            let topY = -collectionView.adjustedContentInset.top
+            if abs(collectionView.contentOffset.y - topY) > 0.5 {
+                collectionView.setContentOffset(CGPoint(x: collectionView.contentOffset.x, y: topY), animated: false)
+            }
+        }
+        updateFrozenColumnShadow()
+    }
+
+    private func updateRowCountLabel() {
+        guard configuration.showsFilterBar else { return }
+        if isLoading {
+            rowCountLabel.text = ""
+            return
+        }
+        rowCountLabel.text = Self.formatRowCount(
+            shown: displayedBodyRowCount,
+            total: data.bodyRowCount,
+            isFiltered: filteredRows != nil
+        )
+    }
+
+    private func updateEmptyLabel() {
+        if isLoading {
+            emptyLabel.isHidden = true
+            return
+        }
+        if data.displayedRowCount == 0 {
+            emptyLabel.text = String(localized: "Empty table")
+            emptyLabelTopConstraint?.constant = 16
+            emptyLabel.isHidden = false
+        } else if filteredRows != nil, displayedBodyRowCount == 0 {
+            emptyLabel.text = String(localized: "No matching rows")
+            emptyLabelTopConstraint?.constant = layout.headerHeight + 16
+            emptyLabel.isHidden = false
+        } else {
+            emptyLabel.isHidden = true
+        }
+    }
+
+    private func updateLoadingUI() {
+        loadingLabel.isHidden = !isLoading
+        filterField.isEnabled = !isLoading
+        updateEmptyLabel()
+        updateRowCountLabel()
+    }
+
+    // MARK: - Sorting
 
     /// Sorts by `column`'s header: largest or newest first for every kind but
     /// words, then the other way, then the table's own order. The whole table
@@ -134,36 +568,126 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// sorted set. A column sorting would mean nothing for stays as it is.
     @discardableResult
     func sortColumn(_ column: Int) -> Bool {
-        let rows = plan.table.rows
-        guard column >= 0, column < plan.table.columnCount, column < columnKinds.count,
+        guard !isLoading, column >= 0, column < data.columnCount, column < columnKinds.count,
               let kind = columnKinds[column]
         else { return false }
-        sort = TableSort.afterTap(sort, column: column, kind: kind)
-        rowOrder = sort?.order(rowCount: rows.count) { row in
-            column < rows[row].count ? rows[row][column] : ""
-        } ?? Array(0 ..< rows.count)
-        findTextCache.invalidate()
+
+        let targetSort = TableSort.afterTap(pendingSort ?? sort, column: column, kind: kind)
+        sortGeneration &+= 1
+        let generation = sortGeneration
+        sortTask?.cancel()
+        sortTask = nil
+
+        guard let targetSort else {
+            pendingSort = nil
+            sort = nil
+            sortedOrder = nil
+            recomputeDisplayedRows()
+            finishSortUIUpdate()
+            return true
+        }
+
+        if data.bodyRowCount <= Self.asyncSortRowThreshold {
+            let currentData = data
+            pendingSort = nil
+            sort = targetSort
+            sortedOrder = targetSort.order(rowCount: currentData.bodyRowCount) { row in
+                currentData.cell(bodyRow: row, column: column)
+            }
+            recomputeDisplayedRows()
+            finishSortUIUpdate()
+            return true
+        }
+
+        pendingSort = targetSort
+        let currentData = data
+        sortTask = Task { [weak self] in
+            let order = await withCancellableDetachedTask(priority: .userInitiated) {
+                targetSort.order(
+                    rowCount: currentData.bodyRowCount,
+                    isCancelled: { Task.isCancelled },
+                    cell: { row in currentData.cell(bodyRow: row, column: column) }
+                )
+            }
+            guard !Task.isCancelled, let self, self.sortGeneration == generation, let order else { return }
+            self.sort = targetSort
+            self.pendingSort = nil
+            self.sortedOrder = order
+            self.recomputeDisplayedRows()
+            self.finishSortUIUpdate()
+        }
+        return true
+    }
+
+    private func finishSortUIUpdate() {
+        invalidateFindState()
         // The sorted header shows its glyph past its name, which the column's
         // width has to hold.
         reloadMetrics()
         collectionView.reloadData()
+        updateFrozenColumnShadow()
         onSortChange?()
-        return true
     }
 
-    /// Copy as TSV or Markdown, for the viewer's Copy button. `didCopy` gets the
-    /// text; the viewer puts it on the pasteboard and flashes its confirmation.
+    /// Copy as TSV or Markdown, for the viewer's Copy button. Built lazily via
+    /// `UIDeferredMenuElement.uncached` so loading/filtered state is read when
+    /// the menu opens, and large tables stream off the main thread.
     func makeCopyMenu(didCopy: @escaping (String) -> Void) -> UIMenu? {
-        // The parser may have dropped rows, columns, or characters: say so.
-        let table = plan.table
-        let partial = table.truncatedRows || table.truncatedColumns || table.truncatedCells
-        let subtitle = partial ? String(localized: "Only the part shown") : nil
-        return UIMenu(children: TableCopyFormat.allCases.map { format in
-            UIAction(title: format.menuTitle, subtitle: subtitle, image: UIImage(systemName: format.menuSymbol)) { [weak self] _ in
-                guard let self else { return }
-                didCopy(copyText(format))
+        UIMenu(children: [
+            UIDeferredMenuElement.uncached { [weak self] completion in
+                MainActor.assumeIsolated {
+                    guard let self else {
+                        completion([])
+                        return
+                    }
+                    completion(self.copyMenuActions(didCopy: didCopy))
+                }
+            },
+        ])
+    }
+
+    func copyMenuActions(didCopy: @escaping (String) -> Void) -> [UIMenuElement] {
+        let partial = data.truncatedRows || data.truncatedColumns || data.truncatedCells
+        let subtitle: String? = if isLoading {
+            String(localized: "Loading…")
+        } else if filteredRows != nil {
+            String(localized: "Filtered rows only")
+        } else if partial {
+            String(localized: "Only the part shown")
+        } else {
+            nil
+        }
+        let attributes: UIMenuElement.Attributes = isLoading ? .disabled : []
+        return TableCopyFormat.allCases.map { format in
+            UIAction(
+                title: format.menuTitle,
+                subtitle: subtitle,
+                image: UIImage(systemName: format.menuSymbol),
+                attributes: attributes
+            ) { [weak self] _ in
+                self?.performCopy(format: format, didCopy: didCopy)
             }
-        })
+        }
+    }
+
+    private func performCopy(format: TableCopyFormat, didCopy: @escaping (String) -> Void) {
+        guard !isLoading else { return }
+        copyTask?.cancel()
+        copyTask = nil
+        if displayedBodyRowCount <= Self.asyncCopyRowThreshold {
+            didCopy(copyText(format))
+            return
+        }
+        let currentData = data
+        let order = displayedRows
+        copyTask = Task { [weak self] in
+            let text = await withCancellableDetachedTask(priority: .userInitiated) {
+                currentData.streamCopyText(format, order: order, isCancelled: { Task.isCancelled })
+            }
+            guard !Task.isCancelled, let self, let text else { return }
+            self.copyTask = nil
+            didCopy(text)
+        }
     }
 
     /// Highlights `rows`, redrawing only the cells on screen: a highlight
@@ -189,7 +713,12 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// header; nothing moves when it already shows. `row` is the table's own row,
     /// which a sort may have drawn elsewhere.
     func reveal(row: Int) {
-        guard let position = rowOrder.firstIndex(of: row) else { return }
+        let position: Int? = if let displayedRows {
+            displayedRows.firstIndex(of: row)
+        } else {
+            (row >= 0 && row < data.bodyRowCount) ? row : nil
+        }
+        guard let position else { return }
         let rowTop = layout.headerHeight + CGFloat(position) * layout.rowHeight
         let offset = collectionView.contentOffset.y + collectionView.adjustedContentInset.top
         let visible = collectionView.bounds.height - collectionView.adjustedContentInset.top - layout.headerHeight
@@ -214,28 +743,39 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     private func item(showing cell: DelimitedTableFindIndex.Cell) -> Int? {
         let row: Int
         if let dataRow = cell.dataRow {
-            guard let position = rowOrder.firstIndex(of: dataRow) else { return nil }
+            let position: Int? = if let displayedRows {
+                displayedRows.firstIndex(of: dataRow)
+            } else {
+                (dataRow >= 0 && dataRow < data.bodyRowCount) ? dataRow : nil
+            }
+            guard let position else { return nil }
             row = position + 1
         } else {
             row = 0
         }
-        return row * max(plan.table.columnCount, 1) + cell.column
+        return row * max(data.columnCount, 1) + cell.column
     }
 
-    /// Scrolls the grid so `item` shows whole: beside the columns in view, and
-    /// for a body cell below the pinned header and above the keyboard and the
-    /// find bar riding on it. A cell already in view stays where it is.
+    /// Scrolls the grid so `item` shows whole: beside the columns in view (and
+    /// clear of a frozen first column), and for a body cell below the pinned
+    /// header and above the keyboard and the find bar riding on it. A cell
+    /// already in view stays where it is.
     private func revealFindItem(_ item: Int) {
-        guard let frame = layout.layoutAttributesForItem(at: IndexPath(item: item, section: 0))?.frame else { return }
+        let columns = max(data.columnCount, 1)
+        let column = item % columns
+        guard let frame = layout.unpinnedFrameForItem(at: IndexPath(item: item, section: 0)) else { return }
         let inset = collectionView.adjustedContentInset
         let bounds = collectionView.bounds
         var offset = collectionView.contentOffset
-        let left = offset.x + inset.left
-        let width = bounds.width - inset.left - inset.right
-        if frame.minX < left || frame.maxX > left + width {
-            offset.x = frame.minX - inset.left - max(0, (width - frame.width) / 2)
+        let frozenWidth = layout.pinnedColumnWidth
+        if !(freezesFirstColumn && column == 0 && columns > 1) {
+            let left = offset.x + inset.left + frozenWidth
+            let width = max(1, bounds.width - inset.left - inset.right - frozenWidth)
+            if frame.minX < left || frame.maxX > left + width {
+                offset.x = frame.minX - inset.left - frozenWidth - max(0, (width - frame.width) / 2)
+            }
         }
-        if item >= max(plan.table.columnCount, 1) {
+        if item >= columns {
             // The keyboard's top, in the grid's visible frame.
             let keyboardTop = keyboardLayoutGuide.layoutFrame.minY - collectionView.frame.minY
             let bandTop = inset.top + layout.headerHeight
@@ -251,7 +791,11 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     }
 
     func displays(_ other: DelimitedTableViewerPlan) -> Bool {
-        plan == other && themeID == ThemeRuntimeState.currentThemeID()
+        guard themeID == ThemeRuntimeState.currentThemeID() else { return false }
+        if let materializedPlan {
+            return materializedPlan == other
+        }
+        return identityFormat == other.format && identitySource == other.source
     }
 
     func applyReaderPreferences(_ preferences: FullScreenReaderPreferences) {
@@ -260,6 +804,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         textScale = nextScale
         reloadMetrics()
         collectionView.reloadData()
+        updateFrozenColumnShadow()
     }
 
     override func systemLayoutSizeFitting(
@@ -273,7 +818,10 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
 
     private func fittedContentHeight(forWidth width: CGFloat) -> CGFloat {
         var height: CGFloat = 0
-        if plan.truncationSummary != nil {
+        if configuration.showsFilterBar {
+            height += 50
+        }
+        if data.truncationSummary != nil {
             let summaryWidth = max(1, width - 24)
             height += 8
             height += ceil(summaryLabel.sizeThatFits(
@@ -281,10 +829,10 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
             ).height)
             height += 4
         }
-        if plan.table.displayedRowCount == 0 {
+        if gridRowCount == 0 {
             height += 48
         } else {
-            height += layout.headerHeight + CGFloat(plan.table.displayedRowCount - 1) * layout.rowHeight
+            height += layout.headerHeight + CGFloat(gridRowCount - 1) * layout.rowHeight
         }
         return max(1, ceil(height))
     }
@@ -297,52 +845,191 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         collectionView.register(DelimitedTableCell.self, forCellWithReuseIdentifier: DelimitedTableCell.reuseID)
         collectionView.alwaysBounceVertical = false
         collectionView.alwaysBounceHorizontal = true
+        collectionView.keyboardDismissMode = configuration.showsFilterBar ? .onDrag : .none
         collectionView.accessibilityIdentifier = "delimited-table.grid"
         collectionView.translatesAutoresizingMaskIntoConstraints = false
 
         summaryLabel.font = .preferredFont(forTextStyle: .caption1)
+        summaryLabel.adjustsFontForContentSizeCategory = true
         summaryLabel.textColor = palette.ui.comment
         summaryLabel.numberOfLines = 0
-        summaryLabel.text = plan.truncationSummary
-        summaryLabel.isHidden = plan.truncationSummary == nil
+        summaryLabel.text = data.truncationSummary
+        summaryLabel.isHidden = data.truncationSummary == nil
         summaryLabel.translatesAutoresizingMaskIntoConstraints = false
 
         emptyLabel.font = .preferredFont(forTextStyle: .caption1)
+        emptyLabel.adjustsFontForContentSizeCategory = true
         emptyLabel.textColor = palette.ui.comment
-        emptyLabel.text = "Empty table"
-        emptyLabel.isHidden = plan.table.displayedRowCount > 0
+        emptyLabel.text = String(localized: "Empty table")
+        emptyLabel.accessibilityIdentifier = "dataTable.empty"
+        emptyLabel.isHidden = isLoading || data.displayedRowCount > 0
         emptyLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        loadingLabel.font = .preferredFont(forTextStyle: .subheadline)
+        loadingLabel.adjustsFontForContentSizeCategory = true
+        loadingLabel.textColor = palette.ui.comment
+        loadingLabel.text = String(localized: "Loading table…")
+        loadingLabel.accessibilityIdentifier = "dataTable.loading"
+        loadingLabel.isHidden = !isLoading
+        loadingLabel.translatesAutoresizingMaskIntoConstraints = false
 
         headerBackdrop.backgroundColor = palette.ui.bgDark
         headerBackdrop.isUserInteractionEnabled = false
 
+        frozenColumnShadow.isUserInteractionEnabled = false
+        frozenColumnShadow.isHidden = true
+
         addSubview(summaryLabel)
         addSubview(collectionView)
         addSubview(headerBackdrop)
+        addSubview(frozenColumnShadow)
         addSubview(emptyLabel)
+        addSubview(loadingLabel)
 
-        let summaryVisible = plan.truncationSummary != nil
-        let collectionTop = summaryVisible
-            ? collectionView.topAnchor.constraint(equalTo: summaryLabel.bottomAnchor, constant: 4)
-            : collectionView.topAnchor.constraint(equalTo: topAnchor)
+        var constraints: [NSLayoutConstraint] = []
+        let summaryVisible = data.truncationSummary != nil
 
-        NSLayoutConstraint.activate([
-            summaryLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+        if configuration.showsFilterBar {
+            configureFilterBar()
+            addSubview(filterBarContainer)
+            constraints += [
+                filterBarContainer.topAnchor.constraint(equalTo: safeAreaLayoutGuide.topAnchor),
+                filterBarContainer.leadingAnchor.constraint(equalTo: leadingAnchor),
+                filterBarContainer.trailingAnchor.constraint(equalTo: trailingAnchor),
+                summaryLabel.topAnchor.constraint(equalTo: filterBarContainer.bottomAnchor, constant: 6),
+                collectionView.topAnchor.constraint(
+                    equalTo: summaryVisible ? summaryLabel.bottomAnchor : filterBarContainer.bottomAnchor,
+                    constant: summaryVisible ? 4 : 0
+                ),
+                collectionView.bottomAnchor.constraint(equalTo: keyboardLayoutGuide.topAnchor),
+            ]
+        } else {
+            constraints += [
+                summaryLabel.topAnchor.constraint(equalTo: topAnchor, constant: 8),
+                collectionView.topAnchor.constraint(
+                    equalTo: summaryVisible ? summaryLabel.bottomAnchor : topAnchor,
+                    constant: summaryVisible ? 4 : 0
+                ),
+                collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
+            ]
+        }
+
+        let emptyTop = emptyLabel.topAnchor.constraint(equalTo: collectionView.topAnchor, constant: 16)
+        emptyLabelTopConstraint = emptyTop
+
+        constraints += [
             summaryLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 12),
             summaryLabel.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -12),
 
-            collectionTop,
             collectionView.leadingAnchor.constraint(equalTo: leadingAnchor),
             collectionView.trailingAnchor.constraint(equalTo: trailingAnchor),
-            collectionView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             emptyLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
-            emptyLabel.topAnchor.constraint(equalTo: collectionView.topAnchor, constant: 16),
+            emptyTop,
+
+            loadingLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
+            loadingLabel.centerYAnchor.constraint(equalTo: collectionView.centerYAnchor),
+        ]
+
+        NSLayoutConstraint.activate(constraints)
+
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (view: Self, _) in
+            view.handleContentSizeCategoryChange()
+        }
+    }
+
+    private func configureFilterBar() {
+        filterBarContainer.backgroundColor = palette.ui.bgDark
+        filterBarContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        filterField.font = .preferredFont(forTextStyle: .subheadline)
+        filterField.adjustsFontForContentSizeCategory = true
+        filterField.textColor = palette.ui.fg
+        filterField.tintColor = palette.ui.cyan
+        filterField.backgroundColor = palette.ui.bgHighlight
+        filterField.attributedPlaceholder = NSAttributedString(
+            string: String(localized: "Filter rows"),
+            attributes: [.foregroundColor: palette.ui.comment]
+        )
+        filterField.leftView?.tintColor = palette.ui.comment
+        filterField.clearButtonMode = .whileEditing
+        filterField.returnKeyType = .search
+        filterField.autocorrectionType = .no
+        filterField.autocapitalizationType = .none
+        filterField.spellCheckingType = .no
+        filterField.delegate = self
+        filterField.addTarget(self, action: #selector(filterFieldDidChange), for: .editingChanged)
+        filterField.accessibilityIdentifier = "dataTable.filter"
+        filterField.accessibilityLabel = String(localized: "Filter rows")
+        filterField.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        filterField.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let countBase = UIFont.monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+        rowCountLabel.font = UIFontMetrics(forTextStyle: .caption1).scaledFont(for: countBase)
+        rowCountLabel.adjustsFontForContentSizeCategory = true
+        rowCountLabel.textColor = palette.ui.comment
+        rowCountLabel.accessibilityIdentifier = "dataTable.rowCount"
+        rowCountLabel.setContentHuggingPriority(.required, for: .horizontal)
+        rowCountLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        filterBarStack.addArrangedSubview(filterField)
+        filterBarStack.addArrangedSubview(rowCountLabel)
+        filterBarStack.translatesAutoresizingMaskIntoConstraints = false
+        updateFilterBarAxis()
+
+        filterBarDivider.backgroundColor = palette.ui.comment.withAlphaComponent(0.25)
+        filterBarDivider.translatesAutoresizingMaskIntoConstraints = false
+        let hairline = filterBarDivider.heightAnchor.constraint(equalToConstant: 1 / max(traitCollection.displayScale, 1))
+        filterBarDividerHeight = hairline
+
+        filterBarContainer.addSubview(filterBarStack)
+        filterBarContainer.addSubview(filterBarDivider)
+
+        let minFieldWidth = filterField.widthAnchor.constraint(greaterThanOrEqualToConstant: 120)
+        minFieldWidth.priority = .defaultHigh
+
+        NSLayoutConstraint.activate([
+            filterBarStack.topAnchor.constraint(equalTo: filterBarContainer.topAnchor, constant: 6),
+            filterBarStack.bottomAnchor.constraint(equalTo: filterBarContainer.bottomAnchor, constant: -8),
+            filterBarStack.leadingAnchor.constraint(equalTo: filterBarContainer.leadingAnchor, constant: 12),
+            filterBarStack.trailingAnchor.constraint(equalTo: filterBarContainer.trailingAnchor, constant: -12),
+            filterField.heightAnchor.constraint(greaterThanOrEqualToConstant: 36),
+            minFieldWidth,
+            filterBarDivider.leadingAnchor.constraint(equalTo: filterBarContainer.leadingAnchor),
+            filterBarDivider.trailingAnchor.constraint(equalTo: filterBarContainer.trailingAnchor),
+            filterBarDivider.bottomAnchor.constraint(equalTo: filterBarContainer.bottomAnchor),
+            hairline,
         ])
+    }
+
+    private func updateFilterBarAxis() {
+        if traitCollection.preferredContentSizeCategory.isAccessibilityCategory {
+            filterBarStack.axis = .vertical
+            filterBarStack.alignment = .fill
+            filterBarStack.spacing = 4
+            rowCountLabel.textAlignment = .natural
+        } else {
+            filterBarStack.axis = .horizontal
+            filterBarStack.alignment = .center
+            filterBarStack.spacing = 10
+            rowCountLabel.textAlignment = .right
+        }
+    }
+
+    private func handleContentSizeCategoryChange() {
+        if configuration.showsFilterBar {
+            updateFilterBarAxis()
+        }
+        reloadMetrics()
+        updateEmptyLabel()
+        collectionView.reloadData()
+        updateFrozenColumnShadow()
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
+        filterBarDividerHeight?.constant = 1 / max(traitCollection.displayScale, 1)
+        applyColumnWidths(forceInvalidate: false)
         let grid = collectionView.frame
         headerBackdrop.frame = CGRect(
             x: grid.minX,
@@ -350,6 +1037,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
             width: grid.width,
             height: max(0, collectionView.adjustedContentInset.top)
         )
+        updateFrozenColumnShadow()
     }
 
     override func safeAreaInsetsDidChange() {
@@ -357,21 +1045,90 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         setNeedsLayout()
     }
 
+    func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        updateFrozenColumnShadow()
+    }
+
+    private func updateFrozenColumnShadow() {
+        let frozenWidth = layout.pinnedColumnWidth
+        let leftInset = max(0, collectionView.adjustedContentInset.left)
+        let scrollX = collectionView.contentOffset.x + leftInset
+        guard freezesFirstColumn, frozenWidth > 0, scrollX > 0.5, gridRowCount > 0 else {
+            frozenColumnShadow.isHidden = true
+            return
+        }
+        let topInset = max(0, collectionView.adjustedContentInset.top)
+        let grid = collectionView.frame
+        frozenColumnShadow.frame = CGRect(
+            x: grid.minX + leftInset + frozenWidth,
+            y: grid.minY + topInset,
+            width: 8,
+            height: max(0, grid.height - topInset)
+        )
+        frozenColumnShadow.isHidden = false
+    }
+
     private func reloadMetrics() {
-        if alignments.isEmpty {
-            var detector = MarkdownTableColumnAlignment.Detector()
-            detector.replaceRows(
-                keeping: 0,
-                with: plan.table.rows.map { $0.map { [.text($0)] } },
-                columnCount: plan.table.columnCount
-            )
-            alignments = detector.alignments
+        if alignments.isEmpty, data.columnCount > 0 {
+            let sample = cachedSamplePrefix ?? data.sampleRows(maxCount: 200)
+            alignments = Self.detectAlignments(sampleRows: sample, columnCount: data.columnCount)
         }
         let font = cellFont(isHeader: false)
-        layout.columnWidths = measuredColumnWidths(font: font)
+        rawColumnWidths = measuredColumnWidths(font: font)
         layout.rowHeight = ceil(font.lineHeight + 14)
         layout.headerHeight = ceil(cellFont(isHeader: true).lineHeight + 16)
-        layout.invalidateLayout()
+        applyColumnWidths(forceInvalidate: true)
+    }
+
+    private func applyColumnWidths(forceInvalidate: Bool) {
+        var effective = rawColumnWidths
+        if freezesFirstColumn, effective.count > 1, bounds.width > 0 {
+            let maxFrozen = max(72, floor(bounds.width * 0.42))
+            effective[0] = min(effective[0], maxFrozen)
+        }
+        if forceInvalidate || effective != layout.columnWidths {
+            layout.columnWidths = effective
+            layout.invalidateLayout()
+        }
+    }
+
+    /// Detects right-aligned numeric columns directly from raw cell strings
+    /// without allocating `[MarkdownInline]` arrays.
+    nonisolated private static func detectAlignments(
+        sampleRows: [[String]],
+        columnCount: Int
+    ) -> [MarkdownTableColumnAlignment] {
+        guard columnCount > 0 else { return [] }
+        var hasNumber = [Bool](repeating: false, count: columnCount)
+        var hasText = [Bool](repeating: false, count: columnCount)
+        for row in sampleRows {
+            let limit = min(row.count, columnCount)
+            for col in 0 ..< limit where !hasText[col] {
+                switch MarkdownTableColumnAlignment.kind(of: row[col]) {
+                case .empty: break
+                case .number: hasNumber[col] = true
+                case .text: hasText[col] = true
+                }
+            }
+        }
+        return (0 ..< columnCount).map { col in
+            (hasNumber[col] && !hasText[col]) ? .trailing : .leading
+        }
+    }
+
+    nonisolated private static func inferColumnKinds(
+        headers: [String],
+        sampleRows: [[String]],
+        columnCount: Int
+    ) -> [TableValueKind?] {
+        (0 ..< columnCount).map { column in
+            let context = TableValueContext()
+            return TableSort.kind(
+                of: sampleRows.map { column < $0.count ? $0[column] : "" },
+                header: column < headers.count ? headers[column] : nil,
+                context: context
+            )
+        }
     }
 
     /// Proportional, as the Markdown table reads, with tabular digits so numbers
@@ -383,18 +1140,20 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     }
 
     private func measuredColumnWidths(font: UIFont) -> [CGFloat] {
-        let columns = plan.table.columnCount
+        let columns = data.columnCount
         guard columns > 0 else { return [] }
         let minWidth: CGFloat = 72
         let maxWidth: CGFloat = 240
         var widths = Array(repeating: minWidth, count: columns)
-        let sampleRows = [plan.table.headers] + Array(plan.table.rows.prefix(40))
+        let prefix = cachedSamplePrefix ?? data.prefixRows(40)
+        let sampleRows = [data.headers] + prefix
         // The header draws semibold, wider than the cells: measure it so.
         let headerFont = cellFont(isHeader: true)
         for (rowIndex, row) in sampleRows.enumerated() {
             for (index, cell) in row.enumerated() where index < columns {
-                let text = rowIndex == 0 ? cell + sortGlyph(column: index) : cell
-                let width = (text as NSString).size(withAttributes: [.font: rowIndex == 0 ? headerFont : font]).width + 20
+                let raw = rowIndex == 0 ? cell + sortGlyph(column: index) : cell
+                let clipped = raw.count > 64 ? String(raw.prefix(64)) : raw
+                let width = (clipped as NSString).size(withAttributes: [.font: rowIndex == 0 ? headerFont : font]).width + 20
                 widths[index] = min(maxWidth, max(widths[index], ceil(width)))
             }
         }
@@ -413,26 +1172,26 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
         let header: String
         /// The drawn row: 0 is the header, body rows from 1.
         let row: Int
-        /// The table's own body row the cell shows, which a sort may have moved.
+        /// The table's own body row the cell shows, which a sort or filter may have moved.
         let dataRow: Int?
     }
 
     private func cellContent(at item: Int) -> CellContent {
-        let columns = max(plan.table.columnCount, 1)
+        let columns = max(data.columnCount, 1)
         let row = item / columns
         let column = item % columns
-        let header = plan.table.headers.indices.contains(column) ? plan.table.headers[column] : ""
+        let header = data.headers.indices.contains(column) ? data.headers[column] : ""
         if row == 0 {
             return CellContent(text: header + sortGlyph(column: column), isHeader: true, header: header, row: 0, dataRow: nil)
         }
-        let dataRow = row - 1 < rowOrder.count ? rowOrder[row - 1] : row - 1
-        let body = plan.table.rows[dataRow]
+        let dataRow = bodyRowIndex(at: row - 1)
+        let body = decodedRow(at: dataRow)
         let text = body.indices.contains(column) ? body[column] : ""
         return CellContent(text: text, isHeader: false, header: header, row: row, dataRow: dataRow)
     }
 
     func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
-        plan.table.displayedRowCount * plan.table.columnCount
+        gridRowCount * data.columnCount
     }
 
     func collectionView(
@@ -446,8 +1205,9 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
             return UICollectionViewCell()
         }
         let item = cellContent(at: indexPath.item)
-        let column = indexPath.item % max(plan.table.columnCount, 1)
+        let column = indexPath.item % max(data.columnCount, 1)
         let shownCell = DelimitedTableFindIndex.Cell(dataRow: item.dataRow, column: column)
+        let isFrozenColumn = freezesFirstColumn && column == 0 && data.columnCount > 1
         cell.apply(
             text: item.text,
             row: item.row,
@@ -455,6 +1215,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
             alignment: column < alignments.count ? alignments[column] : .leading,
             palette: palette,
             font: cellFont(isHeader: item.isHeader),
+            isFrozenColumn: isFrozenColumn,
             findMatches: findMarks[shownCell] ?? [],
             currentFindMatch: findCurrent.flatMap { $0.cell == shownCell ? $0.range : nil }
         )
@@ -478,7 +1239,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
             }
         } else if let dataRow = item.dataRow {
             cell.accessibilityLabel = "\(title), row \(item.row), \(item.text)"
-            cell.accessibilityTraits = allowsCellDetail ? .button : .staticText
+            cell.accessibilityTraits = (allowsCellDetail && !item.text.isEmpty) ? .button : .staticText
             mark(cell, highlighted: highlightedRows.contains(dataRow))
             if onActivateRow != nil {
                 cell.accessibilityIdentifier = "dataTable.row.\(dataRow).\(column)"
@@ -490,7 +1251,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
 
     /// A body row's owner action, for a tap and an accessibility activation alike.
     private func activate(row: Int) -> Bool {
-        guard let onActivateRow, plan.table.rows.indices.contains(row) else { return false }
+        guard let onActivateRow, row >= 0, row < data.bodyRowCount else { return false }
         onActivateRow(row)
         return true
     }
@@ -498,13 +1259,13 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
     /// The column's header, or "Column N" for a column without one.
     private func columnTitle(of item: CellContent, at indexPath: IndexPath) -> String {
         guard item.header.isEmpty else { return item.header }
-        return String(localized: "Column \(indexPath.item % max(plan.table.columnCount, 1) + 1)")
+        return String(localized: "Column \(indexPath.item % max(data.columnCount, 1) + 1)")
     }
 
     func collectionView(_ collectionView: UICollectionView, shouldSelectItemAt indexPath: IndexPath) -> Bool {
         let item = cellContent(at: indexPath.item)
         if item.isHeader {
-            let column = indexPath.item % max(plan.table.columnCount, 1)
+            let column = indexPath.item % max(data.columnCount, 1)
             return column < columnKinds.count && columnKinds[column] != nil
         }
         if onActivateRow != nil { return true }
@@ -514,7 +1275,7 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
 
     func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
         collectionView.deselectItem(at: indexPath, animated: false)
-        let column = indexPath.item % max(plan.table.columnCount, 1)
+        let column = indexPath.item % max(data.columnCount, 1)
         let item = cellContent(at: indexPath.item)
         if item.isHeader {
             _ = sortColumn(column)
@@ -537,6 +1298,35 @@ final class DelimitedTableRenderView: UIView, UICollectionViewDataSource, UIColl
 // MARK: - Find
 
 extension DelimitedTableRenderView: SegmentedFindable, UIFindInteractionDelegate {
+    /// Large full-screen tables above `findCellBudget` route Find (⌘F / bar
+    /// Find button) directly to the filter field instead of building a full-table
+    /// `DelimitedTableFindIndex` across hundreds of thousands of cells.
+    var routesFindToFilterField: Bool {
+        configuration.showsFilterBar && (isLoading || gridRowCount * data.columnCount > Self.findCellBudget)
+    }
+
+    func presentFind() {
+        if routesFindToFilterField {
+            activeFindInteraction?.dismissFindNavigator()
+            filterField.becomeFirstResponder()
+            return
+        }
+        becomeFirstResponder()
+        activeFindInteraction?.presentFindNavigator(showingReplace: false)
+    }
+
+    private func invalidateFindState() {
+        findTextCache.invalidate()
+        searchedFindIndex = nil
+        findMatches = []
+        findMarks = [:]
+        findCurrent = nil
+        if routesFindToFilterField {
+            activeFindInteraction?.dismissFindNavigator()
+        }
+        (activeFindInteraction?.activeFindSession as? SegmentedFindSession)?.contentDidChange()
+    }
+
     func findInteraction(_ interaction: UIFindInteraction, sessionFor view: UIView) -> UIFindSession? {
         SegmentedFindSession(body: self)
     }
@@ -548,12 +1338,13 @@ extension DelimitedTableRenderView: SegmentedFindable, UIFindInteractionDelegate
     /// The find bar rides on the first responder (`presentFind`).
     override var canBecomeFirstResponder: Bool { activeFindInteraction != nil || super.canBecomeFirstResponder }
 
-    /// The cells in the order drawn: the header, then the body rows as sorted.
+    /// The cells in the order drawn: the header, then the body rows as filtered and sorted.
     func findText(then: @escaping @MainActor (SegmentedFindText) -> Void) {
-        let table = plan.table
-        let order = rowOrder
+        let currentData = data
+        let order = displayedRows
+        let cellBudget = Self.findCellBudget
         findTextCache.value(building: {
-            DelimitedTableFindIndex(headers: table.headers, rows: table.rows, order: order, columnCount: table.columnCount)
+            DelimitedTableFindIndex(data: currentData, order: order, maxCells: cellBudget)
         }, then: { [weak self] index in
             self?.searchedFindIndex = index
             then(index.text)
@@ -629,6 +1420,42 @@ struct DelimitedTableFindIndex: Sendable {
         self.cells = cells
     }
 
+    /// Builds a bounded find index over `data` in `order` (or all rows when `order` is nil).
+    init(data: DelimitedTableData, order: [Int]?, maxCells: Int = .max) {
+        var starts: [Int] = []
+        var texts: [String] = []
+        var lengths: [Int] = []
+        var cells: [Cell] = []
+        var start = 0
+        let columnCount = data.columnCount
+        func add(_ row: [String], dataRow: Int?) -> Bool {
+            for column in 0 ..< min(row.count, columnCount) where !row[column].isEmpty {
+                if cells.count >= maxCells { return false }
+                let length = row[column].utf16.count
+                starts.append(start)
+                texts.append(row[column])
+                lengths.append(length)
+                cells.append(Cell(dataRow: dataRow, column: column))
+                start += length + 1
+            }
+            return true
+        }
+        if add(data.headers, dataRow: nil) {
+            if let order {
+                for dataRow in order where dataRow >= 0 && dataRow < data.bodyRowCount {
+                    if !add(data.row(at: dataRow), dataRow: dataRow) { break }
+                }
+            } else {
+                for dataRow in 0 ..< data.bodyRowCount where !add(data.row(at: dataRow), dataRow: dataRow) {
+                    break
+                }
+            }
+        }
+        text = SegmentedFindText(starts: starts, texts: texts)
+        self.lengths = lengths
+        self.cells = cells
+    }
+
     /// The cell holding `range` of the whole, and the range within its text;
     /// nil when no one cell holds it.
     func cell(at range: NSRange) -> (cell: Cell, range: NSRange)? {
@@ -647,221 +1474,5 @@ struct DelimitedTableFindIndex: Sendable {
             }
         }
         return nil
-    }
-}
-
-/// The grid's scroll view. Inside a vertically scrolling page it never takes a
-/// vertical swipe, which moves the page instead: Apple's guidance is not to
-/// nest scroll views of one direction, and a swipe down a note that lands on a
-/// table must not get stuck in it. It still scrolls sideways, and its owner can
-/// still scroll it to a row (`reveal(row:)`).
-private final class GridCollectionView: UICollectionView {
-    var sitsInScrollingPage = false
-
-    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-        guard sitsInScrollingPage, gestureRecognizer === panGestureRecognizer else {
-            return super.gestureRecognizerShouldBegin(gestureRecognizer)
-        }
-        let velocity = panGestureRecognizer.velocity(in: self)
-        return abs(velocity.x) > abs(velocity.y) && super.gestureRecognizerShouldBegin(gestureRecognizer)
-    }
-}
-
-private final class DelimitedTableCell: UICollectionViewCell {
-    static let reuseID = "delimited-table-cell"
-    private let label = UILabel()
-    private let divider = UIView()
-    /// The header's rule: a hairline, not a point, so it reads as a line and not
-    /// as a band under the header.
-    private var dividerHeight: NSLayoutConstraint?
-    /// The grid row this cell shows; 0 is the header.
-    private(set) var row = 0
-    /// The table's own body row it shows, which a sort may have drawn elsewhere.
-    private(set) var dataRow: Int?
-    /// A row's or a header's owner action, for accessibility activation.
-    var onActivate: (() -> Bool)?
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        label.translatesAutoresizingMaskIntoConstraints = false
-        label.lineBreakMode = .byTruncatingTail
-        label.numberOfLines = 1
-        divider.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(label)
-        contentView.addSubview(divider)
-        let hairline = divider.heightAnchor.constraint(equalToConstant: 1)
-        dividerHeight = hairline
-        NSLayoutConstraint.activate([
-            label.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 8),
-            label.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -8),
-            label.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            divider.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            divider.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            divider.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            hairline,
-        ])
-        isAccessibilityElement = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    /// Drawn as the Markdown table's grid: a filled header in the header ink
-    /// with a hairline under it, full-contrast cells, and every other row banded.
-    func apply(
-        text: String,
-        row: Int,
-        dataRow: Int?,
-        alignment: MarkdownTableColumnAlignment,
-        palette: ThemePalette,
-        font: UIFont,
-        findMatches: [NSRange] = [],
-        currentFindMatch: NSRange? = nil
-    ) {
-        self.row = row
-        self.dataRow = dataRow
-        let isHeader = row == 0
-        label.font = font
-        label.textAlignment = alignment == .trailing ? .right : .natural
-        let ink = isHeader ? palette.ui.cyan : palette.ui.fg
-        label.textColor = ink
-        // Find's matches, marked as a text view marks them. The current
-        // one's cell is outlined too, since a long cell can clip its words.
-        let length = (text as NSString).length
-        let marks = findMatches.filter { NSMaxRange($0) <= length }
-        if marks.isEmpty {
-            label.text = text
-        } else {
-            let marked = NSMutableAttributedString(string: text, attributes: [.font: font, .foregroundColor: ink])
-            for range in marks {
-                marked.addAttributes(FindMatchStyle.attributes(current: range == currentFindMatch), range: range)
-            }
-            label.attributedText = marked
-        }
-        if currentFindMatch != nil {
-            contentView.layer.borderColor = UIColor.systemYellow.cgColor
-            contentView.layer.borderWidth = 2
-        } else {
-            contentView.layer.borderWidth = 0
-        }
-        setHighlighted(false, palette: palette)
-        divider.isHidden = !isHeader
-        divider.backgroundColor = palette.ui.comment.withAlphaComponent(0.25)
-        dividerHeight?.constant = 1 / max(traitCollection.displayScale, 1)
-    }
-
-    /// A highlighted body row draws in the accent tint over its band.
-    func setHighlighted(_ highlighted: Bool, palette: ThemePalette) {
-        contentView.backgroundColor = if row == 0 {
-            palette.ui.bgHighlight
-        } else if highlighted {
-            palette.ui.blue.withAlphaComponent(0.32)
-        } else if row % 2 == 0 {
-            palette.ui.bgHighlight.withAlphaComponent(0.45)
-        } else {
-            palette.ui.bgDark
-        }
-    }
-
-    override func accessibilityActivate() -> Bool {
-        onActivate?() ?? super.accessibilityActivate()
-    }
-}
-
-/// Row-major grid: item `row * columns + column`, row 0 the header. Attributes are
-/// computed for the visible rows and columns only, so scrolling a 500-row table
-/// costs the cells on screen. The header row stays at the top of the viewport.
-private final class DelimitedTableGridLayout: UICollectionViewLayout {
-    var columnWidths: [CGFloat] = []
-    var rowHeight: CGFloat = 30
-    var headerHeight: CGFloat = 34
-
-    private var xOffsets: [CGFloat] = []
-    private var rowCount = 0
-    private var cachedSize: CGSize = .zero
-
-    override var collectionViewContentSize: CGSize { cachedSize }
-
-    override func prepare() {
-        guard let collectionView else { return }
-        let columns = columnWidths.count
-        let itemCount = collectionView.numberOfItems(inSection: 0)
-        guard columns > 0, itemCount > 0 else {
-            xOffsets = []
-            rowCount = 0
-            cachedSize = .zero
-            return
-        }
-        var x: CGFloat = 0
-        xOffsets = columnWidths.map { width in
-            defer { x += width }
-            return x
-        }
-        rowCount = itemCount / columns
-        cachedSize = CGSize(
-            width: x,
-            height: headerHeight + CGFloat(max(0, rowCount - 1)) * rowHeight
-        )
-    }
-
-    /// The pinned header follows the vertical scroll; nothing else depends on it.
-    override func shouldInvalidateLayout(forBoundsChange newBounds: CGRect) -> Bool {
-        guard let collectionView else { return false }
-        return newBounds.origin.y != collectionView.bounds.origin.y
-            || newBounds.size != collectionView.bounds.size
-    }
-
-    /// Top of the viewport below any bar, where the header row sits.
-    private var pinnedHeaderY: CGFloat {
-        guard let collectionView else { return 0 }
-        return max(0, collectionView.contentOffset.y + collectionView.adjustedContentInset.top)
-    }
-
-    private func attributes(row: Int, column: Int) -> UICollectionViewLayoutAttributes {
-        let attribute = UICollectionViewLayoutAttributes(
-            forCellWith: IndexPath(item: row * columnWidths.count + column, section: 0)
-        )
-        if row == 0 {
-            attribute.frame = CGRect(x: xOffsets[column], y: pinnedHeaderY, width: columnWidths[column], height: headerHeight)
-            attribute.zIndex = 1
-        } else {
-            attribute.frame = CGRect(
-                x: xOffsets[column],
-                y: headerHeight + CGFloat(row - 1) * rowHeight,
-                width: columnWidths[column],
-                height: rowHeight
-            )
-        }
-        return attribute
-    }
-
-    override func layoutAttributesForElements(in rect: CGRect) -> [UICollectionViewLayoutAttributes]? {
-        guard !xOffsets.isEmpty, rowCount > 0 else { return [] }
-        let columns = (0 ..< xOffsets.count).filter {
-            xOffsets[$0] < rect.maxX && xOffsets[$0] + columnWidths[$0] > rect.minX
-        }
-        guard !columns.isEmpty else { return [] }
-
-        var result = columns.map { attributes(row: 0, column: $0) }
-        if rowCount > 1, rect.maxY > headerHeight {
-            let first = max(1, 1 + Int(floor((rect.minY - headerHeight) / rowHeight)))
-            let last = min(rowCount - 1, 1 + Int(floor((rect.maxY - headerHeight) / rowHeight)))
-            if first <= last {
-                for row in first ... last {
-                    for column in columns {
-                        result.append(attributes(row: row, column: column))
-                    }
-                }
-            }
-        }
-        return result
-    }
-
-    override func layoutAttributesForItem(at indexPath: IndexPath) -> UICollectionViewLayoutAttributes? {
-        let columns = columnWidths.count
-        guard columns > 0, indexPath.item >= 0, indexPath.item / columns < rowCount else { return nil }
-        return attributes(row: indexPath.item / columns, column: indexPath.item % columns)
     }
 }
