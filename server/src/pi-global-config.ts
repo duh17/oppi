@@ -329,11 +329,14 @@ function withPiGlobalSettingsLock(
   }
 }
 
+// Time-based (~1 s) instead of Pi's 10-attempt cap so a brief concurrent Pi lock on a busy host does not fail Oppi writes.
+const PI_SETTINGS_LOCK_DEADLINE_MS = 1_000;
+const PI_SETTINGS_LOCK_RETRY_DELAY_MS = 20;
+
 function acquirePiSettingsLock(settingsPath: string): () => void {
-  const maxAttempts = 10;
-  const delayMs = 20;
-  let lastError: unknown;
-  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+  const deadline = performance.now() + PI_SETTINGS_LOCK_DEADLINE_MS;
+  const sleepBuffer = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
     try {
       return properLockfile.lockSync(settingsPath, { realpath: false });
     } catch (error: unknown) {
@@ -341,17 +344,18 @@ function acquirePiSettingsLock(settingsPath: string): () => void {
         typeof error === "object" && error !== null && "code" in error
           ? String(error.code)
           : undefined;
-      if (code !== "ELOCKED" || attempt === maxAttempts) {
+      const remainingMs = deadline - performance.now();
+      if (code !== "ELOCKED" || remainingMs <= 0) {
         throw error;
       }
-      lastError = error;
-      const start = Date.now();
-      while (Date.now() - start < delayMs) {
-        // Sleep synchronously to match FileSettingsStorage.
-      }
+      Atomics.wait(
+        sleepBuffer,
+        0,
+        0,
+        Math.min(PI_SETTINGS_LOCK_RETRY_DELAY_MS, Math.ceil(remainingMs)),
+      );
     }
   }
-  throw lastError ?? new Error("Failed to acquire settings lock");
 }
 
 function parseDefaultTools(value: unknown): string[] {
