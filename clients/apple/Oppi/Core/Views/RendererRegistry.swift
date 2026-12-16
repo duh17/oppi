@@ -1,35 +1,9 @@
 import Foundation
 
-/// A file's format as the renderers see it: what `FileKind.detect` makes of
-/// it, the `protocol/formats.json` row that names it, and the family that
-/// renders it.
-struct ContentFormat: Sendable {
-    let kind: FileKind
-    /// The extension's row, or for a `.json` file the row its content sniffs
-    /// as (GeoJSON, TopoJSON). Nil for source code, JSON and plain text.
-    let row: FileKindTable.Row?
-
-    init(path: String?, content: String? = nil) {
-        let kind = FileKind.detect(from: path, content: content)
-        let ext = ((path ?? "") as NSString).pathExtension.lowercased()
-        self.kind = kind
-        row = FileKindTable.row(forExtension: ext).flatMap { $0.kind == kind ? $0 : nil }
-            ?? FileKindTable.rows.first { $0.family == .geo && $0.kind == kind }
-    }
-
-    var id: FormatID? { row?.id }
-
-    /// The `RendererRegistry` key. A row the app opens as plain text (AIFF
-    /// and Ogg audio, which it names only for players) renders as text.
-    var family: FormatFamily {
-        guard let row, row.kind != .plain else { return .text }
-        return row.family
-    }
-}
-
 /// How one `FormatFamily` renders. Each family has one conformance, and
 /// `RendererRegistry` is the only place that maps a family to it; a
-/// conformance tells its family's formats apart by `ContentFormat.id`.
+/// conformance tells its family's formats apart by `ContentFormat.id`
+/// (`FileKindTable.swift`, where a document's embeds read the same family).
 ///
 /// Today's surfaces: the file viewer reads a file through the
 /// `FileRenderer` its family names, or shows its text in the reader as

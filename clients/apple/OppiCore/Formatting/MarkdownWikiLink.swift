@@ -455,10 +455,7 @@ enum MarkdownWikiLinkRewriter {
                 if file.hasSuffix(".\(LiveDocumentSourcePath.Format.audio.rawValue)") {
                     return .audio(MarkdownAudioEmbed(reference: reference))
                 }
-                return .data(MarkdownDataEmbed(
-                    reference: reference,
-                    kind: file.hasSuffix(".geojson") ? .geojson : .csv
-                ))
+                return .data(MarkdownDataEmbed(reference: reference, kind: sourceDataKind(file)))
             }
             return .failClosed
         }
@@ -486,75 +483,72 @@ enum MarkdownWikiLinkRewriter {
             ))
         }
 
-        // Origin is an allowed workspace or owner-host file. FileKind decides
-        // the embed category only after that origin check.
-        let fileKind = FileKind.detect(from: classified.path)
-        if let kind = MarkdownDataKind(fileKind: fileKind) {
-            return .data(MarkdownDataEmbed(
-                reference: embedReference(
-                    rawTarget: trimmed,
-                    classified: classified,
-                    visibleLabel: visibleLabel,
-                    context: context
-                ),
-                kind: kind,
-                // A wiki path reads from the workspace root; the note's folder is the
-                // other place the writer may mean, tried by the loader after a miss.
-                noteFolderPath: dialect == .wiki
-                    ? workspaceNoteFolderReading(classified.parsed.path, sourceDirectory: context.sourceDirectory)
-                    : nil
-            ))
+        // Origin is an allowed workspace or owner-host file. The format's family
+        // decides the embed only after that origin check.
+        let format = ContentFormat(path: classified.path)
+        func reference() -> ResourceReference {
+            embedReference(rawTarget: trimmed, classified: classified, visibleLabel: visibleLabel, context: context)
         }
-        switch fileKind.previewCategory {
+        switch format.family {
+        case .table, .geo:
+            if let kind = format.row.flatMap(MarkdownDataKind.init(row:)) {
+                return .data(MarkdownDataEmbed(
+                    reference: reference(),
+                    kind: kind,
+                    // A wiki path reads from the workspace root; the note's folder is the
+                    // other place the writer may mean, tried by the loader after a miss.
+                    noteFolderPath: dialect == .wiki
+                        ? workspaceNoteFolderReading(classified.parsed.path, sourceDirectory: context.sourceDirectory)
+                        : nil
+                ))
+            }
         case .image:
             return .image(source: classified.path)
         case .video:
-            return .video(MarkdownVideoEmbed(reference: embedReference(
-                rawTarget: trimmed,
-                classified: classified,
-                visibleLabel: visibleLabel,
-                context: context
-            )))
+            return .video(MarkdownVideoEmbed(reference: reference()))
         case .audio:
-            return .audio(MarkdownAudioEmbed(reference: embedReference(
-                rawTarget: trimmed,
-                classified: classified,
-                visibleLabel: visibleLabel,
-                context: context
-            )))
-        case .model3D:
-            return .usdz(MarkdownUSDZEmbed(reference: embedReference(
-                rawTarget: trimmed,
-                classified: classified,
-                visibleLabel: visibleLabel,
-                context: context
-            )))
-        default:
+            return .audio(MarkdownAudioEmbed(reference: reference()))
+        case .model3d:
+            return .usdz(MarkdownUSDZEmbed(reference: reference()))
+        case .text:
             // Markdown `![]()` is image syntax. Extensionless workspace/host
             // targets stay images so byte inspection can still choose GIF/WebP/
             // SVG. Wiki `![[]]` keeps the `.md` suffix and file-link behavior.
-            if dialect == .markdown, fileKind == .plain {
+            if dialect == .markdown, format.kind == .plain {
                 return .image(source: classified.path)
             }
-            return .fileLink(fileLinkInline(
-                rawTarget: trimmed,
-                classified: classified,
-                visibleLabel: visibleLabel,
-                context: context
-            ))
+        case .document, .diagram, .html, .binary:
+            break
         }
+        return .fileLink(fileLinkInline(
+            rawTarget: trimmed,
+            classified: classified,
+            visibleLabel: visibleLabel,
+            context: context
+        ))
+    }
+
+    /// What a `datasource:` file draws as: its extension's linked row, among
+    /// the formats a data source answers (`LiveDocumentSourcePath.dataFormats`).
+    /// Any other path reads as a table, whose loader refuses it in words.
+    private static func sourceDataKind(_ file: String) -> MarkdownDataKind {
+        guard let dot = file.lastIndex(of: "."),
+              let kind = FileKindTable.row(forExtension: String(file[file.index(after: dot)...]))
+                  .flatMap(MarkdownDataKind.init(row:)),
+              let format = LiveDocumentSourcePath.Format(rawValue: kind.rawValue),
+              LiveDocumentSourcePath.dataFormats.contains(format)
+        else { return .csv }
+        return kind
     }
 
     /// A remote image loads on tap; remote media and data files are never
     /// fetched from the internet.
     private static func remoteImageOrFailClosedAV(_ source: String) -> BangEmbedOutcome {
         let typePath = URL(string: source)?.path ?? source
-        let fileKind = FileKind.detect(from: typePath)
-        guard MarkdownDataKind(fileKind: fileKind) == nil else { return .failClosed }
-        switch fileKind.previewCategory {
-        case .video, .audio, .model3D:
+        switch ContentFormat(path: typePath).family {
+        case .table, .geo, .video, .audio, .model3d:
             return .failClosed
-        default:
+        case .image, .document, .diagram, .html, .text, .binary:
             return .remoteImage(source: source)
         }
     }

@@ -28,4 +28,20 @@ struct RendererRegistryTests {
             #expect(page.map { ObjectIdentifier($0) } == expected.map { ObjectIdentifier($0) }, "\(path)")
         }
     }
+
+    /// A document or diagram renderer tells its formats apart by id, so a new
+    /// row of either family must get its own page or reader, not fall to
+    /// plain text.
+    @Test func everyDocumentAndDiagramRowHasItsOwnReader() {
+        for row in FileKindTable.rows where row.family == .document || row.family == .diagram {
+            let path = "file.\(row.extensions[0])"
+            let format = ContentFormat(path: path)
+            let renderer = RendererRegistry.renderer(for: format.family)
+            guard renderer.fileRenderer(for: format) == nil else { continue }
+            let content = renderer.readerContent(text: "x", filePath: path, format: format, resourceAccess: .empty)
+            if case .plainText = content {
+                Issue.record("\(path) reads as plain text")
+            }
+        }
+    }
 }

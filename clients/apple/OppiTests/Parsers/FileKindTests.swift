@@ -233,4 +233,17 @@ struct FileKindTableTests {
         #expect(Set(all).count == all.count)
         #expect(all.allSatisfy { $0 == $0.lowercased() && !$0.hasPrefix(".") })
     }
+
+    /// A linked row with no data kind would draw its fences and files as code
+    /// and links: every linked row is one kind, under each of its fences.
+    @Test func everyLinkedRowDrawsAsADataKind() {
+        let linked = FileKindTable.rows.filter { !$0.fences.isEmpty }
+        #expect(Set(linked.compactMap(MarkdownDataKind.init(row:))) == Set(MarkdownDataKind.allCases))
+        for row in linked {
+            #expect(MarkdownDataKind(row: row) != nil, "\(row.id)")
+            for fence in row.fences {
+                #expect(MarkdownDataKind(fence: fence) == MarkdownDataKind(row: row), "\(fence)")
+            }
+        }
+    }
 }

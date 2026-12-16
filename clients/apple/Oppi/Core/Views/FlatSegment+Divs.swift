@@ -32,7 +32,7 @@ extension FlatSegment {
                 case .dataTable(let data):
                     segments[index] = .dataTable(data.asStats)
                 case .codeBlock(let language?, let code):
-                    if let kind = MarkdownDataKind(rawValue: MarkdownFence.language(language)), kind.isTable {
+                    if let kind = MarkdownDataKind(fence: MarkdownFence.language(language)), kind.isTable {
                         segments[index] = .dataTable(.statsFence(kind, code: code))
                     }
                 default:

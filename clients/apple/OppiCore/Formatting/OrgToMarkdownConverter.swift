@@ -477,11 +477,9 @@ enum OrgToMarkdownConverter {
 
     /// Whether the reader draws a file of this path in place.
     private static func embedsInPlace(_ path: String) -> Bool {
-        let fileKind = FileKind.detect(from: path)
-        if MarkdownDataKind(fileKind: fileKind) != nil { return true }
-        switch fileKind.previewCategory {
-        case .image, .audio, .video, .model3D: return true
-        default: return false
+        switch ContentFormat(path: path).family {
+        case .table, .geo, .image, .audio, .video, .model3d: true
+        case .document, .diagram, .html, .text, .binary: false
         }
     }
 

@@ -306,9 +306,10 @@ typealias MarkdownUSDZFileProvider = (_ embed: MarkdownUSDZEmbed) async throws -
 
 /// The data a document draws in place, by fence language or file extension:
 /// a table (`csv`, `tsv`) or a map (`geojson`, `topojson`). These blocks link
-/// with the document's charts by column name; the `linked` rows of
-/// `protocol/formats.json` list the same names (`fences`) for `oppi render`
-/// (`server/src/view-check/check-view.ts`).
+/// with the document's charts by column name. A kind comes only from a
+/// `linked` row of `protocol/formats.json` (`FileKindTable.Row.fences`), the
+/// rows `oppi render` checks too (`server/src/view-check/check-view.ts`); the
+/// cases are those rows' ids.
 enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
     case csv, tsv, geojson, topojson
 
@@ -330,14 +331,16 @@ enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
 
     var isTable: Bool { presentation == .table }
 
-    init?(fileKind: FileKind) {
-        switch fileKind {
-        case .csv: self = .csv
-        case .tsv: self = .tsv
-        case .geojson: self = .geojson
-        case .topojson: self = .topojson
-        default: return nil
-        }
+    /// The kind a linked row draws as; nil for a row that does not draw in place.
+    init?(row: FileKindTable.Row) {
+        guard !row.fences.isEmpty else { return nil }
+        self.init(rawValue: row.id.rawValue)
+    }
+
+    /// The kind a fence language (`MarkdownFence.language`) draws as.
+    init?(fence language: String) {
+        guard let row = FileKindTable.row(forFence: language) else { return nil }
+        self.init(row: row)
     }
 }
 

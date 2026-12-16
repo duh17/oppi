@@ -454,7 +454,7 @@ enum FlatSegment: Sendable {
         func appendCodeSegment(language: String?, code: String, lineRange: ClosedRange<Int>?) {
             if let lang = language {
                 let fenceLanguage = MarkdownFence.language(lang)
-                if let kind = MarkdownDataKind(rawValue: fenceLanguage) {
+                if let kind = MarkdownDataKind(fence: fenceLanguage) {
                     switch kind.presentation {
                     case .map:
                         appendSegment(.geoJSONMap(.fence(kind, code: code)), lineRange: lineRange)

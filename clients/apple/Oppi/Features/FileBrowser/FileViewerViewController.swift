@@ -1079,9 +1079,10 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
                 }
                 // Bytes the reader cannot show open as an image when they are a
                 // host web page, anything else as binary.
-                let family: FormatFamily = showsAsWebString(requestedPath) ? .image : .binary
-                guard let renderer = RendererRegistry.renderer(for: family).fileRenderer(for: requestedFormat),
-                      let rendered = try await renderer.load(renderInput(api: api, path: requestedPath, preread: data))
+                let renderer: any FileRenderer.Type = showsAsWebString(requestedPath)
+                    ? ImageFileRenderer.self
+                    : BinaryFileRenderer.self
+                guard let rendered = try await renderer.load(renderInput(api: api, path: requestedPath, preread: data))
                 else { return }
                 content = .rendered(rendered, path: requestedPath)
             }

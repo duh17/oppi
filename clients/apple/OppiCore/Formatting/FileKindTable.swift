@@ -23,6 +23,9 @@ enum FileKindTable {
         let mimeType: String?
         /// The viewer loads the file's text into a web view (HTML and SVG).
         let rendersAsWebString: Bool
+        /// A linked row's fence languages: a document draws a block under one
+        /// in place (`MarkdownDataKind`). Empty for every other row.
+        let fences: [String]
 
         init(
             _ id: FormatID,
@@ -30,7 +33,8 @@ enum FileKindTable {
             _ kind: FileKind,
             family: FormatFamily,
             mimeType: String? = nil,
-            rendersAsWebString: Bool = false
+            rendersAsWebString: Bool = false,
+            fences: [String] = []
         ) {
             self.id = id
             self.extensions = extensions
@@ -38,7 +42,23 @@ enum FileKindTable {
             self.family = family
             self.mimeType = mimeType
             self.rendersAsWebString = rendersAsWebString
+            self.fences = fences
         }
+    }
+
+    private static let rowsByFence: [String: Row] = {
+        var table: [String: Row] = [:]
+        for row in rows {
+            for fence in row.fences where table[fence] == nil {
+                table[fence] = row
+            }
+        }
+        return table
+    }()
+
+    /// The linked row for a fence language as `MarkdownFence.language` reads it.
+    static func row(forFence language: String) -> Row? {
+        rowsByFence[language]
     }
 
     private static let rowsByExtension: [String: Row] = {
@@ -68,5 +88,32 @@ enum FileKindTable {
     /// Whether the viewer paints this path by loading its text into a web view.
     static func rendersAsWebString(path: String) -> Bool {
         rowsByExtension[(path as NSString).pathExtension.lowercased()]?.rendersAsWebString ?? false
+    }
+}
+
+/// A file's format as the renderers and a document's embeds see it: what
+/// `FileKind.detect` makes of it, the `protocol/formats.json` row that names
+/// it, and the family that renders it (`RendererRegistry` in the app).
+struct ContentFormat: Sendable {
+    let kind: FileKind
+    /// The extension's row, or for a `.json` file the row its content sniffs
+    /// as (GeoJSON, TopoJSON). Nil for source code, JSON and plain text.
+    let row: FileKindTable.Row?
+
+    init(path: String?, content: String? = nil) {
+        let kind = FileKind.detect(from: path, content: content)
+        let ext = ((path ?? "") as NSString).pathExtension.lowercased()
+        self.kind = kind
+        row = FileKindTable.row(forExtension: ext)
+            ?? FileKindTable.rows.first { $0.family == .geo && $0.kind == kind }
+    }
+
+    var id: FormatID? { row?.id }
+
+    /// What renders it. A row the app opens as plain text (AIFF and Ogg
+    /// audio, which it names only for players) renders as text.
+    var family: FormatFamily {
+        guard let row, row.kind != .plain else { return .text }
+        return row.family
     }
 }
