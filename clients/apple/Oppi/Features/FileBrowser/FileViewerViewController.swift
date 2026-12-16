@@ -603,6 +603,19 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
     /// Test seam: the open editor's bar items, so a test can resolve the
     /// Editor Options menu the way the menu itself does.
     var editorBarItemsForTesting: WorkspaceFileEditBarItems? { editOwner.editorPage?.barItems }
+
+    /// Test seam: awaits the in-flight content load and applies pending
+    /// property and layout updates so tests synchronize on load completion
+    /// rather than polling on a turn or wall-clock budget.
+    func waitForLoadForTesting() async {
+        while let task = loadTask {
+            await task.value
+            if loadTask == task { break }
+        }
+        updatePropertiesIfNeeded()
+        viewIfLoaded?.setNeedsLayout()
+        viewIfLoaded?.layoutIfNeeded()
+    }
 #endif
 
     private func unmountContent() {

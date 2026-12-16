@@ -252,19 +252,11 @@ struct FileBrowserReviewCommentSelectionTests {
             ),
             services: .init(apiClient: client)
         )
-        host.loadViewIfNeeded()
-        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        let window = makeTestWindow(frame: host.view.frame)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        let window = showFileViewer(host)
+        defer { hideTestWindow(window) }
 
-        let mounted = await waitForMainActorCondition {
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
-            return firstFullScreenCodeViewController(in: host) != nil
-        }
-        #expect(mounted)
+        #expect(host.isOnScreen)
+        await host.waitForLoadForTesting()
         let controller = try #require(firstFullScreenCodeViewController(in: host))
         controller.view.layoutIfNeeded()
         #expect(timelineAllTextViews(in: controller.view).contains {
@@ -288,36 +280,23 @@ struct FileBrowserReviewCommentSelectionTests {
             ),
             services: .init(apiClient: client)
         )
-        host.loadViewIfNeeded()
-        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        let window = makeTestWindow(frame: host.view.frame)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        let window = showFileViewer(host)
+        defer { hideTestWindow(window) }
 
-        var loadButton: UIButton?
-        let warned = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.view.layoutIfNeeded()
-            loadButton = button(titled: "Load File", in: host.view)
-            return loadButton != nil
-        }
-        #expect(warned, "a large text file showed no Load File")
+        #expect(host.isOnScreen)
+        await host.waitForLoadForTesting()
+        let load = try #require(button(titled: "Load File", in: host.view), "a large text file showed no Load File")
         #expect(firstFullScreenCodeViewController(in: host) == nil, "a large text file loaded before asking")
-        let load = try #require(loadButton)
         #expect(load.window === window)
         #expect(load.bounds.width > 0 && load.bounds.height > 0, "Load File has no size: \(load.frame)")
 
         load.sendActions(for: .primaryActionTriggered)
-        let loaded = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
-            guard let reader = firstFullScreenCodeViewController(in: host) else { return false }
-            reader.view.layoutIfNeeded()
-            return timelineAllTextViews(in: reader.view).contains {
-                timelineRenderedText(of: $0).contains(FileBrowserTextMountURLProtocol.needle)
-            }
-        }
-        #expect(loaded, "Load File did not show the file's text")
+        await host.waitForLoadForTesting()
+        let reader = try #require(firstFullScreenCodeViewController(in: host), "Load File did not show the file's text")
+        reader.view.layoutIfNeeded()
+        #expect(timelineAllTextViews(in: reader.view).contains {
+            timelineRenderedText(of: $0).contains(FileBrowserTextMountURLProtocol.needle)
+        }, "Load File did not show the file's text")
         #expect(button(titled: "Load File", in: host.view) == nil)
     }
 
@@ -334,7 +313,7 @@ struct FileBrowserReviewCommentSelectionTests {
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = navigation
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        defer { hideTestWindow(window) }
 
         let covered = await waitForMainActorCondition(timeout: .seconds(5)) {
             navigation.view.layoutIfNeeded()
@@ -363,13 +342,20 @@ struct FileBrowserReviewCommentSelectionTests {
         let window = makeTestWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = navigation
         window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        defer { hideTestWindow(window) }
 
-        let reading = await waitForMainActorCondition(timeout: .seconds(5)) {
+        let viewerMounted = await waitForMainActorCondition(timeout: .seconds(5)) {
             navigation.view.layoutIfNeeded()
-            return firstFullScreenCodeViewController(in: route) != nil && navigation.isNavigationBarHidden
+            return route.viewer?.isOnScreen == true
         }
-        #expect(reading, "the linked file's pushed text did not take over the bar")
+        #expect(viewerMounted, "the linked file did not mount its viewer")
+        let viewer = try #require(route.viewer)
+        await viewer.waitForLoadForTesting()
+        navigation.view.layoutIfNeeded()
+        #expect(
+            firstFullScreenCodeViewController(in: route) != nil && navigation.isNavigationBarHidden,
+            "the linked file's pushed text did not take over the bar"
+        )
         #expect(route.navigationItem.title == FileBrowserTextMountURLProtocol.fileName)
 
         ScopedLockService.shared.lock(.workspace(serverId: serverId, workspaceId: workspaceId))
@@ -398,6 +384,32 @@ struct FileBrowserReviewCommentSelectionTests {
         )
     }
 
+    private func showFileViewer(_ host: FileViewerViewController) -> UIWindow {
+        host.loadViewIfNeeded()
+        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        let window = makeTestWindow(frame: host.view.frame)
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        return window
+    }
+
+    private func presentFullScreenCover(on host: UIViewController) async -> UIViewController {
+        let cover = UIViewController()
+        cover.modalPresentationStyle = .fullScreen
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            host.present(cover, animated: false) { continuation.resume() }
+        }
+        return cover
+    }
+
+    private func dismissFullScreenCover(_ cover: UIViewController, in window: UIWindow) async {
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            cover.dismiss(animated: false) { continuation.resume() }
+        }
+        window.layoutIfNeeded()
+    }
+
     /// AVKit fullscreen from an inline Markdown video is a UIKit full-screen
     /// modal over this viewer. It disappears and appears around it, and a
     /// same-path reload rebuilt the reader, replacing every inline player.
@@ -412,36 +424,21 @@ struct FileBrowserReviewCommentSelectionTests {
             ),
             services: .init(apiClient: client)
         )
-        host.loadViewIfNeeded()
-        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        let window = makeTestWindow(frame: host.view.frame)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        let window = showFileViewer(host)
+        defer { hideTestWindow(window) }
 
-        let mounted = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
-            return firstFullScreenCodeViewController(in: host) != nil
-        }
-        #expect(mounted)
+        #expect(host.isOnScreen)
+        await host.waitForLoadForTesting()
         let reader = try #require(firstFullScreenCodeViewController(in: host))
 
-        let cover = UIViewController()
-        cover.modalPresentationStyle = .fullScreen
-        host.present(cover, animated: false)
-        let covered = await waitForMainActorCondition { host.view.window == nil }
-        #expect(covered, "full-screen modal did not take the reader out of the window")
-        cover.dismiss(animated: false)
-        let uncovered = await waitForMainActorCondition { host.view.window != nil }
-        #expect(uncovered)
+        let cover = await presentFullScreenCover(on: host)
+        #expect(host.view.window == nil, "full-screen modal did not take the reader out of the window")
+        await dismissFullScreenCover(cover, in: window)
+        #expect(host.view.window != nil)
+        #expect(host.isOnScreen)
+        await host.waitForLoadForTesting()
 
-        let kept = await waitForMainActorConditionToStayTrue(for: .seconds(1)) {
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
-            return firstFullScreenCodeViewController(in: host) === reader
-        }
-        #expect(kept, "returning from a full-screen modal remounted the file reader")
+        #expect(firstFullScreenCodeViewController(in: host) === reader, "returning from a full-screen modal remounted the file reader")
         reader.view.layoutIfNeeded()
         #expect(timelineAllTextViews(in: reader.view).contains {
             timelineRenderedText(of: $0).contains(FileBrowserTextMountURLProtocol.needle)
@@ -462,12 +459,8 @@ struct FileBrowserReviewCommentSelectionTests {
             ),
             services: .init(apiClient: client)
         )
-        host.loadViewIfNeeded()
-        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        let window = makeTestWindow(frame: host.view.frame)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        let window = showFileViewer(host)
+        defer { hideTestWindow(window) }
 
         func showsText(_ needle: String) -> Bool {
             host.view.setNeedsLayout()
@@ -479,23 +472,18 @@ struct FileBrowserReviewCommentSelectionTests {
             }
         }
 
-        let mounted = await waitForMainActorCondition(timeout: .seconds(5)) {
-            showsText("file-browser-revalidate-before")
-        }
-        #expect(mounted)
+        #expect(host.isOnScreen)
+        await host.waitForLoadForTesting()
+        #expect(showsText("file-browser-revalidate-before"))
 
-        let cover = UIViewController()
-        cover.modalPresentationStyle = .fullScreen
-        host.present(cover, animated: false)
-        let covered = await waitForMainActorCondition { host.view.window == nil }
-        #expect(covered, "full-screen modal did not take the reader out of the window")
+        let cover = await presentFullScreenCover(on: host)
+        #expect(host.view.window == nil, "full-screen modal did not take the reader out of the window")
         response.set(body: "file-browser-revalidate-after")
-        cover.dismiss(animated: false)
+        await dismissFullScreenCover(cover, in: window)
+        #expect(host.isOnScreen)
+        await host.waitForLoadForTesting()
 
-        let refreshed = await waitForMainActorCondition(timeout: .seconds(5)) {
-            showsText("file-browser-revalidate-after")
-        }
-        #expect(refreshed, "returning to the file view kept stale text after the file changed")
+        #expect(showsText("file-browser-revalidate-after"), "returning to the file view kept stale text after the file changed")
     }
 
     /// Exercise the real re-show read, not just status classification.
@@ -529,90 +517,65 @@ struct FileBrowserReviewCommentSelectionTests {
             ),
             services: .init(apiClient: client)
         )
-        host.loadViewIfNeeded()
-        host.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
-        let window = makeTestWindow(frame: host.view.frame)
-        window.rootViewController = host
-        window.makeKeyAndVisible()
-        defer { window.isHidden = true }
+        let window = showFileViewer(host)
+        defer { hideTestWindow(window) }
 
-        let mounted = await waitForMainActorCondition(timeout: .seconds(5)) {
-            host.view.setNeedsLayout()
-            host.view.layoutIfNeeded()
-            return firstFullScreenCodeViewController(in: host) != nil
-        }
-        #expect(mounted, "initial reads: \(response.requestCount)")
-        let reader = try #require(firstFullScreenCodeViewController(in: host))
-        let cover = UIViewController()
-        cover.modalPresentationStyle = .fullScreen
-        host.present(cover, animated: false)
-        let covered = await waitForMainActorCondition { host.view.window == nil }
-        #expect(covered)
+        #expect(host.isOnScreen)
+        await host.waitForLoadForTesting()
+        let reader = try #require(firstFullScreenCodeViewController(in: host), "initial reads: \(response.requestCount)")
+        let cover = await presentFullScreenCover(on: host)
+        #expect(host.view.window == nil)
         let errorBody = coded
             ? "{\"error\":\"\(message)\",\"code\":\"file_error\"}"
             : "{\"error\":\"\(message)\"}"
         response.set(body: status == 200 ? text : errorBody, status: status)
         let readsBefore = response.requestCount
-        cover.dismiss(animated: false)
-        let reRead = await waitForMainActorCondition(timeout: .seconds(5)) {
-            response.requestCount > readsBefore && host.view.window != nil
-        }
-        #expect(reRead, "re-show must actually re-read the file")
+        await dismissFullScreenCover(cover, in: window)
+        #expect(host.view.window != nil)
+        #expect(host.isOnScreen)
+        await host.waitForLoadForTesting()
+        #expect(response.requestCount > readsBefore, "re-show must actually re-read the file")
 
         if keepsReader {
-            let kept = await waitForMainActorConditionToStayTrue(for: .seconds(1)) {
-                host.view.setNeedsLayout()
-                host.view.layoutIfNeeded()
-                return firstFullScreenCodeViewController(in: host) === reader
-            }
-            #expect(kept, "a transient failure or unchanged text must not remount the reader")
+            #expect(
+                firstFullScreenCodeViewController(in: host) === reader,
+                "a transient failure or unchanged text must not remount the reader"
+            )
             reader.view.layoutIfNeeded()
             #expect(timelineAllTextViews(in: reader.view).contains {
                 timelineRenderedText(of: $0).contains(text)
             })
         } else {
-            let unavailable = await waitForMainActorCondition(timeout: .seconds(5)) {
-                host.view.setNeedsLayout()
-                host.view.layoutIfNeeded()
-                return firstFullScreenCodeViewController(in: host) == nil
-            }
-            #expect(unavailable, "definitive failure left the stale reader mounted")
-            let cleared = await waitForMainActorConditionToStayTrue(for: .seconds(1)) {
-                host.view.setNeedsLayout()
-                host.view.layoutIfNeeded()
-                return firstFullScreenCodeViewController(in: host) == nil
-                    && !timelineAllTextViews(in: host.view).contains {
-                        timelineRenderedText(of: $0).contains(text)
-                    }
-                    && !timelineAllLabels(in: host.view).contains {
-                        $0.text?.contains(text) == true
-                    }
-            }
-            #expect(cleared, "no reader or stale text may remain after \(status)")
+            #expect(firstFullScreenCodeViewController(in: host) == nil, "definitive failure left the stale reader mounted")
+            #expect(
+                !timelineAllTextViews(in: host.view).contains {
+                    timelineRenderedText(of: $0).contains(text)
+                } && !timelineAllLabels(in: host.view).contains {
+                    $0.text?.contains(text) == true
+                },
+                "no reader or stale text may remain after \(status)"
+            )
 
             // A later successful re-show must recover, rather than pinning the
             // file in a terminal unavailable state or resurrecting cached text.
-            let recoveryCover = UIViewController()
-            recoveryCover.modalPresentationStyle = .fullScreen
-            host.present(recoveryCover, animated: false)
-            let coveredAgain = await waitForMainActorCondition { host.view.window == nil }
-            #expect(coveredAgain)
+            let recoveryCover = await presentFullScreenCover(on: host)
+            #expect(host.view.window == nil)
             let freshText = "file-browser-recovered-fresh-text"
             response.set(body: freshText)
             let readsBeforeRecovery = response.requestCount
-            recoveryCover.dismiss(animated: false)
-            let recovered = await waitForMainActorCondition(timeout: .seconds(5)) {
-                host.view.setNeedsLayout()
-                host.view.layoutIfNeeded()
-                guard response.requestCount > readsBeforeRecovery,
-                      let freshReader = firstFullScreenCodeViewController(in: host),
-                      freshReader !== reader else { return false }
-                freshReader.view.layoutIfNeeded()
-                return timelineAllTextViews(in: freshReader.view).contains {
-                    timelineRenderedText(of: $0).contains(freshText)
-                }
-            }
-            #expect(recovered, "a later 200 must show fresh text after \(status)")
+            await dismissFullScreenCover(recoveryCover, in: window)
+            #expect(host.isOnScreen)
+            await host.waitForLoadForTesting()
+            #expect(response.requestCount > readsBeforeRecovery)
+            let freshReader = try #require(
+                firstFullScreenCodeViewController(in: host),
+                "a later 200 must show fresh text after \(status)"
+            )
+            #expect(freshReader !== reader, "a later 200 must mount a fresh reader after \(status)")
+            freshReader.view.layoutIfNeeded()
+            #expect(timelineAllTextViews(in: freshReader.view).contains {
+                timelineRenderedText(of: $0).contains(freshText)
+            }, "a later 200 must show fresh text after \(status)")
         }
     }
 
