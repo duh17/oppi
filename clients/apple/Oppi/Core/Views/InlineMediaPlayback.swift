@@ -555,69 +555,30 @@ private final class RasterPlaybackGate: @unchecked Sendable {
     var stopped = false
 }
 
-// MARK: - Image Preview Web Security
-
-enum ImagePreviewWebSecurity {
-    static let contentSecurityPolicy = "default-src 'none'; img-src data:; style-src 'unsafe-inline'; media-src data:"
-
-    @MainActor
-    static func makeConfiguration() -> WKWebViewConfiguration {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.mediaTypesRequiringUserActionForPlayback = .all
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        if #available(iOS 14.0, *) {
-            configuration.defaultWebpagePreferences.allowsContentJavaScript = false
-        }
-        return configuration
-    }
-}
-
 // MARK: - Animated Image Web View
 
-final class ImagePreviewNavigationBlocker: NSObject, WKNavigationDelegate {
-    var onDidFinish: (() -> Void)?
-    var onDidFail: ((any Error) -> Void)?
-
-    func webView(
-        _ webView: WKWebView,
-        decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
-    ) {
-        if HTMLContentSecurity.isCurrentFileReadURL(navigationAction.request.url) {
-            decisionHandler(.cancel)
-            return
-        }
-        decisionHandler(navigationAction.navigationType == .other ? .allow : .cancel)
-    }
-
-    // swiftlint:disable:next no_force_unwrap_production
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        onDidFinish?()
-    }
-
-    // swiftlint:disable:next no_force_unwrap_production
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        onDidFail?(error)
-    }
-
-    // swiftlint:disable:next no_force_unwrap_production
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        onDidFail?(error)
-    }
-}
-
+/// Image bytes drawn by a `SandboxWebHost` `.image` web view: loaded once the
+/// view has a window and a size, and not again for the same bytes unless asked.
 final class AnimatedImageWebContainerView: UIView {
     private let webView: ReviewCommentWKWebView
-    private let navigationBlocker = ImagePreviewNavigationBlocker()
-    private var currentSignature: Int?
-    private var loadedSignature: Int?
+    private let navigationDelegate = SandboxImageNavigationDelegate()
     private var pendingDataURLString: String?
+    private var isPendingContentLoaded = false
     private(set) var isRenderReady = false
     var onRenderStateChange: (() -> Void)?
+    /// A page that failed to load, or whose web content process ended. After
+    /// a process end the view reloads on its own; this only lets the caller
+    /// cover the page meanwhile.
+    var onLoadFailure: (() -> Void)?
+
+    /// Hides the page while the view stays in place.
+    var isRendererHidden: Bool {
+        get { webView.isHidden }
+        set { webView.isHidden = newValue }
+    }
 
     override init(frame: CGRect) {
-        self.webView = ReviewCommentWKWebView(frame: .zero, configuration: ImagePreviewWebSecurity.makeConfiguration())
+        self.webView = SandboxWebHost.makeWebView(.image, ReviewCommentWKWebView.init(frame:configuration:))
         super.init(frame: frame)
         setupViews()
     }
@@ -650,18 +611,27 @@ final class AnimatedImageWebContainerView: UIView {
         setRenderReady(true)
     }
 
+    var webViewForTesting: WKWebView { webView }
+
+    /// Loads the current bytes again, now if the view can draw, else once it can.
+    func reload() {
+        isPendingContentLoaded = false
+        loadPendingContentIfReady()
+    }
+
+    /// Forgets the bytes, so the next `apply` loads even if they match.
+    func clear() {
+        isPendingContentLoaded = false
+        pendingDataURLString = nil
+        setRenderReady(false)
+    }
+
     func apply(dataURLString: String) {
-        var hasher = Hasher()
-        hasher.combine(dataURLString.count)
-        hasher.combine(dataURLString.prefix(128))
-        hasher.combine(dataURLString.suffix(128))
-        let signature = hasher.finalize()
-        guard signature != currentSignature else {
+        guard dataURLString != pendingDataURLString else {
             loadPendingContentIfReady()
             return
         }
-        currentSignature = signature
-        loadedSignature = nil
+        isPendingContentLoaded = false
         pendingDataURLString = dataURLString
         setRenderReady(false)
         loadPendingContentIfReady()
@@ -680,12 +650,11 @@ final class AnimatedImageWebContainerView: UIView {
               webView.bounds.width > 0,
               webView.bounds.height > 0,
               let dataURLString = pendingDataURLString,
-              let currentSignature,
-              loadedSignature != currentSignature else {
+              !isPendingContentLoaded else {
             return
         }
 
-        loadedSignature = currentSignature
+        isPendingContentLoaded = true
         setRenderReady(false)
         webView.loadHTMLString(Self.makeHTML(dataURLString: dataURLString), baseURL: nil)
     }
@@ -696,7 +665,7 @@ final class AnimatedImageWebContainerView: UIView {
         <html>
         <head>
           <meta name=\"viewport\" content=\"width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover\">
-          <meta http-equiv="Content-Security-Policy" content="\(ImagePreviewWebSecurity.contentSecurityPolicy)">
+          <meta http-equiv="Content-Security-Policy" content="\(SandboxWebHost.contentSecurityPolicy(for: .image))">
           <style>
             html, body {
               margin: 0;
@@ -742,15 +711,23 @@ final class AnimatedImageWebContainerView: UIView {
         webView.scrollView.backgroundColor = .clear
         webView.scrollView.contentInsetAdjustmentBehavior = .never
         webView.isUserInteractionEnabled = false
-        webView.navigationDelegate = navigationBlocker
-        navigationBlocker.onDidFinish = { [weak self] in
+        webView.navigationDelegate = navigationDelegate
+        navigationDelegate.onDidFinish = { [weak self] in
             self?.setRenderReady(true)
         }
-        navigationBlocker.onDidFail = { [weak self] _ in
+        navigationDelegate.onDidFail = { [weak self] _ in
             self?.setRenderReady(false)
+            self?.onLoadFailure?()
         }
-        if #available(iOS 16.4, *) {
-            webView.isInspectable = false
+        navigationDelegate.onWebContentProcessDidTerminate = { [weak self] in
+            guard let self else { return }
+            // Implementing this callback turns off WebKit's own reload, so
+            // the view reloads for every caller. The caller hears first so it
+            // can cover the page; a `reload()` it makes counts as this one.
+            setRenderReady(false)
+            isPendingContentLoaded = false
+            onLoadFailure?()
+            loadPendingContentIfReady()
         }
 
         addSubview(webView)

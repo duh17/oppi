@@ -73,64 +73,6 @@ final class HTMLContentTracker {
     }
 }
 
-// MARK: - HTML Security
-
-enum HTMLContentSecurity {
-    static let contentSecurityPolicy = "default-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; img-src data: blob:; media-src data: blob:; font-src data: blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'none'; child-src 'none'; frame-src 'none'; object-src 'none'; worker-src 'none'"
-
-    @MainActor
-    static func makeConfiguration() -> WKWebViewConfiguration {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.mediaTypesRequiringUserActionForPlayback = .all
-        configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
-        return configuration
-    }
-
-    static func injectContentSecurityPolicy(into html: String) -> String {
-        let metaTag = "<meta http-equiv=\"Content-Security-Policy\" content=\"\(contentSecurityPolicy)\">"
-
-        if let headRange = html.range(of: "<head\\b[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-            var secured = html
-            secured.insert(contentsOf: metaTag, at: headRange.upperBound)
-            return secured
-        }
-
-        if let htmlRange = html.range(of: "<html\\b[^>]*>", options: [.regularExpression, .caseInsensitive]) {
-            var secured = html
-            secured.insert(contentsOf: "<head>\(metaTag)</head>", at: htmlRange.upperBound)
-            return secured
-        }
-
-        return "<head>\(metaTag)</head>\(html)"
-    }
-
-    static func allowsEmbeddedNavigation(to url: URL?) -> Bool {
-        guard let scheme = url?.scheme?.lowercased() else { return true }
-        return scheme == "about" || scheme == "data" || scheme == "blob"
-    }
-
-    static func isHTTPURL(_ url: URL?) -> Bool {
-        guard let scheme = url?.scheme?.lowercased() else { return false }
-        return scheme == "http" || scheme == "https"
-    }
-
-    /// Authenticated current-file routes (`/files/current` and its sidecars,
-    /// media-info and media-artwork companions) must never be URL-loaded by
-    /// WKWebView.
-    static func isCurrentFileReadURL(_ url: URL?) -> Bool {
-        guard let url, isHTTPURL(url) else { return false }
-        return [
-            "/files/current",
-            "/files/current/sidecars",
-            "/files/current/media-info",
-            "/files/current/media-artwork",
-        ].contains { route in
-            url.path == route || url.path.hasSuffix(route)
-        }
-    }
-}
-
 enum HostFilePreviewWebViewLoadMode: Equatable {
     case htmlString
     case none
@@ -152,9 +94,9 @@ enum HostFilePreviewPolicy {
 
 /// Single canonical UIView for rendering HTML strings via WKWebView.
 ///
-/// Used directly by UIKit callers. All WKWebView configuration, navigation
-/// blocking, popup blocking, and process termination recovery live here — no
-/// duplication.
+/// Used directly by UIKit callers. The web view is a `SandboxWebHost`
+/// `.document` one, whose decisions this view applies; link routing and
+/// process termination recovery live here.
 ///
 /// Defers `loadHTMLString` until the view has a window AND a non-zero frame.
 /// Checks both `didMoveToWindow` and `layoutSubviews` — whichever fires last
@@ -171,8 +113,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
     var annotateAvailability: ReaderAnnotateAvailability { isRenderReady ? .ready : .loading }
 
     init(htmlString: String) {
-        let wv = ReviewCommentWKWebView(frame: .zero, configuration: HTMLContentSecurity.makeConfiguration())
-        wv.isInspectable = false
+        let wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
         wv.allowsBackForwardNavigationGestures = false
         wv.scrollView.contentInsetAdjustmentBehavior = .always
         wv.isOpaque = false
@@ -191,8 +132,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         reviewCommentRouter: ReviewCommentSelectionRouter?,
         sourceContext: ReviewCommentSourceContext?
     ) {
-        let wv = ReviewCommentWKWebView(frame: .zero, configuration: HTMLContentSecurity.makeConfiguration())
-        wv.isInspectable = false
+        let wv = SandboxWebHost.makeWebView(.document, ReviewCommentWKWebView.init(frame:configuration:))
         wv.allowsBackForwardNavigationGestures = false
         wv.scrollView.contentInsetAdjustmentBehavior = .always
         wv.isOpaque = false
@@ -223,7 +163,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         ])
 
         // Queue for loading — will fire when view is ready.
-        let secured = HTMLContentSecurity.injectContentSecurityPolicy(into: htmlString)
+        let secured = SandboxWebHost.injectContentSecurityPolicy(into: htmlString)
         pickController.setLoadedSource(secured)
         pickController.attach(to: self)
         contentTracker.setContent(secured)
@@ -252,7 +192,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
 
     /// Load new HTML content. Loads immediately if ready, otherwise deferred.
     func load(_ htmlString: String) {
-        let secured = HTMLContentSecurity.injectContentSecurityPolicy(into: htmlString)
+        let secured = SandboxWebHost.injectContentSecurityPolicy(into: htmlString)
         pickController.setLoadedSource(secured)
         if let html = contentTracker.setContent(secured) {
             setRenderReady(false)
@@ -313,20 +253,19 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
-        if HTMLContentSecurity.isCurrentFileReadURL(navigationAction.request.url) {
-            decisionHandler(.cancel)
-            return
-        }
-        if HTMLContentSecurity.allowsEmbeddedNavigation(to: navigationAction.request.url) {
+        switch SandboxWebHost.navigationDecision(
+            .document,
+            url: navigationAction.request.url,
+            navigationType: navigationAction.navigationType
+        ) {
+        case .allow:
             decisionHandler(.allow)
-            return
-        }
-        if HTMLContentSecurity.isHTTPURL(navigationAction.request.url),
-           navigationAction.navigationType != .other,
-           let url = navigationAction.request.url {
+        case .cancel:
+            decisionHandler(.cancel)
+        case .openExternally(let url):
             AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
+            decisionHandler(.cancel)
         }
-        decisionHandler(.cancel)
     }
 
     func webView(
@@ -335,11 +274,7 @@ final class HTMLRenderView: UIView, WKNavigationDelegate, ReaderBody {
         for navigationAction: WKNavigationAction,
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
-        if HTMLContentSecurity.isCurrentFileReadURL(navigationAction.request.url) {
-            return nil
-        }
-        if HTMLContentSecurity.isHTTPURL(navigationAction.request.url),
-           let url = navigationAction.request.url {
+        if let url = SandboxWebHost.newWindowLink(for: navigationAction.request.url) {
             AppRootEnvironment.near(webView)?.opener.follow(.webLink(url))
         }
         return nil

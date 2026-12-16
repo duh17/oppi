@@ -956,11 +956,10 @@ enum FileShareService {
     /// static images in a library-agnostic pass before PDF capture.
     private static func renderHTMLToPDF(_ source: String) async -> Data {
         let layoutWidth = textLayoutWidth
-        let config = HTMLContentSecurity.makeConfiguration()
-
-        let webView = WKWebView(
+        let webView = SandboxWebHost.makeWebView(
+            .document,
             frame: CGRect(x: 0, y: 0, width: layoutWidth, height: 1),
-            configuration: config
+            WKWebView.init(frame:configuration:)
         )
         webView.isOpaque = false
 
@@ -969,7 +968,7 @@ enum FileShareService {
             let delegate = PDFNavigationDelegate(continuation: continuation)
             webView.navigationDelegate = delegate
             objc_setAssociatedObject(webView, &PDFNavigationDelegate.associatedKey, delegate, .OBJC_ASSOCIATION_RETAIN)
-            webView.loadHTMLString(HTMLContentSecurity.injectContentSecurityPolicy(into: source), baseURL: nil)
+            webView.loadHTMLString(SandboxWebHost.injectContentSecurityPolicy(into: source), baseURL: nil)
         }
 
         guard loaded else { return Data() }
@@ -1374,7 +1373,13 @@ private final class PDFNavigationDelegate: NSObject, WKNavigationDelegate {
         decidePolicyFor navigationAction: WKNavigationAction,
         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
     ) {
-        decisionHandler(HTMLContentSecurity.allowsEmbeddedNavigation(to: navigationAction.request.url) ? .allow : .cancel)
+        // Off screen, a link has nowhere to open: anything but a local load is cancelled.
+        let decision = SandboxWebHost.navigationDecision(
+            .document,
+            url: navigationAction.request.url,
+            navigationType: navigationAction.navigationType
+        )
+        decisionHandler(decision == .allow ? .allow : .cancel)
     }
 
     func webView(

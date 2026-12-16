@@ -72,13 +72,14 @@ final class NativeMarkdownImageView: UIView {
     private let remotePromptLabel = UILabel()
     private let remoteLoadButton = UIButton(type: .system)
 
-    /// Web view for SVG. GIF and APNG play on the image view.
+    /// Web renderer for SVG. GIF and APNG play on the image view.
     /// Created lazily so raster-only messages do not pay for WKWebView.
-    private var svgWebView: ReviewCommentWKWebView?
+    private var svgRenderer: AnimatedImageWebContainerView?
     private var svgTapOverlay: UIControl?
-    private let svgHTMLTracker = HTMLContentTracker()
     private var svgPreviewData: Data?
     private var svgPreviewMimeType: String?
+    /// `svgPreviewData` as the data URL the renderer draws, encoded once.
+    private var svgDataURL: String?
     private var animatedRasterData: Data?
     private var animatedRasterMimeType: String?
     private let animatedRasterPlayback = InlineAnimatedRasterPlayback()
@@ -253,8 +254,8 @@ final class NativeMarkdownImageView: UIView {
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleTap))
         imageView.addGestureRecognizer(tapGesture)
 
-        // SVG web view constraints are deferred until the view is lazily created.
-        // See ensureSVGWebView().
+        // SVG renderer constraints are deferred until the view is lazily created.
+        // See ensureSVGRenderer().
 
         // Start with loading placeholder height so stack view allocates space.
         let hc = heightAnchor.constraint(equalToConstant: Self.loadingPlaceholderHeight)
@@ -299,10 +300,9 @@ final class NativeMarkdownImageView: UIView {
     override func didMoveToWindow() {
         super.didMoveToWindow()
         if window == nil {
-            svgHTMLTracker.markNotReady()
             // Detach can drop the WKWebView bitmap without a process-termination
             // callback. Force the same reload that callback uses when we return.
-            svgHTMLTracker.markProcessTerminated()
+            svgRenderer?.reload()
             animatedRasterPlayback.stop()
             return
         }
@@ -426,10 +426,13 @@ final class NativeMarkdownImageView: UIView {
             usesCanonicalLoadingForCurrentRequest = false
             svgPreviewData = nil
             svgPreviewMimeType = nil
+            svgDataURL = nil
             animatedRasterData = nil
             animatedRasterMimeType = nil
             animatedRasterPlayback.stop()
-            svgHTMLTracker.resetLoadedContent()
+            // The next SVG waits for a fresh navigation before it shows, even
+            // when its bytes match the last one.
+            svgRenderer?.clear()
             #if DEBUG
             debugPixelReservedHeightForTesting = nil
             #endif
@@ -1078,8 +1081,7 @@ final class NativeMarkdownImageView: UIView {
         imageView.isHidden = true
         errorLabel.isHidden = true
         hideRemotePrompt()
-        svgWebView?.isHidden = true
-        svgTapOverlay?.isHidden = true
+        hideSVGRenderer()
     }
 
     private func showRemoteLoadPrompt(alt: String) {
@@ -1096,8 +1098,7 @@ final class NativeMarkdownImageView: UIView {
         altLabel.isHidden = true
         imageView.isHidden = true
         errorLabel.isHidden = true
-        svgWebView?.isHidden = true
-        svgTapOverlay?.isHidden = true
+        hideSVGRenderer()
         remotePromptStack.isHidden = false
     }
 
@@ -1119,8 +1120,7 @@ final class NativeMarkdownImageView: UIView {
         imageView.isHidden = true
         errorLabel.isHidden = true
         hideRemotePrompt()
-        svgWebView?.isHidden = true
-        svgTapOverlay?.isHidden = true
+        hideSVGRenderer()
         animatedRasterPlayback.stop()
     }
 
@@ -1129,8 +1129,7 @@ final class NativeMarkdownImageView: UIView {
         altLabel.isHidden = true
         errorLabel.isHidden = true
         hideRemotePrompt()
-        svgWebView?.isHidden = true
-        svgTapOverlay?.isHidden = true
+        hideSVGRenderer()
 
         applyFittedDisplayHeight(width: image.size.width, height: image.size.height)
 
@@ -1153,10 +1152,10 @@ final class NativeMarkdownImageView: UIView {
         altLabel.isHidden = true
         errorLabel.isHidden = true
         hideRemotePrompt()
-        svgWebView?.isHidden = true
-        svgTapOverlay?.isHidden = true
+        hideSVGRenderer()
         svgPreviewData = nil
         svgPreviewMimeType = nil
+        svgDataURL = nil
 
         animatedRasterData = data
         animatedRasterMimeType = mimeType
@@ -1173,8 +1172,8 @@ final class NativeMarkdownImageView: UIView {
     }
 
     /// Commit web-rendered image geometry and retain prepared data. Runway
-    /// probes stop here: WKWebView is created and loaded only after a real
-    /// display cell activates this view.
+    /// probes stop here: the web renderer is created and loaded only after a
+    /// real display cell activates this view.
     private func showSVGLoadedState(
         data: Data,
         mimeType: String,
@@ -1193,6 +1192,7 @@ final class NativeMarkdownImageView: UIView {
 
         svgPreviewData = data
         svgPreviewMimeType = mimeType
+        svgDataURL = "data:\(mimeType);base64,\(data.base64EncodedString())"
         publishPreparedGeometry()
         if preparesForDisplay {
             activatePreparedDisplay()
@@ -1202,101 +1202,44 @@ final class NativeMarkdownImageView: UIView {
     /// Called when a prepared runway view moves into a real collection cell.
     func activatePreparedDisplay() {
         preparesForDisplay = true
-        guard let data = svgPreviewData,
-              let mimeType = svgPreviewMimeType else { return }
-        let webView = ensureSVGWebView()
-        queueSVGHTML(makeSVGHTML(data: data, mimeType: mimeType), in: webView)
-        flushSVGIfReady()
+        guard let svgDataURL else { return }
+        // The renderer loads once it has a window and a size, and does not
+        // reload bytes it already shows unless asked to (`reload()`).
+        ensureSVGRenderer().apply(dataURLString: svgDataURL)
     }
 
-    /// Create an HTML document that embeds image data for WKWebView rendering.
-    /// Uses a data URI via `<img>` for simplicity and consistency with
-    /// `AnimatedImageWebContainerView`.
-    private func makeSVGHTML(data: Data, mimeType: String) -> String {
-        let base64 = data.base64EncodedString()
-        return """
-        <!doctype html>
-        <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
-          <meta http-equiv="Content-Security-Policy" content="\(ImagePreviewWebSecurity.contentSecurityPolicy)">
-          <style>
-            html, body {
-              margin: 0; padding: 0;
-              background: transparent;
-              overflow: hidden;
-              width: 100%; height: 100%;
-            }
-            body {
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            }
-            img {
-              display: block;
-              max-width: 100%;
-              max-height: 100%;
-              width: 100%;
-              height: auto;
-            }
-          </style>
-        </head>
-        <body>
-          <img src="data:\(mimeType);base64,\(base64)" />
-        </body>
-        </html>
-        """
-    }
-
-    private func flushSVGIfReady() {
-        guard let webView = svgWebView else { return }
-        guard canLoadSVGHTML(in: webView) else {
-            svgHTMLTracker.markNotReady()
-            return
-        }
-        if let html = svgHTMLTracker.markReady() {
-            beginSVGHTMLLoad(html, in: webView)
-        }
-    }
-
-    private func queueSVGHTML(_ html: String, in webView: ReviewCommentWKWebView) {
-        let canLoad = canLoadSVGHTML(in: webView)
-        if !canLoad {
-            svgHTMLTracker.markNotReady()
-        }
-        if let html = svgHTMLTracker.setContent(html) {
-            beginSVGHTMLLoad(html, in: webView)
-            return
-        }
-        if canLoad, let html = svgHTMLTracker.markReady() {
-            beginSVGHTMLLoad(html, in: webView)
-        }
-    }
-
-    private func beginSVGHTMLLoad(_ html: String, in webView: ReviewCommentWKWebView) {
-        // A reload of an already painted view must not cover it. Hiding here
-        // used to stick when the tracker suppressed the reload, and a hidden
-        // reload after window return can also fail to finish.
-        if webView.isHidden {
-            ensureSVGTapOverlay().isHidden = true
-        }
-        webView.loadHTMLString(html, baseURL: nil)
-    }
-
-    private func canLoadSVGHTML(in webView: ReviewCommentWKWebView) -> Bool {
-        window != nil
-            && bounds.width > 0
-            && bounds.height > 0
-            && webView.bounds.width > 0
-            && webView.bounds.height > 0
-    }
-
-    private func ensureSVGTapOverlay() -> UIControl {
-        if let existing = svgTapOverlay {
+    /// Lazily create the image-profile web renderer for SVG and its tap
+    /// overlay, both hidden until the first page finishes.
+    private func ensureSVGRenderer() -> AnimatedImageWebContainerView {
+        if let existing = svgRenderer {
             return existing
         }
+        let renderer = AnimatedImageWebContainerView()
+        renderer.translatesAutoresizingMaskIntoConstraints = false
+        // The tap overlay takes taps; with the page hidden, touches reach the
+        // controls beneath (the remote image prompt).
+        renderer.isUserInteractionEnabled = false
+        renderer.isRendererHidden = true
+        renderer.onRenderStateChange = { [weak self, weak renderer] in
+            // A reload of an already painted view must not cover it: only a
+            // finished page changes what shows. A failed one recovers below.
+            guard let self, renderer?.isRenderReady == true else { return }
+            self.finishSVGWebLoad()
+        }
+        renderer.onLoadFailure = { [weak self] in
+            self?.recoverSVGWebLoad()
+        }
+        addSubview(renderer)
+        NSLayoutConstraint.activate([
+            renderer.topAnchor.constraint(equalTo: mediaGuide.topAnchor),
+            renderer.leadingAnchor.constraint(equalTo: mediaGuide.leadingAnchor),
+            renderer.trailingAnchor.constraint(equalTo: mediaGuide.trailingAnchor),
+            renderer.bottomAnchor.constraint(equalTo: mediaGuide.bottomAnchor),
+        ])
+        svgRenderer = renderer
 
         let overlay = UIControl()
+        overlay.isHidden = true
         overlay.translatesAutoresizingMaskIntoConstraints = false
         overlay.backgroundColor = .clear
         overlay.isUserInteractionEnabled = true
@@ -1312,39 +1255,12 @@ final class NativeMarkdownImageView: UIView {
             overlay.bottomAnchor.constraint(equalTo: mediaGuide.bottomAnchor),
         ])
         svgTapOverlay = overlay
-        return overlay
+        return renderer
     }
 
-    /// Lazily create and configure the WKWebView for SVG rendering.
-    private func ensureSVGWebView() -> ReviewCommentWKWebView {
-        if let existing = svgWebView {
-            return existing
-        }
-        let webView = ReviewCommentWKWebView(frame: .zero, configuration: ImagePreviewWebSecurity.makeConfiguration())
-        webView.translatesAutoresizingMaskIntoConstraints = false
-        webView.isOpaque = false
-        webView.backgroundColor = .clear
-        webView.scrollView.isScrollEnabled = false
-        webView.scrollView.backgroundColor = .clear
-        webView.navigationDelegate = self
-        let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleSVGTap))
-        tapGesture.cancelsTouchesInView = false
-        webView.addGestureRecognizer(tapGesture)
-        if #available(iOS 16.4, *) {
-            webView.isInspectable = false
-        }
-        webView.isHidden = true
-
-        addSubview(webView)
-        NSLayoutConstraint.activate([
-            webView.topAnchor.constraint(equalTo: mediaGuide.topAnchor),
-            webView.leadingAnchor.constraint(equalTo: mediaGuide.leadingAnchor),
-            webView.trailingAnchor.constraint(equalTo: mediaGuide.trailingAnchor),
-            webView.bottomAnchor.constraint(equalTo: mediaGuide.bottomAnchor),
-        ])
-
-        svgWebView = webView
-        return webView
+    private func hideSVGRenderer() {
+        svgRenderer?.isRendererHidden = true
+        svgTapOverlay?.isHidden = true
     }
 
     private func showSVGLoadingWebState() {
@@ -1357,8 +1273,7 @@ final class NativeMarkdownImageView: UIView {
         errorLabel.isHidden = true
         imageView.isHidden = true
         hideRemotePrompt()
-        svgWebView?.isHidden = true
-        svgTapOverlay?.isHidden = true
+        hideSVGRenderer()
         isHidden = false
     }
 
@@ -1369,7 +1284,7 @@ final class NativeMarkdownImageView: UIView {
         errorLabel.isHidden = true
         hideRemotePrompt()
         imageView.isHidden = true
-        svgWebView?.isHidden = false
+        svgRenderer?.isRendererHidden = false
         svgTapOverlay?.isHidden = false
         backgroundColor = .clear
         configureLoadedAccessibility()
@@ -1378,8 +1293,7 @@ final class NativeMarkdownImageView: UIView {
     private func recoverSVGWebLoad() {
         guard svgPreviewData != nil else { return }
         showSVGLoadingWebState()
-        svgHTMLTracker.markProcessTerminated()
-        flushSVGIfReady()
+        svgRenderer?.reload()
     }
 
     private func showErrorState(alt: String) {
@@ -1402,8 +1316,7 @@ final class NativeMarkdownImageView: UIView {
         altLabel.isHidden = true
         imageView.isHidden = true
         hideRemotePrompt()
-        svgWebView?.isHidden = true
-        svgTapOverlay?.isHidden = true
+        hideSVGRenderer()
 
         let palette = ThemeRuntimeState.currentPalette()
         errorLabel.textColor = palette.ui.comment
@@ -1564,12 +1477,12 @@ extension NativeMarkdownImageView {
 
     var debugWebRendererSettledForTesting: Bool {
         guard svgPreviewData != nil,
-              let svgWebView else { return false }
-        return !svgWebView.isLoading && !svgWebView.isHidden
+              let webView = svgRenderer?.webViewForTesting else { return false }
+        return !webView.isLoading && !webView.isHidden
     }
 
     var debugWebRendererForTesting: WKWebView? {
-        svgWebView
+        svgRenderer?.webViewForTesting
     }
 
     var debugDataPreviewTapTargetForTesting: UIControl? {
@@ -1584,7 +1497,7 @@ extension NativeMarkdownImageView {
     var debugHasPreparedArtifactForTesting: Bool {
         imageView.image != nil || svgPreviewData != nil
     }
-    var debugHasSVGWebViewForTesting: Bool { svgWebView != nil }
+    var debugHasSVGWebViewForTesting: Bool { svgRenderer != nil }
     var debugIsSVGArtifactForTesting: Bool {
         svgPreviewData != nil && svgPreviewMimeType == "image/svg+xml"
     }
@@ -1602,39 +1515,6 @@ extension NativeMarkdownImageView {
     }
 }
 #endif
-
-extension NativeMarkdownImageView: WKNavigationDelegate {
-    func webView(
-        _ webView: WKWebView,
-        decidePolicyFor navigationAction: WKNavigationAction,
-        decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
-    ) {
-        if HTMLContentSecurity.isCurrentFileReadURL(navigationAction.request.url) {
-            decisionHandler(.cancel)
-            return
-        }
-        decisionHandler(navigationAction.navigationType == .other ? .allow : .cancel)
-    }
-
-    // swiftlint:disable:next no_force_unwrap_production
-    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        finishSVGWebLoad()
-    }
-
-    // swiftlint:disable:next no_force_unwrap_production
-    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: any Error) {
-        recoverSVGWebLoad()
-    }
-
-    // swiftlint:disable:next no_force_unwrap_production
-    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: any Error) {
-        recoverSVGWebLoad()
-    }
-
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-        recoverSVGWebLoad()
-    }
-}
 
 enum RemoteMarkdownImagePolicy {
     enum Decision: Equatable {
