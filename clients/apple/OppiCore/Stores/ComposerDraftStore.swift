@@ -445,6 +445,33 @@ final class ComposerDraftStore {
         try? FileManager.default.removeItem(at: url)
     }
 
+    /// The local home's dictation text: one protected plain-text file beside the
+    /// composer drafts, kept across launches.
+    static func localDictationFileURL(fileManager: FileManager = .default) -> URL {
+        AppLibrary.applicationSupport(fileManager: fileManager)
+            .appending(path: "ComposerDrafts", directoryHint: .isDirectory)
+            .appending(path: "local-dictation.txt", directoryHint: .notDirectory)
+    }
+
+    /// Empty when there is no file. Throws when the file exists but cannot be
+    /// read (the device is locked), so the caller never saves over it.
+    static func localDictation(at url: URL) throws -> String {
+        do {
+            return String(decoding: try Data(contentsOf: url), as: UTF8.self)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return ""
+        }
+    }
+
+    /// Empty text removes the file.
+    static func saveLocalDictation(_ text: String, at url: URL) throws {
+        guard !text.isEmpty else {
+            try? FileManager.default.removeItem(at: url)
+            return
+        }
+        try writeProtectedComposerDraftData(Data(text.utf8), to: url)
+    }
+
     private static let quickSessionDraftKey = ComposerDraftKey(
         serverID: "__oppi_local__",
         workspaceID: "__quick_session__",

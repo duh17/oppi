@@ -203,6 +203,8 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     private var choiceButtons: [(cta: OnboardingIdlePairingCTA, button: UIButton)] = []
     private let helpButton = UIButton(configuration: .plain())
     private let leaveButton = UIButton(configuration: .plain())
+    /// First run only: Oppi without a computer (`AppState.chooseLocalMode`).
+    private let localButton = UIButton(configuration: .plain())
 
     /// `canScan` defaults to whether this device can scan; screenshot previews
     /// pass true, since the simulator has no camera.
@@ -284,6 +286,7 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             String(localized: "How to set up the server"),
             color: colors.blue
         )
+        localButton.configuration = Self.localConfiguration(colors: colors)
         applyLeaveButton(colors: colors)
         applyPhase(colors: colors)
     }
@@ -355,6 +358,14 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             button.addAction(UIAction { [weak self] _ in self?.activate(cta) }, for: .primaryActionTriggered)
             choicesStack.addArrangedSubview(button)
             choiceButtons.append((cta, button))
+        }
+        if mode == .initial {
+            localButton.accessibilityIdentifier = "onboarding.local"
+            localButton.accessibilityHint = String(
+                localized: "Use dictation on this device now. You can connect a computer later."
+            )
+            localButton.addAction(UIAction { [weak self] _ in self?.continueWithoutComputer() }, for: .primaryActionTriggered)
+            choicesStack.addArrangedSubview(localButton)
         }
 
         helpButton.accessibilityIdentifier = "onboarding.setupHelp"
@@ -517,6 +528,35 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         return configuration
     }
 
+    /// A text button in the body font, like Enter manually above it, with a
+    /// caption that says what you get.
+    private static func localConfiguration(colors: ComposerThemeColors) -> UIButton.Configuration {
+        var configuration = UIButton.Configuration.plain()
+        configuration.title = String(localized: "Continue Without a Computer")
+        configuration.subtitle = String(localized: "Dictation on this device only")
+        configuration.titleAlignment = .center
+        configuration.titlePadding = 2
+        configuration.baseForegroundColor = colors.blue
+        configuration.buttonSize = .large
+        configuration.titleLineBreakMode = .byWordWrapping
+        configuration.subtitleLineBreakMode = .byWordWrapping
+        let font = UIFont.scaled(.body)
+        let captionFont = UIFont.scaled(.footnote)
+        let captionColor = colors.comment
+        configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = font
+            return outgoing
+        }
+        configuration.subtitleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var outgoing = incoming
+            outgoing.font = captionFont
+            outgoing.foregroundColor = captionColor
+            return outgoing
+        }
+        return configuration
+    }
+
     private static func linkConfiguration(_ title: String, color: UIColor) -> UIButton.Configuration {
         var configuration = UIButton.Configuration.plain()
         configuration.title = title
@@ -575,6 +615,7 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
     /// Computer set-up already saved the server it paired. Show the same
     /// success beat as QR and manual pairing, then leave onboarding.
     fileprivate func completeComputerSetup() {
+        commitPairingFromLocalHome()
         if let computerSetupScreen {
             Router.finish(computerSetupScreen)
         }
@@ -583,6 +624,13 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
             try? await Task.sleep(for: .milliseconds(600))
             self?.leaveOnboardingAfterPair()
         }
+    }
+
+    private func continueWithoutComputer() {
+        pairingGeneration &+= 1
+        pairingTask?.cancel()
+        pairingTask = nil
+        root.navigation.app.chooseLocalMode()
     }
 
     private func openSetupGuide() {
@@ -600,6 +648,15 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
         case .addServer:
             finishAddServer()
         }
+    }
+
+    /// A pairing from the local home commits once its server is saved and
+    /// connected: the root opens the shell under this sheet, so a swipe-down
+    /// during the Connected beat lands there too. A pairing whose connection
+    /// fails closed never gets here, and the local home stays.
+    private func commitPairingFromLocalHome() {
+        guard mode == .addServer, root.navigation.app.localModeChosen, root.navigation.app.showOnboarding else { return }
+        root.navigation.app.showOnboarding = false
     }
 
     private func leaveOnboardingAfterPair() {
@@ -667,6 +724,8 @@ final class OnboardingViewController: UIViewController, RouterModalContainer {
                     await BiometricService.shared.confirmTrust(request, from: self)
                 }
             )
+            // Saved and connected, whatever happens to this sheet next.
+            commitPairingFromLocalHome()
             // A newer attempt only takes over the UI; this pairing is saved.
             guard generation == pairingGeneration, !Task.isCancelled else { return }
             // A newer picker selection owns navigation, even if this pairing succeeded.

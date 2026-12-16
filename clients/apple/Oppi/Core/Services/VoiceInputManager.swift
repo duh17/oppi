@@ -27,11 +27,12 @@ struct VoiceComposerOwner: Equatable, Sendable {
         case standalone
     }
 
-    let serverId: String
+    /// Nil for the local home's dictation, which has no server.
+    let serverId: String?
     let kind: Kind
     let workspaceId: String?
 
-    init(serverId: String, kind: Kind, workspaceId: String? = nil) {
+    init(serverId: String?, kind: Kind, workspaceId: String? = nil) {
         self.serverId = serverId
         self.kind = kind
         self.workspaceId = workspaceId
@@ -934,6 +935,12 @@ final class VoiceInputManager {
     ) -> Int {
         let owner = VoiceComposerOwner(serverId: serverId, kind: .standalone, workspaceId: workspaceId)
         return claimComposer(owner, credentials: credentials, connection: connection)
+    }
+
+    /// The local home's composer: no server, so takes run on-device and fetch no dictionary.
+    @discardableResult
+    func beginLocalComposer() -> Int {
+        claimComposer(VoiceComposerOwner(serverId: nil, kind: .standalone), credentials: nil, connection: nil)
     }
 
     func endComposer(generation: Int) {

@@ -73,10 +73,27 @@ struct SceneNavigationShellRoutingTests {
     }
 
     @Test func launchShowsOnboardingOnlyAfterAnEmptySuccessfulLoad() {
-        #expect(AppLaunchPairingPolicy.route(loadState: .loaded, pairedServerCount: 0) == .onboarding)
-        #expect(AppLaunchPairingPolicy.route(loadState: .unavailable, pairedServerCount: 0) == .keepResolving)
-        #expect(AppLaunchPairingPolicy.route(loadState: .unloaded, pairedServerCount: 0) == .keepResolving)
-        #expect(AppLaunchPairingPolicy.route(loadState: .loaded, pairedServerCount: 2) == .pairedShell)
+        func route(_ state: ServerStore.LoadState, servers: Int, local: Bool = false) -> AppLaunchRoute {
+            AppLaunchPairingPolicy.route(loadState: state, pairedServerCount: servers, localModeChosen: local)
+        }
+        #expect(route(.loaded, servers: 0) == .onboarding)
+        #expect(route(.unavailable, servers: 0) == .keepResolving)
+        #expect(route(.unloaded, servers: 0) == .keepResolving)
+        #expect(route(.loaded, servers: 2) == .pairedShell)
+    }
+
+    @Test func launchShowsTheLocalHomeOnlyWithNoServerAndTheChoiceMade() {
+        func route(_ state: ServerStore.LoadState, servers: Int, local: Bool) -> AppLaunchRoute {
+            AppLaunchPairingPolicy.route(loadState: state, pairedServerCount: servers, localModeChosen: local)
+        }
+        #expect(route(.loaded, servers: 0, local: true) == .localHome)
+        // A Keychain that could not be read is not an empty one, whatever the choice.
+        #expect(route(.unavailable, servers: 0, local: true) == .keepResolving)
+        #expect(route(.unloaded, servers: 0, local: true) == .keepResolving)
+        // Any pairing wins over the choice.
+        #expect(route(.loaded, servers: 1, local: true) == .pairedShell)
+        #expect(AppLaunchRoute.localHome.showsNoServerContent && AppLaunchRoute.onboarding.showsNoServerContent)
+        #expect(!AppLaunchRoute.pairedShell.showsNoServerContent && !AppLaunchRoute.keepResolving.showsNoServerContent)
     }
 
     @Test func inviteClaimPredicateClaimsOnlyConnectAndPairRoutes() throws {

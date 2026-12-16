@@ -79,6 +79,92 @@ struct AppRootLaunchTests {
         )
     }
 
+    @Test("with no server the root shows onboarding, the local home once chosen, and the shell once a pairing commits")
+    func noServerContentFollowsTheLocalChoice() async throws {
+        let shown = try showRoot(paired: false)
+        let root = shown.root
+        let state = shown.app.root.navigation.app
+        let serverStore = shown.app.root.coordinator.serverStore
+        defer { hide(shown.window) }
+
+        state.showOnboarding = true
+        state.launchPhase = .ready
+        #expect(
+            await waitForMainActorCondition(timeout: .seconds(5)) { root.children.contains { $0 is OnboardingViewController } },
+            "no onboarding under the root: \(childKinds(of: root))"
+        )
+
+        state.localModeChosen = true
+        #expect(
+            await waitForMainActorCondition(timeout: .seconds(5)) { showsLocalHome(root) },
+            "no local home under the root: \(descendantKinds(of: root))"
+        )
+
+        // Connect a Computer's pairing commits once its server is connected,
+        // and the shell opens under the sheet.
+        serverStore.replaceServersForPreview([try Self.server()])
+        state.showOnboarding = false
+        #expect(
+            await waitForMainActorCondition(timeout: .seconds(5)) { root.children.contains { $0 is WorkspaceShellController } },
+            "the pairing left the root showing \(childKinds(of: root))"
+        )
+
+        // Removing the last server in Settings comes back to the local home.
+        serverStore.replaceServersForPreview([])
+        state.showOnboarding = true
+        #expect(
+            await waitForMainActorCondition(timeout: .seconds(5)) { showsLocalHome(root) },
+            "removing the last server left the root showing \(childKinds(of: root))"
+        )
+    }
+
+    /// `addServerReady` saves the server before its connection is ready, and
+    /// removes it again when the connection fails closed. The pairing never
+    /// commits, so the person stays on the local home throughout.
+    @Test("a server saved, then removed by a failed connection, leaves the local home showing")
+    func failedPairingKeepsTheLocalHome() async throws {
+        let shown = try showRoot(paired: false)
+        let root = shown.root
+        let state = shown.app.root.navigation.app
+        let serverStore = shown.app.root.coordinator.serverStore
+        defer { hide(shown.window) }
+
+        state.localModeChosen = true
+        state.launchPhase = .ready
+        #expect(
+            await waitForMainActorCondition(timeout: .seconds(5)) { showsLocalHome(root) },
+            "no local home under the root: \(descendantKinds(of: root))"
+        )
+
+        serverStore.replaceServersForPreview([try Self.server()])
+        root.updatePropertiesIfNeeded()
+        #expect(showsLocalHome(root), "a saved, unconnected server left the local home: \(childKinds(of: root))")
+
+        serverStore.replaceServersForPreview([])
+        root.updatePropertiesIfNeeded()
+        #expect(showsLocalHome(root), "the failed pairing left the root showing \(childKinds(of: root))")
+        #expect(state.showOnboarding, "the failed pairing left onboarding for a shell with no server")
+    }
+
+    @Test("first-run onboarding keeps its Connected beat over a just-saved server")
+    func onboardingStaysUntilItLeavesItself() async throws {
+        let shown = try showRoot(paired: false)
+        let root = shown.root
+        let state = shown.app.root.navigation.app
+        defer { hide(shown.window) }
+
+        state.showOnboarding = true
+        state.launchPhase = .ready
+        #expect(
+            await waitForMainActorCondition(timeout: .seconds(5)) { root.children.contains { $0 is OnboardingViewController } },
+            "no onboarding under the root: \(childKinds(of: root))"
+        )
+        shown.app.root.coordinator.serverStore.replaceServersForPreview([try Self.server()])
+        root.updatePropertiesIfNeeded()
+        #expect(root.children.contains { $0 is OnboardingViewController }, "a saved server left onboarding before its Connected beat")
+        #expect(state.showOnboarding, "a saved server left onboarding before its Connected beat")
+    }
+
     // MARK: Fixtures
 
     /// Which layout the window's size and traits ask for, so the profile in use
@@ -98,9 +184,8 @@ struct AppRootLaunchTests {
         let expectsSplit: Bool
     }
 
-    private func showRoot() throws -> ShownRoot {
-        let app = OppiApp()
-        let server = try #require(PairedServer(from: ServerCredentials(
+    private static func server() throws -> PairedServer {
+        try #require(PairedServer(from: ServerCredentials(
             host: "launch.root.test",
             port: 7749,
             token: "sk_test",
@@ -109,8 +194,15 @@ struct AppRootLaunchTests {
             serverFingerprint: "sha256:root-launch",
             tlsCertFingerprint: "sha256:root-launch-leaf"
         )))
-        app.root.coordinator.serverStore.replaceServersForPreview([server])
-        app.root.coordinator.activatePairedServerShell(server)
+    }
+
+    private func showRoot(paired: Bool = true) throws -> ShownRoot {
+        let app = OppiApp()
+        if paired {
+            let server = try Self.server()
+            app.root.coordinator.serverStore.replaceServersForPreview([server])
+            app.root.coordinator.activatePairedServerShell(server)
+        }
 
         let scene = try #require(
             UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first,
@@ -133,6 +225,10 @@ struct AppRootLaunchTests {
             size: window.frame.size
         ) == .split
         return ShownRoot(root: root, app: app, window: window, expectsSplit: expectsSplit)
+    }
+
+    private func showsLocalHome(_ root: AppRootViewController) -> Bool {
+        root.children.contains { ($0 as? UINavigationController)?.viewControllers.first is LocalHomeViewController }
     }
 
     /// The classes of the children the root installed.

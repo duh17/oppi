@@ -29,11 +29,13 @@ enum ComposerShared {
         case reviewCommentInline = "review_comment_inline_mic_tap"
         /// The SSH terminal's Dictate button, which collects the take in a bubble and pastes once.
         case terminal = "terminal_mic_tap"
+        /// The local home's dictation, with no server.
+        case localHome = "local_home_mic_tap"
 
         var isMessageComposer: Bool {
             switch self {
             case .inlineComposer, .expandedComposer, .inboxComposer, .reviewCommentMenu: true
-            case .askCard, .reviewCommentInline, .terminal: false
+            case .askCard, .reviewCommentInline, .terminal, .localHome: false
             }
         }
     }

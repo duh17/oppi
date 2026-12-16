@@ -204,19 +204,19 @@ struct SettingsVoicePageTests {
         #expect(!footers(h.page).contains { $0.contains("on your paired server") })
         #expect(AppPreferences.Voice.engineSelection.mode == .remote, "the stored choice is kept for a server that offers Server")
 
-        // No server connected keeps the list and footer as they were: the stored choice and its footer.
+        // No paired server (the local home): no Engine or voice replies to choose, and the
+        // stored Server choice stays for the next pairing.
         let alone = try makeHarness(withServer: false)
         defer { alone.restore() }
         AppPreferences.Voice.setEngineSelection(.init(mode: .remote))
         alone.page.setNeedsUpdateProperties()
         #expect(await waitForMainActorCondition {
-            button(.engine, in: alone.page)?.accessibilityValue == "Server"
+            footers(alone.page).contains { $0.contains("does not use the microphone") }
         })
-        #expect(KitMenuRow.actions(of: try #require(button(.engine, in: alone.page))).map(\.title) == ["Server", "On-device"])
-        #expect(await waitForMainActorCondition {
-            footers(alone.page).contains { $0.contains("on your paired server") }
-        })
-        #expect(!footers(alone.page).contains { $0.contains("This server has no dictation") })
+        #expect(alone.page.indexPath(for: .engine) == nil)
+        #expect(alone.page.indexPath(for: .replies) == nil)
+        #expect(!footers(alone.page).contains { $0.contains("on your paired server") })
+        #expect(AppPreferences.Voice.engineSelection.mode == .remote)
     }
 
     @Test("Before the server's capabilities load, the full engine list and its footer stay")
@@ -257,11 +257,21 @@ struct SettingsVoicePageTests {
             let shown = try await rootVoiceRow(h.root, cohereModels: entry.store)
             #expect(shown == entry.name, "\(entry.selection) dictation=\(String(describing: entry.dictation))")
         }
+
+        // The local home's Settings has no server: a stored Server choice dictates with Apple.
+        let local = try makeHarness(withServer: false)
+        defer { local.restore() }
+        AppPreferences.Voice.setEngineSelection(.init(mode: .remote))
+        #expect(try await rootVoiceRow(local.root, cohereModels: ready, isLocal: true) == "Apple")
     }
 
     /// The value Settings root shows for Voice & Dictation, drawn in a window of its own.
-    private func rootVoiceRow(_ root: AppRootEnvironment, cohereModels: CohereModelStore) async throws -> String? {
-        let page = SettingsRootViewController(root: root, cohereModels: cohereModels)
+    private func rootVoiceRow(
+        _ root: AppRootEnvironment,
+        cohereModels: CohereModelStore,
+        isLocal: Bool = false
+    ) async throws -> String? {
+        let page = SettingsRootViewController(root: root, cohereModels: cohereModels, isLocal: isLocal)
         let scene = try #require(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         let window = UIWindow(windowScene: scene)
         window.frame = CGRect(x: 0, y: 0, width: 390, height: 1400)

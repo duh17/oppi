@@ -342,6 +342,11 @@ enum FileSharePresenter {
         present([url], from: screen, sourceItem: sourceItem)
     }
 
+    /// Share plain text (the local home's dictation), from `screen`'s window.
+    static func share(text: String, from screen: UIViewController, sourceItem: (any UIPopoverPresentationControllerSourceItem)?) {
+        present([text], from: screen, sourceItem: sourceItem)
+    }
+
     private static func present(
         _ activityItems: [Any],
         from screen: UIViewController,

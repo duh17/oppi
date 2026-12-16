@@ -22,15 +22,26 @@ enum AppLaunchRoute: Equatable {
     /// Paired servers are not known yet: keep the blank launch canvas.
     case keepResolving
     case onboarding
+    /// No paired server, and the person chose to use Oppi without a computer.
+    case localHome
     case pairedShell
+
+    /// Onboarding and the local home both show without a paired server shell.
+    var showsNoServerContent: Bool { self == .onboarding || self == .localHome }
 }
 
 enum AppLaunchPairingPolicy {
-    /// Onboarding only after the pairing list was read and is empty. A store
-    /// that could not read the Keychain (device locked) is not an empty one.
-    static func route(loadState: ServerStore.LoadState, pairedServerCount: Int) -> AppLaunchRoute {
+    /// Onboarding, or the local home once chosen, only after the pairing list
+    /// was read and is empty. A store that could not read the Keychain (device
+    /// locked) is not an empty one.
+    static func route(
+        loadState: ServerStore.LoadState,
+        pairedServerCount: Int,
+        localModeChosen: Bool
+    ) -> AppLaunchRoute {
         guard loadState == .loaded else { return .keepResolving }
-        return pairedServerCount == 0 ? .onboarding : .pairedShell
+        guard pairedServerCount == 0 else { return .pairedShell }
+        return localModeChosen ? .localHome : .onboarding
     }
 
     /// The server launch opens: the last active one (`LastActiveServer`)
@@ -623,7 +634,7 @@ final class SceneNavigation {
 
     func diagnosticScreenLabel() -> String {
         guard app.launchPhase == .ready else { return "launch_resolving" }
-        if app.showOnboarding { return "onboarding" }
+        if app.showOnboarding { return app.localModeChosen ? "local_home" : "onboarding" }
         if showQuickSession { return "quick_session" }
         return visibleDiagnosticContext.screen
     }

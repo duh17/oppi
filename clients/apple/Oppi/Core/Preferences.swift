@@ -447,6 +447,25 @@ enum AppPreferences {
         }
     }
 
+    // MARK: - Local Mode
+
+    /// Oppi without a computer: the person chose Continue Without a Computer in
+    /// onboarding. With no paired server, launch then shows the local home
+    /// instead of onboarding. The choice stays after a pairing, so removing the
+    /// last server lands on the local home again. Its text is a draft file
+    /// (`ComposerDraftStore.localDictationFileURL`), not a preference.
+    enum LocalMode {
+        static let chosenKey = "\(AppIdentifiers.subsystem).localMode.chosen"
+
+        static func isChosen(in defaults: UserDefaults = .standard) -> Bool {
+            defaults.bool(forKey: chosenKey)
+        }
+
+        static func setChosen(_ chosen: Bool, in defaults: UserDefaults = .standard) {
+            defaults.set(chosen, forKey: chosenKey)
+        }
+    }
+
     // MARK: - Appearance
 
     /// Spinner and dictation indicator style preferences.

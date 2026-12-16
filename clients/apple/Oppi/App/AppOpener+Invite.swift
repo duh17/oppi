@@ -162,8 +162,9 @@ extension AppOpener {
 #endif
             if AppLaunchPairingPolicy.route(
                 loadState: serverStore.loadState,
-                pairedServerCount: serverStore.servers.count
-            ) == .onboarding {
+                pairedServerCount: serverStore.servers.count,
+                localModeChosen: navigation.app.localModeChosen
+            ).showsNoServerContent {
                 navigation.app.showOnboarding = true
             }
             toast("Invite link failed: \(error.localizedDescription)")

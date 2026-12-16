@@ -940,9 +940,11 @@ final class OppiApp {
         }
 
         // 1. Load credentials — prefer the last active server, then the first
+        navigation.app.localModeChosen = AppPreferences.LocalMode.isChosen()
         let route = AppLaunchPairingPolicy.route(
             loadState: serverStore.loadState,
-            pairedServerCount: serverStore.servers.count
+            pairedServerCount: serverStore.servers.count,
+            localModeChosen: navigation.app.localModeChosen
         )
         let targetServer = AppLaunchPairingPolicy.launchServer(
             lastActiveId: AppPreferences.LastActiveServer.id(),
@@ -954,8 +956,8 @@ final class OppiApp {
             navigation.panes.restore(navigation: navigation, coordinator: coordinator, applying: false)
             workspaceRefreshOutcome = "not_attempted"
             sessionRefreshOutcome = "not_attempted"
-            if route == .onboarding {
-                launchOutcome = "no_credentials"
+            if route.showsNoServerContent {
+                launchOutcome = route == .localHome ? "local_mode" : "no_credentials"
                 navigation.app.showOnboarding = true
                 navigation.app.launchPhase = .ready
             } else {

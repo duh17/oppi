@@ -9,7 +9,12 @@ final class AppState {
     /// Launch phase gate. While `.resolving`, the app root shows a blank
     /// canvas until local pairing and cache state are known.
     var launchPhase: AppLaunchPhase = .resolving
+    /// No paired server shell: the root shows onboarding, or the local home
+    /// once `localModeChosen`.
     var showOnboarding: Bool = true
+    /// The person chose to use Oppi without a computer (`AppPreferences.LocalMode`).
+    /// Launch reads it; Continue Without a Computer sets it.
+    var localModeChosen = false
     var showWhatsNew: Bool = false
 
     /// Session whose chat starts Live Voice when it opens (a quick voice
@@ -36,5 +41,12 @@ final class AppState {
     func revealPairedServerShell() {
         showOnboarding = false
         launchPhase = .ready
+    }
+
+    /// Continue Without a Computer: saved on this device, and the root swaps
+    /// onboarding for the local home.
+    func chooseLocalMode() {
+        AppPreferences.LocalMode.setChosen(true)
+        localModeChosen = true
     }
 }

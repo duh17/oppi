@@ -14,6 +14,9 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     private let root: AppRootEnvironment
     /// The on-device Cohere models, whose readiness names the model that dictates.
     private let cohereModels: CohereModelStore
+    /// Opened from the local home, with no server: only pages that work
+    /// without one (`localPages`), and no Servers section.
+    private let isLocal: Bool
 
     private var coordinator: ConnectionCoordinator { root.coordinator }
     private var navigation: SceneNavigation { root.navigation }
@@ -43,9 +46,23 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
             && ($0 != .wireGuard || PlatformCapabilities.inAppWireGuard)
     }
 
-    init(root: AppRootEnvironment, cohereModels: CohereModelStore = .shared) {
+    /// The pages that work with no server: device settings the local home uses.
+    /// Chat, Session Rows, Panes, Editor and Experiments shape server-backed
+    /// screens, and Text sizes code and messages the local home never shows;
+    /// Terminal, Tailscale and WireGuard reach computers, which Connect a
+    /// Computer sets up.
+    static let localPages: [Item] = [.general, .appearance, .voice, .privacy, .storage]
+
+    /// The pages section's rows: every page, or the local ones; Panes only
+    /// where the window splits.
+    static func pageItems(isLocal: Bool, showsPanes: Bool) -> [Item] {
+        (isLocal ? localPages : pages).filter { $0 != .panes || showsPanes }
+    }
+
+    init(root: AppRootEnvironment, cohereModels: CohereModelStore = .shared, isLocal: Bool = false) {
         self.root = root
         self.cohereModels = cohereModels
+        self.isLocal = isLocal
         // App Settings is the root of its pages, so it keeps the large title
         // the shell used to give it. `applyTitleDisplayMode` drops it where the
         // system puts the bar on a vertical edge.
@@ -98,15 +115,22 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
     // MARK: - Snapshot
 
     override func sections() -> [ListSection<Section, Item>] {
-        [
+        let pages = ListSection<Section, Item>(.pages, items: Self.pageItems(isLocal: isLocal, showsPanes: showsPanes))
+        guard !isLocal else { return [pages] }
+        return [
             ListSection(
                 .servers,
                 header: String(localized: "Servers"),
                 items: serverStore.servers.map { .server($0.id) } + [.addServer]
                     + (BundledServerAgent.current == nil ? [] : [.macServer])
             ),
-            ListSection(.pages, items: Self.pages.filter { $0 != .panes || showsPanes }),
+            pages,
         ]
+    }
+
+    /// Whether the window's server takes dictation; never without a server.
+    private var serverDictation: Bool? {
+        isLocal ? false : SettingsVoiceViewController.serverTakesDictation(root.windowConnection)
     }
 
     /// Panes holds where new panes open, which only matters where the window
@@ -142,7 +166,6 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .editor:
             return AnyHashable(CodeEditorPreferences.shared.keybindings.label)
         case .voice:
-            let serverDictation = SettingsVoiceViewController.serverTakesDictation(root.windowConnection)
             return AnyHashable([
                 AnyHashable(SettingsVoiceViewController.dictatingEngineName(
                     serverDictation: serverDictation, modelStore: cohereModels
@@ -283,10 +306,7 @@ final class SettingsRootViewController: ListScreenController<SettingsRootViewCon
         case .text: FontPreferences.codeFont.displayName
         case .editor: CodeEditorPreferences.shared.keybindings.label
         case .voice:
-            SettingsVoiceViewController.dictatingEngineName(
-                serverDictation: SettingsVoiceViewController.serverTakesDictation(root.windowConnection),
-                modelStore: cohereModels
-            )
+            SettingsVoiceViewController.dictatingEngineName(serverDictation: serverDictation, modelStore: cohereModels)
         case .tailscale: tailscaleSummary
         case .wireGuard: wireGuardSummary
         case .macServer: macServerSummary

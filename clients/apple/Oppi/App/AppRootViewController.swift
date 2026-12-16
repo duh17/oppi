@@ -1,7 +1,7 @@
 import UIKit
 
 /// The window's root. UIKit owns what the window shows: the launch backdrop,
-/// onboarding, or the workspace shell, with Quick Session
+/// onboarding, the local home (no server, by choice), or the workspace shell, with Quick Session
 /// (`QuickSessionPresentation`) above them. It presents the app-wide modals
 /// (`AppRootModals`: extension dialogs and notices, What's New), applies the
 /// theme to the window, follows the system appearance in the theme's system
@@ -13,6 +13,7 @@ final class AppRootViewController: UIViewController {
         case launching
         case pairedServersUnavailable
         case onboarding
+        case localHome
         case shell
     }
 
@@ -129,10 +130,21 @@ final class AppRootViewController: UIViewController {
         workspaceCreation.update(showsShell: contentKind == .shell, root: root, anchor: self)
     }
 
+    /// With no server shell, the local home once chosen, else onboarding. A
+    /// pairing leaves either one only once it commits (connected, not just
+    /// saved): onboarding after its Connected beat, the local home's pairing
+    /// sheet as soon as it commits (`OnboardingViewController`).
     private static func content(for navigation: SceneNavigation, pairedServersUnavailable: Bool) -> Content {
         switch navigation.app.launchPhase {
         case .resolving: pairedServersUnavailable ? .pairedServersUnavailable : .launching
-        case .ready: navigation.app.showOnboarding ? .onboarding : .shell
+        case .ready:
+            if !navigation.app.showOnboarding {
+                .shell
+            } else if navigation.app.localModeChosen {
+                .localHome
+            } else {
+                .onboarding
+            }
         }
     }
 
@@ -159,6 +171,7 @@ final class AppRootViewController: UIViewController {
             app?.retryPairedServerLoad()
         }
         case .onboarding: OnboardingViewController(root: root)
+        case .localHome: LocalHomeViewController.makeStack(root: root)
         case .shell: WorkspaceShellController(root: root)
         }
         content = next

@@ -8,7 +8,8 @@ import UIKit
 /// device. Below them, for the window's server: the plugin pages the server
 /// lists on this topic (its Dictation Dictionary), and, while that server
 /// dictates through a speech provider, whether this device sends the
-/// dictionary's selected phrases there.
+/// dictionary's selected phrases there. With no paired server (the local home)
+/// only the on-device choices show.
 @MainActor
 final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewController.Section, SettingsVoiceViewController.Item> {
     typealias OnDeviceModel = AppPreferences.Voice.OnDeviceModel
@@ -70,8 +71,11 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
         return connection.dictationStreamAvailable
     }
 
+    /// No paired server at all (the local home): only on-device dictation exists.
+    private var hasServer: Bool { !root.coordinator.serverStore.servers.isEmpty }
+
     private var serverTakesDictation: Bool? {
-        Self.serverTakesDictation(root.windowConnection)
+        hasServer ? Self.serverTakesDictation(root.windowConnection) : false
     }
 
     private var selection: AppPreferences.Voice.DictationEngineSelection {
@@ -166,13 +170,15 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
 
     override func sections() -> [ListSection<Section, Item>] {
         let replyMode = AppPreferences.Voice.replyMode
-        var sections = [
-            ListSection<Section, Item>(
+        var sections: [ListSection<Section, Item>] = []
+        // Agent voice replies and On-device or Server are choices only once a server is paired.
+        if hasServer {
+            sections.append(ListSection(
                 .replies,
                 footer: String(localized: "\(replyMode.detail) Session-specific changes still happen in chat."),
                 items: [.replies]
-            ),
-            ListSection(
+            ))
+            sections.append(ListSection(
                 .engine,
                 footer: Self.engineFooter(
                     selection: selection,
@@ -181,8 +187,8 @@ final class SettingsVoiceViewController: ListScreenController<SettingsVoiceViewC
                     deviceName: deviceName
                 ),
                 items: [.engine]
-            ),
-        ]
+            ))
+        }
         if showsCohere {
             sections.append(modelsSection())
         }
