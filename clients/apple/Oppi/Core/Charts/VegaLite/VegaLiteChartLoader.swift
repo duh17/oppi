@@ -371,7 +371,7 @@ enum VegaLiteChartLoader {
 
     // MARK: - Export preparation
 
-    /// One block's outcome, or one embedded table's rows or map's text, kept
+    /// One block's outcome, or one embedded table's rows or map's bytes, kept
     /// for the export that asked for it. The cache holds none of them when a
     /// read named no version (bytes that could change unseen) or could not be
     /// read at all, and an export cannot wait for a load: it draws the document
@@ -380,7 +380,7 @@ enum VegaLiteChartLoader {
     private enum Prepared {
         case block(VegaLiteBlockOutcome)
         case table(Result<VegaLiteTable, VegaLiteFailure>)
-        case map(Result<String, VegaLiteFailure>)
+        case map(Result<Data, VegaLiteFailure>)
     }
 
     /// How long a prepared outcome stands. An export draws its document once,
@@ -437,15 +437,15 @@ enum VegaLiteChartLoader {
         return failure
     }
 
-    /// An embedded map's text as an image or PDF export draws it, kept the
+    /// An embedded map's bytes as an image or PDF export draws it, kept the
     /// same way.
-    static func prepareMapForExport(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async -> Result<String, VegaLiteFailure> {
+    static func prepareMapForExport(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async -> Result<Data, VegaLiteFailure> {
         let result = await loadMap(embed, access: access)
         if let key = preparedKey(embed, access: access) { remember(.map(result), for: key) }
         return result
     }
 
-    /// Why a prepared map has no text, for the block to show that card.
+    /// Why a prepared map has no bytes, for the block to show that card.
     static func preparedMapFailure(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> VegaLiteFailure? {
         guard let key = preparedKey(embed, access: access),
               case .map(.failure(let failure)) = preparedValue(key) else { return nil }
@@ -1182,13 +1182,13 @@ enum VegaLiteChartLoader {
     // MARK: Map files
 
     private final class MapEntry: @unchecked Sendable {
-        let text: String
-        init(_ text: String) {
-            self.text = text
+        let data: Data
+        init(_ data: Data) {
+            self.data = data
         }
     }
 
-    /// Map files' text by version, bounded by their bytes.
+    /// Map files' bytes by version, bounded by their size.
     private final class MapCache: @unchecked Sendable {
         let store: NSCache<NSString, MapEntry> = {
             let cache = NSCache<NSString, MapEntry>()
@@ -1200,14 +1200,14 @@ enum VegaLiteChartLoader {
 
     private static let maps = MapCache()
 
-    private static var mapReads: [String: (id: UUID, task: Task<Result<(text: String, version: FileVersion?), FetchFailure>, Never>)] = [:]
+    private static var mapReads: [String: (id: UUID, task: Task<Result<(data: Data, version: FileVersion?), FetchFailure>, Never>)] = [:]
 
-    /// An embedded map's text (`![[route.geojson]]`): read like a chart's data
-    /// file, holding the version last read so an unchanged file answers `304`,
-    /// and refused over the JSON budget. Reads of one file join.
+    /// An embedded map's raw bytes (`![[route.geojson]]`, `![[run.fit]]`): read
+    /// like a chart's data file, holding the version last read so an unchanged
+    /// file answers `304`, and refused over the JSON budget. Reads of one file join.
     static func loadMap(
         _ embed: MarkdownDataEmbed, access: MarkdownResourceAccess, fresh: Bool = false
-    ) async -> Result<String, VegaLiteFailure> {
+    ) async -> Result<Data, VegaLiteFailure> {
         let source = fileSource(access, embed)
         let reference: Location
         switch location(of: embed.filePath, sourceDirectory: nil) {
@@ -1219,11 +1219,11 @@ enum VegaLiteChartLoader {
         switch sourceStanding(reference, file: file, identity: source.resourceAccess.identity, fresh: fresh, now: clock.now()) {
         case .notLoaded: return .failure(notLoaded.failure)
         case .stands(let version):
-            if let entry = maps.store.object(forKey: version.cacheKey as NSString) { return .success(entry.text) }
+            if let entry = maps.store.object(forKey: version.cacheKey as NSString) { return .success(entry.data) }
         case .ask, nil: break
         }
         let held = answers[file].flatMap { maps.store.object(forKey: $0.version.cacheKey as NSString) != nil ? $0.version : nil }
-        let result: Result<(text: String, version: FileVersion?), FetchFailure>
+        let result: Result<(data: Data, version: FileVersion?), FetchFailure>
         if let running = mapReads[file] {
             result = await running.task.value
         } else {
@@ -1237,24 +1237,24 @@ enum VegaLiteChartLoader {
         case .success(let read):
             if answers.count >= 256 { answers.removeAll(keepingCapacity: true) }
             answers[file] = read.version.map { Answer(version: $0, at: clock.now(), confirmedHeld: $0 == held) }
-            return .success(read.text)
+            return .success(read.data)
         case .failure(let failure):
             if failure.isGone { answers[file] = nil }
             return .failure(failure.failure)
         }
     }
 
-    /// The map's text at the version last read, if it is cached; else what an
+    /// The map's bytes at the version last read, if cached; else what an
     /// export prepared.
-    static func cachedMap(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> String? {
+    static func cachedMap(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) -> Data? {
         if let location = fileLocation(embed),
            let answer = answers[fileKey(location, source: fileSource(access, embed), noteFolder: embed.noteFolderPath)],
            let entry = maps.store.object(forKey: answer.version.cacheKey as NSString) {
-            return entry.text
+            return entry.data
         }
         guard let key = preparedKey(embed, access: access),
-              case .map(.success(let text)) = preparedValue(key) else { return nil }
-        return text
+              case .map(.success(let data)) = preparedValue(key) else { return nil }
+        return data
     }
 
     private static func fetchMap(
@@ -1262,7 +1262,7 @@ enum VegaLiteChartLoader {
         reference: Location,
         source: Source,
         holding held: FileVersion?
-    ) async -> Result<(text: String, version: FileVersion?), FetchFailure> {
+    ) async -> Result<(data: Data, version: FileVersion?), FetchFailure> {
         switch await fetch(
             embed.filePath, kind: .map, location: reference, source: source, holding: held,
             noteFolder: reference.beside(embed.noteFolderPath)
@@ -1270,8 +1270,8 @@ enum VegaLiteChartLoader {
         case .failure(let failure):
             return .failure(failure)
         case .success(.notModified(let current)):
-            if let entry = maps.store.object(forKey: current.cacheKey as NSString) { return .success((entry.text, current)) }
-            // Its text was evicted while the request ran: read the bytes.
+            if let entry = maps.store.object(forKey: current.cacheKey as NSString) { return .success((entry.data, current)) }
+            // Its bytes were evicted while the request ran: read the bytes.
             return await fetchMap(embed, reference: reference, source: source, holding: nil)
         case .success(.modified(let data, let version)):
             guard data.count <= VegaLiteBudget.jsonBytes else {
@@ -1282,9 +1282,8 @@ enum VegaLiteChartLoader {
                     "type": "JSON",
                 ]))))
             }
-            let text = String(decoding: data, as: UTF8.self)
-            if let version { maps.store.setObject(MapEntry(text), forKey: version.cacheKey as NSString, cost: data.count) }
-            return .success((text, version))
+            if let version { maps.store.setObject(MapEntry(data), forKey: version.cacheKey as NSString, cost: data.count) }
+            return .success((data, version))
         }
     }
 

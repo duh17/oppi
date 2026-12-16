@@ -17,6 +17,7 @@ enum FormatID: String, CaseIterable, Sendable {
     case gpx
     case kml
     case tcx
+    case fit
     case jpeg
     case png
     case gif
@@ -90,13 +91,14 @@ extension FileKindTable {
         Row(.markdown, ["md", "markdown"], .markdown, family: .document),
         Row(.mdx, ["mdx"], .markdown, family: .document),
         Row(.html, ["html", "htm"], .html, family: .html, rendersAsWebString: true),
-        Row(.csv, ["csv"], .csv, family: .table, fences: ["csv"]),
-        Row(.tsv, ["tsv"], .tsv, family: .table, fences: ["tsv"]),
-        Row(.geojson, ["geojson"], .geojson, family: .geo, fences: ["geojson"]),
-        Row(.topojson, ["topojson"], .topojson, family: .geo, fences: ["topojson"]),
-        Row(.gpx, ["gpx"], .gpx, family: .geo, fences: ["gpx"]),
-        Row(.kml, ["kml"], .kml, family: .geo, fences: ["kml"]),
-        Row(.tcx, ["tcx"], .tcx, family: .geo, fences: ["tcx"]),
+        Row(.csv, ["csv"], .csv, family: .table, isLinked: true, fences: ["csv"]),
+        Row(.tsv, ["tsv"], .tsv, family: .table, isLinked: true, fences: ["tsv"]),
+        Row(.geojson, ["geojson"], .geojson, family: .geo, isLinked: true, fences: ["geojson"]),
+        Row(.topojson, ["topojson"], .topojson, family: .geo, isLinked: true, fences: ["topojson"]),
+        Row(.gpx, ["gpx"], .gpx, family: .geo, isLinked: true, fences: ["gpx"]),
+        Row(.kml, ["kml"], .kml, family: .geo, isLinked: true, fences: ["kml"]),
+        Row(.tcx, ["tcx"], .tcx, family: .geo, isLinked: true, fences: ["tcx"]),
+        Row(.fit, ["fit"], .fit, family: .geo, mimeType: "application/vnd.ant.fit", isLinked: true),
         Row(.jpeg, ["jpg", "jpeg"], .image, family: .image, mimeType: "image/jpeg"),
         Row(.png, ["png"], .image, family: .image, mimeType: "image/png"),
         Row(.gif, ["gif"], .image, family: .image, mimeType: "image/gif"),
@@ -162,6 +164,7 @@ enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
     case gpx
     case kml
     case tcx
+    case fit
 
     var format: FormatID {
         switch self {
@@ -172,6 +175,7 @@ enum MarkdownDataKind: String, CaseIterable, Hashable, Sendable {
         case .gpx: .gpx
         case .kml: .kml
         case .tcx: .tcx
+        case .fit: .fit
         }
     }
 }

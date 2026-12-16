@@ -36,7 +36,7 @@ describe("protocol/formats.json", () => {
   );
 
   test("oppi render checks every linked row's fences and extensions by its family", () => {
-    // That a linked row has fences, and only a linked row, is the generator's check (below).
+    // Linked rows may omit fences (binary embeds like FIT); rows with fences must be linked (generator check below).
     for (const row of rows.filter((candidate) => candidate.linked)) {
       const draws = linkedDraw(row);
       for (const fence of row.fences ?? []) expect(linkedFence(fence), fence).toBe(draws);

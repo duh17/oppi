@@ -49,13 +49,14 @@ function swiftIdentifier(value: string): string {
 const swiftString = (value: string) => JSON.stringify(value);
 
 export function generateSwift(table: FormatTable): string {
-  // The app draws a row in place when it has fences; the server checks it when it is linked.
-  // A linked row is a `MarkdownDataKind`, whose cases are `FormatID`s. A row declares its
-  // `appKind` as a text kind with `appLabel`, once per kind.
+  // The app draws a row in place when it is linked (with fences for text formats, or file embeds
+  // only for binary formats like FIT); the server checks it when it is linked. A linked row is a
+  // `MarkdownDataKind`, whose cases are `FormatID`s. A row declares its `appKind` as a text kind
+  // with `appLabel`, once per kind.
   const declared = new Set<string>();
   for (const row of table.formats) {
-    if (!!row.linked !== (row.fences?.length ?? 0) > 0) {
-      throw new Error(`${row.id}: a linked row needs fences, and a row with fences must be linked`);
+    if ((row.fences?.length ?? 0) > 0 && !row.linked) {
+      throw new Error(`${row.id}: a row with fences must be linked`);
     }
     if (row.linked && !row.appKind) throw new Error(`${row.id}: a linked row needs an appKind`);
     if (row.appSyntax && !row.appLabel) throw new Error(`${row.id}: appSyntax needs an appLabel`);
@@ -79,6 +80,7 @@ export function generateSwift(table: FormatTable): string {
     ];
     if (row.appMime) args.push(`mimeType: ${swiftString(row.appMime)}`);
     if (row.webString) args.push("rendersAsWebString: true");
+    if (row.linked) args.push("isLinked: true");
     if (row.fences) args.push(`fences: [${row.fences.map(swiftString).join(", ")}]`);
     return `        Row(${args.join(", ")}),`;
   });

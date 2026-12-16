@@ -23,7 +23,7 @@ struct SourceLineAnchor: Hashable, Sendable {
         return "#L\(range.lowerBound)-L\(range.upperBound)"
     }
 
-    static func parse(_ fragment: String) -> SourceLineAnchor? {
+    static func parse(_ fragment: String) -> Self? {
         guard fragment.first == "#" else { return nil }
         let body = fragment.dropFirst()
         let pieces = body.split(separator: "-", omittingEmptySubsequences: false)
@@ -36,7 +36,7 @@ struct SourceLineAnchor: Hashable, Sendable {
             ? parseLineNumber(pieces[1])
             : startLine
         guard let endLine else { return nil }
-        return SourceLineAnchor(startLine: startLine, endLine: endLine)
+        return Self(startLine: startLine, endLine: endLine)
     }
 
     func resolution(fileLineCount: Int, firstFileLine: Int = 1) -> SourceLineAnchorResolution {
@@ -332,7 +332,7 @@ extension MarkdownDataKind {
 
     /// The kind a linked row draws as; nil for a row that does not draw in place.
     init?(row: FileKindTable.Row) {
-        guard !row.fences.isEmpty else { return nil }
+        guard row.isLinked else { return nil }
         self.init(rawValue: row.id.rawValue)
     }
 

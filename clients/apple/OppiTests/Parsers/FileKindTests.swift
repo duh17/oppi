@@ -60,6 +60,8 @@ struct FileKindTests {
         ("park.geojson", .geojson),
         ("PARK.GEOJSON", .geojson),
         ("counties.topojson", .topojson),
+        ("activity.fit", .fit),
+        ("RUN.FIT", .fit),
         ("IMG_0001.HEIC", .image),
         ("models/SCENE.USDZ", .usdz),
         ("scene.usda", .usd),
@@ -122,6 +124,7 @@ struct FileKindTests {
         #expect(FileKind.tsv.displayLabel == "TSV")
         #expect(FileKind.geojson.displayLabel == "GeoJSON")
         #expect(FileKind.topojson.displayLabel == "TopoJSON")
+        #expect(FileKind.fit.displayLabel == "FIT")
         #expect(FileKind.latex.displayLabel == "LaTeX")
         #expect(FileKind.orgMode.displayLabel == "Org")
         #expect(FileKind.mermaid.displayLabel == "Mermaid")
@@ -237,7 +240,7 @@ struct FileKindTableTests {
     /// A linked row with no data kind would draw its fences and files as code
     /// and links: every linked row is one kind, under each of its fences.
     @Test func everyLinkedRowDrawsAsADataKind() {
-        let linked = FileKindTable.rows.filter { !$0.fences.isEmpty }
+        let linked = FileKindTable.rows.filter(\.isLinked)
         #expect(Set(linked.compactMap(MarkdownDataKind.init(row:))) == Set(MarkdownDataKind.allCases))
         for row in linked {
             #expect(MarkdownDataKind(row: row) != nil, "\(row.id)")
@@ -250,7 +253,7 @@ struct FileKindTableTests {
     /// A block draws as its row's family does: a table row as rows in a grid,
     /// a geo row as the map of its format, which an adapter reads.
     @Test func everyLinkedRowDrawsAsItsFamily() throws {
-        for row in FileKindTable.rows where !row.fences.isEmpty {
+        for row in FileKindTable.rows where row.isLinked {
             let kind = try #require(MarkdownDataKind(row: row), "\(row.id)")
             switch row.family {
             case .table:

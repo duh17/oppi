@@ -159,7 +159,7 @@ extension FullScreenCodeContent {
         case .orgMode(let text, _, _), .latex(let text, _), .mermaid(let text, _, _), .html(let text, _),
              .code(let text, _, _, _):
             text
-        case .document(let family): family.text
+        case .document(let family): family.isBinary ? nil : family.text
         case .plainText, .diff, .thinking, .terminal, .liveSource, .graphviz, .markdownTable, .book, .notebook, .vegaLite:
             nil
         }

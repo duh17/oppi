@@ -41,19 +41,26 @@ struct FormatFixtureRenderTests {
     func fixtureRendersOnEverySurface(_ fixture: FormatFixture) async throws {
         let path = "samples/\(fixture.fileName)"
 
+        if fixture.isBinary {
+            try await expectBinaryGeoFixtureRendersOnEverySurface(fixture, path: path)
+            return
+        }
+
+        let text = try #require(fixture.text, "\(fixture) is not valid UTF-8")
+
         // Resolve: the file's name picks its row.
-        let format = ContentFormat(path: path, content: fixture.text)
+        let format = ContentFormat(path: path, content: text)
         try #require(format.id == fixture.format, "\(path) resolves to \(String(describing: format.id))")
         try expectAdapts(fixture, family: format.family)
 
         // Inline: the expanded tool row of a write of the file.
-        let row = ToolTimelineRowContentView(configuration: writeRow(path: path, text: fixture.text))
+        let row = ToolTimelineRowContentView(configuration: writeRow(path: path, text: text))
         let rowSize = fittedTimelineSize(for: row, width: 360)
         #expect(rowSize.width > 0 && rowSize.height > 0, "The tool row of \(path) has no size")
         try expectDrawsModel(in: row, fixture, family: format.family, surface: "The tool row")
 
         // Full screen: the reader's rendered body, never the plain-text fallback.
-        let content = FullScreenCodeContent.fromText(fixture.text, filePath: path)
+        let content = FullScreenCodeContent.fromText(text, filePath: path)
         if case .plainText = content { Issue.record("\(path) reads as plain text") }
         let reader = FullScreenCodeViewController(content: content)
         reader.loadViewIfNeeded()
@@ -64,7 +71,7 @@ struct FormatFixtureRenderTests {
         try expectDrawsModel(in: body, fixture, family: format.family, surface: "The reader")
 
         // Share: the file as Share sends it by default.
-        let shareable = FileShareService.ShareableContent.fromText(fixture.text, filePath: path)
+        let shareable = FileShareService.ShareableContent.fromText(text, filePath: path)
         let item = await FileShareService.render(shareable, as: FileShareService.defaultFormat(for: shareable))
         expectNotEmpty(item, path)
 
@@ -74,17 +81,99 @@ struct FormatFixtureRenderTests {
         }
     }
 
+    // MARK: - Binary geo fixture checks
+
+    private func expectBinaryGeoFixtureRendersOnEverySurface(_ fixture: FormatFixture, path: String) async throws {
+        // Resolve: the file's name picks its row and binary file renderer.
+        let format = ContentFormat(path: path)
+        try #require(format.id == fixture.format, "\(path) resolves to \(String(describing: format.id))")
+        #expect(format.family == .geo)
+        #expect(RendererRegistry.fileRenderer(for: format) == GeoFileRenderer.self)
+
+        // Adapt: binary adapter decodes to drawable GeoJSON.
+        let plan = GeoJSONViewerPlan.parsing(data: fixture.data, as: fixture.format)
+        #expect(plan.failureReason == nil, "\(fixture): \(plan.failureReason ?? "")")
+        let mapModel = GeoJSONMapModel.load(plan)
+        #expect(mapModel.failureReason == nil, "\(fixture): \(mapModel.failureReason ?? "")")
+        #expect(!mapModel.overlays.isEmpty || !mapModel.annotations.isEmpty, "\(fixture) has nothing to draw")
+
+        let document = try #require(DocumentFamily(data: fixture.data, filePath: path, format: format))
+
+        // Inline: embedded map block renders with non-empty size.
+        let inlineView = try #require(document.makeInlineView(itemID: "fit-inline", reusing: nil))
+        inlineView.frame = CGRect(x: 0, y: 0, width: 360, height: NativeGeoJSONBlockView.inlineHeight)
+        inlineView.layoutIfNeeded()
+        #expect(inlineView.bounds.width > 0 && inlineView.bounds.height > 0, "Inline view of \(path) has no size")
+        let inlineMap = try #require(inlineView as? GeoJSONMapView)
+        #expect(!inlineMap.isUnavailable, "Inline map of \(fixture) is unavailable")
+        #expect(inlineMap.displays(plan), "Inline map shows another plan for \(fixture)")
+
+        // Full screen: reader mounts the map without a Source toggle.
+        let reader = FullScreenCodeViewController(content: .document(document))
+        reader.loadViewIfNeeded()
+        reader.view.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+        reader.view.layoutIfNeeded()
+        let body = try #require(reader.installedBodyViewForTesting, "The reader installed no body for \(path)")
+        #expect(body.bounds.width > 0 && body.bounds.height > 0, "The reader's body for \(path) has no size")
+        let fullMap = try #require(timelineFirstView(ofType: GeoJSONMapView.self, in: body))
+        #expect(!fullMap.isUnavailable, "Full-screen map of \(fixture) is unavailable")
+        #expect(fullMap.displays(plan), "Full-screen map shows another plan for \(fixture)")
+        #expect(document.sourceContent == nil)
+
+        // Share: raw binary file data is non-empty.
+        let shareable = document.shareableContent(fileName: fixture.fileName)
+        let item = await FileShareService.render(shareable, as: FileShareService.defaultFormat(for: shareable))
+        expectNotEmpty(item, path)
+
+        // Still: embedded `![[file.fit]]` draws a non-empty export still.
+        try await expectExportDrawsEmbeddedMap(fixture)
+    }
+
+    private func expectExportDrawsEmbeddedMap(_ fixture: FormatFixture) async throws {
+        let document = "# Sample\n\n![[\(fixture.fileName)]]\n"
+        let width = FileShareService.markdownExportContentWidth
+        let data = fixture.data
+        let fileName = fixture.fileName
+        let access = MarkdownResourceAccess(
+            identity: .init(serverID: "fixture", workspaceID: "ws", serverBaseURL: URL(string: "https://oppi.invalid")),
+            fetchWorkspaceFile: { _, path, _ in
+                guard path == fileName || path.hasSuffix("/\(fileName)") else {
+                    throw CocoaError(.fileNoSuchFile)
+                }
+                return .modified(data, version: nil)
+            }
+        )
+        await MarkdownExportPreparation.prepare(
+            document: document, resourceAccess: access, sourceFilePath: nil, width: width, scale: 2, background: .black
+        )
+        let view = FileShareService.makeMarkdownExportView(document, resourceAccess: access)
+        let host = UIView(frame: CGRect(x: 0, y: 0, width: width, height: 4_000))
+        view.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            view.trailingAnchor.constraint(equalTo: host.trailingAnchor),
+            view.topAnchor.constraint(equalTo: host.topAnchor),
+        ])
+        host.layoutIfNeeded()
+        let block = try #require(timelineFirstView(ofType: NativeGeoJSONBlockView.self, in: view), "The export draws no map for \(fixture)")
+        let still = block.subviews.compactMap { $0 as? UIImageView }.first { $0.accessibilityIdentifier == "geojson.still" }
+        let image = try #require(still?.image, "The export's map of \(fixture) has no still")
+        #expect(image.size.width > 0 && image.size.height > 0)
+    }
+
     // MARK: - Checks
 
     /// A table or a map reads the sample as its family's model, with content.
     private func expectAdapts(_ fixture: FormatFixture, family: FormatFamily) throws {
         switch family {
         case .table:
+            let text = try #require(fixture.text)
             let adapter = try #require(FormatAdapters.table(for: fixture.format), "No grid reads \(fixture.format)")
-            let table = adapter.adapt(fixture.text)
+            let table = adapter.adapt(text)
             #expect(!table.headers.isEmpty && !table.rows.isEmpty, "\(fixture) reads as no rows")
         case .geo:
-            let plan = GeoJSONViewerPlan.parsing(fixture.text, as: fixture.format)
+            let plan = GeoJSONViewerPlan.parsing(data: fixture.data, as: fixture.format)
             #expect(plan.failureReason == nil, "\(fixture): \(plan.failureReason ?? "")")
             let map = GeoJSONMapModel.load(plan)
             #expect(map.failureReason == nil, "\(fixture): \(map.failureReason ?? "")")
@@ -101,12 +190,13 @@ struct FormatFixtureRenderTests {
     ) throws {
         switch family {
         case .table:
+            let text = try #require(fixture.text)
             let grid = try #require(timelineFirstView(ofType: DelimitedTableRenderView.self, in: root), "\(surface) shows no grid for \(fixture)")
-            #expect(grid.displays(.parsing(fixture.text, as: fixture.format)), "\(surface) shows other rows for \(fixture)")
+            #expect(grid.displays(.parsing(text, as: fixture.format)), "\(surface) shows other rows for \(fixture)")
         case .geo:
             let map = try #require(timelineFirstView(ofType: GeoJSONMapView.self, in: root), "\(surface) shows no map for \(fixture)")
             #expect(!map.isUnavailable, "\(surface)'s map of \(fixture) is unavailable")
-            #expect(map.displays(.parsing(fixture.text, as: fixture.format)), "\(surface) shows another map for \(fixture)")
+            #expect(map.displays(.parsing(data: fixture.data, as: fixture.format)), "\(surface) shows another map for \(fixture)")
         case .document, .diagram, .html, .image, .audio, .video, .model3d, .text, .binary:
             break
         }
@@ -127,7 +217,8 @@ struct FormatFixtureRenderTests {
     /// The fence draws in an export as the still the export prepared, which
     /// exists only when the map read its text.
     private func expectExportDrawsMap(fence: String, _ fixture: FormatFixture) async throws {
-        let document = "# Sample\n\n```\(fence)\n\(fixture.text)\n```\n"
+        let text = try #require(fixture.text)
+        let document = "# Sample\n\n```\(fence)\n\(text)\n```\n"
         let width = FileShareService.markdownExportContentWidth
         await MarkdownExportPreparation.prepare(
             document: document, resourceAccess: .empty, sourceFilePath: nil, width: width, scale: 2, background: .black
@@ -169,12 +260,20 @@ struct FormatFixtureRenderTests {
 struct FormatFixture: Sendable, CustomStringConvertible, CustomTestStringConvertible {
     let format: FormatID
     let fileName: String
-    let text: String
+    let data: Data
+
+    var isBinary: Bool {
+        FormatAdapters.geo(for: format)?.isBinary == true
+    }
+
+    var text: String? {
+        isBinary ? nil : String(data: data, encoding: .utf8)
+    }
 
     var description: String { "\(format.rawValue)/\(fileName)" }
     var testDescription: String { description }
 
-    static func all() throws -> [FormatFixture] {
+    static func all() throws -> [Self] {
         let root = try ProtocolFixtures.url("fixtures/formats")
         let files = FileManager.default
         return try files.contentsOfDirectory(atPath: root.path).filter { !$0.hasPrefix(".") }.sorted().map { id in
@@ -182,8 +281,8 @@ struct FormatFixture: Sendable, CustomStringConvertible, CustomTestStringConvert
             let folder = root.appending(path: id, directoryHint: .isDirectory)
             let samples = try files.contentsOfDirectory(atPath: folder.path).filter { !$0.hasPrefix(".") }
             let fileName = try #require(samples.count == 1 ? samples.first : nil, "fixtures/formats/\(id)/ holds \(samples), not one sample")
-            let text = try String(contentsOf: folder.appending(path: fileName), encoding: .utf8)
-            return FormatFixture(format: format, fileName: fileName, text: text)
+            let data = try Data(contentsOf: folder.appending(path: fileName))
+            return Self(format: format, fileName: fileName, data: data)
         }
     }
 }

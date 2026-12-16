@@ -16,6 +16,8 @@ import UIKit
 /// per-fence lifecycles.
 struct DocumentFamily: Equatable {
     let text: String
+    /// Raw bytes for binary document formats (such as Garmin FIT); nil for text formats.
+    let rawData: Data?
     let filePath: String?
     /// The format's row: comes from whoever knows it (the file's path or
     /// sniffed content, a fence's language), never from `filePath` alone, since
@@ -25,20 +27,45 @@ struct DocumentFamily: Equatable {
     let renderer: any NativeDocumentRenderer.Type
 
     /// The document `text` of `format` renders as, or nil when its family's
-    /// renderer does not draw that format natively.
+    /// renderer does not draw that format natively from text (including binary
+    /// formats like FIT, which must be opened from raw bytes via `init?(data:)`).
     init?(text: String, filePath: String?, format: ContentFormat) {
         guard let id = format.id,
               let renderer = RendererRegistry.renderer(for: format.family) as? any NativeDocumentRenderer.Type,
-              renderer.renders(id) else { return nil }
+              renderer.renders(id),
+              !renderer.isBinary(id) else { return nil }
         self.text = text
+        self.rawData = nil
         self.filePath = filePath
         self.format = id
         self.renderer = renderer
     }
 
+    /// A document initialized from raw bytes (used for binary geo formats such
+    /// as Garmin FIT, or embedded files loaded as `Data`).
+    init?(data: Data, filePath: String?, format: ContentFormat) {
+        guard let id = format.id,
+              let renderer = RendererRegistry.renderer(for: format.family) as? any NativeDocumentRenderer.Type,
+              renderer.renders(id) else { return nil }
+        let binary = renderer.isBinary(id)
+        self.text = binary ? "" : String(decoding: data, as: UTF8.self)
+        self.rawData = binary ? data : nil
+        self.filePath = filePath
+        self.format = id
+        self.renderer = renderer
+    }
+
+    /// True when the document's format is binary (no UTF-8 source text to show or copy).
+    var isBinary: Bool {
+        renderer.isBinary(format)
+    }
+
     /// The format names the renderer, so equal formats have the same one.
     static func == (lhs: Self, rhs: Self) -> Bool {
-        lhs.format == rhs.format && lhs.text == rhs.text && lhs.filePath == rhs.filePath
+        lhs.format == rhs.format
+            && lhs.text == rhs.text
+            && lhs.rawData == rhs.rawData
+            && lhs.filePath == rhs.filePath
     }
 
     /// Stable label for change detection and perf telemetry.
@@ -60,11 +87,11 @@ struct DocumentFamily: Equatable {
 
     // MARK: - Full-screen reader traits
 
-    /// Content the reader shows when the user toggles to Source.
-    var sourceContent: FullScreenCodeContent { renderer.sourceContent(of: self) }
+    /// Content the reader shows when the user toggles to Source; nil for binary formats.
+    var sourceContent: FullScreenCodeContent? { renderer.sourceContent(of: self) }
 
-    func sourceToggleTitle(showingSource: Bool) -> String {
-        renderer.sourceToggleTitle(showingSource: showingSource)
+    func sourceToggleTitle(showingSource: Bool) -> String? {
+        renderer.sourceToggleTitle(of: self, showingSource: showingSource)
     }
 
     /// Reader-preference family; nil when the rendered view ignores preferences.
@@ -111,13 +138,15 @@ protocol NativeDocumentRenderer: ContentRenderer {
     static var readerFamily: FullScreenReaderContentFamily? { get }
     /// Largest UTF-8 text size this family opens rendered before falling back to plain text.
     static var formattedTextByteLimit: Int { get }
-    static func sourceToggleTitle(showingSource: Bool) -> String
+    static func sourceToggleTitle(of document: DocumentFamily, showingSource: Bool) -> String?
     /// Whether it draws `format`, a row of its family, natively: whether an
     /// adapter reads the format as the family's model (`FormatAdapters`).
     static func renders(_ format: FormatID) -> Bool
+    /// Whether `format` is binary (cannot be initialized from text or shown as Source).
+    static func isBinary(_ format: FormatID) -> Bool
 
-    /// Content the reader shows when the user toggles to Source.
-    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent
+    /// Content the reader shows when the user toggles to Source; nil for binary formats.
+    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent?
     static func shareableContent(of document: DocumentFamily, fileName: String?) -> FileShareService.ShareableContent
     /// The tool row's hosted view, or nil when `existing` already displays this
     /// document. The parse plan is resolved once for both the check and the
@@ -134,6 +163,7 @@ protocol NativeDocumentRenderer: ContentRenderer {
 /// any other text of its family shows as plain text.
 extension NativeDocumentRenderer {
     static var formattedTextByteLimit: Int { FullScreenCodeContent.formattedTextByteLimit }
+    static func isBinary(_ format: FormatID) -> Bool { false }
 
     static func readerContent(
         text: String,
@@ -178,7 +208,7 @@ enum TableContentRenderer: NativeDocumentRenderer {
     static let readerFamily: FullScreenReaderContentFamily? = .table
     static let formattedTextByteLimit = FullScreenCodeContent.tableTextByteLimit
 
-    static func sourceToggleTitle(showingSource: Bool) -> String {
+    static func sourceToggleTitle(of document: DocumentFamily, showingSource: Bool) -> String? {
         showingSource ? String(localized: "Table") : String(localized: "Source")
     }
 
@@ -186,7 +216,7 @@ enum TableContentRenderer: NativeDocumentRenderer {
         FormatAdapters.table(for: format) != nil
     }
 
-    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent {
+    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent? {
         .plainText(content: document.text, filePath: document.filePath)
     }
 
@@ -228,31 +258,50 @@ enum TableContentRenderer: NativeDocumentRenderer {
 }
 
 /// A geo format, drawn as a map of the GeoJSON its adapter reads.
+///
+/// Text geo formats (GeoJSON, TopoJSON, GPX, KML, TCX) open in the reader from
+/// their UTF-8 text; binary geo formats (FIT) open through `GeoFileRenderer`.
 enum GeoContentRenderer: NativeDocumentRenderer {
     static let kindName = "geoJSON"
     static let minInlineViewportHeight: CGFloat = 180
     static let readerFamily: FullScreenReaderContentFamily? = nil
 
-    static func sourceToggleTitle(showingSource: Bool) -> String {
-        showingSource ? String(localized: "Rendered") : String(localized: "Source")
+    static func fileRenderer(for format: ContentFormat) -> (any FileRenderer.Type)? {
+        guard let id = format.id, isBinary(id) else { return nil }
+        return GeoFileRenderer.self
+    }
+
+    static func isBinary(_ format: FormatID) -> Bool {
+        FormatAdapters.geo(for: format)?.isBinary == true
+    }
+
+    static func sourceToggleTitle(of document: DocumentFamily, showingSource: Bool) -> String? {
+        guard !document.isBinary else { return nil }
+        return showingSource ? String(localized: "Rendered") : String(localized: "Source")
     }
 
     static func renders(_ format: FormatID) -> Bool {
         FormatAdapters.geo(for: format) != nil
     }
 
-    /// The source as its format's language: JSON for GeoJSON and TopoJSON.
-    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent {
+    /// The source as its format's language: JSON for GeoJSON/TopoJSON, XML for
+    /// GPX/KML/TCX, and nil for binary formats like FIT.
+    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent? {
+        guard !document.isBinary else { return nil }
         switch sourceLanguage(of: document) {
-        case .json: .code(content: document.text, language: "json", filePath: document.filePath, startLine: 1)
-        case let language: .code(content: document.text, language: language?.displayName, filePath: document.filePath, startLine: 1)
+        case .json: return .code(content: document.text, language: "json", filePath: document.filePath, startLine: 1)
+        case let language: return .code(content: document.text, language: language?.displayName, filePath: document.filePath, startLine: 1)
         }
     }
 
     static func shareableContent(of document: DocumentFamily, fileName: String?) -> FileShareService.ShareableContent {
+        if let rawData = document.rawData {
+            let name = fileName.map { ($0 as NSString).lastPathComponent } ?? "activity.\(document.format.rawValue)"
+            return .fileData(rawData, filename: name)
+        }
         switch sourceLanguage(of: document) {
-        case .json: .json(document.text, fileName: fileName)
-        case let language: .code(document.text, language: language?.displayName, fileName: fileName)
+        case .json: return .json(document.text, fileName: fileName)
+        case let language: return .code(document.text, language: language?.displayName, fileName: fileName)
         }
     }
 
@@ -284,6 +333,9 @@ enum GeoContentRenderer: NativeDocumentRenderer {
     }
 
     private static func plan(of document: DocumentFamily) -> GeoJSONViewerPlan {
-        GeoJSONViewerPlan.parsing(document.text, as: document.format)
+        if let rawData = document.rawData {
+            return GeoJSONViewerPlan.parsing(data: rawData, as: document.format)
+        }
+        return GeoJSONViewerPlan.parsing(document.text, as: document.format)
     }
 }

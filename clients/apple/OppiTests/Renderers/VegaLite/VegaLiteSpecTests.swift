@@ -62,13 +62,16 @@ struct VegaLiteSpecTests {
         #expect(table.limits.engineRows == VegaEngine.maxRows)
         // The fences and embedded files that draw as linked tables and maps:
         // the `linked` rows of the format table, which `oppi render` reads too.
+        // Binary linked formats (FIT) omit `fences` and embed by file only.
         struct Formats: Decodable {
-            struct Row: Decodable { let linked: Bool?; let fences: [String]? }
+            struct Row: Decodable { let id: String; let linked: Bool?; let fences: [String]? }
             let formats: [Row]
         }
         let formats = try JSONDecoder().decode(Formats.self, from: ProtocolFixtures.data("formats.json"))
-        let linkedLanguages = formats.formats.filter { $0.linked == true }.flatMap { $0.fences ?? [] }
-        #expect(Set(linkedLanguages) == Set(MarkdownDataKind.allCases.map(\.rawValue)))
+        let linkedIDs = formats.formats.filter { $0.linked == true }.map(\.id)
+        #expect(Set(linkedIDs) == Set(MarkdownDataKind.allCases.map(\.rawValue)))
+        let allFences = formats.formats.flatMap { $0.fences ?? [] }
+        #expect(Set(allFences) == Set(FileKindTable.rows.flatMap(\.fences)))
         // The checker prints these templates too: an agent reads the card's reason from it.
         #expect(table.reasons == VegaLiteReason.templates)
 

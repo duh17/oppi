@@ -10,6 +10,7 @@ struct GeoTrackPoint: Equatable, Sendable {
     let timestamp: String?
     let heartRate: Double?
     let cadence: Double?
+    let distanceMeters: Double?
 
     init(
         latitude: Double,
@@ -17,7 +18,8 @@ struct GeoTrackPoint: Equatable, Sendable {
         elevationMeters: Double? = nil,
         timestamp: String? = nil,
         heartRate: Double? = nil,
-        cadence: Double? = nil
+        cadence: Double? = nil,
+        distanceMeters: Double? = nil
     ) {
         self.latitude = latitude
         self.longitude = longitude
@@ -25,6 +27,7 @@ struct GeoTrackPoint: Equatable, Sendable {
         self.timestamp = timestamp
         self.heartRate = heartRate
         self.cadence = cadence
+        self.distanceMeters = distanceMeters
     }
 
     var isValidCoordinate: Bool {
@@ -76,6 +79,7 @@ enum GeoTrackGeoJSON {
         let hasElevation = segments.contains { $0.contains { $0.elevationMeters != nil } }
         let hasHeartRate = segments.contains { $0.contains { $0.heartRate != nil } }
         let hasCadence = segments.contains { $0.contains { $0.cadence != nil } }
+        let hasDistance = segments.contains { $0.contains { $0.distanceMeters != nil } }
 
         let geometry: [String: Any]
         var coordinateProperties: [String: Any] = [:]
@@ -96,6 +100,9 @@ enum GeoTrackGeoJSON {
             }
             if hasCadence {
                 coordinateProperties["cadences"] = segment.map { $0.cadence.map { $0 as Any } ?? NSNull() }
+            }
+            if hasDistance {
+                coordinateProperties["distances"] = segment.map { $0.distanceMeters.map { $0 as Any } ?? NSNull() }
             }
         } else {
             geometry = [
@@ -120,6 +127,11 @@ enum GeoTrackGeoJSON {
             if hasCadence {
                 coordinateProperties["cadences"] = segments.map { seg in
                     seg.map { $0.cadence.map { $0 as Any } ?? NSNull() }
+                }
+            }
+            if hasDistance {
+                coordinateProperties["distances"] = segments.map { seg in
+                    seg.map { $0.distanceMeters.map { $0 as Any } ?? NSNull() }
                 }
             }
         }

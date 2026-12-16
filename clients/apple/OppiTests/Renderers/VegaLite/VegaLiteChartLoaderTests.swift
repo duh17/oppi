@@ -232,8 +232,8 @@ struct VegaLiteNoteFolderEmbedTests {
         let access = access(serving: ["notes/sub/route.geojson": route], reads: reads)
 
         switch await VegaLiteChartLoader.loadMap(embed, access: access) {
-        case .success(let text): #expect(text.contains("FeatureCollection"))
-        case .failure(let failure): Issue.record("expected the map's text, got \(failure)")
+        case .success(let data): #expect(String(decoding: data, as: UTF8.self).contains("FeatureCollection"))
+        case .failure(let failure): Issue.record("expected the map's bytes, got \(failure)")
         }
         #expect(reads.paths == ["route.geojson", "notes/sub/route.geojson"])
     }

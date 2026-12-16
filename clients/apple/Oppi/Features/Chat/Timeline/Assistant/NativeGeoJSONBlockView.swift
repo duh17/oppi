@@ -35,7 +35,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     private static let tapTolerance: CGFloat = 22
     private var mapHeightConstraint: NSLayoutConstraint?
     private var unavailableHeightConstraint: NSLayoutConstraint?
-    private var currentCode: String?
+    private var currentData: Data?
     private var currentFormat: FormatID = .geojson
     private var isShowingMap = false
     /// The embedded file the block shows (`applyAsMap(file:)`), with the
@@ -76,7 +76,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
 
     func applyAsCode(language: String?, code: String, palette: ThemePalette, isOpen: Bool) {
         forgetFile()
-        currentCode = code
+        currentData = Data(code.utf8)
         codeBlockView.isHidden = false
         mapView?.isHidden = true
         mapHeightConstraint?.isActive = false
@@ -99,7 +99,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         drawMap(code: code, format: format, categories: categories)
     }
 
-    /// Shows the map of a file the document embeds: the text last read at
+    /// Shows the map of a file the document embeds: the bytes last read at
     /// once, then asked for again holding its version, so an unchanged file
     /// answers `304` and nothing redraws. A file that cannot be read gets a
     /// chart's card; one that cannot be reached now keeps the map drawn. An
@@ -131,13 +131,13 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
         guard case .map(let format) = embed.kind.presentation else {
             preconditionFailure("a \(embed.kind) table never draws as a map")
         }
-        let draw = { [weak self] (text: String) in
+        let draw = { [weak self] (data: Data) in
             guard let self else { return }
-            if let stillWidth, self.applyAsStill(code: text, format: format, width: stillWidth) { return }
-            self.drawMap(code: text, format: format, categories: categories)
+            if let stillWidth, self.applyAsStill(data: data, format: format, width: stillWidth) { return }
+            self.drawMap(data: data, format: format, categories: categories)
         }
-        if let text = VegaLiteChartLoader.cachedMap(embed, access: access) {
-            draw(text)
+        if let data = VegaLiteChartLoader.cachedMap(embed, access: access) {
+            draw(data)
         } else if let failure = VegaLiteChartLoader.preparedMapFailure(embed, access: access) {
             // An export prepared this map and could not read it: its draw
             // cannot wait, so the block shows the card now.
@@ -153,7 +153,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
                 let result = await VegaLiteChartLoader.loadMap(embed, access: access)
                 guard !Task.isCancelled, let self, self.shows(embed, access: access) else { return }
                 self.loadTask = nil
-                if case .success(let text) = result, text != self.currentCode { draw(text) }
+                if case .success(let data) = result, data != self.currentData { draw(data) }
                 self.sourceRefresh.schedule(
                     at: VegaLiteChartLoader.sourceRefreshDeadline(embed, access: access),
                     for: self,
@@ -177,8 +177,8 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
                 }
             }
             switch result {
-            case .success(let text):
-                if text != self.currentCode || placeholder != nil { draw(text) }
+            case .success(let data):
+                if data != self.currentData || placeholder != nil { draw(data) }
             case .failure(.unavailable) where self.isShowingMap:
                 return
             case .failure(let failure):
@@ -191,7 +191,7 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
                 guard !Task.isCancelled, self.shows(embed, access: access) else { return }
                 guard case .success(let settled) = await VegaLiteChartLoader.loadMap(embed, access: access),
                       !Task.isCancelled, self.shows(embed, access: access) else { return }
-                if settled != self.currentCode || placeholder != nil { draw(settled) }
+                if settled != self.currentData || placeholder != nil { draw(settled) }
             }
         }
     }
@@ -212,10 +212,14 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     }
 
     private func drawMap(code: String, format: FormatID, categories: Set<String>) {
+        drawMap(data: Data(code.utf8), format: format, categories: categories)
+    }
+
+    private func drawMap(data: Data, format: FormatID, categories: Set<String>) {
         removePlaceholder()
-        currentCode = code
+        currentData = data
         currentFormat = format
-        let plan = GeoJSONViewerPlan.parsing(code, as: format)
+        let plan = GeoJSONViewerPlan.parsing(data: data, as: format)
         self.categories = categories
         if let mapView, mapView.displays(plan) {
             showMap(mapView)
@@ -350,11 +354,16 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
     /// at `width`, so the caller applies the map itself.
     @discardableResult
     func applyAsStill(code: String, format: FormatID, width: CGFloat) -> Bool {
-        let plan = GeoJSONViewerPlan.parsing(code, as: format)
+        applyAsStill(data: Data(code.utf8), format: format, width: width)
+    }
+
+    @discardableResult
+    func applyAsStill(data: Data, format: FormatID, width: CGFloat) -> Bool {
+        let plan = GeoJSONViewerPlan.parsing(data: data, as: format)
         let size = CGSize(width: width, height: Self.inlineHeight)
         guard width > 0, let image = GeoJSONMapSnapshot.cached(plan: plan, size: size) else { return false }
         removePlaceholder()
-        currentCode = code
+        currentData = data
         currentFormat = format
         codeBlockView.isHidden = true
         mapView?.isHidden = true
@@ -460,9 +469,9 @@ final class NativeGeoJSONBlockView: UIView, VegaLiteSelectionObserver {
 
     @discardableResult
     private func openMapPreview() -> Bool {
-        guard let code = currentCode, isShowingMap,
+        guard let data = currentData, isShowingMap,
               let document = DocumentFamily(
-                  text: code,
+                  data: data,
                   filePath: file?.embed.sourcePath == nil ? file?.embed.filePath : nil,
                   format: ContentFormat(row: FileKindTable.row(for: currentFormat))
               ) else { return false }

@@ -1,25 +1,51 @@
 import Foundation
 
 /// Routes a geo format into the map/source document viewer without rewriting
-/// bytes: the source as written, and the GeoJSON its adapter reads it as.
+/// bytes: the raw source bytes (UTF-8 text or binary FIT) and the GeoJSON its
+/// adapter reads them as.
 struct GeoJSONViewerPlan: Equatable, Sendable {
     let format: FormatID
-    let source: String
+    /// Raw source bytes (UTF-8 bytes for text formats, binary bytes for FIT).
+    /// Used for equality (`displays(_:)`) and snapshot cache keys.
+    let sourceData: Data
     /// FeatureCollection / GeoJSON bytes for `MKGeoJSONDecoder`. Nil on failure.
     let geoJSONData: Data?
     let failureReason: String?
 
+    /// Source text for text geo formats; empty for binary formats like FIT.
+    var source: String {
+        FormatAdapters.geo(for: format)?.isBinary == true
+            ? ""
+            : String(decoding: sourceData, as: UTF8.self)
+    }
+
     /// `text` read as `format` by its `GeoFormatAdapter`. The caller knows the
     /// format: from the file's row (extension or JSON sniff) or from the
     /// fence's language, and asks only for a format a map reads.
-    static func parsing(_ text: String, as format: FormatID) -> GeoJSONViewerPlan {
+    static func parsing(_ text: String, as format: FormatID) -> Self {
+        parsing(data: Data(text.utf8), as: format)
+    }
+
+    /// Raw bytes read as `format` by its `GeoFormatAdapter` (works for both
+    /// binary formats like FIT and text geo formats).
+    static func parsing(data: Data, as format: FormatID) -> Self {
         guard let adapter = FormatAdapters.geo(for: format) else {
             preconditionFailure("no map reads \(format)")
         }
         do throws(FormatAdapterFailure) {
-            return GeoJSONViewerPlan(format: format, source: text, geoJSONData: try adapter.adapt(text), failureReason: nil)
+            return Self(
+                format: format,
+                sourceData: data,
+                geoJSONData: try adapter.adapt(data),
+                failureReason: nil
+            )
         } catch {
-            return GeoJSONViewerPlan(format: format, source: text, geoJSONData: nil, failureReason: error.reason)
+            return Self(
+                format: format,
+                sourceData: data,
+                geoJSONData: nil,
+                failureReason: error.reason
+            )
         }
     }
 }

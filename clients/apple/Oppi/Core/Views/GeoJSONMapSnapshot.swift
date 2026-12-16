@@ -97,7 +97,7 @@ enum GeoJSONMapSnapshot {
     /// One still per plan, size and palette: the export that prepared it draws
     /// the same one, and a block of another theme or width asks for its own.
     private static func key(plan: GeoJSONViewerPlan, size: CGSize, palette: ThemeUIKitPalette) -> String {
-        let digest = SHA256.hash(data: Data(plan.source.utf8)).map { String(format: "%02x", $0) }.joined()
+        let digest = SHA256.hash(data: plan.sourceData).map { String(format: "%02x", $0) }.joined()
         // `palette.ui` is one object per theme (`ThemePalette.ui`), so its
         // identity stands for the colours a still was drawn in.
         return "\(digest)|\(Int(size.width.rounded()))x\(Int(size.height.rounded()))|\(ObjectIdentifier(palette).hashValue)"

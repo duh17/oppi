@@ -115,10 +115,17 @@ extension ReaderBarAction {
         case .terminal:
             return [.copy, .share, .viewingOptions]
         case .document(let family):
-            // A map ignores reader preferences, so it has no Viewing Options.
-            return family.readerFamily == nil
-                ? [.copy, .share, .sourceToggle]
-                : [.copy, .share, .sourceToggle, .viewingOptions]
+            // A map ignores reader preferences, so it has no Viewing Options;
+            // a binary format (FIT) has no text source to toggle or copy.
+            var actions: Set<Self> = [.share]
+            if !family.isBinary {
+                actions.insert(.copy)
+                actions.insert(.sourceToggle)
+            }
+            if family.readerFamily != nil {
+                actions.insert(.viewingOptions)
+            }
+            return actions
         case .mermaid, .vegaLite:
             // A rendered diagram or chart ignores reader preferences too.
             return [.copy, .share, .sourceToggle]

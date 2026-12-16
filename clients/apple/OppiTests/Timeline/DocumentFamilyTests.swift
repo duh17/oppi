@@ -13,21 +13,32 @@ struct DocumentFamilyTests {
     {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Mount Rainier"},"geometry":{"type":"Point","coordinates":[-121.7603,46.8523]}}]}
     """
 
-    /// Every table and map row draws natively, through its family's renderer;
-    /// no other row does.
+    /// Every text table and map row draws natively from text through its
+    /// family's renderer; binary map rows (FIT) require raw bytes (`init?(data:)`)
+    /// so text tool output / readers never render them as broken maps.
     @Test func onlyTableAndMapFormatsAreDocuments() {
         for row in FileKindTable.rows {
             let path = "file.\(row.extensions[0])"
-            let document = DocumentFamily(text: "a", filePath: path, format: ContentFormat(path: path))
+            let format = ContentFormat(path: path)
+            let fromText = DocumentFamily(text: "a", filePath: path, format: format)
+            let fromData = DocumentFamily(data: Data("a".utf8), filePath: path, format: format)
             switch row.family {
             case .table:
-                #expect(document?.renderer == TableContentRenderer.self, "\(path)")
-                #expect(document?.format == row.id, "\(path)")
+                #expect(fromText?.renderer == TableContentRenderer.self, "\(path)")
+                #expect(fromText?.format == row.id, "\(path)")
+                #expect(fromData?.renderer == TableContentRenderer.self, "\(path)")
             case .geo:
-                #expect(document?.renderer == GeoContentRenderer.self, "\(path)")
-                #expect(document?.format == row.id, "\(path)")
+                if GeoContentRenderer.isBinary(row.id) {
+                    #expect(fromText == nil, "Binary geo format \(path) must not build a text DocumentFamily")
+                } else {
+                    #expect(fromText?.renderer == GeoContentRenderer.self, "\(path)")
+                    #expect(fromText?.format == row.id, "\(path)")
+                }
+                #expect(fromData?.renderer == GeoContentRenderer.self, "\(path)")
+                #expect(fromData?.format == row.id, "\(path)")
             default:
-                #expect(document == nil, "\(path)")
+                #expect(fromText == nil, "\(path)")
+                #expect(fromData == nil, "\(path)")
             }
         }
         #expect(DocumentFamily(text: "{}", filePath: "a.json", format: ContentFormat(path: "a.json", content: "{}")) == nil)
@@ -36,6 +47,41 @@ struct DocumentFamilyTests {
             DocumentFamily(text: Self.point, filePath: nil, format: ContentFormat(kind: .geojson, path: nil))
                 == .geoJSON(text: Self.point, filePath: nil, kind: .geojson)
         )
+    }
+
+    @Test func textPayloadsForBinaryGeoPathsFallBackToTextAndCode() {
+        let fitPath = "runs/morning.fit"
+        let summary = "Binary file (1405 bytes)"
+
+        if case .plainText(let text, let path) = FullScreenCodeContent.fromText(summary, filePath: fitPath) {
+            #expect(text == summary)
+            #expect(path == fitPath)
+        } else {
+            Issue.record("Text content for a .fit path should open as plainText, not a broken map")
+        }
+
+        if case .plainText(let text, let name) = FileShareService.ShareableContent.fromText(summary, filePath: fitPath) {
+            #expect(text == summary)
+            #expect(name == "morning.fit")
+        } else {
+            Issue.record("Text share for a .fit path should share as plainText")
+        }
+
+        let descriptor = ToolContentDescriptor.File(
+            text: summary,
+            filePath: fitPath,
+            fileKind: .fit,
+            language: nil,
+            startLine: 1,
+            attachments: []
+        )
+        let format = ContentFormat(kind: .fit, path: fitPath)
+        if case .code(let text, _, _, let path) = RendererRegistry.renderer(for: format.family).toolContent(descriptor, format: format) {
+            #expect(text == summary)
+            #expect(path == fitPath)
+        } else {
+            Issue.record("Text tool output for a .fit path should show as code, not a broken map")
+        }
     }
 
     // MARK: - Full-screen reader
@@ -126,6 +172,25 @@ struct DocumentFamilyTests {
         #expect(table.sourceToggleTitle(showingSource: true) == String(localized: "Table"))
         #expect(map.sourceToggleTitle(showingSource: false) == String(localized: "Source"))
         #expect(map.sourceToggleTitle(showingSource: true) == String(localized: "Rendered"))
+    }
+
+    @Test func binaryGeoDocumentHasNoSourceToggleAndSharesRawFileData() throws {
+        let fitData = try ProtocolFixtures.data("fixtures/formats/fit/river-loop.fit")
+        let family = try #require(DocumentFamily(
+            data: fitData,
+            filePath: "runs/river-loop.fit",
+            format: ContentFormat(path: "runs/river-loop.fit")
+        ))
+        #expect(family.isBinary)
+        #expect(family.sourceContent == nil)
+        #expect(family.sourceToggleTitle(showingSource: false) == nil)
+        #expect(family.sourceToggleTitle(showingSource: true) == nil)
+        guard case .fileData(let sharedData, let sharedName) = family.shareableContent(fileName: family.filePath) else {
+            Issue.record("A binary FIT document should share as raw fileData")
+            return
+        }
+        #expect(sharedData == fitData)
+        #expect(sharedName == "river-loop.fit")
     }
 
     // MARK: - Export

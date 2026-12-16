@@ -241,7 +241,7 @@ enum MarkdownExportPreparation {
         return await VegaLiteChartLoader.prepareTableForExport(embed, access: access)
     }
 
-    /// An embedded map's text, kept the same way, for its still and its card.
+    /// An embedded map's bytes, kept the same way, for its still and its card.
     private static func keepMap(_ embed: MarkdownDataEmbed, access: MarkdownResourceAccess) async {
         guard VegaLiteChartLoader.cachedMap(embed, access: access) == nil else { return }
         _ = await VegaLiteChartLoader.prepareMapForExport(embed, access: access)
@@ -249,21 +249,20 @@ enum MarkdownExportPreparation {
 }
 
 extension MarkdownExportPreparation {
-    /// The still a map draws: its fence's text, or its file's as read.
+    /// The still a map draws: its fence's text, or its file's bytes as read.
     fileprivate static func still(
         _ data: MarkdownDataBlock, size: CGSize, access: MarkdownResourceAccess
     ) -> (plan: GeoJSONViewerPlan, size: CGSize)? {
-        let text: String
-        switch data {
-        case .fence(_, let code), .statsFence(_, let code): text = code
-        case .file(let embed):
-            guard let read = VegaLiteChartLoader.cachedMap(embed, access: access) else { return nil }
-            text = read
-        }
         guard case .map(let format) = data.kind.presentation else {
             preconditionFailure("a \(data.kind) table never draws as a map")
         }
-        return (GeoJSONViewerPlan.parsing(text, as: format), size)
+        switch data {
+        case .fence(_, let code), .statsFence(_, let code):
+            return (GeoJSONViewerPlan.parsing(code, as: format), size)
+        case .file(let embed):
+            guard let read = VegaLiteChartLoader.cachedMap(embed, access: access) else { return nil }
+            return (GeoJSONViewerPlan.parsing(data: read, as: format), size)
+        }
     }
 }
 

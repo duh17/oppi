@@ -28,6 +28,7 @@
     { "id": "gpx", "extensions": ["gpx"], "family": "geo", "mime": "application/gpx+xml", "sizeClass": "text", "appKind": "gpx", "appLabel": "GPX", "appSyntax": "xml", "linked": true, "fences": ["gpx"] },
     { "id": "kml", "extensions": ["kml"], "family": "geo", "mime": "application/vnd.google-earth.kml+xml", "sizeClass": "text", "appKind": "kml", "appLabel": "KML", "appSyntax": "xml", "linked": true, "fences": ["kml"] },
     { "id": "tcx", "extensions": ["tcx"], "family": "geo", "mime": "application/vnd.garmin.tcx+xml", "sizeClass": "text", "appKind": "tcx", "appLabel": "TCX", "appSyntax": "xml", "linked": true, "fences": ["tcx"] },
+    { "id": "fit", "extensions": ["fit"], "family": "geo", "mime": "application/vnd.ant.fit", "sizeClass": "text", "appKind": "fit", "appMime": "application/vnd.ant.fit", "linked": true },
 
     { "id": "jpeg", "extensions": ["jpg", "jpeg"], "family": "image", "mime": "image/jpeg", "sizeClass": "image", "appKind": "image", "appMime": "image/jpeg" },
     { "id": "png", "extensions": ["png"], "family": "image", "mime": "image/png", "sizeClass": "image", "appKind": "image", "appMime": "image/png" },

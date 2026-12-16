@@ -57,6 +57,8 @@ struct FileKind: Equatable, Sendable {
     static let alembic = Self("Alembic", .model3D)
     /// An EPUB book: a whole archive the phone opens and reads itself.
     static let book = Self("EPUB", .book)
+    /// A Garmin FIT binary activity file, decoded to GeoJSON by `FITAdapter`.
+    static let fit = Self("FIT", .binary)
     static let binary = Self("Binary", .binary)
     static let plain = Self("Text", .text)
 

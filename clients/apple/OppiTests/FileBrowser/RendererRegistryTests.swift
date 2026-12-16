@@ -22,7 +22,10 @@ struct RendererRegistryTests {
             case .pdf: PDFFileRenderer.self
             case .model3D: USDZFileRenderer.self
             case .book: BookFileRenderer.self
-            case .binary: BinaryFileRenderer.self
+            case .binary:
+                row.family == .geo && FormatAdapters.geo(for: row.id)?.isBinary == true
+                    ? GeoFileRenderer.self
+                    : BinaryFileRenderer.self
             case .text: nil
             }
             #expect(page.map { ObjectIdentifier($0) } == expected.map { ObjectIdentifier($0) }, "\(path)")

@@ -23,6 +23,10 @@ enum FileKindTable {
         let mimeType: String?
         /// The viewer loads the file's text into a web view (HTML and SVG).
         let rendersAsWebString: Bool
+        /// Whether a document embeds and links files of this format in place
+        /// (`MarkdownDataKind`). Binary linked formats (FIT) set this without
+        /// `fences`.
+        let isLinked: Bool
         /// A linked row's fence languages: a document draws a block under one
         /// in place (`MarkdownDataKind`). Empty for every other row.
         let fences: [String]
@@ -34,6 +38,7 @@ enum FileKindTable {
             family: FormatFamily,
             mimeType: String? = nil,
             rendersAsWebString: Bool = false,
+            isLinked: Bool = false,
             fences: [String] = []
         ) {
             self.id = id
@@ -42,6 +47,7 @@ enum FileKindTable {
             self.family = family
             self.mimeType = mimeType
             self.rendersAsWebString = rendersAsWebString
+            self.isLinked = isLinked
             self.fences = fences
         }
     }
