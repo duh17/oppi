@@ -1276,18 +1276,7 @@ final class FullScreenCodeViewController: UIViewController {
         rawSidecarTask = Task { [weak self] in
             defer { self?.rawSidecarTask = nil }
             do {
-                guard let first = try await source.loadFirst() else { return }
-                var output = first.text
-                var offset = first.endByteOffset
-                let total = first.totalBytes
-                while offset < total {
-                    guard !Task.isCancelled,
-                          let next = try await source.loadNext(offset),
-                          next.endByteOffset > offset, next.totalBytes == total else { return }
-                    output += next.text
-                    offset = next.endByteOffset
-                }
-                guard !Task.isCancelled, output.utf8.count == total else { return }
+                guard let output = try await source.loadCompleteText(), !Task.isCancelled else { return }
                 self?.completeRawText = inputPrefix + output
                 guard let self, self.showSource, let host = self.contentHostController else { return }
                 self.installBody(on: host)

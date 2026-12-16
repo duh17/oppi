@@ -29,6 +29,26 @@ struct ToolOutputSidecarWindowSource: Sendable {
     /// Terminal history must retain raw VT/invalid UTF-8 bytes until engine feed.
     /// Other document readers continue using the text-window capabilities.
     var loadRawRange: (@Sendable (Range<Int>) async throws -> TerminalOutputRange?)? = nil
+
+    /// Reads every text window of the sidecar and returns the complete text, or
+    /// `nil` when completeness cannot be proven (unavailable, gap, non-advancing
+    /// window, changing total, byte-count mismatch, or cancellation).
+    func loadCompleteText() async throws -> String? {
+        guard !Task.isCancelled, let first = try await loadFirst() else { return nil }
+        var output = first.text
+        var offset = first.endByteOffset
+        let total = first.totalBytes
+        while offset < total {
+            guard !Task.isCancelled,
+                  let next = try await loadNext(offset),
+                  next.endByteOffset > offset,
+                  next.totalBytes == total else { return nil }
+            output += next.text
+            offset = next.endByteOffset
+        }
+        guard !Task.isCancelled, offset == total, output.utf8.count == total else { return nil }
+        return output
+    }
 }
 
 /// Expand vs copy fetch policy for tool-output sidecars.

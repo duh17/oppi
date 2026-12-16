@@ -417,19 +417,8 @@ final class NativeFullScreenTerminalBody: UIView, UIScrollViewDelegate, UICollec
                     }
                     return renderedOutputText.isEmpty ? ANSIParser.strip(heldSource) : renderedOutputText
                 }
-                if let first = try await sidecarSource.loadFirst() {
-                    var complete = first.text
-                    var offset = first.endByteOffset
-                    while offset < first.totalBytes {
-                        try Task.checkCancellation()
-                        guard let next = try await sidecarSource.loadNext(offset),
-                              next.endByteOffset > offset, next.totalBytes == first.totalBytes else { break }
-                        complete += next.text
-                        offset = next.endByteOffset
-                    }
-                    if offset == first.totalBytes, complete.utf8.count == first.totalBytes {
-                        source = complete
-                    }
+                if let complete = try await sidecarSource.loadCompleteText() {
+                    source = complete
                 }
             } catch {
                 // A stopped session may have lost its sidecar; copy the held
