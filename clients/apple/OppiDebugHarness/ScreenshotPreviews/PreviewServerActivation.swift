@@ -49,16 +49,18 @@ extension ConnectionCoordinator {
             sessionEngines: durableSessions ? .durable : nil
         )
         // The pane-restore server keeps pins (`ChatRoutesURLProtocol` answers `/pins`), and lists
-        // a view as the screen of the Pinned place (`PaneRestorePinned`).
-        let pinned = ProcessInfo.processInfo.environment["PANE_RESTORE_PINS"] == "1"
-        if pinned {
+        // a view as the screen of the Pinned place (`PaneRestorePinned`). A preview fixture that
+        // pins one of its sessions (`SCREENSHOT_PIN_ORCH`) keeps pins too, without a places view.
+        let environment = ProcessInfo.processInfo.environment
+        let pinned = environment["PANE_RESTORE_PINS"] == "1"
+        let keepsPins = pinned || environment["SCREENSHOT_PIN_ORCH"] == "1"
+        if keepsPins {
             capabilities.pins = .init(version: 3)
         }
         // A server that lists server-menu or place views speaks this app's view vocabulary.
         if serverMenu != nil || pinned { capabilities.screens = .init(v: PluginScreens.version) }
         // `SCREENSHOT_FEATURES_OFF=schedules,mcp`: the server's feature switches turned off;
         // `SCREENSHOT_FEATURES_ON=liveStreams`: ones that are off by default, turned on.
-        let environment = ProcessInfo.processInfo.environment
         let off = environment["SCREENSHOT_FEATURES_OFF"]?.split(separator: ",") ?? []
         let on = environment["SCREENSHOT_FEATURES_ON"]?.split(separator: ",") ?? []
         capabilities.host = previewHostCapability()

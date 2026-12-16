@@ -238,7 +238,7 @@ enum SettingsCatalog {
         )
     )
 
-    /// What a compact row (a thread's child under a lead's card) shows beside its status. A device
+    /// What a compact row (a thread's child under a lead's card) shows beside its model and status. A device
     /// setting on the `AppPreferenceStore` key the list rows read, so every compact row shows one value.
     static let sessionRowDetail = SettingDeclaration<SessionRowDetail>(
         id: "settings.sessionRows.rowDetail",
@@ -247,7 +247,7 @@ enum SettingsCatalog {
         default: AppPreferenceStore.Appearance.sessionRowDetailDefault,
         copy: SettingCopy(
             title: String(localized: "Row Detail"),
-            footer: String(localized: "A lead's sessions fold into a card under it. Open the card to list them as compact rows: icon, name, status, time, and the one detail Row Detail picks.")
+            footer: String(localized: "A lead's sessions fold into a card under it. Open the card to list them as compact rows: icon, name, model, status, time, and one more detail Row Detail picks.")
         )
     )
 

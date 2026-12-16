@@ -1,1 +1,1 @@
-- **Client:** In an open thread, a lead's sessions fold into a card with their status, Agents and cost; open it to list every session below the lead as compact rows. **Settings → Session Rows → Row Detail** picks the detail those rows show.
+- **Client:** Open a lead's card to list its working, idle and blocked sessions as compact rows with each model; Done, Error and stopped ones fold behind one row that counts them. Rows inside a thread drop the unread dot, except blocked ones. **Settings → Session Rows → Row Detail** picks one more detail.

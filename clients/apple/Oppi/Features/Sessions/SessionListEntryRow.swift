@@ -282,7 +282,8 @@ final class SessionListEntryContentView: UIView, UIContentView {
                 hidesDetails: row.lockBadge(of: session) == .locked,
                 isDurable: row.isDurable,
                 callBadge: row.callBadge,
-                compactDetail: AppPreferenceStore.Appearance.sessionRowDetail
+                compactDetail: AppPreferenceStore.Appearance.sessionRowDetail,
+                showsUnseenOutcome: entry.depth == 0
             ),
             display: configuration.display,
             themeID: configuration.themeID,

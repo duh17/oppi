@@ -187,17 +187,25 @@ final class SessionThreadsE2ETests: E2ETestCase {
         leadCard.tap()
         XCTAssertTrue(waitForValue(leadCard, "Expanded"), "Lead card did not report Expanded")
 
-        // The open card lists the lead's live session, then its finished one; then the one fold row
-        // for the thread's other stopped members: seven workers and reviewers stay out of the way.
-        let stoppedFold = app.buttons["thread.stopped.\(orchestrator)"]
-        XCTAssertTrue(reveal(stoppedFold, in: inbox), "The thread's Stopped row is missing")
-        XCTAssertTrue(
-            working.exists && reviewer.exists && worker.exists,
-            "Live members and the lead's card list before the Stopped row"
-        )
+        // The open card lists the lead's live session, then folds its stopped worker behind its own
+        // Stopped row; the thread's Stopped row for its other stopped members comes after the card.
+        let cardFold = app.buttons["thread.stopped.\(donkeyMaster)"]
+        XCTAssertTrue(reveal(cardFold, in: inbox), "The lead card's Stopped row is missing")
+        XCTAssertEqual(cardFold.value as? String, "Collapsed", "A lead card's Stopped row starts closed")
+        XCTAssertEqual(cardFold.label, "1 Stopped")
+        XCTAssertTrue(working.exists && reviewer.exists, "The lead and its live session list before the card's fold")
         XCTAssertGreaterThan(reviewer.frame.minY, working.frame.minY, "A live child lists under its live lead")
         XCTAssertGreaterThan(reviewer.frame.minX, working.frame.minX, "A live child lists inside its lead's card")
-        XCTAssertGreaterThan(worker.frame.minY, reviewer.frame.minY, "A lead's live session lists before its stopped one")
+        XCTAssertGreaterThan(cardFold.frame.minY, reviewer.frame.minY, "The card's Stopped row follows its live session")
+        XCTAssertFalse(worker.exists, "The lead's stopped worker stays behind the card's fold until it is opened")
+
+        cardFold.tap()
+        XCTAssertTrue(waitForValue(cardFold, "Expanded"), "Card Stopped row did not report Expanded")
+        XCTAssertTrue(reveal(worker, in: inbox), "Opening the card's Stopped row should list the stopped worker")
+        XCTAssertGreaterThan(worker.frame.minY, cardFold.frame.minY, "The worker lists after the card's Stopped row")
+
+        let stoppedFold = app.buttons["thread.stopped.\(orchestrator)"]
+        XCTAssertTrue(reveal(stoppedFold, in: inbox), "The thread's Stopped row is missing")
         XCTAssertGreaterThan(stoppedFold.frame.minY, worker.frame.minY, "The Stopped row ends the thread's list")
         XCTAssertEqual(stoppedFold.label, "7 Other Stopped")
         XCTAssertEqual(stoppedFold.value as? String, "Collapsed")

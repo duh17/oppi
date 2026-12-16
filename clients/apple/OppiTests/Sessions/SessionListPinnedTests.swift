@@ -204,4 +204,53 @@ struct SessionListPinnedTests {
         #expect(editing.listed.allSatisfy { $0.entry.thread == nil }, "Edit moves one row per pin")
         #expect(editing.claimed.contains("child"), "The lead's thread stays out of the usual sections while editing")
     }
+
+    /// Pinned threads open through the same expansion as the usual sections: a pinned orchestrator's lead
+    /// card folds its stopped members under its own fold keyed by the lead's id, and opening that fold lists
+    /// them. A stopped pinned worker's own row never appears inside the card's fold.
+    @Test func pinnedThreadsFoldLeadCardStoppedMembersAndOpenThem() throws {
+        var workerStopped = session("worker-stopped", parent: "lead", status: .stopped, created: 30)
+        workerStopped.lastActivity = Date(timeIntervalSince1970: 40)
+        var workerError = session("worker-error", parent: "lead", status: .stopped, created: 31)
+        workerError.lastActivity = Date(timeIntervalSince1970: 35)
+        workerError.programStatus = ProgramStatus(state: .error, message: "boom", since: Date(timeIntervalSince1970: 35))
+        var tail = session("tail-stopped", parent: "orch", status: .stopped, created: 5)
+        tail.lastActivity = Date(timeIntervalSince1970: 50)
+        let sessions = [
+            session("orch", status: .busy, created: 1),
+            session("lead", parent: "orch", status: .busy, created: 10),
+            session("worker", parent: "lead", status: .busy, created: 20),
+            workerStopped,
+            workerError,
+            tail,
+        ]
+        let result = plan([pin("pin-orch", .session("orch"))], loaded: sessions)
+        let pinned = try #require(result.listed.first)
+        let ownRows = result.ownRowSessionIds
+        func expand(_ roots: Set<String>, folds: [String: Bool]) -> (rows: [SessionListEntry], folds: [String: Bool]) {
+            SessionListEntries.expanded(
+                [pinned.entry], expandedRoots: roots, stoppedFolds: folds, attention: { _ in .none }
+            )
+        }
+        // `appendPinned` expands the pin's thread and drops members that have pinned rows of their own.
+        func rows(_ roots: Set<String>, folds: [String: Bool]) -> [SessionListEntry] {
+            SessionListPinned.threadRows(
+                expand(roots, folds: folds).rows, rootID: pinned.entry.session.id, listed: ownRows
+            )
+        }
+        let closed = expand(["orch", "lead"], folds: [:])
+        #expect(rows(["orch", "lead"], folds: [:]).map(\.id) == [
+            "orch", "lead", "worker", "stopped-members:lead", "stopped-members:orch",
+        ])
+        #expect(closed.folds["lead"] == false, "The pinned lead card's fold settles closed")
+        let cardFold = try #require(rows(["orch", "lead"], folds: closed.folds).compactMap(\.stoppedFold).first { $0.rootId == "lead" })
+        #expect(cardFold.count == 1 && cardFold.errors == 1 && !cardFold.isOpen)
+        let open = rows(["orch", "lead"], folds: closed.folds.merging(["lead": true]) { _, new in new })
+        #expect(open.map(\.id) == [
+            "orch", "lead", "worker", "stopped-members:lead", "worker-stopped", "worker-error",
+            "stopped-members:orch",
+        ])
+        #expect(open.map(\.depth) == [0, 1, 2, 2, 2, 2, 1])
+        #expect(open.filter(\.isLastSibling).map(\.id) == ["worker-error"])
+    }
 }

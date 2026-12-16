@@ -9,8 +9,10 @@ import UIKit
 /// dialog sent), `inbox-now-playing` and `workspace-now-playing` (the
 /// full-screen player over active playback), `inbox-threads` (the session list
 /// over a launch tree that spans two workspaces; tap `thread.nav.thread-root`
-/// to open it), and `quick-session` (its pickers, model sheet, and expanded
-/// composer; `SCREENSHOT_QUICK_SESSION_WIDTH=<pt>` narrows its window). The
+/// to open it; `SCREENSHOT_THREAD_FIXTURE=orchestrator` lists the orchestrator
+/// crew and `SCREENSHOT_PIN_ORCH=1` pins its root into Pinned), and
+/// `quick-session` (its pickers, model sheet, and expanded composer;
+/// `SCREENSHOT_QUICK_SESSION_WIDTH=<pt>` narrows its window). The
 /// presenters and their modals share one app root over the fixture server, in
 /// the dark theme. Quick Session starts on plain Pi: an Agent an earlier run
 /// remembered would load its default from the stub server, which fails.
@@ -24,6 +26,11 @@ final class RouterModalSitesPreviewController: PreviewRootController {
         ScreenshotVolatileDefaults.applyDarkTheme(true)
         // The dark default holds unless the capture names a theme.
         ScreenshotVolatileDefaults.applyThemeScheme(environment["SCREENSHOT_COLOR_SCHEME"])
+        // Compact rows in a lead's card show the context gauge beside the model, whatever
+        // this simulator stored before.
+        ScreenshotVolatileDefaults.apply([
+            AppPreferenceStore.Appearance.sessionRowDetailKey: SessionRowDetail.context.rawValue,
+        ])
         // Quick Session starts on plain Pi: a remembered Agent would load its
         // default from the stub server, which fails.
         UserDefaults.standard.removeObject(forKey: "\(AppIdentifiers.subsystem).quickSession.lastAgentId")
@@ -531,7 +538,7 @@ private enum RouterModalSitesFixtures {
 }
 
 /// `SCREENSHOT_THREAD_FIXTURE=orchestrator`: a crew five levels deep, as an orchestrator runs one. The
-/// root has two working leads, each with one working, one done, and one stopped worker (the first lead's
+/// root has two working leads, each with working, idle, done, error, and stopped workers (the first lead's
 /// working worker runs a sub-worker, which runs one of its own), plus a long tail
 /// of stopped workers and reviewers across two workspaces; every session comes from a saved Agent
 /// with its icon. The modal sites list it (open it with `SCREENSHOT_THREAD_FOCUS=orch`), and
@@ -550,7 +557,7 @@ enum OrchestratorThreadFixture {
         ) -> Session {
             let lifecycle: SessionStatus = switch status {
             case .working: .busy
-            case .stopped: .stopped
+            case .stopped, .error: .stopped
             default: .ready
             }
             var session = Session(
@@ -569,9 +576,17 @@ enum OrchestratorThreadFixture {
                 parentSessionId: parent
             )
             session.launch = SessionLaunchMetadata(agentId: agent.id, agentIcon: agent.icon)
+            if status == .idle {
+                session.programStatus = ProgramStatus(state: .idle, since: now.addingTimeInterval(-minutesAgo * 20))
+            }
             if status == .done {
                 session.programStatus = ProgramStatus(state: .done, since: now.addingTimeInterval(-minutesAgo * 20))
                 session.lastAgentReplyAt = now.addingTimeInterval(-minutesAgo * 20)
+            }
+            if status == .error {
+                session.programStatus = ProgramStatus(
+                    state: .error, message: "429 quota", since: now.addingTimeInterval(-minutesAgo * 20)
+                )
             }
             if context > 0 {
                 session.contextTokens = Int(context * 200_000)
@@ -601,8 +616,14 @@ enum OrchestratorThreadFixture {
                     status: .done, minutesAgo: 14, cost: 0.74, context: 0.27),
             session("w-empty-states", "worker-find-empty-states", parent: "lead-cleanup", agent: worker,
                     status: .done, minutesAgo: 38, cost: 1.92, context: 0.71, workspace: "kypu"),
+            session("w-find-idle", "worker-find-idle-routes", parent: "lead-cleanup", agent: worker,
+                    status: .idle, minutesAgo: 36, cost: 0.61, context: 0.31),
             session("w-find-proof", "worker-find-everywhere-proof", parent: "lead-cleanup", agent: reviewer,
                     status: .stopped, minutesAgo: 30, cost: 2.37, context: 0.35),
+            session("w-find-old", "worker-find-old-routes", parent: "lead-cleanup", agent: worker,
+                    status: .stopped, minutesAgo: 44, cost: 0.51, context: 0.12),
+            session("w-find-error", "worker-find-broken-links", parent: "lead-cleanup", agent: worker,
+                    status: .error, minutesAgo: 33, cost: 0.72, context: 0.24),
             session("lead-release", "lead-release-65", parent: "orch", agent: lead, status: .working,
                     minutesAgo: 80, cost: 18.40, context: 0.83),
             session("w-notes", "worker-release-notes-65", parent: "lead-release", agent: worker,
@@ -693,6 +714,8 @@ private final class RouterModalSitesURLProtocol: URLProtocol {
                 totalFiles: 3, addedLines: 113, removedLines: 8, stashCount: 0,
                 lastCommitMessage: "Route fixture", lastCommitDate: nil, recentCommits: []
             ))).map { ($0, "application/json") }
+        case ("GET", "/pins") where ProcessInfo.processInfo.environment["SCREENSHOT_PIN_ORCH"] == "1":
+            (Data(#"{"revision":1,"pins":[{"id":"pin_PreviewOrch","target":{"kind":"session","id":"orch"},"createdAt":1794384000000,"status":"ok"}]}"#.utf8), "application/json")
         case ("GET", "/agents"):
             (try? encoder.encode(Agents(agents: [
                 AgentDefinitionSummary(

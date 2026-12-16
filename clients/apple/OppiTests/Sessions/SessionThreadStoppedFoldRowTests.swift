@@ -40,6 +40,7 @@ struct SessionThreadStoppedFoldRowTests {
 
     private func apply(
         _ folds: [SessionThreadStoppedFold],
+        depth: Int = 1,
         to list: SessionListCollection<Int, Int, Int, Int>,
         in window: UIWindow
     ) {
@@ -52,7 +53,7 @@ struct SessionThreadStoppedFoldRowTests {
                     createdAt: Date(timeIntervalSince1970: 0), lastActivity: Date(timeIntervalSince1970: 1),
                     messageCount: 0, tokens: TokenUsage(input: 0, output: 0), cost: 0
                 ),
-                thread: nil, outsideRoot: nil, depth: 1, stoppedFold: fold
+                thread: nil, outsideRoot: nil, depth: depth, stoppedFold: fold
             )
             snapshot.append(sessions: [entry], to: 0, item: { _ in index }, content: { _ in nil })
         }
@@ -90,6 +91,59 @@ struct SessionThreadStoppedFoldRowTests {
         let indexPath = IndexPath(item: 0, section: 0)
         #expect(list.collectionView.delegate?.collectionView?(list.collectionView, shouldHighlightItemAt: indexPath) == false)
         #expect(opened.isEmpty)
+    }
+
+    /// Whether `cell` has the separator constraint that starts its separator at `control`'s leading edge.
+    private func hasSeparatorConstraint(cell: UICollectionViewListCell, control: UIView) -> Bool {
+        func views(_ root: UIView) -> [UIView] { [root] + root.subviews.flatMap(views) }
+        return views(cell).flatMap(\.constraints).contains { constraint in
+            let items = [constraint.firstItem, constraint.secondItem].compactMap { $0 }
+            let startsAtGuide = items.contains { ($0 as AnyObject) === cell.separatorLayoutGuide }
+            let pinsToControl = items.contains { ($0 as AnyObject) === control }
+            return constraint.isActive && startsAtGuide && pinsToControl
+        }
+    }
+
+    @Test func aCardsFoldAlignsItsSeparatorWithTheCompactRows() throws {
+        let (list, window) = makeList(toggled: { _ in })
+        defer { window.isHidden = true }
+        let fold = SessionThreadStoppedFold(rootId: "lead", count: 1, isOpen: false)
+        apply([fold], depth: 2, to: list, in: window)
+        let cardCell = try #require(list.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? UICollectionViewListCell)
+        #expect(hasSeparatorConstraint(cell: cardCell, control: try control(at: 0, in: list)))
+
+        apply([fold], depth: 1, to: list, in: window)
+        let threadCell = try #require(list.collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? UICollectionViewListCell)
+        #expect(!hasSeparatorConstraint(cell: threadCell, control: try control(at: 0, in: list)),
+                "A thread-level fold keeps its separator as today")
+    }
+
+    @Test func aCardsFoldCountsDoneStoppedAndErrorsByStatusWord() {
+        let all = SessionThreadStoppedFold(rootId: "lead", count: 2, errors: 1, isOpen: false, done: 12)
+        #expect(SessionListFoldRow.stoppedMembers(all, depth: 2).title == "12 Done · 2 Stopped · 1 Error")
+        let doneOnly = SessionThreadStoppedFold(rootId: "lead", count: 0, errors: 0, isOpen: false, done: 1)
+        #expect(SessionListFoldRow.stoppedMembers(doneOnly, depth: 2).title == "1 Done")
+        let stoppedOnly = SessionThreadStoppedFold(rootId: "lead", count: 2, errors: 0, isOpen: false)
+        #expect(SessionListFoldRow.stoppedMembers(stoppedOnly, depth: 2).title == "2 Stopped")
+        let thread = SessionThreadStoppedFold(rootId: "root", count: 2, errors: 2, isOpen: false)
+        #expect(SessionListFoldRow.stoppedMembers(thread, depth: 1).title == "2 Stopped · 2 Errors",
+                "A thread-level fold keeps its label")
+    }
+
+    @Test func aCardsFoldAnnouncesTheLeadsStoppedSessions() throws {
+        let (list, window) = makeList(toggled: { _ in })
+        defer { window.isHidden = true }
+        apply([SessionThreadStoppedFold(rootId: "lead", count: 1, isOpen: false)], depth: 2, to: list, in: window)
+        let closed = try control(at: 0, in: list)
+        #expect(closed.accessibilityHint == "Shows the lead's stopped sessions")
+
+        apply([SessionThreadStoppedFold(rootId: "lead", count: 1, isOpen: true)], depth: 2, to: list, in: window)
+        let open = try control(at: 0, in: list)
+        #expect(open.accessibilityHint == "Hides the lead's stopped sessions")
+
+        apply([SessionThreadStoppedFold(rootId: "root", count: 1, isOpen: true)], depth: 1, to: list, in: window)
+        let thread = try control(at: 0, in: list)
+        #expect(thread.accessibilityHint == "Hides the thread's stopped sessions", "A thread-level fold keeps its hint")
     }
 
     @Test func aReusedCellTakesTheNewFoldsIdentityValueAndAction() throws {

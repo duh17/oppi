@@ -39,6 +39,43 @@ struct SessionThreadRollup: Sendable, Equatable {
     /// members are listed last, at depth 1, so every descendant appears exactly once.
     typealias Member = (session: Session, depth: Int)
 
+    /// Whether a row sits behind an open lead card's fold: Done (open or stopped), Error, and Stopped do;
+    /// working, idle, and blocked rows stay above it.
+    static func foldsBehindCardFold(_ status: SessionStatusKind) -> Bool {
+        switch status {
+        case .done, .error, .stopped: true
+        case .working, .idle, .needsApproval, .question, .signIn: false
+        }
+    }
+
+    /// An open lead card's rows in tree order: working, idle, and blocked members above its fold; Done
+    /// (open or stopped), Error, and stopped members behind it. `done`, `stopped`, and `errors` count the
+    /// behind-fold rows by the status word each row shows.
+    func cardListing(
+        attention: (Session) -> SessionListAttentionCounts
+    ) -> (above: [Session], behind: [Session], done: Int, stopped: Int, errors: Int) {
+        var above: [Session] = []
+        var behind: [Session] = []
+        var done = 0
+        var stopped = 0
+        var errors = 0
+        for member in descendants {
+            let classification = SessionListPresentation.classify(member, attention: attention(member))
+            let status = classification.status
+            if classification.section != nil, !Self.foldsBehindCardFold(status) {
+                above.append(member)
+                continue
+            }
+            behind.append(member)
+            switch status {
+            case .done: done += 1
+            case .error: errors += 1
+            case .stopped, .working, .idle, .needsApproval, .question, .signIn: stopped += 1
+            }
+        }
+        return (above: above, behind: behind, done: done, stopped: stopped, errors: errors)
+    }
+
     func listing(
         attention: (Session) -> SessionListAttentionCounts
     ) -> (live: [Member], stopped: [Member], stoppedInLive: Int, errorsInStopped: Int) {
@@ -321,6 +358,8 @@ struct SessionThreadStoppedFold: Sendable, Equatable {
     let isOpen: Bool
     /// Other stopped members list in live leads' cards, so `count` is not all of the thread's stopped ones.
     var othersInCards = false
+    /// Done rows folded behind an open lead card's fold; a thread-level fold leaves this zero.
+    var done = 0
 
     /// List item id; never a session id, so it cannot collide with a member's row.
     var rowID: String { "stopped-members:\(rootId)" }
@@ -376,10 +415,13 @@ enum SessionListEntries {
     ///
     /// A first-level member with descendants of its own (a lead) rolls them up: its row carries them as a
     /// thread of their own (its card), and lists them under it only while `expandedRoots` holds the lead, so
-    /// every lead's card starts closed. An open card lists every session below its lead, at any depth, flat
-    /// at depth 2, in outline order (a sub-worker follows its parent), so a thread shows at most two levels
-    /// under its root and no card sits inside another. The same holds for the live members and the stopped
-    /// ones. When some stopped members list in live leads' cards, the fold says so (`othersInCards`).
+    /// every lead's card starts closed. An open card lists its branch's working, idle, and blocked members in
+    /// tree order at depth 2, then one fold row for its Done, Error, and stopped members, and, while that
+    /// fold is open, those members after it. A card with nothing above its fold lists them directly, as a
+    /// thread does. Its fold settles and stays settled in `stoppedFolds` under the lead's id, the way a
+    /// thread's settles under its root's. So a thread shows at most two levels under its root and no card
+    /// sits inside another. When some stopped members list in live leads' cards, the thread's fold says so
+    /// (`othersInCards`).
     static func expanded(
         _ entries: [SessionListEntry],
         expandedRoots: Set<String>,
@@ -399,47 +441,83 @@ enum SessionListEntries {
             root.isExpanded = true
             rows.append(root)
             let listing = thread.listing(attention: attention)
-            func rolledUp(_ outline: [SessionThreadRollup.Member]) -> [SessionListEntry] {
-                Self.rolledUp(outline[...], expandedRoots: expandedRoots)
+            func rolledUp(_ outline: [SessionThreadRollup.Member], folds: inout [String: Bool]) -> [SessionListEntry] {
+                Self.rolledUp(
+                    outline[...], expandedRoots: expandedRoots, stoppedFolds: &folds, attention: attention
+                )
             }
-            rows.append(contentsOf: rolledUp(listing.live))
+            rows.append(contentsOf: rolledUp(listing.live, folds: &folds))
             guard !listing.stopped.isEmpty else { continue }
             // Nothing live, and no closed fold of the person's own: the stopped members list directly, under
             // the strip's chevron, rather than behind a row that repeats the strip's count. A fold they
             // closed keeps its row. The settled state is recorded here, so the pass below needs no second
             // `listing`.
-            let foldState = folds[entry.session.id] ?? listing.live.isEmpty
-            folds[entry.session.id] = foldState
-            guard !listing.live.isEmpty || foldState == false else {
-                rows.append(contentsOf: rolledUp(listing.stopped))
-                continue
-            }
-            rows.append(SessionListEntry(
+            rows.append(contentsOf: Self.settledFold(
+                key: entry.session.id,
                 session: entry.session,
-                thread: nil,
-                outsideRoot: nil,
                 depth: 1,
-                stoppedFold: SessionThreadStoppedFold(
-                    rootId: entry.session.id,
-                    count: listing.stopped.count - listing.errorsInStopped,
-                    errors: listing.errorsInStopped,
-                    isOpen: foldState,
-                    othersInCards: listing.stoppedInLive > 0
-                )
+                liveIsEmpty: listing.live.isEmpty,
+                stoppedCount: listing.stopped.count - listing.errorsInStopped,
+                errors: listing.errorsInStopped,
+                othersInCards: listing.stoppedInLive > 0,
+                folds: &folds,
+                stoppedRows: { (map: inout [String: Bool]) in
+                    rolledUp(listing.stopped, folds: &map)
+                }
             ))
-            if foldState {
-                rows.append(contentsOf: rolledUp(listing.stopped))
-            }
         }
         return (rows, folds)
     }
 
+    /// Settles a stopped-members fold under `key` (`folds[key] ?? liveIsEmpty`) and returns the fold row plus
+    /// its stopped rows while open, or the stopped rows directly when nothing live has the fold open.
+    private static func settledFold(
+        key: String,
+        session: Session,
+        depth: Int,
+        liveIsEmpty: Bool,
+        stoppedCount: Int,
+        errors: Int,
+        done: Int = 0,
+        othersInCards: Bool = false,
+        folds: inout [String: Bool],
+        stoppedRows: (inout [String: Bool]) -> [SessionListEntry]
+    ) -> [SessionListEntry] {
+        let state = folds[key] ?? liveIsEmpty
+        folds[key] = state
+        var rows: [SessionListEntry] = []
+        if !(liveIsEmpty && state) {
+            rows.append(SessionListEntry(
+                session: session,
+                thread: nil,
+                outsideRoot: nil,
+                depth: depth,
+                stoppedFold: SessionThreadStoppedFold(
+                    rootId: key,
+                    count: stoppedCount,
+                    errors: errors,
+                    isOpen: state,
+                    othersInCards: othersInCards,
+                    done: done
+                )
+            ))
+        }
+        if state {
+            rows.append(contentsOf: stoppedRows(&folds))
+        }
+        return rows
+    }
+
     /// The rows of one outline (`SessionThreadRollup.listing`'s order and depths): each first-level member
-    /// with descendants carries its whole branch as its card's thread, and lists it, flat at depth 2, only
-    /// while `expandedRoots` holds it.
+    /// with descendants carries its whole branch as its card's thread, and lists it at depth 2 only while
+    /// `expandedRoots` holds it. The branch's working, idle, and blocked members list in tree order, then its
+    /// fold row for Done, Error, and stopped members and, when open, those members. The last session row
+    /// listed in the card ends its tree guide.
     private static func rolledUp(
         _ outline: ArraySlice<SessionThreadRollup.Member>,
-        expandedRoots: Set<String>
+        expandedRoots: Set<String>,
+        stoppedFolds: inout [String: Bool],
+        attention: (Session) -> SessionListAttentionCounts
     ) -> [SessionListEntry] {
         var rows: [SessionListEntry] = []
         var index = outline.startIndex
@@ -449,19 +527,40 @@ enum SessionListEntries {
             while end < outline.endIndex, outline[end].depth > 1 { end += 1 }
             let branch = outline[(index + 1)..<end]
             let isOpen = !branch.isEmpty && expandedRoots.contains(lead.id)
+            let thread = branch.isEmpty ? nil : SessionThreadRollup(root: lead, members: [lead] + branch.map(\.session))
             rows.append(SessionListEntry(
                 session: lead,
-                thread: branch.isEmpty ? nil : SessionThreadRollup(root: lead, members: [lead] + branch.map(\.session)),
+                thread: thread,
                 outsideRoot: nil,
                 depth: 1,
                 isExpanded: isOpen
             ))
-            if isOpen {
-                for member in branch {
-                    var row = SessionListEntry(session: member.session, thread: nil, outsideRoot: nil, depth: 2)
-                    row.isLastSibling = member.session.id == branch.last?.session.id
-                    rows.append(row)
+            if isOpen, let thread {
+                let listing = thread.cardListing(attention: attention)
+                var cardRows: [SessionListEntry] = listing.above.map {
+                    SessionListEntry(session: $0, thread: nil, outsideRoot: nil, depth: 2)
                 }
+                if !listing.behind.isEmpty {
+                    cardRows.append(contentsOf: Self.settledFold(
+                        key: lead.id,
+                        session: lead,
+                        depth: 2,
+                        liveIsEmpty: listing.above.isEmpty,
+                        stoppedCount: listing.stopped,
+                        errors: listing.errors,
+                        done: listing.done,
+                        folds: &stoppedFolds,
+                        stoppedRows: { _ in
+                            listing.behind.map {
+                                SessionListEntry(session: $0, thread: nil, outsideRoot: nil, depth: 2)
+                            }
+                        }
+                    ))
+                }
+                if let lastShown = cardRows.lastIndex(where: { $0.stoppedFold == nil }) {
+                    cardRows[lastShown].isLastSibling = true
+                }
+                rows.append(contentsOf: cardRows)
             }
             index = end
         }

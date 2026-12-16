@@ -120,6 +120,19 @@ struct SettingsStoreTests {
         #expect(AppPreferenceStore.Appearance.sessionRowDetail(in: defaults) == .cost)
     }
 
+    @Test("A stored Row Detail of model falls back to the default now that the model always shows")
+    func sessionRowDetailStoredModelFallsBack() throws {
+        let defaults = try makeSettingsDefaults()
+        defaults.set("model", forKey: AppPreferenceStore.Appearance.sessionRowDetailKey)
+        let store = makeDeviceStore(defaults: defaults)
+        #expect(store.read(SettingsCatalog.sessionRowDetail) == .value(.context, revision: nil))
+        #expect(
+            AppPreferenceStore.Appearance.sessionRowDetail(in: defaults) == .context,
+            "Compact rows decode a stored model choice to the default"
+        )
+        #expect(!SessionRowDetail.allCases.contains { $0.rawValue == "model" })
+    }
+
     @Test("A refused value is not written, and the row says why")
     func validationRefusesBeforeAnyWrite() async {
         let transport = FakeSettingsTransport()

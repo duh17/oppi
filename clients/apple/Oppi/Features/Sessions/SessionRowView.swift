@@ -83,9 +83,9 @@ final class SessionRowView: UIView {
         case full
         case pinned
         /// A thread's child listed under a lead's card: a smaller circle
-        /// (`SessionRowIdentity.compactScale`), the name on its own line, then the
-        /// one detail Settings › Session Rows › Row Detail picks, the session
-        /// that started it when that is not the lead, the status, and the time.
+        /// (`SessionRowIdentity.compactScale`), the name on its own line, then its
+        /// model and the one detail Settings › Session Rows › Row Detail picks, the
+        /// session that started it when that is not the lead, the status, and the time.
         case compact
     }
 
@@ -99,8 +99,31 @@ final class SessionRowView: UIView {
         var isDurable = false
         /// The session has the app's live Live Voice call.
         var callBadge: SessionRowCallBadge?
-        /// What a compact row shows beside its status; other layouts ignore it.
+        /// What a compact row shows beside its model and status; other layouts ignore it.
         var compactDetail = AppPreferenceStore.Appearance.sessionRowDetailDefault
+        /// Whether the row tracks unseen done or error outcomes: it draws the attention dot and icon burst
+        /// for them, and resolves the outcome as Done or Error. A row listed inside an expanded thread
+        /// (depth >= 1) does not: it reads Done or Error whether seen or not and hides the dot; a blocked row
+        /// keeps its dot everywhere.
+        var showsUnseenOutcome = true
+
+        /// The status word and state this row shows. A row inside an expanded thread ignores this device's
+        /// seen state, so its finished outcome reads Done or Error as its status word and its card's fold
+        /// counts it.
+        var statusKind: SessionStatusKind {
+            SessionStatusKind.resolve(
+                session: presentation.session,
+                pendingAskCount: presentation.pendingAskCount,
+                seenAt: showsUnseenOutcome ? presentation.seenAt : nil
+            )
+        }
+
+        /// Whether the row draws its attention dot and plays the icon burst: a blocked row always does, an
+        /// unseen done or error outcome only where the row tracks it (`showsUnseenOutcome`).
+        var showsAttention: Bool {
+            let status = statusKind
+            return status.isBlocked || (showsUnseenOutcome && status.needsAttention)
+        }
     }
 
     /// Accessibility activation of a list row: the same open as a tap on the cell.
@@ -159,7 +182,7 @@ final class SessionRowView: UIView {
     private let mirrorIndicator = TerminalMirrorIndicatorUIView()
 
     private let metricsCluster = UIStackView()
-    /// A compact row's one detail (`SessionRowDetail`), at the start of its second line.
+    /// A compact row's model and one detail (`SessionRowDetail`), at the start of its second line.
     private let compactDetail = UIStackView()
     private let gauge = SessionContextGaugeView()
     private let incognitoBadge = InsetLabel(insets: UIEdgeInsets(top: 1, left: 6, bottom: 1, right: 6), capsule: true)
@@ -208,7 +231,7 @@ final class SessionRowView: UIView {
         applyIdentity(currentIdentity)
         let presentation = content.presentation
         let session = presentation.session
-        let status = presentation.statusKind
+        let status = content.statusKind
         let colors = style.colors
 
         icon.configure(
@@ -217,10 +240,11 @@ final class SessionRowView: UIView {
             agentIcon: session.launch?.agentIcon,
             iconAssetCache: iconAssetCache
         )
+        let showsAttention = content.showsAttention
         if layout != .pinned {
-            announceAttention(needsAttention: status.needsAttention, sessionId: session.id)
+            announceAttention(needsAttention: showsAttention, sessionId: session.id)
         }
-        attentionDot.isHidden = !status.needsAttention
+        attentionDot.isHidden = !showsAttention
         attentionDot.backgroundColor = style.tint(status)
 
         lastApplied = (display, themeID, iconAssetCache)
@@ -290,8 +314,8 @@ final class SessionRowView: UIView {
         layout == .compact ? SessionRowIdentity.current.scaled(SessionRowIdentity.compactScale) : .current
     }
 
-    /// A compact row's second line: `detail` (none on a locked row), then the status and the
-    /// time. Time as the detail moves the time to the front of the line instead of showing it twice.
+    /// A compact row's second line: its model, then `detail` (none on a locked row), then the status and
+    /// the time. Time as the detail moves the time into that line instead of showing it twice.
     private func applyCompact(_ presentation: SessionRowPresentation, status: SessionStatusKind, detail: SessionRowDetail?) {
         let session = presentation.session
         let colors = style.colors
@@ -306,7 +330,7 @@ final class SessionRowView: UIView {
         gauge.setHiddenIfChanged(percent == nil)
         if let percent { gauge.apply(percent: percent, colors: colors) }
         applyCost(detail == .cost ? session.cost : 0)
-        applyModel(detail == .model ? presentation.visibleModelSummaries.first : nil)
+        applyModel(presentation.visibleModelSummaries.first)
         let workspace = detail == .workspace ? presentation.workspaceContext ?? session.workspaceName : nil
         workspaceLabel.setHiddenIfChanged(workspace?.isEmpty != false)
         if let workspace, !workspace.isEmpty { workspaceLabel.apply(workspace, color: colors.fgDim) }
@@ -547,7 +571,7 @@ final class SessionRowView: UIView {
             startClock()
             if let content {
                 announceAttention(
-                    needsAttention: content.presentation.statusKind.needsAttention,
+                    needsAttention: content.showsAttention,
                     sessionId: content.presentation.session.id
                 )
             }
@@ -701,7 +725,13 @@ final class SessionRowView: UIView {
         modelLabel.font = UIFont.scaled(.caption2)
         modelLabel.adjustsFontForContentSizeCategory = true
         modelLabel.lineBreakMode = .byTruncatingMiddle
-        modelLabel.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
+        // A compact row keeps its two short lines: the model gives way before its detail, status, and time.
+        if layout == .compact {
+            modelLabel.setContentCompressionResistancePriority(.fittingSizeLevel, for: .horizontal)
+            modelStack.setContentCompressionResistancePriority(.fittingSizeLevel, for: .horizontal)
+        } else {
+            modelLabel.setContentCompressionResistancePriority(.defaultLow + 1, for: .horizontal)
+        }
         modelStack.axis = .horizontal
         modelStack.alignment = .center
         modelStack.spacing = 4
@@ -755,7 +785,7 @@ final class SessionRowView: UIView {
             row.alignment = .center
             row.spacing = Self.detailSpacing
         }
-        // A compact row's second line: the one detail it shows (a long model or workspace name truncates),
+        // A compact row's second line: the model and the one detail it shows (a long model truncates first),
         // then the status and the time, which always fit.
         if layout == .compact {
             [gauge, costLabel, filesLabel, modelStack, workspaceLabel].forEach(compactDetail.addArrangedSubview)

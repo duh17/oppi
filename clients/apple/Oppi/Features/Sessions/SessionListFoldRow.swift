@@ -15,6 +15,8 @@ struct SessionListFoldRow: Equatable {
     /// What activating it does, open and closed.
     let openHint: String
     let closedHint: String
+    /// Whether the lead's tree guide continues through this fold while it is open.
+    let continuesGuide: Bool
 
     /// The last row of an open thread. A stopped member is history, so it stays
     /// behind this row until asked for; the live members list above it. It counts its members as the thread
@@ -23,6 +25,9 @@ struct SessionListFoldRow: Equatable {
     /// read as this row's plus the leads' cards'.
     static func stoppedMembers(_ fold: SessionThreadStoppedFold, depth: Int) -> Self {
         var parts: [String] = []
+        if fold.done > 0 {
+            parts.append(String(localized: "\(fold.done) Done"))
+        }
         // swiftlint:disable:next empty_count - SessionThreadStoppedFold.count is a tally, not a collection
         if fold.count > 0 {
             parts.append(fold.othersInCards
@@ -32,13 +37,19 @@ struct SessionListFoldRow: Equatable {
         if fold.errors > 0 {
             parts.append(fold.errors == 1 ? String(localized: "1 Error") : String(localized: "\(fold.errors) Errors"))
         }
+        let isCard = depth >= 2
         return Self(
             title: parts.joined(separator: " · "),
             isOpen: fold.isOpen,
             depth: depth,
             accessibilityIdentifier: "thread.stopped.\(fold.rootId)",
-            openHint: String(localized: "Hides the thread's stopped sessions"),
-            closedHint: String(localized: "Shows the thread's stopped sessions")
+            openHint: isCard
+                ? String(localized: "Hides the lead's stopped sessions")
+                : String(localized: "Hides the thread's stopped sessions"),
+            closedHint: isCard
+                ? String(localized: "Shows the lead's stopped sessions")
+                : String(localized: "Shows the thread's stopped sessions"),
+            continuesGuide: isCard && fold.isOpen
         )
     }
 
@@ -51,16 +62,17 @@ struct SessionListFoldRow: Equatable {
             depth: 1,
             accessibilityIdentifier: "workspace.sessionList.pinned.more",
             openHint: String(localized: "Hides the other pinned sessions"),
-            closedHint: String(localized: "Shows the other pinned sessions")
+            closedHint: String(localized: "Shows the other pinned sessions"),
+            continuesGuide: false
         )
     }
 }
 
 /// A fold row: the row's words and a chevron, folding its rows open and closed.
 ///
-/// The row sits on the list's grid, not a card of its own: it starts one title
-/// column in for its depth and ends on the rows' trailing text column, as an
-/// open thread's child rows do.
+/// The row sits on the list's grid, not a card of its own: a thread's fold starts one title column
+/// in for its depth, a lead card's fold on the compact rows' text column, and both end on the rows'
+/// trailing text column, as an open thread's child rows do.
 ///
 /// The whole row is one button. A touch and accessibility activation reach the
 /// same list action, `toggle`, and the list owner keeps the open or closed
@@ -83,8 +95,12 @@ final class SessionListFoldContentView: UIView, UIContentView {
     private let control = SessionListFoldControl()
     private let chevron = UIImageView()
     private let titleLabel = UILabel()
+    private let guideLine = UIView()
     private var applied: SessionListFoldConfiguration
     private var leadingConstraint: NSLayoutConstraint?
+    private var guideCenterConstraint: NSLayoutConstraint?
+    private var separatorConstraint: NSLayoutConstraint?
+    private weak var separatorCell: UICollectionViewListCell?
     private var identityObserver: NSObjectProtocol?
 
     var configuration: UIContentConfiguration {
@@ -114,6 +130,11 @@ final class SessionListFoldContentView: UIView, UIContentView {
         stack.translatesAutoresizingMaskIntoConstraints = false
         control.translatesAutoresizingMaskIntoConstraints = false
         control.addSubview(stack)
+        guideLine.translatesAutoresizingMaskIntoConstraints = false
+        guideLine.isUserInteractionEnabled = false
+        guideLine.isAccessibilityElement = false
+        guideLine.isHidden = true
+        addSubview(guideLine)
         addSubview(control)
 
         directionalLayoutMargins = .zero
@@ -121,6 +142,8 @@ final class SessionListFoldContentView: UIView, UIContentView {
         let margins = layoutMarginsGuide
         let leading = control.leadingAnchor.constraint(equalTo: margins.leadingAnchor)
         leadingConstraint = leading
+        let guideCenter = guideLine.centerXAnchor.constraint(equalTo: control.leadingAnchor)
+        guideCenterConstraint = guideCenter
         // A fixed gap above and below keeps the row apart from its neighbors. The horizontal inset
         // inside the card matches the strip's, so the two rows' words share a column.
         NSLayoutConstraint.activate([
@@ -134,6 +157,10 @@ final class SessionListFoldContentView: UIView, UIContentView {
             control.bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: 10),
             stack.leadingAnchor.constraint(equalTo: control.leadingAnchor, constant: 8),
             control.trailingAnchor.constraint(greaterThanOrEqualTo: stack.trailingAnchor, constant: 8),
+            guideLine.widthAnchor.constraint(equalToConstant: 1.5),
+            guideCenter,
+            guideLine.topAnchor.constraint(equalTo: topAnchor),
+            guideLine.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
         // A bigger icon widens the column the fold indents by, where the row is.
         identityObserver = NotificationCenter.default.addObserver(
@@ -152,10 +179,43 @@ final class SessionListFoldContentView: UIView, UIContentView {
         }
     }
 
-    /// The fold starts where a row at its depth does.
+    /// A thread-level fold starts where a row at its depth does. A card's fold starts on the compact rows'
+    /// text column, clear of the lead's tree guide, and its guide continues that line.
     private func applyIndent() {
-        leadingConstraint?.constant = SessionRowIdentity.current.indent(forDepth: applied.row.depth)
+        let identity = SessionRowIdentity.current
+        let compact = identity.scaled(SessionRowIdentity.compactScale)
+        let isCard = applied.row.depth >= 2
+        leadingConstraint?.constant = isCard
+            ? identity.indent(forDepth: 2) + compact.textInset
+            : identity.indent(forDepth: applied.row.depth)
+        guideCenterConstraint?.constant = compact.columnWidth / 2 - compact.textInset
         setNeedsLayout()
+    }
+
+    /// A card's fold aligns its separator with the compact rows' text column; a thread-level fold keeps the
+    /// separator it has always had.
+    private func updateSeparator() {
+        guard let cell = superview as? UICollectionViewListCell else { return }
+        if separatorCell !== cell {
+            separatorConstraint?.isActive = false
+            separatorConstraint = nil
+            separatorCell = cell
+        }
+        if applied.row.depth >= 2 {
+            if separatorConstraint == nil {
+                let constraint = cell.separatorLayoutGuide.leadingAnchor.constraint(equalTo: control.leadingAnchor)
+                constraint.isActive = true
+                separatorConstraint = constraint
+            }
+        } else {
+            separatorConstraint?.isActive = false
+            separatorConstraint = nil
+        }
+    }
+
+    override func didMoveToSuperview() {
+        super.didMoveToSuperview()
+        updateSeparator()
     }
 
     @available(*, unavailable)
@@ -166,8 +226,12 @@ final class SessionListFoldContentView: UIView, UIContentView {
     private func apply(_ configuration: SessionListFoldConfiguration) {
         applied = configuration
         let row = configuration.row
-        let colors = SessionRowStyle.for(configuration.themeID).colors
+        let style = SessionRowStyle.for(configuration.themeID)
+        let colors = style.colors
         applyIndent()
+        updateSeparator()
+        guideLine.backgroundColor = colors.comment.withAlphaComponent(0.35)
+        guideLine.isHidden = !row.continuesGuide
         control.backgroundColor = colors.bgHighlight.withAlphaComponent(0.45)
         chevron.image = UIImage.scaledSymbol(
             row.isOpen ? "chevron.down" : "chevron.right", style: .caption1, weight: .semibold

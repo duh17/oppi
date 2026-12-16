@@ -72,8 +72,28 @@ struct SessionRowGridTests {
         )
     }
 
+    /// An open thread with an open lead card whose fold is open or closed and a stopped worker behind it.
+    private func cardFoldEntries(open: Bool) -> [SessionListEntry] {
+        let sessions = [
+            session(rootId, "Plan the router migration", status: .ready, minutesAgo: 60),
+            session("child-working", "Migrate the chat routes", status: .busy, parent: rootId, minutesAgo: 40),
+            session("grandchild", "Write the route table", status: .busy, parent: "child-working", minutesAgo: 30),
+            session(
+                "grandchild-stopped", "Audit the route table", status: .stopped,
+                parent: "child-working", minutesAgo: 25
+            ),
+            session("child-stopped", "Audit the old routes", status: .stopped, parent: rootId, minutesAgo: 35),
+        ]
+        return SessionListEntries.expanded(
+            SessionListEntries.threads(listed: sessions, loaded: []),
+            expandedRoots: [rootId, "child-working"],
+            stoppedFolds: open ? ["child-working": true] : [:],
+            attention: { _ in .none }
+        ).rows
+    }
+
     /// The real list at iPhone portrait width, with the open thread's rows in it.
-    private func makeList() -> (
+    private func makeList(rows: [SessionListEntry]) -> (
         list: SessionListCollection<Int, String, Int, Int>,
         window: UIWindow,
         rows: [SessionListEntry]
@@ -93,7 +113,6 @@ struct SessionRowGridTests {
         window.rootViewController = controller
         window.makeKeyAndVisible()
 
-        let rows = entries
         var snapshot = SessionListCollection<Int, String, Int, Int>.Snapshot()
         snapshot.appendSection(0)
         snapshot.append(sessions: rows, to: 0, item: { $0 }, content: { [self] entry in content(entry) })
@@ -102,6 +121,14 @@ struct SessionRowGridTests {
         RunLoop.current.run(until: Date().addingTimeInterval(0.1))
         list.collectionView.layoutIfNeeded()
         return (list, window, rows)
+    }
+
+    private func makeList() -> (
+        list: SessionListCollection<Int, String, Int, Int>,
+        window: UIWindow,
+        rows: [SessionListEntry]
+    ) {
+        makeList(rows: entries)
     }
 
     private func descendants<T: UIView>(of root: UIView, _ type: T.Type) -> [T] {
@@ -160,6 +187,47 @@ struct SessionRowGridTests {
             abs(childRow.minX - titleColumn) < 0.5,
             "The child row starts at \(childRow.minX), so its icon is off the title column \(titleColumn)"
         )
+    }
+
+    /// The compact rows' guide line views, in the collection view's coordinates: only the 1.5 pt tree guides
+    /// are that narrow (pixel-snapped to about 1.67 pt on a 3x screen).
+    private func guideFrames(ofItem item: Int, in list: SessionListCollection<Int, String, Int, Int>) throws -> [CGRect] {
+        try frames(UIView.self, ofItem: item, in: list).filter { abs($0.width - 1.5) < 0.25 }
+    }
+
+    /// A card's fold starts on the compact rows' text column, clear of the lead's guide; open, the guide runs
+    /// through the fold cell to the stopped rows below; closed, it ends at the last live row.
+    @Test func cardFoldSitsOnTheCompactTextColumnAndCarriesTheGuideWhenOpen() throws {
+        let closedRows = cardFoldEntries(open: false)
+        #expect(closedRows.map(\.id) == [
+            rootId, "child-working", "grandchild", "stopped-members:child-working",
+            "stopped-members:thread-root",
+        ])
+        let (closedList, closedWindow, _) = makeList(rows: closedRows)
+        defer { closedWindow.isHidden = true }
+        let closedFoldCell = try #require(closedList.collectionView.cellForItem(at: IndexPath(item: 3, section: 0)))
+        let closedGuides = descendants(of: closedFoldCell, UIView.self).filter { abs($0.bounds.width - 1.5) < 0.25 }
+        #expect(!closedGuides.isEmpty && closedGuides.allSatisfy { $0.isHidden }, "A closed card fold draws no guide")
+        let closedIcon = try #require(try frames(SessionGridBadgeView.self, ofItem: 2, in: closedList).first)
+        let closedCompactGuide = try #require(try guideFrames(ofItem: 2, in: closedList).first)
+        #expect(abs(closedCompactGuide.maxY - closedIcon.midY) < 0.5, "Closed, the guide ends at the last live row")
+
+        let openRows = cardFoldEntries(open: true)
+        let (openList, openWindow, _) = makeList(rows: openRows)
+        defer { openWindow.isHidden = true }
+        let fold = try #require(try frames(SessionListFoldControl.self, ofItem: 3, in: openList).first)
+        let compactName = try #require(try labels(ofItem: 2, in: openList).first { $0.text == "Write the route table" })
+        #expect(abs(fold.minX - compactName.frame.minX) < 0.5, "The card's fold starts at the compact rows' text column")
+        let liveIcon = try #require(try frames(SessionGridBadgeView.self, ofItem: 2, in: openList).first)
+        let openGuide = try #require(try guideFrames(ofItem: 3, in: openList).first)
+        #expect(abs(openGuide.midX - liveIcon.midX) < 0.5, "The card fold's guide sits on the lead's guide line")
+        let foldCell = try #require(openList.collectionView.cellForItem(at: IndexPath(item: 3, section: 0)))
+        let foldCellFrame = foldCell.convert(foldCell.bounds, to: openList.collectionView)
+        #expect(openGuide.minY <= foldCellFrame.minY + 0.5, "The guide enters the open card's fold cell")
+        #expect(openGuide.maxY >= foldCellFrame.maxY - 0.5, "The guide leaves the open card's fold cell")
+        let stoppedIcon = try #require(try frames(SessionGridBadgeView.self, ofItem: 4, in: openList).first)
+        let stoppedGuide = try #require(try guideFrames(ofItem: 4, in: openList).first)
+        #expect(abs(stoppedGuide.maxY - stoppedIcon.midY) < 0.5, "The last stopped row ends the guide at its icon")
     }
 
     /// A lead's compact row centers its smaller icon on the lead's icon, where the tree guide drops, and
