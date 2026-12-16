@@ -1243,33 +1243,29 @@ struct ToolPresentationBuilderTests {
         #expect(modeName(readTSV.expandedContent) == "delimitedTable")
         #expect(modeName(writeTSV.expandedContent) == "delimitedTable")
 
-        guard case .document(.delimitedTable(let readTSVText, let readTSVPath)) = readTSV.expandedContent else {
+        guard case .document(let readTSVTable) = readTSV.expandedContent else {
             Issue.record("Expected read TSV table")
             return
         }
-        #expect(readTSVText == tsv)
-        #expect(readTSVPath == "splits.tsv")
+        #expect(readTSVTable == .delimitedTable(text: tsv, filePath: "splits.tsv"))
 
-        guard case .document(.delimitedTable(let readText, let readPath)) = readCSV.expandedContent else {
+        guard case .document(let readTable) = readCSV.expandedContent else {
             Issue.record("Expected read CSV table")
             return
         }
-        #expect(readText == csv)
-        #expect(readPath == "rides.csv")
+        #expect(readTable == .delimitedTable(text: csv, filePath: "rides.csv"))
 
-        guard case .document(.delimitedTable(let writeText, let writePath)) = writeCSV.expandedContent else {
+        guard case .document(let writeTable) = writeCSV.expandedContent else {
             Issue.record("Expected write CSV table")
             return
         }
-        #expect(writeText == csv)
-        #expect(writePath == "rides.csv")
+        #expect(writeTable == .delimitedTable(text: csv, filePath: "rides.csv"))
 
-        guard case .document(.delimitedTable(let writeTSVText, let writeTSVPath)) = writeTSV.expandedContent else {
+        guard case .document(let writeTSVTable) = writeTSV.expandedContent else {
             Issue.record("Expected write TSV table")
             return
         }
-        #expect(writeTSVText == tsv)
-        #expect(writeTSVPath == "splits.tsv")
+        #expect(writeTSVTable == .delimitedTable(text: tsv, filePath: "splits.tsv"))
     }
 
     @Test("read/write GeoJSON and sniffed JSON FeatureCollection expand as map")
@@ -1335,33 +1331,29 @@ struct ToolPresentationBuilderTests {
         #expect(modeName(readPlaces.expandedContent) == "geoJSON")
         #expect(modeName(writePlaces.expandedContent) == "geoJSON")
 
-        guard case .document(.geoJSON(let readParkText, let readParkPath, .geojson)) = readPark.expandedContent else {
+        guard case .document(let readParkMap) = readPark.expandedContent else {
             Issue.record("Expected read park.geojson map")
             return
         }
-        #expect(readParkText == park)
-        #expect(readParkPath == "park.geojson")
+        #expect(readParkMap == .geoJSON(text: park, filePath: "park.geojson", kind: .geojson))
 
-        guard case .document(.geoJSON(let writeParkText, let writeParkPath, .geojson)) = writePark.expandedContent else {
+        guard case .document(let writeParkMap) = writePark.expandedContent else {
             Issue.record("Expected write park.geojson map")
             return
         }
-        #expect(writeParkText == park)
-        #expect(writeParkPath == "park.geojson")
+        #expect(writeParkMap == .geoJSON(text: park, filePath: "park.geojson", kind: .geojson))
 
-        guard case .document(.geoJSON(let readPlacesText, let readPlacesPath, .geojson)) = readPlaces.expandedContent else {
+        guard case .document(let readPlacesMap) = readPlaces.expandedContent else {
             Issue.record("Expected sniffed places.json FeatureCollection map")
             return
         }
-        #expect(readPlacesText == places)
-        #expect(readPlacesPath == "places.json")
+        #expect(readPlacesMap == .geoJSON(text: places, filePath: "places.json", kind: .geojson))
 
-        guard case .document(.geoJSON(let writePlacesText, let writePlacesPath, .geojson)) = writePlaces.expandedContent else {
+        guard case .document(let writePlacesMap) = writePlaces.expandedContent else {
             Issue.record("Expected write places.json FeatureCollection map")
             return
         }
-        #expect(writePlacesText == places)
-        #expect(writePlacesPath == "places.json")
+        #expect(writePlacesMap == .geoJSON(text: places, filePath: "places.json", kind: .geojson))
     }
 
     // MARK: - Extension tools

@@ -302,14 +302,15 @@ enum MarkdownInlineRenderer {
         return attachment
     }
 
-    /// A link to a non-text file (image, audio, video, PDF, binary) leads with
-    /// its file icon; text-like files stay icon-free.
+    /// A link to a file the viewer opens in a page of its own (image, audio,
+    /// video, PDF, binary) leads with its file icon; files it reads as text
+    /// stay icon-free.
     static func fileIcon(for destination: String?) -> FileIcon? {
         guard let destination,
               let url = URL(string: destination),
               let reference = ResourceReferenceURL.parse(url) else { return nil }
         let path = reference.fileCandidatePath ?? reference.target
-        guard FileKind.detect(from: path).previewCategory != .text else { return nil }
+        guard RendererRegistry.fileRenderer(for: ContentFormat(path: path)) != nil else { return nil }
         return FileIcon.forPath(path)
     }
 }

@@ -101,7 +101,12 @@ struct ContentFormat: Sendable {
     let row: FileKindTable.Row?
 
     init(path: String?, content: String? = nil) {
-        let kind = FileKind.detect(from: path, content: content)
+        self.init(kind: FileKind.detect(from: path, content: content), path: path)
+    }
+
+    /// The format of a file whose kind is already detected (`FileKind.detect`
+    /// for `path`, or a sniff of content that has no path, as a tool's read).
+    init(kind: FileKind, path: String?) {
         let ext = ((path ?? "") as NSString).pathExtension.lowercased()
         self.kind = kind
         row = FileKindTable.row(forExtension: ext)

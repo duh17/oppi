@@ -598,12 +598,12 @@ struct ToolTimelineRowFullScreenActivationTests {
             terminalTrace: nil
         )
 
-        guard case .document(.delimitedTable(let text, let filePath)) = content else {
+        guard case .document(let table) = content, table.format == .csv else {
             Issue.record("Expected delimited-table full-screen content, got \(String(describing: content))")
             return
         }
-        #expect(text == csv)
-        #expect(filePath == "rides.csv")
+        #expect(table.text == csv)
+        #expect(table.filePath == "rides.csv")
     }
 
     @Test("expanded delimited table activation opens full screen")
@@ -625,12 +625,12 @@ struct ToolTimelineRowFullScreenActivationTests {
             }
         )
         #expect(host.presentedViewController == nil)
-        guard case .document(.delimitedTable(let text, let filePath)) = opened.payload.content else {
+        guard case .document(let table) = opened.payload.content, table.format == .csv else {
             Issue.record("Expected delimited-table reader payload")
             return
         }
-        #expect(text == csv)
-        #expect(filePath == "rides.csv")
+        #expect(table.text == csv)
+        #expect(table.filePath == "rides.csv")
         harness.window.isHidden = true
     }
 

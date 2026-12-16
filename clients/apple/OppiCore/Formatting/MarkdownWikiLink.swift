@@ -528,17 +528,12 @@ enum MarkdownWikiLinkRewriter {
         ))
     }
 
-    /// What a `datasource:` file draws as: its extension's linked row, among
-    /// the formats a data source answers (`LiveDocumentSourcePath.dataFormats`).
-    /// Any other path reads as a table, whose loader refuses it in words.
+    /// What a `datasource:` file draws as. A data-source path is a plugin's
+    /// route, not a file format: its loader answers `.geojson` with a map and
+    /// reads every other path as a table, or refuses it in words, matching
+    /// the suffix case-sensitively as the loader does.
     private static func sourceDataKind(_ file: String) -> MarkdownDataKind {
-        guard let dot = file.lastIndex(of: "."),
-              let kind = FileKindTable.row(forExtension: String(file[file.index(after: dot)...]))
-                  .flatMap(MarkdownDataKind.init(row:)),
-              let format = LiveDocumentSourcePath.Format(rawValue: kind.rawValue),
-              LiveDocumentSourcePath.dataFormats.contains(format)
-        else { return .csv }
-        return kind
+        file.hasSuffix(".geojson") ? .geojson : .csv
     }
 
     /// A remote image loads on tap; remote media and data files are never

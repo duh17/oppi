@@ -115,11 +115,11 @@ enum FileShareService {
             }
         }
 
-        /// Build shareable content from raw text and a file path.
+        /// Build shareable content from raw text and a file path, as its
+        /// format's renderer (`RendererRegistry`) shares it.
         ///
-        /// Detects the file type from the path and maps to the appropriate
-        /// content case. Used by hosting views (file browser, touched-file
-        /// viewer, review detail) to create share content for the toolbar.
+        /// Used by hosting views (file browser, touched-file viewer, review
+        /// detail) to create share content for the toolbar.
         /// `resourceAccess` is the access the same document's reader has, so its
         /// charts and tables read their files in an export.
         static func fromText(
@@ -127,26 +127,14 @@ enum FileShareService {
             filePath: String?,
             resourceAccess: MarkdownResourceAccess = .empty
         ) -> Self {
-            let fileKind = FileKind.detect(from: filePath, content: text)
-            let fileName = FileShareService.fileName(fromPath: filePath)
-            if let document = DocumentFamily(fileKind: fileKind, text: text, filePath: filePath) {
-                return document.shareableContent(fileName: fileName)
-            }
-            switch fileKind {
-            case .markdown: return .markdown(text, fileName: fileName, sourceFilePath: filePath, resourceAccess: resourceAccess)
-            case .html: return .html(text, fileName: fileName)
-            case .json: return .json(text, fileName: fileName)
-            case .latex: return .latex(text, fileName: fileName)
-            case .orgMode:
-                return .orgMode(text, fileName: fileName, documentPath: filePath, resourceAccess: resourceAccess)
-            case .mermaid: return .mermaid(text, fileName: fileName)
-            case .graphviz: return .code(text, language: "dot", fileName: fileName)
-            default:
-                if let language = fileKind.codeLanguage {
-                    return .code(text, language: language.displayName, fileName: fileName)
-                }
-                return .plainText(text, fileName: fileName)
-            }
+            let format = ContentFormat(path: filePath, content: text)
+            return RendererRegistry.renderer(for: format.family).shareableContent(
+                text: text,
+                filePath: filePath,
+                fileName: FileShareService.fileName(fromPath: filePath),
+                format: format,
+                resourceAccess: resourceAccess
+            )
         }
     }
 

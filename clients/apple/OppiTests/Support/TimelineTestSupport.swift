@@ -916,3 +916,25 @@ func makeSceneWindow() -> UIWindow {
     window.frame = CGRect(x: 0, y: 0, width: 390, height: 844)
     return window
 }
+
+extension DocumentFamily {
+    /// The table a file at `filePath` (`.csv` or `.tsv`) renders as.
+    static func delimitedTable(text: String, filePath: String) -> DocumentFamily {
+        guard let document = DocumentFamily(text: text, filePath: filePath, format: ContentFormat(path: filePath)) else {
+            preconditionFailure("\(filePath) does not render as a table")
+        }
+        return document
+    }
+
+    /// The map a block of `kind` opens, read from `filePath` when it names one.
+    static func geoJSON(text: String, filePath: String?, kind: GeoJSONViewerPlan.Kind) -> DocumentFamily {
+        guard let document = DocumentFamily(
+            text: text,
+            filePath: filePath,
+            format: ContentFormat(kind: kind.fileKind, path: nil)
+        ) else {
+            preconditionFailure("\(kind) does not render as a map")
+        }
+        return document
+    }
+}

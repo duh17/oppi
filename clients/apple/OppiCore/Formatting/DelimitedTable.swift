@@ -179,7 +179,8 @@ struct DelimitedTable: Equatable, Sendable {
 
 /// Routes CSV/TSV into the table/source document viewer without rewriting bytes.
 struct DelimitedTableViewerPlan: Equatable, Sendable {
-    enum Kind: Equatable, Sendable {
+    /// A table row the grid reads: a raw value is its row's `FormatID`.
+    enum Kind: String, Equatable, Sendable {
         case csv
         case tsv
 
@@ -190,27 +191,14 @@ struct DelimitedTableViewerPlan: Equatable, Sendable {
             }
         }
 
-        var fileKind: FileKind {
-            switch self {
-            case .csv: .csv
-            case .tsv: .tsv
-            }
+        /// The kind that reads `format`; nil for a format the grid cannot read.
+        init?(format: FormatID) {
+            self.init(rawValue: format.rawValue)
         }
 
         init?(path: String) {
-            switch FileKind.detect(from: path) {
-            case .csv: self = .csv
-            case .tsv: self = .tsv
-            default: return nil
-            }
-        }
-
-        init?(fileKind: FileKind) {
-            switch fileKind {
-            case .csv: self = .csv
-            case .tsv: self = .tsv
-            default: return nil
-            }
+            guard let format = ContentFormat(path: path).id else { return nil }
+            self.init(format: format)
         }
     }
 
@@ -242,34 +230,14 @@ struct DelimitedTableViewerPlan: Equatable, Sendable {
         return make(kind: kind, text: text, limits: limits)
     }
 
-    static func opening(
-        fileKind: FileKind,
-        path: String?,
-        text: String,
-        limits: DelimitedTable.Limits = .display
-    ) -> DelimitedTableViewerPlan? {
-        if let path, let plan = opening(path: path, text: text, limits: limits) {
-            return plan
-        }
-        guard let kind = Kind(fileKind: fileKind) else { return nil }
-        return make(kind: kind, text: text, limits: limits)
-    }
-
+    /// The table of `path`'s format, read as CSV when the path names neither
+    /// table format (a fence or a block's rows have no file of their own).
     static func resolved(
         path: String?,
         text: String,
         limits: DelimitedTable.Limits = .display
     ) -> DelimitedTableViewerPlan {
-        if let plan = opening(
-            fileKind: FileKind.detect(from: path, content: text),
-            path: path,
-            text: text,
-            limits: limits
-        ) {
-            return plan
-        }
-        // `opening` takes every csv and tsv path, so a path that reaches here is neither.
-        return make(kind: .csv, text: text, limits: limits)
+        make(kind: path.flatMap(Kind.init(path:)) ?? .csv, text: text, limits: limits)
     }
 
     private static func make(

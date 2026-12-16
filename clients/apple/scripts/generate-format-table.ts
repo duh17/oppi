@@ -21,6 +21,7 @@ interface FormatRow {
   appKind?: string;
   appMime?: string;
   webString?: boolean;
+  linked?: boolean;
   fences?: string[];
 }
 
@@ -45,6 +46,12 @@ function swiftIdentifier(value: string): string {
 const swiftString = (value: string) => JSON.stringify(value);
 
 export function generateSwift(table: FormatTable): string {
+  // The app draws a row in place when it has fences; the server checks it when it is linked.
+  for (const row of table.formats) {
+    if (!!row.linked !== (row.fences?.length ?? 0) > 0) {
+      throw new Error(`${row.id}: a linked row needs fences, and a row with fences must be linked`);
+    }
+  }
   const rows = table.formats.filter((row) => row.appKind);
   const ids = rows.map((row) => `    case ${swiftIdentifier(row.id)}`);
   const families = Object.entries(table.families).map(

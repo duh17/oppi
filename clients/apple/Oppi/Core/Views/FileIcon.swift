@@ -149,6 +149,13 @@ struct FileIcon: Equatable, Sendable {
     // MARK: - Extension-Based
 
     private static func extensionIcon(_ ext: String) -> Self? {
+        // Tables and maps: every format the table draws as one.
+        switch FileKindTable.row(forExtension: ext)?.family {
+        case .table: return Self(symbolName: "tablecells", tint: .green)
+        case .geo: return Self(symbolName: "map", tint: .cyan)
+        default: break
+        }
+
         switch ext {
         // Swift
         case "swift":
@@ -214,14 +221,6 @@ struct FileIcon: Equatable, Sendable {
         // JSON
         case "json", "jsonl", "jsonc":
             return Self(symbolName: "curlybraces", tint: .yellow)
-
-        // Maps
-        case "geojson", "topojson":
-            return Self(symbolName: "map", tint: .cyan)
-
-        // Tables
-        case "csv", "tsv":
-            return Self(symbolName: "tablecells", tint: .green)
 
         // YAML
         case "yaml", "yml":

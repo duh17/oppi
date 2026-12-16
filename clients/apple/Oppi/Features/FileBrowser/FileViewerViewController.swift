@@ -991,7 +991,7 @@ final class FileViewerViewController: UIViewController, NavigationBarHiding, Fin
         let requestedPath = requestedSelection.path
         let requestedFormat = ContentFormat(path: requestedPath)
         // Nil: the reader shows the file's text.
-        let fileRenderer = RendererRegistry.renderer(for: requestedFormat.family).fileRenderer(for: requestedFormat)
+        let fileRenderer = RendererRegistry.fileRenderer(for: requestedFormat)
         if !force, case .rendered(let renderer, let path) = content,
            type(of: renderer).retention == .keepOnReshow, path == requestedPath {
             // Keep the player while the file is the version it shows (a `304`);

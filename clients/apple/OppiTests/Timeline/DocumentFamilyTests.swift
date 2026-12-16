@@ -13,14 +13,29 @@ struct DocumentFamilyTests {
     {"type":"FeatureCollection","features":[{"type":"Feature","properties":{"name":"Mount Rainier"},"geometry":{"type":"Point","coordinates":[-121.7603,46.8523]}}]}
     """
 
-    @Test func onlyDocumentFileTypesClassifyAsFamilies() {
-        #expect(DocumentFamily(fileKind: .csv, text: "a", filePath: "a.csv") == .delimitedTable(text: "a", filePath: "a.csv"))
-        #expect(DocumentFamily(fileKind: .tsv, text: "a", filePath: "a.tsv") == .delimitedTable(text: "a", filePath: "a.tsv"))
-        #expect(DocumentFamily(fileKind: .geojson, text: "{}", filePath: nil) == .geoJSON(text: "{}", filePath: nil, kind: .geojson))
-        #expect(DocumentFamily(fileKind: .topojson, text: "{}", filePath: "t.topojson") == .geoJSON(text: "{}", filePath: "t.topojson", kind: .topojson))
-        #expect(DocumentFamily(fileKind: .json, text: "{}", filePath: "a.json") == nil)
-        #expect(DocumentFamily(fileKind: .markdown, text: "#", filePath: "a.md") == nil)
-        #expect(DocumentFamily(fileKind: .plain, text: "a,b", filePath: "a.txt") == nil)
+    /// Every table and map row draws natively, through its family's renderer;
+    /// no other row does.
+    @Test func onlyTableAndMapFormatsAreDocuments() {
+        for row in FileKindTable.rows {
+            let path = "file.\(row.extensions[0])"
+            let document = DocumentFamily(text: "a", filePath: path, format: ContentFormat(path: path))
+            switch row.family {
+            case .table:
+                #expect(document?.renderer == TableContentRenderer.self, "\(path)")
+                #expect(document?.format == row.id, "\(path)")
+            case .geo:
+                #expect(document?.renderer == GeoContentRenderer.self, "\(path)")
+                #expect(document?.format == row.id, "\(path)")
+            default:
+                #expect(document == nil, "\(path)")
+            }
+        }
+        #expect(DocumentFamily(text: "{}", filePath: "a.json", format: ContentFormat(path: "a.json", content: "{}")) == nil)
+        #expect(DocumentFamily(text: "a,b", filePath: "a.txt", format: ContentFormat(path: "a.txt")) == nil)
+        #expect(
+            DocumentFamily(text: Self.point, filePath: nil, format: ContentFormat(kind: .geojson, path: nil))
+                == .geoJSON(text: Self.point, filePath: nil, kind: .geojson)
+        )
     }
 
     // MARK: - Full-screen reader
@@ -105,7 +120,7 @@ struct DocumentFamilyTests {
     }
 
     @Test func toggleTitlesNameTheRenderedSide() {
-        let table = DocumentFamily.delimitedTable(text: Self.csv, filePath: nil)
+        let table = DocumentFamily.delimitedTable(text: Self.csv, filePath: "rides.csv")
         let map = DocumentFamily.geoJSON(text: Self.point, filePath: nil, kind: .geojson)
         #expect(table.sourceToggleTitle(showingSource: false) == String(localized: "Source"))
         #expect(table.sourceToggleTitle(showingSource: true) == String(localized: "Table"))

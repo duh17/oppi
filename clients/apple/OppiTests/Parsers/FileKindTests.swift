@@ -246,4 +246,21 @@ struct FileKindTableTests {
             }
         }
     }
+
+    /// A block draws as its row's family does: a table row as rows in a grid,
+    /// a geo row as the map that reads its format.
+    @Test func everyLinkedRowDrawsAsItsFamily() throws {
+        for row in FileKindTable.rows where !row.fences.isEmpty {
+            let kind = try #require(MarkdownDataKind(row: row), "\(row.id)")
+            switch row.family {
+            case .table:
+                #expect(kind.presentation == .table, "\(row.id)")
+            case .geo:
+                let map = try #require(GeoJSONViewerPlan.Kind(format: row.id), "\(row.id)")
+                #expect(kind.presentation == .map(map), "\(row.id)")
+            default:
+                Issue.record("\(row.id) is linked in family \(row.family), which draws no block")
+            }
+        }
+    }
 }

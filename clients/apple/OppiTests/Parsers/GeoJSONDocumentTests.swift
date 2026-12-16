@@ -341,22 +341,22 @@ struct GeoJSONDocumentTests {
         // A `.json` file opens as the map its content sniffs as.
         let sniffed = FullScreenCodeContent.fromText(sharedArcTopology, filePath: "pair.json")
 
-        guard case .document(.geoJSON(_, "pair.json", .topojson)) = sniffed else {
+        guard case .document(let sniffedMap) = sniffed, sniffedMap.format == .topojson, sniffedMap.filePath == "pair.json" else {
             Issue.record("A TopoJSON .json file should open as a TopoJSON map, got \(sniffed)")
             return
         }
-        guard case .document(.geoJSON(let geoText, let geoPath, .geojson)) = geo else {
+        guard case .document(let geoMap) = geo, geoMap.format == .geojson else {
             Issue.record("GeoJSON still has no map plan, got \(geo)")
             return
         }
-        guard case .document(.geoJSON(let topoText, let topoPath, .topojson)) = topo else {
+        guard case .document(let topoMap) = topo, topoMap.format == .topojson else {
             Issue.record("TopoJSON still has no map plan, got \(topo)")
             return
         }
-        #expect(geoText == rainierPoint)
-        #expect(geoPath == "rainier.geojson")
-        #expect(topoText == sharedArcTopology)
-        #expect(topoPath == "pair.topojson")
+        #expect(geoMap.text == rainierPoint)
+        #expect(geoMap.filePath == "rainier.geojson")
+        #expect(topoMap.text == sharedArcTopology)
+        #expect(topoMap.filePath == "pair.topojson")
         guard case .code(_, let language, _, _) = json else {
             Issue.record("package.json should stay a JSON code viewer, got \(json)")
             return

@@ -164,19 +164,19 @@ struct DelimitedTableViewerPlanTests {
         let tsv = FullScreenCodeContent.fromText("a\tb\n1\t2\n", filePath: "export.tsv")
         let txt = FullScreenCodeContent.fromText("hello\n", filePath: "notes.txt")
 
-        guard case .document(.delimitedTable(let csvText, let csvPath)) = csv else {
+        guard case .document(let csvTable) = csv, csvTable.format == .csv else {
             Issue.record("CSV still has no table plan, got \(csv)")
             return
         }
-        guard case .document(.delimitedTable(let tsvText, let tsvPath)) = tsv else {
+        guard case .document(let tsvTable) = tsv, tsvTable.format == .tsv else {
             Issue.record("TSV still has no table plan, got \(tsv)")
             return
         }
 
-        #expect(csvText == "a,b\n1,2\n")
-        #expect(csvPath == "export.csv")
-        #expect(tsvText == "a\tb\n1\t2\n")
-        #expect(tsvPath == "export.tsv")
+        #expect(csvTable.text == "a,b\n1,2\n")
+        #expect(csvTable.filePath == "export.csv")
+        #expect(tsvTable.text == "a\tb\n1\t2\n")
+        #expect(tsvTable.filePath == "export.tsv")
         guard case .plainText = txt else {
             Issue.record("Plain text should stay a source viewer, got \(txt)")
             return

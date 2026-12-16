@@ -36,6 +36,8 @@ describe("protocol/formats.json", () => {
   );
 
   test("oppi render checks every linked row's fences and extensions by its family", () => {
+    // The app draws a row in place by its fences, so the two flags agree.
+    for (const row of rows) expect((row.fences?.length ?? 0) > 0, row.id).toBe(!!row.linked);
     for (const row of rows.filter((candidate) => candidate.linked)) {
       const draws = linkedDraw(row);
       for (const fence of row.fences ?? []) expect(linkedFence(fence), fence).toBe(draws);

@@ -388,12 +388,12 @@ final class NativeDataTableBlockView: UIView, VegaLiteSelectionObserver {
         configuration.contentInsets = NSDirectionalEdgeInsets(top: 2, leading: 0, bottom: 2, trailing: 0)
         let name = block?.fileName ?? "table.\(block?.data.kind.rawValue ?? "csv")"
         let button = UIButton(configuration: configuration, primaryAction: UIAction { [weak self, weak grid] _ in
-            guard let self, let grid else { return }
             // TSV, so a comma inside a cell stays one cell.
             let tsv = (name as NSString).deletingPathExtension + ".tsv"
-            ToolTimelineRowPresentationHelpers.presentFullScreenContent(
-                .document(.delimitedTable(text: grid.copyText(.tsv), filePath: tsv)), from: self
-            )
+            guard let self, let grid,
+                  let document = DocumentFamily(text: grid.copyText(.tsv), filePath: tsv, format: ContentFormat(path: tsv))
+            else { return }
+            ToolTimelineRowPresentationHelpers.presentFullScreenContent(.document(document), from: self)
         })
         button.tintColor = palette.ui.syntaxKeyword
         button.contentHorizontalAlignment = .leading

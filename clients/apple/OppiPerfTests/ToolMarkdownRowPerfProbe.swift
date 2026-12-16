@@ -43,15 +43,16 @@ struct ToolMarkdownRowPerfProbe {
             startLine: 1,
             attachments: []
         )
-        let table = ToolPresentationBuilder.ToolExpandedContent.document(.delimitedTable(
+        let table = ToolPresentationBuilder.ToolExpandedContent.document(try #require(DocumentFamily(
             text: Self.csv(rows: 200),
-            filePath: "rides.csv"
-        ))
-        let map = ToolPresentationBuilder.ToolExpandedContent.document(.geoJSON(
+            filePath: "rides.csv",
+            format: ContentFormat(path: "rides.csv")
+        )))
+        let map = ToolPresentationBuilder.ToolExpandedContent.document(try #require(DocumentFamily(
             text: Self.geoJSON,
             filePath: "park.geojson",
-            kind: .geojson
-        ))
+            format: ContentFormat(path: "park.geojson")
+        )))
         try measureHostedColdInstall(name: "hosted_read_svg_cold_install", content: readMedia, prefix: "read")
         try measureHostedColdInstall(name: "hosted_csv_cold_install_200", content: table, prefix: "read")
         try measureHostedColdInstall(name: "hosted_geojson_cold_install", content: map, prefix: "read")

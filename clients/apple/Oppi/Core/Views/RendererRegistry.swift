@@ -5,10 +5,11 @@ import Foundation
 /// conformance tells its family's formats apart by `ContentFormat.id`
 /// (`FileKindTable.swift`, where a document's embeds read the same family).
 ///
-/// Today's surfaces: the file viewer reads a file through the
-/// `FileRenderer` its family names, or shows its text in the reader as
-/// `readerContent`. Tables and maps also render in tool rows and export
-/// through `NativeDocumentRenderer`.
+/// Every hook is static and takes the source it renders: the file viewer
+/// reads a file through the `FileRenderer` its family names, or shows its
+/// text in the reader as `readerContent`; Share sends `shareableContent`;
+/// a tool's read or write of the file expands to `toolContent`. Tables and
+/// maps also render natively through `NativeDocumentRenderer`.
 protocol ContentRenderer {
     /// The renderer the file viewer reads a file of `format` with; nil when
     /// the viewer reads it as text and shows `readerContent`.
@@ -22,6 +23,21 @@ protocol ContentRenderer {
         format: ContentFormat,
         resourceAccess: MarkdownResourceAccess
     ) -> FullScreenCodeContent
+    /// What Share and export send for `text` read from a file of `format`,
+    /// named `fileName`. `resourceAccess` is where a document's charts and
+    /// tables read their files in an export.
+    static func shareableContent(
+        text: String,
+        filePath: String?,
+        fileName: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FileShareService.ShareableContent
+    /// The expanded tool row for a tool's read or write of a file of `format`.
+    static func toolContent(
+        _ file: ToolContentDescriptor.File,
+        format: ContentFormat
+    ) -> ToolPresentationBuilder.ToolExpandedContent
 }
 
 extension ContentRenderer {
@@ -35,6 +51,24 @@ extension ContentRenderer {
         resourceAccess: MarkdownResourceAccess
     ) -> FullScreenCodeContent {
         .plainText(content: text, filePath: filePath)
+    }
+
+    static func shareableContent(
+        text: String,
+        filePath: String?,
+        fileName: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FileShareService.ShareableContent {
+        .plainText(text, fileName: fileName)
+    }
+
+    /// A file the row has no rendered view for lists its text as code.
+    static func toolContent(
+        _ file: ToolContentDescriptor.File,
+        format: ContentFormat
+    ) -> ToolPresentationBuilder.ToolExpandedContent {
+        .code(text: file.text, language: file.language, startLine: file.startLine ?? 1, filePath: file.filePath)
     }
 }
 
@@ -56,6 +90,12 @@ enum RendererRegistry {
         case .binary: BinaryContentRenderer.self
         }
     }
+
+    /// The renderer the file viewer reads a file of `format` with; nil when
+    /// it reads the file as text.
+    static func fileRenderer(for format: ContentFormat) -> (any FileRenderer.Type)? {
+        renderer(for: format.family).fileRenderer(for: format)
+    }
 }
 
 /// Source code, structured data and plain text: highlighted where the kind
@@ -74,6 +114,22 @@ enum TextContentRenderer: ContentRenderer {
             return .code(content: text, language: language.displayName, filePath: filePath, startLine: 1)
         }
         return .plainText(content: text, filePath: filePath)
+    }
+
+    static func shareableContent(
+        text: String,
+        filePath: String?,
+        fileName: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FileShareService.ShareableContent {
+        if format.kind == .json {
+            return .json(text, fileName: fileName)
+        }
+        if let language = format.kind.codeLanguage {
+            return .code(text, language: language.displayName, fileName: fileName)
+        }
+        return .plainText(text, fileName: fileName)
     }
 }
 
@@ -105,6 +161,44 @@ enum DocumentContentRenderer: ContentRenderer {
             .plainText(content: text, filePath: filePath)
         }
     }
+
+    static func shareableContent(
+        text: String,
+        filePath: String?,
+        fileName: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FileShareService.ShareableContent {
+        switch format.id {
+        case .markdown, .mdx:
+            .markdown(text, fileName: fileName, sourceFilePath: filePath, resourceAccess: resourceAccess)
+        case .org:
+            .orgMode(text, fileName: fileName, documentPath: filePath, resourceAccess: resourceAccess)
+        case .latex:
+            .latex(text, fileName: fileName)
+        default:
+            .plainText(text, fileName: fileName)
+        }
+    }
+
+    /// Markdown renders in the row, and Org as the Markdown it converts to;
+    /// LaTeX, PDF and EPUB list as code.
+    static func toolContent(
+        _ file: ToolContentDescriptor.File,
+        format: ContentFormat
+    ) -> ToolPresentationBuilder.ToolExpandedContent {
+        switch format.id {
+        case .markdown, .mdx:
+            .markdown(text: file.text, filePath: file.filePath)
+        case .org:
+            .markdown(
+                text: DocumentRenderPipeline.orgToMarkdown(file.text, documentPath: file.filePath),
+                filePath: file.filePath
+            )
+        default:
+            .code(text: file.text, language: file.language, startLine: file.startLine ?? 1, filePath: file.filePath)
+        }
+    }
 }
 
 /// Mermaid and Graphviz sources.
@@ -121,6 +215,20 @@ enum DiagramContentRenderer: ContentRenderer {
         default: .plainText(content: text, filePath: filePath)
         }
     }
+
+    static func shareableContent(
+        text: String,
+        filePath: String?,
+        fileName: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FileShareService.ShareableContent {
+        switch format.id {
+        case .mermaid: .mermaid(text, fileName: fileName)
+        case .graphviz: .code(text, language: "dot", fileName: fileName)
+        default: .plainText(text, fileName: fileName)
+        }
+    }
 }
 
 enum HTMLContentRenderer: ContentRenderer {
@@ -132,18 +240,63 @@ enum HTMLContentRenderer: ContentRenderer {
     ) -> FullScreenCodeContent {
         .html(content: text, filePath: filePath)
     }
+
+    static func shareableContent(
+        text: String,
+        filePath: String?,
+        fileName: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FileShareService.ShareableContent {
+        .html(text, fileName: fileName)
+    }
+}
+
+/// Images, audio and video play in the tool row from the read's attachments.
+private func mediaToolContent(
+    _ file: ToolContentDescriptor.File,
+    format: ContentFormat
+) -> ToolPresentationBuilder.ToolExpandedContent {
+    .readMedia(
+        output: file.text,
+        filePath: file.filePath,
+        startLine: file.startLine ?? 1,
+        attachments: file.attachments,
+        fileKind: format.kind
+    )
 }
 
 enum ImageContentRenderer: ContentRenderer {
     static func fileRenderer(for format: ContentFormat) -> (any FileRenderer.Type)? { ImageFileRenderer.self }
+
+    static func toolContent(
+        _ file: ToolContentDescriptor.File,
+        format: ContentFormat
+    ) -> ToolPresentationBuilder.ToolExpandedContent {
+        mediaToolContent(file, format: format)
+    }
 }
 
 enum AudioContentRenderer: ContentRenderer {
     static func fileRenderer(for format: ContentFormat) -> (any FileRenderer.Type)? { AudioFileRenderer.self }
+
+    static func toolContent(
+        _ file: ToolContentDescriptor.File,
+        format: ContentFormat
+    ) -> ToolPresentationBuilder.ToolExpandedContent {
+        mediaToolContent(file, format: format)
+    }
 }
 
 enum VideoContentRenderer: ContentRenderer {
     static func fileRenderer(for format: ContentFormat) -> (any FileRenderer.Type)? { VideoFileRenderer.self }
+
+    static func toolContent(
+        _ file: ToolContentDescriptor.File,
+        format: ContentFormat
+    ) -> ToolPresentationBuilder.ToolExpandedContent {
+        mediaToolContent(file, format: format)
+    }
 }
 
 enum Model3DContentRenderer: ContentRenderer {

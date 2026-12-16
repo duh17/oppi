@@ -2,7 +2,8 @@ import Foundation
 
 /// Routes GeoJSON/TopoJSON into the map/source document viewer without rewriting bytes.
 struct GeoJSONViewerPlan: Equatable, Sendable {
-    enum Kind: Equatable, Sendable {
+    /// A geo row the map reads: a raw value is its row's `FormatID`.
+    enum Kind: String, Equatable, Sendable {
         case geojson
         case topojson
 
@@ -13,12 +14,9 @@ struct GeoJSONViewerPlan: Equatable, Sendable {
             }
         }
 
-        init?(fileKind: FileKind) {
-            switch fileKind {
-            case .geojson: self = .geojson
-            case .topojson: self = .topojson
-            default: return nil
-            }
+        /// The kind that reads `format`; nil for a format the map cannot read.
+        init?(format: FormatID) {
+            self.init(rawValue: format.rawValue)
         }
     }
 

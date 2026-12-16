@@ -1,64 +1,48 @@
 import UIKit
 
 /// A file the app renders natively as a document instead of text or Markdown:
-/// a CSV/TSV table or a GeoJSON/TopoJSON map. It carries the file's source text
-/// and optional path, and answers every question the tool row, the full-screen
-/// reader and export ask about those two kinds by asking its family's
-/// `NativeDocumentRenderer`.
+/// a CSV/TSV table or a GeoJSON/TopoJSON map. It carries the file's source text,
+/// optional path and format, and the `NativeDocumentRenderer` that
+/// `RendererRegistry` names for the format's family; every question the tool
+/// row, the full-screen reader and export ask goes to that renderer's static
+/// hooks with this document.
 ///
 /// Callers hold a `DocumentFamily` (as `ToolExpandedContent.document` or
 /// `FullScreenCodeContent.document`) and ask it for facts, views or export
-/// content; none of them branches on the kind. The renderers
-/// (`TableContentRenderer`, `GeoContentRenderer`) hold the per-kind answers;
-/// `renderer` is the one switch that names them.
+/// content; none of them branches on the format.
 ///
 /// The rendered-fence path (Mermaid, maps, LaTeX in assistant Markdown) does not
 /// go through this type: its segments load, measure and update through their own
 /// per-fence lifecycles.
-enum DocumentFamily: Equatable {
-    case delimitedTable(text: String, filePath: String?)
-    /// `kind` comes from whoever knows it (the file's `FileKind`, a fence's
-    /// language), never from `filePath`: a fence or a source embed has none.
-    case geoJSON(text: String, filePath: String?, kind: GeoJSONViewerPlan.Kind)
+struct DocumentFamily: Equatable {
+    let text: String
+    let filePath: String?
+    /// The format's row: comes from whoever knows it (the file's path or
+    /// sniffed content, a fence's language), never from `filePath` alone, since
+    /// a fence or a source embed has none.
+    let format: FormatID
+    /// The renderer `RendererRegistry` names for the format's family.
+    let renderer: any NativeDocumentRenderer.Type
 
-    /// The family that renders `fileKind`, or nil when it is not a document
-    /// format.
-    init?(fileKind: FileKind, text: String, filePath: String?) {
-        switch fileKind {
-        case .csv, .tsv:
-            self = .delimitedTable(text: text, filePath: filePath)
-        default:
-            guard let kind = GeoJSONViewerPlan.Kind(fileKind: fileKind) else { return nil }
-            self = .geoJSON(text: text, filePath: filePath, kind: kind)
-        }
+    /// The document `text` of `format` renders as, or nil when its family's
+    /// renderer does not draw that format natively.
+    init?(text: String, filePath: String?, format: ContentFormat) {
+        guard let id = format.id,
+              let renderer = RendererRegistry.renderer(for: format.family) as? any NativeDocumentRenderer.Type,
+              renderer.renders(id) else { return nil }
+        self.text = text
+        self.filePath = filePath
+        self.format = id
+        self.renderer = renderer
     }
 
-    var text: String {
-        switch self {
-        case .delimitedTable(let text, _), .geoJSON(let text, _, _):
-            return text
-        }
-    }
-
-    var filePath: String? {
-        switch self {
-        case .delimitedTable(_, let filePath), .geoJSON(_, let filePath, _):
-            return filePath
-        }
-    }
-
-    /// This document's renderer, holding its text.
-    private var renderer: any NativeDocumentRenderer {
-        switch self {
-        case .delimitedTable(let text, let filePath):
-            TableContentRenderer(text: text, filePath: filePath)
-        case .geoJSON(let text, let filePath, let kind):
-            GeoContentRenderer(text: text, filePath: filePath, kind: kind)
-        }
+    /// The format names the renderer, so equal formats have the same one.
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.format == rhs.format && lhs.text == rhs.text && lhs.filePath == rhs.filePath
     }
 
     /// Stable label for change detection and perf telemetry.
-    var kindName: String { type(of: renderer).kindName }
+    var kindName: String { renderer.kindName }
 
     // MARK: - Tool row traits
 
@@ -71,25 +55,25 @@ enum DocumentFamily: Equatable {
     }
 
     var inline: InlineTraits {
-        InlineTraits(minViewportHeight: type(of: renderer).minInlineViewportHeight)
+        InlineTraits(minViewportHeight: renderer.minInlineViewportHeight)
     }
 
     // MARK: - Full-screen reader traits
 
     /// Content the reader shows when the user toggles to Source.
-    var sourceContent: FullScreenCodeContent { renderer.sourceContent }
+    var sourceContent: FullScreenCodeContent { renderer.sourceContent(of: self) }
 
     func sourceToggleTitle(showingSource: Bool) -> String {
-        type(of: renderer).sourceToggleTitle(showingSource: showingSource)
+        renderer.sourceToggleTitle(showingSource: showingSource)
     }
 
     /// Reader-preference family; nil when the rendered view ignores preferences.
-    var readerFamily: FullScreenReaderContentFamily? { type(of: renderer).readerFamily }
+    var readerFamily: FullScreenReaderContentFamily? { renderer.readerFamily }
 
     // MARK: - Export
 
     func shareableContent(fileName: String?) -> FileShareService.ShareableContent {
-        renderer.shareableContent(fileName: fileName)
+        renderer.shareableContent(of: self, fileName: fileName)
     }
 
     // MARK: - iOS factory
@@ -99,7 +83,7 @@ enum DocumentFamily: Equatable {
     /// caller keeps it.
     @MainActor
     func makeInlineView(itemID: String, reusing existing: UIView?) -> UIView? {
-        renderer.makeInlineView(itemID: itemID, reusing: existing)
+        renderer.makeInlineView(of: self, itemID: itemID, reusing: existing)
     }
 
     /// The rendered body the full-screen reader installs.
@@ -108,12 +92,13 @@ enum DocumentFamily: Equatable {
         palette: ThemePalette,
         readerPreferences: FullScreenReaderPreferences
     ) -> any ReaderBody {
-        renderer.makeFullScreenBody(palette: palette, readerPreferences: readerPreferences)
+        renderer.makeFullScreenBody(of: self, palette: palette, readerPreferences: readerPreferences)
     }
 }
 
 /// A family whose text renders natively in the tool row, the full-screen
-/// reader and export: a table or a map. An instance holds one document's text.
+/// reader and export: a table or a map. Like every `ContentRenderer`, its
+/// hooks are static and take the document they render.
 protocol NativeDocumentRenderer: ContentRenderer {
     static var kindName: String { get }
     /// Smallest height the hosted view may measure to inside the tool row's
@@ -122,34 +107,64 @@ protocol NativeDocumentRenderer: ContentRenderer {
     /// Reader-preference family; nil when the rendered view ignores preferences.
     static var readerFamily: FullScreenReaderContentFamily? { get }
     static func sourceToggleTitle(showingSource: Bool) -> String
+    /// Whether it draws `format`, a row of its family, natively.
+    static func renders(_ format: FormatID) -> Bool
 
     /// Content the reader shows when the user toggles to Source.
-    var sourceContent: FullScreenCodeContent { get }
-    func shareableContent(fileName: String?) -> FileShareService.ShareableContent
+    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent
+    static func shareableContent(of document: DocumentFamily, fileName: String?) -> FileShareService.ShareableContent
     /// The tool row's hosted view, or nil when `existing` already displays this
     /// document. The parse plan is resolved once for both the check and the
     /// new view.
-    @MainActor func makeInlineView(itemID: String, reusing existing: UIView?) -> UIView?
-    @MainActor func makeFullScreenBody(
+    @MainActor static func makeInlineView(of document: DocumentFamily, itemID: String, reusing existing: UIView?) -> UIView?
+    @MainActor static func makeFullScreenBody(
+        of document: DocumentFamily,
         palette: ThemePalette,
         readerPreferences: FullScreenReaderPreferences
     ) -> any ReaderBody
 }
 
-/// CSV and TSV, drawn as a table.
-struct TableContentRenderer: NativeDocumentRenderer {
-    let text: String
-    let filePath: String?
-
+/// A file of a format the renderer draws renders as its document everywhere;
+/// any other text of its family shows as plain text.
+extension NativeDocumentRenderer {
     static func readerContent(
         text: String,
         filePath: String?,
         format: ContentFormat,
         resourceAccess: MarkdownResourceAccess
     ) -> FullScreenCodeContent {
-        .document(.delimitedTable(text: text, filePath: filePath))
+        guard let document = DocumentFamily(text: text, filePath: filePath, format: format) else {
+            return .plainText(content: text, filePath: filePath)
+        }
+        return .document(document)
     }
 
+    static func shareableContent(
+        text: String,
+        filePath: String?,
+        fileName: String?,
+        format: ContentFormat,
+        resourceAccess: MarkdownResourceAccess
+    ) -> FileShareService.ShareableContent {
+        guard let document = DocumentFamily(text: text, filePath: filePath, format: format) else {
+            return .plainText(text, fileName: fileName)
+        }
+        return shareableContent(of: document, fileName: fileName)
+    }
+
+    static func toolContent(
+        _ file: ToolContentDescriptor.File,
+        format: ContentFormat
+    ) -> ToolPresentationBuilder.ToolExpandedContent {
+        guard let document = DocumentFamily(text: file.text, filePath: file.filePath, format: format) else {
+            return .code(text: file.text, language: file.language, startLine: file.startLine ?? 1, filePath: file.filePath)
+        }
+        return .document(document)
+    }
+}
+
+/// CSV and TSV, drawn as a table.
+enum TableContentRenderer: NativeDocumentRenderer {
     static let kindName = "delimitedTable"
     static let minInlineViewportHeight: CGFloat = 1
     static let readerFamily: FullScreenReaderContentFamily? = .table
@@ -158,17 +173,21 @@ struct TableContentRenderer: NativeDocumentRenderer {
         showingSource ? String(localized: "Table") : String(localized: "Source")
     }
 
-    var sourceContent: FullScreenCodeContent {
-        .plainText(content: text, filePath: filePath)
+    static func renders(_ format: FormatID) -> Bool {
+        DelimitedTableViewerPlan.Kind(format: format) != nil
     }
 
-    func shareableContent(fileName: String?) -> FileShareService.ShareableContent {
-        .plainText(text, fileName: fileName)
+    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent {
+        .plainText(content: document.text, filePath: document.filePath)
+    }
+
+    static func shareableContent(of document: DocumentFamily, fileName: String?) -> FileShareService.ShareableContent {
+        .plainText(document.text, fileName: fileName)
     }
 
     @MainActor
-    func makeInlineView(itemID: String, reusing existing: UIView?) -> UIView? {
-        let plan = DelimitedTableViewerPlan.resolved(path: filePath, text: text)
+    static func makeInlineView(of document: DocumentFamily, itemID: String, reusing existing: UIView?) -> UIView? {
+        let plan = DelimitedTableViewerPlan.resolved(path: document.filePath, text: document.text)
         if let table = existing as? DelimitedTableRenderView, table.displays(plan) {
             return nil
         }
@@ -178,12 +197,13 @@ struct TableContentRenderer: NativeDocumentRenderer {
     }
 
     @MainActor
-    func makeFullScreenBody(
+    static func makeFullScreenBody(
+        of document: DocumentFamily,
         palette: ThemePalette,
         readerPreferences: FullScreenReaderPreferences
     ) -> any ReaderBody {
         let view = DelimitedTableRenderView(
-            plan: DelimitedTableViewerPlan.resolved(path: filePath, text: text),
+            plan: DelimitedTableViewerPlan.resolved(path: document.filePath, text: document.text),
             palette: palette
         )
         view.applyReaderPreferences(readerPreferences)
@@ -196,25 +216,7 @@ struct TableContentRenderer: NativeDocumentRenderer {
 }
 
 /// GeoJSON and TopoJSON, drawn as a map.
-struct GeoContentRenderer: NativeDocumentRenderer {
-    let text: String
-    let filePath: String?
-    let kind: GeoJSONViewerPlan.Kind
-
-    /// A map of the format's kind; text of a geo format this app cannot
-    /// read as GeoJSON or TopoJSON shows as plain text.
-    static func readerContent(
-        text: String,
-        filePath: String?,
-        format: ContentFormat,
-        resourceAccess: MarkdownResourceAccess
-    ) -> FullScreenCodeContent {
-        guard let kind = GeoJSONViewerPlan.Kind(fileKind: format.kind) else {
-            return .plainText(content: text, filePath: filePath)
-        }
-        return .document(.geoJSON(text: text, filePath: filePath, kind: kind))
-    }
-
+enum GeoContentRenderer: NativeDocumentRenderer {
     static let kindName = "geoJSON"
     static let minInlineViewportHeight: CGFloat = 180
     static let readerFamily: FullScreenReaderContentFamily? = nil
@@ -223,17 +225,21 @@ struct GeoContentRenderer: NativeDocumentRenderer {
         showingSource ? String(localized: "Rendered") : String(localized: "Source")
     }
 
-    var sourceContent: FullScreenCodeContent {
-        .code(content: text, language: "json", filePath: filePath, startLine: 1)
+    static func renders(_ format: FormatID) -> Bool {
+        GeoJSONViewerPlan.Kind(format: format) != nil
     }
 
-    func shareableContent(fileName: String?) -> FileShareService.ShareableContent {
-        .json(text, fileName: fileName)
+    static func sourceContent(of document: DocumentFamily) -> FullScreenCodeContent {
+        .code(content: document.text, language: "json", filePath: document.filePath, startLine: 1)
+    }
+
+    static func shareableContent(of document: DocumentFamily, fileName: String?) -> FileShareService.ShareableContent {
+        .json(document.text, fileName: fileName)
     }
 
     @MainActor
-    func makeInlineView(itemID: String, reusing existing: UIView?) -> UIView? {
-        let plan = GeoJSONViewerPlan.parsing(text, as: kind)
+    static func makeInlineView(of document: DocumentFamily, itemID: String, reusing existing: UIView?) -> UIView? {
+        let plan = plan(of: document)
         if let map = existing as? GeoJSONMapView, map.displays(plan) {
             return nil
         }
@@ -243,13 +249,21 @@ struct GeoContentRenderer: NativeDocumentRenderer {
     }
 
     @MainActor
-    func makeFullScreenBody(
+    static func makeFullScreenBody(
+        of document: DocumentFamily,
         palette: ThemePalette,
         readerPreferences: FullScreenReaderPreferences
     ) -> any ReaderBody {
-        let view = GeoJSONMapView(plan: GeoJSONViewerPlan.parsing(text, as: kind))
+        let view = GeoJSONMapView(plan: plan(of: document))
         view.applyReaderPreferences(readerPreferences)
         view.accessibilityIdentifier = "full-screen.geojson.body"
         return view
+    }
+
+    private static func plan(of document: DocumentFamily) -> GeoJSONViewerPlan {
+        guard let kind = GeoJSONViewerPlan.Kind(format: document.format) else {
+            preconditionFailure("a map is built only for a format it renders, not \(document.format)")
+        }
+        return GeoJSONViewerPlan.parsing(document.text, as: kind)
     }
 }

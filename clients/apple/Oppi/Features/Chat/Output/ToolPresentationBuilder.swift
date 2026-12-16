@@ -301,7 +301,8 @@ enum ToolPresentationBuilder {
               !isInterrupted,
               let path = file.path,
               !path.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-              file.fileKind?.previewCategory == .text else {
+              let fileKind = file.fileKind,
+              RendererRegistry.fileRenderer(for: ContentFormat(kind: fileKind, path: path)) == nil else {
             return nil
         }
         return ToolCurrentFileOpenIntent(path: path)
@@ -543,16 +544,11 @@ enum ToolPresentationBuilder {
         case .markdown(let markdown):
             return .markdown(text: markdown.text, filePath: markdown.filePath)
         case .file(let file):
-            return expandedFileContent(
-                text: file.text,
-                metadata: FilePresentationMetadata(
-                    filePath: file.filePath,
-                    fileKind: file.fileKind,
-                    language: file.language
-                ),
-                startLine: file.startLine ?? 1,
-                attachments: file.attachments
-            )
+            guard let fileKind = file.fileKind else {
+                return .code(text: file.text, language: file.language, startLine: file.startLine ?? 1, filePath: file.filePath)
+            }
+            let format = ContentFormat(kind: fileKind, path: file.filePath)
+            return RendererRegistry.renderer(for: format.family).toolContent(file, format: format)
         case .media(let media):
             if let audio = media.audio {
                 if audio.mimeType != "audio/wav" {
@@ -585,53 +581,6 @@ enum ToolPresentationBuilder {
 
     // MARK: - Helpers (moved from Coordinator)
 
-    private struct FilePresentationMetadata {
-        let filePath: String?
-        let fileKind: FileKind?
-        let language: SyntaxLanguage?
-    }
-
-    private static func expandedFileContent(
-        text: String,
-        metadata: FilePresentationMetadata,
-        startLine: Int,
-        attachments: [ToolMediaAttachment]
-    ) -> ToolExpandedContent {
-        let fileKind = metadata.fileKind
-        if let fileKind,
-           let document = DocumentFamily(fileKind: fileKind, text: text, filePath: metadata.filePath) {
-            return .document(document)
-        }
-        switch fileKind {
-        case .markdown:
-            return .markdown(text: text, filePath: metadata.filePath)
-        case .orgMode:
-            return .markdown(text: orgToMarkdown(text, documentPath: metadata.filePath), filePath: metadata.filePath)
-        case .image, .audio, .video:
-            return .readMedia(
-                output: text,
-                filePath: metadata.filePath,
-                startLine: startLine,
-                attachments: attachments,
-                fileKind: fileKind
-            )
-        case .json:
-            return .code(
-                text: text,
-                language: metadata.language,
-                startLine: startLine,
-                filePath: metadata.filePath
-            )
-        default:
-            return .code(
-                text: text,
-                language: metadata.language,
-                startLine: startLine,
-                filePath: metadata.filePath
-            )
-        }
-    }
-
     static func shouldWarnInlineMediaForToolOutput(
         outputPreview: String,
         fullOutput: String
@@ -642,11 +591,4 @@ enum ToolPresentationBuilder {
         // inline audio in a tool's text has no player, so the badge says so.
         return outputSample.range(of: "data:audio/", options: .caseInsensitive) != nil
     }
-
-    /// Convert org mode source text to markdown for the `.markdown` render pipeline.
-    /// Uses the shared DocumentRenderPipeline conversion.
-    private static func orgToMarkdown(_ orgText: String, documentPath: String?) -> String {
-        DocumentRenderPipeline.orgToMarkdown(orgText, documentPath: documentPath)
-    }
-
 }
