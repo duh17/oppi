@@ -505,9 +505,12 @@ final class LiveVoiceDuplexCaptureEngine: LiveVoiceCaptureEngine, LiveVoicePlayb
         }
         player = nil
         playbackFormat = nil
+        let hadEngine = audioEngine != nil
         audioEngine = nil
         meter.reset()
-        Self.logCallAudio(stats, primeMs: scheduler.primeMs, echoCancellation: echoCancellation, recoveries: recoveries)
+        if hadEngine {
+            Self.logCallAudio(stats, primeMs: scheduler.primeMs, echoCancellation: echoCancellation, recoveries: recoveries)
+        }
         scheduler = LiveVoicePlaybackScheduler()
         echoCancellation = false
         recoveries = 0

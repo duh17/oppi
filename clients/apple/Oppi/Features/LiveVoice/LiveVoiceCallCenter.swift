@@ -51,10 +51,11 @@ final class LiveVoiceCallCenter {
         return currentCall.controller
     }
 
-    /// A live or starting call owns the one microphone: no dictation anywhere while it runs.
+    /// A live, starting, or tearing-down call owns the one microphone: no dictation or new
+    /// call anywhere while it runs or finishes tearing down.
     var ownsMicrophone: Bool {
         guard let controller = placed?.controller else { return false }
-        return controller.isLive || controller.isStarting
+        return controller.isLive || controller.isStarting || controller.isEnding
     }
 
     /// What a new call on a session means now. The one policy for offering and starting calls.

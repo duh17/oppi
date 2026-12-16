@@ -178,6 +178,41 @@ struct LiveVoiceCallStripTests {
         #expect(app.center.call(serverId: serverId, sessionId: "b") === second)
     }
 
+    @Test("End & Call during a held hang-up starts the replacement only after teardown finishes")
+    func endAndCallWaitsForHeldTeardown() async throws {
+        let app = CallApp()
+        let first = try await app.confirmedCall(sessionId: "a", serverId: serverId)
+        let firstChannel = try #require(app.channels.first)
+        let agreed = LiveVoiceCallCenter.CallKey(serverId: serverId, sessionId: "a")
+        firstChannel.holdsSendType = "voice_call_end"
+        let replace = Task {
+            await app.replaceCall(sessionId: "b", serverId: serverId, ending: agreed)
+        }
+        #expect(await waitForMainActorCondition { firstChannel.heldSendCount == 1 })
+
+        #expect(app.channels.count == 1)
+        #expect(app.center.currentCall == nil)
+        #expect(app.center.ownsMicrophone)
+        #expect(app.center.placeCall(serverId: serverId, sessionId: "b") == nil)
+
+        firstChannel.releasePendingSends()
+        let second = try #require(await replace.value)
+        let secondChannel = try #require(app.channels.last)
+        #expect(second !== first)
+        #expect(app.channels.count == 2)
+        #expect(app.center.currentCall?.controller === second)
+        #expect(app.center.ownsMicrophone)
+
+        #expect(await waitForMainActorCondition { secondChannel.opened.map(\.sessionId) == ["b"] })
+        secondChannel.emit(.streamConnected(userName: "owner", serverDictationAvailable: false))
+        #expect(await waitForMainActorCondition { secondChannel.sent.contains { $0.typeLabel == "voice_call_start" } })
+        secondChannel.emit(.voiceCallState(activeSnapshot(sessionId: "b")))
+        #expect(await waitForMainActorCondition { second.isLive && second.connectedAt != nil })
+        await second.end()
+        #expect(app.center.currentCall == nil)
+        #expect(!app.center.ownsMicrophone)
+    }
+
     @Test("End & Call never ends a call other than the one the person agreed to end")
     func endAndCallLeavesADifferentCallAlone() async throws {
         let app = CallApp()

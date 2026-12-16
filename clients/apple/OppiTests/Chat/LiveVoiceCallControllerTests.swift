@@ -431,6 +431,41 @@ struct LiveVoiceCallControllerTests {
         #expect(!harness.controller.holdsComposer)
     }
 
+    @Test("Capture failure during a held hang-up send stops audio and shows the error, not a live call")
+    func captureFailureStopsAudioBeforeHangUpSendCompletes() async throws {
+        let harness = try await connectingHarness()
+        harness.audio.startError = LiveVoiceTestError.missing
+        harness.channel.holdsSendType = "voice_call_end"
+        harness.channel.emit(.voiceCallState(Self.snapshot(callId: "call-1", eventSeq: 1, leaseEpoch: 1)))
+
+        await waitUntil { harness.channel.heldSendCount == 1 }
+        #expect(harness.channel.heldSendCount == 1)
+        #expect(harness.audio.stops == 1)
+        #expect(!harness.audio.isCapturing)
+        #expect(harness.audio.onPCM == nil)
+        #expect(!harness.controller.isLive)
+        #expect(harness.controller.isEnding)
+        #expect(harness.controller.lastError != nil)
+        #expect(harness.controller.statusText == harness.controller.lastError)
+        #expect(harness.controller.holdsComposer)
+        #expect(harness.memory.callIdentity(forServer: "server-1") == nil)
+
+        harness.channel.emit(.voiceCallState(Self.snapshot(callId: "call-1", eventSeq: 2, leaseEpoch: 1)))
+        await Task.yield()
+        #expect(!harness.controller.isLive)
+
+        harness.channel.releasePendingSends()
+        await harness.startTask.value
+
+        #expect(!harness.controller.isLive)
+        #expect(!harness.controller.isEnding)
+        #expect(harness.controller.lastError != nil)
+        #expect(harness.controller.holdsComposer)
+        #expect(!harness.audio.isCapturing)
+        #expect(harness.channel.closed)
+        #expect(sentTypes(harness.channel.sent).contains("voice_call_end"))
+    }
+
     @Test("A second start after capture failure mints a new client call id")
     func secondStartAfterCaptureFailureUsesFreshIdentity() async throws {
         let harness = try await connectingHarness()
@@ -979,6 +1014,7 @@ final class FakeLiveVoiceAudioOwner: LiveVoiceAudioOwning {
     private(set) var playbackStops = 0
     private(set) var starts = 0
     private(set) var suspends = 0
+    private(set) var stops = 0
 
     func start() async throws {
         if let startError {
@@ -1016,6 +1052,7 @@ final class FakeLiveVoiceAudioOwner: LiveVoiceAudioOwning {
     }
 
     func stop() {
+        stops += 1
         isCapturing = false
     }
 
@@ -1045,6 +1082,10 @@ final class FakeLiveVoiceCallChannel: LiveVoiceCallChannel {
     var opened: [OpenedStream] = []
     var closed = false
     var onInboundAudio: (@MainActor (Data) -> Void)?
+    /// When set, `send` for a matching message type waits until `releasePendingSends()` is called.
+    var holdsSendType: String?
+    private(set) var heldSendCount = 0
+    private var pendingSendContinuations: [CheckedContinuation<Void, Never>] = []
     private var continuation: AsyncStream<ServerMessage>.Continuation?
     private var pending: [ServerMessage] = []
 
@@ -1072,12 +1113,26 @@ final class FakeLiveVoiceCallChannel: LiveVoiceCallChannel {
     }
 
     func send(_ message: ClientMessage) async throws {
+        if holdsSendType == message.typeLabel {
+            heldSendCount += 1
+            await withCheckedContinuation { continuation in
+                pendingSendContinuations.append(continuation)
+            }
+        }
         // A real send waits on the socket, so a disconnect already under way lands first.
         await Task.yield()
         // Match ServerConnectionLiveVoiceChannel: close() drops the client, so a
         // later send is a no-op instead of an append.
         guard !closed else { return }
         sent.append(message)
+    }
+
+    func releasePendingSends() {
+        let continuations = pendingSendContinuations
+        pendingSendContinuations.removeAll()
+        for continuation in continuations {
+            continuation.resume()
+        }
     }
 
     func sendAudio(_ pcm: Data) async throws {

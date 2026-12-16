@@ -131,6 +131,93 @@ struct LiveVoiceCallStartTests {
         #expect(!call.controller.isOnHold)
         #expect(!call.center.ownsMicrophone)
     }
+
+    @Test("End stops capture and clears the call surface immediately, while refusing a new start until teardown finishes")
+    func endStopsCaptureBeforeHangUpSendCompletes() async throws {
+        let call = CallHarness()
+        try await call.start()
+        #expect(await waitForMainActorCondition { call.audio.isCapturing })
+        #expect(call.controller.holdsComposer)
+        #expect(call.center.ownsMicrophone)
+
+        call.channel.holdsSendType = "voice_call_end"
+        let endTask = Task { await call.controller.end() }
+        #expect(await waitForMainActorCondition { call.channel.heldSendCount == 1 })
+
+        // Before the stalled hang-up send completes: mic and playback are already stopped and
+        // the call surface is cleared, but ownership stays held until teardown completes.
+        #expect(!call.audio.isCapturing)
+        #expect(call.audio.stops == 1)
+        #expect(call.audio.onPCM == nil)
+        #expect(!call.controller.holdsComposer)
+        #expect(call.controller.composerCall == nil)
+        #expect(call.center.currentCall == nil)
+        #expect(call.center.ownsMicrophone)
+        #expect(call.center.callStart(serverId: "server-1", sessionId: "sess-1") != .available)
+        #expect(call.center.callStart(serverId: "server-1", sessionId: "sess-2") != .available)
+        #expect(call.tap() == nil)
+        #expect(call.center.placeCall(serverId: "server-1", sessionId: "sess-2") == nil)
+        call.channel.emitAudio(Data([4, 5]))
+        #expect(call.audio.played.isEmpty)
+
+        // A second End joins the in-flight teardown without sending a duplicate hang-up.
+        let secondEnd = CompletionFlag()
+        let secondEndTask = Task {
+            await call.controller.end()
+            secondEnd.value = true
+        }
+        await Task.yield()
+        #expect(call.channel.heldSendCount == 1)
+        #expect(!secondEnd.value)
+
+        call.channel.releasePendingSends()
+        await endTask.value
+        await secondEndTask.value
+        #expect(secondEnd.value)
+
+        #expect(call.channel.sent.filter { $0.typeLabel == "voice_call_end" }.count == 1)
+        #expect(call.channel.closed)
+        #expect(!call.center.ownsMicrophone)
+        #expect(call.center.callStart(serverId: "server-1", sessionId: "sess-1") == .available)
+
+        let restarted = try #require(call.tap())
+        #expect(restarted.isStarting)
+        await restarted.end()
+        #expect(!restarted.isStarting && !restarted.isLive)
+        #expect(!call.center.ownsMicrophone)
+    }
+
+    @Test("End while on hold stops audio before the hang-up send completes")
+    func endWhileOnHoldStopsAudioBeforeHangUpSendCompletes() async throws {
+        let call = CallHarness()
+        try await call.start()
+        #expect(await waitForMainActorCondition { call.audio.isCapturing })
+        call.audio.interrupt(began: true)
+        #expect(call.controller.isOnHold)
+        let stopsBefore = call.audio.stops
+
+        call.channel.holdsSendType = "voice_call_end"
+        let endTask = Task { await call.controller.end() }
+        #expect(await waitForMainActorCondition { call.channel.heldSendCount == 1 })
+
+        #expect(!call.audio.isCapturing)
+        #expect(call.audio.stops == stopsBefore + 1)
+        #expect(call.audio.onPCM == nil)
+        #expect(!call.controller.isOnHold)
+        #expect(!call.controller.holdsComposer)
+        #expect(call.center.ownsMicrophone)
+
+        call.channel.releasePendingSends()
+        await endTask.value
+        #expect(call.channel.closed)
+        #expect(!call.center.ownsMicrophone)
+    }
+}
+
+/// Tracks whether a task finished, for proving another task waited.
+@MainActor
+private final class CompletionFlag {
+    var value = false
 }
 
 /// The microphone permission answer, optionally held while the prompt would be up.

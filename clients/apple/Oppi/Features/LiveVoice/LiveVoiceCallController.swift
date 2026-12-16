@@ -53,6 +53,10 @@ final class LiveVoiceCallController {
     /// check and the server channel. The call already holds the
     /// microphone and shows Connecting, so a second start or a dictation take is refused.
     private(set) var isStarting = false
+    /// From End (`finishCall`) until the hang-up send and socket teardown complete.
+    /// Capture and the call surface have already cleared, while `LiveVoiceCallCenter.ownsMicrophone`
+    /// still refuses a new call or dictation until teardown finishes.
+    private(set) var isEnding = false
     /// When the server first confirmed this call: the call's duration counts from here. Nil
     /// while connecting and once the call ends or fails; a reconnect within the call keeps it.
     private(set) var connectedAt: Date?
@@ -121,6 +125,7 @@ final class LiveVoiceCallController {
     @ObservationIgnored private var endsOrphanedCall = false
     @ObservationIgnored private var startGeneration: UInt64 = 0
     @ObservationIgnored private var startWaiter: StartWaiter?
+    @ObservationIgnored private var pendingEndTask: Task<Void, Never>?
     @ObservationIgnored private var captureStarted = false
     /// Whether the microphone may be used; asks the first time.
     @ObservationIgnored private let microphoneAccess: @MainActor () async -> Bool
@@ -217,6 +222,7 @@ final class LiveVoiceCallController {
     }
 
     func start(sessionId: String, routeScope: SessionRouteScope) async {
+        guard !isEnding else { return }
         guard let channel else {
             failClosed("Live Voice is not connected to a server.", closeChannel: false)
             return
@@ -245,7 +251,7 @@ final class LiveVoiceCallController {
             self?.resumeHeldCallInForeground()
         }
         channel.onInboundAudio = { [weak self] data in
-            guard let self, self.mayRunAudio, self.admitsReplyAudio() else { return }
+            guard let self, self.isLive, self.mayRunAudio, self.admitsReplyAudio() else { return }
             self.audio?.play(data)
         }
         channel.close()
@@ -278,13 +284,71 @@ final class LiveVoiceCallController {
     /// Ends the call for good. Only End, the server, or a dead link end a call: leaving its
     /// chat does not. End also dismisses a failure the call surface is showing.
     func end() async {
-        // End is the person's word on the call: the surface clears now and nothing here waits
-        // for the server. A start it never confirmed is still ended when its snapshot lands
-        // (`endsOrphanedCall`), and a call it already ended or no longer has is over either
-        // way. So a failed call can always be hung up, even when its reason was on screen.
+        // End stops the mic and clears the call surface immediately, then sends the hang-up
+        // before closing the call's socket (`isEnding` stays true until that teardown finishes,
+        // so a new call or dictation cannot grab the mic mid-teardown). A start the server
+        // never confirmed is still ended when its snapshot lands (`endsOrphanedCall`), and a
+        // call it already ended or no longer has is over either way. So a failed call can
+        // always be hung up, even when its reason was on screen.
+        if let pendingEndTask {
+            await pendingEndTask.value
+            if !isStarting {
+                lastError = nil
+                if !isLive { statusText = Self.listening }
+            }
+            return
+        }
         lastError = nil
         if !isLive { statusText = Self.listening }
         await finishCall()
+    }
+
+    /// Stops capture and clears the call surface now, then sends the hang-up and tears down
+    /// the call's socket. `isEnding` stays true until that teardown finishes, so a new call or
+    /// dictation cannot grab the microphone mid-teardown. With `failure`, the call ends on the
+    /// server but stays on screen with that reason until the person presses End.
+    private func finishActiveCall(_ callState: VoiceCallStateSnapshot, failure: String? = nil) async {
+        let stage = didConfirmCall ? "in_call" : "starting"
+        // Stop capture and clear the call surface now so the mic is off and the composer
+        // frees at once. The reader stays until the end is out: cancelling it closes the
+        // call's socket, which would cut the end off and leave the call running, detached,
+        // on the server.
+        isEnding = true
+        isLive = false
+        isStarting = false
+        connectedAt = nil
+        isMuted = false
+        isOnHold = false
+        lastError = failure
+        statusText = failure ?? Self.listening
+        channel?.onInboundAudio = nil
+        stopCapture()
+        memory.clearCallIdentity(forServer: serverKey)
+        if failure == nil {
+            // The new generation makes `handle` ignore the server's answer to the end.
+            invalidateStartWaiter()
+        }
+
+        let generation = startGeneration
+        let task = Task { @MainActor in
+            defer { pendingEndTask = nil }
+            await sendEnd(callState: callState)
+            guard generation == startGeneration else { return }
+            consumeTask?.cancel()
+            resetLocalCall()
+            if let failure {
+                lastError = failure
+                statusText = failure
+                logFailure([
+                    "reason": failure,
+                    "stage": stage,
+                    "call_id": callState.callId,
+                ])
+                resumeStartWaiter(generation: generation)
+            }
+        }
+        pendingEndTask = task
+        await task.value
     }
 
     private func finishCall() async {
@@ -292,13 +356,7 @@ final class LiveVoiceCallController {
         keepAliveTask = nil
 
         if let callState, callState.lifecycle == .active {
-            // The new generation makes `handle` ignore the server's answer to the end. The reader
-            // stays until the end is out: cancelling it closes the call's socket, which would cut
-            // the end off and leave the call running, detached, on the server.
-            invalidateStartWaiter()
-            await sendEnd(callState: callState)
-            consumeTask?.cancel()
-            resetLocalCall()
+            await finishActiveCall(callState)
             return
         }
 
@@ -311,7 +369,9 @@ final class LiveVoiceCallController {
             isStarting = false
             connectedAt = nil
             lastError = nil
-            statusText = "Listening"
+            statusText = Self.listening
+            channel?.onInboundAudio = nil
+            stopCapture()
             invalidateStartWaiter()
             return
         }
@@ -438,7 +498,7 @@ final class LiveVoiceCallController {
             await handleOrphan(message)
             return
         }
-        guard generation == startGeneration else { return }
+        guard generation == startGeneration, !isEnding else { return }
 
         switch message {
         case .streamConnected:
@@ -653,8 +713,8 @@ final class LiveVoiceCallController {
             }
         case .voiceCallState(let snapshot):
             guard snapshot.lifecycle == .active else { return }
-            endsOrphanedCall = false
             await sendEnd(callState: snapshot)
+            guard !Task.isCancelled, endsOrphanedCall else { return }
             resetLocalCall()
         case .commandResult(_, let requestId, let success, _, _, _):
             // The stream also carries other callers' results; only the orphan's own request
@@ -701,6 +761,7 @@ final class LiveVoiceCallController {
 
     private func startCaptureIfNeeded(refusalKeepsHold: Bool = false) async {
         guard let audio, !captureStarted, mayRunAudio else { return }
+        let generation = startGeneration
         captureStarted = true
         audio.onPCM = { [weak self] data in
             self?.listenForBargeIn(data)
@@ -711,6 +772,7 @@ final class LiveVoiceCallController {
             // A start (or a resume after hold) opens the mic; a muted call stays muted.
             if isMuted { audio.setMuted(true) }
         } catch {
+            guard generation == startGeneration else { return }
             if refusalKeepsHold {
                 ClientLog.info("LiveVoice", "Resume refused; call stays on hold", metadata: [
                     "error_domain": (error as NSError).domain,
@@ -720,12 +782,16 @@ final class LiveVoiceCallController {
                 suspendCapture()
                 return
             }
-            let activeCall = callState
-            if let activeCall, activeCall.lifecycle == .active {
-                await sendEnd(callState: activeCall)
+            keepAliveTask?.cancel()
+            keepAliveTask = nil
+            let message = error.localizedDescription
+            if let activeCall = callState, activeCall.lifecycle == .active {
+                await finishActiveCall(activeCall, failure: message)
+                return
             }
+            channel?.onInboundAudio = nil
             memory.clearCallIdentity(forServer: serverKey)
-            failClosed(error.localizedDescription, closeChannel: true)
+            failClosed(message, closeChannel: true)
         }
     }
 
@@ -825,6 +891,7 @@ final class LiveVoiceCallController {
         lastError = message
         isLive = false
         isStarting = false
+        isEnding = false
         connectedAt = nil
         isMuted = false
         isOnHold = false
@@ -858,6 +925,7 @@ final class LiveVoiceCallController {
         statusText = Self.listening
         isLive = false
         isStarting = false
+        isEnding = false
         connectedAt = nil
         isMuted = false
         isOnHold = false
