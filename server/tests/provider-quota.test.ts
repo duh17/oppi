@@ -134,6 +134,28 @@ describe("extension-provided quotas", () => {
     expect(fetch).not.toHaveBeenCalled();
   });
 
+  it("withholds provider credentials from a quota-only source", async () => {
+    const getAuth = vi.fn(async () => ({ auth: { apiKey: "secret" }, source: "stored" }));
+    const seen: unknown[] = [];
+    const adapter = extensionQuotaAdapter(
+      {
+        providerId: "anthropic",
+        displayName: "Anthropic CLI",
+        fetch: async ({ getAuth: sourceGetAuth }) => {
+          seen.push(await sourceGetAuth());
+          return { authenticated: true, windows: [] };
+        },
+      },
+      { hasConfiguredAuth: () => true, getAuth } as never,
+      new AbortController().signal,
+      { quotaOnly: true },
+    );
+    const result = await adapter.fetch({ modelRuntime: { getAuth } as never, now: () => 123 });
+    expect(result).toMatchObject({ authenticated: true, windows: [], fetchedAt: 123 });
+    expect(seen).toEqual([undefined]);
+    expect(getAuth).not.toHaveBeenCalled();
+  });
+
   it("enforces the deadline when an extension ignores its timeout signal", async () => {
     const deadline = new AbortController();
     const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);

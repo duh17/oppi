@@ -19,7 +19,11 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import type { Provider } from "@earendil-works/pi-ai";
 
-import { fetchProviderQuotas, quotaAdaptersForProviders } from "../src/provider-quota.js";
+import {
+  defaultProviderQuotaAdapters,
+  fetchProviderQuotas,
+  quotaAdaptersForProviders,
+} from "../src/provider-quota.js";
 import { providerPromptSections } from "../src/prompt-sections.js";
 import {
   applyPendingProviderRegistrations,
@@ -329,7 +333,10 @@ describe("ExtensionProviderCatalog", () => {
     }
   });
 
-  async function setupCatalog(extensionSource?: string): Promise<{
+  async function setupCatalog(
+    extensionSource?: string,
+    auth: Record<string, unknown> = {},
+  ): Promise<{
     cwd: string;
     agentDir: string;
     runtime: ModelRuntime;
@@ -340,7 +347,7 @@ describe("ExtensionProviderCatalog", () => {
     const agentDir = makeTempDir("oppi-ext-cat-agent-");
     const extensionsDir = join(agentDir, "extensions");
     mkdirSync(extensionsDir, { recursive: true });
-    writeFileSync(join(agentDir, "auth.json"), "{}", "utf-8");
+    writeFileSync(join(agentDir, "auth.json"), JSON.stringify(auth), "utf-8");
     writeFileSync(join(agentDir, "models.json"), "{}", "utf-8");
     writeFileSync(join(agentDir, "settings.json"), "{}", "utf-8");
     if (extensionSource) {
@@ -470,7 +477,7 @@ describe("ExtensionProviderCatalog", () => {
     }
   });
 
-  it("rejects quota claims without a registered provider and duplicate claims", async () => {
+  it("rejects duplicate claims and drops a quota-only claim for an unknown provider", async () => {
     const extension = staticProviderExtension(
       "claimext",
       "model",
@@ -481,13 +488,271 @@ describe("ExtensionProviderCatalog", () => {
     );
     const { catalog, runtime } = await setupCatalog(extension);
     const result = await catalog.sync();
-    expect(result.diagnostics.map((d) => d.message)).toEqual(
-      expect.arrayContaining([
-        "Invalid or unregistered quota source",
-        "Duplicate quota source for claimext",
-      ]),
+    expect(result.diagnostics.map((d) => d.message)).toEqual([
+      "Duplicate quota source for claimext",
+    ]);
+    expect(catalog.getQuotaAdapters(runtime)).toEqual([]);
+  });
+
+  it("accepts a quota-only source for a known provider from an extension that does not register it", async () => {
+    const extension = `
+export default function (pi) {
+  pi.events.emit("oppi:provider-quota:v1", {
+    providerId: "typesafe",
+    displayName: "TypeSafe CLI",
+    async fetch({ getAuth }) {
+      if ((await getAuth()) !== undefined) throw new Error("unexpected provider credentials");
+      return {
+        authenticated: true,
+        planType: "cli",
+        windows: [{
+          key: "weekly", shortLabel: "7d", title: "Weekly", usedPercent: 20,
+          limitWindowSeconds: 604800, resetAt: 1800000000, includeWeekdayInReset: true,
+        }],
+        credits: null,
+        prepaidBalanceCents: null,
+      };
+    },
+  });
+}
+`;
+    const { catalog, runtime } = await setupCatalog(extension, {
+      typesafe: { type: "api_key", key: "test-key" },
+    });
+    const result = await catalog.sync();
+    expect(result.diagnostics).toEqual([]);
+    expect(result.registeredProviderIds).toEqual([]);
+    const status = await fetchProviderQuotas({
+      modelRuntime: runtime,
+      adapters: catalog.getQuotaAdapters(runtime),
+      now: () => 1000,
+    });
+    expect(status.providers).toMatchObject([
+      {
+        providerId: "typesafe",
+        displayName: "TypeSafe CLI",
+        authenticated: true,
+        planType: "cli",
+        windows: [{ usedPercent: 20, remainingPercent: 80 }],
+      },
+    ]);
+  });
+
+  it("drops a quota-only source for a provider the runtime does not know when building adapters", async () => {
+    const extension = `
+export default function (pi) {
+  pi.events.emit("oppi:provider-quota:v1", {
+    providerId: "not-a-provider", displayName: "Unknown",
+    fetch: async () => ({ authenticated: true, windows: [] }),
+  });
+}
+`;
+    const { catalog, runtime } = await setupCatalog(extension);
+    const result = await catalog.sync();
+    expect(result.diagnostics).toEqual([]);
+    expect(catalog.getQuotaAdapters(runtime)).toEqual([]);
+  });
+
+  const MODELS_JSON_QUOTA_PROVIDER = JSON.stringify({
+    providers: {
+      modelsquota: {
+        baseUrl: "https://models-quota.test/v1",
+        api: "openai-completions",
+        apiKey: "models-key",
+        models: [{ id: "models-model", input: ["text"], contextWindow: 32000, maxTokens: 1024 }],
+      },
+    },
+  });
+  const MODELS_JSON_QUOTA_EXTENSION = `
+export default function (pi) {
+  pi.events.emit("oppi:provider-quota:v1", {
+    providerId: "modelsquota", displayName: "Models quota",
+    fetch: async () => ({ authenticated: true, windows: [] }),
+  });
+}
+`;
+
+  // The discovery fingerprint ignores models.json, so the catalog must not need a re-sync:
+  // the runtime's own reload is what adds or removes the provider.
+  it("starts using a kept quota-only source when models.json adds its provider", async () => {
+    const { catalog, runtime, agentDir } = await setupCatalog(MODELS_JSON_QUOTA_EXTENSION);
+    expect((await catalog.sync()).diagnostics).toEqual([]);
+    expect(catalog.getQuotaAdapters(runtime)).toEqual([]);
+
+    writeFileSync(join(agentDir, "models.json"), MODELS_JSON_QUOTA_PROVIDER, "utf-8");
+    await runtime.refresh({ allowNetwork: false });
+    expect((await catalog.sync()).skipped).toBe(true);
+    expect(catalog.getQuotaAdapters(runtime).map((adapter) => adapter.displayName)).toEqual([
+      "Models quota",
+    ]);
+  });
+
+  it("drops a quota-only source when models.json removes its provider", async () => {
+    const { catalog, runtime, agentDir } = await setupCatalog(MODELS_JSON_QUOTA_EXTENSION);
+    writeFileSync(join(agentDir, "models.json"), MODELS_JSON_QUOTA_PROVIDER, "utf-8");
+    await runtime.refresh({ allowNetwork: false });
+    expect((await catalog.sync()).diagnostics).toEqual([]);
+    expect(catalog.getQuotaAdapters(runtime).map((adapter) => adapter.displayName)).toEqual([
+      "Models quota",
+    ]);
+
+    writeFileSync(join(agentDir, "models.json"), "{}", "utf-8");
+    await runtime.refresh({ allowNetwork: false });
+    expect((await catalog.sync()).skipped).toBe(true);
+    expect(catalog.getQuotaAdapters(runtime)).toEqual([]);
+  });
+
+  it("keeps the built-in adapter instead of a quota-only source for the same provider", async () => {
+    const { catalog, runtime, extensionsDir } = await setupCatalog();
+    // The runtime knows the provider, so only the built-in guard keeps the source out.
+    const builtin = defaultProviderQuotaAdapters.find((adapter) =>
+      runtime.getProvider(adapter.providerId),
+    );
+    if (!builtin) throw new Error("expected a built-in quota adapter for a known provider");
+    writeFileSync(
+      join(extensionsDir, "quota-only.ts"),
+      `
+export default function (pi) {
+  pi.events.emit("oppi:provider-quota:v1", {
+    providerId: ${JSON.stringify(builtin.providerId)}, displayName: "Quota-only",
+    fetch: async () => ({ authenticated: true, windows: [] }),
+  });
+}
+`,
+      "utf-8",
+    );
+    const result = await catalog.sync();
+    expect(result.diagnostics).toEqual([]);
+    expect(catalog.getQuotaAdapters(runtime)).toEqual([]);
+    expect(
+      quotaAdaptersForProviders(
+        catalog.getRegisteredProviderIds(),
+        catalog.getQuotaAdapters(runtime),
+        runtime,
+      ).filter((adapter) => adapter.providerId === builtin.providerId),
+    ).toEqual([builtin]);
+  });
+
+  it("rejects a quota-only claim from a load with several extensions", async () => {
+    const { catalog, runtime, extensionsDir } = await setupCatalog();
+    const packageDir = join(extensionsDir, "quota-package");
+    const entriesDir = join(packageDir, "entries");
+    mkdirSync(entriesDir, { recursive: true });
+    writeFileSync(
+      join(packageDir, "package.json"),
+      JSON.stringify({ pi: { extensions: ["entries"] } }),
+      "utf-8",
+    );
+    writeFileSync(
+      join(entriesDir, "package.json"),
+      JSON.stringify({ pi: { extensions: ["claim.ts", "other.ts"] } }),
+      "utf-8",
+    );
+    writeFileSync(
+      join(entriesDir, "claim.ts"),
+      `export default function (pi) {
+  pi.events.emit("oppi:provider-quota:v1", {
+    providerId: "typesafe", displayName: "Bundled",
+    fetch: async () => ({ authenticated: true, windows: [] }),
+  });
+}
+`,
+      "utf-8",
+    );
+    writeFileSync(join(entriesDir, "other.ts"), "export default function (pi) {}\n", "utf-8");
+
+    const result = await catalog.sync();
+    expect(result.diagnostics.map((d) => d.message)).toContain(
+      "Invalid or unregistered quota source",
     );
     expect(catalog.getQuotaAdapters(runtime)).toEqual([]);
+  });
+
+  it("prefers the registering extension's quota source over duplicate quota-only ones", async () => {
+    const { catalog, runtime, extensionsDir } = await setupCatalog(
+      staticProviderExtension(
+        "sharedquota",
+        "model",
+        `
+        pi.events.emit("oppi:provider-quota:v1", {
+          providerId: "sharedquota", displayName: "Owner source",
+          fetch: async () => ({ authenticated: true, windows: [] }),
+        });`,
+      ),
+    );
+    for (const name of ["a-quota-only", "z-quota-only"]) {
+      writeFileSync(
+        join(extensionsDir, `${name}.ts`),
+        `
+export default function (pi) {
+  pi.events.emit("oppi:provider-quota:v1", {
+    providerId: "sharedquota", displayName: ${JSON.stringify(name)},
+    fetch: async () => ({ authenticated: true, windows: [] }),
+  });
+}
+`,
+      );
+    }
+    const result = await catalog.sync();
+    expect(result.diagnostics.map((d) => d.message)).toEqual([
+      "Duplicate quota source for sharedquota",
+    ]);
+    expect(catalog.getQuotaAdapters(runtime).map((adapter) => adapter.displayName)).toEqual([
+      "Owner source",
+    ]);
+  });
+
+  it("rejects two quota-only sources for the same provider", async () => {
+    const source = (name: string): string => `
+export default function (pi) {
+  pi.events.emit("oppi:provider-quota:v1", {
+    providerId: "typesafe", displayName: ${JSON.stringify(name)},
+    fetch: async () => ({ authenticated: true, windows: [] }),
+  });
+}
+`;
+    const { catalog, runtime, extensionsDir } = await setupCatalog();
+    writeFileSync(join(extensionsDir, "a-quota.ts"), source("First"), "utf-8");
+    writeFileSync(join(extensionsDir, "b-quota.ts"), source("Second"), "utf-8");
+    const result = await catalog.sync();
+    expect(result.diagnostics.map((d) => d.message)).toContain(
+      "Duplicate quota source for typesafe",
+    );
+    expect(catalog.getQuotaAdapters(runtime)).toEqual([]);
+  });
+
+  it("does not fetch a quota-only source when its provider is not signed in", async () => {
+    const previous = process.env.TYPESAFE_API_KEY;
+    delete process.env.TYPESAFE_API_KEY;
+    try {
+      const extension = `
+export default function (pi) {
+  pi.events.emit("oppi:provider-quota:v1", {
+    providerId: "typesafe", displayName: "TypeSafe CLI",
+    async fetch() { throw new Error("fetch must not run without sign-in"); },
+  });
+}
+`;
+      const { catalog, runtime } = await setupCatalog(extension);
+      await catalog.sync();
+      const status = await fetchProviderQuotas({
+        modelRuntime: runtime,
+        adapters: catalog.getQuotaAdapters(runtime),
+        now: () => 1000,
+      });
+      expect(status.providers).toMatchObject([
+        {
+          providerId: "typesafe",
+          displayName: "TypeSafe CLI",
+          authenticated: false,
+          windows: [],
+        },
+      ]);
+      expect(status.providers[0]?.error).toBeUndefined();
+    } finally {
+      if (previous === undefined) delete process.env.TYPESAFE_API_KEY;
+      else process.env.TYPESAFE_API_KEY = previous;
+    }
   });
 
   it("declares a provider's prompt report for the durable sessions that reach it through this catalog", async () => {

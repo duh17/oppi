@@ -6,7 +6,7 @@ import type { ProviderQuotaAdapter, ProviderQuotasStatus } from "./types.js";
 import type { ProviderRegistrationMetadata } from "./fetch.js";
 
 /** The server's ModelRuntime serves both: auth for the adapters, registration metadata for ownership. */
-type QuotaRuntime = Pick<ModelRuntime, "getAuth" | "hasConfiguredAuth"> &
+type QuotaRuntime = Pick<ModelRuntime, "getAuth" | "hasConfiguredAuth" | "getProvider"> &
   ProviderRegistrationMetadata;
 
 const log = createLogger({ base: { component: "provider_quota" } });

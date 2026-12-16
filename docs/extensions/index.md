@@ -137,6 +137,8 @@ pi.events.emit("oppi:provider-quota:v1", {
 - Declarations load only from global Pi resources, not project extensions. Two declarations for one ID are both ignored.
 - An extension that registers a provider ID replaces that ID's built-in quota adapter, so a custom token never reaches a built-in quota URL.
 
+An extension can also report quota for a provider it does not register when Pi already knows that provider (a built-in provider, a `models.json` provider, or one another extension registers). A quota-only source runs only when the provider is signed in, `getAuth()` resolves `undefined` so it never receives the provider's credentials, and it yields to the registering extension's source or a built-in quota adapter; it shows on the provider's existing row in **Model Providers**, the model picker, `oppi quota`, and `oppi models`. If an extension registers a provider ID that has a built-in quota adapter, that adapter is switched off and quota-only sources for that ID stay blocked.
+
 ### Provider prompt
 
 An extension that registers a provider with its own `streamSimple` decides what prompt that provider's requests carry, so Oppi cannot list it in **Context**. Declare what you send: the panel then lists your sections with their source and size instead of Pi's, and **Whole prompt** reads them in the order you sent them.

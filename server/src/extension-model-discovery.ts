@@ -38,6 +38,7 @@ import {
   providerPromptSource,
   type ProviderPromptSource,
 } from "./prompt-sections.js";
+import { defaultProviderQuotaAdapters } from "./provider-quota/adapters/registry.js";
 import {
   EXTENSION_PROVIDER_QUOTA_CHANNEL,
   extensionQuotaAdapter,
@@ -182,6 +183,11 @@ export interface ExtensionProviderSyncResult extends AppliedProviderRegistration
 export type ExtensionProviderCatalogRuntime = ProviderRegistrationTarget &
   Pick<ModelRuntime, "refresh" | "unregisterProvider">;
 
+interface CatalogQuotaSource {
+  source: ExtensionQuotaSource;
+  quotaOnly: boolean;
+}
+
 /**
  * Server-wide provider catalog. Reconciles global/user extension providers onto
  * one ModelRuntime: register current ids, unregister ids this catalog applied
@@ -190,7 +196,7 @@ export type ExtensionProviderCatalogRuntime = ProviderRegistrationTarget &
 export class ExtensionProviderCatalog {
   private lastFingerprint?: string;
   private readonly registeredIds = new Set<string>();
-  private quotaSources: ExtensionQuotaSource[] = [];
+  private quotaSources: CatalogQuotaSource[] = [];
   private quotaGeneration = new AbortController();
   private queue: Promise<void> = Promise.resolve();
   /** Created by the first discovery, removed by dispose(). */
@@ -205,11 +211,13 @@ export class ExtensionProviderCatalog {
   ) {}
 
   getQuotaAdapters(
-    modelRuntime: Pick<ModelRuntime, "getAuth" | "hasConfiguredAuth">,
+    modelRuntime: Pick<ModelRuntime, "getAuth" | "hasConfiguredAuth" | "getProvider">,
   ): ProviderQuotaAdapter[] {
-    return this.quotaSources.map((source) =>
-      extensionQuotaAdapter(source, modelRuntime, this.quotaGeneration.signal),
-    );
+    return this.quotaSources
+      .filter(({ source, quotaOnly }) => !quotaOnly || modelRuntime.getProvider(source.providerId))
+      .map(({ source, quotaOnly }) =>
+        extensionQuotaAdapter(source, modelRuntime, this.quotaGeneration.signal, { quotaOnly }),
+      );
   }
 
   getRegisteredProviderIds(): readonly string[] {
@@ -333,7 +341,7 @@ export class ExtensionProviderCatalog {
     applied: AppliedProviderRegistrations;
     diagnostics: ExtensionProviderDiagnostic[];
     removedProviderIds: string[];
-    quotaSources: ExtensionQuotaSource[];
+    quotaSources: CatalogQuotaSource[];
   }> {
     const settingsManager = SettingsManager.create(this.options.cwd, this.options.agentDir, {
       projectTrusted: false,
@@ -427,10 +435,14 @@ export class ExtensionProviderCatalog {
     this.registeredIds.clear();
 
     const applied: AppliedProviderRegistrations = { registeredProviderIds: [], diagnostics: [] };
-    const quotaSources: Array<{ source: ExtensionQuotaSource; path: string }> = [];
+    const quotaSources: Array<CatalogQuotaSource & { path: string }> = [];
+    const quotaClaims: Array<{
+      claim: unknown;
+      path: string;
+      validOwner: boolean;
+      registeredProviderIds: string[];
+    }> = [];
     const finalOwner = new Map<string, string>();
-    const claimed = new Set<string>();
-    const duplicates = new Set<string>();
     for (const load of loads) {
       const registered = applyPendingProviderRegistrations(this.modelRuntime, load.result);
       applied.registeredProviderIds.push(...registered.registeredProviderIds);
@@ -440,26 +452,12 @@ export class ExtensionProviderCatalog {
         finalOwner.set(providerId, load.path);
       }
       for (const claim of load.claims) {
-        let source: ExtensionQuotaSource | undefined;
-        try {
-          source = parseExtensionQuotaSource(claim);
-        } catch {
-          // A throwing getter is an invalid declaration, not a failed reload.
-        }
-        if (
-          !source ||
-          load.result.extensions.length !== 1 ||
-          !registered.registeredProviderIds.includes(source.providerId)
-        ) {
-          diagnostics.push({
-            extensionPath: load.path,
-            message: "Invalid or unregistered quota source",
-          });
-          continue;
-        }
-        if (claimed.has(source.providerId)) duplicates.add(source.providerId);
-        claimed.add(source.providerId);
-        quotaSources.push({ source, path: load.path });
+        quotaClaims.push({
+          claim,
+          path: load.path,
+          validOwner: load.result.extensions.length === 1,
+          registeredProviderIds: registered.registeredProviderIds,
+        });
       }
       // A provider an extension streams itself also says what prompt it sends. Durable
       // sessions reach that provider through this catalog's runtime, so the report is
@@ -476,8 +474,57 @@ export class ExtensionProviderCatalog {
         declareProviderPromptReporter(reporter, this.promptSource);
       }
     }
+    const builtinQuotaIds = new Set(
+      defaultProviderQuotaAdapters.map((adapter) => adapter.providerId),
+    );
+    const parsedClaims: Array<{ source: ExtensionQuotaSource; path: string; owner: boolean }> = [];
+    for (const { claim, path, validOwner, registeredProviderIds } of quotaClaims) {
+      let source: ExtensionQuotaSource | undefined;
+      try {
+        source = parseExtensionQuotaSource(claim);
+      } catch {
+        // A throwing getter is an invalid declaration, not a failed reload.
+      }
+      if (!source || !validOwner) {
+        diagnostics.push({
+          extensionPath: path,
+          message: "Invalid or unregistered quota source",
+        });
+        continue;
+      }
+      parsedClaims.push({
+        source,
+        path,
+        owner: registeredProviderIds.includes(source.providerId),
+      });
+    }
+    const claimsById = new Map<string, typeof parsedClaims>();
+    for (const claim of parsedClaims) {
+      const group = claimsById.get(claim.source.providerId) ?? [];
+      group.push(claim);
+      claimsById.set(claim.source.providerId, group);
+    }
+    const duplicateIds = new Set<string>();
+    for (const [providerId, claims] of claimsById) {
+      const owners = claims.filter((claim) => claim.owner);
+      const quotaOnly = claims.filter((claim) => !claim.owner);
+      if (owners.length > 1) {
+        duplicateIds.add(providerId);
+        continue;
+      }
+      if (quotaOnly.length > 1) duplicateIds.add(providerId);
+      const owner = owners[0];
+      if (owner && finalOwner.get(providerId) === owner.path) {
+        quotaSources.push({ source: owner.source, path: owner.path, quotaOnly: false });
+        continue;
+      }
+      if (owner || quotaOnly.length !== 1) continue;
+      if (builtinQuotaIds.has(providerId)) continue;
+      const candidate = quotaOnly[0];
+      quotaSources.push({ source: candidate.source, path: candidate.path, quotaOnly: true });
+    }
     diagnostics.push(...applied.diagnostics);
-    for (const id of duplicates) {
+    for (const id of duplicateIds) {
       diagnostics.push({
         extensionPath: "provider quota",
         message: `Duplicate quota source for ${id}`,
@@ -489,12 +536,7 @@ export class ExtensionProviderCatalog {
       applied,
       diagnostics,
       removedProviderIds: previousIds.filter((providerId) => !nextIds.has(providerId)),
-      quotaSources: quotaSources
-        .filter(
-          ({ source, path }) =>
-            !duplicates.has(source.providerId) && finalOwner.get(source.providerId) === path,
-        )
-        .map(({ source }) => source),
+      quotaSources,
     };
   }
 }

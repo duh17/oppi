@@ -142,7 +142,9 @@ export function extensionQuotaAdapter(
   source: ExtensionQuotaSource,
   modelRuntime: Pick<ModelRuntime, "getAuth" | "hasConfiguredAuth">,
   generationSignal: AbortSignal,
+  options: { quotaOnly?: boolean } = {},
 ): ProviderQuotaAdapter {
+  const quotaOnly = options.quotaOnly === true;
   return {
     providerId: source.providerId,
     displayName: source.displayName,
@@ -160,7 +162,9 @@ export function extensionQuotaAdapter(
             return source.fetch({
               signal,
               getAuth: async () =>
-                (await modelRuntime.getAuth(source.providerId, { signal }))?.auth,
+                quotaOnly
+                  ? undefined
+                  : (await modelRuntime.getAuth(source.providerId, { signal }))?.auth,
             });
           }),
           signal,
