@@ -26,14 +26,12 @@ import { fileURLToPath } from "node:url";
 import {
   EVENT_DEFS,
   FOREGROUND_CLOCK,
-  TAG_DEFS,
   eventOrigin,
   fieldSpec,
   type EventDef,
-  type FieldUnit,
-  type TagDef,
 } from "../src/telemetry/catalog.ts";
 import { NAME_LOCATION_RULES, type NameLocationRule } from "../src/telemetry/name-tag-rules.ts";
+import { TAG_DEFS, type FieldUnit, type TagDef } from "../src/telemetry/tags.ts";
 import { DOCS_PATH, withGeneratedTables } from "./generate-telemetry-docs.ts";
 import { GENERATED_SWIFT_PATH, generateSwift } from "./generate-telemetry-catalog.ts";
 

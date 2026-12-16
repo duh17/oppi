@@ -10,7 +10,8 @@ import {
   END_MARKER,
   withGeneratedTables,
 } from "../scripts/generate-telemetry-docs.ts";
-import { EVENT_DEFS, type EventDef, type TagDef } from "../src/telemetry/catalog.js";
+import { EVENT_DEFS, type EventDef } from "../src/telemetry/catalog.js";
+import type { TagDef } from "../src/telemetry/tags.js";
 import { validateEvent } from "../src/telemetry/validate.js";
 import { telemetryUploadsEnabledFromEnv } from "../src/types.js";
 

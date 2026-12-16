@@ -19,11 +19,8 @@ import { fileURLToPath } from "node:url";
 import {
   EVENT_DEFS,
   FOREGROUND_CLOCK,
-  TAG_DEFS,
   fieldSpec,
   type EventDef,
-  type FieldUnit,
-  type TagDef,
 } from "../src/telemetry/catalog.ts";
 import {
   NAME_LOCATION_RULES,
@@ -31,6 +28,7 @@ import {
   NAME_TAG_MAX_LENGTH,
   NAME_TAG_PUNCTUATION,
 } from "../src/telemetry/name-tag-rules.ts";
+import { TAG_DEFS, type FieldUnit, type TagDef } from "../src/telemetry/tags.ts";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 export const GENERATED_SWIFT_PATH = join(

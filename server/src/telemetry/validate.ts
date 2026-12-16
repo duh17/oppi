@@ -6,7 +6,6 @@
 
 import {
   EVENT_DEFS,
-  TAG_DEFS,
   eventOrigin,
   fieldSpec,
   type EmitRule,
@@ -14,6 +13,7 @@ import {
   type TelemetryOrigin,
 } from "./catalog.js";
 import { NAME_LOCATION_RULES, NAME_TAG_FALLBACK, NAME_TAG_PATTERN } from "./name-tag-rules.js";
+import { TAG_DEFS } from "./tags.js";
 import type { TelemetryDropReason } from "../types.js";
 
 export interface ValidatedEvent {

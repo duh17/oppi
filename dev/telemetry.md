@@ -302,7 +302,7 @@ How often a feature with no usage signal of its own is used: evidence for keep-o
 
 ## Adding or changing an event
 
-1. Declare it in `server/src/telemetry/catalog.ts` first: the user question it answers (its `description`), fields with units, bounded tags (reuse a key with the same meaning or add one with one meaning), `group`, and any `emit`, `storage`, `slo`. Say whether it is front-page, drill-down, or temporary, and what removes or promotes it.
+1. Declare it in `server/src/telemetry/catalog.ts` first: the user question it answers (its `description`), fields with units, bounded tags (reuse a key with the same meaning or add one with one meaning in `server/src/telemetry/tags.ts`), `group`, and any `emit`, `storage`, `slo`. Say whether it is front-page, drill-down, or temporary, and what removes or promotes it.
 2. `app.*`: run `bun server/scripts/generate-telemetry-catalog.ts` and record the generated struct; server: `ServerTelemetry.record`.
 3. `cd server && npm run check`, fix what `check-telemetry.ts` reports, and commit the regenerated Swift and tables.
 4. Raw platform error details (`NSURLErrorDomain`, HTTP status, close reasons) go in log lines; events carry bounded numbers. Prefer fewer, better-shaped events; aggregate, sample, demote, or delete high-volume ones that inform no release decision. Tests never pin event names or wording.

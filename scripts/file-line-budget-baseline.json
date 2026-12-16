@@ -201,9 +201,9 @@
       "reason": "Hand-written normalizeConfig with 77 error pushes; needs its own scout."
     },
     "server/src/telemetry/catalog.ts": {
-      "budget": 2080,
+      "budget": 1546,
       "owner": "server telemetry",
-      "reason": "Declared-once event catalog that generates the Swift twin; keep one file. The name-tag rules and review groups moved to their own files. Raised from 1700 for the live-stream, chart, embed and dictation-interruption events, from 1800 for the temporary app.feature_open event and its feature list, and from 1830 for the temporary app.chart_draw event and its five tags, which go once the engine is cut or kept; the next split candidate is the tag vocabulary (TAGS). Raised from 2060 for the on-device Cohere dictation fields (live_vetoed_steps)."
+      "reason": "Declared-once event catalog that generates the Swift twin; keep one file. The name-tag rules, review groups, and tag vocabulary (TAGS) moved to their own files (name-tag-rules.ts, groups.ts, tags.ts); lowered from 2080 after extracting tags.ts."
     }
   }
 }
