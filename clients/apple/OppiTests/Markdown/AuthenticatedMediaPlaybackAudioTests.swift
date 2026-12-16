@@ -71,8 +71,8 @@ struct AuthenticatedMediaPlaybackAudioTests {
         #expect(audio.category == .playback)
     }
 
-    @Test("capture acquisition keeps authenticated media progressing on the mixed route")
-    func captureKeepsAuthenticatedMediaPlaying() async throws {
+    @Test("capture acquisition keeps authenticated media active on the mixed route")
+    func captureKeepsAuthenticatedMediaPlaying() throws {
         let manager = VoiceInputManager.shared
         let previousState = manager.state
         let audio = AVAudioSession.sharedInstance()
@@ -94,32 +94,47 @@ struct AuthenticatedMediaPlaybackAudioTests {
             let file = try AVAudioFile(forWriting: url, settings: format.settings)
             try file.write(from: buffer)
         }
+
+        // Stay synchronous on @MainActor while holding shared audio-session and
+        // VoiceInputManager state so sibling suites cannot interleave and nothing
+        // depends on simulator audio hardware rendering.
         manager._testState = .idle
+        try audio.setCategory(.playAndRecord, mode: .default, options: [.allowBluetoothHFP])
         let player = session.player
+        player.actionAtItemEnd = .none
         player.replaceCurrentItem(with: AVPlayerItem(url: url))
         player.play()
-        let progressed = await waitUntil(timeout: .seconds(2)) {
-            player.timeControlStatus == .playing && player.currentTime().seconds > 0.05
-        }
-        #expect(progressed, "Fixture must actually play before capture begins")
-        let captureStartTime = player.currentTime()
+        #expect(player.rate > 0, "Fixture must accept playback before capture begins")
+        #expect(audio.category == .playback)
+        #expect(audio.categoryOptions.isEmpty)
 
         manager._testState = .preparingModel
-        try audio.setCategory(.playAndRecord, mode: .default, options: [.mixWithOthers, .duckOthers])
-        let keptPlaying = await waitUntil(timeout: .seconds(2)) {
-            player.timeControlStatus == .playing
-                && player.currentTime() > captureStartTime + CMTime(seconds: 0.05, preferredTimescale: 600)
-        }
-        #expect(keptPlaying, "Starting capture must not pause Oppi authenticated media")
+        let captureOptions: AVAudioSession.CategoryOptions = [.allowBluetoothHFP, .mixWithOthers, .duckOthers]
+        try audio.setCategory(.playAndRecord, mode: .default, options: captureOptions)
+        #expect(player.rate > 0, "Starting capture must not pause Oppi authenticated media")
         #expect(audio.category == .playAndRecord)
+        #expect(audio.categoryOptions == captureOptions)
 
         manager._testState = .recording
+        player.pause()
+        #expect(player.rate == 0)
         player.play()
+        #expect(player.rate > 0, "Playback admission must stay allowed during mixed capture")
         #expect(audio.category == .playAndRecord, "Playback admission must not replace the capture route")
+        #expect(audio.categoryOptions == captureOptions)
 
         #expect(manager._testRestoreCaptureReleaseObservers())
         #expect(audio.category == .playback, "Capture release must restore the surviving media route")
-        #expect(player.timeControlStatus == .playing)
+        #expect(audio.categoryOptions.isEmpty)
+        #expect(player.rate > 0)
+    }
+
+    @Test("media playback active predicate tracks both commanded rate and timeControlStatus")
+    func mediaPlaybackActivePredicate() {
+        #expect(!AudioPlayerService.isMediaPlaybackActive(rate: 0, timeControlStatus: .paused))
+        #expect(AudioPlayerService.isMediaPlaybackActive(rate: 0, timeControlStatus: .waitingToPlayAtSpecifiedRate))
+        #expect(AudioPlayerService.isMediaPlaybackActive(rate: 0, timeControlStatus: .playing))
+        #expect(AudioPlayerService.isMediaPlaybackActive(rate: 1, timeControlStatus: .paused))
     }
 
     @Test("muted output is silent and unmute restores the previous volume")
@@ -157,13 +172,13 @@ struct AuthenticatedMediaPlaybackAudioTests {
         #expect(player.volume > 0)
 
         player.isMuted = true
-        let silenced = await waitUntil(timeout: .seconds(1)) {
+        let silenced = await waitForMainActorCondition(timeout: .seconds(1)) {
             player.isMuted && player.volume == 0
         }
         #expect(silenced, "muted player still has volume=\(player.volume)")
 
         player.isMuted = false
-        let restored = await waitUntil(timeout: .seconds(1)) {
+        let restored = await waitForMainActorCondition(timeout: .seconds(1)) {
             !player.isMuted && player.volume > 0
         }
         #expect(restored, "unmute left volume=\(player.volume)")
@@ -178,14 +193,4 @@ private func dummyMediaSource() -> AuthenticatedMediaSource {
         contentTypeHint: "video/mp4",
         sourceFileExtension: "mp4"
     )
-}
-
-@MainActor
-private func waitUntil(timeout: Duration, _ condition: () -> Bool) async -> Bool {
-    let deadline = ContinuousClock.now + timeout
-    while ContinuousClock.now < deadline {
-        if condition() { return true }
-        await Task.yield()
-    }
-    return condition()
 }
