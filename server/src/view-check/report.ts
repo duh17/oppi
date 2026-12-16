@@ -38,7 +38,7 @@ export const NO_RENDERER_REASON = "This server cannot ask an app to draw yet.";
 /** `--no-image`: the picture was never asked for. */
 export const NOT_ASKED_REASON = "Not asked (--no-image).";
 
-/** What a block draws as: a vega-lite fence is a chart, a csv or tsv a table, a geojson or topojson a map. */
+/** What a block draws as: a vega-lite fence is a chart, a linked one what its format row draws as (`protocol/formats.json`). */
 export type BlockKind = "chart" | "table" | "map";
 
 /** What the device drew for a block: its outcome, rows, and place in the pages. */
@@ -111,7 +111,7 @@ export async function checkDocument(document: DocumentToCheck): Promise<RenderRe
   const froms = (controls?.controls ?? []).flatMap((control) =>
     control.from ? [control.from] : [],
   );
-  const paths = [...new Set([...sourcePaths(text, subset), ...froms])];
+  const paths = [...new Set([...sourcePaths(text), ...froms])];
   const sources =
     paths.length > 0
       ? await askServer(document.connection, paths, controlDefaults(controls))
@@ -149,7 +149,7 @@ export async function checkDocument(document: DocumentToCheck): Promise<RenderRe
     picture: { state: "none", reason: document.pictureReason },
     renderer: null,
     pages: [],
-    blocks: blocks.map(({ line, ...rest }) => ({ line, kind: blockKind(rest.fence), ...rest })),
+    blocks: blocks.map(({ line, draws, ...rest }) => ({ line, kind: draws ?? "chart", ...rest })),
     uncheckedBlocks: [],
     controls: controls ?? null,
     links,
@@ -157,11 +157,6 @@ export async function checkDocument(document: DocumentToCheck): Promise<RenderRe
     pathWarnings,
     warnings,
   };
-}
-
-function blockKind(fence: string | undefined): BlockKind {
-  if (fence === undefined) return "chart";
-  return fence === "geojson" || fence === "topojson" ? "map" : "table";
 }
 
 /** A path as the app reads it from `dir`: absolute and `~/` as written, the rest under `dir`. */

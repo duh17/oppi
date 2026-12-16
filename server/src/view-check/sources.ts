@@ -16,7 +16,7 @@ import {
   type LocalApiError,
 } from "../cli/local-api-client.js";
 import type { SourceDescription, SourceListResponse } from "../types.js";
-import { LIVE_DOCUMENTS_PATH } from "./assets.js";
+import { LIVE_DOCUMENTS_PATH } from "../protocol-files.js";
 
 /** `protocol/live-documents.json`, the parts the checker reads. */
 export interface LiveDocuments {

@@ -1,4 +1,4 @@
-// Copies what `oppi render`'s checker reads (src/view-check/assets.ts) into <build>/view-check:
+// Copies what `oppi render`'s checker reads (src/protocol-files.ts) into <build>/view-check:
 // the native subset, live document grammar and format table (which file serving reads too) from
 // protocol/, and the Vega engine the app ships
 // with its licences: the JavaScriptCore libraries of protocol/libraries.json, under the same

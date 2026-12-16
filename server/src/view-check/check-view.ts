@@ -66,8 +66,9 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createContext, runInContext } from "node:vm";
 
 import { dataSourceLines } from "../cli/data-source-lines.js";
-import { LINKED_LANGUAGES } from "../formats.js";
-import { ENGINE_SCRIPTS, SUBSET_PATH } from "./assets.js";
+import { linkedExtension, linkedFence, type LinkedDraw } from "../formats.js";
+import { SUBSET_PATH } from "../protocol-files.js";
+import { ENGINE_SCRIPTS } from "./assets.js";
 import { analyzeLinks, type LinkGroup } from "./links.js";
 import {
   answerMessage,
@@ -88,6 +89,8 @@ export interface BlockResult {
   fence?: string;
   /** An embedded file's target as written (`laps.csv` for `![[laps.csv]]`). */
   embed?: string;
+  /** What a linked block or embed draws as (`protocol/formats.json`); absent for a vega-lite block. */
+  draws?: LinkedDraw;
   verdict: Verdict;
   errors: string[];
   /** Why the native renderer does not draw it: the Vega engine does. */
@@ -139,11 +142,6 @@ export interface Subset {
     /** Rows a chart drawn by the Vega engine may read, all sources together. */
     engineRows: number;
   };
-  /**
-   * Fence languages and embedded file extensions that draw as linked tables and maps: the
-   * `fences` of `protocol/formats.json`'s linked rows, not a list in the subset file.
-   */
-  linkedLanguages: string[];
   /** Reason templates the app's cards print; `{url}`, `{file}`, `{size}`, `{cap}`, `{type}`, `{rows}`. */
   reasons: Record<string, string>;
 }
@@ -156,8 +154,7 @@ export interface FileProbe {
 }
 
 export function loadSubset(path = SUBSET_PATH): Subset {
-  const subset = JSON.parse(readFileSync(path, "utf8")) as Omit<Subset, "linkedLanguages">;
-  return { ...subset, linkedLanguages: [...LINKED_LANGUAGES] };
+  return JSON.parse(readFileSync(path, "utf8")) as Subset;
 }
 
 /** The bundled engine's globals: `vega` and `vegaLite`, as the app's context holds them. */
@@ -242,6 +239,8 @@ interface Block {
   info: string;
   body: string;
   line: number;
+  /** What it draws as when its language is a linked row's fence (`protocol/formats.json`). */
+  draws?: LinkedDraw;
 }
 
 /** A fence's opening: its character and length, and the rest of its line. */
@@ -264,12 +263,8 @@ function fencedBlocks(text: string): Block[] {
       body.push(lines[index] ?? "");
     // An unclosed fence is still streaming: its text is not data yet.
     if (index >= lines.length) break;
-    blocks.push({
-      lang: (info.split(/\s+/)[0] ?? "").toLowerCase(),
-      info,
-      body: body.join("\n"),
-      line: start + 1,
-    });
+    const lang = (info.split(/\s+/)[0] ?? "").toLowerCase();
+    blocks.push({ lang, info, body: body.join("\n"), line: start + 1, draws: linkedFence(lang) });
   }
   return blocks;
 }
@@ -303,15 +298,17 @@ export interface Embed {
   target: string;
   /** `![[x]]`, which reads from the workspace root unless it starts `./` or `../`. */
   wiki: boolean;
-  /** Its extension, one of the subset's `linkedLanguages`. */
+  /** Its extension, a linked row's (`protocol/formats.json`). */
   kind: string;
+  /** What that row draws as. */
+  draws: LinkedDraw;
 }
 
 /**
  * The embeds of a document that draw as tables and maps, outside code fences and code spans.
  * Images, audio, video and 3D models embed too, but the app checks those, not this checker.
  */
-export function dataEmbeds(text: string, subset: Subset): Embed[] {
+export function dataEmbeds(text: string): Embed[] {
   const embeds: Embed[] = [];
   const lines = text.split("\n");
   let fence: string | undefined;
@@ -331,9 +328,10 @@ export function dataEmbeds(text: string, subset: Subset): Embed[] {
       found.push({ target: (match[1] ?? "").replace(/^<(.*)>$/, "$1"), wiki: false });
     for (const { target, wiki } of found) {
       const path = target.replace(/[#?].*$/, "");
+      if (!path.includes(".")) continue;
       const kind = path.split(".").pop()?.toLowerCase() ?? "";
-      if (path.includes(".") && subset.linkedLanguages.includes(kind))
-        embeds.push({ line: index + 1, target, wiki, kind });
+      const draws = linkedExtension(kind);
+      if (draws) embeds.push({ line: index + 1, target, wiki, kind, draws });
     }
   }
   return embeds;
@@ -684,17 +682,14 @@ type FieldScope = { source?: { name: string; columns: string[] }; derived?: Set<
  * A csv, tsv or map fence that links, or one whose info string holds words after its language;
  * undefined for any other.
  */
-function checkDataBlock(
-  block: Block,
-  subset: Subset,
-  linked: ReadonlySet<number>,
-): BlockResult | undefined {
-  if (!subset.linkedLanguages.includes(block.lang)) return undefined;
+function checkDataBlock(block: Block, linked: ReadonlySet<number>): BlockResult | undefined {
+  if (!block.draws) return undefined;
   const words = unknownFenceWords(block.info);
   if (words.length === 0 && !linked.has(block.line)) return undefined;
   const result: BlockResult = {
     line: block.line,
     fence: block.lang,
+    draws: block.draws,
     verdict: "ok",
     errors: [],
     outside: [],
@@ -718,13 +713,14 @@ function checkEmbed(
     line: embed.line,
     fence: embed.kind,
     embed: embed.target,
+    draws: embed.draws,
     verdict: "ok",
     errors: [],
     outside: [],
     card: [],
     warnings: [],
   };
-  const isMap = embed.kind === "geojson" || embed.kind === "topojson";
+  const isMap = embed.draws === "map";
   if (isSourcePath(embed.target)) {
     const source = checkSourcePath(embed.target, sources);
     if (source.error) result.errors.push(source.error);
@@ -1302,7 +1298,7 @@ export function checkViewWithLinks(
   const blocks = all.filter((block) => ["vega-lite", "vegalite", "vl"].includes(block.lang));
   // An embed's path as the app reads it: a wiki one from the workspace root, unless it starts `./` or `../`;
   // a bare wiki one the root has no such file for is read from the note's folder, as the app reads it.
-  const embeds = dataEmbeds(text, subset).map((embed) => {
+  const embeds = dataEmbeds(text).map((embed) => {
     const bareWiki = embed.wiki && !/^\.\.?\//.test(embed.target);
     const fromNote = resolvePath(embed.target);
     const readsTwoPlaces = bareWiki && fromNote !== resolveWikiPath(embed.target);
@@ -1350,17 +1346,17 @@ export function checkViewWithLinks(
                 line: embed.line,
                 name: embed.target.split("/").pop(),
                 embedded: true,
+                draws: embed.draws,
               },
             ];
       }),
     ],
     (url) => readFile(url, resolvePath),
-    subset.linkedLanguages,
   );
   const linked = new Set(report.linked);
   const results = [
     ...blocks.map((block) => checkBlock(block, subset, files, resolvePath, sources)),
-    ...all.flatMap((block) => checkDataBlock(block, subset, linked) ?? []),
+    ...all.flatMap((block) => checkDataBlock(block, linked) ?? []),
     ...embeds.map(({ embed, resolve, readsTwoPlaces }) =>
       checkEmbed(embed, subset, files, resolve, readsTwoPlaces, sources),
     ),
@@ -1371,7 +1367,7 @@ export function checkViewWithLinks(
 }
 
 /** Every `datasource:` path a document reads: a chart's `data.url` at any depth, and its embeds. */
-export function sourcePaths(text: string, subset: Subset): string[] {
+export function sourcePaths(text: string): string[] {
   const paths = new Set<string>();
   const visit = (value: Json): void => {
     if (Array.isArray(value)) return value.forEach(visit);
@@ -1387,8 +1383,7 @@ export function sourcePaths(text: string, subset: Subset): string[] {
       // Invalid JSON is the block's own error.
     }
   }
-  for (const embed of dataEmbeds(text, subset))
-    if (isSourcePath(embed.target)) paths.add(embed.target);
+  for (const embed of dataEmbeds(text)) if (isSourcePath(embed.target)) paths.add(embed.target);
   return [...paths];
 }
 

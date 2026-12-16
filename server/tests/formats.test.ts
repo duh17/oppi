@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, test } from "vitest";
 
 import { fileKindOfContentType, getContentType } from "../src/file-serving-policy.js";
-import { FORMAT_TABLE } from "../src/formats.js";
+import { FORMAT_TABLE, linkedDraw, linkedExtension, linkedFence } from "../src/formats.js";
 
 /**
  * `protocol/formats.json` is one table for the server and the app: every extension in one row,
@@ -34,6 +34,18 @@ describe("protocol/formats.json", () => {
       if (row.sizeClass) expect(fileKindOfContentType(contentType)).toBe(row.sizeClass);
     },
   );
+
+  test("oppi render checks every linked row's fences and extensions by its family", () => {
+    for (const row of rows.filter((candidate) => candidate.linked)) {
+      const draws = linkedDraw(row);
+      for (const fence of row.fences ?? []) expect(linkedFence(fence), fence).toBe(draws);
+      for (const extension of row.extensions)
+        expect(linkedExtension(extension), extension).toBe(draws);
+    }
+    expect(() => linkedDraw({ id: "svg", family: "image" })).toThrow(
+      "linked format svg is in family image, which oppi render does not check",
+    );
+  });
 
   test("the app's generated rows match the table", () => {
     const result = spawnSync(

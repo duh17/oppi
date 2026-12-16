@@ -850,7 +850,7 @@ describe("check-view live sources", () => {
       chart("datasource:metrics/series.csv?range=7d", cpu, {
         layer: [{ data: { url: "datasource:metrics/series.csv?shift=7d" }, mark: "line" }],
       }) + "\n![](datasource:example/places.geojson)\n\n![[laps.csv]]\n";
-    expect(sourcePaths(doc, subset)).toEqual([
+    expect(sourcePaths(doc)).toEqual([
       "datasource:metrics/series.csv?range=7d",
       "datasource:metrics/series.csv?shift=7d",
       "datasource:example/places.geojson",
@@ -948,7 +948,7 @@ describe("check-view live sources", () => {
     };
     const marked = (usermeta: object): string => chart(url, cpu, { usermeta });
     const doc = marked({ live: true, headline: { url: now, key: "CPU" } });
-    expect(sourcePaths(doc, subset)).toEqual([url, now]);
+    expect(sourcePaths(doc)).toEqual([url, now]);
     const [ok] = checkView(doc, subset, probe({}), (path) => path, undefined, server(answers));
     expect(ok).toMatchObject({ verdict: "ok", errors: [], warnings: [] });
 

@@ -13,6 +13,7 @@
  * the later block. Kinds come from the rows (the first 50), as the app's `VegaLiteLinkedRows.kind`
  * infers them; a chart whose data cannot be read takes them from the encoding.
  */
+import type { LinkedDraw } from "../formats.js";
 
 type Json = unknown;
 type JsonObject = Record<string, unknown>;
@@ -37,6 +38,8 @@ export interface LinkBlock {
   name?: string;
   /** An embedded table or map (`![[laps.csv]]`), which always takes part. */
   embedded?: boolean;
+  /** What a linked block draws as, by its format row (`protocol/formats.json`); absent for any other. */
+  draws?: LinkedDraw;
 }
 
 export interface LinkGroup {
@@ -218,10 +221,10 @@ function chartMember(
   return member;
 }
 
-/** A csv or tsv table's header, or a map's `properties` and `coordinateProperties`. */
-function dataMember(block: LinkBlock): Member {
+/** A table's header, or a map's `properties` and `coordinateProperties`. */
+function dataMember(block: LinkBlock, draws: LinkedDraw): Member {
   const name = block.name ?? `${block.lang} L${block.line}`;
-  if (block.lang === "geojson" || block.lang === "topojson") {
+  if (draws === "map") {
     const rows: JsonObject[] = [];
     const visit = (node: Json): void => {
       if (!isObject(node)) return;
@@ -269,7 +272,6 @@ function dataMember(block: LinkBlock): Member {
 export function analyzeLinks(
   blocks: LinkBlock[],
   readFile: (url: string) => string | undefined,
-  linkedLanguages: string[],
 ): LinkReport {
   const charts = blocks.flatMap((block) =>
     ["vega-lite", "vegalite", "vl"].includes(block.lang)
@@ -278,11 +280,10 @@ export function analyzeLinks(
   );
   const encoded = new Set(charts.flatMap((chart) => [...chart.encoded]));
   const data = blocks.flatMap((block) => {
-    if (!linkedLanguages.includes(block.lang)) return [];
-    const member = dataMember(block);
-    const isTable = block.lang === "csv" || block.lang === "tsv";
+    if (!block.draws) return [];
+    const member = dataMember(block, block.draws);
     if (
-      isTable &&
+      block.draws === "table" &&
       !block.embedded &&
       ![...member.columns.keys()].some((column) => encoded.has(column))
     )

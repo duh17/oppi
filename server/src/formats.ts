@@ -1,12 +1,12 @@
 /**
  * `protocol/formats.json`: every file format the server and the app know, one row per format.
- * File serving builds its table from it (`file-serving-policy.ts`), and `oppi render` takes its
- * linked languages from it (`view-check/check-view.ts`).
+ * File serving builds its table from it (`file-serving-policy.ts`), and `oppi render` checks its
+ * linked rows by family (`view-check/check-view.ts`).
  */
 import { readFileSync } from "node:fs";
 
 import type { FileKindClass } from "./file-serving-policy.js";
-import { FORMATS_PATH } from "./view-check/assets.js";
+import { FORMATS_PATH } from "./protocol-files.js";
 
 interface FormatRow {
   id: string;
@@ -34,7 +34,36 @@ interface FormatTable {
 
 export const FORMAT_TABLE = JSON.parse(readFileSync(FORMATS_PATH, "utf8")) as FormatTable;
 
-/** Fence languages and embedded file extensions that draw as linked tables and maps. */
-export const LINKED_LANGUAGES: readonly string[] = FORMAT_TABLE.formats.flatMap((row) =>
-  row.linked ? (row.fences ?? []) : [],
-);
+/** What `oppi render` checks a linked block as. */
+export type LinkedDraw = "table" | "map";
+
+/**
+ * What a linked row draws as, by its family. A linked row in a family `oppi render` has no check
+ * for throws rather than being checked as some other family.
+ */
+export function linkedDraw(row: { id: string; family: string }): LinkedDraw {
+  switch (row.family) {
+    case "table":
+      return "table";
+    case "geo":
+      return "map";
+    default:
+      throw new Error(
+        `protocol/formats.json: linked format ${row.id} is in family ${row.family}, which oppi render does not check`,
+      );
+  }
+}
+
+const linkedRows = FORMAT_TABLE.formats.filter((row) => row.linked);
+
+/** What a fence language (```csv) draws as, or undefined for a fence that does not link. */
+export function linkedFence(lang: string): LinkedDraw | undefined {
+  const row = linkedRows.find((candidate) => candidate.fences?.includes(lang));
+  return row && linkedDraw(row);
+}
+
+/** What an embedded file draws as by its extension (lowercased), or undefined when it does not link. */
+export function linkedExtension(extension: string): LinkedDraw | undefined {
+  const row = linkedRows.find((candidate) => candidate.extensions.includes(extension));
+  return row && linkedDraw(row);
+}
