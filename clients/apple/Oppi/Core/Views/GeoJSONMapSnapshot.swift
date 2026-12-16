@@ -50,13 +50,28 @@ enum GeoJSONMapSnapshot {
         let snapshotter = MKMapSnapshotter(options: options)
         // An export waits for a map no longer than it waits for a chart: tiles
         // that do not arrive in time leave the features on the background,
-        // rather than holding the share sheet open.
-        let budget = Task {
-            try? await Task.sleep(for: Self.tileBudget)
-            snapshotter.cancel()
+        // rather than holding the share sheet open. A cancelled snapshotter
+        // never calls its completion handler, so the wait ends from either the
+        // handler or the budget, whichever comes first, and only once.
+        let waiter = SnapshotWaiter()
+        var budget: Task<Void, Never>?
+        let result: SnapshotResult = await withCheckedContinuation { continuation in
+            waiter.install(continuation)
+            snapshotter.start(with: .main) { snapshot, _ in
+                waiter.finish(with: SnapshotResult(snapshot: snapshot))
+            }
+            budget = Task {
+                do {
+                    try await Task.sleep(for: Self.tileBudget)
+                } catch {
+                    return
+                }
+                snapshotter.cancel()
+                waiter.finish(with: SnapshotResult(snapshot: nil))
+            }
         }
-        let snapshot = try? await snapshotter.start()
-        budget.cancel()
+        budget?.cancel()
+        let snapshot = result.snapshot
         let image = draw(
             contents,
             on: snapshot,
@@ -217,6 +232,34 @@ enum GeoJSONMapSnapshot {
             if isArea { context.closePath() }
             context.drawPath(using: isArea ? .fillStroke : .stroke)
         }
+    }
+}
+
+/// `MKMapSnapshotter.Snapshot` is not `Sendable`, though it is only handed back
+/// to the main actor that asked for it.
+private struct SnapshotResult: @unchecked Sendable {
+    let snapshot: MKMapSnapshotter.Snapshot?
+}
+
+/// Resumes a snapshot wait exactly once, from the completion handler or the
+/// tile budget, whichever comes first.
+private final class SnapshotWaiter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var continuation: CheckedContinuation<SnapshotResult, Never>?
+    private var finished = false
+
+    func install(_ continuation: CheckedContinuation<SnapshotResult, Never>) {
+        lock.withLock { self.continuation = continuation }
+    }
+
+    func finish(with result: SnapshotResult) {
+        let continuation: CheckedContinuation<SnapshotResult, Never>? = lock.withLock {
+            guard !finished else { return nil }
+            finished = true
+            defer { self.continuation = nil }
+            return self.continuation
+        }
+        continuation?.resume(returning: result)
     }
 }
 
