@@ -359,10 +359,19 @@ export class SessionHost {
     if (!this.opening || this.closed || this.closing) return [];
     const { harness } = await this.opening;
     const live = await harness.inspect(BACKGROUND_CONTEXT);
+    const jobs = await harness.snapshot(DurableJobs, id, BACKGROUND_CONTEXT);
+    return this.pendingWakersFrom(id, live, jobs);
+  }
+
+  /** `pendingWakers` over already-read live tasks and jobs, for callers that sweep a store. */
+  private pendingWakersFrom(
+    id: ConversationId,
+    live: Awaited<ReturnType<Harness["inspect"]>>,
+    jobs: Parameters<typeof wakingTasks>[2],
+  ): TaskId[] {
     const blocked = new Set<number>(
       live.tasks.flatMap(({ record, state }) => (state.kind === "blocked" ? [record.id] : [])),
     );
-    const jobs = await harness.snapshot(DurableJobs, id, BACKGROUND_CONTEXT);
     return wakingTasks(
       id,
       live.tasks.map(({ record }) => record),
@@ -1231,24 +1240,31 @@ export class SessionHost {
     }
   }
 
-  /** Abort leftover tickers so an empty store can close. Jobs and child-owning tasks stay. */
+  /**
+   * Abort leftover tickers so an empty store can close. Jobs, child-owning tasks and the
+   * conversation's pending wakers (its waking tasks, as `pendingWakers` counts them) stay.
+   */
   private async retireIdleTickers(): Promise<void> {
     if (this.runtime.shuttingDown || this.closed || this.closing || !this.opening) return;
     const { harness } = await this.opening;
     if (this.runtime.shuttingDown || this.closed || this.closing) return;
+    const live = await harness.inspect(BACKGROUND_CONTEXT);
+    const nodes = Object.values(this.taskGraph?.tasks ?? {});
     const keep = new Set<number>();
-    for (const node of Object.values(this.taskGraph?.tasks ?? {})) {
+    for (const node of nodes) {
       if (node.conversations.length > 0) keep.add(node.id);
     }
-    const conversationIds = new Set(
-      Object.values(this.taskGraph?.tasks ?? {}).map((node) => node.conversationId),
-    );
+    const conversationIds = new Set([
+      ...nodes.map((node) => node.conversationId),
+      ...live.tasks.map(({ record }) => record.conversationId),
+    ]);
     for (const conversationId of conversationIds) {
       if (this.closed || this.closing) return;
       const jobs = await harness.snapshot(DurableJobs, conversationId, BACKGROUND_CONTEXT);
+      for (const task of this.pendingWakersFrom(conversationId, live, jobs)) keep.add(task);
       for (const job of jobs?.jobs ?? []) if (!job.delivered) keep.add(job.taskId);
     }
-    for (const node of Object.values(this.taskGraph?.tasks ?? {})) {
+    for (const node of nodes) {
       if (this.closed || this.closing) return;
       if (!node.background || keep.has(node.id)) continue;
       await harness.abortTask(node.id, BACKGROUND_CONTEXT);
