@@ -4,6 +4,7 @@
 // Conforms to `CohereLiveWordTiming` (seam between engine/timer and live session).
 
 import Foundation
+import Metal
 
 public extension CohereTimedWord {
     /// Shifted by a chunk/window start in seconds and rounded to whole 10 ms.
@@ -118,9 +119,23 @@ public struct CohereWordTimer: CohereLiveWordTiming, Sendable {
         self.blank = blank
     }
 
-    /// Loads timing heads, alignment tokenizer, and processor parameters from a packed model directory.
-    public init(directory: URL, config: CohereConfig, tokenizer: CohereTokenizer) throws {
-        let heads = try CohereAlignmentHeads(directory: directory, config: config)
+    /// Loads timing heads (run on `device` from `library`'s kernels), alignment tokenizer,
+    /// and processor parameters from a packed model directory.
+    public init(
+        directory: URL,
+        config: CohereConfig,
+        tokenizer: CohereTokenizer,
+        device: MTLDevice,
+        library: MTLLibrary,
+        commandQueue: MTLCommandQueue
+    ) throws {
+        let heads = try CohereAlignmentHeads(
+            directory: directory,
+            config: config,
+            device: device,
+            library: library,
+            commandQueue: commandQueue
+        )
         let alignmentTokenizer = try CohereTokenizer(
             directory: directory.appendingPathComponent(Self.alignmentTokenizerDirectory)
         )
@@ -247,14 +262,20 @@ public struct CohereWordTimer: CohereLiveWordTiming, Sendable {
         }
 
         let classes = Array(Set(labels)).sorted() + [blank]
-        let logProbs = heads.timestampLogProbs(window.timingHidden, frames: frames, classes: classes)
-        let boundaryLogits = heads.boundaryLogits(
-            window.boundaryHidden,
-            encoderFrames: window.encoderFrames,
-            features: window.features,
-            melFrames: window.melFrames,
-            validFrames: validFrames
-        )
+        let logProbs: [Float]
+        let boundaryLogits: [Float]
+        do {
+            logProbs = try heads.timestampLogProbs(window.timingHidden, frames: frames, classes: classes)
+            boundaryLogits = try heads.boundaryLogits(
+                window.boundaryHidden,
+                encoderFrames: window.encoderFrames,
+                features: window.features,
+                melFrames: window.melFrames,
+                validFrames: validFrames
+            )
+        } catch {
+            return CohereWordTimingResult(words: [], ctcWords: [], error: error.localizedDescription)
+        }
         let scoreCount = min(validFrames * 2, boundaryLogits.count)
         var boundaryScores = [Float](repeating: 0, count: scoreCount)
         for i in 0 ..< scoreCount {
@@ -279,8 +300,9 @@ public struct CohereWordTimer: CohereLiveWordTiming, Sendable {
         let hiddenSize = window.hiddenSize
         let hidden = Array(window.timingHidden[(first * hiddenSize) ..< ((first + counted) * hiddenSize)])
         let classes = Array(0 ..< heads.config.vocabSize)
-        let logProbs = heads.timestampLogProbs(hidden, frames: counted, classes: classes)
-        guard logProbs.count == counted * classes.count else { return nil }
+        guard let logProbs = try? heads.timestampLogProbs(hidden, frames: counted, classes: classes),
+              logProbs.count == counted * classes.count
+        else { return nil }
         var blanks = 0
         for frame in 0 ..< counted {
             let base = frame * classes.count
@@ -312,8 +334,9 @@ public struct CohereWordTimer: CohereLiveWordTiming, Sendable {
         let labels = Set(labeled(pieces).flatMap(\.labels)).sorted()
         guard !labels.isEmpty else { return nil }
         let classes = labels + [blank]
-        let logProbs = heads.timestampLogProbs(window.timingHidden, frames: counted, classes: classes)
-        guard logProbs.count == counted * classes.count else { return nil }
+        guard let logProbs = try? heads.timestampLogProbs(window.timingHidden, frames: counted, classes: classes),
+              logProbs.count == counted * classes.count
+        else { return nil }
         let blankColumn = classes.count - 1
         var blanks = 0
         var posteriorSum = 0.0
@@ -387,8 +410,9 @@ public struct CohereWordTimer: CohereLiveWordTiming, Sendable {
         let classIndex = Dictionary(uniqueKeysWithValues: classes.enumerated().map { ($1, $0) })
         let labelIndices = labels.compactMap { classIndex[$0] }
         guard labelIndices.count == labels.count else { return nil }
-        let logProbs = heads.timestampLogProbs(window.timingHidden, frames: frames, classes: classes)
-        guard logProbs.count == frames * classes.count else { return nil }
+        guard let logProbs = try? heads.timestampLogProbs(window.timingHidden, frames: frames, classes: classes),
+              logProbs.count == frames * classes.count
+        else { return nil }
         let repeats = zip(labelIndices, labelIndices.dropFirst()).filter { $0 == $1 }.count
         guard let split = [1, 2].first(where: { frames * $0 >= labelIndices.count + repeats }) else { return nil }
 

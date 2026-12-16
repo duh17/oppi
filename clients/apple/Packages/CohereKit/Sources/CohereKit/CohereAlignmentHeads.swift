@@ -1,4 +1,4 @@
-// Cohere Transcribe 2 — word timestamp & word boundary alignment heads (CPU fp32 / Accelerate).
+// Cohere Transcribe 2 — word timestamp & word boundary alignment heads (fp32 Metal 4).
 //
 // Port of `CohereAsrV2AlignmentHead` (transformers, Apache-2.0) via Yuwp:
 // - Timestamp head: 1x1 conv (linear projection) from encoder block `word_timestamp_layer`
@@ -8,12 +8,40 @@
 //   of masked 1-group GroupNorm + dilated width-5 conv1d + exact fp32 GELU + pointwise
 //   1x1 conv, and 1x1 classifier into masked word-start / word-end logits at 10 ms rate.
 //
-// Runs entirely in float32 on the CPU using Accelerate (cblas_sgemm + vDSP).
+// Runs on the GPU in float32 (float weights, activations and accumulation) with the
+// kernels of `CohereAlignmentHeads.metal`; weights stay memory-mapped from `timing-heads.bin`.
 
-import Accelerate
 import Foundation
+import Metal
+import OSLog
 
-public struct CohereAlignmentHeads: Sendable {
+private let cohereHeadsLogger = Logger(subsystem: "dev.chenda.CohereKit", category: "CohereAlignmentHeads")
+
+private struct CohereHeadConvParams {
+    var rows: Int32
+    var cols: Int32
+    var inChannels: Int32
+    var inputRows: Int32
+    var taps: Int32
+    var dilation: Int32
+    var padding: Int32
+    var validRows: Int32
+}
+
+private struct CohereHeadExpandParams {
+    var frames: Int32
+    var channels: Int32
+    var subframes: Int32
+}
+
+private struct CohereHeadNormParams {
+    var count: Int32
+    var groups: Int32
+    var channels: Int32
+    var rows: Int32
+}
+
+public final class CohereAlignmentHeads: @unchecked Sendable {
     public struct BlockWeights: Sendable {
         public let normWeight: [Float]
         public let normBias: [Float]
@@ -45,51 +73,84 @@ public struct CohereAlignmentHeads: Sendable {
             self.pointwiseWeight = pointwiseWeight
             self.pointwiseBias = pointwiseBias
         }
+    }
 
-        var residentBytes: Int {
-            (normWeight.count + normBias.count + convWeight.count + convBias.count
-                + pointwiseWeight.count + pointwiseBias.count) * MemoryLayout<Float>.stride
-        }
+    private struct Block {
+        let normWeight: CohereBufferSlice
+        let normBias: CohereBufferSlice
+        let convWeight: CohereBufferSlice
+        let convBias: CohereBufferSlice
+        let dilation: Int
+        let padding: Int
+        let pointwiseWeight: CohereBufferSlice
+        let pointwiseBias: CohereBufferSlice
+    }
+
+    /// fp32 GPU weights, laid out as `CohereConverter.writeTimingHeads` packs them.
+    private struct Weights {
+        /// `[vocabSize, encoderHiddenSize]`.
+        let timestampWeight: CohereBufferSlice
+        let timestampBias: CohereBufferSlice
+        /// `[hiddenSize, encoderHiddenSize]`.
+        let encProjWeight: CohereBufferSlice
+        let encProjBias: CohereBufferSlice
+        /// `[subframes, hiddenSize]`.
+        let subframeEmbeddings: CohereBufferSlice
+        /// Tap-major `[kernelSize, hiddenSize, melBins]`.
+        let melProjWeight: CohereBufferSlice
+        let melProjBias: CohereBufferSlice
+        let blocks: [Block]
+        /// `[2, hiddenSize]`.
+        let classifierWeight: CohereBufferSlice
+        let classifierBias: CohereBufferSlice
+    }
+
+    private enum ScratchSlot {
+        case hidden, logits, classes, logProbs, features, encoderProjection, x, normalized, convolved, partials, boundary
     }
 
     public static let weightsFileName = "timing-heads.bin"
+
+    /// Encoder frames per timestamp head product, bounding its logits scratch to `(128, vocabSize)`.
+    private static let timestampBlockFrames = 128
+    /// Threadgroups of the GroupNorm partial-sum passes.
+    private static let normGroups = 64
+    /// `cohere_head_conv`'s output tile and simdgroups (`COHERE_HEAD_*` in the shader).
+    private static let tileRows = 32
+    private static let tileCols = 64
+    private static let tileSimdgroups = 4
 
     public let config: CohereConfig.AlignmentHead
     public let encoderHiddenSize: Int
     public let melBins: Int
     public let subframes: Int
 
-    /// `[vocabSize, encoderHiddenSize]` fp32.
-    private let timestampWeight: [Float]
-    /// `[vocabSize]` fp32.
-    private let timestampBias: [Float]
+    private let weights: Weights
+    private let weightBytes: Int
+    /// Zero rows kept before and after every convolution input: the widest reach of any tap.
+    private let convPadding: Int
+    private let device: MTLDevice
+    private let commandQueue: MTLCommandQueue
+    private let convPSO: MTLComputePipelineState
+    private let convGELUPSO: MTLComputePipelineState
+    private let convAccumPSO: MTLComputePipelineState
+    private let logSoftmaxSelectPSO: MTLComputePipelineState
+    private let expandAddPSO: MTLComputePipelineState
+    private let normPartialsPSO: MTLComputePipelineState
+    private let groupNormPSO: MTLComputePipelineState
 
-    /// `[hiddenSize, encoderHiddenSize]` fp32.
-    private let encProjWeight: [Float]
-    /// `[hiddenSize]` fp32.
-    private let encProjBias: [Float]
-    /// `[subframes, hiddenSize]` fp32.
-    private let subframeEmbeddings: [Float]
-    /// Tap-major `[kernelSize, hiddenSize, melBins]` fp32.
-    private let melProjWeight: [Float]
-    /// `[hiddenSize]` fp32.
-    private let melProjBias: [Float]
-    private let blocks: [BlockWeights]
-    /// `[2, hiddenSize]` fp32.
-    private let classifierWeight: [Float]
-    /// `[2]` fp32.
-    private let classifierBias: [Float]
+    /// Serializes GPU work: every call reuses the growable `scratch` buffers.
+    private let lock = NSLock()
+    private var scratch: [ScratchSlot: MTLBuffer] = [:]
 
     public var residentBytes: Int {
-        let base = timestampWeight.count + timestampBias.count
-            + encProjWeight.count + encProjBias.count
-            + subframeEmbeddings.count
-            + melProjWeight.count + melProjBias.count
-            + classifierWeight.count + classifierBias.count
-        return base * MemoryLayout<Float>.stride + blocks.reduce(0) { $0 + $1.residentBytes }
+        lock.lock()
+        defer { lock.unlock() }
+        return weightBytes + scratch.values.reduce(0) { $0 + $1.length }
     }
 
-    public init(
+    /// Builds the heads from fp32 host arrays (copied into GPU buffers).
+    public convenience init(
         config: CohereConfig.AlignmentHead,
         encoderHiddenSize: Int,
         melBins: Int,
@@ -103,55 +164,67 @@ public struct CohereAlignmentHeads: Sendable {
         melProjBias: [Float],
         blocks: [BlockWeights],
         classifierWeight: [Float],
-        classifierBias: [Float]
+        classifierBias: [Float],
+        device: MTLDevice,
+        library: MTLLibrary,
+        commandQueue: MTLCommandQueue
     ) throws {
-        let h = config.hiddenSize
-        let k = config.kernelSize
-        guard encoderHiddenSize > 0, melBins > 0, subframes > 0, h > 0, k > 0, config.vocabSize > 0 else {
-            throw CohereError.invalidManifest("invalid alignment head dimensions")
-        }
-        guard timestampWeight.count == config.vocabSize * encoderHiddenSize,
-              timestampBias.count == config.vocabSize,
-              encProjWeight.count == h * encoderHiddenSize,
-              encProjBias.count == h,
-              subframeEmbeddings.count == subframes * h,
-              melProjWeight.count == k * h * melBins,
-              melProjBias.count == h,
-              classifierWeight.count == 2 * h,
-              classifierBias.count == 2
-        else {
-            throw CohereError.invalidManifest("alignment head weight shape mismatch")
-        }
-        for block in blocks {
-            guard block.normWeight.count == h,
-                  block.normBias.count == h,
-                  block.convWeight.count == k * h * h,
-                  block.convBias.count == h,
-                  block.pointwiseWeight.count == h * h,
-                  block.pointwiseBias.count == h
-            else {
-                throw CohereError.invalidManifest("alignment head block weight shape mismatch")
+        var bytes = 0
+        func slice(_ values: [Float]) throws -> CohereBufferSlice {
+            let length = values.count * MemoryLayout<Float>.stride
+            let buffer = values.isEmpty
+                ? device.makeBuffer(length: MemoryLayout<Float>.stride, options: .storageModeShared)
+                : values.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: length, options: .storageModeShared) }
+            guard let buffer else {
+                throw CohereError.bufferAllocationFailed(length)
             }
+            bytes += buffer.length
+            return CohereBufferSlice(buffer: buffer, offset: 0, length: length, shape: [values.count])
         }
-
-        self.config = config
-        self.encoderHiddenSize = encoderHiddenSize
-        self.melBins = melBins
-        self.subframes = subframes
-        self.timestampWeight = timestampWeight
-        self.timestampBias = timestampBias
-        self.encProjWeight = encProjWeight
-        self.encProjBias = encProjBias
-        self.subframeEmbeddings = subframeEmbeddings
-        self.melProjWeight = melProjWeight
-        self.melProjBias = melProjBias
-        self.blocks = blocks
-        self.classifierWeight = classifierWeight
-        self.classifierBias = classifierBias
+        let weights = Weights(
+            timestampWeight: try slice(timestampWeight),
+            timestampBias: try slice(timestampBias),
+            encProjWeight: try slice(encProjWeight),
+            encProjBias: try slice(encProjBias),
+            subframeEmbeddings: try slice(subframeEmbeddings),
+            melProjWeight: try slice(melProjWeight),
+            melProjBias: try slice(melProjBias),
+            blocks: try blocks.map {
+                Block(
+                    normWeight: try slice($0.normWeight),
+                    normBias: try slice($0.normBias),
+                    convWeight: try slice($0.convWeight),
+                    convBias: try slice($0.convBias),
+                    dilation: $0.dilation,
+                    padding: $0.padding,
+                    pointwiseWeight: try slice($0.pointwiseWeight),
+                    pointwiseBias: try slice($0.pointwiseBias)
+                )
+            },
+            classifierWeight: try slice(classifierWeight),
+            classifierBias: try slice(classifierBias)
+        )
+        try self.init(
+            config: config,
+            encoderHiddenSize: encoderHiddenSize,
+            melBins: melBins,
+            subframes: subframes,
+            weights: weights,
+            weightBytes: bytes,
+            device: device,
+            library: library,
+            commandQueue: commandQueue
+        )
     }
 
-    /// Load fp32 timing head weights from a packed model directory (`cohere-packed.json` + `timing-heads.bin`).
-    public init(directory: URL, config: CohereConfig) throws {
+    /// Maps the fp32 timing head weights of a packed model directory (`cohere-packed.json` + `timing-heads.bin`).
+    public convenience init(
+        directory: URL,
+        config: CohereConfig,
+        device: MTLDevice,
+        library: MTLLibrary,
+        commandQueue: MTLCommandQueue
+    ) throws {
         guard let alignmentConfig = config.alignmentHead else {
             throw CohereError.invalidManifest("config.json has no alignment_head_config")
         }
@@ -165,248 +238,214 @@ public struct CohereAlignmentHeads: Sendable {
         } catch {
             throw CohereError.invalidManifest(error.localizedDescription)
         }
-        try self.init(directory: directory, config: alignmentConfig, encoderConfig: config.encoder, manifest: manifest)
-    }
-
-    init(
-        directory: URL,
-        config: CohereConfig.AlignmentHead,
-        encoderConfig: CohereConfig.Encoder,
-        manifest: CoherePackedManifest
-    ) throws {
         guard let timingTensors = manifest.timingTensors, !timingTensors.isEmpty else {
             throw CohereError.missingWeight("timing-heads")
         }
-        let weightsURL = directory.appendingPathComponent(Self.weightsFileName)
-        let fd = open(weightsURL.path, O_RDONLY)
-        guard fd >= 0 else {
-            throw CohereError.missingFile(weightsURL.path)
+        for entry in timingTensors where entry.dtype != "f32" {
+            throw CohereError.unsupportedWeightType(key: entry.name, type: entry.dtype)
         }
-        defer { close(fd) }
+        let store = try CohereWeightStore(
+            file: directory.appendingPathComponent(Self.weightsFileName),
+            tensors: timingTensors,
+            device: device
+        )
 
-        var st = stat()
-        guard fstat(fd, &st) == 0 else {
-            throw CohereError.invalidManifest("failed to stat \(Self.weightsFileName)")
-        }
-        let fileSize = UInt64(st.st_size)
-
-        var byName: [String: CoherePackedManifest.TensorEntry] = [:]
-        byName.reserveCapacity(timingTensors.count)
-        for entry in timingTensors {
-            byName[entry.name] = entry
-        }
-
-        func readF32(_ name: String) throws -> (values: [Float], shape: [Int]) {
-            guard let entry = byName[name] else {
-                throw CohereError.missingWeight(name)
-            }
-            guard entry.dtype == "f32" else {
-                throw CohereError.unsupportedWeightType(key: name, type: entry.dtype)
-            }
-            guard entry.length % 4 == 0, entry.offset + UInt64(entry.length) <= fileSize else {
-                throw CohereError.invalidManifest("invalid bounds for timing tensor \(name)")
-            }
-            let count = entry.length / 4
-            var values = [Float](repeating: 0, count: count)
-            let ok = values.withUnsafeMutableBytes { buf -> Bool in
-                guard let base = buf.baseAddress else { return count == 0 }
-                return SafetensorsReader.preadExact(
-                    fd: fd, buffer: base, count: entry.length, offset: off_t(entry.offset)
-                )
-            }
-            guard ok else {
-                throw CohereError.invalidManifest("short read on timing tensor \(name)")
-            }
-            return (values, entry.shape)
-        }
-
-        let (tsW, _) = try readF32("timing.timestamp.w")
-        let (tsB, _) = try readF32("timing.timestamp.b")
-        let (encW, _) = try readF32("timing.boundary.enc_proj.w")
-        let (encB, _) = try readF32("timing.boundary.enc_proj.b")
-        let (sub, subShape) = try readF32("timing.boundary.sub")
-        let (melW, _) = try readF32("timing.boundary.mel_proj.w")
-        let (melB, _) = try readF32("timing.boundary.mel_proj.b")
-
-        let subframes = subShape.first ?? encoderConfig.subsamplingFactor
-        let kernel = config.kernelSize
-        var loadedBlocks: [BlockWeights] = []
-        loadedBlocks.reserveCapacity(config.wordBoundaryDilations.count)
-        for (index, dilation) in config.wordBoundaryDilations.enumerated() {
+        let kernel = alignmentConfig.kernelSize
+        let blocks = try alignmentConfig.wordBoundaryDilations.enumerated().map { index, dilation in
             let p = "timing.boundary.b\(index)"
-            loadedBlocks.append(BlockWeights(
-                normWeight: try readF32(p + ".norm.w").values,
-                normBias: try readF32(p + ".norm.b").values,
-                convWeight: try readF32(p + ".conv.w").values,
-                convBias: try readF32(p + ".conv.b").values,
+            return Block(
+                normWeight: try store.slice(p + ".norm.w"),
+                normBias: try store.slice(p + ".norm.b"),
+                convWeight: try store.slice(p + ".conv.w"),
+                convBias: try store.slice(p + ".conv.b"),
                 dilation: dilation,
                 padding: dilation * (kernel / 2),
-                pointwiseWeight: try readF32(p + ".pw.w").values,
-                pointwiseBias: try readF32(p + ".pw.b").values
-            ))
+                pointwiseWeight: try store.slice(p + ".pw.w"),
+                pointwiseBias: try store.slice(p + ".pw.b")
+            )
         }
-
-        let (outW, _) = try readF32("timing.boundary.out.w")
-        let (outB, _) = try readF32("timing.boundary.out.b")
-
+        let subframeEmbeddings = try store.slice("timing.boundary.sub")
+        let weights = Weights(
+            timestampWeight: try store.slice("timing.timestamp.w"),
+            timestampBias: try store.slice("timing.timestamp.b"),
+            encProjWeight: try store.slice("timing.boundary.enc_proj.w"),
+            encProjBias: try store.slice("timing.boundary.enc_proj.b"),
+            subframeEmbeddings: subframeEmbeddings,
+            melProjWeight: try store.slice("timing.boundary.mel_proj.w"),
+            melProjBias: try store.slice("timing.boundary.mel_proj.b"),
+            blocks: blocks,
+            classifierWeight: try store.slice("timing.boundary.out.w"),
+            classifierBias: try store.slice("timing.boundary.out.b")
+        )
         try self.init(
-            config: config,
-            encoderHiddenSize: encoderConfig.hiddenSize,
-            melBins: encoderConfig.melBins,
-            subframes: subframes,
-            timestampWeight: tsW,
-            timestampBias: tsB,
-            encProjWeight: encW,
-            encProjBias: encB,
-            subframeEmbeddings: sub,
-            melProjWeight: melW,
-            melProjBias: melB,
-            blocks: loadedBlocks,
-            classifierWeight: outW,
-            classifierBias: outB
+            config: alignmentConfig,
+            encoderHiddenSize: config.encoder.hiddenSize,
+            melBins: config.encoder.melBins,
+            subframes: subframeEmbeddings.shape.first ?? config.encoder.subsamplingFactor,
+            weights: weights,
+            weightBytes: store.residentBytes,
+            device: device,
+            library: library,
+            commandQueue: commandQueue
         )
     }
 
-    // MARK: - Inference (fp32 CPU / Accelerate)
+    private init(
+        config: CohereConfig.AlignmentHead,
+        encoderHiddenSize: Int,
+        melBins: Int,
+        subframes: Int,
+        weights: Weights,
+        weightBytes: Int,
+        device: MTLDevice,
+        library: MTLLibrary,
+        commandQueue: MTLCommandQueue
+    ) throws {
+        let h = config.hiddenSize
+        let k = config.kernelSize
+        guard encoderHiddenSize > 0, melBins > 0, subframes > 0, h > 0, k > 0, config.vocabSize > 0 else {
+            throw CohereError.invalidManifest("invalid alignment head dimensions")
+        }
+        func holds(_ slice: CohereBufferSlice, _ count: Int) -> Bool {
+            slice.length == count * MemoryLayout<Float>.stride
+        }
+        guard holds(weights.timestampWeight, config.vocabSize * encoderHiddenSize),
+              holds(weights.timestampBias, config.vocabSize),
+              holds(weights.encProjWeight, h * encoderHiddenSize),
+              holds(weights.encProjBias, h),
+              holds(weights.subframeEmbeddings, subframes * h),
+              holds(weights.melProjWeight, k * h * melBins),
+              holds(weights.melProjBias, h),
+              holds(weights.classifierWeight, 2 * h),
+              holds(weights.classifierBias, 2)
+        else {
+            throw CohereError.invalidManifest("alignment head weight shape mismatch")
+        }
+        for block in weights.blocks {
+            guard holds(block.normWeight, h),
+                  holds(block.normBias, h),
+                  holds(block.convWeight, k * h * h),
+                  holds(block.convBias, h),
+                  holds(block.pointwiseWeight, h * h),
+                  holds(block.pointwiseBias, h),
+                  block.dilation > 0,
+                  block.padding >= 0
+            else {
+                throw CohereError.invalidManifest("alignment head block weight shape mismatch")
+            }
+        }
+
+        func makePSO(_ name: String, gelu: Bool = false, accumulate: Bool = false) throws -> MTLComputePipelineState {
+            let constants = MTLFunctionConstantValues()
+            var geluValue = gelu
+            var accumulateValue = accumulate
+            constants.setConstantValue(&geluValue, type: .bool, index: 0)
+            constants.setConstantValue(&accumulateValue, type: .bool, index: 1)
+            let function = try library.makeFunction(name: name, constantValues: constants)
+            return try device.makeComputePipelineState(function: function)
+        }
+        func makePSO(_ name: String) throws -> MTLComputePipelineState {
+            guard let function = library.makeFunction(name: name) else {
+                throw CohereError.metalPipelineCreationFailed("missing function \(name)")
+            }
+            return try device.makeComputePipelineState(function: function)
+        }
+
+        self.config = config
+        self.encoderHiddenSize = encoderHiddenSize
+        self.melBins = melBins
+        self.subframes = subframes
+        self.weights = weights
+        self.weightBytes = weightBytes
+        self.convPadding = ([(1, k / 2)] + weights.blocks.map { ($0.dilation, $0.padding) })
+            .map { dilation, padding in max(padding, (k - 1) * dilation - padding) }
+            .max() ?? 0
+        self.device = device
+        self.commandQueue = commandQueue
+        self.convPSO = try makePSO("cohere_head_conv", gelu: false, accumulate: false)
+        self.convGELUPSO = try makePSO("cohere_head_conv", gelu: true, accumulate: false)
+        self.convAccumPSO = try makePSO("cohere_head_conv", gelu: false, accumulate: true)
+        self.logSoftmaxSelectPSO = try makePSO("cohere_head_log_softmax_select")
+        self.expandAddPSO = try makePSO("cohere_head_expand_add")
+        self.normPartialsPSO = try makePSO("cohere_head_norm_partials")
+        self.groupNormPSO = try makePSO("cohere_head_group_norm")
+    }
+
+    // MARK: - Inference
 
     /// Word timestamp logits for the first `frames` encoder frames of block `word_timestamp_layer`.
     /// - Parameters:
     ///   - hidden: Row-major `(encoderFrames, encoderHiddenSize)` fp32.
     ///   - frames: Number of leading encoder frames to project.
     /// - Returns: Row-major `(frames, config.vocabSize)` fp32 logits.
-    public func timestampLogits(_ hidden: [Float], frames: Int) -> [Float] {
+    public func timestampLogits(_ hidden: [Float], frames: Int) throws -> [Float] {
         guard frames > 0 else { return [] }
         let vocab = config.vocabSize
-        let inDim = encoderHiddenSize
-        precondition(hidden.count >= frames * inDim, "timingHidden shorter than frames * hiddenSize")
+        precondition(hidden.count >= frames * encoderHiddenSize, "timingHidden shorter than frames * hiddenSize")
 
-        var out = [Float](repeating: 0, count: frames * vocab)
-        Self.linear(
-            input: hidden,
-            weight: timestampWeight,
-            bias: timestampBias,
-            output: &out,
-            rows: frames,
-            inCols: inDim,
-            outCols: vocab
-        )
-        return out
+        lock.lock()
+        defer { lock.unlock() }
+        let hiddenBuffer = try upload(hidden, count: frames * encoderHiddenSize, to: .hidden)
+        let logits = try scratchBuffer(.logits, floats: frames * vocab)
+        try run("timestamp head") { enc in
+            encodeConv(
+                enc, convPSO,
+                x: hiddenBuffer, inputRows: frames,
+                weight: weights.timestampWeight, bias: weights.timestampBias,
+                y: logits, rows: frames, cols: vocab, inChannels: encoderHiddenSize
+            )
+        }
+        return Self.read(logits, count: frames * vocab)
     }
 
-    private static let timestampBlockFrames = 32
-
     /// Log-softmax probabilities for `classes` across the first `frames` encoder frames,
-    /// row-major `(frames, classes.count)` fp32. Processes rows in blocks of 32 frames to
-    /// avoid materializing the full `(frames, vocabSize)` logits matrix.
-    public func timestampLogProbs(_ hidden: [Float], frames: Int, classes: [Int]) -> [Float] {
+    /// row-major `(frames, classes.count)` fp32. Projects 128 frames at a time so the full
+    /// `(frames, vocabSize)` logits never materialize.
+    public func timestampLogProbs(_ hidden: [Float], frames: Int, classes: [Int]) throws -> [Float] {
         guard frames > 0, !classes.isEmpty else { return [] }
         let vocab = config.vocabSize
         let inDim = encoderHiddenSize
         let classCount = classes.count
         precondition(hidden.count >= frames * inDim, "timingHidden shorter than frames * hiddenSize")
 
-        let maxBlock = min(Self.timestampBlockFrames, frames)
-        var blockLogits = [Float](repeating: 0, count: maxBlock * vocab)
-        var scratch = [Float](repeating: 0, count: vocab)
-        var result = [Float](repeating: 0, count: frames * classCount)
+        lock.lock()
+        defer { lock.unlock() }
+        let hiddenBuffer = try upload(hidden, count: frames * inDim, to: .hidden)
+        let blockFrames = min(Self.timestampBlockFrames, frames)
+        let logits = try scratchBuffer(.logits, floats: blockFrames * vocab)
+        let classBuffer = try scratchBuffer(.classes, floats: classCount)
+        let classPointer = classBuffer.contents().assumingMemoryBound(to: Int32.self)
+        for (index, value) in classes.enumerated() {
+            classPointer[index] = Int32(value)
+        }
+        let logProbs = try scratchBuffer(.logProbs, floats: frames * classCount)
 
-        hidden.withUnsafeBufferPointer { inBuf in
-            timestampWeight.withUnsafeBufferPointer { wBuf in
-                timestampBias.withUnsafeBufferPointer { biasBuf in
-                    blockLogits.withUnsafeMutableBufferPointer { logBuf in
-                        scratch.withUnsafeMutableBufferPointer { scrBuf in
-                            result.withUnsafeMutableBufferPointer { resBuf in
-                                guard let inPtr = inBuf.baseAddress,
-                                      let wPtr = wBuf.baseAddress,
-                                      let biasPtr = biasBuf.baseAddress,
-                                      let logPtr = logBuf.baseAddress,
-                                      let scrPtr = scrBuf.baseAddress,
-                                      let resPtr = resBuf.baseAddress
-                                else { return }
-
-                                var rowStart = 0
-                                while rowStart < frames {
-                                    let blockRows = min(maxBlock, frames - rowStart)
-                                    Self.linearPointers(
-                                        inPtr: inPtr.advanced(by: rowStart * inDim),
-                                        wPtr: wPtr,
-                                        biasPtr: biasPtr,
-                                        outPtr: logPtr,
-                                        rows: blockRows,
-                                        inCols: inDim,
-                                        outCols: vocab
-                                    )
-                                    Self.selectLogSoftmaxBlock(
-                                        logPtr: logPtr,
-                                        scrPtr: scrPtr,
-                                        outPtr: resPtr.advanced(by: rowStart * classCount),
-                                        frames: blockRows,
-                                        vocabSize: vocab,
-                                        classes: classes
-                                    )
-                                    rowStart += blockRows
-                                }
-                            }
-                        }
-                    }
-                }
+        try run("timestamp head") { enc in
+            var vocab32 = Int32(vocab)
+            var classCount32 = Int32(classCount)
+            var rowStart = 0
+            while rowStart < frames {
+                let rows = min(blockFrames, frames - rowStart)
+                encodeConv(
+                    enc, convPSO,
+                    x: hiddenBuffer, xOffset: rowStart * inDim, inputRows: rows,
+                    weight: weights.timestampWeight, bias: weights.timestampBias,
+                    y: logits, rows: rows, cols: vocab, inChannels: inDim
+                )
+                enc.setComputePipelineState(logSoftmaxSelectPSO)
+                enc.setBuffer(logits, offset: 0, index: 0)
+                enc.setBuffer(classBuffer, offset: 0, index: 1)
+                enc.setBuffer(logProbs, offset: rowStart * classCount * MemoryLayout<Float>.stride, index: 2)
+                enc.setBytes(&vocab32, length: 4, index: 3)
+                enc.setBytes(&classCount32, length: 4, index: 4)
+                enc.dispatchThreadgroups(
+                    MTLSize(width: rows, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+                rowStart += rows
             }
         }
-        return result
-    }
-
-    /// Compute `logits[t, c] - logSumExp(logits[t, :])` for selected `classes`.
-    static func selectLogSoftmax(logits: [Float], frames: Int, vocabSize: Int, classes: [Int]) -> [Float] {
-        guard frames > 0, vocabSize > 0, !classes.isEmpty else { return [] }
-        var result = [Float](repeating: 0, count: frames * classes.count)
-        var scratch = [Float](repeating: 0, count: vocabSize)
-        logits.withUnsafeBufferPointer { logBuf in
-            scratch.withUnsafeMutableBufferPointer { scrBuf in
-                result.withUnsafeMutableBufferPointer { resBuf in
-                    guard let logPtr = logBuf.baseAddress,
-                          let scrPtr = scrBuf.baseAddress,
-                          let resPtr = resBuf.baseAddress
-                    else { return }
-                    Self.selectLogSoftmaxBlock(
-                        logPtr: logPtr,
-                        scrPtr: scrPtr,
-                        outPtr: resPtr,
-                        frames: frames,
-                        vocabSize: vocabSize,
-                        classes: classes
-                    )
-                }
-            }
-        }
-        return result
-    }
-
-    private static func selectLogSoftmaxBlock(
-        logPtr: UnsafePointer<Float>,
-        scrPtr: UnsafeMutablePointer<Float>,
-        outPtr: UnsafeMutablePointer<Float>,
-        frames: Int,
-        vocabSize: Int,
-        classes: [Int]
-    ) {
-        let classCount = classes.count
-        var count32 = Int32(vocabSize)
-        for t in 0 ..< frames {
-            let rowPtr = logPtr.advanced(by: t * vocabSize)
-            var rowMax: Float = 0
-            vDSP_maxv(rowPtr, 1, &rowMax, vDSP_Length(vocabSize))
-            var negMax = -rowMax
-            vDSP_vsadd(rowPtr, 1, &negMax, scrPtr, 1, vDSP_Length(vocabSize))
-            vvexpf(scrPtr, scrPtr, &count32)
-            var expSum: Float = 0
-            vDSP_sve(scrPtr, 1, &expSum, vDSP_Length(vocabSize))
-            let lse = rowMax + logf(expSum)
-
-            let outBase = t * classCount
-            for ci in 0 ..< classCount {
-                outPtr[outBase + ci] = rowPtr[classes[ci]] - lse
-            }
-        }
+        return Self.read(logProbs, count: frames * classCount)
     }
 
     /// Word-start and word-end logits per spectrogram frame, interleaved `(melFrames, 2)` fp32;
@@ -417,347 +456,232 @@ public struct CohereAlignmentHeads: Sendable {
         features: [Float],
         melFrames: Int,
         validFrames: Int
-    ) -> [Float] {
+    ) throws -> [Float] {
         guard melFrames > 0 else { return [] }
         let h = config.hiddenSize
         let k = config.kernelSize
+        let pad = convPadding
         let valid = min(max(validFrames, 0), melFrames)
         precondition(hidden.count >= encoderFrames * encoderHiddenSize, "boundaryHidden too small")
         precondition(features.count >= melFrames * melBins, "features too small")
 
-        // 1. Project encoder hidden states: (encoderFrames, encHidden) -> (encoderFrames, H).
-        var encProj = [Float](repeating: 0, count: encoderFrames * h)
-        if encoderFrames > 0 {
-            Self.linear(
-                input: hidden,
-                weight: encProjWeight,
-                bias: encProjBias,
-                output: &encProj,
-                rows: encoderFrames,
-                inCols: encoderHiddenSize,
-                outCols: h
-            )
+        lock.lock()
+        defer { lock.unlock() }
+        let floatSize = MemoryLayout<Float>.stride
+
+        // Convolution inputs keep `pad` zero rows on both sides of their `melFrames` rows.
+        let featureBuffer = try scratchBuffer(.features, floats: (melFrames + 2 * pad) * melBins)
+        let featureBase = featureBuffer.contents()
+        memset(featureBase, 0, pad * melBins * floatSize)
+        features.withUnsafeBytes { raw in
+            memcpy(featureBase.advanced(by: pad * melBins * floatSize), raw.baseAddress!, melFrames * melBins * floatSize)
         }
+        memset(featureBase.advanced(by: (pad + melFrames) * melBins * floatSize), 0, pad * melBins * floatSize)
+        let normalized = try scratchBuffer(.normalized, floats: (melFrames + 2 * pad) * h)
+        // The GroupNorm kernel writes the trailing zero rows.
+        memset(normalized.contents(), 0, pad * h * floatSize)
 
-        // 2. Compute mel_proj conv1d(features) directly into `x` (padding = 2 for K = 5, stride = 1, dilation = 1).
-        var x = [Float](repeating: 0, count: melFrames * h)
-        Self.conv1d(
-            input: features,
-            weight: melProjWeight,
-            bias: melProjBias,
-            output: &x,
-            frames: melFrames,
-            inChannels: melBins,
-            outChannels: h,
-            kernelSize: k,
-            dilation: 1,
-            padding: k / 2
-        )
+        let hiddenBuffer = try upload(hidden, count: encoderFrames * encoderHiddenSize, to: .hidden)
+        let encoderProjection = try scratchBuffer(.encoderProjection, floats: encoderFrames * h)
+        let x = try scratchBuffer(.x, floats: melFrames * h)
+        let convolved = try scratchBuffer(.convolved, floats: melFrames * h)
+        let partials = try scratchBuffer(.partials, floats: 2 * Self.normGroups)
+        let out = try scratchBuffer(.boundary, floats: melFrames * 2)
 
-        // 3. Add each encoder frame repeated over `subframes` with learned sub-frame embeddings
-        //    in-place into `x` (frames past `encoderFrames * subframes` keep `mel_proj` alone).
-        let expandedFrames = min(encoderFrames * subframes, melFrames)
-        if expandedFrames > 0 {
-            var frameAdd = [Float](repeating: 0, count: h)
-            encProj.withUnsafeBufferPointer { encBuf in
-                subframeEmbeddings.withUnsafeBufferPointer { subBuf in
-                    frameAdd.withUnsafeMutableBufferPointer { addBuf in
-                        x.withUnsafeMutableBufferPointer { xBuf in
-                            guard let encPtr = encBuf.baseAddress,
-                                  let subPtr = subBuf.baseAddress,
-                                  let addPtr = addBuf.baseAddress,
-                                  let xPtr = xBuf.baseAddress
-                            else { return }
-                            for f in 0 ..< expandedFrames {
-                                let e = f / subframes
-                                let s = f % subframes
-                                let row = xPtr.advanced(by: f * h)
-                                vDSP_vadd(
-                                    encPtr.advanced(by: e * h), 1,
-                                    subPtr.advanced(by: s * h), 1,
-                                    addPtr, 1,
-                                    vDSP_Length(h)
-                                )
-                                vDSP_vadd(addPtr, 1, row, 1, row, 1, vDSP_Length(h))
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 4. Residual blocks: masked 1-group GroupNorm -> dilated conv1d -> exact GELU -> pointwise + residual.
-        var normalized = [Float](repeating: 0, count: melFrames * h)
-        var convOut = [Float](repeating: 0, count: melFrames * h)
-        var effScale = [Float](repeating: 0, count: h)
-        let invSqrt2 = Float(1.0 / Double(2.0).squareRoot())
-        let validElems = valid * h
-        let totalElems = melFrames * h
-
-        for block in blocks {
-            // Single-group GroupNorm with statistics over valid frames only; output masked to valid frames.
-            if valid > 0 {
-                // Compute mean and variance over valid frames in Float32 via vDSP.
-                var meanF: Float = 0
-                vDSP_meanv(x, 1, &meanF, vDSP_Length(validElems))
-                var negMean = -meanF
-                vDSP_vsadd(x, 1, &negMean, &normalized, 1, vDSP_Length(validElems))
-                var variance: Float = 0
-                vDSP_measqv(normalized, 1, &variance, vDSP_Length(validElems))
-                var invStd = 1.0 / sqrtf(variance + 1e-5)
-
-                vDSP_vsmul(block.normWeight, 1, &invStd, &effScale, 1, vDSP_Length(h))
-                normalized.withUnsafeMutableBufferPointer { normBuf in
-                    effScale.withUnsafeBufferPointer { scaleBuf in
-                        block.normBias.withUnsafeBufferPointer { biasBuf in
-                            guard let normPtr = normBuf.baseAddress,
-                                  let scalePtr = scaleBuf.baseAddress,
-                                  let biasPtr = biasBuf.baseAddress
-                            else { return }
-                            for t in 0 ..< valid {
-                                let row = normPtr.advanced(by: t * h)
-                                vDSP_vma(row, 1, scalePtr, 1, biasPtr, 1, row, 1, vDSP_Length(h))
-                            }
-                            if totalElems > validElems {
-                                vDSP_vclr(normPtr.advanced(by: validElems), 1, vDSP_Length(totalElems - validElems))
-                            }
-                        }
-                    }
-                }
-            } else {
-                vDSP_vclr(&normalized, 1, vDSP_Length(totalElems))
+        try run("boundary head") { enc in
+            // 1. Encoder hidden states -> (encoderFrames, H).
+            if encoderFrames > 0 {
+                encodeConv(
+                    enc, convPSO,
+                    x: hiddenBuffer, inputRows: encoderFrames,
+                    weight: weights.encProjWeight, bias: weights.encProjBias,
+                    y: encoderProjection, rows: encoderFrames, cols: h, inChannels: encoderHiddenSize
+                )
             }
 
-            // Dilated Conv1d
-            Self.conv1d(
-                input: normalized,
-                weight: block.convWeight,
-                bias: block.convBias,
-                output: &convOut,
-                frames: melFrames,
-                inChannels: h,
-                outChannels: h,
-                kernelSize: k,
-                dilation: block.dilation,
-                padding: block.padding
+            // 2. Width-k log-mel convolution into `x`.
+            encodeConv(
+                enc, convPSO,
+                x: featureBuffer, xOffset: pad * melBins, inputRows: melFrames + pad,
+                weight: weights.melProjWeight, bias: weights.melProjBias,
+                y: x, rows: melFrames, cols: h, inChannels: melBins,
+                taps: k, padding: k / 2
             )
 
-            // Exact fp32 GELU: x * 0.5 * (1 + erf(x / sqrt(2)))
-            convOut.withUnsafeMutableBufferPointer { buf in
-                guard let ptr = buf.baseAddress else { return }
-                for i in 0 ..< totalElems {
-                    let v = ptr[i]
-                    ptr[i] = v * 0.5 * (1.0 + erff(v * invSqrt2))
-                }
+            // 3. Each encoder frame over its sub-frames plus the sub-frame embeddings, added into `x`.
+            let expandedFrames = min(encoderFrames * subframes, melFrames)
+            if expandedFrames > 0 {
+                var params = CohereHeadExpandParams(
+                    frames: Int32(expandedFrames), channels: Int32(h), subframes: Int32(subframes)
+                )
+                enc.setComputePipelineState(expandAddPSO)
+                enc.setBuffer(x, offset: 0, index: 0)
+                enc.setBuffer(encoderProjection, offset: 0, index: 1)
+                enc.setBuffer(weights.subframeEmbeddings.buffer, offset: weights.subframeEmbeddings.offset, index: 2)
+                enc.setBytes(&params, length: MemoryLayout<CohereHeadExpandParams>.size, index: 3)
+                let width = min(h, 256)
+                enc.dispatchThreadgroups(
+                    MTLSize(width: (h + width - 1) / width, height: expandedFrames, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: width, height: 1, depth: 1)
+                )
             }
 
-            // Pointwise 1x1 conv + bias accumulated directly into residual `x`.
-            Self.addBiasAndAccumulateLinear(
-                input: convOut,
-                weight: block.pointwiseWeight,
-                bias: block.pointwiseBias,
-                accum: &x,
-                rows: melFrames,
-                inCols: h,
-                outCols: h
+            // 4. Residual blocks: masked GroupNorm -> dilated conv + GELU -> pointwise added into `x`.
+            var normParams = CohereHeadNormParams(
+                count: Int32(valid * h),
+                groups: Int32(Self.normGroups),
+                channels: Int32(h),
+                rows: Int32(melFrames + pad)
             )
-        }
-
-        // 5. Classifier 1x1 conv (H -> 2) and mask past `validFrames`.
-        var out = [Float](repeating: 0, count: melFrames * 2)
-        Self.linear(
-            input: x,
-            weight: classifierWeight,
-            bias: classifierBias,
-            output: &out,
-            rows: melFrames,
-            inCols: h,
-            outCols: 2
-        )
-        if melFrames > valid {
-            let start = valid * 2
-            let rem = (melFrames - valid) * 2
-            out.withUnsafeMutableBufferPointer { buf in
-                if let ptr = buf.baseAddress {
-                    vDSP_vclr(ptr.advanced(by: start), 1, vDSP_Length(rem))
-                }
-            }
-        }
-        return out
-    }
-
-    // MARK: - BLAS / Conv1d primitives
-
-    /// `output = input @ weight^T + bias`, where `input` is `(rows, inCols)` and `weight` is `(outCols, inCols)`.
-    private static func linear(
-        input: [Float],
-        weight: [Float],
-        bias: [Float],
-        output: inout [Float],
-        rows: Int,
-        inCols: Int,
-        outCols: Int
-    ) {
-        guard rows > 0, inCols > 0, outCols > 0 else { return }
-        output.withUnsafeMutableBufferPointer { outBuf in
-            bias.withUnsafeBufferPointer { biasBuf in
-                input.withUnsafeBufferPointer { inBuf in
-                    weight.withUnsafeBufferPointer { wBuf in
-                        guard let outPtr = outBuf.baseAddress,
-                              let biasPtr = biasBuf.baseAddress,
-                              let inPtr = inBuf.baseAddress,
-                              let wPtr = wBuf.baseAddress
-                        else { return }
-                        Self.linearPointers(
-                            inPtr: inPtr,
-                            wPtr: wPtr,
-                            biasPtr: biasPtr,
-                            outPtr: outPtr,
-                            rows: rows,
-                            inCols: inCols,
-                            outCols: outCols
+            for block in weights.blocks {
+                if valid > 0 {
+                    for stage in 0 ..< 2 {
+                        var stage32 = Int32(stage)
+                        enc.setComputePipelineState(normPartialsPSO)
+                        enc.setBuffer(x, offset: 0, index: 0)
+                        enc.setBuffer(partials, offset: 0, index: 1)
+                        enc.setBytes(&normParams, length: MemoryLayout<CohereHeadNormParams>.size, index: 2)
+                        enc.setBytes(&stage32, length: 4, index: 3)
+                        enc.dispatchThreadgroups(
+                            MTLSize(width: Self.normGroups, height: 1, depth: 1),
+                            threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
                         )
                     }
                 }
+                let normElements = (melFrames + pad) * h
+                enc.setComputePipelineState(groupNormPSO)
+                enc.setBuffer(x, offset: 0, index: 0)
+                enc.setBuffer(partials, offset: 0, index: 1)
+                enc.setBuffer(block.normWeight.buffer, offset: block.normWeight.offset, index: 2)
+                enc.setBuffer(block.normBias.buffer, offset: block.normBias.offset, index: 3)
+                enc.setBuffer(normalized, offset: pad * h * floatSize, index: 4)
+                enc.setBytes(&normParams, length: MemoryLayout<CohereHeadNormParams>.size, index: 5)
+                enc.dispatchThreadgroups(
+                    MTLSize(width: (normElements + 255) / 256, height: 1, depth: 1),
+                    threadsPerThreadgroup: MTLSize(width: 256, height: 1, depth: 1)
+                )
+
+                encodeConv(
+                    enc, convGELUPSO,
+                    x: normalized, xOffset: pad * h, inputRows: melFrames + pad,
+                    weight: block.convWeight, bias: block.convBias,
+                    y: convolved, rows: melFrames, cols: h, inChannels: h,
+                    taps: k, dilation: block.dilation, padding: block.padding
+                )
+                encodeConv(
+                    enc, convAccumPSO,
+                    x: convolved, inputRows: melFrames,
+                    weight: block.pointwiseWeight, bias: block.pointwiseBias,
+                    y: x, rows: melFrames, cols: h, inChannels: h
+                )
             }
+
+            // 5. Classifier (H -> 2), zero past `validFrames`.
+            encodeConv(
+                enc, convPSO,
+                x: x, inputRows: melFrames,
+                weight: weights.classifierWeight, bias: weights.classifierBias,
+                y: out, rows: melFrames, cols: 2, inChannels: h,
+                validRows: valid
+            )
         }
+        return Self.read(out, count: melFrames * 2)
     }
 
-    private static func linearPointers(
-        inPtr: UnsafePointer<Float>,
-        wPtr: UnsafePointer<Float>,
-        biasPtr: UnsafePointer<Float>,
-        outPtr: UnsafeMutablePointer<Float>,
+    // MARK: - GPU plumbing
+
+    /// Encodes `cohere_head_conv`; `xOffset` counts floats from the start of `x` to input row 0.
+    private func encodeConv(
+        _ enc: MTLComputeCommandEncoder,
+        _ pso: MTLComputePipelineState,
+        x: MTLBuffer,
+        xOffset: Int = 0,
+        inputRows: Int,
+        weight: CohereBufferSlice,
+        bias: CohereBufferSlice,
+        y: MTLBuffer,
         rows: Int,
-        inCols: Int,
-        outCols: Int
-    ) {
-        let rowBytes = outCols * MemoryLayout<Float>.stride
-        for r in 0 ..< rows {
-            memcpy(outPtr.advanced(by: r * outCols), biasPtr, rowBytes)
-        }
-        cblas_sgemm(
-            CblasRowMajor,
-            CblasNoTrans,
-            CblasTrans,
-            Int32(rows),
-            Int32(outCols),
-            Int32(inCols),
-            1.0,
-            inPtr,
-            Int32(inCols),
-            wPtr,
-            Int32(inCols),
-            1.0,
-            outPtr,
-            Int32(outCols)
-        )
-    }
-
-    /// `accum += input @ weight^T + bias`, fusing residual add with pointwise 1x1 conv.
-    private static func addBiasAndAccumulateLinear(
-        input: [Float],
-        weight: [Float],
-        bias: [Float],
-        accum: inout [Float],
-        rows: Int,
-        inCols: Int,
-        outCols: Int
-    ) {
-        guard rows > 0, inCols > 0, outCols > 0 else { return }
-        accum.withUnsafeMutableBufferPointer { accBuf in
-            bias.withUnsafeBufferPointer { biasBuf in
-                guard let accPtr = accBuf.baseAddress, let biasPtr = biasBuf.baseAddress else { return }
-                for r in 0 ..< rows {
-                    let row = accPtr.advanced(by: r * outCols)
-                    vDSP_vadd(row, 1, biasPtr, 1, row, 1, vDSP_Length(outCols))
-                }
-                input.withUnsafeBufferPointer { inBuf in
-                    weight.withUnsafeBufferPointer { wBuf in
-                        guard let inPtr = inBuf.baseAddress, let wPtr = wBuf.baseAddress else { return }
-                        cblas_sgemm(
-                            CblasRowMajor,
-                            CblasNoTrans,
-                            CblasTrans,
-                            Int32(rows),
-                            Int32(outCols),
-                            Int32(inCols),
-                            1.0,
-                            inPtr,
-                            Int32(inCols),
-                            wPtr,
-                            Int32(inCols),
-                            1.0,
-                            accPtr,
-                            Int32(outCols)
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    /// Stride-1 dilated 1-D convolution via tap-major `cblas_sgemm` accumulation (zero im2col copy).
-    /// `weight` is stored tap-major `(kernelSize, outChannels, inChannels)`.
-    private static func conv1d(
-        input: [Float],
-        weight: [Float],
-        bias: [Float],
-        output: inout [Float],
-        frames: Int,
+        cols: Int,
         inChannels: Int,
-        outChannels: Int,
-        kernelSize: Int,
-        dilation: Int,
-        padding: Int
+        taps: Int = 1,
+        dilation: Int = 1,
+        padding: Int = 0,
+        validRows: Int? = nil
     ) {
-        guard frames > 0, inChannels > 0, outChannels > 0, kernelSize > 0 else { return }
-        let tapStride = outChannels * inChannels
-        let rowBytes = outChannels * MemoryLayout<Float>.stride
+        var params = CohereHeadConvParams(
+            rows: Int32(rows),
+            cols: Int32(cols),
+            inChannels: Int32(inChannels),
+            inputRows: Int32(inputRows),
+            taps: Int32(taps),
+            dilation: Int32(dilation),
+            padding: Int32(padding),
+            validRows: Int32(validRows ?? rows)
+        )
+        enc.setComputePipelineState(pso)
+        enc.setBuffer(x, offset: xOffset * MemoryLayout<Float>.stride, index: 0)
+        enc.setBuffer(weight.buffer, offset: weight.offset, index: 1)
+        enc.setBuffer(bias.buffer, offset: bias.offset, index: 2)
+        enc.setBuffer(y, offset: 0, index: 3)
+        enc.setBytes(&params, length: MemoryLayout<CohereHeadConvParams>.size, index: 4)
+        enc.dispatchThreadgroups(
+            MTLSize(
+                width: (cols + Self.tileCols - 1) / Self.tileCols,
+                height: (rows + Self.tileRows - 1) / Self.tileRows,
+                depth: 1
+            ),
+            threadsPerThreadgroup: MTLSize(width: Self.tileSimdgroups * pso.threadExecutionWidth, height: 1, depth: 1)
+        )
+    }
 
-        output.withUnsafeMutableBufferPointer { outBuf in
-            bias.withUnsafeBufferPointer { biasBuf in
-                input.withUnsafeBufferPointer { inBuf in
-                    weight.withUnsafeBufferPointer { wBuf in
-                        guard let outPtr = outBuf.baseAddress,
-                              let biasPtr = biasBuf.baseAddress,
-                              let inPtr = inBuf.baseAddress,
-                              let wPtr = wBuf.baseAddress
-                        else { return }
-
-                        for t in 0 ..< frames {
-                            memcpy(outPtr.advanced(by: t * outChannels), biasPtr, rowBytes)
-                        }
-
-                        for tap in 0 ..< kernelSize {
-                            let shift = tap * dilation - padding
-                            let tStart = max(0, -shift)
-                            let tEnd = min(frames, frames - shift)
-                            guard tStart < tEnd else { continue }
-                            let len = tEnd - tStart
-                            let inStart = tStart + shift
-
-                            cblas_sgemm(
-                                CblasRowMajor,
-                                CblasNoTrans,
-                                CblasTrans,
-                                Int32(len),
-                                Int32(outChannels),
-                                Int32(inChannels),
-                                1.0,
-                                inPtr.advanced(by: inStart * inChannels),
-                                Int32(inChannels),
-                                wPtr.advanced(by: tap * tapStride),
-                                Int32(inChannels),
-                                1.0,
-                                outPtr.advanced(by: tStart * outChannels),
-                                Int32(outChannels)
-                            )
-                        }
-                    }
-                }
+    /// Runs one command buffer. A failure is logged here because word timing callers drop it with
+    /// `try?`, which would otherwise silently disable timing and the live CTC blank veto.
+    private func run(_ label: String, _ encode: (MTLComputeCommandEncoder) -> Void) throws {
+        try autoreleasepool {
+            guard let cmd = commandQueue.makeCommandBuffer(),
+                  let enc = cmd.makeComputeCommandEncoder()
+            else {
+                cohereHeadsLogger.error("Failed to create \(label, privacy: .public) command buffer")
+                throw CohereError.metalCommandFailed("failed to create \(label) command buffer")
+            }
+            encode(enc)
+            enc.endEncoding()
+            cmd.commit()
+            cmd.waitUntilCompleted()
+            if let error = cmd.error {
+                cohereHeadsLogger.error("\(label, privacy: .public) failed: \(error.localizedDescription, privacy: .public)")
+                throw CohereError.metalCommandFailed("\(label): \(error.localizedDescription)")
             }
         }
+    }
+
+    /// A shared buffer of at least `floats` floats for `slot`, grown in 256 KiB steps. Caller holds `lock`.
+    private func scratchBuffer(_ slot: ScratchSlot, floats: Int) throws -> MTLBuffer {
+        let bytes = max(floats, 1) * MemoryLayout<Float>.stride
+        if let buffer = scratch[slot], buffer.length >= bytes {
+            return buffer
+        }
+        let step = 256 * 1024
+        let length = (bytes + step - 1) / step * step
+        guard let buffer = device.makeBuffer(length: length, options: .storageModeShared) else {
+            throw CohereError.bufferAllocationFailed(length)
+        }
+        scratch[slot] = buffer
+        return buffer
+    }
+
+    private func upload(_ values: [Float], count: Int, to slot: ScratchSlot) throws -> MTLBuffer {
+        let buffer = try scratchBuffer(slot, floats: count)
+        if count > 0 {
+            values.withUnsafeBytes { raw in
+                memcpy(buffer.contents(), raw.baseAddress!, count * MemoryLayout<Float>.stride)
+            }
+        }
+        return buffer
+    }
+
+    private static func read(_ buffer: MTLBuffer, count: Int) -> [Float] {
+        Array(UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: Float.self), count: count))
     }
 
     /// Transpose a PyTorch Conv1d weight `[C_out, C_in, K]` to tap-major `[K, C_out, C_in]`.

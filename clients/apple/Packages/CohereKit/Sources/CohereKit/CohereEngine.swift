@@ -50,7 +50,7 @@ public actor CohereEngine: CohereLiveEngine {
             + (wordTimer?.residentBytes ?? 0)
     }
 
-    /// Word timer backed by the checkpoint's CPU alignment heads and alignment tokenizer,
+    /// Word timer backed by the checkpoint's GPU alignment heads and alignment tokenizer,
     /// or `nil` if the converted directory does not ship timing head weights / alignment tokenizer.
     nonisolated public let wordTimer: CohereWordTimer?
 
@@ -146,7 +146,14 @@ public actor CohereEngine: CohereLiveEngine {
            !timingTensors.isEmpty,
            FileManager.default.fileExists(atPath: alignTokURL.path) {
             do {
-                timer = try CohereWordTimer(directory: modelDirectory, config: config, tokenizer: tokenizer)
+                timer = try CohereWordTimer(
+                    directory: modelDirectory,
+                    config: config,
+                    tokenizer: tokenizer,
+                    device: device,
+                    library: library,
+                    commandQueue: queue
+                )
             } catch {
                 cohereEngineLogger.error("Failed to load Cohere word timer; continuing without word timing: \(error.localizedDescription, privacy: .public)")
                 timer = nil

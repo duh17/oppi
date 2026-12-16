@@ -682,9 +682,58 @@ struct WordTimesOutputRow: Encodable {
     let timing_words: [TimedWordRow]
     let ctc_words: [TimedWordRow]
     let error: String?
+    /// `CohereWordTimer.time`, best of 3 per chunk, summed over chunks; then its stages, each best of 3.
     let timing_ms: Double
+    let timing_timestamp_ms: Double
+    let timing_boundary_ms: Double
+    let timing_ctc_ms: Double
     let proc_s: Double
     let audio_s: Double
+}
+
+/// Best-of-`runs` milliseconds of `CohereWordTimer`'s stages on one window: the timestamp
+/// head, the boundary head, and the CTC alignment with boundary placement.
+func wordTimerStageMilliseconds(
+    timer: CohereWordTimer,
+    text: String,
+    language: String?,
+    window: CohereWindowActivations,
+    runs: Int
+) throws -> (timestamp: Double, boundary: Double, ctc: Double) {
+    let targets = timer.targets(text, language: language, endingAt: { $0.count }).targets
+    let labels = targets.flatMap(\.labels)
+    let factor = timer.parameters.subsamplingFactor
+    let frames = min(window.encoderFrames, (window.validFrames + factor - 1) / factor)
+    guard !labels.isEmpty, frames > 0 else { return (0, 0, 0) }
+    let classes = Array(Set(labels)).sorted() + [timer.blank]
+    var best = (timestamp: Double.infinity, boundary: Double.infinity, ctc: Double.infinity)
+    for _ in 0 ..< runs {
+        let t0 = CFAbsoluteTimeGetCurrent()
+        let logProbs = try timer.heads.timestampLogProbs(window.timingHidden, frames: frames, classes: classes)
+        let t1 = CFAbsoluteTimeGetCurrent()
+        let logits = try timer.heads.boundaryLogits(
+            window.boundaryHidden,
+            encoderFrames: window.encoderFrames,
+            features: window.features,
+            melFrames: window.melFrames,
+            validFrames: window.validFrames
+        )
+        let t2 = CFAbsoluteTimeGetCurrent()
+        let scores = logits.prefix(window.validFrames * 2).map(CohereWordTimer.logSigmoid)
+        _ = CohereWordTimer.timing(
+            words: targets,
+            classes: classes,
+            logProbs: logProbs,
+            boundaryScores: scores,
+            validFrames: window.validFrames,
+            parameters: timer.parameters
+        )
+        let t3 = CFAbsoluteTimeGetCurrent()
+        best.timestamp = min(best.timestamp, (t1 - t0) * 1000)
+        best.boundary = min(best.boundary, (t2 - t1) * 1000)
+        best.ctc = min(best.ctc, (t3 - t2) * 1000)
+    }
+    return best
 }
 
 struct TokenEncodeInputRow: Decodable {
@@ -756,6 +805,7 @@ func runWordTimes(
         var ctcWords: [CohereTimedWord] = []
         var firstError: String?
         var timingSec = 0.0
+        var stageMs = (timestamp: 0.0, boundary: 0.0, ctc: 0.0)
         var offsetSeconds = 0.0
 
         for range in ranges {
@@ -768,9 +818,21 @@ func runWordTimes(
             )
             texts.append(decoded.text)
             if let window = decoded.activations {
-                let t0 = CFAbsoluteTimeGetCurrent()
-                let timed = timer.time(decoded.text, language: row.language, window: window)
-                timingSec += CFAbsoluteTimeGetCurrent() - t0
+                var bestSec = Double.infinity
+                var timedRuns: [(timing: CohereWordTimingResult, words: [CohereTimedWord])] = []
+                for _ in 0 ..< 3 {
+                    let t0 = CFAbsoluteTimeGetCurrent()
+                    timedRuns.append(timer.time(decoded.text, language: row.language, window: window))
+                    bestSec = min(bestSec, CFAbsoluteTimeGetCurrent() - t0)
+                }
+                let timed = timedRuns[0]
+                timingSec += bestSec
+                let stages = try wordTimerStageMilliseconds(
+                    timer: timer, text: decoded.text, language: row.language, window: window, runs: 3
+                )
+                stageMs.timestamp += stages.timestamp
+                stageMs.boundary += stages.boundary
+                stageMs.ctc += stages.ctc
                 let shiftedTiming = timed.timing.offset(by: offsetSeconds)
                 timingWords.append(contentsOf: shiftedTiming.words)
                 ctcWords.append(contentsOf: shiftedTiming.ctcWords)
@@ -790,6 +852,9 @@ func runWordTimes(
             ctc_words: ctcWords.map(TimedWordRow.init),
             error: firstError,
             timing_ms: timingSec * 1000.0,
+            timing_timestamp_ms: stageMs.timestamp,
+            timing_boundary_ms: stageMs.boundary,
+            timing_ctc_ms: stageMs.ctc,
             proc_s: procSec,
             audio_s: audioSec
         )
@@ -867,16 +932,25 @@ func runEvalHeads(
 ) throws {
     let dir = URL(fileURLWithPath: modelPath)
     let config = try CohereConfig.load(from: dir)
-    let heads = try CohereAlignmentHeads(directory: dir, config: config)
+    guard let device = MTLCreateSystemDefaultDevice(), let queue = device.makeCommandQueue() else {
+        throw CohereError.metalDeviceUnavailable
+    }
+    let heads = try CohereAlignmentHeads(
+        directory: dir,
+        config: config,
+        device: device,
+        library: try device.makeLibrary(URL: try resolveBenchMetallibURL(explicitPath: nil)),
+        commandQueue: queue
+    )
     let timingHidden = try loadFloat32Bin(timingHiddenPath)
     let boundaryHidden = try loadFloat32Bin(boundaryHiddenPath)
     let features = try loadFloat32Bin(featuresPath)
 
     let tsFrames = min(encoderFrames, (validFrames + config.encoder.subsamplingFactor - 1) / config.encoder.subsamplingFactor)
     let t0 = CFAbsoluteTimeGetCurrent()
-    let tsLogits = heads.timestampLogits(timingHidden, frames: tsFrames)
+    let tsLogits = try heads.timestampLogits(timingHidden, frames: tsFrames)
     let t1 = CFAbsoluteTimeGetCurrent()
-    let bndLogits = heads.boundaryLogits(
+    let bndLogits = try heads.boundaryLogits(
         boundaryHidden,
         encoderFrames: encoderFrames,
         features: features,

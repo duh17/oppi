@@ -2290,6 +2290,7 @@ enum CohereLiveTimingFixture {
         var timestampWeight = [Float](repeating: 0, count: classes * classes)
         for c in 0 ..< classes { timestampWeight[c * classes + c] = 10 }
         // A flat boundary head: word edges come from the timestamp head's CTC anchors.
+        let metal = try CohereTestMetal.context()
         let heads = try CohereAlignmentHeads(
             config: config,
             encoderHiddenSize: classes,
@@ -2304,7 +2305,10 @@ enum CohereLiveTimingFixture {
             melProjBias: [Float](repeating: 0, count: boundaryHidden),
             blocks: [],
             classifierWeight: [Float](repeating: 0, count: 2 * boundaryHidden),
-            classifierBias: [0, 0]
+            classifierBias: [0, 0],
+            device: metal.device,
+            library: metal.library,
+            commandQueue: metal.commandQueue
         )
         var mainVocab: [String: Int] = ["<unk>": 0, "▁": 1]
         var merges: [[String]] = []

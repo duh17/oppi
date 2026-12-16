@@ -6,7 +6,8 @@ set -euo pipefail
 
 SRC_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../Sources/CohereKit" && pwd)"
 OUT_PATH="${1:-$BUILT_PRODUCTS_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Cohere.metallib}"
-WORK_DIR="$DERIVED_FILE_DIR/cohere-metal"
+# Outside Xcode (no DERIVED_FILE_DIR), intermediates go in the package's SwiftPM build dir.
+WORK_DIR="${DERIVED_FILE_DIR:-$SRC_DIR/../../.build}/cohere-metal"
 
 mkdir -p "$WORK_DIR" "$(dirname "$OUT_PATH")"
 

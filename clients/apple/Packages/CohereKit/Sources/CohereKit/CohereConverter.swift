@@ -62,12 +62,13 @@ public enum CohereConverter {
         try fm.createDirectory(at: partialDir, withIntermediateDirectories: true)
 
         do {
-            // Copy runtime JSON metadata files and optional alignment tokenizer directory.
+            // Copy runtime JSON metadata files and optional alignment tokenizer directory. HF
+            // snapshot files are relative symlinks into `blobs/`: copy what they point to.
             for filename in ["config.json", "tokenizer.json", "processor_config.json", "generation_config.json"] {
                 try Task.checkCancellation()
                 let src = snapshot.appendingPathComponent(filename)
                 if fm.fileExists(atPath: src.path) {
-                    try fm.copyItem(at: src, to: partialDir.appendingPathComponent(filename))
+                    try fm.copyItem(at: src.resolvingSymlinksInPath(), to: partialDir.appendingPathComponent(filename))
                 } else if filename == "config.json" || filename == "tokenizer.json" {
                     throw CohereError.missingFile(src.path)
                 }
@@ -79,7 +80,7 @@ public enum CohereConverter {
                 for filename in ["tokenizer.json", "tokenizer_config.json"] {
                     let srcFile = alignSrc.appendingPathComponent(filename)
                     if fm.fileExists(atPath: srcFile.path) {
-                        try fm.copyItem(at: srcFile, to: alignDst.appendingPathComponent(filename))
+                        try fm.copyItem(at: srcFile.resolvingSymlinksInPath(), to: alignDst.appendingPathComponent(filename))
                     }
                 }
             }
@@ -498,7 +499,7 @@ public enum CohereConverter {
         }
     }
 
-    // MARK: - Word timing heads (fp32 CPU sidecar)
+    // MARK: - Word timing heads (fp32 sidecar)
 
     private static func writeTimingHeads(
         config: CohereConfig.AlignmentHead,

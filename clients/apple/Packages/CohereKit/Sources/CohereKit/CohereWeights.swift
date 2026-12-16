@@ -524,13 +524,27 @@ final class CohereWeightStore: @unchecked Sendable {
     /// not anonymous dirty memory billed to the app's `phys_footprint`.
     let residentBytes: Int
 
-    init(
+    convenience init(
         directory: URL,
         manifest: CoherePackedManifest,
         device: MTLDevice,
         maxBufferLength: Int? = nil
     ) throws {
-        let weightsURL = directory.appendingPathComponent("weights.bin")
+        try self.init(
+            file: directory.appendingPathComponent("weights.bin"),
+            tensors: manifest.tensors,
+            device: device,
+            maxBufferLength: maxBufferLength
+        )
+    }
+
+    /// Maps `tensors` of `file` (`weights.bin`, or the timing heads' `timing-heads.bin`).
+    init(
+        file weightsURL: URL,
+        tensors: [CoherePackedManifest.TensorEntry],
+        device: MTLDevice,
+        maxBufferLength: Int? = nil
+    ) throws {
         let fd = open(weightsURL.path, O_RDONLY)
         guard fd >= 0 else {
             throw CohereError.missingFile(weightsURL.path)
@@ -544,14 +558,14 @@ final class CohereWeightStore: @unchecked Sendable {
 
         var st = stat()
         guard fstat(fd, &st) == 0 else {
-            throw CohereError.invalidManifest("failed to stat weights.bin")
+            throw CohereError.invalidManifest("failed to stat \(weightsURL.lastPathComponent)")
         }
         let fileSize = UInt64(st.st_size)
         let pageSize = Int(getpagesize())
         let effectiveMaxBuffer = maxBufferLength ?? device.maxBufferLength
 
         let (mappedLength, plans) = try Self.planBuffers(
-            tensors: manifest.tensors,
+            tensors: tensors,
             fileSize: fileSize,
             pageSize: pageSize,
             maxBufferLength: effectiveMaxBuffer
@@ -560,7 +574,7 @@ final class CohereWeightStore: @unchecked Sendable {
         let rawPtr = mmap(nil, mappedLength, PROT_READ, MAP_PRIVATE, fd, 0)
         guard let baseAddress = rawPtr, baseAddress != MAP_FAILED else {
             let reason = String(cString: strerror(errno))
-            throw CohereError.invalidManifest("mmap failed for weights.bin (\(mappedLength) bytes): \(reason)")
+            throw CohereError.invalidManifest("mmap failed for \(weightsURL.lastPathComponent) (\(mappedLength) bytes): \(reason)")
         }
 
         // Transfer fd ownership to the mapped region so munmap and close run only after
@@ -589,7 +603,7 @@ final class CohereWeightStore: @unchecked Sendable {
         var buffers: [MTLBuffer] = []
         buffers.reserveCapacity(plans.count)
         var slices: [String: CohereBufferSlice] = [:]
-        slices.reserveCapacity(manifest.tensors.count)
+        slices.reserveCapacity(tensors.count)
 
         for plan in plans {
             let chunkOffset = Int(plan.fileStart)
